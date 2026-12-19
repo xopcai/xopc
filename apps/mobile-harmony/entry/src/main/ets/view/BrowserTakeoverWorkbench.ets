@@ -1,19 +1,24 @@
-import { xopcConfirmDialog } from '../common/dialogActions';
+import { authenticateBrowserVaultBiometric } from '../common/biometricGate';
+import { xopcMoreIcon } from '../common/designTokens';
 import { BrowserVaultButton } from './BrowserVaultButton';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import {
   BrowserLiveSurfaceTransform,
+  BrowserTabSummary,
   extractDisplayDomain,
   mapTouchToNormalizedViewport,
   NormalizedPoint,
 } from '../common/browserLiveCoordinate';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import {
+  browserLiveAccess,
   BrowserKeyEvent,
   BrowserNavigateEvent,
   BrowserPointerEvent,
+  BrowserTabEvent,
   BrowserTextEvent,
+  BrowserVaultLogin,
   BrowserWheelEvent,
   XopcBrowserLiveController,
 } from '../service/browserLiveAccess';
@@ -21,6 +26,7 @@ import {
 const RETICLE_OFFSET_VP: number = 48;
 const MOVE_THROTTLE_MS: number = 16;
 const WHEEL_THROTTLE_MS: number = 24;
+const IME_SENTINEL: string = '\u200B';
 
 export interface StageRect {
   x: number;
@@ -38,8 +44,14 @@ export struct XopcBrowserTakeoverWorkbench {
   @Local colors: XopcThemeColors = appThemeColors;
   @Local stageWidth: number = 0;
   @Local stageHeight: number = 0;
-  @Local imeDraft: string = '';
+  @Local imeDraft: string = IME_SENTINEL;
   @Local vaultNotice?: Resource = undefined;
+  @Local preloadedVaultLogins: BrowserVaultLogin[] = [];
+  @Local editingAddress: boolean = false;
+  @Local addressDraft: string = '';
+  @Local copiedUrl: boolean = false;
+  @Local toolsMenuOpen: boolean = false;
+  @Local vaultOpenTrigger: number = 0;
   @Local reticleVisible: boolean = false;
   @Local reticleX: number = 0;
   @Local reticleY: number = 0;
@@ -58,17 +70,105 @@ export struct XopcBrowserTakeoverWorkbench {
   private lastMoveSentAt: number = 0;
   private lastWheelSentAt: number = 0;
   private dragActive: boolean = false;
+  private lastPreloadedLease: string = '';
 
   aboutToAppear(): void {
     this.setWindowPrivacy(true);
+    void this.preloadVaultLogins();
   }
 
   aboutToDisappear(): void {
     clearTimeout(this.tapRingTimer);
     this.tapRingTimer = -1;
-    this.imeDraft = '';
+    this.imeDraft = IME_SENTINEL;
     this.imeController.stopEditing();
     this.setWindowPrivacy(false);
+  }
+
+  @Monitor('live.status')
+  onStatusChanged(): void {
+    void this.preloadVaultLogins();
+  }
+
+  private async preloadVaultLogins(): Promise<void> {
+    const st = this.live.status;
+    if (!st?.ownControl || !st.vaultOrigin || st.controlEpoch <= 0) {
+      this.lastPreloadedLease = '';
+      this.preloadedVaultLogins = [];
+      return;
+    }
+    const leaseKey = this.live.conversationId + ':' + st.controlEpoch + ':' + st.vaultOrigin;
+    if (leaseKey === this.lastPreloadedLease) {
+      return;
+    }
+    this.lastPreloadedLease = leaseKey;
+    try {
+      const logins = await browserLiveAccess.vaultLogins(
+        this.live.conversationId,
+        this.live.clientId(),
+        st.controlEpoch,
+        st.vaultOrigin
+      );
+      if (this.lastPreloadedLease === leaseKey) {
+        this.preloadedVaultLogins = logins;
+      }
+    } catch (_) {
+      if (this.lastPreloadedLease === leaseKey) {
+        this.lastPreloadedLease = '';
+        this.preloadedVaultLogins = [];
+      }
+    }
+  }
+
+  private quickFillVaultLabel(): string {
+    const focus = this.live.focus;
+    if (!focus?.editable || this.preloadedVaultLogins.length === 0) return '';
+    if (focus.autocomplete === 'one-time-code') {
+      const hasTotp = this.preloadedVaultLogins.some((item: BrowserVaultLogin): boolean => item.hasTotp);
+      return hasTotp ? '🔑 填入 2FA' : '';
+    }
+    const isCred = focus.inputType === 'password' || focus.inputType === 'email' ||
+      focus.autocomplete === 'username' || focus.autocomplete === 'current-password' ||
+      focus.autocomplete === 'new-password' || focus.autocomplete === 'email';
+    if (!isCred) return '';
+    if (this.preloadedVaultLogins.length === 1) {
+      return '🔑 ' + this.preloadedVaultLogins[0].usernameHint;
+    }
+    return '🔑 凭据库 (' + this.preloadedVaultLogins.length + ')';
+  }
+
+  private async triggerQuickVaultFill(): Promise<void> {
+    const st = this.live.status;
+    if (!st?.ownControl || !st.vaultOrigin) return;
+    const isOtp = this.live.focus?.autocomplete === 'one-time-code';
+    const candidates = isOtp
+      ? this.preloadedVaultLogins.filter((item: BrowserVaultLogin): boolean => item.hasTotp)
+      : this.preloadedVaultLogins;
+    if (candidates.length !== 1) {
+      this.imeController.stopEditing();
+      this.live.dismissKeyboard();
+      this.vaultOpenTrigger += 1;
+      return;
+    }
+    const single = candidates[0];
+    const auth = await authenticateBrowserVaultBiometric(
+      isOtp ? '验证身份以填入 2FA 验证码' : '验证身份以填充账号密码'
+    );
+    if (auth.status !== 'authenticated') return;
+    try {
+      const res = await browserLiveAccess.vaultFill(
+        this.live.conversationId,
+        this.live.clientId(),
+        st.controlEpoch,
+        single.id,
+        isOtp
+      );
+      if (isOtp && res.filled) {
+        this.vaultNotice = $r('app.string.browser_vault_code', res.remainingSeconds ?? 30);
+      } else if (res.filledPassword || res.filledUsername) {
+        this.vaultNotice = res.filledPassword ? $r('app.string.browser_vault_filled') : $r('app.string.browser_vault_user');
+      }
+    } catch (_) {}
   }
 
   @Monitor('live.focusPulseRevision')
@@ -275,21 +375,56 @@ export struct XopcBrowserTakeoverWorkbench {
     this.live.sendInteractiveInput(navEvent);
   }
 
+  private sendNavigateGoto(url: string): void {
+    const trimmed = url.trim();
+    if (!trimmed) return;
+    const target = trimmed.indexOf('://') >= 0 ? trimmed : ('https://' + trimmed);
+    const navEvent: BrowserNavigateEvent = { kind: 'navigate', action: 'goto', url: target.slice(0, 2048) };
+    this.live.sendInteractiveInput(navEvent);
+  }
+
+  private sendTab(action: 'activate' | 'close', tabId: string): void {
+    const tabEvent: BrowserTabEvent = { kind: 'tab', action, tabId };
+    this.live.sendInteractiveInput(tabEvent);
+  }
+
   private sendKey(key: string): void {
     const keyEvent: BrowserKeyEvent = { kind: 'key', key };
     this.live.sendInteractiveInput(keyEvent);
   }
 
-  private commitImeText(alsoSendEnter: boolean): void {
-    const text = this.imeDraft;
-    this.imeDraft = '';
-    if (text.length > 0) {
-      const textEvent: BrowserTextEvent = { kind: 'text', text: text.slice(0, 1024) };
+  private handleSentinelImeChange(value: string): void {
+    if (value === IME_SENTINEL) {
+      return;
+    }
+    if (value.length < IME_SENTINEL.length) {
+      this.sendKey('Backspace');
+      this.imeDraft = IME_SENTINEL;
+      return;
+    }
+    const committed = value.split(IME_SENTINEL).join('');
+    this.imeDraft = IME_SENTINEL;
+    if (committed.length > 0) {
+      const textEvent: BrowserTextEvent = { kind: 'text', text: committed.slice(0, 1024) };
       this.live.sendInteractiveInput(textEvent);
     }
-    if (alsoSendEnter) {
-      this.sendKey('Enter');
-    }
+  }
+
+  private async copyCurrentUrl(): Promise<void> {
+    const url = this.live.status?.url ?? '';
+    if (!url) return;
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, url);
+      await pasteboard.getSystemPasteboard().setData(data);
+      this.copiedUrl = true;
+      setTimeout((): void => { this.copiedUrl = false; }, 1500);
+    } catch (_) {}
+  }
+
+  private tabLabel(tab: BrowserTabSummary): string {
+    const domain = extractDisplayDomain(tab.url);
+    if (domain) return domain.replace(/^www\./, '');
+    return tab.title.trim() || 'Browser';
   }
 
   private async pasteFromClipboard(): Promise<void> {
@@ -329,85 +464,251 @@ export struct XopcBrowserTakeoverWorkbench {
 
   @Builder
   topBar() {
-    Row({ space: 6 }) {
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.arrow_left')).fontSize(18).fontColor([this.colors.foreground])
-      }
-      .id('browser-takeover-back')
-      .width(36).height(36).padding(0).backgroundColor(this.colors.panel)
-      .accessibilityText($r('app.string.browser_nav_back'))
-      .onClick((): void => { this.sendNavigate('back'); })
+    Column({ space: 0 }) {
+      // Muse Top Action Header: 2-line status + copy URL | direct red Stop | blue Hand back | ×
+      Row({ space: 6 }) {
+        Column({ space: 1 }) {
+          Text('已接管浏览器')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground)
+            .maxLines(1)
+          Text(this.copiedUrl ? '已复制链接' : ('你正在控制 · ' + (this.domainLabel() || 'Browser')))
+            .fontSize(11)
+            .fontColor(this.colors.secondary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+        .onClick((): void => { void this.copyCurrentUrl(); })
 
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(17).fontColor([this.colors.foreground])
-      }
-      .id('browser-takeover-reload')
-      .width(36).height(36).padding(0).backgroundColor(this.colors.panel)
-      .accessibilityText($r('app.string.browser_nav_reload'))
-      .onClick((): void => { this.sendNavigate('reload'); })
-
-      Row({ space: 5 }) {
-        SymbolGlyph(this.isHttpsUrl() ? $r('sys.symbol.lock') : $r('sys.symbol.link'))
-          .fontSize(12)
-          .fontColor([this.isHttpsUrl() ? this.colors.success : this.colors.secondary])
-        Text(this.domainLabel() || $r('app.string.browser_live_title'))
-          .fontSize(12)
-          .fontColor(this.colors.foreground)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-      }
-      .layoutWeight(1)
-      .height(34)
-      .padding({ left: 10, right: 10 })
-      .borderRadius(17)
-      .backgroundColor(this.colors.input)
-      .alignItems(VerticalAlign.Center)
-
-      Button({ type: ButtonType.Normal }) {
-        Text($r('app.string.browser_pause_takeover'))
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.colors.foreground)
-      }
-      .id('browser-takeover-pause')
-      .height(34)
-      .padding({ left: 10, right: 10 })
-      .borderRadius(17)
-      .backgroundColor(this.colors.panel)
-      .enabled(this.live.busyAction === '')
-      .onClick((): void => { void this.live.pauseTakeover('watch'); })
-
-      Button({ type: ButtonType.Normal }) {
-        Text($r('app.string.browser_stop_short'))
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.colors.danger)
-      }
-      .id('browser-takeover-stop')
-      .height(34)
-      .padding({ left: 10, right: 10 })
-      .borderRadius(17)
-      .backgroundColor(this.colors.panel)
-      .enabled(this.live.busyAction === '' && !!this.live.status?.browserSessionId)
-      .onClick((): void => {
-        const id = this.live.conversationId;
-        const target = this.live.status;
-        void xopcConfirmDialog(this.getUIContext(), {
-          message: $r('app.string.browser_stop_message'), confirmLabel: $r('app.string.browser_stop_task'), destructive: true
-        }).then((ok: boolean): void => {
-          if (ok && id === this.live.conversationId && target?.browserSessionId &&
-            target.browserSessionId === this.live.status?.browserSessionId && target.runId === this.live.status?.runId &&
-            target.assistanceId === this.live.status?.assistanceId) {
+        Button({ type: ButtonType.Normal }) {
+          Text('◉ 停止')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.danger)
+        }
+        .id('browser-takeover-stop')
+        .height(32)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(16)
+        .backgroundColor(this.colors.panel)
+        .enabled(this.live.busyAction === '' && !!this.live.status?.browserSessionId)
+        .onClick((): void => {
+          const id = this.live.conversationId;
+          const target = this.live.status;
+          if (target?.browserSessionId) {
             void this.live.stopTask(id, target);
           }
-        });
-      })
+        })
+
+        Button({ type: ButtonType.Normal }) {
+          Text('交还控制权')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.onAccent)
+        }
+        .id('browser-takeover-handback')
+        .height(32)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(16)
+        .backgroundColor(this.colors.accent)
+        .enabled(this.live.busyAction === '')
+        .onClick((): void => { void this.live.completeHandback(); })
+
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.xmark')).fontSize(13).fontColor([this.colors.secondary])
+        }
+        .id('browser-takeover-pause')
+        .width(30).height(30).padding(0).backgroundColor(this.colors.panel)
+        .enabled(this.live.busyAction === '')
+        .onClick((): void => { void this.live.pauseTakeover('watch'); })
+      }
+      .width('100%')
+      .padding({ top: this.topInset + 8, bottom: 6, left: 12, right: 12 })
+      .backgroundColor(this.colors.surface)
+      .alignItems(VerticalAlign.Center)
+
+      // Compact Multi-Tab Strip
+      if ((this.live.status?.tabs?.length ?? 0) > 0) {
+        Scroll() {
+          Row({ space: 6 }) {
+            ForEach(this.live.status?.tabs ?? [], (tab: BrowserTabSummary) => {
+              Row({ space: 6 }) {
+                Text(this.tabLabel(tab))
+                  .fontSize(11)
+                  .fontWeight(tab.active ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(tab.active ? this.colors.accent : this.colors.secondary)
+                  .maxLines(1)
+                  .onClick((): void => { this.sendTab('activate', tab.id); })
+                if ((this.live.status?.tabs?.length ?? 0) > 1) {
+                  Text('×')
+                    .fontSize(12)
+                    .fontColor(this.colors.secondary)
+                    .onClick((): void => { this.sendTab('close', tab.id); })
+                }
+              }
+              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+              .borderRadius(14)
+              .backgroundColor(tab.active ? this.colors.accentSoft : this.colors.panel)
+            }, (tab: BrowserTabSummary): string => tab.id)
+          }
+          .padding({ left: 12, right: 12, top: 4, bottom: 4 })
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
+        .backgroundColor(this.colors.surface)
+      }
+
+      // Address Bar Row: Back, Reload, Editable URL, Vault Badge, Overflow Tools
+      Row({ space: 6 }) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.arrow_left')).fontSize(16).fontColor([this.colors.foreground])
+        }
+        .id('browser-takeover-back')
+        .width(34).height(34).padding(0).backgroundColor(this.colors.panel)
+        .accessibilityText($r('app.string.browser_nav_back'))
+        .onClick((): void => { this.sendNavigate('back'); })
+
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(15).fontColor([this.colors.foreground])
+        }
+        .id('browser-takeover-reload')
+        .width(34).height(34).padding(0).backgroundColor(this.colors.panel)
+        .accessibilityText($r('app.string.browser_nav_reload'))
+        .onClick((): void => { this.sendNavigate('reload'); })
+
+        if (this.editingAddress) {
+          Row({ space: 4 }) {
+            TextInput({ text: this.addressDraft, placeholder: '输入网址...' })
+              .id('browser-takeover-address-input')
+              .layoutWeight(1)
+              .height(34)
+              .fontSize(12)
+              .fontColor(this.colors.foreground)
+              .backgroundColor(Color.Transparent)
+              .enterKeyType(EnterKeyType.Go)
+              .onChange((v: string): void => { this.addressDraft = v; })
+              .onSubmit((): void => {
+                this.sendNavigateGoto(this.addressDraft);
+                this.editingAddress = false;
+              })
+            Text('✕')
+              .fontSize(13)
+              .fontColor(this.colors.secondary)
+              .padding({ right: 6 })
+              .onClick((): void => { this.editingAddress = false; })
+          }
+          .layoutWeight(1)
+          .height(34)
+          .padding({ left: 8, right: 4 })
+          .borderRadius(17)
+          .backgroundColor(this.colors.input)
+          .alignItems(VerticalAlign.Center)
+        } else {
+          Row({ space: 5 }) {
+            SymbolGlyph(this.isHttpsUrl() ? $r('sys.symbol.lock') : $r('sys.symbol.link'))
+              .fontSize(12)
+              .fontColor([this.isHttpsUrl() ? this.colors.success : this.colors.secondary])
+            Text(this.domainLabel() || $r('app.string.browser_live_title'))
+              .fontSize(12)
+              .fontColor(this.colors.foreground)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+          }
+          .layoutWeight(1)
+          .height(34)
+          .padding({ left: 10, right: 10 })
+          .borderRadius(17)
+          .backgroundColor(this.colors.input)
+          .alignItems(VerticalAlign.Center)
+          .onClick((): void => {
+            this.addressDraft = this.live.status?.url ?? '';
+            this.editingAddress = true;
+            this.imeController.stopEditing();
+            this.live.dismissKeyboard();
+            setTimeout((): void => {
+              try {
+                this.getUIContext().getFocusController().requestFocus('browser-takeover-address-input');
+              } catch (_) {}
+            }, 40);
+          })
+        }
+
+        BrowserVaultButton({
+          live: this.live,
+          matchedCount: this.preloadedVaultLogins.length,
+          openTrigger: this.vaultOpenTrigger,
+          onOpen: (): void => {
+            this.imeController.stopEditing();
+            this.live.dismissKeyboard();
+          },
+          onNotice: (notice?: Resource): void => { this.vaultNotice = notice; },
+          onSaved: (entry: BrowserVaultLogin): void => {
+            this.preloadedVaultLogins = [entry, ...this.preloadedVaultLogins];
+          }
+        })
+
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(xopcMoreIcon()).fontSize(17).fontColor([this.colors.foreground])
+        }
+        .width(34).height(34).padding(0).backgroundColor(this.toolsMenuOpen ? this.colors.accentSoft : this.colors.panel)
+        .onClick((): void => { this.toolsMenuOpen = !this.toolsMenuOpen; })
+      }
+      .width('100%')
+      .padding({ top: 4, bottom: 6, left: 12, right: 12 })
+      .backgroundColor(this.colors.surface)
+      .alignItems(VerticalAlign.Center)
+
+      if (this.toolsMenuOpen) {
+        Row({ space: 8 }) {
+          Button(this.isMobilePreset() ? '切桌面视图' : '切移动视图', { type: ButtonType.Normal })
+            .height(32).padding({ left: 10, right: 10 }).borderRadius(16)
+            .backgroundColor(this.colors.panel).fontColor(this.colors.foreground).fontSize(12)
+            .onClick((): void => {
+              this.toolsMenuOpen = false;
+              void this.live.toggleViewportPreset();
+            })
+          Button(this.live.keyboardOpen ? '收起键盘' : '呼出键盘', { type: ButtonType.Normal })
+            .height(32).padding({ left: 10, right: 10 }).borderRadius(16)
+            .backgroundColor(this.live.keyboardOpen ? this.colors.accent : this.colors.panel)
+            .fontColor(this.live.keyboardOpen ? this.colors.onAccent : this.colors.foreground).fontSize(12)
+            .onClick((): void => {
+              this.toolsMenuOpen = false;
+              if (this.live.keyboardOpen) {
+                this.imeController.stopEditing();
+                this.live.dismissKeyboard();
+              } else {
+                this.live.openKeyboardManually();
+                setTimeout((): void => {
+                  try {
+                    this.getUIContext().getFocusController().requestFocus('browser-takeover-ime-input');
+                  } catch (_) {}
+                }, 60);
+              }
+            })
+          Button(this.live.dragSliderMode ? '关滑块模式' : '滑块模式', { type: ButtonType.Normal })
+            .height(32).padding({ left: 10, right: 10 }).borderRadius(16)
+            .backgroundColor(this.live.dragSliderMode ? this.colors.accent : this.colors.panel)
+            .fontColor(this.live.dragSliderMode ? this.colors.onAccent : this.colors.foreground).fontSize(12)
+            .onClick((): void => {
+              this.toolsMenuOpen = false;
+              this.live.dragSliderMode = !this.live.dragSliderMode;
+              if (this.live.dragSliderMode) {
+                this.imeController.stopEditing();
+                this.live.dismissKeyboard();
+              }
+            })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, bottom: 6 })
+        .backgroundColor(this.colors.surface)
+      }
     }
     .width('100%')
-    .padding({ top: this.topInset + 8, bottom: 8, left: 12, right: 12 })
-    .backgroundColor(this.colors.surface)
-    .alignItems(VerticalAlign.Center)
   }
 
   @Builder
@@ -425,175 +726,57 @@ export struct XopcBrowserTakeoverWorkbench {
 
   @Builder
   imeBar() {
-    Column({ space: 6 }) {
-      Row({ space: 6 }) {
-        TextInput({
-          text: this.imeDraft,
-          placeholder: $r('app.string.browser_ime_placeholder'),
-          controller: this.imeController
+    // Seamless real-time sentinel IME host + compact Keyboard Accessory Bar with 1-Tap Vault Fill
+    Column({ space: 0 }) {
+      TextInput({
+        text: this.imeDraft,
+        controller: this.imeController
+      })
+        .id('browser-takeover-ime-input')
+        .width(1)
+        .height(1)
+        .opacity(0.01)
+        .type(this.resolveInputType())
+        .enterKeyType(EnterKeyType.Send)
+        .onChange((value: string): void => {
+          this.handleSentinelImeChange(value);
         })
-          .id('browser-takeover-ime-input')
-          .layoutWeight(1)
-          .height(38)
-          .fontSize(14)
-          .fontColor(this.colors.foreground)
-          .placeholderColor(this.colors.tertiary)
-          .backgroundColor(this.colors.input)
-          .borderRadius(this.colors.corner(10))
-          .padding({ left: 12, right: 12 })
-          .type(this.resolveInputType())
-          .enterKeyType(EnterKeyType.Send)
-          .onChange((value: string): void => {
-            this.imeDraft = value;
-          })
-          .onSubmit((): void => {
-            this.commitImeText(true);
-          })
-
-        Button({ type: ButtonType.Normal }) {
-          Text($r('app.string.browser_ime_send'))
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.onAccent)
-        }
-        .id('browser-takeover-ime-send')
-        .height(38)
-        .padding({ left: 12, right: 12 })
-        .borderRadius(this.colors.corner(10))
-        .backgroundColor(this.colors.accent)
-        .enabled(this.imeDraft.length > 0)
-        .onClick((): void => { this.commitImeText(false); })
-      }.width('100%')
-
-      Row({ space: 6 }) {
-        this.quickKeyButton('Tab', 'browser-key-tab', (): void => { this.sendKey('Tab'); })
-        this.quickKeyButton('⌫', 'browser-key-backspace', (): void => { this.sendKey('Backspace'); })
-        this.quickKeyButton($r('app.string.browser_key_enter'), 'browser-key-enter', (): void => { this.commitImeText(true); })
-        this.quickKeyButton($r('app.string.browser_key_paste'), 'browser-key-paste', (): void => { void this.pasteFromClipboard(); })
-        Blank().layoutWeight(1)
-        this.quickKeyButton($r('app.string.browser_key_hide'), 'browser-key-hide', (): void => {
-          this.imeController.stopEditing();
-          this.live.dismissKeyboard();
+        .onSubmit((): void => {
+          this.sendKey('Enter');
         })
-      }.width('100%')
-    }
-    .width('100%')
-    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-    .backgroundColor(this.colors.panel)
-  }
 
-  @Builder
-  bottomBar() {
-    Row({ space: 6 }) {
-      Button({ type: ButtonType.Normal }) {
-        Column({ space: 2 }) {
-          SymbolGlyph(this.isMobilePreset() ? $r('sys.symbol.phone') : $r('sys.symbol.desktop'))
-            .fontSize(16)
-            .fontColor([this.colors.foreground])
-          Text(this.isMobilePreset() ? $r('app.string.browser_viewport_mobile') : $r('app.string.browser_viewport_desktop'))
-            .fontSize(10)
-            .fontColor(this.colors.secondary)
-            .maxLines(1)
-        }.alignItems(HorizontalAlign.Center)
-      }
-      .id('browser-takeover-viewport')
-      .height(44)
-      .padding({ left: 10, right: 10 })
-      .borderRadius(this.colors.corner(12))
-      .backgroundColor(this.colors.panel)
-      .enabled(this.live.busyAction === '')
-      .onClick((): void => { void this.live.toggleViewportPreset(); })
-
-      Button({ type: ButtonType.Normal }) {
-        Column({ space: 2 }) {
-          SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
-            .fontSize(16)
-            .fontColor([this.live.dragSliderMode ? this.colors.onAccent : this.colors.foreground])
-          Text($r('app.string.browser_drag_slider'))
-            .fontSize(10)
-            .fontColor(this.live.dragSliderMode ? this.colors.onAccent : this.colors.secondary)
-            .maxLines(1)
-        }.alignItems(HorizontalAlign.Center)
-      }
-      .id('browser-takeover-drag')
-      .height(44)
-      .padding({ left: 10, right: 10 })
-      .borderRadius(this.colors.corner(12))
-      .backgroundColor(this.live.dragSliderMode ? this.colors.accent : this.colors.panel)
-      .onClick((): void => {
-        this.live.dragSliderMode = !this.live.dragSliderMode;
-        if (this.live.dragSliderMode) {
-          this.imeController.stopEditing();
-          this.live.dismissKeyboard();
-        }
-      })
-
-      Button({ type: ButtonType.Normal }) {
-        Column({ space: 2 }) {
-          SymbolGlyph($r('sys.symbol.keyboard'))
-            .fontSize(16)
-            .fontColor([this.live.keyboardOpen ? this.colors.onAccent : this.colors.foreground])
-          Text($r('app.string.browser_keyboard_toggle'))
-            .fontSize(10)
-            .fontColor(this.live.keyboardOpen ? this.colors.onAccent : this.colors.secondary)
-            .maxLines(1)
-        }.alignItems(HorizontalAlign.Center)
-      }
-      .id('browser-takeover-keyboard')
-      .height(44)
-      .padding({ left: 10, right: 10 })
-      .borderRadius(this.colors.corner(12))
-      .backgroundColor(this.live.keyboardOpen ? this.colors.accent : this.colors.panel)
-      .onClick((): void => {
-        if (this.live.keyboardOpen) {
-          this.imeController.stopEditing();
-          this.live.dismissKeyboard();
-        } else {
-          this.live.openKeyboardManually();
-          setTimeout((): void => {
-            try {
-              this.getUIContext().getFocusController().requestFocus('browser-takeover-ime-input');
-            } catch (_) {}
-          }, 60);
-        }
-      })
-
-    }
-    .width('100%')
-    .justifyContent(FlexAlign.SpaceEvenly)
-    .padding({ top: 6, left: 12, right: 12 })
-    .backgroundColor(this.colors.surface)
-    Row({ space: 8 }) {
-      BrowserVaultButton({
-        live: this.live,
-        onOpen: (): void => {
-          this.imeController.stopEditing();
-          this.live.dismissKeyboard();
-        },
-        onNotice: (notice?: Resource): void => { this.vaultNotice = notice; }
-      })
-      Button({ type: ButtonType.Normal }) {
+      Scroll() {
         Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.checkmark_circle_fill')).fontSize(16).fontColor([this.colors.onAccent])
-          Text($r('app.string.browser_complete_handback'))
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.onAccent)
-            .maxLines(1)
-        }.alignItems(VerticalAlign.Center)
+          if (this.quickFillVaultLabel().length > 0) {
+            Button({ type: ButtonType.Normal }) {
+              Text(this.quickFillVaultLabel())
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.onAccent)
+            }
+            .height(30)
+            .padding({ left: 10, right: 10 })
+            .borderRadius(15)
+            .backgroundColor(this.colors.accent)
+            .onClick((): void => { void this.triggerQuickVaultFill(); })
+          }
+          this.quickKeyButton('Tab', 'browser-key-tab', (): void => { this.sendKey('Tab'); })
+          this.quickKeyButton('⌫', 'browser-key-backspace', (): void => { this.sendKey('Backspace'); })
+          this.quickKeyButton($r('app.string.browser_key_enter'), 'browser-key-enter', (): void => { this.sendKey('Enter'); })
+          this.quickKeyButton($r('app.string.browser_key_paste'), 'browser-key-paste', (): void => { void this.pasteFromClipboard(); })
+          this.quickKeyButton($r('app.string.browser_key_hide'), 'browser-key-hide', (): void => {
+            this.imeController.stopEditing();
+            this.live.dismissKeyboard();
+          })
+        }
+        .padding({ left: 12, right: 12, top: 6, bottom: Math.max(6, this.bottomInset) })
       }
-      .id('browser-takeover-handback')
-      .layoutWeight(1)
-      .height(44)
-      .borderRadius(this.colors.corner(12))
-      .backgroundColor(this.colors.accent)
-      .enabled(this.live.busyAction === '')
-      .onClick((): void => { void this.live.completeHandback(); })
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%')
     }
     .width('100%')
-    .padding({ top: 8, bottom: Math.max(10, this.bottomInset + 6), left: 12, right: 12 })
-    .backgroundColor(this.colors.surface)
-    .alignItems(VerticalAlign.Center)
+    .backgroundColor(this.colors.panel)
   }
 
   build() {
@@ -723,10 +906,10 @@ export struct XopcBrowserTakeoverWorkbench {
       }
 
       if (this.vaultNotice) {
-        Text(this.vaultNotice).fontSize(13).fontColor(this.colors.foreground).padding(6)
+        Text(this.vaultNotice).fontSize(13).fontColor(this.colors.foreground)
+          .padding({ left: 12, right: 12, top: 6, bottom: Math.max(8, this.bottomInset) })
           .width('100%').backgroundColor(this.colors.surface)
       }
-      this.bottomBar()
     }
     .id('browser-takeover-workbench')
     .width('100%')

@@ -74,6 +74,45 @@ export interface ExternalVaultProviderStatus {
   hint: string;
 }
 
+export interface BrowserVaultKeyProtection {
+  backend: 'os_keychain' | 'file';
+  detail: string;
+}
+
+export type BrowserVaultAuditAction =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'import_csv'
+  | 'fill_password'
+  | 'fill_totp'
+  | 'takeover_save'
+  | 'denied';
+
+export interface BrowserVaultAuditEntry {
+  id: string;
+  timestamp: number;
+  action: BrowserVaultAuditAction;
+  origin?: string;
+  credentialId?: string;
+  actorKind: string;
+  actorLabel?: string;
+  conversationId?: string;
+  outcome: 'ok' | 'denied' | 'error';
+  detail?: string;
+}
+
+export interface SaveManagedVaultPayload {
+  clientId: string;
+  epoch: number;
+  label?: string;
+  username: string;
+  password: string;
+  totpSecret?: string;
+  policy?: BrowserVaultPolicy;
+  notes?: string;
+}
+
 export { browserVaultOrigin as extractVaultOrigin } from '@xopcai/gateway-contract';
 
 export function vaultErrorText(error: unknown, zh: boolean): string {
@@ -101,6 +140,7 @@ export function vaultErrorText(error: unknown, zh: boolean): string {
 interface BrowserVaultList {
   entries: BrowserVaultEntry[];
   canManage: boolean;
+  keyProtection?: BrowserVaultKeyProtection;
 }
 
 export async function listBrowserVaultEntries(origin?: string, lease?: { conversationId: string; clientId: string; epoch: number }): Promise<BrowserVaultList> {
@@ -168,6 +208,32 @@ export async function fillManagedBrowserVaultTotp(
       body: JSON.stringify(params),
     },
   );
+  return data.payload;
+}
+
+export async function saveManagedBrowserVaultCredential(
+  conversationId: string,
+  params: SaveManagedVaultPayload,
+): Promise<BrowserVaultEntry> {
+  const data = await fetchJson<{ ok: boolean; payload: { entry: BrowserVaultEntry } }>(
+    apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/vault-save`),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    },
+  );
+  return data.payload.entry;
+}
+
+export async function fetchBrowserVaultAudit(limit = 50): Promise<{
+  entries: BrowserVaultAuditEntry[];
+  keyProtection?: BrowserVaultKeyProtection;
+}> {
+  const data = await fetchJson<{
+    ok: boolean;
+    payload: { entries: BrowserVaultAuditEntry[]; keyProtection?: BrowserVaultKeyProtection };
+  }>(apiUrl(`/api/browser/vault/audit?limit=${encodeURIComponent(String(limit))}`));
   return data.payload;
 }
 

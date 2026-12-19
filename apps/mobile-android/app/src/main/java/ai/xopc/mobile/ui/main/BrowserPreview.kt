@@ -1,7 +1,9 @@
 package ai.xopc.mobile.ui.main
 
+import ai.xopc.mobile.gateway.BrowserVaultLogin
 import ai.xopc.mobile.gateway.vaultLease
 import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
@@ -55,11 +57,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -348,7 +351,7 @@ internal fun BrowserPreviewHost(
         is ManagedBrowserFrameResult.Frame -> {
           after = result.seq
           inlineThumbnail = result.bitmap
-          delay(180)
+          delay(if (previewStatus?.status == "needs_user") 1800 else 500)
         }
         ManagedBrowserFrameResult.PrivacyPaused -> {
           inlineThumbnail = null
@@ -358,7 +361,7 @@ internal fun BrowserPreviewHost(
           inlineThumbnail = null
           break
         }
-        ManagedBrowserFrameResult.Empty -> delay(120)
+        ManagedBrowserFrameResult.Empty -> delay(if (previewStatus?.status == "needs_user") 1200 else 400)
       }
     }
   }
@@ -546,10 +549,6 @@ internal fun BrowserActivityCard(
   modifier: Modifier = Modifier,
   onBoundsChanged: ((Rect?) -> Unit)? = null,
 ) {
-  var confirmStop by remember(status.browserSessionId, status.runId) { mutableStateOf(false) }
-  if (confirmStop && onStopTask != null && status.available) {
-    BrowserStopDialog({ confirmStop = false }) { confirmStop = false; onStopTask() }
-  }
   DisposableEffect(onBoundsChanged) {
     onDispose { onBoundsChanged?.invoke(null) }
   }
@@ -559,10 +558,17 @@ internal fun BrowserActivityCard(
   val waiting = status.status == "needs_user"
   val needsSourceDevice = status.mode == "extension" && waiting
   val subtitle = rememberBrowserActivitySubtitle(status, waiting)
-  val titleText = browserActivityTitleText(status, waiting)
+  val statusBadgeText = when {
+    status.outcome == "stopped" -> "已停止"
+    status.outcome == "completed" -> "已完成"
+    status.outcome == "incomplete" -> "未完成"
+    waiting -> "需要操作"
+    status.status == "human" -> "已接管"
+    else -> "运行中"
+  }
   val openAction = if (waiting) onTakeover else onOpen
   val hasThumbnail = status.available && status.mode == "managed" && !status.privacyPaused && inlineThumbnail != null
-  val canOpenHeader = status.available && !needsSourceDevice && !status.privacyPaused && !waiting && !hasThumbnail && openAction != null
+  val canOpen = status.available && !needsSourceDevice && !status.privacyPaused && openAction != null
   val canStop = status.available && status.mode == "managed" && status.status != "ended" && onStopTask != null
   val dotColor = when {
     waiting -> attention.foreground
@@ -584,32 +590,30 @@ internal fun BrowserActivityCard(
       )
       .testTag(if (waiting) "browser-takeover-banner" else "browser-activity-card"),
   ) {
-    Column(Modifier.fillMaxWidth()) {
+    Column(
+      Modifier.fillMaxWidth().padding(12.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
       Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Row(
-          modifier = Modifier
-            .weight(1f)
-            .clip(themedCorners(10))
-            .clickable(enabled = canOpenHeader) { openAction?.invoke() },
+          modifier = Modifier.weight(1f),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Box(
             Modifier
-              .size(30.dp)
-              .background(if (waiting) attention.fill else MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+              .size(32.dp)
+              .background(if (waiting) attention.fill else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), CircleShape),
             contentAlignment = Alignment.Center,
           ) {
             Icon(
               painter = painterResource(R.drawable.action_browser_preview),
               contentDescription = null,
-              tint = if (waiting) attention.foreground else MaterialTheme.colorScheme.onSurfaceVariant,
+              tint = if (waiting) attention.foreground else MaterialTheme.colorScheme.primary,
               modifier = Modifier.size(17.dp),
             )
           }
@@ -618,14 +622,20 @@ internal fun BrowserActivityCard(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+              Text(
+                text = "浏览器",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+              )
               if (status.available && status.status != "ended") {
                 Box(Modifier.size(6.dp).background(dotColor, CircleShape))
               }
               Text(
-                text = titleText,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
+                text = statusBadgeText,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (waiting) attention.foreground else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -635,27 +645,27 @@ internal fun BrowserActivityCard(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
             }
           }
-          if (canOpenHeader) {
-            Text(
-              text = "↗",
-              style = MaterialTheme.typography.labelLarge,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
         }
         if (canStop) {
-          TextButton(
-            onClick = { confirmStop = true },
-            modifier = Modifier.height(32.dp).testTag("browser-takeover-banner-stop"),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+          Surface(
+            onClick = { onStopTask?.invoke() },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+            modifier = Modifier.testTag("browser-takeover-banner-stop"),
           ) {
-            Text(stringResource(R.string.browser_preview_stop_task_full), maxLines = 1)
+            Text(
+              text = "◉ 停止",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.error,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              maxLines = 1,
+            )
           }
         }
       }
@@ -664,7 +674,8 @@ internal fun BrowserActivityCard(
         Box(
           modifier = Modifier
             .fillMaxWidth()
-            .height(if (status.viewportPreset == "mobile") 216.dp else 172.dp)
+            .height(if (status.viewportPreset == "mobile") 210.dp else 172.dp)
+            .clip(themedCorners(10))
             .background(colorResource(R.color.browser_preview_background))
             .clickable(enabled = openAction != null) { openAction?.invoke() },
         ) {
@@ -675,34 +686,33 @@ internal fun BrowserActivityCard(
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopCenter,
           )
-          if (openAction != null) {
-            Surface(
-              shape = CircleShape,
-              color = statusColors.scrim,
-              modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-            ) {
-              Text(
-                text = "↗",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-              )
-            }
-          }
         }
       }
-      if (waiting && status.available && !needsSourceDevice && openAction != null && !status.privacyPaused) {
-        Row(
-          Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
+      if (canOpen) {
+        if (waiting) {
           Button(
-            onClick = openAction,
-            modifier = Modifier.height(36.dp).testTag("browser-takeover-banner-action"),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+            onClick = { openAction?.invoke() },
+            modifier = Modifier.fillMaxWidth().height(38.dp).testTag("browser-takeover-banner-action"),
+            shape = themedCorners(10),
           ) {
             Text(stringResource(R.string.browser_preview_takeover), maxLines = 1)
+          }
+        } else {
+          Surface(
+            onClick = { openAction?.invoke() },
+            shape = themedCorners(10),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            modifier = Modifier.fillMaxWidth().height(38.dp).testTag("browser-activity-open-tab"),
+          ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+              Text(
+                text = "打开标签页",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+              )
+            }
           }
         }
       }
@@ -718,16 +728,12 @@ internal fun FloatingBrowserActivityBar(
   onStopTask: (() -> Unit)?,
   modifier: Modifier = Modifier,
 ) {
-  var confirmStop by remember(status.browserSessionId, status.runId) { mutableStateOf(false) }
-  if (confirmStop && onStopTask != null && status.available) {
-    BrowserStopDialog({ confirmStop = false }) { confirmStop = false; onStopTask() }
-  }
   val attention = LocalAttentionColors.current
   val statusColors = LocalStatusColors.current
   val waiting = status.status == "needs_user"
   val needsSourceDevice = status.mode == "extension" && waiting
   val subtitle = rememberBrowserActivitySubtitle(status, waiting)
-  val titleText = browserActivityTitleText(status, waiting)
+  val titleText = if (waiting) "需要操作" else if (status.status == "human") "已接管" else "浏览器运行中"
   val openAction = if (waiting) onTakeover else onOpen
   val canOpen = status.available && !needsSourceDevice && !status.privacyPaused && openAction != null
   val canStop = status.available && status.mode == "managed" && status.status != "ended" && onStopTask != null
@@ -758,13 +764,13 @@ internal fun FloatingBrowserActivityBar(
         Box(
           Modifier
             .size(28.dp)
-            .background(if (waiting) attention.fill else MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+            .background(if (waiting) attention.fill else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), CircleShape),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
             painter = painterResource(R.drawable.action_browser_preview),
             contentDescription = null,
-            tint = if (waiting) attention.foreground else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (waiting) attention.foreground else MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(16.dp),
           )
         }
@@ -793,31 +799,30 @@ internal fun FloatingBrowserActivityBar(
             )
           }
         }
-        if (canOpen && !waiting) {
-          Text(
-            text = "↗",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
       }
-      if (waiting && canOpen) {
+      if (canOpen) {
         Button(
-          onClick = openAction,
+          onClick = { openAction?.invoke() },
           modifier = Modifier.height(32.dp),
           contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
         ) {
-          Text(stringResource(R.string.browser_preview_takeover), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+          Text(if (waiting) "接管" else "打开", style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
       }
       if (canStop) {
-        TextButton(
-          onClick = { confirmStop = true },
-          modifier = Modifier.height(32.dp),
-          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-          colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        Surface(
+          onClick = { onStopTask?.invoke() },
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
         ) {
-          Text(stringResource(R.string.browser_preview_stop_task_full), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+          Text(
+            text = "◉ 停止",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            maxLines = 1,
+          )
         }
       }
     }
@@ -882,7 +887,6 @@ private fun AndroidManagedBrowserPreview(
   var dragMode by remember { mutableStateOf(false) }
   var reticlePos by remember { mutableStateOf<Offset?>(null) }
   var fingerPos by remember { mutableStateOf<Offset?>(null) }
-  var stopConfirmOpen by remember(status?.browserSessionId, status?.runId) { mutableStateOf(false) }
 
   // Seamless hidden IME state
   val imeFocusRequester = remember { FocusRequester() }
@@ -1124,7 +1128,6 @@ private fun AndroidManagedBrowserPreview(
 
   fun performStopTask() {
     if (busy) return
-    stopConfirmOpen = false
     val target = status?.takeIf { !it.browserSessionId.isNullOrBlank() } ?: return
     busy = true
     hideKeyboard()
@@ -1533,12 +1536,40 @@ private fun AndroidManagedBrowserPreview(
   val reticleOffsetPx = with(density) { 48.dp.toPx() }
 
   if (ownControl) {
+    var preloadedVaultLogins by remember(vaultLease) { mutableStateOf<List<BrowserVaultLogin>>(emptyList()) }
+    var editingAddress by remember { mutableStateOf(false) }
+    var addressDraft by remember { mutableStateOf("") }
+    val addressFocusRequester = remember { FocusRequester() }
+    var overflowMenuOpen by remember { mutableStateOf(false) }
+    var copiedUrl by remember { mutableStateOf(false) }
+
+    LaunchedEffect(editingAddress) {
+      if (editingAddress) {
+        runCatching { addressFocusRequester.requestFocus() }
+        keyboardController?.show()
+      }
+    }
+
+    LaunchedEffect(vaultLease) {
+      val lease = vaultLease
+      preloadedVaultLogins = if (lease != null) {
+        runCatching { access.vaultLogins(gatewayId, lease) }.getOrDefault(emptyList())
+      } else {
+        emptyList()
+      }
+    }
+
     if (vaultOpen && vaultLease != null) {
       key(vaultLease) {
         BrowserVaultSheet(
           origin = vaultLease.origin,
           load = { access.vaultLogins(gatewayId, vaultLease) },
           fill = { id, otp -> access.vaultFill(gatewayId, vaultLease, id, otp) },
+          save = { label, username, password, totpSecret, policy ->
+            val saved = access.vaultSaveDuringTakeover(gatewayId, vaultLease, label, username, password, totpSecret, policy)
+            preloadedVaultLogins = listOf(saved) + preloadedVaultLogins
+            saved
+          },
           onSuccess = { notice, end ->
             expiry = end
             seconds = end?.let { ((it - SystemClock.elapsedRealtime() + 999) / 1000).toInt() } ?: 0
@@ -1552,6 +1583,7 @@ private fun AndroidManagedBrowserPreview(
     val trustedUrl = remember(status?.url, selection.title) {
       extractTrustedHost(status?.url.orEmpty()).ifBlank { selection.title }
     }
+    val tabs = status?.tabs.orEmpty()
     val imeKeyboardType = when (remoteFocus?.inputType) {
       "password" -> KeyboardType.Password
       "email" -> KeyboardType.Email
@@ -1559,6 +1591,49 @@ private fun AndroidManagedBrowserPreview(
       "number" -> KeyboardType.Number
       "url" -> KeyboardType.Uri
       else -> KeyboardType.Text
+    }
+    val quickFillLabel = remember(vaultLease, preloadedVaultLogins, remoteFocus) {
+      if (vaultLease == null || preloadedVaultLogins.isEmpty()) return@remember null
+      val f = remoteFocus ?: return@remember null
+      if (!f.editable) return@remember null
+      if (f.autocomplete == "one-time-code") {
+        return@remember if (preloadedVaultLogins.any { it.hasTotp }) "🔑 填入 2FA" else null
+      }
+      val isCred = f.inputType == "password" || f.inputType == "email" ||
+        f.autocomplete in setOf("username", "current-password", "new-password", "email")
+      if (!isCred) return@remember null
+      if (preloadedVaultLogins.size == 1) "🔑 ${preloadedVaultLogins.first().hint}" else "🔑 凭据库 (${preloadedVaultLogins.size})"
+    }
+
+    fun triggerQuickVaultFill() {
+      val lease = vaultLease ?: return
+      val isOtp = remoteFocus?.autocomplete == "one-time-code"
+      val candidates = if (isOtp) preloadedVaultLogins.filter { it.hasTotp } else preloadedVaultLogins
+      if (candidates.size != 1) {
+        hideKeyboard()
+        vaultOpen = true
+        return
+      }
+      val single = candidates.first()
+      scope.launch {
+        val auth = authenticateBrowserVaultBiometric(
+          context = context,
+          title = if (isOtp) "验证身份以填入 2FA 验证码" else "验证身份以填充账号密码",
+          subtitle = "${single.label} · ${lease.origin}",
+        )
+        if (auth != BiometricGateResult.Authenticated) return@launch
+        val start = SystemClock.elapsedRealtime()
+        runCatching { access.vaultFill(gatewayId, lease, single.id, isOtp) }.onSuccess { result ->
+          if (isOtp && result.code) {
+            expiry = start + result.seconds * 1000L
+            seconds = result.seconds
+            vaultNotice = R.string.browser_vault_code
+          } else if (result.password || result.user) {
+            expiry = null
+            vaultNotice = if (result.password) R.string.browser_vault_filled else R.string.browser_vault_user
+          }
+        }
+      }
     }
 
     Surface(
@@ -1629,86 +1704,290 @@ private fun AndroidManagedBrowserPreview(
           )
         }
 
-        // Top Bar: Back, Reload, Trusted URL/Domain (+ zoom reset pill), Pause, Stop Task.
+        // Muse Top Action Header: 2-line status + copy URL | direct red Stop | blue Hand back | Close ×
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Column(
+            modifier = Modifier
+              .weight(1f)
+              .clip(themedCorners(8))
+              .clickable {
+                val url = status?.url.orEmpty()
+                if (url.isNotBlank()) {
+                  scope.launch {
+                    runCatching { clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(ClipData.newPlainText("url", url))) }
+                    copiedUrl = true
+                    delay(1500)
+                    copiedUrl = false
+                  }
+                }
+              },
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+          ) {
+            Text(
+              text = "已接管浏览器",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+            )
+            Text(
+              text = if (copiedUrl) "已复制链接" else "你正在控制 · $trustedUrl",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Surface(
+            onClick = { if (!busy) performStopTask() },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+          ) {
+            Text(
+              text = "◉ 停止",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.error,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+          }
+          Button(
+            onClick = { completeHandback() },
+            enabled = !busy,
+            modifier = Modifier.height(34.dp).testTag("managed-browser-handback"),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+          ) {
+            Text("交还控制权", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+          }
+          IconButton(
+            onClick = { releaseControl() },
+            modifier = Modifier.size(32.dp),
+          ) {
+            Text("✕", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
+
+        // Compact Multi-Tab Strip
+        if (tabs.isNotEmpty()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .background(MaterialTheme.colorScheme.surfaceContainerLow)
+              .horizontalScroll(rememberScrollState())
+              .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            tabs.forEach { tab ->
+              Surface(
+                onClick = { sendManagedEvent(BrowserManagedInputEvents.tab("activate", tab.id)) },
+                shape = CircleShape,
+                color = if (tab.active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Text(
+                    text = tab.displayLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (tab.active) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (tab.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                  )
+                  if (tabs.size > 1) {
+                    Text(
+                      text = "×",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.clickable {
+                        sendManagedEvent(BrowserManagedInputEvents.tab("close", tab.id))
+                      },
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // Address Bar Row: Back, Reload, Editable URL, Vault Badge, Overflow ⋯ Menu
         Row(
           modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .padding(horizontal = 6.dp, vertical = 4.dp),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(2.dp),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           IconButton(
             onClick = { sendManagedEvent(BrowserManagedInputEvents.navigate("back")) },
-            modifier = Modifier.size(38.dp),
+            modifier = Modifier.size(34.dp),
           ) {
             Icon(
               painter = painterResource(R.drawable.action_back),
               contentDescription = stringResource(R.string.browser_preview_back),
-              modifier = Modifier.size(19.dp),
+              modifier = Modifier.size(18.dp),
             )
           }
           IconButton(
             onClick = { sendManagedEvent(BrowserManagedInputEvents.navigate("reload")) },
-            modifier = Modifier.size(38.dp),
+            modifier = Modifier.size(34.dp),
           ) {
             Icon(
               painter = painterResource(R.drawable.action_refresh),
               contentDescription = stringResource(R.string.browser_preview_reload),
-              modifier = Modifier.size(19.dp),
+              modifier = Modifier.size(18.dp),
             )
           }
           Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainer,
-            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+            modifier = Modifier
+              .weight(1f)
+              .clickable {
+                if (!editingAddress) {
+                  addressDraft = status?.url.orEmpty()
+                  editingAddress = true
+                }
+              },
           ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Text(
-                text = trustedUrl,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              if (zoom > 1.02f) {
-                Surface(
-                  shape = CircleShape,
-                  color = MaterialTheme.colorScheme.primaryContainer,
-                  modifier = Modifier.clickable {
-                    zoom = 1f
-                    panX = 0f
-                    panY = 0f
-                  },
-                ) {
-                  Text(
-                    text = String.format(Locale.US, "%.1fx", zoom),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                  )
+            if (editingAddress) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                BasicTextField(
+                  value = addressDraft,
+                  onValueChange = { addressDraft = it },
+                  singleLine = true,
+                  textStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                  keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                  keyboardActions = KeyboardActions(
+                    onGo = {
+                      val trimmed = addressDraft.trim()
+                      if (trimmed.isNotEmpty()) {
+                        val url = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+                        sendManagedEvent(BrowserManagedInputEvents.navigateGoto(url))
+                      }
+                      editingAddress = false
+                    },
+                  ),
+                  modifier = Modifier.weight(1f).focusRequester(addressFocusRequester),
+                )
+                Text(
+                  text = "✕",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.clickable { editingAddress = false },
+                )
+              }
+            } else {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Text(
+                  text = trustedUrl,
+                  modifier = Modifier.weight(1f),
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (zoom > 1.02f) {
+                  Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.clickable {
+                      zoom = 1f
+                      panX = 0f
+                      panY = 0f
+                    },
+                  ) {
+                    Text(
+                      text = String.format(Locale.US, "%.1fx", zoom),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                  }
                 }
               }
             }
           }
-          TextButton(
-            onClick = { releaseControl() },
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-          ) {
-            Text(stringResource(R.string.browser_preview_pause_control), style = MaterialTheme.typography.labelMedium)
+          if (vaultLease != null) {
+            Surface(
+              onClick = { hideKeyboard(); vaultOpen = true },
+              shape = CircleShape,
+              color = if (preloadedVaultLogins.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+              modifier = Modifier.testTag("browser-vault"),
+            ) {
+              Text(
+                text = if (preloadedVaultLogins.isNotEmpty()) "🔑 ${preloadedVaultLogins.size}" else "🔑",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (preloadedVaultLogins.isNotEmpty()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              )
+            }
           }
-          TextButton(
-            enabled = !busy,
-            onClick = { stopConfirmOpen = true },
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-          ) {
-            Text(stringResource(R.string.browser_preview_stop_task), style = MaterialTheme.typography.labelMedium)
+          Box {
+            IconButton(
+              onClick = { overflowMenuOpen = true },
+              modifier = Modifier.size(34.dp),
+            ) {
+              Text("⋯", style = MaterialTheme.typography.titleMedium)
+            }
+            DropdownMenu(expanded = overflowMenuOpen, onDismissRequest = { overflowMenuOpen = false }) {
+              DropdownMenuItem(
+                text = {
+                  Text(if (isMobilePreset) "切换为桌面视图" else "切换为移动视图")
+                },
+                onClick = {
+                  overflowMenuOpen = false
+                  toggleViewportPreset()
+                },
+              )
+              DropdownMenuItem(
+                text = { Text(if (imeVisible) "收起键盘" else "呼出键盘") },
+                onClick = {
+                  overflowMenuOpen = false
+                  if (imeVisible) hideKeyboard() else showKeyboard(manual = true)
+                },
+              )
+              DropdownMenuItem(
+                text = { Text(if (dragMode) "关闭滑块拖拽模式" else "开启滑块拖拽模式") },
+                onClick = {
+                  overflowMenuOpen = false
+                  dragMode = !dragMode
+                  if (!dragMode) {
+                    reticlePos = null
+                    fingerPos = null
+                  }
+                },
+              )
+              if (zoom > 1.02f) {
+                DropdownMenuItem(
+                  text = { Text("重置缩放") },
+                  onClick = {
+                    overflowMenuOpen = false
+                    zoom = 1f
+                    panX = 0f
+                    panY = 0f
+                  },
+                )
+              }
+            }
           }
         }
 
@@ -1962,7 +2241,7 @@ private fun AndroidManagedBrowserPreview(
           }
         }
 
-        // Compact IME Accessory Bar (shown when keyboard is open or remote input is focused).
+        // Compact IME Accessory Bar with 1-Tap Vault Quick-Fill pill
         if (imeVisible || remoteFocus?.editable == true) {
           Row(
             modifier = Modifier
@@ -1973,6 +2252,21 @@ private fun AndroidManagedBrowserPreview(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
+            quickFillLabel?.let { label ->
+              Surface(
+                onClick = { triggerQuickVaultFill() },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+              ) {
+                Text(
+                  text = label,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onPrimary,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+              }
+            }
             AccessoryKeyChip(stringResource(R.string.browser_preview_key_tab)) {
               sendManagedEvent(BrowserManagedInputEvents.key("Tab"))
             }
@@ -1998,53 +2292,9 @@ private fun AndroidManagedBrowserPreview(
           }
         }
 
-        // Bottom Bar: [Viewport toggle] [Drag/Slider mode] [Keyboard] [Done, continue task]
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            WorkbenchToggleChip(
-              label = stringResource(
-                if (isMobilePreset) R.string.browser_preview_viewport_mobile
-                else R.string.browser_preview_viewport_desktop,
-              ),
-              active = false,
-              enabled = !busy,
-              onClick = { toggleViewportPreset() },
-              modifier = Modifier.weight(1f),
-            )
-            WorkbenchToggleChip(
-              label = stringResource(R.string.browser_preview_drag_mode),
-              active = dragMode,
-              enabled = !busy,
-              onClick = {
-                dragMode = !dragMode
-                if (!dragMode) {
-                  reticlePos = null
-                  fingerPos = null
-                }
-              },
-              modifier = Modifier.weight(1f),
-            )
-            WorkbenchToggleChip(
-              label = stringResource(R.string.browser_preview_keyboard),
-              active = imeVisible,
-              enabled = !busy,
-              onClick = {
-                if (imeVisible) hideKeyboard() else showKeyboard(manual = true)
-              },
-              modifier = Modifier.weight(1f),
-            )
-          }
-          vaultNotice?.let { message ->
+        // Compact Vault status notice (no bloated 2-row bottom toolbar)
+        vaultNotice?.let { message ->
+          Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
             Text(
               when {
                 expiry == null -> stringResource(message)
@@ -2052,32 +2302,11 @@ private fun AndroidManagedBrowserPreview(
                 else -> stringResource(R.string.browser_vault_expired)
               },
               style = MaterialTheme.typography.bodySmall,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             )
-          }
-          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (vaultLease != null) {
-              WorkbenchToggleChip(
-                label = stringResource(R.string.browser_vault_title),
-                active = false,
-                enabled = !busy,
-                onClick = { hideKeyboard(); vaultOpen = true },
-                modifier = Modifier.weight(1f).height(48.dp).testTag("browser-vault"),
-              )
-            }
-            Button(
-              onClick = { completeHandback() },
-              enabled = !busy,
-              modifier = Modifier.weight(2f).height(48.dp).testTag("managed-browser-handback"),
-            ) {
-              Text(stringResource(R.string.browser_preview_handback))
-            }
           }
         }
       }
-    }
-
-    if (stopConfirmOpen) {
-      BrowserStopDialog({ stopConfirmOpen = false }) { performStopTask() }
     }
     return
   }
@@ -2121,34 +2350,6 @@ private fun AccessoryKeyChip(label: String, onClick: () -> Unit) {
       color = MaterialTheme.colorScheme.onSurface,
       modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
     )
-  }
-}
-
-@Composable
-private fun WorkbenchToggleChip(
-  label: String,
-  active: Boolean,
-  enabled: Boolean,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  Surface(
-    onClick = onClick,
-    enabled = enabled,
-    shape = themedCorners(10),
-    color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-    modifier = modifier.height(44.dp),
-  ) {
-    Box(Modifier.fillMaxSize().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
   }
 }
 
@@ -2438,26 +2639,4 @@ internal fun BrowserPreviewWindow(
       }
     }
   }
-}
-
-@Composable
-private fun BrowserStopDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(stringResource(R.string.browser_preview_stop_confirm_title)) },
-    text = { Text(stringResource(R.string.browser_preview_stop_confirm_body)) },
-    confirmButton = {
-      TextButton(
-        onClick = onConfirm,
-        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-      ) {
-        Text(stringResource(R.string.browser_preview_stop_confirm_action))
-      }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) {
-        Text(stringResource(R.string.browser_preview_cancel))
-      }
-    },
-  )
 }

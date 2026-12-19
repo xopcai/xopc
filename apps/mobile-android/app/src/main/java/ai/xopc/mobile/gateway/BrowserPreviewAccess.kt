@@ -22,6 +22,20 @@ internal data class RemoteFocusInfo(
   val rect: NormalizedRect? = null,
 )
 
+internal data class BrowserTabSummary(
+  val id: String,
+  val title: String,
+  val url: String,
+  val active: Boolean,
+) {
+  val displayLabel: String
+    get() {
+      val host = runCatching { java.net.URI(url).host }.getOrNull().orEmpty().removePrefix("www.")
+      if (host.isNotBlank()) return host
+      return title.trim().ifBlank { "Browser" }
+    }
+}
+
 internal data class BrowserPreviewStatus(
   val available: Boolean,
   val mode: String = "extension",
@@ -47,6 +61,7 @@ internal data class BrowserPreviewStatus(
   val vaultOrigin: String? = null,
   val privacyPaused: Boolean = false,
   val focus: RemoteFocusInfo? = null,
+  val tabs: List<BrowserTabSummary> = emptyList(),
 )
 
 internal fun parseRemoteFocusInfo(json: JSONObject?): RemoteFocusInfo? {
@@ -105,7 +120,26 @@ internal fun parseBrowserPreviewStatus(json: JSONObject): BrowserPreviewStatus {
     vaultOrigin = json.optString("vaultOrigin").takeIf { it.isNotBlank() && it != "null" },
     privacyPaused = json.optBoolean("privacyPaused"),
     focus = parseRemoteFocusInfo(json.optJSONObject("focus")),
+    tabs = parseBrowserTabs(json.optJSONArray("tabs")),
   )
+}
+
+private fun parseBrowserTabs(array: org.json.JSONArray?): List<BrowserTabSummary> {
+  if (array == null) return emptyList()
+  return buildList {
+    for (i in 0 until array.length()) {
+      val row = array.optJSONObject(i) ?: continue
+      val id = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+      add(
+        BrowserTabSummary(
+          id = id,
+          title = row.optString("title"),
+          url = row.optString("url"),
+          active = row.optBoolean("active"),
+        ),
+      )
+    }
+  }
 }
 
 internal object BrowserManagedInputEvents {
@@ -141,6 +175,12 @@ internal object BrowserManagedInputEvents {
   fun key(key: String): JSONObject = JSONObject().put("kind", "key").put("key", key)
 
   fun navigate(action: String): JSONObject = JSONObject().put("kind", "navigate").put("action", action)
+
+  fun navigateGoto(url: String): JSONObject =
+    JSONObject().put("kind", "navigate").put("action", "goto").put("url", url.take(2048))
+
+  fun tab(action: String, tabId: String): JSONObject =
+    JSONObject().put("kind", "tab").put("action", action).put("tabId", tabId)
 }
 
 internal sealed interface ManagedBrowserFrameResult {
@@ -194,6 +234,131 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
       val result = JSONObject(raw).getJSONObject("payload")
       BrowserVaultResult(result.optBoolean("filledUsername"), result.optBoolean("filledPassword"),
         result.optBoolean("filled"), result.optInt("remainingSeconds"))
+    }
+
+  suspend fun vaultSaveDuringTakeover(
+    gatewayId: String,
+    lease: BrowserVaultLease,
+    label: String?,
+    username: String,
+    password: String,
+    totpSecret: String?,
+    policy: String,
+  ): BrowserVaultLogin =
+    runInterruptible(Dispatchers.IO) {
+      val body = JSONObject()
+        .put("clientId", lease.clientId)
+        .put("epoch", lease.epoch)
+        .put("username", username)
+        .put("password", password)
+        .put("policy", policy)
+        .apply {
+          if (!label.isNullOrBlank()) put("label", label.trim())
+          if (!totpSecret.isNullOrBlank()) put("totpSecret", totpSecret.trim())
+        }
+      val raw = gateway.request(
+        "/api/browser/managed/${lease.conversationId}/vault-save",
+        method = "POST",
+        body = body.toString(),
+        expectedGatewayId = gatewayId,
+      )
+      val row = JSONObject(raw).getJSONObject("payload").getJSONObject("entry")
+      BrowserVaultLogin(
+        id = row.getString("id"),
+        label = row.getString("label"),
+        hint = row.getString("usernameHint"),
+        hasTotp = row.optBoolean("hasTotp"),
+        origin = row.optString("origin", lease.origin),
+        policy = row.optString("policy", policy),
+      )
+    }
+
+  suspend fun vaultListAll(gatewayId: String): BrowserVaultListPayload =
+    runInterruptible(Dispatchers.IO) {
+      val raw = gateway.request("/api/browser/vault", expectedGatewayId = gatewayId)
+      val payload = JSONObject(raw).getJSONObject("payload")
+      val entriesArray = payload.getJSONArray("entries")
+      val entries = buildList {
+        for (i in 0 until entriesArray.length()) {
+          val row = entriesArray.getJSONObject(i)
+          add(
+            BrowserVaultLogin(
+              id = row.getString("id"),
+              label = row.getString("label"),
+              hint = row.getString("usernameHint"),
+              hasTotp = row.optBoolean("hasTotp"),
+              origin = row.optString("origin"),
+              policy = row.optString("policy", "ask"),
+            ),
+          )
+        }
+      }
+      val kp = payload.optJSONObject("keyProtection")?.let {
+        BrowserVaultKeyProtection(it.optString("backend", "file"), it.optString("detail"))
+      }
+      BrowserVaultListPayload(
+        entries = entries,
+        canManage = payload.optBoolean("canManage", false),
+        keyProtection = kp,
+      )
+    }
+
+  suspend fun vaultCreate(
+    gatewayId: String,
+    origin: String,
+    label: String?,
+    username: String,
+    password: String,
+    totpSecret: String?,
+    policy: String,
+  ): BrowserVaultLogin =
+    runInterruptible(Dispatchers.IO) {
+      val body = JSONObject()
+        .put("origin", origin)
+        .put("username", username)
+        .put("password", password)
+        .put("policy", policy)
+        .apply {
+          if (!label.isNullOrBlank()) put("label", label.trim())
+          if (!totpSecret.isNullOrBlank()) put("totpSecret", totpSecret.trim())
+        }
+      val raw = gateway.request("/api/browser/vault", method = "POST", body = body.toString(), expectedGatewayId = gatewayId)
+      val row = JSONObject(raw).getJSONObject("payload").getJSONObject("entry")
+      BrowserVaultLogin(
+        id = row.getString("id"),
+        label = row.getString("label"),
+        hint = row.getString("usernameHint"),
+        hasTotp = row.optBoolean("hasTotp"),
+        origin = row.optString("origin", origin),
+        policy = row.optString("policy", policy),
+      )
+    }
+
+  suspend fun vaultDelete(gatewayId: String, id: String) {
+    runInterruptible(Dispatchers.IO) {
+      gateway.request("/api/browser/vault/$id", method = "DELETE", expectedGatewayId = gatewayId)
+    }
+  }
+
+  suspend fun vaultAudit(gatewayId: String, limit: Int = 50): List<BrowserVaultAuditEntry> =
+    runInterruptible(Dispatchers.IO) {
+      val raw = gateway.request("/api/browser/vault/audit?limit=$limit", expectedGatewayId = gatewayId)
+      val entries = JSONObject(raw).getJSONObject("payload").getJSONArray("entries")
+      buildList {
+        for (i in 0 until entries.length()) {
+          val row = entries.getJSONObject(i)
+          add(
+            BrowserVaultAuditEntry(
+              id = row.getString("id"),
+              timestamp = row.optLong("timestamp", 0L),
+              action = row.optString("action"),
+              origin = row.optString("origin").takeIf { it.isNotBlank() && it != "null" },
+              actorLabel = row.optString("actorLabel").takeIf { it.isNotBlank() && it != "null" },
+              outcome = row.optString("outcome", "ok"),
+            ),
+          )
+        }
+      }
     }
 
   suspend fun managedTakeover(
@@ -379,7 +544,28 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
 }
 
 internal data class BrowserVaultLease(val origin: String, val conversationId: String, val clientId: String, val epoch: Int)
-internal data class BrowserVaultLogin(val id: String, val label: String, val hint: String, val hasTotp: Boolean)
+internal data class BrowserVaultLogin(
+  val id: String,
+  val label: String,
+  val hint: String,
+  val hasTotp: Boolean,
+  val origin: String = "",
+  val policy: String = "ask",
+)
+internal data class BrowserVaultKeyProtection(val backend: String, val detail: String)
+internal data class BrowserVaultListPayload(
+  val entries: List<BrowserVaultLogin>,
+  val canManage: Boolean,
+  val keyProtection: BrowserVaultKeyProtection?,
+)
+internal data class BrowserVaultAuditEntry(
+  val id: String,
+  val timestamp: Long,
+  val action: String,
+  val origin: String?,
+  val actorLabel: String?,
+  val outcome: String,
+)
 internal data class BrowserVaultResult(val user: Boolean, val password: Boolean, val code: Boolean, val seconds: Int)
 
 internal fun BrowserPreviewStatus.vaultLease(conversationId: String, clientId: String): BrowserVaultLease? {

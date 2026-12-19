@@ -21,6 +21,7 @@ import { userErrorMessage } from '../common/userError';
 import { formatCacheBytes } from '../common/mobileCacheCore';
 import { mobileCacheService, XopcMobileCacheService } from '../service/mobileCacheService';
 import { XopcStorageSettingsView } from './StorageSettingsView';
+import { XopcBrowserVaultSettingsView } from './BrowserVaultSettingsView';
 
 @ComponentV2
 struct XopcPreferenceOption {
@@ -85,6 +86,7 @@ export struct XopcSettingsView {
       case 'appearance': return $r('app.string.appearance');
       case 'notifications': return $r('app.string.notifications');
       case 'storage': return $r('app.string.settings_storage_cache');
+      case 'browser-vault': return $r('app.string.browser_vault_title');
       default: return $r('app.string.settings');
     }
   }
@@ -257,6 +259,8 @@ export struct XopcSettingsView {
         XopcHubRow({ heading: $r('app.string.ms_title'), symbol: $r('sys.symbol.rectangle_stack'),
           onOpen: (): void => { this.onNavigate({ page: 'model-settings', itemId: '' }); } }).id('settings-models')
       }
+      XopcHubRow({ heading: $r('app.string.browser_vault_title'), symbol: $r('sys.symbol.lock'),
+        onOpen: (): void => { this.onOpenSection('browser-vault'); } }).id('settings-browser-vault')
       XopcHubRow({ heading: $r('app.string.notifications'), trailingValue: this.notificationStatus(),
         symbol: $r('sys.symbol.bell'), onOpen: (): void => { this.onOpenSection('notifications'); } }).id('settings-notifications')
     }
@@ -338,6 +342,8 @@ export struct XopcSettingsView {
             this.notificationPreferences()
           } else if (this.section === 'storage') {
             XopcStorageSettingsView()
+          } else if (this.section === 'browser-vault') {
+            XopcBrowserVaultSettingsView()
           }
           if (this.error) { Text(userErrorMessage(this.error, 'save')).fontColor(this.colors.danger).margin({ top: 16 }) }
         }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: XOPC_PAGE_HEADER_HEIGHT_VP, bottom: 24 }).alignItems(HorizontalAlign.Start)

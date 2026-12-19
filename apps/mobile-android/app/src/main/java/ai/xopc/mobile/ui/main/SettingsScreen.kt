@@ -70,6 +70,7 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
   onOpenStorage: () -> Unit = {},
   cacheManager: MobileCacheManager? = null,
   onOpenModelSettings: (() -> Unit)? = null,
+  onOpenBrowserVault: (() -> Unit)? = null,
   onOpenAppAbout: () -> Unit = {}, onOpenAbout: () -> Unit = {},
   assistantSettings: @Composable () -> Unit = {},
   notifications: @Composable () -> Unit = {},
@@ -197,6 +198,9 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
             if (profile != null) stringResource(R.string.settings_active_gateway) else "", true, onOpenGateways)
           if (profile != null && onOpenModelSettings != null) {
             SettingsRow(stringResource(R.string.ms_title), "", true, onOpenModelSettings, "settings-models")
+          }
+          if (profile != null && onOpenBrowserVault != null) {
+            SettingsRow("浏览器凭据库", "", true, onOpenBrowserVault, "settings-browser-vault")
           }
           onOpenNotifications?.let {
             SettingsRow(stringResource(R.string.push_title), "", true, it, "settings-notifications")

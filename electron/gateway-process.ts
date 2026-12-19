@@ -16,6 +16,7 @@ import type { GatewayBindMode } from '../src/config/schema.js';
 import { assertGatewayCompatibility, GATEWAY_PROTOCOL_INCOMPATIBLE } from './gateway-compatibility.js';
 import { resolvePackagedAppPath } from './packaged-app-path.js';
 import { LocalGatewayConnectionRegistry, localGatewayOrigin, type GatewayConnectionCredentials } from './gateway/local-connection.js';
+import { resolveElectronVaultKeyEnv } from './vault-key.js';
 
 import {
   GatewayStartupError,
@@ -465,6 +466,7 @@ export function spawnGatewayProcess(opts: GatewayProcessOptions): ChildProcess {
         ...(!isPackaged && process.env.NODE_ENV === 'development' ? { NODE_ENV: 'production' } : {}),
         XOPC_SERVICE_MARKER: 'electron',
         [EMBEDDED_BROWSER_LAUNCH_ENV]: launchSecret,
+        ...(resolveElectronVaultKeyEnv(dirname(opts.configPath)) ?? {}),
         XOPC_STATE_DIR: dirname(opts.configPath),
         XOPC_CONFIG_PATH: opts.configPath,
         XOPC_GATEWAY_DIAGNOSTIC_PATH: join(logDir, 'gateway-process.log'),

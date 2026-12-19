@@ -464,7 +464,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
             <span>{zh ? '使用已有登录' : 'Use existing login'}</span>
           </button>
         ) : null}
-        {loginOrigin && api?.siteLogin ? <button type="button" className={control} aria-expanded={showSiteLogin}
+        {!isManagedTab && !managedActive && loginOrigin && api?.siteLogin ? <button type="button" className={control} aria-expanded={showSiteLogin}
           aria-label={zh ? '保存和填写网站登录凭据' : 'Saved site login'} onClick={() => setShowSiteLogin(value => !value)}>
           <KeyRound className="size-3.5" aria-hidden />
         </button> : null}
@@ -497,7 +497,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
         <button type="button" className={control} aria-label={zh ? '在系统浏览器打开' : 'Open in system browser'} disabled={!state?.url} onClick={() => { if (state?.url) void window.electronAPI?.shell?.openExternalUrl(state.url).catch((e) => setError(e instanceof Error ? e.message : String(e))); }}><ExternalLink className="size-3.5" /></button>
       </form>
 
-      {showSiteLogin && loginOrigin && state && api?.siteLogin ? <BrowserSiteLogin key={loginOrigin}
+      {!isManagedTab && !managedActive && showSiteLogin && loginOrigin && state && api?.siteLogin ? <BrowserSiteLogin key={loginOrigin}
         tabId={state.id} origin={loginOrigin} send={api.siteLogin} zh={zh} /> : null}
 
       {embeddedWait ? (

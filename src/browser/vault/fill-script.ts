@@ -1,8 +1,17 @@
 // Self-contained page expressions must not capture Node or bundler helpers.
 // Leave focus alone: a programmatic focus opens the remote controller's keyboard.
 const fillExpr = `((payload) => {
-  if (window !== window.top || location.origin !== payload.origin) {
+  if (location.origin !== payload.origin) {
     return { filledUsername: false, filledPassword: false };
+  }
+  if (window !== window.top) {
+    try {
+      if (window.top.location.origin !== payload.origin) {
+        return { filledUsername: false, filledPassword: false };
+      }
+    } catch {
+      return { filledUsername: false, filledPassword: false };
+    }
   }
   const isVisible = (el) => {
     if (!el || el.disabled || el.readOnly) return false;
@@ -10,6 +19,16 @@ const fillExpr = `((payload) => {
     if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return false;
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
+  };
+  const collectInputs = (root, depth = 0, out = []) => {
+    if (!root || depth > 6) return out;
+    const nodes = root.querySelectorAll ? root.querySelectorAll('*') : [];
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (node.tagName === 'INPUT' && isVisible(node)) out.push(node);
+      if (node.shadowRoot) collectInputs(node.shadowRoot, depth + 1, out);
+    }
+    return out;
   };
   const setVal = (el, val) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -19,19 +38,21 @@ const fillExpr = `((payload) => {
     el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
     return true;
   };
-  const allInputs = Array.from(document.querySelectorAll('input')).filter(isVisible);
+  const allInputs = collectInputs(document);
   const passwordCandidates = allInputs.filter((el) => {
     const type = (el.getAttribute('type') || el.type || '').toLowerCase();
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     return type === 'password' && !/new-password|one-time-code/.test(ac);
   });
-  const passwordField = passwordCandidates.find((el) => el.autocomplete === 'current-password')
+  const passwordField = passwordCandidates.find((el) => (el.getAttribute('autocomplete') || '').toLowerCase().includes('current-password'))
     || (passwordCandidates.length === 1 ? passwordCandidates[0] : undefined);
   if (!passwordField && allInputs.some(el => el.type === 'password' || el.autocomplete === 'new-password')) {
     return { filledUsername: false, filledPassword: false };
   }
-  const scope = passwordField?.form || passwordField?.closest('form, [role="dialog"], main, section') || document;
-  const scopeInputs = Array.from(scope.querySelectorAll('input')).filter(isVisible);
+  const scope = passwordField?.form
+    || passwordField?.closest('form, [role="dialog"], main, section')
+    || (passwordField?.getRootNode && passwordField.getRootNode() instanceof ShadowRoot ? passwordField.getRootNode() : document);
+  const scopeInputs = collectInputs(scope);
   const excludedUserRe = /captcha|verify|code|otp|sms|search|query|验证码|校验码|搜索/i;
   const preferredUserRe = /user|account|login|email|mail|phone|mobile|tel|^id$|账号|用户名|手机|邮箱/i;
   const userCandidates = scopeInputs.filter((el) => {
@@ -61,8 +82,17 @@ export function credentialFillScript(origin: string, credentials: { username: st
 }
 
 const totpExpr = `((payload) => {
-  if (window !== window.top || location.origin !== payload.origin) {
+  if (location.origin !== payload.origin) {
     return { filled: false };
+  }
+  if (window !== window.top) {
+    try {
+      if (window.top.location.origin !== payload.origin) {
+        return { filled: false };
+      }
+    } catch {
+      return { filled: false };
+    }
   }
   const isVisible = (el) => {
     if (!el || el.disabled || el.readOnly) return false;
@@ -70,6 +100,16 @@ const totpExpr = `((payload) => {
     if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return false;
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
+  };
+  const collectInputs = (root, depth = 0, out = []) => {
+    if (!root || depth > 6) return out;
+    const nodes = root.querySelectorAll ? root.querySelectorAll('*') : [];
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (node.tagName === 'INPUT' && isVisible(node)) out.push(node);
+      if (node.shadowRoot) collectInputs(node.shadowRoot, depth + 1, out);
+    }
+    return out;
   };
   const setVal = (el, val) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -79,15 +119,16 @@ const totpExpr = `((payload) => {
     el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
     return true;
   };
-  const allInputs = Array.from(document.querySelectorAll('input')).filter(isVisible).filter((el) => {
+  const allInputs = collectInputs(document).filter((el) => {
     const type = (el.getAttribute('type') || el.type || 'text').toLowerCase();
     return ['text', 'tel', 'number', 'password', ''].includes(type);
   });
+  const isActive = (el) => el === document.activeElement || (el.getRootNode && el.getRootNode().activeElement === el);
   // Support segmented 6/8-box OTP inputs (maxlength=1) first.
   const singleCharBoxes = allInputs.filter((el) => Number(el.getAttribute('maxlength')) === 1);
   if (singleCharBoxes.length === payload.code.length
     && singleCharBoxes.every(el => el.form === singleCharBoxes[0].form)
-    && singleCharBoxes.some(el => el.autocomplete === 'one-time-code' || el.inputMode === 'numeric' || el === document.activeElement)) {
+    && singleCharBoxes.some(el => (el.getAttribute('autocomplete') || '').toLowerCase().includes('one-time-code') || el.inputMode === 'numeric' || isActive(el))) {
     const group = singleCharBoxes.slice(0, payload.code.length);
     let ok = true;
     for (let i = 0; i < payload.code.length; i += 1) {
@@ -103,7 +144,7 @@ const totpExpr = `((payload) => {
       const meta = [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('autocomplete')].filter(Boolean).join(' ');
       return otpRe.test(meta);
     })
-    || candidates.find(el => el === document.activeElement && el.inputMode === 'numeric' && el.maxLength === payload.code.length);
+    || candidates.find(el => isActive(el) && el.inputMode === 'numeric' && el.maxLength === payload.code.length);
   return { filled: target ? setVal(target, payload.code) : false };
 })`;
 

@@ -55,7 +55,14 @@ export interface BrowserKeyEvent {
 
 export interface BrowserNavigateEvent {
   kind: 'navigate';
-  action: 'back' | 'forward' | 'reload';
+  action: 'back' | 'forward' | 'reload' | 'goto';
+  url?: string;
+}
+
+export interface BrowserTabEvent {
+  kind: 'tab';
+  action: 'activate' | 'close';
+  tabId: string;
 }
 
 export type BrowserInteractiveEvent =
@@ -63,7 +70,8 @@ export type BrowserInteractiveEvent =
   | BrowserWheelEvent
   | BrowserTextEvent
   | BrowserKeyEvent
-  | BrowserNavigateEvent;
+  | BrowserNavigateEvent
+  | BrowserTabEvent;
 
 export interface BrowserSnapshotFrameResult {
   kind: 'frame' | 'empty' | 'privacy_paused' | 'unavailable';
@@ -261,6 +269,27 @@ export interface BrowserVaultLogin {
   label: string;
   usernameHint: string;
   hasTotp: boolean;
+  policy?: string;
+}
+
+export interface BrowserVaultKeyProtection {
+  backend: string;
+  detail: string;
+}
+
+export interface BrowserVaultListPayload {
+  entries: BrowserVaultLogin[];
+  canManage?: boolean;
+  keyProtection?: BrowserVaultKeyProtection;
+}
+
+export interface BrowserVaultAuditEntry {
+  id: string;
+  timestamp: number;
+  action: string;
+  origin?: string;
+  actorLabel?: string;
+  outcome: string;
 }
 
 export interface BrowserVaultResult {
@@ -270,12 +299,33 @@ export interface BrowserVaultResult {
   filledPassword?: boolean;
 }
 
-interface VaultListPayload {
-  entries: BrowserVaultLogin[];
-}
-
 interface VaultFillBody extends ManagedEpochBody {
   credentialId: string;
+}
+
+interface VaultTakeoverSaveBody extends ManagedEpochBody {
+  label?: string;
+  username: string;
+  password: string;
+  totpSecret?: string;
+  policy?: string;
+}
+
+interface VaultCreateBody {
+  origin: string;
+  label?: string;
+  username: string;
+  password: string;
+  totpSecret?: string;
+  policy?: string;
+}
+
+interface VaultSaveEntryPayload {
+  entry: BrowserVaultLogin;
+}
+
+interface VaultAuditPayload {
+  entries: BrowserVaultAuditEntry[];
 }
 
 export class BrowserLiveAccess {
@@ -284,7 +334,7 @@ export class BrowserLiveAccess {
       + '&clientId=' + encodeURIComponent(clientId) + '&epoch=' + epoch;
     const data = JSON.parse(await gatewaySession.request('/api/browser/vault' + query, 'GET')) as ManagedApiEnvelope;
     if (!data.ok || !data.payload) throw new Error('VAULT_UNAVAILABLE');
-    return (data.payload as VaultListPayload).entries.filter((login: BrowserVaultLogin): boolean => login.origin === origin);
+    return (data.payload as BrowserVaultListPayload).entries.filter((login: BrowserVaultLogin): boolean => login.origin === origin);
   }
 
   async vaultFill(conversationId: string, clientId: string, epoch: number, credentialId: string,
@@ -294,6 +344,62 @@ export class BrowserLiveAccess {
     const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
     if (!data.ok || !data.payload) throw new Error('VAULT_UNAVAILABLE');
     return data.payload as BrowserVaultResult;
+  }
+
+  async vaultSaveDuringTakeover(
+    conversationId: string,
+    clientId: string,
+    epoch: number,
+    username: string,
+    password: string,
+    policy: string,
+    label?: string,
+    totpSecret?: string,
+  ): Promise<BrowserVaultLogin> {
+    const body: VaultTakeoverSaveBody = { clientId, epoch, username, password, policy };
+    if (label && label.trim().length > 0) body.label = label.trim();
+    if (totpSecret && totpSecret.trim().length > 0) body.totpSecret = totpSecret.trim();
+    const path = '/api/browser/managed/' + encodeURIComponent(conversationId) + '/vault-save';
+    const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
+    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_SAVE_FAILED');
+    return (data.payload as VaultSaveEntryPayload).entry;
+  }
+
+  async vaultListAll(): Promise<BrowserVaultListPayload> {
+    const data = JSON.parse(await gatewaySession.request('/api/browser/vault', 'GET')) as ManagedApiEnvelope;
+    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UNAVAILABLE');
+    return data.payload as BrowserVaultListPayload;
+  }
+
+  async vaultCreate(
+    origin: string,
+    username: string,
+    password: string,
+    policy: string,
+    label?: string,
+    totpSecret?: string,
+  ): Promise<BrowserVaultLogin> {
+    const body: VaultCreateBody = { origin, username, password, policy };
+    if (label && label.trim().length > 0) body.label = label.trim();
+    if (totpSecret && totpSecret.trim().length > 0) body.totpSecret = totpSecret.trim();
+    const data = JSON.parse(await gatewaySession.request('/api/browser/vault', 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
+    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_CREATE_FAILED');
+    return (data.payload as VaultSaveEntryPayload).entry;
+  }
+
+  async vaultDelete(id: string): Promise<void> {
+    const data = JSON.parse(
+      await gatewaySession.request('/api/browser/vault/' + encodeURIComponent(id), 'DELETE')
+    ) as ManagedApiEnvelope;
+    if (data.ok === false) throw new Error(data.error?.message || 'VAULT_DELETE_FAILED');
+  }
+
+  async vaultAudit(limit: number = 50): Promise<BrowserVaultAuditEntry[]> {
+    const data = JSON.parse(
+      await gatewaySession.request('/api/browser/vault/audit?limit=' + limit, 'GET')
+    ) as ManagedApiEnvelope;
+    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_AUDIT_UNAVAILABLE');
+    return (data.payload as VaultAuditPayload).entries;
   }
 
   async getPreviewStatus(conversationId: string, clientId: string): Promise<BrowserLiveStatus | undefined> {

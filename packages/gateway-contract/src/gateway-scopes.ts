@@ -16,6 +16,7 @@ export const GATEWAY_SCOPES = [
   'desktop.observe.state',
   'desktop.observe.screen',
   'desktop.execute',
+  'vault.manage',
   'gateway.admin',
 ] as const;
 
