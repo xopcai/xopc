@@ -535,6 +535,7 @@ internal fun MainScreen(
   onAddDraftRef: (ReferencePickerItem) -> Boolean = { false },
   onSendMessage: (String) -> Unit = {},
   onRetryPendingInput: () -> Unit = {},
+  onRetryQueuedInput: (String) -> Unit = { onRetryPendingInput() },
   onStopRun: () -> Unit = {},
   onReloadModels: () -> Unit = {},
   onSelectModel: (String) -> Unit = {},
@@ -939,7 +940,9 @@ internal fun MainScreen(
     onPreviewDraftFile = onPreviewDraftFile,
     onLoadReferences = onLoadReferences, onAddDraftRef = onAddDraftRef,
     onSendMessage = onSendMessage,
-    onRetryPendingInput = onRetryPendingInput, onStopRun = onStopRun,
+    onRetryPendingInput = onRetryPendingInput,
+    onRetryQueuedInput = onRetryQueuedInput,
+    onStopRun = onStopRun,
     onReloadModels = onReloadModels, onSelectModel = onSelectModel,
     onSelectThinking = onSelectThinking, onSelectServiceTier = onSelectServiceTier,
     approvalPolicyActions = approvalPolicyActions,
@@ -1159,6 +1162,7 @@ internal fun MainContent(
   onAddDraftRef: (ReferencePickerItem) -> Boolean = { false },
   onSendMessage: (String) -> Unit = {},
   onRetryPendingInput: () -> Unit = {},
+  onRetryQueuedInput: (String) -> Unit = { onRetryPendingInput() },
   onStopRun: () -> Unit = {},
   onReloadModels: () -> Unit = {},
   onSelectModel: (String) -> Unit = {},
@@ -2564,9 +2568,8 @@ internal fun MainContent(
                         requestVoice("auto")
                       },
                       canRecord = !inputVoiceBusy && !inputVoiceMode && inputVoice.phase == "idle" && !activeChatConnection.sending,
-                      canReference = !activeChatConnection.sending && activeChatConnection.pendingInput == null,
+                      canReference = !activeChatConnection.sending,
                       canPick = !activeChatConnection.sending && !activeChatConnection.attachmentLoading &&
-                        activeChatConnection.pendingInput == null &&
                         conversationId != null && conversationId == connection.selectedConversationId &&
                         activeChatConnection.draftAttachments.size < ChatAttachmentStore.MAX_ATTACHMENTS,
                       onPick = { kind ->
@@ -2671,6 +2674,7 @@ internal fun MainContent(
                 onAddDraftRef = onAddDraftRef,
                 onSessionFileContent = onNoteFileContent,
                 onRetryPendingInput = onRetryPendingInput,
+                onRetryQueuedInput = onRetryQueuedInput,
                 onStopRun = onStopRun,
                 onReloadModels = onReloadModels,
                 onSelectModel = onSelectModel,
@@ -4310,7 +4314,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
           style = MaterialTheme.typography.bodySmall, maxLines = 1,
           overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(onClick = { onRemoveDraftRef(ref.kind, ref.sourceId) },
-          enabled = !connection.sending && connection.pendingInput == null,
+          enabled = !connection.sending,
           modifier = Modifier.testTag("assistant-remove-ref-${ref.kind}-${ref.sourceId}")) {
           Text(stringResource(R.string.assistant_remove_ref))
         }
@@ -4318,7 +4322,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
     }
     DraftAttachmentStrip(connection.draftAttachments,
       "${connection.profile?.gatewayId}:${connection.selectedConversationId}", "assistant",
-      !connection.attachmentLoading && !connection.sending && connection.pendingInput == null,
+      !connection.attachmentLoading && !connection.sending,
       onRemoveDraftAttachment,
       { item -> connection.selectedConversationId?.let { onPreviewImage(it, item) } },
       { item -> connection.selectedConversationId?.let { onPreviewFile(it, item) } })
@@ -4585,7 +4589,7 @@ private fun AssistantComposerButtons(connection: ConnectionUiState,
     val sendEnabled = !voiceBusy && !connection.taskScopeLoading &&
       !connection.attachmentLoading &&
       (if (connection.realtimeStatus == "connected") connection.draftModelReady else connection.canQueueChat(connection.draftText)) &&
-      connection.pendingInput == null && !connection.isConversationDeleting(connection.selectedConversationId)
+      !connection.isConversationDeleting(connection.selectedConversationId)
     val sendCircleColor = if (sendEnabled) LocalChatColors.current.action else LocalChatColors.current.action.copy(alpha = 0.38f)
     IconButton(onClick = onSendMessage,
       modifier = Modifier.size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
@@ -4610,6 +4614,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   onAddDraftRef: (ReferencePickerItem) -> Boolean,
   onSessionFileContent: suspend (String) -> ByteArray,
   onRetryPendingInput: () -> Unit,
+  onRetryQueuedInput: (String) -> Unit = { onRetryPendingInput() },
   onStopRun: () -> Unit = {},
   onReloadModels: () -> Unit, onSelectModel: (String) -> Unit,
   onSelectThinking: (String) -> Unit, onSelectServiceTier: (String) -> Unit,
@@ -4753,24 +4758,51 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val optimisticSentAtMs = remember(connection.chatSendMessageId) {
     maxOf(System.currentTimeMillis(), connection.messages.mapNotNull { it.timestampMs }.maxOrNull() ?: 0L)
   }
-  val optimisticUser = remember(connection.chatSendMessageId, connection.optimisticText, connection.messages, connection.liveMessages) {
+  val queuedForConversation = remember(connection.queuedInputs, connection.selectedConversationId) {
+    connection.queuedInputs.filter { it.conversationId == connection.selectedConversationId }
+  }
+  val failedQueuedIds = remember(queuedForConversation) {
+    queuedForConversation.filter { it.failed }.mapTo(hashSetOf()) { it.input.clientMessageId }
+  }
+  val inlineQueuedMessages = remember(queuedForConversation, connection.messages, connection.liveMessages) {
+    val existingIds = (connection.messages + connection.liveMessages).flatMapTo(hashSetOf()) { it.sourceIds + it.renderId }
+    val baseTs = maxOf(
+      System.currentTimeMillis(),
+      (connection.messages + connection.liveMessages).mapNotNull { it.timestampMs }.maxOrNull() ?: 0L,
+    )
+    queuedForConversation.mapIndexedNotNull { idx, entry ->
+      val msgId = entry.input.clientMessageId
+      if (msgId in existingIds) return@mapIndexedNotNull null
+      val displayText = entry.input.content.ifBlank {
+        (entry.input.attachments.map { it.name } + entry.input.contextRefs.map { it.title }).joinToString("\n")
+      }
+      if (displayText.isBlank()) return@mapIndexedNotNull null
+      ConversationMessage(
+        id = msgId,
+        role = "user",
+        text = displayText,
+        timestampMs = baseTs + idx,
+      )
+    }
+  }
+  val liveForDisplay = remember(connection.liveMessages, inlineQueuedMessages) {
+    if (inlineQueuedMessages.isEmpty()) connection.liveMessages
+    else connection.liveMessages + inlineQueuedMessages
+  }
+  val optimisticUser = remember(connection.chatSendMessageId, connection.optimisticText, connection.messages, liveForDisplay) {
     connection.chatSendMessageId?.takeIf { id ->
       connection.optimisticText.isNotBlank() &&
         connection.messages.none { it.renderId == id || it.id == id } &&
-        connection.liveMessages.none { it.renderId == id || it.id == id }
+        liveForDisplay.none { it.renderId == id || it.id == id }
     }?.let { ConversationMessage(it, "user", connection.optimisticText, timestampMs = optimisticSentAtMs) }
   }
-  val appendOptimisticAfterLive = optimisticUser != null && connection.activeRunId == null
-  val presentationHistory = remember(connection.messages, optimisticUser, appendOptimisticAfterLive) {
-    ChatPresentationHistory(
-      if (optimisticUser == null || appendOptimisticAfterLive) connection.messages
-      else connection.messages + optimisticUser,
-    )
+  val presentationHistory = remember(connection.messages) {
+    ChatPresentationHistory(connection.messages)
   }
-  val displayMessages = remember(presentationHistory, connection.liveMessages, optimisticUser, appendOptimisticAfterLive) {
+  val displayMessages = remember(presentationHistory, liveForDisplay, optimisticUser) {
     presentationHistory.withLive(
-      live = connection.liveMessages,
-      trailingOptimistic = if (appendOptimisticAfterLive) optimisticUser else null,
+      live = liveForDisplay,
+      trailingOptimistic = optimisticUser,
     )
   }
   val is24HourFormat = DateFormat.is24HourFormat(context)
@@ -4947,8 +4979,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     connection.secretRequests.filter { !it.isPending }
   }
   val hasActiveLiveAnswer = connection.activeRunId != null &&
-    connection.liveMessages.any {
-      it.isVisibleInTimeline() && it.text.isNotBlank() &&
+    displayMessages.drop(lastUserIndex + 1).any {
+      it.role == "assistant" && it.isVisibleInTimeline() && it.text.isNotBlank() &&
         (it.turnId == null || it.turnId == connection.activeRunId)
     }
   val showAssistantWaiting = isAssistantChat && (connection.sending || connection.activeRunId != null) && !connection.runError &&
@@ -5079,7 +5111,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       val latest = latestConnection
       val layout = messageListState.layoutInfo
       listOf(latest.messages.lastOrNull(), latest.liveMessages.lastOrNull(), latest.activeRunId,
-        latest.historyLoading, latest.historyLoadingOlder, latest.optimisticText, generatedMedia.items.isNotEmpty(),
+        latest.historyLoading, latest.historyLoadingOlder, latest.optimisticText, latest.queuedInputs.size,
+        generatedMedia.items.isNotEmpty(),
         layout.totalItemsCount, layout.viewportSize.height, layout.beforeContentPadding,
         timelineTailHeight, followBottom, waitingForUserScrollEnd)
     }.conflate().collect {
@@ -5594,6 +5627,26 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                 ),
               )
             })
+            if (message.role == "user" && message.id in failedQueuedIds) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  stringResource(R.string.assistant_unsent),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(
+                  onClick = { onRetryQueuedInput(message.id) },
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                  modifier = Modifier.testTag("message-retry-${message.id}"),
+                ) {
+                  Text(stringResource(R.string.assistant_retry), style = MaterialTheme.typography.labelSmall)
+                }
+              }
+            }
             if (browserStatus != null && message.renderId == browserActivityAnchor) {
               BrowserActivityCard(
                 status = browserStatus,
@@ -5759,43 +5812,11 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             }
           }
         }
-        val queued = connection.queuedInputs.filter { it.conversationId == connection.selectedConversationId }
-        if (queued.isNotEmpty()) item(key = "assistant-queued") {
-          val head = queued.first()
-          Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (head.failed) stringResource(R.string.assistant_unsent)
-              else stringResource(R.string.assistant_waiting_send, queued.size),
-              style = MaterialTheme.typography.labelMedium)
-            Text(head.input.content.ifBlank { head.input.attachments.firstOrNull()?.name.orEmpty() },
-              Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (head.failed) TextButton(onClick = onRetryPendingInput, enabled = connection.draftText.isEmpty() &&
-              connection.draftRefs.isEmpty() && connection.draftAttachments.isEmpty() && connection.pendingInput == null) {
-              Text(stringResource(R.string.assistant_restore_queued))
-            }
-          }
-        }
         item(key = "assistant-latest") { Spacer(Modifier.height(1.dp)) }
       }
           if (timelineAlpha < 1f) {
             Box(modifier = Modifier.fillMaxSize().padding(top = headerClearance).graphicsLayer { alpha = 1f - timelineAlpha }) {
               AssistantHistorySkeleton()
-            }
-          }
-        }
-      }
-      connection.pendingInput?.let { pending ->
-        Card(modifier = Modifier.fillMaxWidth().padding(bottom = bottomChromeHeight).testTag("assistant-pending")) {
-          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.assistant_pending_input), style = MaterialTheme.typography.labelMedium)
-            if (pending.content.isNotBlank()) Text(pending.content, style = MaterialTheme.typography.bodyMedium)
-            pending.attachments.forEach { item ->
-              Text(item.name, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("assistant-pending-attachment-${item.id}"))
-            }
-            OutlinedButton(onClick = onRetryPendingInput, modifier = Modifier.testTag("assistant-retry"),
-              enabled = !connection.sending && !connection.taskScopeLoading &&
-                connection.realtimeStatus == "connected" && connection.draftModelReady) {
-              Text(stringResource(R.string.assistant_retry))
             }
           }
         }

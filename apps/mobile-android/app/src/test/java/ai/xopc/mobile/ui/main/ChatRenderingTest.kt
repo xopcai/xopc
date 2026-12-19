@@ -441,4 +441,40 @@ class ChatRenderingTest {
       rows.map { it.text },
     )
   }
+
+  @Test fun persistedSteeredUserMatchedByClientRenderIdDeduplicatesLiveOptimisticRow() {
+    val persistedSteer = ConversationMessage(
+      id = "msg_server_2",
+      role = "user",
+      text = "Actually check tomorrow",
+      turnId = "r1",
+      renderId = "cm-steer-1",
+    )
+    val liveOptimisticSteer = ConversationMessage(
+      id = "cm-steer-1",
+      role = "user",
+      text = "Actually check tomorrow",
+      turnId = "r1",
+    )
+    val postSteerReply = ConversationMessage(
+      id = "msg_r1_2",
+      role = "assistant",
+      text = "Sure, checking tomorrow.",
+      turnId = "r1",
+    )
+
+    val retained = retainUnsavedLiveMessages(
+      liveMessages = listOf(liveOptimisticSteer, postSteerReply),
+      savedMessages = listOf(persistedSteer),
+      activeRunId = "r1",
+    )
+    assertEquals(listOf("msg_r1_2"), retained.map { it.id })
+
+    val rows = ChatPresentationHistory(listOf(persistedSteer)).withLive(
+      live = listOf(liveOptimisticSteer, postSteerReply),
+    )
+    assertEquals(listOf("user", "assistant"), rows.map { it.role })
+    assertEquals(listOf("Actually check tomorrow", "Sure, checking tomorrow."), rows.map { it.text })
+    assertEquals(listOf("cm-steer-1", "msg_r1_2"), rows.map { it.renderId })
+  }
 }

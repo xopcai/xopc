@@ -432,6 +432,22 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
   private val attachmentStore: ChatAttachmentStore? = context?.let(::ChatAttachmentStore),
   private val historyCache: ChatHistoryCache? = context?.let(::ChatHistoryCacheStore)) {
 
+  private data class CachedAppendConfig(val transcriptId: String, val configVersion: Long)
+  private val appendConfigCache = java.util.concurrent.ConcurrentHashMap<String, CachedAppendConfig>()
+
+  private fun appendConfigCacheKey(gatewayId: String, conversationId: String): String =
+    "$gatewayId:$conversationId"
+
+  private fun rememberAppendConfig(gatewayId: String?, conversationId: String, transcriptId: String?, configVersion: Long?) {
+    if (gatewayId.isNullOrBlank() || transcriptId.isNullOrBlank() || configVersion == null || configVersion < 0L) return
+    appendConfigCache[appendConfigCacheKey(gatewayId, conversationId)] = CachedAppendConfig(transcriptId, configVersion)
+  }
+
+  private fun invalidateAppendConfig(gatewayId: String?, conversationId: String) {
+    if (gatewayId.isNullOrBlank()) return
+    appendConfigCache.remove(appendConfigCacheKey(gatewayId, conversationId))
+  }
+
   private val modelCache = ChatModelSelectionCache(
     readRaw = { key -> pendingStore?.read(key) },
     writeRaw = { key, value -> pendingStore?.write(key, value) },
@@ -495,6 +511,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
   @Synchronized
   fun removeGatewayLocal(gatewayId: String) {
     UUID.fromString(gatewayId)
+    val cachePrefix = "$gatewayId:"
+    appendConfigCache.keys.removeIf { it.startsWith(cachePrefix) }
     modelCache.removeGateway(gatewayId)
     newSessionPrefs.removeGateway(gatewayId)
     val store = pendingStore ?: return
@@ -1250,7 +1268,10 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     require(pendingInput(conversationId) == null) { "INPUT_PENDING" }
     val response = JSONObject(gateway.request("/api/sessions/$conversationId", "DELETE"))
     require(response.optBoolean("deleted")) { "DELETE_FAILED" }
-    gateway.currentProfile()?.gatewayId?.let { historyCache?.removeConversation(it, conversationId) }
+    gateway.currentProfile()?.gatewayId?.let {
+      invalidateAppendConfig(it, conversationId)
+      historyCache?.removeConversation(it, conversationId)
+    }
   }
 
   fun handoffToAgent(
@@ -1305,6 +1326,12 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     }
     val summary = gateway.request("/api/sessions/$conversationId/context-summary")
     val config = gateway.request("/api/sessions/$conversationId/agent-config")
+    rememberAppendConfig(
+      gateway.currentProfile()?.gatewayId,
+      conversationId,
+      runCatching { parseConfigTranscriptId(config) }.getOrNull(),
+      runCatching { parseConfigVersion(config) }.getOrNull(),
+    )
     return parseContext(conversationId, summary, config)
   }
 
@@ -1341,6 +1368,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val response = JSONObject(gateway.request("/api/sessions/$conversationId/agent-config", "PATCH",
       JSONObject().put("workingDirectory", path).toString()))
     require(response.optBoolean("ok")) { "DIRECTORY_UPDATE_FAILED" }
+    invalidateAppendConfig(gateway.currentProfile()?.gatewayId, conversationId)
   }
 
   fun taskWelcome(task: ContextWorkItem): TaskWelcomeInfo =
@@ -1405,6 +1433,12 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     }
     val resolved = runCatching {
       val raw = gateway.request("/api/sessions/$conversationId/agent-config")
+      rememberAppendConfig(
+        gatewayId,
+        conversationId,
+        runCatching { parseConfigTranscriptId(raw) }.getOrNull(),
+        runCatching { parseConfigVersion(raw) }.getOrNull(),
+      )
       applyAgentConfig(models, raw)
     }.getOrElse { models }
     if (gatewayId != null && resolved.selectedId.isNotBlank()) {
@@ -1478,9 +1512,13 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val selectedModel = payload.getString("model")
     val selectedThinking = payload.optString("thinkingLevel", chosenThinking)
     val selectedTier = payload.optString("serviceTier").ifBlank { "default" }
+    val nextVersion = payload.getLong("configVersion")
+    val payloadTranscript = payload.optString("transcriptId").takeIf(String::isNotBlank)
+    if (payloadTranscript != null) rememberAppendConfig(profile.gatewayId, conversationId, payloadTranscript, nextVersion)
+    else invalidateAppendConfig(profile.gatewayId, conversationId)
     modelCache.saveConversation(profile.gatewayId, conversationId, selectedModel, selectedThinking, selectedTier)
     newSessionPrefs.rememberAgentModel(profile.gatewayId, effectiveAgentId, selectedModel, selectedThinking)
-    return ModelSelection(emptyList(), selectedModel, payload.getLong("configVersion"),
+    return ModelSelection(emptyList(), selectedModel, nextVersion,
       selectedThinking, selectedTier)
   }
 
@@ -1513,12 +1551,16 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val selectedModel = payload.getString("model")
     val selectedThinking = payload.getString("thinkingLevel")
     val selectedTier = payload.optString("serviceTier").ifBlank { "default" }
+    val nextVersion = payload.getLong("configVersion")
+    val payloadTranscript = payload.optString("transcriptId").takeIf(String::isNotBlank)
     gateway.currentProfile()?.gatewayId?.let { gw ->
+      if (payloadTranscript != null) rememberAppendConfig(gw, conversationId, payloadTranscript, nextVersion)
+      else invalidateAppendConfig(gw, conversationId)
       modelCache.saveConversation(gw, conversationId, selectedModel, selectedThinking, selectedTier)
       val effectiveAgentId = agentId?.takeIf(String::isNotBlank) ?: "main"
       newSessionPrefs.rememberAgentModel(gw, effectiveAgentId, selectedModel, selectedThinking)
     }
-    return ModelSelection(emptyList(), selectedModel, payload.getLong("configVersion"),
+    return ModelSelection(emptyList(), selectedModel, nextVersion,
       selectedThinking, selectedTier)
   }
 
@@ -1541,10 +1583,14 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val selectedModel = payload.getString("model")
     val selectedThinking = payload.optString("thinkingLevel", "off")
     val selectedTier = payload.optString("serviceTier").ifBlank { normalized }
+    val nextVersion = payload.getLong("configVersion")
+    val payloadTranscript = payload.optString("transcriptId").takeIf(String::isNotBlank)
     gateway.currentProfile()?.gatewayId?.let { gw ->
+      if (payloadTranscript != null) rememberAppendConfig(gw, conversationId, payloadTranscript, nextVersion)
+      else invalidateAppendConfig(gw, conversationId)
       modelCache.saveConversation(gw, conversationId, selectedModel, selectedThinking, selectedTier)
     }
-    return ModelSelection(emptyList(), selectedModel, payload.getLong("configVersion"),
+    return ModelSelection(emptyList(), selectedModel, nextVersion,
       selectedThinking, selectedTier)
   }
 
@@ -1637,12 +1683,40 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
   /** Replays the same command identity after an uncertain transport result. */
   fun restoreQueuedDraft(profile: GatewayProfile, entry: QueuedChatInput) {
     require(entry.failed)
-    val key = "pending-input.${profile.gatewayId}.${entry.conversationId}"
-    val saved = pendingStore?.read(key)
-    if (saved != null && parsePendingInput(saved).clientMessageId == entry.input.clientMessageId) {
+    clearPendingInput(profile, entry.conversationId, entry.input.clientMessageId)
+    checkNotNull(outbox).finish(profile, entry.input.clientMessageId)
+  }
+
+  /** Clears a single-slot pending-input record once handed off to durable outbox or confirmed. */
+  fun clearPendingInput(profile: GatewayProfile, conversationId: String, clientMessageId: String? = null) {
+    val key = "pending-input.${profile.gatewayId}.$conversationId"
+    val saved = pendingStore?.read(key) ?: return
+    if (clientMessageId == null || runCatching { parsePendingInput(saved).clientMessageId == clientMessageId }.getOrDefault(false)) {
       pendingStore.remove(key)
     }
-    checkNotNull(outbox).finish(profile, entry.input.clientMessageId)
+  }
+
+  /** Silently promotes an unconfirmed crash-recovered pending-input into background outbox reconciliation. */
+  fun migratePendingInputToOutbox(profile: GatewayProfile, conversationId: String): QueuedChatInput? {
+    val queue = outbox ?: return null
+    val key = "pending-input.${profile.gatewayId}.$conversationId"
+    val raw = pendingStore?.read(key) ?: return null
+    val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+    val pending = runCatching { parsePendingInput(raw) }.getOrNull() ?: return null
+    val startsConversation = json.optString("kind") == "start"
+    val transcriptId = if (startsConversation) "" else json.optString("expectedTranscriptId").trim()
+    if (!startsConversation && transcriptId.isEmpty()) return null
+    val entry = QueuedChatInput(
+      conversationId = conversationId,
+      transcriptId = transcriptId,
+      input = pending,
+      failed = false,
+      attempted = true,
+      startsConversation = startsConversation,
+    )
+    queue.enqueue(profile, entry)
+    pendingStore.remove(key)
+    return entry
   }
 
   fun sendQueued(profile: GatewayProfile, entry: QueuedChatInput, claim: TurnClaim): String {
@@ -1681,7 +1755,12 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val localAttachments = attachmentsJson(attachments)
     val profile = gateway.currentProfile() ?: throw IllegalStateException("NOT_PAIRED")
     val key = "pending-input.${profile.gatewayId}.$conversationId"
-    val saved = pendingStore?.read(key)?.let(::JSONObject)
+    var saved = pendingStore?.read(key)?.let(::JSONObject)
+    if (saved != null && saved.optString("clientMessageId") != clientMessageId &&
+      outbox?.list(profile)?.any { it.input.clientMessageId == saved.optString("clientMessageId") } == true) {
+      pendingStore?.remove(key)
+      saved = null
+    }
     require(saved == null || saved.getJSONObject("input").getString("content") == content) { "INPUT_PENDING" }
     if (saved != null) {
       require(parsePendingInput(saved.toString()).taskId == taskId) { "TASK_INPUT_PENDING" }
@@ -1696,7 +1775,38 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         (saved.optString("kind") == "start") == queuedTranscript.isEmpty())) { "INPUT_PENDING" }
       require((draft(conversationId) != null) == queuedTranscript.isEmpty()) { "SESSION_CHANGED" }
     }
-    val command = saved ?: (draft(conversationId)?.let { existing ->
+    fun buildAppendCommand(allowCached: Boolean): Pair<JSONObject, Boolean> {
+      val cached = if (allowCached) appendConfigCache[appendConfigCacheKey(profile.gatewayId, conversationId)] else null
+      val usableCached = cached?.takeIf { queuedTranscript == null || it.transcriptId == queuedTranscript }
+      val transcriptId: String
+      val configVersion: Long
+      val usedCached: Boolean
+      if (usableCached != null) {
+        transcriptId = usableCached.transcriptId
+        configVersion = usableCached.configVersion
+        usedCached = true
+      } else {
+        val configRaw = gateway.request("/api/sessions/$conversationId/agent-config")
+        configVersion = parseConfigVersion(configRaw)
+        transcriptId = parseConfigTranscriptId(configRaw)
+          ?: history(conversationId).transcriptId
+          ?: throw IllegalStateException("SESSION_IDENTITY_UNAVAILABLE")
+        rememberAppendConfig(profile.gatewayId, conversationId, transcriptId, configVersion)
+        require(queuedTranscript == null || transcriptId == queuedTranscript) { "SESSION_CHANGED" }
+        usedCached = false
+      }
+      val built = JSONObject().put("kind", if (taskId == null) "append" else "task").putOpt("taskId", taskId)
+        .put("clientMessageId", clientMessageId).put("localAttachments", localAttachments)
+        .put("expectedTranscriptId", transcriptId).put("configVersion", configVersion)
+        .put("delivery", "steer").put("interrupt", false).put("input", JSONObject().put("content", content)
+          .apply { if (refs.isNotEmpty()) put("contextRefs", contextRefs) })
+      if (claim.supportsClarificationV2) {
+        built.getJSONObject("input").put("interactionCapabilities", JSONObject().put("clarificationVersions", JSONArray(listOf(1, 2))))
+      }
+      return built to usedCached
+    }
+    var usedCachedConfig = false
+    var command = saved ?: (draft(conversationId)?.let { existing ->
       require(taskId == null) { "SESSION_CHANGED" }
       val local = if (existing.projectId != null && existing.executionMode == null) {
         existing.copy(executionMode = defaultProjectExecutionMode(existing.projectId)).also {
@@ -1710,17 +1820,9 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         .put("input", JSONObject().put("content", content)
           .apply { if (refs.isNotEmpty()) put("contextRefs", contextRefs) })
     } ?: run {
-      val configRaw = gateway.request("/api/sessions/$conversationId/agent-config")
-      val configVersion = parseConfigVersion(configRaw)
-      val transcriptId = parseConfigTranscriptId(configRaw)
-        ?: history(conversationId).transcriptId
-        ?: throw IllegalStateException("SESSION_IDENTITY_UNAVAILABLE")
-      require(queuedTranscript == null || transcriptId == queuedTranscript) { "SESSION_CHANGED" }
-      JSONObject().put("kind", if (taskId == null) "append" else "task").putOpt("taskId", taskId)
-        .put("clientMessageId", clientMessageId).put("localAttachments", localAttachments)
-        .put("expectedTranscriptId", transcriptId).put("configVersion", configVersion)
-        .put("delivery", "steer").put("interrupt", false).put("input", JSONObject().put("content", content)
-          .apply { if (refs.isNotEmpty()) put("contextRefs", contextRefs) })
+      val (built, cachedHit) = buildAppendCommand(allowCached = true)
+      usedCachedConfig = cachedHit
+      built
     }).also {
       if (claim.supportsClarificationV2) it.getJSONObject("input").put("interactionCapabilities", JSONObject().put("clarificationVersions", JSONArray(listOf(1, 2))))
       pendingStore?.write(key, it.toString())
@@ -1734,11 +1836,12 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       try {
         result = gateway.request("$path/input-receipts/$messageId")
       } catch (error: GatewayHttpException) {
-        if (error.status == 410) pendingStore.remove(key)
+        if (error.status == 410) pendingStore?.remove(key)
         if (error.status != 404) throw error
       }
     }
-    for (attempt in 0..1) {
+    var attempt = 0
+    while (attempt <= 1) {
       if (result != null) break
       val wire = JSONObject(command.toString()).apply {
         remove("localAttachments")
@@ -1755,7 +1858,18 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         result = gateway.request(postPath, "POST", wire.toString(), headers)
         break
       } catch (error: GatewayHttpException) {
-        if (error.status in setOf(400, 409, 410)) pendingStore?.remove(key)
+        if (error.status == 409 && usedCachedConfig) {
+          invalidateAppendConfig(profile.gatewayId, conversationId)
+          val (refreshed, _) = buildAppendCommand(allowCached = false)
+          command = refreshed
+          pendingStore?.write(key, command.toString())
+          usedCachedConfig = false
+          continue
+        }
+        if (error.status in setOf(400, 409, 410)) {
+          invalidateAppendConfig(profile.gatewayId, conversationId)
+          pendingStore?.remove(key)
+        }
         if (error.status !in setOf(408) && error.status < 500) throw error
         try {
           result = gateway.request("$path/input-receipts/$messageId")
@@ -1771,12 +1885,19 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
           if (receiptError.status != 404 || attempt == 1) throw error
         }
       }
+      attempt++
     }
     val payload = JSONObject(result ?: throw IllegalStateException("INPUT_NOT_CONFIRMED")).getJSONObject("payload")
     val receipt = payload.getJSONObject("receipt")
     require(receipt.getString("conversationId") == conversationId && receipt.getString("clientMessageId") == messageId &&
       receipt.getString("transcriptId") == payload.getJSONObject("session").getString("transcriptId") &&
       (queuedTranscript.isNullOrEmpty() || receipt.getString("transcriptId") == queuedTranscript)) { "INVALID_INPUT_RESPONSE" }
+    rememberAppendConfig(
+      profile.gatewayId,
+      conversationId,
+      receipt.getString("transcriptId"),
+      payload.optJSONObject("agentConfig")?.optLong("configVersion", -1L)?.takeIf { it >= 0L },
+    )
     if (queuedTranscript == null && composerDraft(conversationId) == content) saveComposerDraft(conversationId, "")
     if (queuedTranscript == null && composerRefs(conversationId).map { it.copy(title = "") } == parsePendingInput(command.toString()).contextRefs)
       saveComposerRefs(conversationId, emptyList())

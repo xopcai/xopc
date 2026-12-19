@@ -62,6 +62,8 @@ class ChatOutboxTest {
     listOf(first, second, other).forEach { queue.enqueue(profile, it) }
     queue.finish(profile, first.input.clientMessageId, failed = true)
     assertEquals(other, ChatOutbox.next(store().list(profile)))
+    queue.retry(profile, first.input.clientMessageId)
+    assertEquals(first.copy(failed = false), ChatOutbox.next(store().list(profile)))
     assertTrue(ChatOutbox.interrupted(IOException()))
     assertTrue(ChatOutbox.interrupted(GatewayHttpException(503)))
     assertFalse(ChatOutbox.interrupted(GatewayHttpException(409)))

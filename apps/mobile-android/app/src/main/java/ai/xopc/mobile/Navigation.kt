@@ -129,7 +129,9 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onPreviewDraftFile = gateway::previewDraftFile,
             onRemoveDraftRef = gateway::removeDraftRef,
             onLoadReferences = gateway::loadReferences, onAddDraftRef = gateway::addDraftRef,
-            onRetryPendingInput = gateway::retryPendingInput, onStopRun = gateway::stopRun,
+            onRetryPendingInput = gateway::retryPendingInput,
+            onRetryQueuedInput = gateway::retryQueuedInput,
+            onStopRun = gateway::stopRun,
             onReloadModels = gateway::loadModels, onSelectModel = gateway::selectModel,
             onSelectThinking = gateway::selectThinking, onSelectServiceTier = gateway::selectServiceTier,
             approvalPolicyActions = ApprovalPolicyActions(

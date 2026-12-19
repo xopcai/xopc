@@ -42,6 +42,11 @@ internal class ChatOutbox(
   }
 
   @Synchronized
+  fun retry(profile: GatewayProfile, id: String) {
+    save(profile, list(profile).map { if (it.input.clientMessageId == id) it.copy(failed = false) else it })
+  }
+
+  @Synchronized
   fun finish(profile: GatewayProfile, id: String, failed: Boolean = false, transcript: String? = null) {
     val rows = list(profile)
     val start = rows.firstOrNull { it.input.clientMessageId == id && it.startsConversation }
