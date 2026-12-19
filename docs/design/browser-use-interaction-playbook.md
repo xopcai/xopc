@@ -2,7 +2,9 @@
 
 基于 2026-12-19 的 xopc 工作树。供设计走查、QA 回归和问题定位使用。用同一套场景检查用户能否识别正在操作的浏览器、知道谁持有控制权，并在任务结束后拿到可验证的结果。
 
-[打开交互页面](browser-use-interaction-playbook.html)。更新本文后运行 `node scripts/render-browser-use-playbook.mjs` 重新生成页面。
+[打开 React 交互演示](browser-use-react-playbook.html)，直接操作聊天卡和浏览器工作台。[场景与实测记录](browser-use-interaction-playbook.html)
+
+更新本文后运行 `node scripts/render-browser-use-playbook.mjs` 重新生成记录页面。修改 React 演示源代码后运行 `node scripts/render-browser-use-react-playbook.mjs` 重新生成演示页面。
 
 - [浏览器与入口](#浏览器与入口)
 - [状态和操作](#状态和操作)
@@ -255,4 +257,4 @@ Web 全链路使用 Playwright 配套的 Chromium。首次运行可用 `pnpm exe
 | 早期预览设计包含来源端确认与敏感页暂停设想。当前 Chrome 实现会自动开播，测试覆盖模拟登录及结算页持续播放 | 以当前行为核对跨端画面，并把敏感站点是否自动可见作为独立的产品评审点 |
 | 现行活动卡聚合工具记录和文件。托管终态缩略图依赖当前进程缓存与匹配的运行 | 结果长期可回看用文字、回执及制品验收。缩略图单独检查刷新及 Gateway 重启边界 |
 
-历史方案与原始验收记录见 [Browser Use 交互设计](browser-use-interaction-design-2026-12-08.md)、[实时预览方案](browser-live-view-product-technical-design.md)、[移动端接管方案](mobile-browser-sota-webrtc-takeover.md)。
+关联基线方案见 [实时预览方案](browser-live-view-product-technical-design.md)、[移动端接管方案](mobile-browser-sota-webrtc-takeover.md)。
