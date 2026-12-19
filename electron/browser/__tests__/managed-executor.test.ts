@@ -1,3 +1,4 @@
+import { buildAgentOverlayDockRectsScript } from '@xopcai/browser-control-contract';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ElectronManagedBrowserExecutor, validateManagedNavigationUrl, type ManagedWebContentsTarget } from '../managed-executor.js';
@@ -16,9 +17,9 @@ function freshManagedTarget(initialUrl = '', loading = false) {
         if (destination !== 'about:blank') throw new Error('Fixture stopped the destination load.');
         url = destination;
       }),
-      executeJavaScriptInIsolatedWorld: vi.fn(async () => {
+      executeJavaScriptInIsolatedWorld: vi.fn(async (_world: number, [{ code }]: Array<{ code: string }>) => {
         if (!url) throw new Error('No committed document.');
-        steps.push('pill');
+        steps.push(code === buildAgentOverlayDockRectsScript() ? 'dock-rects' : 'pill');
       }),
       debugger: {
         isAttached: () => false,
@@ -78,7 +79,7 @@ describe('Electron managed browser first document', () => {
     expect(steps).toEqual([]);
 
     await executor.execute(target, 'session', { action: 'navigate', url });
-    expect(steps).toEqual(['about:blank', 'guard', 'pill', url]);
+    expect(steps).toEqual(['about:blank', 'guard', 'pill', 'dock-rects', url]);
   });
 
   it.each([
@@ -91,7 +92,7 @@ describe('Electron managed browser first document', () => {
     const result = await new ElectronManagedBrowserExecutor().execute(target, 'session', { action: 'navigate', url });
 
     expect(result).toMatchObject({ ok: false, error: { code: 'BLOCKED_URL' } });
-    expect(steps).toEqual(currentUrl ? ['guard', 'pill'] : ['guard']);
+    expect(steps).toEqual(currentUrl ? ['guard', 'pill', 'dock-rects'] : ['guard']);
   });
 
   it('does not initialize a fresh document for a canceled operation', async () => {
