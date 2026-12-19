@@ -103,23 +103,19 @@ export interface ResolvedSiteShareUrl {
 }
 
 /**
- * Resolve the URL pair for a site share. Priority mirrors `resolveShareUrl`:
- *  1. FRP tunnel → gateway `/site/<token>/` subpath.
- *  2. Reverse-proxy `publicUrl` → `<publicUrl>/site/<token>/` subpath.
- *  3. Direct gateway bind → `http://<host>:<port>/site/<token>/`.
+ * Resolve the URL pair for a site share.
+ *
+ * Interactive site shares are blocked on the FRP tunnel origin (`404`) so
+ * untrusted HTML never shares the origin of the paired-browser session cookie.
+ * Priority:
+ *  1. Reverse-proxy `publicUrl` → `<publicUrl>/site/<token>/` subpath.
+ *  2. Direct gateway bind → `http://<host>:<port>/site/<token>/` (`local-only` / `lan`).
+ *
+ * When only an FRP tunnel is active (no dedicated reverse-proxy `publicUrl`),
+ * callers see `reachability !== 'public'` and publish static sites through
+ * hosted sharing (`publishHostedStaticSite`) on the isolated share domain.
  */
 export function resolveSiteShareUrl(ctx: SiteShareUrlContext): ResolvedSiteShareUrl {
-  const tunnelPublicUrl = activeTunnelPublicUrl();
-  if (tunnelPublicUrl) {
-    const root = tunnelPublicUrl.replace(/\/+$/, '');
-    return {
-      shareUrl: `${root}/site/${ctx.token}/`,
-      thumbnailUrl: `${root}/site/${ctx.token}/thumbnail`,
-      reachability: 'public',
-      reachabilityHint: null,
-    };
-  }
-
   const reverseProxy = ctx.reverseProxyPublicUrl?.trim();
   if (reverseProxy) {
     const base = reverseProxy.replace(/\/+$/, '');
@@ -133,13 +129,16 @@ export function resolveSiteShareUrl(ctx: SiteShareUrlContext): ResolvedSiteShare
 
   const base = `http://${ctx.gatewayHost}:${ctx.gatewayPort}`;
   const loopback = isLoopbackHost(ctx.gatewayHost);
+  const tunnelUp = Boolean(activeTunnelPublicUrl());
   return {
     shareUrl: `${base}/site/${ctx.token}/`,
     thumbnailUrl: `${base}/site/${ctx.token}/thumbnail`,
     reachability: loopback ? 'local-only' : 'lan',
-    reachabilityHint: loopback
-      ? '当前仅本机可访问，开启远程隧道后对外可达'
-      : '当前局域网内可访问，开启远程隧道后对外网可达',
+    reachabilityHint: tunnelUp
+      ? 'FRP 隧道域名因安全隔离不直接提供站点分享，请使用云端托管分享或配置独立反代域名'
+      : loopback
+        ? '当前仅本机可访问，使用云端托管分享或配置独立反代域名后对外可达'
+        : '当前局域网内可访问，使用云端托管分享或配置独立反代域名后对外网可达',
   };
 }
 

@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { publishHostedStaticSiteMock } = vi.hoisted(() => ({
+const { mockedGetTunnelStatus, publishHostedStaticSiteMock } = vi.hoisted(() => ({
+  mockedGetTunnelStatus: vi.fn(() => ({ state: 'disconnected', publicUrl: null as string | null })),
   publishHostedStaticSiteMock: vi.fn(async (input: { path: string; title?: string }) => ({
     binding: {
       id: 'hosted-site-1',
@@ -20,6 +21,9 @@ const { publishHostedStaticSiteMock } = vi.hoisted(() => ({
   })),
 }));
 
+vi.mock('../../../../tunnel/tunnel-service.js', () => ({
+  getTunnelService: () => ({ getStatus: mockedGetTunnelStatus }),
+}));
 vi.mock('../../../../share/hosted-static-site-publish.js', () => ({
   publishHostedStaticSite: publishHostedStaticSiteMock,
 }));
@@ -28,6 +32,7 @@ import { saveMediaBuffer } from '../../../../media/store.js';
 import { ConfigSchema } from '../../../../config/schema.js';
 import { seedTestAgentCatalog } from '../../../../agent-catalog/test-support.js';
 import { fileResourceId } from '../../../../files/file-service.js';
+import { HostedShareAuthorizationError } from '../../../../share/hosted-session-share.js';
 import { getShareStore, resetShareStoreForTests } from '../../../../share/share-store.js';
 import { getSiteShareStore, resetSiteShareStoreForTests } from '../../../../share/site-share-store.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../../storage/sqlite/index.js';
@@ -52,6 +57,7 @@ describe('managed file sharing', () => {
     openXopcDatabase({ path: join(stateDir, 'xopc.db') });
     resetShareStoreForTests();
     resetSiteShareStoreForTests();
+    mockedGetTunnelStatus.mockReturnValue({ state: 'disconnected', publicUrl: null });
     publishHostedStaticSiteMock.mockClear();
     roots = { agent: join(stateDir, 'agent'), project: join(stateDir, 'project'), session: join(stateDir, 'session') };
     for (const [kind, root] of Object.entries(roots)) {
@@ -192,6 +198,32 @@ describe('managed file sharing', () => {
     expect(input.workspaceRoot).toBe(realpathSync(roots.project));
     expect(input.path).toBe('report.html');
     expect(readFileSync(join(input.workspaceRoot, input.path), 'utf8')).toBe(html);
+  });
+
+  it('publishes HTML via hosted share even when FRP tunnel is connected, and degrades to public /s/ on auth error in auto mode', async () => {
+    mockedGetTunnelStatus.mockReturnValue({ state: 'connected', publicUrl: 'https://demo.frp.xopc.ai' });
+    writeFileSync(join(roots.project, 'report.html'), '<html><body>Report</body></html>');
+    const resource = await resolveFile('project', 'report.html');
+
+    const hostedResponse = await share({ fileId: resource.id });
+    expect(hostedResponse.status).toBe(201);
+    const hostedBody = await hostedResponse.json() as { payload: { share: { kind: string; delivery: string; shareUrl: string } } };
+    expect(hostedBody.payload.share).toMatchObject({
+      kind: 'site',
+      delivery: 'hosted',
+      shareUrl: 'https://sites.share.test/p/site-token/',
+    });
+
+    publishHostedStaticSiteMock.mockRejectedValueOnce(new HostedShareAuthorizationError());
+    const fallbackResponse = await share({ fileId: resource.id });
+    expect(fallbackResponse.status).toBe(201);
+    const fallbackBody = await fallbackResponse.json() as {
+      payload: { share: { kind: string; shareUrl: string; reachability: string }; routing: { hint: string } };
+    };
+    expect(fallbackBody.payload.share.kind).toBe('file');
+    expect(fallbackBody.payload.share.reachability).toBe('public');
+    expect(fallbackBody.payload.share.shareUrl).toMatch(/^https:\/\/demo\.frp\.xopc\.ai\/s\//);
+    expect(fallbackBody.payload.routing.hint).toContain('降级为文件分享');
   });
 
   it('retains path-based share requests', async () => {

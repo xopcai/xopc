@@ -134,7 +134,7 @@ describe('resolveSiteShareUrl', () => {
     publicHostSuffix: 'share.xopc.ai',
   };
 
-  it('uses the FRP gateway subpath when an FRP tunnel is up', () => {
+  it('does not treat the FRP tunnel origin as a public site-share host (isolated from paired browser cookies)', () => {
     mockedGetTunnelStatus.mockReturnValue({
       state: 'connected',
       publicUrl: 'https://abc123.frp.xopc.ai',
@@ -142,9 +142,26 @@ describe('resolveSiteShareUrl', () => {
 
     const resolved = resolveSiteShareUrl(baseCtx);
 
+    expect(resolved.reachability).toBe('local-only');
+    expect(resolved.shareUrl).toBe('http://127.0.0.1:18790/site/sitetok/');
+    expect(resolved.thumbnailUrl).toBe('http://127.0.0.1:18790/site/sitetok/thumbnail');
+    expect(resolved.reachabilityHint).toContain('FRP');
+  });
+
+  it('uses the reverse-proxy subpath even when an FRP tunnel is connected', () => {
+    mockedGetTunnelStatus.mockReturnValue({
+      state: 'connected',
+      publicUrl: 'https://abc123.frp.xopc.ai',
+    });
+
+    const resolved = resolveSiteShareUrl({
+      ...baseCtx,
+      reverseProxyPublicUrl: 'https://gateway.example.com',
+    });
+
     expect(resolved.reachability).toBe('public');
-    expect(resolved.shareUrl).toBe('https://abc123.frp.xopc.ai/site/sitetok/');
-    expect(resolved.thumbnailUrl).toBe('https://abc123.frp.xopc.ai/site/sitetok/thumbnail');
+    expect(resolved.shareUrl).toBe('https://gateway.example.com/site/sitetok/');
+    expect(resolved.thumbnailUrl).toBe('https://gateway.example.com/site/sitetok/thumbnail');
   });
 
   it('does not treat a stopped persisted tunnel as public', () => {

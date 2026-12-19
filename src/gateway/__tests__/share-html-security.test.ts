@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigSchema } from '../../config/schema.js';
 import { getShareStore, resetShareStoreForTests } from '../../share/share-store.js';
 import { createHonoApp } from '../hono/app.js';
+import { hasOpaqueSandboxCsp, SHARED_HTML_CSP } from '../security/csp.js';
+import { isTunnelPublicRoute, TUNNEL_INGRESS } from '../security/tunnel-ingress.js';
 import type { GatewayService } from '../service.js';
 
 useTestDatabase();
@@ -87,5 +89,77 @@ describe('shared HTML through the gateway security middleware', () => {
     expect(response.headers.get('content-disposition')).toBeNull();
     expect(response.headers.get('content-security-policy')).toContain("script-src 'self';");
     expect(await response.text()).not.toContain('dataset.ready');
+  });
+
+  it('keeps FRP landing page popups and forms working under an opaque sandbox without weakening inline HTML CSP', async () => {
+    const record = await createShare('file');
+    const app = createApp();
+    const landing = await app.fetch(
+      new Request(`https://demo.frp.xopc.ai/s/${record.token}`),
+      { [TUNNEL_INGRESS]: true },
+    );
+    expect(landing.status).toBe(200);
+    const landingCsp = landing.headers.get('content-security-policy')!;
+    expect(landingCsp).toContain('sandbox');
+    expect(landingCsp).toContain('allow-popups');
+    expect(landingCsp).toContain('allow-popups-to-escape-sandbox');
+    expect(landingCsp).toContain("form-action 'self' https:");
+    expect(landingCsp).not.toContain('allow-same-origin');
+
+    const inline = await app.fetch(
+      new Request(`https://demo.frp.xopc.ai/s/${record.token}?inline=1`),
+      { [TUNNEL_INGRESS]: true },
+    );
+    expect(inline.status).toBe(200);
+    const inlineCsp = inline.headers.get('content-security-policy')!;
+    expect(inlineCsp).toBe(SHARED_HTML_CSP);
+    expect(inlineCsp).not.toContain('allow-same-origin');
+  });
+
+  it('uses &dl=1 for directory share child download links and allows FRP media playback POSTs', async () => {
+    const record = await createShare('directory');
+    const landing = await createApp().request(`/s/${record.token}`);
+    expect(landing.status).toBe(200);
+    const htmlBody = await landing.text();
+    expect(htmlBody).toContain(`/s/${record.token}/file?path=course.html&amp;dl=1`);
+    expect(htmlBody).not.toContain('?path=course.html?dl=1');
+    expect(isTunnelPublicRoute('POST', `/s/${record.token}/playback`)).toBe(true);
+
+    writeFileSync(join(root, 'workspace', 'clip.mp4'), 'fake-mp4-bytes');
+    const mediaRecord = await getShareStore().create({
+      path: 'clip.mp4',
+      kind: 'file',
+      workspaceRoot: join(root, 'workspace'),
+      gatewayTokenHash: 'test-hash',
+    });
+    const playback = await createApp().fetch(
+      new Request(`https://demo.frp.xopc.ai/s/${mediaRecord.token}/playback`, { method: 'POST' }),
+      { [TUNNEL_INGRESS]: true },
+    );
+    expect(playback.status).toBe(200);
+    const playbackCsp = playback.headers.get('content-security-policy')!;
+    expect(playbackCsp).toContain("media-src 'self' https:");
+    expect(playbackCsp).toContain("form-action 'self' https:");
+    expect(playbackCsp).toContain('sandbox');
+    expect(playbackCsp).not.toContain('allow-same-origin');
+  });
+
+  it('keeps /api/* remote sandbox strict (without allow-popups) and validates hasOpaqueSandboxCsp edge cases', async () => {
+    const apiHealth = await createApp().fetch(
+      new Request('https://demo.frp.xopc.ai/api/health'),
+      { [TUNNEL_INGRESS]: true },
+    );
+    expect(apiHealth.status).toBe(200);
+    const apiCsp = apiHealth.headers.get('content-security-policy')!;
+    expect(apiCsp).toContain('sandbox allow-downloads allow-forms allow-scripts allow-top-navigation-by-user-activation');
+    expect(apiCsp).not.toContain('allow-popups');
+
+    expect(hasOpaqueSandboxCsp(null)).toBe(false);
+    expect(hasOpaqueSandboxCsp("default-src 'self'")).toBe(false);
+    expect(hasOpaqueSandboxCsp("sandbox; default-src 'none'")).toBe(true);
+    expect(hasOpaqueSandboxCsp('sandbox allow-same-origin allow-scripts')).toBe(false);
+    expect(hasOpaqueSandboxCsp('sandbox allow-same-origin; sandbox')).toBe(false);
+    expect(hasOpaqueSandboxCsp("default-src 'self', sandbox allow-scripts")).toBe(true);
+    expect(hasOpaqueSandboxCsp('sandbox-foo allow-scripts')).toBe(false);
   });
 });

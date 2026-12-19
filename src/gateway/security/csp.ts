@@ -18,6 +18,37 @@ export const SHARED_HTML_CSP = [
 ].join('; ');
 
 /**
+ * Landing page CSP for public file/directory shares (`/s/:token`).
+ * Allows HTTPS form actions so POST download/playback forms still succeed when
+ * remote ingress sandboxes the response to an opaque origin.
+ */
+export const SHARE_LANDING_CSP = [
+  "default-src 'none'",
+  "base-uri 'none'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "script-src 'self'",
+  "style-src 'unsafe-inline'",
+  "img-src 'self' https: data:",
+  "media-src 'self' https:",
+  "form-action 'self' https:",
+].join('; ');
+
+/**
+ * Returns true when at least one CSP policy in the header already enforces an
+ * opaque-origin `sandbox` (i.e. `sandbox` without `allow-same-origin`).
+ */
+export function hasOpaqueSandboxCsp(csp: string | null | undefined): boolean {
+  if (!csp) return false;
+  return csp.split(',').some((policy) => {
+    const sandboxMatch = policy.match(/(?:^|;)\s*sandbox(?:\s+([^;]*))?(?:;|$)/i);
+    if (!sandboxMatch) return false;
+    const tokens = (sandboxMatch[1] ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    return !tokens.includes('allow-same-origin');
+  });
+}
+
+/**
  * Compute SHA-256 CSP hashes for inline `<script>` blocks in an HTML string.
  * Only scripts without a `src` attribute are considered inline.
  */

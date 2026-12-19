@@ -28,7 +28,7 @@ import { SHARE_CONFIG_DEFAULTS, type WorkspaceShareRecord } from '../../../../sh
 import { resolveSiteShareConfig } from '../../../../share/site-share-config.js';
 import { getSiteShareStore } from '../../../../share/site-share-store.js';
 import { isSpaceMediaMime } from '../../../../space/repository.js';
-import { SHARED_HTML_CSP } from '../../../security/csp.js';
+import { SHARE_LANDING_CSP, SHARED_HTML_CSP } from '../../../security/csp.js';
 import { getClientIpFromHeaders } from '../../../security/loopback.js';
 import type { GatewayService } from '../../../service.js';
 import { renderDirectoryLanding } from './public-directory-routes.js';
@@ -108,6 +108,7 @@ export function registerSharePublicFileAndSnapshotRoutes(
     const previewable = !media && isPreviewableInline(record.mimeType, cfg.inlinePreviewMimes);
     const richPreviewable = isRichSpaPreviewable(record.mimeType);
     const og = buildLandingOg(service, record);
+    c.header('Content-Security-Policy', SHARE_LANDING_CSP);
     return c.html(
       renderShareLandingPage(record, downloadPath, {
         playbackUrl: media ? `/s/${token}/playback` : undefined,
@@ -143,7 +144,7 @@ export function registerSharePublicFileAndSnapshotRoutes(
         playbackSource: `/s/${token}/playback?ticket=${ticket}`,
       }), 200, {
         'Cache-Control': 'private, no-store',
-        'Content-Security-Policy': "default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+        'Content-Security-Policy': "default-src 'none'; media-src 'self' https:; style-src 'unsafe-inline'; form-action 'self' https:; frame-ancestors 'none'",
         'Referrer-Policy': 'no-referrer',
       });
     }
