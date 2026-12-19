@@ -234,7 +234,7 @@ footer { font-size: .83rem; }
   <span class="kicker">XOPC　/　BROWSER USE</span>
   <h1>Browser Use<br>交互 Playbook</h1>
   <p>从选择浏览器到交付结果，核对用户提示、页面控制权和实测证据。</p>
-  <div class="hero-actions"><a href="#${sectionIds[0]}">查看实测结果</a><a href="#${sectionIds[2]}">浏览 ${cases.length} 个场景</a></div>
+  <div class="hero-actions"><a href="browser-use-react-playbook.html">打开 React 交互演示</a><a href="#${sectionIds[0]}">查看实测结果</a><a href="#${sectionIds[2]}">浏览 ${cases.length} 个场景</a></div>
 </div></header>
 <nav aria-label="页面目录"><div>${sectionIds.map((id, index) => `<a href="#${id}">${navLabels[index]}</a>`).join('\n')}</div></nav>
 <main id="main">
