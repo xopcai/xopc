@@ -1,5 +1,7 @@
+import Ajv2020 from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
 import {
+  DESKTOP_MANAGED_BROWSER_DESCRIPTOR,
   EMBEDDED_BROWSER_CONTROL_TOOL,
   EMBEDDED_BROWSER_DESCRIPTOR,
   EMBEDDED_BROWSER_READ_ONLY_ACTIONS,
@@ -12,6 +14,15 @@ import {
 import { buildEmbeddedDomScript, redactBrowserUrl } from './observe-script.js';
 
 describe('embedded browser contract', () => {
+  it('accepts managed tab and screencast replies under the Gateway output schema', () => {
+    const validate = new Ajv2020().compile(DESKTOP_MANAGED_BROWSER_DESCRIPTOR.outputSchema);
+    const tabs = [{ id: 'tab-1', url: 'about:blank', title: 'Browser', active: true }];
+    const reply = { version: 1, ok: true };
+    expect(validate([{ type: 'json', value: { ...reply, tabs } }])).toBe(true);
+    expect(validate([{ type: 'json', value: { ...reply, tabs, screencastStarted: true } }])).toBe(true);
+    expect(validate([{ type: 'json', value: { ...reply, tabs, screencastStarted: 'true' } }])).toBe(false);
+  });
+
   it('exposes private desktop descriptor and read-only action allowlist including scroll', () => {
     expect(EMBEDDED_BROWSER_DESCRIPTOR.name).toBe(EMBEDDED_BROWSER_CONTROL_TOOL);
     expect(EMBEDDED_BROWSER_DESCRIPTOR.policyId).toBe('browser.embedded-tab-scoped');

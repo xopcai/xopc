@@ -1,3 +1,4 @@
+import { AGENT_OVERLAY_HOST_ID, AGENT_PICKER_HOST_ID } from './agent-overlay.js';
 import type { BrowserNode } from './index.js';
 import type { BrowserSemanticTarget } from './dom.js';
 export { redactBrowserUrl, SENSITIVE_URL_PARAM_PATTERN } from './url-redact.js';
@@ -47,7 +48,7 @@ export type EmbeddedDomOperation =
  * (`webContents.mainFrame.executeJavaScriptInIsolatedWorld`) or in unit tests.
  * Keep ALL helpers inside this function so `Function.prototype.toString()` stays self-contained.
  */
-export function runEmbeddedDomOperation(input: EmbeddedDomOperation): unknown {
+export function runEmbeddedDomOperation(input: EmbeddedDomOperation, excludedShadowHosts: readonly string[] = []): unknown {
   const root = globalThis as any;
   const doc = root.document as Document | undefined;
   if (!doc || !doc.documentElement) {
@@ -285,9 +286,7 @@ export function runEmbeddedDomOperation(input: EmbeddedDomOperation): unknown {
       // Traverse open Shadow DOM hosts.
       const all = container.querySelectorAll('*');
       for (const el of Array.from(all)) {
-        if ((el as HTMLElement).shadowRoot) {
-          queue.push((el as HTMLElement).shadowRoot!);
-        }
+        if (el.shadowRoot && !excludedShadowHosts.includes(el.id)) queue.push(el.shadowRoot);
       }
     }
     return { elements, crossOriginFrameCount };
@@ -598,5 +597,6 @@ export function runEmbeddedDomOperation(input: EmbeddedDomOperation): unknown {
  * for execution in Electron's isolated world (`executeJavaScriptInIsolatedWorld`).
  */
 export function buildEmbeddedDomScript(input: EmbeddedDomOperation): string {
-  return `(${runEmbeddedDomOperation.toString()})(${JSON.stringify(input)})`;
+  const excludedShadowHosts = [AGENT_OVERLAY_HOST_ID, AGENT_PICKER_HOST_ID];
+  return `(${runEmbeddedDomOperation.toString()})(${JSON.stringify(input)},${JSON.stringify(excludedShadowHosts)})`;
 }

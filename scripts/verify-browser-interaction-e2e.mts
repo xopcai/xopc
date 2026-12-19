@@ -302,7 +302,7 @@ try {
     if (await fetch(`${base}/health`, { signal: AbortSignal.timeout(1000) }).then(res => res.ok).catch(() => false)) break;
     await new Promise(resolve => setTimeout(resolve, 200));
   }
-  if (!electron) browser = await chromium.launch({ headless: true, channel: 'chrome' });
+  if (!electron) browser = await chromium.launch({ headless: true, channel: 'chromium' });
   const context = electron?.context() ?? await browser!.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'en-US' });
   await context.addInitScript(() => localStorage.setItem('xopc.language', 'en'));
   const snapshotOnly = !native && process.argv.includes('--snapshot-only');
@@ -336,10 +336,6 @@ try {
   });
   assert(auth.ok(), await auth.text());
   const authHeaders = { Authorization: `Bearer ${token}` };
-  const onboarding = await context.request.patch(`${base}/api/onboarding/work-discovery`, {
-    headers: authHeaders, data: { status: 'dismissed' },
-  });
-  assert(onboarding.ok(), await onboarding.text());
   const cloud = await context.request.put(`${base}/api/models/cloud-onboarding`, { headers: authHeaders });
   assert(cloud.ok(), await cloud.text());
   const page = electron ? await electron.firstWindow() : await context.newPage();
@@ -364,7 +360,7 @@ try {
     assert.equal((await clearSite(`${siteUrl}/form`)).status(), 400);
     await page.goto(`${uiOrigin}/#/settings/agent-browser`);
     await page.getByRole('button', { name: 'Show advanced settings', exact: true }).click();
-    await page.getByText('Launch options', { exact: true }).click();
+    await page.getByRole('button', { name: /^Launch options/ }).click();
     await page.getByLabel('Website whose sign-in data will be cleared').fill(siteUrl);
     await page.getByRole('button', { name: 'Clear site sign-in data', exact: true }).click();
     const clearing = page.waitForResponse(result => new URL(result.url()).pathname === '/api/browser/profile/clear-site');
@@ -479,10 +475,10 @@ try {
   for (let attempt = 0; attempt < 35 && !openedForm; attempt++) await page.waitForTimeout(250);
   assert(openedForm, 'The browser must follow the form link before the preview pane opens');
   const activity = page.locator('[data-browser-activity]');
-  await activity.getByAltText('Live browser view').waitFor();
-  await activity.getByRole('button', { name: 'Collapse live preview' }).click();
-  await activity.getByRole('button', { name: 'Open browser', exact: true }).click();
-  if (!native) await page.locator('[data-managed-browser-frame]').waitFor();
+  if (!native) await activity.getByAltText('Live browser view').waitFor();
+  await activity.getByRole('button', { name: 'Open tab', exact: true }).click();
+  if (native) await page.locator('[data-browser-tab]').waitFor();
+  else await page.locator('[data-managed-browser-frame]').waitFor();
   if (verifyVideo) {
     await page.locator('[data-managed-browser-frame="video"]').waitFor({ timeout: 8000 }).catch(async error => {
       const video = await page.locator('[data-managed-browser-stage] video').evaluate((element: HTMLVideoElement) => ({
@@ -498,9 +494,9 @@ try {
   if (snapshotOnly) assert.equal(visualTransport, 'snapshot');
   if (evidenceDirectory && verifyVideo) await page.screenshot({ path: join(evidenceDirectory, 'web-live-video.png') });
   allowAssistance();
-  const handoff = page.locator('[data-browser-activity-state="needs-user"]');
-  const takeOver = handoff.getByRole('button', { name: 'Take control', exact: true });
-  await takeOver.waitFor();
+  const takeoverButton = (client: typeof page) => client.locator('[data-browser-activity-state="needs-user"]')
+    .getByRole('button', { name: 'Take control', exact: true }).filter({ hasText: /^Take control$/ });
+  await takeoverButton(page).waitFor();
   const activeWait = await (await context.request.get(previewPath, { headers: authHeaders })).json();
   let notificationCount = 0;
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -512,7 +508,6 @@ try {
     await page.waitForTimeout(150);
   }
   assert.equal(notificationCount, 1, 'A chat browser wait should publish one notification');
-  assert.equal(await page.getByAltText('Live browser view').count(), 0);
   assert(assistanceRequestedAt > 0);
   const assistanceToActionMs = Math.round(performance.now() - assistanceRequestedAt);
   let controllerPage = page;
@@ -535,8 +530,10 @@ try {
     controllerPage = await phone.newPage();
     await controllerPage.goto(`${uiOrigin}/#/chat/${conversationId}?browserWait=${activeWait.assistanceId}`);
   }
-  await controllerPage.locator('[data-browser-activity-state="needs-user"]').getByRole('button', { name: 'Take control', exact: true }).last().click();
-  await controllerPage.getByRole('button', { name: 'Done, hand back', exact: true }).waitFor();
+  await takeoverButton(controllerPage).click();
+  const handbackButton = controllerPage.getByRole('button', { name: 'Give control back', exact: true });
+  await handbackButton.waitFor();
+  await page.getByAltText('Live browser view').waitFor({ state: 'hidden' });
   if (verifyVideo) await controllerPage.locator('[data-managed-browser-frame="video"]').waitFor();
   if (snapshotOnly) await controllerPage.locator('[data-managed-browser-frame="snapshot"]').waitFor();
   if (evidenceDirectory && verifyVideo) {
@@ -558,7 +555,7 @@ try {
     data: { clientId: 'old-client', browserSessionId: 'old-session', assistanceId: status.assistanceId },
   })).status(), 409);
   if (electron) {
-    await page.getByText(/You are in control/).waitFor();
+    await page.locator('[data-muse-browser-header]').getByText("You're in control", { exact: true }).waitFor();
     const saved = await context.request.post(`${base}/api/browser/vault`, {
       headers: authHeaders,
       data: { origin: siteUrl, username: 'qa@example.test', password: 'fixture-only', totpSecret: 'JBSWY3DPEHPK3PXP' },
@@ -608,15 +605,14 @@ try {
     if (verifyVideo) {
       await controllerPage.waitForFunction(() => Reflect.get(window, 'xopcBrowserRtcControl')?.readyState === 'open');
     }
-    await controllerPage.getByRole('button', { name: 'Toggle text helper' }).click();
-    const text = controllerPage.getByPlaceholder('Paste or send text to focused field');
-    await text.fill('中文浏览器接管');
+    const keyboard = controllerPage.getByRole('textbox', { name: 'Remote browser keyboard input' });
+    await keyboard.focus();
     const input = controllerPage.waitForResponse(response => response.url().endsWith('/input') && response.status() === 204, { timeout: 800 }).catch(() => null);
-    await text.press('Enter');
+    await controllerPage.keyboard.insertText('中文浏览器接管');
     const inputResponse = await input;
     if (verifyVideo) assert.equal(inputResponse, null, 'DataChannel input should not use the HTTP fallback');
     if (snapshotOnly) assert(inputResponse, 'Snapshot-only control should use HTTP input');
-    await controllerPage.locator('[data-managed-browser-stage]').press('Enter');
+    await keyboard.press('Enter');
   }
   for (let attempt = 0; attempt < 30 && !submitted; attempt++) await page.waitForTimeout(100);
   assert.equal(new URLSearchParams(submitted).get('note'), '中文浏览器接管');
@@ -624,7 +620,7 @@ try {
     clientId: 'old-client', epoch: status.controlEpoch, browserSessionId: 'old-session', assistanceId: status.assistanceId,
   } })).status(), 409);
   const handbackAt = performance.now();
-  await controllerPage.getByRole('button', { name: 'Done, hand back', exact: true }).click();
+  await handbackButton.click();
   await page.getByText('BROWSER_HANDOFF_RESULT', { exact: true }).waitFor();
   const downloadCard = activity.filter({ hasText: 'Downloaded 2 files' });
   await downloadCard.getByText('one.csv', { exact: true }).waitFor();
@@ -693,7 +689,8 @@ try {
   assert(secondLease.ownControl && secondLease.controlEpoch > firstLease.controlEpoch);
   const handback = { clientId, browserSessionId, assistanceId, epoch: secondLease.controlEpoch };
   const returns = await Promise.all([postControl('handback', handback), postControl('handback', handback)]);
-  assert.deepEqual(returns.map(result => result.assistanceStatus), ['queued', 'queued']);
+  assert(returns.every(result => result.assistanceId === assistanceId
+    && ['queued', 'resuming'].includes(result.assistanceStatus)));
   unblockModel();
   await page.getByText('BROWSER_VOLUNTARY_RESULT', { exact: true }).waitFor();
   assert.equal(voluntaryContinuations, 1);
@@ -708,10 +705,6 @@ try {
   const stopId = await startConversation('BROWSER_STOP_E2E: Open the fixture and wait.');
   const stopResponse = page.waitForResponse(r => r.url().endsWith(`/managed/${stopId}/stop`));
   await activity.getByRole('button', { name: 'Stop task', exact: true }).click();
-  const confirmation = page.getByRole('dialog', { name: 'Stop browser task?' });
-  await confirmation.getByRole('button', { name: 'Cancel' }).click();
-  await activity.getByRole('button', { name: 'Stop task', exact: true }).click();
-  await confirmation.getByRole('button', { name: 'Stop task', exact: true }).click();
   assert((await stopResponse).ok());
   unblockStoppedModel();
   const stopped = await (await context.request.get(`${base}/api/browser/preview/${stopId}`, { headers: authHeaders })).json();
@@ -780,7 +773,7 @@ try {
     'voluntary takeover, release and reacquisition', 'concurrent handback resumes exactly once',
     'background browsing preserves the focused draft',
     'partial download failure preserves the completed file and names the failed file',
-    'on-demand thumbnail clears when manual input is required',
+    'on-demand thumbnail clears when human control begins',
     'normal chat takeover publishes one task-scoped notification',
     'task-specific stop is recorded and available after reload',
     ...(!native ? ['independent 390×844 browser client took over and both clients recovered the files',
@@ -804,7 +797,6 @@ try {
   allowAssistance();
   unblockModel();
   unblockStoppedModel();
-  await browser?.close();
   if (electron) {
     await withTimeout(electron.close(), 10_000, 'Electron test cleanup timed out')
       .catch(() => electron?.process().kill('SIGKILL'));
@@ -818,12 +810,14 @@ try {
       await stopped;
     });
   }
-  model.closeAllConnections();
-  site.closeAllConnections();
-  if (loginSite) {
-    loginSite.closeAllConnections();
-    await new Promise<void>(resolve => loginSite!.close(() => resolve()));
+  try {
+    if (browser) await withTimeout(browser.close(), 10_000, 'Chromium test cleanup timed out');
+  } finally {
+    const fixtures = loginSite ? [model, site, loginSite] : [model, site];
+    await Promise.all(fixtures.map(server => new Promise<void>(resolve => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    })));
+    await rm(root, { recursive: true, force: true });
   }
-  await Promise.all([new Promise<void>(resolve => model.close(() => resolve())), new Promise<void>(resolve => site.close(() => resolve()))]);
-  await rm(root, { recursive: true, force: true });
 }

@@ -40,6 +40,7 @@ Global options such as `--config <path>` and `--workspace <path>` select a diffe
 | `runtime` | Manage Node.js and Python tool runtimes |
 | `platform` | Connect to XOPC Cloud or an enterprise platform |
 | `update` | Check for and install updates |
+| `docs` | Print a CLI and MCP reference for the installed xopc version |
 | `logs` | Query and follow logs |
 | `config` | Read, edit, and validate configuration |
 | `image` | Inspect image provider availability |
@@ -107,6 +108,8 @@ xopc config path
 ```
 
 ## Script-friendly output
+
+Run `xopc docs agents` for a Markdown reference to the installed CLI and MCP capabilities. Use `xopc docs agents --json` to read the same reference in scripts.
 
 Commands that support `--json` should be preferred in scripts. Check exit status, avoid parsing human tables, and never print unmasked credentials. Use `--help` on the exact command to confirm its JSON support.
 
