@@ -263,7 +263,7 @@ describe('BrowserActivityCard streamlined controls and ChatFloatingBrowserBar', 
       const buttons = Array.from(floatingBar!.querySelectorAll('button'));
       expect(buttons).toHaveLength(1);
       expect(floatingBar!.textContent).not.toMatch(/在 Chrome 中继续|Continue in Chrome|接管浏览器|Take control/);
-      await act(async () => { buttons[0]!.click(); });
+      await act(async () => { buttons[0].click(); });
       expect(preview.openBrowserActivity).toHaveBeenCalledWith('conv-3', preview.data, false);
     } finally {
       await act(async () => root.unmount());
