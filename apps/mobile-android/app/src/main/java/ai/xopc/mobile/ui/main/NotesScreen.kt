@@ -770,7 +770,8 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       }
     },
   ) { headerTopPadding ->
-    val horizontalPad = if (showingNotesList) 0.dp else XopcDesignTokens.PagePaddingX
+    val fullBleedFilePreview = fileBrowserOpen && selectedFile != null
+    val horizontalPad = if (showingNotesList || fullBleedFilePreview) 0.dp else XopcDesignTokens.PagePaddingX
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPad),
       verticalArrangement = Arrangement.spacedBy(12.dp)) {
     if (fileBrowserOpen && uploadBusy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = headerTopPadding))
@@ -1000,12 +1001,15 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     ) {
       PreviewHeader(attachmentToPreview.fileName, onClose = { previewAttachment = null })
       Box(
-        modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.weight(1f).fillMaxWidth(),
         contentAlignment = Alignment.Center,
       ) {
         when {
           !preview.first -> BrandLoadingPanel(minHeight = 120.dp)
-          content == null -> Text(stringResource(R.string.notes_file_preview_unavailable))
+          content == null -> Text(
+            stringResource(R.string.notes_file_preview_unavailable),
+            modifier = Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX),
+          )
           attachmentToPreview.type == "image" -> {
             val decoded by produceState<Pair<Boolean, android.graphics.Bitmap?>>(false to null, content) {
               value = true to kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -1021,7 +1025,10 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
               active = true,
               modifier = Modifier.fillMaxSize(),
             ) {}
-            else Text(stringResource(R.string.notes_file_preview_unavailable))
+            else Text(
+              stringResource(R.string.notes_file_preview_unavailable),
+              modifier = Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX),
+            )
           }
           attachmentToPreview.type == "audio" -> Button(enabled = !audioPreparing, onClick = {
             if (audioPlayer != null) {
@@ -1610,14 +1617,24 @@ private fun NotesFilesContent(spaces: List<ManagedFileSpace>, items: List<Manage
         modifier = Modifier.fillMaxWidth().testTag("notes-files-search"),
         placeholder = { Text(stringResource(R.string.notes_search_files)) }, singleLine = true)
     }
-    if (error) OutlinedButton(onClick = onRetry, modifier = Modifier.testTag("notes-files-retry")) {
+    if (error) OutlinedButton(
+      onClick = onRetry,
+      modifier = Modifier
+        .then(if (selected != null) Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX) else Modifier)
+        .testTag("notes-files-retry"),
+    ) {
       Text(stringResource(R.string.progress_load_failed))
     }
     if (selected != null) {
-      Text(selected.name, style = MaterialTheme.typography.titleLarge,
-        modifier = Modifier.testTag("notes-file-title"))
-      Text(selected.relativePath, style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.PagePaddingX),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Text(selected.name, style = MaterialTheme.typography.titleLarge,
+          modifier = Modifier.testTag("notes-file-title"))
+        Text(selected.relativePath, style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
       val isBitmap = isBitmapPreview(selected.name, selected.mimeType)
       val decodedBitmap by produceState<Pair<Boolean, android.graphics.Bitmap?>>(false to null, content, isBitmap) {
         if (content != null && isBitmap) {
@@ -1642,6 +1659,7 @@ private fun NotesFilesContent(spaces: List<ManagedFileSpace>, items: List<Manage
         BrandLoadingIndicator(extent = 28.dp, modifier = Modifier.testTag("notes-files-loading"))
       }
       else Text(stringResource(R.string.notes_file_preview_unavailable),
+        modifier = Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX),
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     } else if (loading && spaces.isEmpty() && items.isEmpty()) {
       Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {

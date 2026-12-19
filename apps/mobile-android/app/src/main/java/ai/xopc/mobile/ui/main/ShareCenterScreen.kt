@@ -232,7 +232,11 @@ private fun SharePreviewSheet(item: ShareItem, onClose: () -> Unit) {
         onClose = onClose,
         closeTag = "share-preview-close",
       )
-      Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = XopcDesignTokens.SheetPaddingX, vertical = 4.dp),
+      if (mode == "web") {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+          ShareWebPreview(item.url)
+        }
+      } else Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = XopcDesignTokens.SheetPaddingX, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
       when (mode) {
         "qr" -> Box(Modifier.fillMaxSize().testTag("share-qr-view"), contentAlignment = Alignment.Center) {
@@ -244,7 +248,6 @@ private fun SharePreviewSheet(item: ShareItem, onClose: () -> Unit) {
             Text(item.url, style = MaterialTheme.typography.bodySmall, maxLines = 2)
           }
         }
-        "web" -> ShareWebPreview(item.url)
         else -> {
           Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow,
             themedCorners(16)).padding(16.dp),
@@ -334,7 +337,7 @@ private fun ShareWebPreview(url: String) {
       settings.setSupportMultipleWindows(false)
       settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
       settings.useWideViewPort = true
-      settings.loadWithOverviewMode = true
+      settings.loadWithOverviewMode = false
       webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
           !shareSameOrigin(request.url.toString(), url)

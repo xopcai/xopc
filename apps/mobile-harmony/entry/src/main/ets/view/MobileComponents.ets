@@ -149,6 +149,20 @@ export struct XopcPageHeader {
   @Param actionTone: 'default' | 'accent' = 'default';
   @Param actionEnabled: boolean = true;
   @Event onAction: () => void = (): void => {};
+  @Param actionMenuOptions: XopcPageTitleOption[] = [];
+  @Param selectedActionMenu: string = '';
+  @Event onSelectActionMenu: (key: string) => void = (_key: string): void => {};
+
+  @Builder
+  actionMenu() {
+    Menu() {
+      ForEach(this.actionMenuOptions, (option: XopcPageTitleOption) => {
+        MenuItem({ content: option.label }).id(option.id ?? '')
+          .selected(option.key === this.selectedActionMenu).selectIcon(true)
+          .onChange((): void => { this.onSelectActionMenu(option.key); })
+      }, (option: XopcPageTitleOption): string => option.key)
+    }.width(208).borderRadius(this.colors.corner(22))
+  }
 
   private resolveText(value: ResourceStr): string {
     if (typeof value === 'string') return value;
@@ -206,7 +220,17 @@ export struct XopcPageHeader {
           .clickEffect(xopcClickEffect())
           .accessibilityText(this.resolveText(this.secondaryActionLabel)).onClick((): void => { this.onSecondaryAction(); })
       }
-      if (this.selectionTitle === '' && this.actionLabel !== '') {
+      if (this.selectionTitle === '' && this.actionMenuOptions.length) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(this.actionIcon).fontSize(XOPC_ICON_HEADER).fontColor([this.actionTint(this.actionTone)])
+        }
+          .id(this.actionId).width(44).height(44).padding(0)
+          .backgroundColor(this.actionFill(this.actionTone)).enabled(this.actionEnabled)
+          .hitTestBehavior(HitTestMode.Default)
+          .clickEffect(xopcClickEffect())
+          .accessibilityText(this.resolveText(this.actionLabel))
+          .bindMenu(this.actionMenu, { placement: Placement.BottomRight })
+      } else if (this.selectionTitle === '' && this.actionLabel !== '') {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph(this.actionIcon).fontSize(XOPC_ICON_HEADER).fontColor([this.actionTint(this.actionTone)])
         }
@@ -228,7 +252,7 @@ export struct XopcPageHeader {
         }.height(44).padding({ left: this.plainTitle ? 0 : 16, right: this.plainTitle ? 0 : 16 })
           .borderRadius(22).backgroundColor(this.plainTitle ? Color.Transparent : this.colors.panel)
           .alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
-          .constraintSize({ maxWidth: this.plainTitle && this.searchId && this.actionLabel !== '' ? '42%' : '57%' })
+          .constraintSize({ maxWidth: this.plainTitle && this.searchId && (this.actionLabel !== '' || this.actionMenuOptions.length > 0) ? '42%' : '57%' })
           .accessibilityGroup(true).hitTestBehavior(HitTestMode.None)
       }
     }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: 8, bottom: 8 })

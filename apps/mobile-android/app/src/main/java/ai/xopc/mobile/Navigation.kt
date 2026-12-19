@@ -43,7 +43,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
           val connection by gateway.state.collectAsStateWithLifecycle()
           val appUpdateState by appUpdate.state.collectAsStateWithLifecycle()
           val catalogLocale = LocalConfiguration.current.locales[0].toLanguageTag()
-          LaunchedEffect(gateway) { gateway.restore() }
+          LaunchedEffect(gateway) { gateway.restore(prepareOrdinaryHomeDraft = true) }
           LaunchedEffect(appUpdate) { appUpdate.start(catalogLocale) }
           GatewayForegroundRecovery(
             onForeground = {

@@ -713,7 +713,10 @@ class GatewayViewModel internal constructor(application: Application, private va
     hasMediaMemoryEntries = ::hasCapabilityLogoCacheEntries,
     spaceBundleCache = SpaceBundleCache.shared(application),
   )
-  private val mutableState = MutableStateFlow(ConnectionUiState())
+  private val mutableState = MutableStateFlow(ConnectionUiState(restoring = true))
+  private var restoreStarted = false
+  private var preferOrdinaryHomeDraft = false
+  private val knownLocalDraftIds = hashSetOf<String>()
   private val cachedChatSnapshots = LinkedHashMap<String, ChatSessionSnapshot>()
   private val streamBuffer = ChatStreamBuffer()
   private val closedNarrations = hashSetOf<String>()
@@ -3668,9 +3671,58 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
     unfilteredNotes = null
     cachedChatSnapshots.clear()
-    mutableState.value = ConnectionUiState(profile = profile, gatewayProfiles = profiles,
-      gatewayChange = change, recentConversations = recent, conversationsLoading = profile != null,
-      progress = ProgressUiState(gatewayId = profile?.gatewayId), restoringHomeChat = profile != null)
+    knownLocalDraftIds.clear()
+    val startupDraft = if (profile != null && preferOrdinaryHomeDraft) {
+      withContext(Dispatchers.IO) {
+        runCatching {
+          val resolved = resolveOrdinaryDraftArgs(ConnectionUiState(profile = profile), inheritCurrent = false)
+          val created = conversations.createDraft(
+            resolved.agentId,
+            resolved.projectId,
+            resolved.executionMode,
+            lookupProject = false,
+          )
+          conversations.rememberSelectedAgent(created.agentId)
+          conversations.rememberLastChatScope(created.projectId)
+          val cachedModel = conversations.cachedModelSelection(created.conversationId, created.agentId)
+          created to cachedModel
+        }.getOrNull()
+      }
+    } else null
+    if (startupDraft != null) {
+      val (draft, cachedModel) = startupDraft
+      knownLocalDraftIds += draft.conversationId
+      val resolvedModelId = draft.model.trim().ifBlank { cachedModel?.selectedId.orEmpty() }
+      val resolvedThinking = draft.thinkingLevel.takeIf { draft.model.isNotBlank() && it.isNotBlank() }
+        ?: cachedModel?.thinkingLevel
+        ?: "off"
+      val resolvedTier = draft.serviceTier?.ifBlank { "default" } ?: cachedModel?.serviceTier ?: "default"
+      mutableState.value = ConnectionUiState(
+        profile = profile,
+        restoring = false,
+        gatewayProfiles = profiles,
+        gatewayChange = change,
+        recentConversations = recent,
+        conversationsLoading = true,
+        progress = ProgressUiState(gatewayId = profile?.gatewayId),
+        restoringHomeChat = false,
+        selectedConversationId = draft.conversationId,
+        localChatDraft = true,
+        historyLoading = false,
+        taskScopeLoading = false,
+        draftModelLoading = draft.model.isBlank(),
+        draftModelReady = draft.model.isNotBlank(),
+        models = cachedModel?.models.orEmpty(),
+        selectedModelId = resolvedModelId,
+        thinkingLevel = resolvedThinking,
+        serviceTier = resolvedTier,
+        selectedAgentId = draft.agentId,
+      )
+    } else {
+      mutableState.value = ConnectionUiState(profile = profile, restoring = false, gatewayProfiles = profiles,
+        gatewayChange = change, recentConversations = recent, conversationsLoading = profile != null,
+        progress = ProgressUiState(gatewayId = profile?.gatewayId), restoringHomeChat = profile != null)
+    }
     if (profile == null) return
     withContext(Dispatchers.IO) {
       try {
@@ -3683,6 +3735,38 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
     connectRealtime()
     loadConversations()
+    if (startupDraft != null) {
+      val draft = startupDraft.first
+      val draftId = draft.conversationId
+      loadAssistant()
+      if (draft.model.isBlank()) {
+        val revision = ++historyRevision
+        historyJob?.cancel()
+        historyJob = viewModelScope.launch {
+          try {
+            runInterruptible(Dispatchers.IO) { conversations.prepareDraftModel(draftId) }
+            if (revision == historyRevision && mutableState.value.selectedConversationId == draftId) {
+              wakeRealtimeIfAuthBlocked()
+              mutableState.update { it.copy(draftModelLoading = false, draftModelReady = true) }
+              loadModels(draftId)
+              loadAgents(draftId)
+            }
+          } catch (error: CancellationException) {
+            throw error
+          } catch (_: Exception) {
+            if (revision == historyRevision && mutableState.value.selectedConversationId == draftId) {
+              mutableState.update { it.copy(draftModelLoading = false, chatSyncError = true) }
+              loadModels(draftId)
+              loadAgents(draftId)
+            }
+          }
+        }
+      } else {
+        loadModels(draftId)
+        loadAgents(draftId)
+      }
+      return
+    }
     if (mutableState.value.profile?.gatewayId != profile.gatewayId || mutableState.value.selectedConversationId != null) return
     // Cold start always defaults to AdaRoot (bottom tab bar visible).
     openAssistant(remember = false)
@@ -3839,8 +3923,10 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
-  fun restore() {
-    if (mutableState.value.restoring || mutableState.value.profile != null) return
+  fun restore(prepareOrdinaryHomeDraft: Boolean = false) {
+    if (prepareOrdinaryHomeDraft) preferOrdinaryHomeDraft = true
+    if (restoreStarted || mutableState.value.profile != null) return
+    restoreStarted = true
     mutableState.update { it.copy(restoring = true, error = null) }
     viewModelScope.launch {
       try {
@@ -3849,8 +3935,10 @@ class GatewayViewModel internal constructor(application: Application, private va
         }
         adoptGateway(profile)
       } catch (error: CancellationException) {
+        restoreStarted = false
         throw error
       } catch (_: Exception) {
+        restoreStarted = false
         mutableState.update { it.copy(restoring = false, error = "RESTORE_FAILED") }
       }
     }
@@ -4477,17 +4565,20 @@ class GatewayViewModel internal constructor(application: Application, private va
     val connectionRevision = realtimeReadyRevision
     val cached = cachedChatSnapshots[id]
     val hasCachedContent = cached != null && (cached.messages.isNotEmpty() || cached.historyTranscriptId != null)
+    val summary = mutableState.value.conversationSummary(id)
+    val isKnownLocalDraft = !hasCachedContent &&
+      (summary?.isLocalDraft == true || (summary == null && id in knownLocalDraftIds))
     mutableState.update { it.copy(selectedConversationId = id, desktopChatTarget = cached?.desktopChatTarget,
       sending = (inFlightSendsByConversation[id] ?: 0) > 0,
       approvalTier = "auto", interactionMode = "default", approvalGrants = emptyList(),
       approvalSaving = false, approvalError = null,
-      taskConversationTaskId = taskId, localChatDraft = false, restoringHomeChat = false,
+      taskConversationTaskId = taskId, localChatDraft = isKnownLocalDraft, restoringHomeChat = false,
       automationConfigurationChat = automationConfiguration,
       projectChatOriginId = projectChatOriginId ?: it.projectChatOriginId.takeIf { taskId != null || automationConfiguration },
       clarification = cached?.clarification, clarificationBusy = false, clarificationError = null,
       secretRequests = cached?.secretRequests.orEmpty(), secretRequestBusy = false, secretRequestError = null,
       chatScheduleState = cached?.chatScheduleState, chatScheduleBusy = false,
-      taskScopeLoading = taskId == null && !hasCachedContent,
+      taskScopeLoading = taskId == null && !hasCachedContent && !isKnownLocalDraft,
       messages = cached?.messages.orEmpty(),
       handoffFrom = cached?.handoffFrom,
       handoffs = cached?.handoffs.orEmpty(),
@@ -4499,7 +4590,7 @@ class GatewayViewModel internal constructor(application: Application, private va
         (gatewayId to id) in importingDraftAttachments
       } == true,
       attachmentError = false,
-      historyLoading = !hasCachedContent,
+      historyLoading = !hasCachedContent && !isKnownLocalDraft,
       historyTranscriptId = cached?.historyTranscriptId,
       historyLastSeq = cached?.historyLastSeq,
       historyBefore = cached?.historyBefore,
@@ -4570,6 +4661,7 @@ class GatewayViewModel internal constructor(application: Application, private va
             selectedAgentId = local?.agentId.orEmpty())
         }
         if (local != null) {
+          knownLocalDraftIds += id
           if (revision == historyRevision) mutableState.update { it.copy(historyLoading = false,
             selectedModelId = local.model.trim().ifBlank { it.selectedModelId },
             draftModelLoading = local.model.isBlank(), draftModelReady = local.model.isNotBlank()) }
@@ -4583,6 +4675,7 @@ class GatewayViewModel internal constructor(application: Application, private va
           if (revision == historyRevision) loadModels(id)
           if (revision == historyRevision) loadAgents(id)
         } else {
+          knownLocalDraftIds -= id
           if (revision == historyRevision) loadModels(id)
           if (!hasCachedContent) {
             val diskCached = runInterruptible(Dispatchers.IO) { conversations.cachedHistory(id) }
@@ -6397,6 +6490,7 @@ class GatewayViewModel internal constructor(application: Application, private va
       }
       val active = mutableState.value.profile
       check(active?.gatewayId == profile.gatewayId && active.deviceId == profile.deviceId) { "GATEWAY_CHANGED" }
+      knownLocalDraftIds += draft.conversationId
       loadConversations()
       return draft.conversationId
     } finally {
@@ -6488,6 +6582,7 @@ class GatewayViewModel internal constructor(application: Application, private va
           conversations.discardDraft(id)
           session.clearMainConversationId(id)
         }
+        knownLocalDraftIds -= id
         if (mutableState.value.selectedConversationId == id) {
           cachedChatSnapshots.remove(id)
           runStateJob?.cancel()
@@ -6881,6 +6976,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   private fun finishConversationDeletion(id: String, gatewayId: String) {
     val current = mutableState.value
     val wasSelected = current.selectedConversationId == id
+    knownLocalDraftIds -= id
     cachedChatSnapshots.remove(id)
     // Offset pagination can overlap after a deletion. The next page deduplicates rows by ID.
     if (remoteConversationCursor == null && current.conversations.any { it.id == id }) {
@@ -7091,6 +7187,7 @@ class GatewayViewModel internal constructor(application: Application, private va
           continue
         }
         withContext(Dispatchers.IO) { outbox.finish(profile, head.input.clientMessageId, transcript = transcript) }
+        if (current() && head.startsConversation) knownLocalDraftIds -= head.conversationId
         retryMs = 1_000L
         if (current() && mutableState.value.selectedConversationId == head.conversationId) {
           mutableState.update { state ->
@@ -7298,6 +7395,7 @@ class GatewayViewModel internal constructor(application: Application, private va
             if (acceptedSuggestion == accepted) acceptedSuggestion = null
             reportSuggestion(accepted, "submitted", content.trim() != accepted.suggestion.prompt)
           }
+          knownLocalDraftIds -= id
           val sameRun = runId.isNotBlank() && mutableState.value.activeRunId == runId && mutableState.value.realtimeStatus == "connected"
           val hasMoreInFlight = (inFlightSendsByConversation[id] ?: 0) > 1
           if (mutableState.value.selectedConversationId == id) {

@@ -110,5 +110,23 @@ class MobileChromeTest {
     val tolerance = with(rule.density) { 2.dp.toPx() }
     assertEquals("Preview drawer bottom", host.bottom, drawer.bottom, tolerance)
     assertEquals("Preview drawer height", host.height * 0.92f, drawer.height, tolerance)
+    assertEquals("Preview drawer left", host.left, drawer.left, tolerance)
+    assertEquals("Preview drawer width", host.width, drawer.width, tolerance)
+  }
+
+  @Test fun htmlFilePreviewSpansFullPreviewDrawerWidth() {
+    val htmlBytes = "<!doctype html><html><head></head><body><p>Hello</p></body></html>".toByteArray(Charsets.UTF_8)
+    rule.setContent {
+      Box(Modifier.fillMaxSize().testTag("preview-host"))
+      MobilePreviewSheet(onClose = {}, modifier = Modifier.testTag("preview-drawer"), heightFraction = 0.95f) {
+        FilePreviewContent("report.html", "text/html", htmlBytes, modifier = Modifier.fillMaxSize())
+      }
+    }
+
+    val host = rule.onNodeWithTag("preview-host").fetchSemanticsNode().screenBounds()
+    val htmlBox = rule.onNodeWithTag("file-preview-html").assertIsDisplayed().fetchSemanticsNode().screenBounds()
+    val tolerance = with(rule.density) { 2.dp.toPx() }
+    assertEquals("HTML preview left", host.left, htmlBox.left, tolerance)
+    assertEquals("HTML preview width", host.width, htmlBox.width, tolerance)
   }
 }

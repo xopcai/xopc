@@ -175,25 +175,20 @@ struct SpaceLibraryView: View {
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 8) {
-                    if onOpenSidebar == nil, searchOpen {
-                        PageSearchField("搜索资料", text: $query, focused: $searchFocused, accessibilityID: "space-search")
-                    }
-                    HStack(spacing: 8) {
-                        if onOpenSidebar == nil {
-                            SegmentedTabs(options: scopeOptions, selected: scope, label: "资料范围", minimumSegmentWidth: 40,
-                                          swipeToSelect: true, pagerProgress: pagerProgress)
-                            { next in
-                                MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { scope = next }
-                            }
-                        } else {
-                            Spacer()
+                if onOpenSidebar == nil {
+                    VStack(spacing: 8) {
+                        if searchOpen {
+                            PageSearchField("搜索资料", text: $query, focused: $searchFocused, accessibilityID: "space-search")
                         }
-                        fileTypeMenu
+                        SegmentedTabs(options: scopeOptions, selected: scope, label: "资料范围", minimumSegmentWidth: 40,
+                                      swipeToSelect: true, pagerProgress: pagerProgress)
+                        { next in
+                            MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { scope = next }
+                        }
                     }
+                    .padding(.horizontal, MobileDesignTokens.pagePaddingX).padding(.bottom, 8)
+                    .background(theme.canvas)
                 }
-                .padding(.horizontal, MobileDesignTokens.pagePaddingX).padding(.bottom, 8)
-                .background(theme.canvas)
             }
             .mobileSearchBack(onOpenSidebar == nil && searchOpen) {
                 searchFocused = false
@@ -207,9 +202,16 @@ struct SpaceLibraryView: View {
                             .accessibilityIdentifier("chat-header-sidebar")
                     }
                     .mobileTransparentToolbarItem()
+                    ToolbarItem(placement: .topBarTrailing) {
+                        fileTypeMenu
+                    }
+                    .mobileTransparentToolbarItem()
                 } else {
                     ToolbarItem(placement: .topBarTrailing) {
-                        PageSearchButton("搜索资料", isOpen: $searchOpen, query: $query, accessibilityID: "space-open-search")
+                        HStack(spacing: 8) {
+                            PageSearchButton("搜索资料", isOpen: $searchOpen, query: $query, accessibilityID: "space-open-search")
+                            fileTypeMenu
+                        }
                     }
                     .mobileTransparentToolbarItem()
                 }
@@ -374,16 +376,14 @@ private extension SpaceLibraryView {
                 ForEach(kinds, id: \.self) { type in Text(typeName(type)).tag(type) }
             }
         } label: {
-            HStack(spacing: 5) {
-                Text(kind.isEmpty ? label("全部类型", "All types") : typeName(kind)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
-            }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(kind.isEmpty ? theme.foreground : theme.action)
-            .padding(.horizontal, 10).frame(minHeight: 44)
-            .background(kind.isEmpty ? theme.panel : theme.active, in: Capsule())
+            MobileHeaderIconLabel(
+                systemImage: "line.3.horizontal.decrease",
+                tone: kind.isEmpty ? .neutral : .accent
+            )
         }
-        .accessibilityLabel(Text(verbatim: label("资料类型", "File type")))
+        .accessibilityLabel(Text(verbatim: kind.isEmpty
+            ? label("筛选文件类型", "Filter by file type")
+            : label("文件类型：\(typeName(kind))", "File type: \(typeName(kind))")))
         .accessibilityIdentifier("space-file-type")
     }
 

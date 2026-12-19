@@ -24,10 +24,14 @@ export const nextTurnSuggestionSchema = z.object({
   agentId: z.string(), locale: z.enum(['zh', 'en']), prompt: z.string().min(1).max(160), expiresAt: z.number(),
   intent: suggestionIntentSchema.optional(),
   kind: suggestionKindSchema.optional(),
+  phaseIndex: z.number().int().nonnegative().optional(),
+  phaseReason: z.string().min(1).max(64).optional(),
 });
 export type NextTurnSuggestion = z.infer<typeof nextTurnSuggestionSchema>;
 export const nextTurnSuggestionResponseSchema = z.object({
-  status: z.enum(['ready', 'pending', 'none']), suggestion: nextTurnSuggestionSchema.optional(),
+  status: z.enum(['ready', 'pending', 'none']),
+  suggestion: nextTurnSuggestionSchema.optional(),
+  nextRefreshAt: z.number().int().positive().optional(),
 });
 export type NextTurnSuggestionResponse = z.infer<typeof nextTurnSuggestionResponseSchema>;
 export const nextTurnSuggestionFeedbackSchema = z.object({

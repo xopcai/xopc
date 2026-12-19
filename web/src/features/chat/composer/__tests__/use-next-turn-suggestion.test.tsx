@@ -275,4 +275,94 @@ describe('useNextTurnSuggestion', () => {
     await render();
     expect(apiFetch).not.toHaveBeenCalled();
   });
+
+  it('sends browser timezone, holds steady while focused on expiry, and silently swaps on blur -> focus (Scheme B)', async () => {
+    vi.useFakeTimers();
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    try {
+      const phase0 = { ...suggestion, id: crypto.randomUUID(), prompt: '再模拟两个客户问题', expiresAt: Date.now() + 1000, phaseIndex: 0 };
+      const phase1 = { ...suggestion, id: crypto.randomUUID(), prompt: '帮我整理刚才会议纪要', expiresAt: Date.now() + 60_000, phaseIndex: 1 };
+      apiFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'ready', suggestion: phase0 }) });
+      await render();
+      expect(apiFetch.mock.calls[0][0]).toContain('tz=');
+      expect(current.suggestion?.prompt).toBe(phase0.prompt);
+
+      // Expires while user is actively focused and looking at the empty composer: hold steady without mid-glance flicker.
+      await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+      expect(current.suggestion?.prompt).toBe(phase0.prompt);
+      expect(apiFetch).toHaveBeenCalledTimes(1);
+
+      // User blurs window -> clears stale suggestion; refocuses -> fetches and presents Phase 1 cleanly.
+      hasFocus.mockReturnValue(false);
+      await act(async () => { window.dispatchEvent(new Event('blur')); });
+      expect(current.suggestion).toBeNull();
+
+      apiFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'ready', suggestion: phase1 }) });
+      hasFocus.mockReturnValue(true);
+      await act(async () => { window.dispatchEvent(new Event('focus')); });
+      expect(apiFetch).toHaveBeenCalledTimes(2);
+      expect(current.suggestion?.prompt).toBe(phase1.prompt);
+    } finally {
+      hasFocus.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('silently clears an expired suggestion while unfocused and refreshes on window focus, and honors nextRefreshAt after a quiet gap', async () => {
+    vi.useFakeTimers();
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    try {
+      const phase0 = { ...suggestion, id: crypto.randomUUID(), prompt: '事前准备建议', expiresAt: Date.now() + 1000, phaseIndex: 0 };
+      const phase1 = { ...suggestion, id: crypto.randomUUID(), prompt: '事后复盘建议', expiresAt: Date.now() + 60_000, phaseIndex: 1 };
+      apiFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'ready', suggestion: phase0 }) });
+      await render();
+      expect(current.suggestion?.prompt).toBe(phase0.prompt);
+
+      // Expires while unfocused -> silently clears without fetching yet.
+      await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+      expect(current.suggestion).toBeNull();
+      expect(apiFetch).toHaveBeenCalledTimes(1);
+
+      // Focus returns during quiet gap -> server returns none with nextRefreshAt.
+      const refreshAt = Date.now() + 2000;
+      apiFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'none', nextRefreshAt: refreshAt }) });
+      hasFocus.mockReturnValue(true);
+      await act(async () => { window.dispatchEvent(new Event('focus')); });
+      expect(current.suggestion).toBeNull();
+      expect(apiFetch).toHaveBeenCalledTimes(2);
+
+      // When nextRefreshAt arrives while focused & idle, fetches Phase 1 automatically.
+      apiFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'ready', suggestion: phase1 }) });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(apiFetch).toHaveBeenCalledTimes(3);
+      expect(current.suggestion?.prompt).toBe(phase1.prompt);
+    } finally {
+      hasFocus.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('refreshes into the next phase when clearing a draft after a locked expired suggestion', async () => {
+    vi.useFakeTimers();
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    try {
+      const phase0 = { ...suggestion, id: crypto.randomUUID(), prompt: '第一阶段推荐', expiresAt: Date.now() + 1000, phaseIndex: 0 };
+      const phase1 = { ...suggestion, id: crypto.randomUUID(), prompt: '第二阶段推荐', expiresAt: Date.now() + 60_000, phaseIndex: 1 };
+      apiFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'ready', suggestion: phase0 }) });
+      await render();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+      expect(current.suggestion?.prompt).toBe(phase0.prompt);
+
+      // User starts typing a draft then clears it back to empty -> naturally fetches Phase 1.
+      await render(id, true, 'zh', '临时输入');
+      expect(current.suggestion).toBeNull();
+      apiFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'ready', suggestion: phase1 }) });
+      await render(id, true, 'zh', '');
+      expect(apiFetch).toHaveBeenCalledTimes(2);
+      expect(current.suggestion?.prompt).toBe(phase1.prompt);
+    } finally {
+      hasFocus.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });

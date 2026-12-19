@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -62,6 +63,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -173,21 +176,44 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
     }
   }
   val activeID = selected
+  val activeKindLabel = kinds[fileKinds.indexOf(kind).coerceAtLeast(0)]
   val fileTypeFilter: @Composable () -> Unit = {
     Box {
-      XopcHeaderPillButton(
-        label = kinds[fileKinds.indexOf(kind).coerceAtLeast(0)],
+      XopcHeaderIconButton(
         onClick = { filterMenu = true },
         accent = kind.isNotEmpty(),
         modifier = Modifier.testTag("space-file-type"),
-      )
-      DropdownMenu(expanded = filterMenu, onDismissRequest = { filterMenu = false }) {
+      ) {
+        ActionIcon(
+          R.drawable.action_filter,
+          size = XopcDesignTokens.IconHeader,
+          contentDescription = if (kind.isEmpty()) t("筛选文件类型", "Filter by file type")
+          else t("文件类型：$activeKindLabel", "File type: $activeKindLabel"),
+        )
+      }
+      DropdownMenu(
+        expanded = filterMenu,
+        onDismissRequest = { filterMenu = false },
+        modifier = Modifier.widthIn(min = 180.dp),
+        shape = RoundedCornerShape(22.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+      ) {
         fileKinds.forEachIndexed { index, type ->
-          DropdownMenuItem(text = { Text(kinds[index]) }, onClick = {
-            kind = type
-            navigation.rememberSelection("library-kind", type)
-            filterMenu = false
-          })
+          val current = type == kind
+          DropdownMenuItem(
+            text = { Text(kinds[index]) },
+            trailingIcon = if (current) ({ Text("✓", style = MaterialTheme.typography.titleMedium) }) else null,
+            modifier = Modifier
+              .testTag("space-file-type-${type.ifEmpty { "all" }}")
+              .semantics { this.selected = current },
+            onClick = {
+              if (type != kind) {
+                kind = type
+                navigation.rememberSelection("library-kind", type)
+              }
+              filterMenu = false
+            },
+          )
         }
       }
     }
@@ -206,6 +232,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
           titleContent = if (isLibraryRoot) ({ PageTitleMenu(scopes, view, "space-scope-menu", onSelect = ::selectScope) }) else null,
         ) {
           if (!isLibraryRoot) PageSearchButton(searchOpen, R.string.library_search, "space-open-search", ::toggleSearch)
+          fileTypeFilter()
         }
         if (!isLibraryRoot && searchOpen) {
           XopcPageSearchField(query = query, onQueryChange = { localQuery = it },
@@ -213,18 +240,18 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
             modifier = Modifier.padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, bottom = 8.dp),
           )
         }
-        Row(
-          Modifier.fillMaxWidth().padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, bottom = 8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          if (isLibraryRoot) {
-            Box(Modifier.weight(1f))
-          } else {
-            SegmentedTabs(scopes, view, ::selectScope, modifier = Modifier.weight(1f), minimumSegmentWidth = 40.dp,
-              swipeToSelect = true, pager = scopePager)
-          }
-          fileTypeFilter()
+        if (!isLibraryRoot) {
+          SegmentedTabs(
+            scopes,
+            view,
+            ::selectScope,
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, bottom = 8.dp),
+            minimumSegmentWidth = 40.dp,
+            swipeToSelect = true,
+            pager = scopePager,
+          )
         }
       }
     },
@@ -491,7 +518,7 @@ private fun ColumnScope.LibraryDetail(id: String, summary: LibraryItem?, profile
       }
     }
   } else {
-    Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
       SpaceVersionPreview(modifier = Modifier.fillMaxSize(), id, version, profile, access, zh)
     }
   }

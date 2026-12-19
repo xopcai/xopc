@@ -38,6 +38,20 @@ const PRIOR_BETA = 7;
 
 const NO_EXECUTE_RE = /(?:先|暂时|先别|不要|别|切勿).{0,6}(?:写代码|改代码|修改|实现|动手|执行|发送|发布|删除)|只(?:分析|给方案|讨论|看|聊聊)|analysis\s+only|do\s+not\s+(?:implement|modify|edit|change|write\s+code|execute)|don't\s+(?:implement|modify|edit|change|write\s+code)/iu;
 
+export function isCandidateDisallowedByConstraints(
+  candidate: SuggestionCandidate,
+  snapshot: SuggestionSnapshot,
+): string | null {
+  const latestUserText = snapshot.messages.findLast(m => m.role === 'user')?.text ?? '';
+  const disallowExecute = NO_EXECUTE_RE.test(latestUserText) || snapshot.interactionState.repairStatus === 'needed';
+  if (disallowExecute && candidate.intent === 'execute') return 'constraint_no_execute';
+  const repeatedPrompt = snapshot.recentShownPrompts.some(
+    prev => promptLexicalOverlap(prev.prompt, candidate.prompt) >= 0.75,
+  );
+  if (repeatedPrompt) return 'recent_duplicate';
+  return null;
+}
+
 function bigrams(text: string): Set<string> {
   const normalized = text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
   const set = new Set<string>();

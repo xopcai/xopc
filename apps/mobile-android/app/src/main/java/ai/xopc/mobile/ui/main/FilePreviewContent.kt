@@ -25,10 +25,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -50,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -90,14 +93,20 @@ internal fun previewFileKind(name: String, mimeType: String): PreviewFileKind {
 }
 
 @Composable
-internal fun FilePreviewContent(name: String, mimeType: String, bytes: ByteArray,
-  modifier: Modifier = Modifier) {
+internal fun FilePreviewContent(
+  name: String,
+  mimeType: String,
+  bytes: ByteArray,
+  modifier: Modifier = Modifier,
+  contentPadding: PaddingValues = PaddingValues(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp),
+) {
   val context = LocalContext.current
   var pendingExternalUrl by remember(name, mimeType) { mutableStateOf<String?>(null) }
   when (previewFileKind(name, mimeType)) {
     PreviewFileKind.MARKDOWN -> {
       val markdownText = remember(bytes) { bytes.toString(Charsets.UTF_8).take(100_000) }
       Column(modifier.verticalScroll(rememberScrollState())
+        .padding(contentPadding)
         .testTag("file-preview-markdown")) {
         MarkdownContent(markdownText, onOpenLink = { url ->
           if (externalMessageLink(url)) pendingExternalUrl = url
@@ -108,23 +117,25 @@ internal fun FilePreviewContent(name: String, mimeType: String, bytes: ByteArray
       }
     }
     PreviewFileKind.HTML -> if (bytes.size <= 4 * 1024 * 1024) {
-      HtmlFilePreview(bytes, modifier, enableScripts = true)
-    } else Text(stringResource(R.string.notes_file_preview_unavailable), modifier = modifier)
+      HtmlFilePreview(bytes, modifier, enableScripts = true, isSvg = false)
+    } else Text(stringResource(R.string.notes_file_preview_unavailable), modifier = modifier.padding(contentPadding))
     PreviewFileKind.SVG -> if (bytes.size <= 4 * 1024 * 1024) {
-      HtmlFilePreview(bytes, modifier, enableScripts = false)
-    } else Text(stringResource(R.string.notes_file_preview_unavailable), modifier = modifier)
-    PreviewFileKind.PDF -> PdfFilePreview(bytes, modifier)
+      HtmlFilePreview(bytes, modifier, enableScripts = false, isSvg = true)
+    } else Text(stringResource(R.string.notes_file_preview_unavailable), modifier = modifier.padding(contentPadding))
+    PreviewFileKind.PDF -> PdfFilePreview(bytes, modifier, contentPadding)
     PreviewFileKind.TEXT -> {
       val plainText = remember(bytes) { bytes.toString(Charsets.UTF_8).take(100_000) }
       SelectionContainer {
         Text(plainText, modifier = modifier
-          .verticalScroll(rememberScrollState()).testTag("file-preview-text"),
+          .verticalScroll(rememberScrollState())
+          .padding(contentPadding)
+          .testTag("file-preview-text"),
           fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
           style = MaterialTheme.typography.bodySmall)
       }
     }
     PreviewFileKind.BINARY -> Text(stringResource(R.string.notes_file_preview_unavailable),
-      modifier = modifier)
+      modifier = modifier.padding(contentPadding))
   }
   pendingExternalUrl?.let { url ->
     val externalLinkFailure = stringResource(R.string.message_open_link_failed)
@@ -146,6 +157,7 @@ internal fun FilePreviewContent(name: String, mimeType: String, bytes: ByteArray
 private val HTML_DOCTYPE_PREFIX = Regex("^\\s*<!doctype[^>]*>", RegexOption.IGNORE_CASE)
 private val HTML_OPEN_TAG = Regex("<html(\\s[^>]*)?>", RegexOption.IGNORE_CASE)
 private val HEAD_OPEN_TAG = Regex("<head(\\s[^>]*)?>", RegexOption.IGNORE_CASE)
+private val VIEWPORT_META_TAG = Regex("<meta\\b[^>]*\\bname\\s*=\\s*[\"']?viewport[\"']?[^>]*>", RegexOption.IGNORE_CASE)
 private const val PREVIEW_VIRTUAL_HOST_SUFFIX = ".xopc-preview.invalid"
 private const val SHEET_WEBVIEW_MOUNT_DELAY_MS = 160L
 private const val PREVIEW_READY_FALLBACK_MS = 1_500L
@@ -158,13 +170,27 @@ internal fun previewHtmlCsp(enableScripts: Boolean): String {
     "object-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'"
 }
 
-internal fun safePreviewHtml(html: String, enableScripts: Boolean = true): String {
+internal fun safePreviewHtml(
+  html: String,
+  enableScripts: Boolean = true,
+  isSvg: Boolean = false,
+): String {
   val policy = previewHtmlCsp(enableScripts)
+  val baseStyle = if (isSvg) {
+    "html,body{width:100%;height:100%;min-height:100%;margin:0;padding:0;" +
+      "display:flex;align-items:center;justify-content:center}" +
+      "svg{width:100%;max-width:100%;height:auto;max-height:100%;display:block}"
+  } else {
+    "html,body{min-height:100%;margin:0;padding:0}body{overflow-wrap:anywhere}" +
+      "img,video,canvas,svg{max-width:100%;height:auto}"
+  }
   val meta = "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" " +
     "content=\"$policy\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
-    "<style>html,body{min-height:100%;margin:0;padding:0}body{overflow-wrap:anywhere}" +
-    "img,video,canvas,svg{max-width:100%;height:auto}</style>"
-  val bodyWithoutDoctype = HTML_DOCTYPE_PREFIX.replaceFirst(html, "")
+    "<style>$baseStyle</style>"
+  val bodyWithoutDoctype = VIEWPORT_META_TAG.replace(
+    HTML_DOCTYPE_PREFIX.replaceFirst(html, ""),
+    "",
+  )
   val headMatch = HEAD_OPEN_TAG.find(bodyWithoutDoctype)
   if (headMatch != null) {
     val beforeHead = bodyWithoutDoctype.substring(0, headMatch.range.first)
@@ -182,8 +208,12 @@ internal class PreparedHtmlDocument(
   val csp: String,
 )
 
-internal fun prepareHtmlPreviewDocument(bytes: ByteArray, enableScripts: Boolean): PreparedHtmlDocument {
-  val html = safePreviewHtml(bytes.toString(Charsets.UTF_8), enableScripts)
+internal fun prepareHtmlPreviewDocument(
+  bytes: ByteArray,
+  enableScripts: Boolean,
+  isSvg: Boolean = false,
+): PreparedHtmlDocument {
+  val html = safePreviewHtml(bytes.toString(Charsets.UTF_8), enableScripts, isSvg = isSvg)
   val docId = nextPreviewDocId.getAndIncrement()
   return PreparedHtmlDocument(
     url = "https://doc-$docId$PREVIEW_VIRTUAL_HOST_SUFFIX/index.html",
@@ -213,16 +243,21 @@ internal class PreviewWebView(context: Context) : WebView(context) {
 }
 
 @Composable
-private fun HtmlFilePreview(bytes: ByteArray, modifier: Modifier, enableScripts: Boolean = true) {
+private fun HtmlFilePreview(
+  bytes: ByteArray,
+  modifier: Modifier,
+  enableScripts: Boolean = true,
+  isSvg: Boolean = false,
+) {
   val sheetGestureController = LocalBottomSheetGestureController.current
   DisposableEffect(sheetGestureController) {
     sheetGestureController?.acquireBlock?.invoke()
     onDispose { sheetGestureController?.releaseBlock?.invoke() }
   }
 
-  val document by produceState<PreparedHtmlDocument?>(null, bytes, enableScripts) {
+  val document by produceState<PreparedHtmlDocument?>(null, bytes, enableScripts, isSvg) {
     value = withContext(Dispatchers.Default) {
-      prepareHtmlPreviewDocument(bytes, enableScripts)
+      prepareHtmlPreviewDocument(bytes, enableScripts, isSvg = isSvg)
     }
   }
   var canAttachWebView by remember(sheetGestureController) { mutableStateOf(sheetGestureController == null) }
@@ -268,9 +303,10 @@ private fun HtmlFilePreview(bytes: ByteArray, modifier: Modifier, enableScripts:
               settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
               settings.cacheMode = WebSettings.LOAD_NO_CACHE
               settings.useWideViewPort = true
-              settings.loadWithOverviewMode = true
+              settings.loadWithOverviewMode = false
               settings.builtInZoomControls = true
               settings.displayZoomControls = false
+              setBackgroundColor(Color.TRANSPARENT)
               isVerticalScrollBarEnabled = true
               isHorizontalScrollBarEnabled = true
               overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
@@ -368,8 +404,14 @@ private class PdfPreviewHandle(val file: File, val descriptor: ParcelFileDescrip
 }
 
 @Composable
-private fun PdfFilePreview(bytes: ByteArray, modifier: Modifier) {
+private fun PdfFilePreview(bytes: ByteArray, modifier: Modifier, contentPadding: PaddingValues) {
   val context = LocalContext.current
+  val layoutDirection = LocalLayoutDirection.current
+  val horizontalControlsPadding = PaddingValues(
+    start = contentPadding.calculateStartPadding(layoutDirection),
+    end = contentPadding.calculateEndPadding(layoutDirection),
+    top = 4.dp,
+  )
   val source by produceState<Result<PdfPreviewHandle>?>(null, bytes) {
     val result = withContext(Dispatchers.IO + NonCancellable) {
       runCatching {
@@ -390,9 +432,9 @@ private fun PdfFilePreview(bytes: ByteArray, modifier: Modifier) {
   val handle = source?.getOrNull()
   var pageIndex by remember(bytes) { mutableIntStateOf(0) }
   if (handle == null) {
-    if (source == null) BrandLoadingPanel(modifier = modifier.testTag("file-preview-pdf-status"))
+    if (source == null) BrandLoadingPanel(modifier = modifier.padding(contentPadding).testTag("file-preview-pdf-status"))
     else Text(stringResource(R.string.notes_file_preview_unavailable),
-      modifier = modifier.testTag("file-preview-pdf-status"))
+      modifier = modifier.padding(contentPadding).testTag("file-preview-pdf-status"))
     return
   }
   val page by produceState<Bitmap?>(null, handle, pageIndex) {
@@ -411,7 +453,7 @@ private fun PdfFilePreview(bytes: ByteArray, modifier: Modifier) {
     }
   }
   Column(modifier.testTag("file-preview-pdf"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(Modifier.fillMaxWidth().padding(horizontalControlsPadding), horizontalArrangement = Arrangement.SpaceBetween) {
       OutlinedButton(onClick = { pageIndex-- }, enabled = pageIndex > 0) { ActionIcon(R.drawable.action_chevron_left, size = 20.dp) }
       Text("${pageIndex + 1} / ${handle.renderer.pageCount}",
         modifier = Modifier.padding(top = 12.dp))
@@ -420,8 +462,8 @@ private fun PdfFilePreview(bytes: ByteArray, modifier: Modifier) {
       }
     }
     if (page != null) Image(page!!.asImageBitmap(), contentDescription = nameForPdfPage(pageIndex),
-      modifier = Modifier.fillMaxWidth().heightIn(max = 600.dp), contentScale = ContentScale.Fit)
-    else Text(stringResource(R.string.notes_file_preview_unavailable))
+      modifier = Modifier.fillMaxWidth().weight(1f), contentScale = ContentScale.Fit)
+    else Text(stringResource(R.string.notes_file_preview_unavailable), modifier = Modifier.padding(contentPadding))
   }
 }
 

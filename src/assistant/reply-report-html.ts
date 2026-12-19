@@ -453,9 +453,9 @@ body {
 .article tbody tr:nth-child(even) { background: rgba(148, 163, 184, 0.06); }
 .article img { max-width: 100%; height: auto; border-radius: 8px; }
 @media (max-width: 640px) {
-  body { font-size: 15px; }
-  .page { padding: 10px 8px 32px; }
-  .sheet { border-radius: 12px; padding: 18px 16px; }
+  body { font-size: 15px; background: var(--surface); }
+  .page { padding: 0 0 28px; }
+  .sheet { border: 0; border-radius: 0; padding: 16px 14px; }
 }
 @media print {
   :root { --bg: #ffffff; --surface: #ffffff; --fg: #000000; --fg-muted: #333333; --edge: #dddddd; }
