@@ -5,8 +5,11 @@ import {
   clearRuntimeSecretsForTests,
   registerRuntimeSecret,
 } from '../../../utils/logger/redact.js';
-import { runWithEmbeddedExecutionSession } from '../../embedded/execution-context.js';
-import { executeToolWithProtection } from '../executor.js';
+import {
+  getEmbeddedSecretConversationId,
+  runWithEmbeddedExecutionSession,
+} from '../../embedded/execution-context.js';
+import { executeToolWithProtection, getSecretRefInjection } from '../executor.js';
 
 describe('executeToolWithProtection', () => {
   it.each([
@@ -312,5 +315,65 @@ describe('executeToolWithProtection secret-ref consumption & output scrubbing', 
     expect(errObj.rawBuf).toBeInstanceOf(ArrayBuffer);
     expect(new TextDecoder().decode(errObj.rawBuf)).toBe('buf:[REDACTED]');
     expect(errObj.safeBytes).toEqual(new Uint8Array([0x01, 0x02, 0xff]));
+  });
+
+  it('tracks exact secret-ref injection metadata per parameter path and skips global scrubbing for sensitive=false fields', async () => {
+    const seenInjections: Record<string, ReturnType<typeof getSecretRefInjection>> = {};
+    const consumeSecretRef = vi.fn(async ({ ref, conversationId }: { ref: string; conversationId: string }) => {
+      expect(conversationId).toBe('parent-conv-1');
+      if (ref === refA) return { value: 'China', sensitive: false, origin: 'https://portal.example' };
+      if (ref === refB) return { value: 'S3cr3t!Pass99', sensitive: true, origin: 'https://portal.example' };
+      throw new Error('unexpected ref');
+    });
+
+    const tool = {
+      name: 'browser_use',
+      description: 'browser',
+      parameters: { type: 'object', properties: {} },
+      execute: async (_id: string, params: { steps: Array<{ action: string; value: string }> }) => {
+        seenInjections.step0 = getSecretRefInjection('steps[0].value');
+        seenInjections.step1 = getSecretRefInjection('steps[1].value');
+        seenInjections.step2 = getSecretRefInjection('steps[2].value');
+        return {
+          content: [{ type: 'text', text: `country=${params.steps[0]!.value} pwd=${params.steps[1]!.value}` }],
+          details: {},
+        };
+      },
+    } as unknown as AgentTool<any, any>;
+
+    // Simulate a delegated subagent whose child conversationId differs from the parent secret owner.
+    const res = await runWithEmbeddedExecutionSession(
+      'child-browser-conv',
+      () => {
+        expect(getEmbeddedSecretConversationId()).toBe('parent-conv-1');
+        return executeToolWithProtection(
+          tool,
+          'tc-browser-seq',
+          {
+            action: 'sequence',
+            steps: [
+              { action: 'fill', ref: 'e1', value: refA },
+              { action: 'fill', ref: 'e2', value: refB },
+              { action: 'fill', ref: 'e3', value: refB },
+            ],
+          },
+          undefined,
+          undefined,
+          { consumeSecretRef, enableRetry: false },
+        );
+      },
+      'child-run-1',
+      { secretConversationId: 'parent-conv-1' },
+    );
+
+    // Same password ref reused across password + confirm fields is consumed once and tracked on both paths.
+    expect(consumeSecretRef).toHaveBeenCalledTimes(2);
+    expect(seenInjections).toEqual({
+      step0: { sensitive: false, origin: 'https://portal.example' },
+      step1: { sensitive: true, origin: 'https://portal.example' },
+      step2: { sensitive: true, origin: 'https://portal.example' },
+    });
+    expect(getSecretRefInjection('steps[1].value')).toBeUndefined();
+    expect((res.content[0] as { text: string }).text).toBe('country=China pwd=[REDACTED]');
   });
 });

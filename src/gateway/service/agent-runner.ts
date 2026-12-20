@@ -774,12 +774,13 @@ export class GatewayAgentRunner {
         submission: input.submission,
         canUseReference,
         materializeFiles: true,
-        recordAnswer: ({ status, ref, filePaths }) => {
+        recordAnswer: ({ status, ref, refs, filePaths }) => {
           const resolved = resolveSecretRequest({
             requestId: input.requestId,
             status,
             deliveryResult: {
               ...(ref ? { ref } : {}),
+              ...(refs ? { refs } : {}),
               ...(filePaths ?? {}),
             },
           });

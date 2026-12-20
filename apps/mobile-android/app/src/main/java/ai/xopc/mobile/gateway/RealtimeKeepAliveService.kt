@@ -67,6 +67,11 @@ class RealtimeKeepAliveService : Service() {
     return START_NOT_STICKY
   }
 
+  override fun onTimeout(startId: Int, fgsType: Int) {
+    RealtimeKeepAliveController.markStopped()
+    stopSelf(startId)
+  }
+
   override fun onDestroy() {
     RealtimeKeepAliveController.markStopped()
     super.onDestroy()

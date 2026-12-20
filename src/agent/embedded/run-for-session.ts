@@ -500,7 +500,10 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
             requireVisibleReply: params.requireVisibleReply,
           }),
           runId,
-          { consumeSecretRef: agentManager.getSecretRefConsumer?.() },
+          {
+            consumeSecretRef: agentManager.getSecretRefConsumer?.(),
+            restoreSecretRef: agentManager.getSecretRefRestorer?.(),
+          },
         ));
         attempt.finish(turnResult.ok ? 'success' : 'error', turnResult.errorMessage);
 

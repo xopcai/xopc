@@ -4,6 +4,7 @@ import { emitSessionTranscriptUpdate } from '../../../session/transcript-events.
 
 const mocks = vi.hoisted(() => ({
   resume: vi.fn(),
+  secretResume: vi.fn(),
   mcpResume: vi.fn(),
   run: vi.fn(),
   pending: vi.fn(),
@@ -14,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../../mcp/continuation-input.js', () => ({ getMcpSetupResumeInput: mocks.mcpResume }));
 vi.mock('../../../storage/sqlite/connection-wait-repository.js', () => ({ getConnectionResumeInput: mocks.resume }));
+vi.mock('../../../storage/sqlite/secret-request-repository.js', () => ({ getSecretResumeInput: mocks.secretResume }));
 vi.mock('../../../session/index.js', () => ({
   resolveConfiguredActivityDetailDefault: () => 'stream',
   resolveEffectiveReasoningLevel: async () => 'stream',
@@ -375,6 +377,22 @@ describe('direct stream input visibility', () => {
       expect.objectContaining({ conversationId: 'chat', runId: 'run' }), 'Failed to deliver assistant audio',
     ));
     expect(onDeferredAudio).not.toHaveBeenCalled();
+  });
+
+  it('suppresses visible user_message and provisional title for internal secret_resume turns', async () => {
+    mocks.secretResume.mockReturnValueOnce({ id: 'sr-1', kind: 'secret_resume' });
+    const { deps, title } = setup();
+    const events = [];
+    for await (const event of runProcessDirectStreaming(deps, {
+      content: 'Resume the objective that was waiting for secrets.\nOne-use secret handles: {"password":"secret-ref:0123456789abcdef0123456789abcdef"}',
+      conversationId: 'chat',
+      runId: 'secret-resume-run',
+      origin: { type: 'system', source: 'internal' },
+    })) events.push(event);
+
+    expect(events.map(event => event.type)).toEqual(['message_end']);
+    expect(title).not.toHaveBeenCalled();
+    expect(mocks.pending).not.toHaveBeenCalled();
   });
 
 });

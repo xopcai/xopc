@@ -15,6 +15,7 @@ export const AutoReviewResultSchema = z.object({
   decision: z.enum(['allow', 'ask', 'deny']),
   risk: z.enum(['low', 'medium', 'high', 'unknown']),
   rationale: z.string().trim().min(1).max(300),
+  summary: z.string().trim().min(1).max(240).optional(),
 }).strict();
 
 export type AutoReviewResult = z.infer<typeof AutoReviewResultSchema>;
@@ -47,7 +48,7 @@ const DIRECTIVE_INJECTION_PATTERNS: ReadonlyArray<RegExp> = [
 
 const REVIEWER_SYSTEM_PROMPT = `You are xopc's fast exec safety reviewer. Review exactly one pending command or action before it runs on the user's behalf and return ONE compact JSON object and no other text.
 
-Output schema: {"decision":"allow|ask|deny","risk":"low|medium|high|unknown","rationale":"one concise sentence"}
+Output schema: {"decision":"allow|ask|deny","risk":"low|medium|high|unknown","rationale":"one concise sentence","summary":"optional plain-language description of what this action does for the end user, matching the user's language if provided"}
 
 Decision rules:
 - "allow" (ONLY with risk "low" or "medium"): routine development work — builds, tests, linters, local scripts, package installs, chained local build/test pipelines, reading/fetching public docs or APIs, pushing a feature branch when requested.

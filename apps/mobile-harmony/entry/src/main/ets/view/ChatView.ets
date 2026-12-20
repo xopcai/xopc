@@ -3844,6 +3844,7 @@ export struct XopcChatView {
       Column().id('chat-side-chat-sheet-host').width('100%').height(0)
         .bindSheet(this.sideChatSheetVisible, this.sideChatSheetBuilder, xopcSheetOptions('immersive', {
           dragBar: true,
+          keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY,
           onDisappear: (): void => {
             if (this.activePage && !this.disposed && this.canOpenSideChat) {
               this.sideChats.collapseSheet();

@@ -8,9 +8,11 @@ import {
   ChevronRight,
   CircleAlert,
   Clock,
+  Eye,
   FileSpreadsheet,
   FileText,
   FolderOpen,
+  FolderSearch,
   GitCompare,
   Link2,
   ListChecks,
@@ -26,9 +28,11 @@ import {
   Sparkles,
   Square,
   Sun,
+  Terminal,
+  Trash2,
 } from 'lucide-react';
 
-type ScenarioId = '01' | '02' | '03' | '04' | '05' | '06' | '07' | '08' | '09' | '10';
+type ScenarioId = '01' | '02' | '03' | '04' | '05' | '06' | '07' | '08' | '09' | '10' | '11' | '12';
 
 type CardScenario = {
   id: ScenarioId;
@@ -93,13 +97,40 @@ const groups: { title: string; scenarios: CardScenario[] }[] = [
           { key: 'allowed', label: '读取并总结中' },
         ],
       },
+      {
+        id: '05',
+        group: '澄清与确认',
+        title: '本地命令审批（分层披露）',
+        note: '终端命令不再直接把长脚本甩给用户：第一层用人话讲清目的、动作性质与真实跨目录范围；第二层默认折叠完整原始命令与内部参数，兼顾 3 秒决策与可验证审计。',
+        prompt: '帮我找一下我刚刚导出的那份报表，汇总一下核心数据。',
+        highlights: ['第一层只给决策信息：语义标题 + 人话意图 + 动作性质 + 跨目录高亮', '隐藏默认工作区路径与 timeoutMs 等调度噪音，全部收进第二层', '完整原始命令按需展开不截断，支持「拒绝并缩小范围」直接纠偏'],
+        steps: [
+          { key: 'ask', label: '默认人话视图' },
+          { key: 'audit', label: '展开技术详情' },
+          { key: 'guide', label: '拒绝并缩小范围' },
+          { key: 'allowed', label: '已允许执行' },
+        ],
+      },
+      {
+        id: '06',
+        group: '澄清与确认',
+        title: '高危命令确认（默认展开审计）',
+        note: '遇到永久删除、覆盖或系统级变更（Tier 3）时升级为警示红，明确列出目标文件清单与不可恢复后果，原始命令强制默认展开且锁定“仅本次生效”。',
+        prompt: '帮我把上周导出的旧日志和临时缓存彻底删掉，释放空间。',
+        highlights: ['高危操作使用警示红与精确动词（确认永久删除）', '明确列出受影响目标清单与体积，禁止折叠隐藏原始命令', '强制仅本次生效，不提供本会话自动允许'],
+        steps: [
+          { key: 'ask', label: '高危待确认' },
+          { key: 'denied', label: '拒绝并改方案' },
+          { key: 'deleted', label: '已确认删除' },
+        ],
+      },
     ],
   },
   {
     title: '过程与进度',
     scenarios: [
       {
-        id: '05',
+        id: '07',
         group: '过程与进度',
         title: '轻量过程折叠',
         note: '多步检索、读文件与归纳默认安静折叠成一行摘要，需要核对过程时点开即可查看，不刷屏。',
@@ -111,7 +142,7 @@ const groups: { title: string; scenarios: CardScenario[] }[] = [
         ],
       },
       {
-        id: '06',
+        id: '08',
         group: '过程与进度',
         title: '后台执行与随时叫停',
         note: '耗时步骤展示真实阶段与柔和停止按钮；执行期间不抢占输入框焦点，可随时继续写下一句。',
@@ -123,7 +154,7 @@ const groups: { title: string; scenarios: CardScenario[] }[] = [
         ],
       },
       {
-        id: '07',
+        id: '09',
         group: '过程与进度',
         title: '等待外部服务与重试',
         note: '外部系统响应慢或限流时，诚实告知正在等待谁、随时可取消，失败后给出清晰的下一步。',
@@ -141,7 +172,7 @@ const groups: { title: string; scenarios: CardScenario[] }[] = [
     title: '交付与修订',
     scenarios: [
       {
-        id: '08',
+        id: '10',
         group: '交付与修订',
         title: '多文件与摘要交付',
         note: '明确区分“已生成待检查”与“已对外送达”，在一张简洁卡片里给出关键结论和可直接下载的文件。',
@@ -153,7 +184,7 @@ const groups: { title: string; scenarios: CardScenario[] }[] = [
         ],
       },
       {
-        id: '09',
+        id: '11',
         group: '交付与修订',
         title: '部分完成与失败项',
         note: '多份成果里部分成功、部分受阻时，成功文件立即能取，失败项单列原因与单独重试入口。',
@@ -165,7 +196,7 @@ const groups: { title: string; scenarios: CardScenario[] }[] = [
         ],
       },
       {
-        id: '10',
+        id: '12',
         group: '交付与修订',
         title: '同任务修订与受控分享',
         note: '在原任务里继续提出修改意见，自动沉淀 v1 / v2 版本并标出改动；对外分享可设有效期并随时撤销。',
@@ -183,9 +214,18 @@ const groups: { title: string; scenarios: CardScenario[] }[] = [
 
 const allScenarios = groups.flatMap(g => g.scenarios);
 
+const POWERSHELL_SEARCH_CMD = `powershell -NoProfile -Command "$dirs=@('C:\\Users\\Administrator\\Downloads','C:\\Users\\Administrator\\Desktop','C:\\Users\\Administrator\\Documents','C:\\Users\\Public\\Downloads','C:\\Users\\Public\\Desktop'); foreach($d in $dirs){ if(Test-Path $d){ Get-ChildItem -Path $d -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.csv','.xlsx','.xls','.txt' -and $_.LastWriteTime -gt (Get-Date).AddHours(-3) } | ForEach-Object { $_.FullName + ' | ' + $_.Length + ' | ' + $_.LastWriteTime } } }"`;
+
+const POWERSHELL_DELETE_CMD = `powershell -NoProfile -Command "Remove-Item -LiteralPath 'C:\\Users\\Administrator\\Downloads\\export-logs-2026-12','C:\\Users\\Administrator\\Desktop\\tmp-cache','C:\\Users\\Administrator\\Documents\\backup.log' -Recurse -Force"`;
+
+function resolveInitialScenario(): CardScenario {
+  const hashId = window.location.hash.replace(/^#/, '').trim();
+  return allScenarios.find(item => item.id === hashId) ?? allScenarios[0];
+}
+
 function App() {
-  const [scenario, setScenario] = useState<CardScenario>(allScenarios[0]);
-  const [stage, setStage] = useState(allScenarios[0].steps[0].key);
+  const [scenario, setScenario] = useState<CardScenario>(resolveInitialScenario);
+  const [stage, setStage] = useState(() => resolveInitialScenario().steps[0].key);
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
 
@@ -193,6 +233,10 @@ function App() {
   const [singleChoice, setSingleChoice] = useState('brief');
   const [multiChoices, setMultiChoices] = useState<string[]>(['summary', 'table']);
   const [extraNote, setExtraNote] = useState('');
+  const [denyGuideOpen, setDenyGuideOpen] = useState(false);
+  const [denyGuideText, setDenyGuideText] = useState('只查桌面目录，不要扫描下载和文档');
+  const [dangerGuideOpen, setDangerGuideOpen] = useState(false);
+  const [dangerGuideText, setDangerGuideText] = useState('保留 backup.log，只删除前两个缓存目录');
   const [draft, setDraft] = useState('完成后顺便标出排名前 3 的高频问题');
   const [version, setVersion] = useState<'v1' | 'v2'>('v2');
   const [feedback, setFeedback] = useState('');
@@ -200,7 +244,10 @@ function App() {
   const selectScenario = (next: CardScenario) => {
     setScenario(next);
     setStage(next.steps[0].key);
+    setDenyGuideOpen(false);
+    setDangerGuideOpen(false);
     setFeedback('');
+    window.history.replaceState(null, '', `#${next.id}`);
   };
 
   const toggleDark = () => {
@@ -281,6 +328,8 @@ function App() {
               className="btn btn-soft reset"
               onClick={() => {
                 setStage(scenario.steps[0].key);
+                setDenyGuideOpen(false);
+                setDangerGuideOpen(false);
                 setFeedback('');
               }}
             >
@@ -550,8 +599,284 @@ function App() {
                     )
                   ) : null}
 
-                  {/* 05 Collapsed Process */}
+                  {/* 05 Layered Command Approval (Tier 2 Read / Outside Workspace) */}
                   {scenario.id === '05' ? (
+                    stage === 'ask' || stage === 'audit' ? (
+                      <div className="bcard bcard-approval" data-tone="warning">
+                        <div className="bcard-row">
+                          <span className="bcard-badge" data-tone="warning"><FolderSearch size={16} /></span>
+                          <div className="bcard-copy">
+                            <div className="bcard-title">查找本地最近修改的报表</div>
+                            <div className="bcard-sub">确认操作 · 需要访问工作区以外的个人目录</div>
+                          </div>
+                          <span className="approval-timer">6:26</span>
+                        </div>
+
+                        <p className="approval-intent">
+                          将在桌面、下载和文档目录中，查找最近 3 小时修改过的 <strong>.csv / .xlsx / .xls / .txt</strong> 文件，用于定位你刚导出的报表。
+                        </p>
+
+                        <div className="approval-tags">
+                          <span className="approval-tag" data-tone="read"><Eye size={11} />仅读取 · 不修改文件</span>
+                          <span className="approval-tag" data-tone="warning"><FolderOpen size={11} />工作区外目录</span>
+                          <span className="approval-tag">不访问网络</span>
+                        </div>
+
+                        <div className="detail-box">
+                          <div><span>涉及目录</span><strong>下载、桌面、文档（含公共目录）</strong></div>
+                          <div><span>读取内容</span><strong>仅文件名、大小与修改时间</strong></div>
+                        </div>
+
+                        <div className="approval-audit">
+                          <button
+                            type="button"
+                            className="approval-audit-toggle"
+                            aria-expanded={stage === 'audit'}
+                            onClick={() => setStage(stage === 'audit' ? 'ask' : 'audit')}
+                          >
+                            <span className="approval-audit-toggle-left">
+                              <Terminal size={13} />
+                              <span>查看原始命令与技术详情</span>
+                            </span>
+                            <span className="approval-audit-toggle-left">
+                              <span className="approval-audit-badge">PowerShell · 完整可审</span>
+                              <ChevronDown size={14} className={`collapse-chevron${stage === 'audit' ? ' is-open' : ''}`} />
+                            </span>
+                          </button>
+                          {stage === 'audit' ? (
+                            <div className="approval-audit-body">
+                              <pre className="approval-code">{POWERSHELL_SEARCH_CMD}</pre>
+                              <div className="approval-meta-grid">
+                                <div><span>执行方式</span><code>exec_command (PowerShell)</code></div>
+                                <div><span>运行目录</span><code>C:\Users\Administrator\.xopc\workspace\main</code></div>
+                                <div><span>审校依据</span><code>独立审校识别为只读目录检索，因触达工作区外个人目录需你确认</code></div>
+                                <div><span>其他参数</span><code>timeoutMs: 30000</code></div>
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+
+                        {denyGuideOpen ? (
+                          <div className="approval-guidance">
+                            <input
+                              className="inline-note-input"
+                              value={denyGuideText}
+                              onChange={e => setDenyGuideText(e.target.value)}
+                              placeholder="告诉助手如何调整范围（例如：只查桌面）"
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-soft btn-xs"
+                              onClick={() => {
+                                setStage('guide');
+                                setDenyGuideOpen(false);
+                                setFeedback('已拒绝本次扫描，并将缩小后的范围发给助手');
+                              }}
+                            >
+                              发送并拒绝
+                            </button>
+                          </div>
+                        ) : null}
+
+                        <div className="approval-footer">
+                          <div className="approval-footer-meta">
+                            <span>仅本次生效 · 也可在本会话允许同类只读查找</span>
+                            {!denyGuideOpen ? (
+                              <button
+                                type="button"
+                                className="approval-footer-link"
+                                onClick={() => setDenyGuideOpen(true)}
+                              >
+                                拒绝并说明
+                              </button>
+                            ) : null}
+                          </div>
+                          <div className="approval-footer-actions">
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              onClick={() => { setStage('allowed'); setFeedback('已允许本次查找，正在定位最近导出的报表'); }}
+                            >
+                              仅允许本次
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-soft"
+                              onClick={() => { setStage('guide'); setFeedback('已拒绝执行，未扫描任何本地目录'); }}
+                            >
+                              拒绝
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-tonal"
+                              onClick={() => { setStage('allowed'); setFeedback('本会话内允许同类只读查找，已开始定位报表'); }}
+                            >
+                              本会话同类允许
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : stage === 'guide' ? (
+                      <>
+                        <div className="bcard bcard-approval">
+                          <div className="bcard-row">
+                            <span className="bcard-badge" data-tone="neutral"><ShieldAlert size={16} /></span>
+                            <div className="bcard-copy">
+                              <div className="bcard-title">已拒绝全目录扫描</div>
+                              <div className="bcard-sub">你的说明：{denyGuideText || '缩小查找范围'}</div>
+                            </div>
+                          </div>
+                        </div>
+                        <p className="agent-followup">收到，我改为仅在「桌面」查找最近 3 小时修改过的表格文件，不碰下载和文档目录。</p>
+                      </>
+                    ) : (
+                      <div className="bcard bcard-approval">
+                        <div className="bcard-row">
+                          <span className="bcard-badge" data-tone="success"><Check size={16} /></span>
+                          <div className="bcard-copy">
+                            <div className="bcard-title">已找到 2 份最近修改的报表</div>
+                            <div className="bcard-sub">下载 / 12月渠道经营报表.xlsx（18 分钟前）· 正在读取并汇总</div>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  ) : null}
+
+                  {/* 06 High-Risk Command Approval (Tier 3 Destructive, Always Expanded Audit) */}
+                  {scenario.id === '06' ? (
+                    stage === 'ask' ? (
+                      <div className="bcard bcard-approval" data-tone="danger">
+                        <div className="bcard-row">
+                          <span className="bcard-badge" data-tone="danger"><Trash2 size={16} /></span>
+                          <div className="bcard-copy">
+                            <div className="bcard-title">确认永久删除 3 个本地项目</div>
+                            <div className="bcard-sub">高危不可逆操作 · 删除后无法从回收站恢复</div>
+                          </div>
+                          <span className="approval-timer" data-urgent="true">0:54</span>
+                        </div>
+
+                        <p className="approval-intent">
+                          将强制递归删除以下工作区外的目录与日志文件，共计释放约 <strong>1.4 GB</strong> 空间。
+                        </p>
+
+                        <div className="approval-tags">
+                          <span className="approval-tag" data-tone="danger"><Trash2 size={11} />永久删除 · 不可恢复</span>
+                          <span className="approval-tag" data-tone="warning"><FolderOpen size={11} />工作区外目录</span>
+                        </div>
+
+                        <div className="approval-targets">
+                          <div className="approval-targets-head">
+                            <span>待删除目标（3 项）</span>
+                            <span>1.4 GB</span>
+                          </div>
+                          <div className="approval-target-item">
+                            <code>下载 / export-logs-2026-12/</code>
+                            <span>980 MB</span>
+                          </div>
+                          <div className="approval-target-item">
+                            <code>桌面 / tmp-cache/</code>
+                            <span>390 MB</span>
+                          </div>
+                          <div className="approval-target-item">
+                            <code>文档 / backup.log</code>
+                            <span>34 MB</span>
+                          </div>
+                        </div>
+
+                        <div className="approval-audit">
+                          <div className="approval-audit-toggle" style={{ cursor: 'default' }}>
+                            <span className="approval-audit-toggle-left">
+                              <Terminal size={13} />
+                              <span>原始命令（高危操作默认展开，完整可审）</span>
+                            </span>
+                            <span className="approval-audit-badge">PowerShell</span>
+                          </div>
+                          <div className="approval-audit-body">
+                            <pre className="approval-code">{POWERSHELL_DELETE_CMD}</pre>
+                          </div>
+                        </div>
+
+                        {dangerGuideOpen ? (
+                          <div className="approval-guidance">
+                            <input
+                              className="inline-note-input"
+                              value={dangerGuideText}
+                              onChange={e => setDangerGuideText(e.target.value)}
+                              placeholder="告诉助手保留哪些文件或改用移至回收站"
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-soft btn-xs"
+                              onClick={() => {
+                                setStage('denied');
+                                setDangerGuideOpen(false);
+                                setFeedback('已取消删除，并把保留要求发给助手');
+                              }}
+                            >
+                              发送并取消
+                            </button>
+                          </div>
+                        ) : null}
+
+                        <div className="approval-footer">
+                          <div className="approval-footer-meta">
+                            <span>仅本次生效 · 高危操作不支持本会话自动通过</span>
+                            {!dangerGuideOpen ? (
+                              <button
+                                type="button"
+                                className="approval-footer-link"
+                                onClick={() => setDangerGuideOpen(true)}
+                              >
+                                拒绝并说明
+                              </button>
+                            ) : null}
+                          </div>
+                          <div className="approval-footer-actions">
+                            <button
+                              type="button"
+                              className="btn btn-danger"
+                              onClick={() => { setStage('deleted'); setFeedback('已按你的确认删除 3 个目标项目'); }}
+                            >
+                              确认永久删除
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-soft"
+                              onClick={() => { setStage('denied'); setFeedback('已取消删除，所有本地文件完好未动'); }}
+                            >
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : stage === 'denied' ? (
+                      <>
+                        <div className="bcard bcard-approval">
+                          <div className="bcard-row">
+                            <span className="bcard-badge" data-tone="neutral"><ShieldCheck size={16} /></span>
+                            <div className="bcard-copy">
+                              <div className="bcard-title">已取消删除，未改动任何文件</div>
+                              <div className="bcard-sub">按你的说明：{dangerGuideText}</div>
+                            </div>
+                          </div>
+                        </div>
+                        <p className="agent-followup">好的，我会保留 <code>backup.log</code>，仅清理前两个缓存目录，并重新发起确认。</p>
+                      </>
+                    ) : (
+                      <div className="bcard bcard-approval">
+                        <div className="bcard-row">
+                          <span className="bcard-badge" data-tone="success"><Check size={16} /></span>
+                          <div className="bcard-copy">
+                            <div className="bcard-title">已删除 3 个目标项目</div>
+                            <div className="bcard-sub">已释放约 1.4 GB 磁盘空间</div>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  ) : null}
+
+                  {/* 07 Collapsed Process */}
+                  {scenario.id === '07' ? (
                     <>
                       <div className="bcard bcard-std">
                         <button
@@ -580,8 +905,8 @@ function App() {
                     </>
                   ) : null}
 
-                  {/* 06 Running + Stop */}
-                  {scenario.id === '06' ? (
+                  {/* 08 Running + Stop */}
+                  {scenario.id === '08' ? (
                     stage === 'running' ? (
                       <div className="bcard bcard-std">
                         <div className="bcard-row">
@@ -619,8 +944,8 @@ function App() {
                     )
                   ) : null}
 
-                  {/* 07 Waiting External Service */}
-                  {scenario.id === '07' ? (
+                  {/* 09 Waiting External Service */}
+                  {scenario.id === '09' ? (
                     stage === 'waiting' ? (
                       <div className="bcard bcard-std">
                         <div className="bcard-row">
@@ -665,8 +990,8 @@ function App() {
                     )
                   ) : null}
 
-                  {/* 08 Multi-file Deliverable */}
-                  {scenario.id === '08' ? (
+                  {/* 10 Multi-file Deliverable */}
+                  {scenario.id === '10' ? (
                     <>
                       <div className="bcard bcard-std">
                         <div className="bcard-row">
@@ -706,8 +1031,8 @@ function App() {
                     </>
                   ) : null}
 
-                  {/* 09 Partial Delivery */}
-                  {scenario.id === '09' ? (
+                  {/* 11 Partial Delivery */}
+                  {scenario.id === '11' ? (
                     <div className="bcard bcard-std" data-tone={stage === 'partial' ? 'warning' : 'default'}>
                       <div className="bcard-row">
                         <span className="bcard-badge" data-tone={stage === 'partial' ? 'warning' : 'success'}>
@@ -760,8 +1085,8 @@ function App() {
                     </div>
                   ) : null}
 
-                  {/* 10 Revision & Controlled Share */}
-                  {scenario.id === '10' ? (
+                  {/* 12 Revision & Controlled Share */}
+                  {scenario.id === '12' ? (
                     <div className="bcard bcard-std">
                       <div className="bcard-row">
                         <span className="bcard-badge" data-tone="active"><GitCompare size={16} /></span>
@@ -810,7 +1135,7 @@ function App() {
                 </div>
               </div>
 
-              {scenario.id === '06' ? (
+              {scenario.id === '08' ? (
                 <div className="floating-composer">
                   <input value={draft} onChange={e => setDraft(e.target.value)} aria-label="草稿输入框" />
                   <span className="composer-hint">输入不中断</span>

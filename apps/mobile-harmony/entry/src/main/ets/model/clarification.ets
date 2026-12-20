@@ -2,12 +2,14 @@ export interface XopcClarificationChoice { id: string; label: string; descriptio
 export interface XopcApprovalCommand {
   text: string; workingDirectory?: string; removalTargets?: string[];
   mayAccessNetwork?: boolean; outsideWorkspace?: boolean; truncated?: boolean;
+  actionKind?: string; shell?: string; summary?: string; accessedPaths?: string[];
 }
 export interface XopcApprovalCommandArguments { cmd?: string; command?: string; cwd?: string; }
 export interface XopcApprovalRememberScope { label: string; }
 export interface XopcClarificationApproval {
   operation: string; target?: string; impact?: string; argumentsPreview?: Object;
-  command?: XopcApprovalCommand; riskTier?: string; allowedDecisions?: string[]; rememberScope?: XopcApprovalRememberScope;
+  command?: XopcApprovalCommand; riskTier?: string; rationale?: string;
+  allowedDecisions?: string[]; rememberScope?: XopcApprovalRememberScope;
 }
 export interface XopcClarificationQuestion {
   id: string; header: string; question: string; type: string;

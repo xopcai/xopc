@@ -3,7 +3,12 @@ import type { Stats } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, readFile, rename, stat, unlink, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import type { SecretRequestField, SecretRequestView, SecretSubmissionPayload } from '@xopcai/gateway-contract';
+import {
+  secretRequestPageUrl,
+  type SecretRequestField,
+  type SecretRequestView,
+  type SecretSubmissionPayload,
+} from '@xopcai/gateway-contract';
 import { resolveStateDir } from '../config/paths-state.js';
 import { createLogger } from '../utils/logger.js';
 import { hasRegisteredRuntimeSecret, registerRuntimeSecret, unregisterRuntimeSecret } from '../utils/logger/redact.js';
@@ -26,6 +31,17 @@ const ONE_HOUR_MS = 60 * 60 * 1000;
 interface StoredSecretPayload {
   conversationId: string;
   value: string;
+  savedAt: number;
+  /** Whether this value is sensitive and should be globally scrubbed from tool outputs and logs (defaults to true). */
+  sensitive?: boolean;
+  /** Optional normalized http(s) origin from the secret request URL to bind browser injection. */
+  origin?: string;
+}
+
+export interface ConsumedSecretMetadata {
+  value: string;
+  sensitive: boolean;
+  origin?: string;
   savedAt: number;
 }
 
@@ -234,6 +250,8 @@ export class SecretRequests {
         conversationId: parsed.conversationId,
         value: parsed.value,
         savedAt: parsed.savedAt,
+        ...(typeof parsed.sensitive === 'boolean' ? { sensitive: parsed.sensitive } : {}),
+        ...(typeof parsed.origin === 'string' && parsed.origin ? { origin: parsed.origin } : {}),
       };
     } catch (err) {
       if (isEnoent(err)) return undefined;
@@ -394,6 +412,10 @@ export class SecretRequests {
 
       const stagedRefs: SecretRef[] = [];
       const savedAt = this.now();
+      const fieldSensitiveById = new Map<string, boolean>(
+        (request.fields ?? []).map((field) => [field.id, field.secret !== false]),
+      );
+      const boundOrigin = request.url ? secretRequestPageUrl(request.url)?.origin : undefined;
 
       try {
         for (const entry of entries) {
@@ -403,12 +425,17 @@ export class SecretRequests {
             fieldId: entry.fieldId,
           });
           const storeName = secretStoreName(ref);
-          this.registerPathSecret(this.storePath(storeName), entry.value);
+          const sensitive = entry.fieldId !== undefined ? (fieldSensitiveById.get(entry.fieldId) ?? true) : true;
+          if (sensitive) {
+            this.registerPathSecret(this.storePath(storeName), entry.value);
+          }
           stagedRefs.push(ref);
           await this.writeStoreEntry(storeName, {
             conversationId: request.conversationId,
             value: entry.value,
             savedAt,
+            sensitive,
+            ...(boundOrigin ? { origin: boundOrigin } : {}),
           });
         }
       } catch (err) {
@@ -489,7 +516,11 @@ export class SecretRequests {
         for (let i = 0; i < stagedRefs.length; i += 1) {
           const storeName = secretStoreName(stagedRefs[i]!);
           await this.removeStoreEntry(storeName);
-          this.transferPathRegistration(this.storePath(storeName), stagedFiles[i]!, entries[i]!.value);
+          const fieldId = entries[i]!.fieldId;
+          const sensitive = fieldId !== undefined ? (fieldSensitiveById.get(fieldId) ?? true) : true;
+          if (sensitive) {
+            this.transferPathRegistration(this.storePath(storeName), stagedFiles[i]!, entries[i]!.value);
+          }
         }
       }
 
@@ -529,6 +560,12 @@ export class SecretRequests {
 
   /** Strictly one-use consume: deletes the `.bin` entry BEFORE returning the plaintext value. */
   async consume(input: { ref: string; conversationId: string }): Promise<string> {
+    const consumed = await this.consumeWithMetadata(input);
+    return consumed.value;
+  }
+
+  /** Strictly one-use consume returning plaintext plus sensitivity and optional origin binding metadata. */
+  async consumeWithMetadata(input: { ref: string; conversationId: string }): Promise<ConsumedSecretMetadata> {
     return this.consumeLock.run(async () => {
       const { storeName, payload } = await this.readVerifiedStoreRef(input);
       const removed = await this.removeStoreEntry(storeName);
@@ -536,7 +573,42 @@ export class SecretRequests {
         throw new SecretRequestError('consume_failed', 'Failed to consume staged secret');
       }
       this.registeredPaths.delete(this.storePath(storeName));
-      return payload.value;
+      return {
+        value: payload.value,
+        sensitive: payload.sensitive !== false,
+        savedAt: payload.savedAt,
+        ...(payload.origin ? { origin: payload.origin } : {}),
+      };
+    });
+  }
+
+  /**
+   * Restore a consumed secret-ref entry when a tool rejects the call pre-flight before dispatching
+   * any action with that value. Preserves the original `savedAt` timestamp so TTL is never extended.
+   */
+  async restoreConsumed(input: {
+    ref: string;
+    conversationId: string;
+    metadata: { value: string; sensitive?: boolean; origin?: string; savedAt?: number };
+  }): Promise<void> {
+    if (!isValidSecretRef(input.ref)) return;
+    const savedAt = typeof input.metadata.savedAt === 'number' && Number.isFinite(input.metadata.savedAt)
+      ? input.metadata.savedAt
+      : this.now();
+    if (this.now() - savedAt > SECRET_REF_TTL_MS) return;
+    const sensitive = input.metadata.sensitive !== false;
+    await this.consumeLock.run(async () => {
+      const storeName = secretStoreName(input.ref);
+      await this.writeStoreEntry(storeName, {
+        conversationId: input.conversationId,
+        value: input.metadata.value,
+        savedAt,
+        sensitive,
+        ...(input.metadata.origin ? { origin: input.metadata.origin } : {}),
+      });
+      if (sensitive) {
+        this.registerPathSecret(this.storePath(storeName), input.metadata.value);
+      }
     });
   }
 
@@ -611,7 +683,9 @@ export class SecretRequests {
         if (!removed) {
           throw new SecretRequestError('consume_failed', 'Failed to remove staged store copy after file delivery');
         }
-        this.transferPathRegistration(this.storePath(storeName), targetFile, payload.value);
+        if (payload.sensitive !== false) {
+          this.transferPathRegistration(this.storePath(storeName), targetFile, payload.value);
+        }
         return targetFile;
       };
 

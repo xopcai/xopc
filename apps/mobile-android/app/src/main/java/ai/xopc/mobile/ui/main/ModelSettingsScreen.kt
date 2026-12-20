@@ -34,7 +34,8 @@ private val useLabels = mapOf(
 private val taskLabels = mapOf(
   "suggestion" to R.string.ms_suggestion,
   "fast" to R.string.ms_fast, "reasoning" to R.string.ms_reasoning, "coding" to R.string.ms_coding,
-  "review" to R.string.ms_review, "vision" to R.string.ms_visual_task, "understanding" to R.string.ms_understanding)
+  "review" to R.string.ms_review, "vision" to R.string.ms_visual_task, "understanding" to R.string.ms_understanding,
+  "browser" to R.string.ms_browser)
 
 private val modelRouteIcons = mapOf(
   "chat" to R.drawable.tab_conversations,
@@ -52,7 +53,20 @@ private val modelRouteIcons = mapOf(
   "coding" to R.drawable.action_code,
   "review" to R.drawable.action_check_circle,
   "understanding" to R.drawable.material_description,
+  "browser" to R.drawable.action_browser_preview,
 )
+
+@DrawableRes
+internal fun modelRouteIcon(key: String): Int = modelRouteIcons[key] ?: R.drawable.action_task_list
+
+internal fun modelRouteLabelRes(key: String, isTask: Boolean): Int? =
+  (if (isTask) taskLabels else useLabels)[key]
+
+@Composable
+private fun modelRouteLabel(key: String, isTask: Boolean): String {
+  val res = modelRouteLabelRes(key, isTask)
+  return if (res != null) stringResource(res) else key
+}
 
 private data class ModelSettingsPicker(val route: SettingsModelRoute, val isTask: Boolean)
 
@@ -139,7 +153,7 @@ internal fun ModelSettingsScreen(profile: GatewayProfile, access: ModelSettingsA
         primary?.let { row ->
           item {
             ModelSettingsRow(stringResource(R.string.ms_chat), snapshot.modelName(row, language) ?: stringResource(R.string.ms_unset),
-              modelRouteIcons.getValue(row.key), { open(row) }, primary = true)
+              modelRouteIcon(row.key), { open(row) }, primary = true)
           }
         }
         item {
@@ -154,8 +168,8 @@ internal fun ModelSettingsScreen(profile: GatewayProfile, access: ModelSettingsA
             }
           }
           items(snapshot.tasks, key = { "task-${it.key}" }) { row ->
-            ModelSettingsRow(stringResource(taskLabels.getValue(row.key)), snapshot.modelName(row, language) ?: inherit,
-              modelRouteIcons.getValue(row.key), { open(row, isTask = true) })
+            ModelSettingsRow(modelRouteLabel(row.key, isTask = true), snapshot.modelName(row, language) ?: inherit,
+              modelRouteIcon(row.key), { open(row, isTask = true) })
           }
         }
         item { ModelSettingsCaption(stringResource(R.string.ms_other)) }
@@ -206,8 +220,10 @@ internal fun ModelSettingsScreen(profile: GatewayProfile, access: ModelSettingsA
                 Text("${index + 1}. ${model.localizedName(language)}", Modifier.weight(1f))
                 TextButton(enabled = index > 0 && !saving, onClick = {
                   val refs = snapshot.fallbacks.map(SettingsModel::ref).toMutableList()
-                  refs.add(index - 1, refs.removeAt(index))
-                  save(false) { access.fallbacks(gatewayId, it.revision, refs) }
+                  if (index in 1 until refs.size) {
+                    refs.add(index - 1, refs.removeAt(index))
+                    save(false) { access.fallbacks(gatewayId, it.revision, refs) }
+                  }
                 }) { Text(stringResource(R.string.ms_move_up)) }
                 TextButton(enabled = !saving, onClick = {
                   val refs = snapshot.fallbacks.filter { it.ref != model.ref }.map(SettingsModel::ref)
@@ -253,13 +269,13 @@ private fun ModelSettingsSnapshot.modelName(row: SettingsModelRoute, language: S
 
 @Composable
 private fun ModelSettingsRouteRow(row: SettingsModelRoute, snapshot: ModelSettingsSnapshot, onClick: () -> Unit) {
-  val title = stringResource(useLabels.getValue(row.key))
+  val title = modelRouteLabel(row.key, isTask = false)
   val value = when {
     row.inherited -> stringResource(R.string.ms_inherit)
     snapshot.pools[row.pool].isNullOrEmpty() -> stringResource(R.string.ms_not_connected)
     else -> snapshot.modelName(row, LocalConfiguration.current.locales[0].language) ?: stringResource(R.string.ms_unset)
   }
-  ModelSettingsRow(title, value, modelRouteIcons.getValue(row.key), onClick)
+  ModelSettingsRow(title, value, modelRouteIcon(row.key), onClick)
 }
 
 @Composable

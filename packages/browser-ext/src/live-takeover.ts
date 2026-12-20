@@ -100,9 +100,11 @@ const SPECIAL_KEY_MAP: Record<string, CdpKeySpec> = {
 
 const LIVE_OVERLAY_SUPPRESSION_TTL_MS = 5_000;
 const SCREENCAST_IDLE_STOP_MS = 5_000;
+const EXTERNAL_FOCUS_GRACE_MS = 2_500;
 const sessionViewportPresets = new Map<string, 'mobile' | 'desktop'>();
 const inFlightFrames = new Set<string>();
 const suspendedFrameSessions = new Map<string, number>();
+const externalFocusPauseUntil = new Map<number, number>();
 const cachedViewportMetrics = new Map<number, {
   width: number;
   height: number;
@@ -118,6 +120,7 @@ const overlayClearedTabs = new Set<number>();
 interface TabScreencastState {
   sessionId: string;
   tabId: number;
+  lastUrl?: string;
   latestData?: string;
   idleTimer?: ReturnType<typeof setTimeout>;
   unsubscribe?: () => void;
@@ -125,6 +128,21 @@ interface TabScreencastState {
 }
 
 const activeScreencasts = new Map<number, TabScreencastState>();
+
+async function isTabUserFocused(tab: chrome.tabs.Tab): Promise<boolean> {
+  const tabId = tab.id;
+  if (typeof tabId === 'number') {
+    const pauseUntil = externalFocusPauseUntil.get(tabId);
+    if (pauseUntil !== undefined) {
+      if (Date.now() < pauseUntil) return true;
+      externalFocusPauseUntil.delete(tabId);
+    }
+  }
+  if (!tab.active || typeof tab.windowId !== 'number') return false;
+  if (typeof chrome.windows?.get !== 'function') return false;
+  const win = await chrome.windows.get(tab.windowId).catch(() => null);
+  return Boolean(win?.focused);
+}
 
 function stopTabScreencast(tabId: number): void {
   const state = activeScreencasts.get(tabId);
@@ -135,6 +153,31 @@ function stopTabScreencast(tabId: number): void {
   for (const waiter of state.waiters) waiter(undefined);
   state.waiters.clear();
   void Promise.resolve(cdp.sendCommand(tabId, 'Page.stopScreencast', {})).catch(() => {});
+}
+
+if (typeof chrome !== 'undefined') {
+  chrome.windows?.onFocusChanged?.addListener((windowId) => {
+    if (windowId === chrome.windows?.WINDOW_ID_NONE || activeScreencasts.size === 0) return;
+    for (const tabId of [...activeScreencasts.keys()]) {
+      void chrome.tabs?.get?.(tabId).then((tab) => {
+        if (tab.active && tab.windowId === windowId) {
+          stopTabScreencast(tabId);
+        }
+      }).catch(() => {});
+    }
+  });
+  chrome.tabs?.onActivated?.addListener(({ tabId, windowId }) => {
+    if (!activeScreencasts.has(tabId)) return;
+    void chrome.windows?.get?.(windowId).then((win) => {
+      if (win?.focused) {
+        stopTabScreencast(tabId);
+      }
+    }).catch(() => {});
+  });
+  chrome.tabs?.onRemoved?.addListener((tabId) => {
+    externalFocusPauseUntil.delete(tabId);
+    stopTabScreencast(tabId);
+  });
 }
 
 async function downscaleJpegBase64(base64: string, maxWidth: number, quality: number): Promise<string | undefined> {
@@ -175,6 +218,7 @@ async function acquireScreencastFrame(
   sessionId: string,
   tabId: number,
   quality: number,
+  tabUrl?: string,
 ): Promise<string | undefined> {
   if (!('onTabCdpEvent' in cdp) || typeof cdp.onTabCdpEvent !== 'function') return undefined;
   for (const [otherTabId, other] of [...activeScreencasts.entries()]) {
@@ -184,7 +228,7 @@ async function acquireScreencastFrame(
   }
   let state = activeScreencasts.get(tabId);
   if (!state) {
-    state = { sessionId, tabId, waiters: new Set() };
+    state = { sessionId, tabId, lastUrl: tabUrl, waiters: new Set() };
     activeScreencasts.set(tabId, state);
     const current = state;
     current.unsubscribe = cdp.onTabCdpEvent(tabId, (method, params) => {
@@ -216,6 +260,10 @@ async function acquireScreencastFrame(
     }
   } else {
     state.sessionId = sessionId;
+    if (tabUrl && state.lastUrl && tabUrl !== state.lastUrl) {
+      state.latestData = undefined;
+    }
+    if (tabUrl) state.lastUrl = tabUrl;
   }
   if (state.idleTimer) clearTimeout(state.idleTimer);
   state.idleTimer = setTimeout(() => stopTabScreencast(tabId), SCREENCAST_IDLE_STOP_MS);
@@ -267,7 +315,10 @@ export function clearLiveTakeoverState(sessionId: string): void {
   suspendedFrameSessions.delete(sessionId);
   suppressedOverlayUntil.delete(sessionId);
   for (const [tabId, state] of [...activeScreencasts.entries()]) {
-    if (state.sessionId === sessionId) stopTabScreencast(tabId);
+    if (state.sessionId === sessionId) {
+      externalFocusPauseUntil.delete(tabId);
+      stopTabScreencast(tabId);
+    }
   }
 }
 
@@ -543,6 +594,13 @@ export async function executeLiveTakeoverAction(
     if (!targetTab) {
       return failLive('SESSION_NOT_FOUND', 'The Chrome session tab is no longer available.');
     }
+    // Pause background screencast and focus emulation before bringing Chrome to the front
+    // so the real tab never flickers while the user interacts with it directly.
+    externalFocusPauseUntil.set(targetTabId, Date.now() + EXTERNAL_FOCUS_GRACE_MS);
+    stopTabScreencast(targetTabId);
+    if ('clearFocusEmulation' in cdp && typeof cdp.clearFocusEmulation === 'function') {
+      await cdp.clearFocusEmulation(targetTabId).catch(() => {});
+    }
     await chrome.tabs.update(targetTabId, { active: true }).catch(() => {});
     if (typeof targetTab.windowId === 'number') {
       await chrome.windows.update(targetTab.windowId, { focused: true }).catch(() => {});
@@ -583,6 +641,21 @@ export async function executeLiveTakeoverAction(
         ...(suppressOverlay ? { overlaySuppressed: true } : {}),
       });
     }
+    if (await isTabUserFocused(tab)) {
+      // User is actively viewing/operating this tab directly in foreground Chrome;
+      // stop CDP screencast and skip screenshot readbacks to guarantee zero flicker.
+      stopTabScreencast(tabId);
+      const cached = cachedViewportMetrics.get(tabId);
+      const tabs = await listSessionTabs(sessionId);
+      return okReceipt('live_frame', startedAt, {
+        ...(cached ? { width: cached.width, height: cached.height, dpr: cached.dpr } : {}),
+        url: tab.url ?? '',
+        title: tab.title ?? '',
+        activeTabId: String(tabId),
+        tabs,
+        ...(suppressOverlay ? { overlaySuppressed: true } : {}),
+      });
+    }
     inFlightFrames.add(sessionId);
     try {
       if (suppressOverlay && !overlayClearedTabs.has(tabId)) {
@@ -595,15 +668,17 @@ export async function executeLiveTakeoverAction(
         overlayClearedTabs.add(tabId);
       }
       const [metrics, tabs] = await Promise.all([
-        resolveViewportMetrics(tabId),
+        resolveViewportMetrics(tabId, true),
         listSessionTabs(sessionId),
       ]);
       const requestedQuality = Math.max(25, Math.min(80, input.quality ?? 55));
       // Prefer GPU compositor Page.startScreencast (zero viewport resize / zero visible Chrome flicker).
       // Fall back to clip-free Page.captureScreenshot + OffscreenCanvas downscaling; NEVER pass `clip`
       // on a live tab because Chromium toggles SetDeviceMetricsOverride per call and visibly flashes Chrome.
-      let frameBase64 = await acquireScreencastFrame(sessionId, tabId, requestedQuality);
+      let frameBase64 = await acquireScreencastFrame(sessionId, tabId, requestedQuality, tab.url);
+      let usedScreenshotFallback = false;
       if (!frameBase64) {
+        usedScreenshotFallback = true;
         frameBase64 = await cdp.captureScreenshot(tabId, {
           format: 'jpeg',
           quality: requestedQuality,
@@ -621,6 +696,14 @@ export async function executeLiveTakeoverAction(
             quality: Math.min(35, requestedQuality),
             fromSurface: true,
           });
+        }
+      }
+      // Seed the active screencast cache once on static pages so subsequent polls
+      // do not keep timing out and repeating Page.captureScreenshot every tick.
+      if (usedScreenshotFallback && frameBase64.length <= HARD_LIVE_FRAME_BASE64_BYTES) {
+        const activeScreencast = activeScreencasts.get(tabId);
+        if (activeScreencast && !activeScreencast.latestData) {
+          activeScreencast.latestData = frameBase64;
         }
       }
       const latestTab = await chrome.tabs.get(tabId).catch(() => tab);
@@ -643,6 +726,14 @@ export async function executeLiveTakeoverAction(
   }
 
   if (input.action === 'live_focus') {
+    if (await isTabUserFocused(tab)) {
+      return okReceipt('live_focus', startedAt, {
+        focus: { editable: false },
+        url: tab.url ?? '',
+        title: tab.title ?? '',
+        activeTabId: String(tabId),
+      });
+    }
     const raw = await cdp.evaluate(tabId, LIVE_FOCUS_PROBE_SCRIPT).catch(() => ({ editable: false })) as RemoteFocusInfo | undefined;
     const focus: RemoteFocusInfo = raw && typeof raw.editable === 'boolean' ? raw : { editable: false };
     return okReceipt('live_focus', startedAt, {
@@ -657,6 +748,8 @@ export async function executeLiveTakeoverAction(
     const nextTabId = await dispatchLiveInteractiveEvent(sessionId, tabId, input.event);
     if (input.event.kind === 'navigate' || input.event.kind === 'tab') {
       cachedViewportMetrics.delete(nextTabId);
+      const activeScreencast = activeScreencasts.get(nextTabId);
+      if (activeScreencast) activeScreencast.latestData = undefined;
       const [latestTab, metrics, tabs] = await Promise.all([
         chrome.tabs.get(nextTabId).catch(() => tab),
         resolveViewportMetrics(nextTabId),
@@ -680,6 +773,8 @@ export async function executeLiveTakeoverAction(
 
   if (input.action === 'live_viewport') {
     cachedViewportMetrics.delete(tabId);
+    const activeScreencast = activeScreencasts.get(tabId);
+    if (activeScreencast) activeScreencast.latestData = undefined;
     if (input.preset === 'mobile') {
       await cdp.sendCommand(tabId, 'Emulation.setDeviceMetricsOverride', {
         width: 390,

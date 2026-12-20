@@ -66,6 +66,7 @@ export type ResolveSecretRequestInput = {
   status: 'saved' | 'declined';
   deliveryResult?: {
     ref?: string;
+    refs?: Record<string, string>;
     file?: string;
     files?: Record<string, string>;
   };
@@ -243,6 +244,16 @@ function buildSecretResumeContent(
       'Status: saved',
       `Private file (0600, expires in 24h): ${deliveryResult?.file ?? ''}`,
       'Use this file path directly (for example via exec_command). Do not ask for or echo the secret value in chat.',
+    ].join('\n');
+  }
+
+  if (deliveryResult?.refs) {
+    return [
+      'Resume the objective that was waiting for secrets.',
+      `Request: ${row.label} (${row.id})`,
+      'Status: saved',
+      `One-use secret handles: ${JSON.stringify(deliveryResult.refs)}`,
+      'Pass each one-use handle directly to the target tool (for example browser_use fill/sequence, or via delegate_subagent(mode="browser") context). A handle can be referenced in multiple fields within a single tool call. Do not ask for or echo secret values in chat.',
     ].join('\n');
   }
 

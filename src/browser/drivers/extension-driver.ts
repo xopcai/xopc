@@ -302,7 +302,7 @@ export class ExtensionDriver implements BrowserDriver {
                 );
               }
             }
-            schedule(300);
+            schedule(result.ok ? 450 : 300);
           } catch (err) {
             const errorMessage = err instanceof Error ? err.message : String(err);
             if (errorMessage !== lastErrorMessage) {

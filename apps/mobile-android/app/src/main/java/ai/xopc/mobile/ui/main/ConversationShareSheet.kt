@@ -122,7 +122,7 @@ internal fun ConversationShareSheet(state: ConnectionUiState, onReload: (String)
         }
         snapshot != null && preview -> {
           item { ShareSnapshotCard(snapshot.title, snapshot.messageCount, eligible.size) }
-          items(snapshot.messages, key = { it.id }) { message ->
+          items(snapshot.messages, key = { "msg-" + it.id }) { message ->
             Box(Modifier.fillMaxWidth(), contentAlignment =
               if (message.role == "user") Alignment.CenterEnd else Alignment.CenterStart) {
               Surface(shape = MaterialTheme.shapes.medium, color = if (message.role == "user")
@@ -149,7 +149,7 @@ internal fun ConversationShareSheet(state: ConnectionUiState, onReload: (String)
                 Text(stringResource(R.string.session_share_attachments, eligible.size))
               }
             }
-            if (attachmentsOpen) items(snapshot.attachments, key = { it.id }) { file ->
+            if (attachmentsOpen) items(snapshot.attachments, key = { "att-" + it.id }) { file ->
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(file.id in selected, { checked ->
                   selected = ArrayList(if (checked) selected + file.id else selected - file.id)

@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
 import android.view.WindowManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebMessage
 import android.webkit.WebMessagePort
 import android.webkit.WebResourceRequest
@@ -2081,6 +2082,18 @@ private fun AndroidManagedBrowserPreview(
                   })
                   view.postWebMessage(WebMessage("xopc-browser-preview", arrayOf(ports[1])), Uri.parse(base))
                 }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                  rtcPlaying = false
+                  dcOpen = false
+                  rtcFallbackSnapshot = true
+                  playback.port = null
+                  runCatching {
+                    (view.parent as? android.view.ViewGroup)?.removeView(view)
+                    view.destroy()
+                  }
+                  return true
+                }
               }
               loadUrl(page)
             }
@@ -3724,6 +3737,16 @@ private fun AndroidBrowserPreview(
                 }
               })
               view.postWebMessage(WebMessage("xopc-browser-preview", arrayOf(ports[1])), Uri.parse(base))
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+              playback.port = null
+              if (state !in TERMINAL_STATES) state = "snapshot"
+              runCatching {
+                (view.parent as? android.view.ViewGroup)?.removeView(view)
+                view.destroy()
+              }
+              return true
             }
           }
           loadUrl(page)

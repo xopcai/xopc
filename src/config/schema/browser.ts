@@ -88,7 +88,7 @@ export const BrowserConfigSchema = z
     limits: z.object({
       actionTimeoutMs: z.number().int().min(1_000).max(120_000).default(30_000),
       sessionTimeoutMs: z.number().int().min(60_000).max(3_600_000).default(900_000),
-      maxSequenceLength: z.number().int().min(1).max(10).default(5),
+      maxSequenceLength: z.number().int().min(1).max(20).default(10),
     }).strict().prefault({}),
     security: z.object({
       privateNetworks: z.literal('deny').default('deny'),

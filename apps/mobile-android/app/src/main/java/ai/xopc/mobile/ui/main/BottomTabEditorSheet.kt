@@ -445,10 +445,10 @@ internal fun BottomTabEditorSheet(
               modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text(undoMessage!!, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+              Text(undoMessage.orEmpty(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
               TextButton(
                 onClick = {
-                  val prev = undoLayout!!
+                  val prev = undoLayout ?: return@TextButton
                   undoLayout = null
                   undoMessage = null
                   commit(prev, null)

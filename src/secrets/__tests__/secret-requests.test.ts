@@ -617,4 +617,77 @@ describe('SecretRequests staging, one-use consume, file delivery & sweep', () =>
     expect(redactSensitiveOutput(sharedSecret)).toBe(sharedSecret);
     expect(redactSensitiveOutput('OTHER-SECRET-9922')).toBe('OTHER-SECRET-9922');
   });
+
+  it('stages multi-field tool delivery with per-field sensitivity and origin metadata', async () => {
+    const rootDir = await makeTempRoot();
+    const secrets = new SecretRequests({ rootDir });
+    const view = makeView({
+      requestId: 'req-multi-tool',
+      delivery: 'tool',
+      url: 'https://portal.example.com/register?step=1',
+      fields: [
+        { id: 'country', label: 'Country', secret: false },
+        { id: 'password', label: 'Password', secret: true },
+      ],
+    });
+
+    const answered = await secrets.answer({
+      request: view,
+      submission: {
+        action: 'save',
+        values: {
+          country: 'China',
+          password: 'UltraSecret!Pass99',
+        },
+      },
+      canUseReference: false,
+      recordAnswer: ({ status, refs }) => ({
+        ok: true,
+        request: { ...view, status: status === 'saved' && refs ? 'saved' : 'declined' },
+      }),
+    });
+
+    expect(answered.status).toBe('saved');
+    if (answered.status !== 'saved') throw new Error('expected saved');
+    expect(answered.refs?.country).toMatch(/^secret-ref:[0-9a-f]{32}$/);
+    expect(answered.refs?.password).toMatch(/^secret-ref:[0-9a-f]{32}$/);
+
+    // Non-sensitive companion field must not pollute the global redaction scrubber, while secret field is redacted.
+    expect(redactSensitiveOutput('Country option: China')).toBe('Country option: China');
+    expect(redactSensitiveOutput('Leaked UltraSecret!Pass99')).toBe('Leaked [REDACTED]');
+
+    const countryConsumed = await secrets.consumeWithMetadata({
+      ref: answered.refs!.country!,
+      conversationId: 'conv-1',
+    });
+    expect(countryConsumed).toEqual({
+      value: 'China',
+      sensitive: false,
+      origin: 'https://portal.example.com',
+      savedAt: expect.any(Number),
+    });
+
+    const passwordConsumed = await secrets.consumeWithMetadata({
+      ref: answered.refs!.password!,
+      conversationId: 'conv-1',
+    });
+    expect(passwordConsumed).toEqual({
+      value: 'UltraSecret!Pass99',
+      sensitive: true,
+      origin: 'https://portal.example.com',
+      savedAt: expect.any(Number),
+    });
+
+    // Restoring an un-dispatched handle makes it consumable again without extending TTL.
+    await secrets.restoreConsumed({
+      ref: answered.refs!.password!,
+      conversationId: 'conv-1',
+      metadata: passwordConsumed,
+    });
+    const reConsumed = await secrets.consumeWithMetadata({
+      ref: answered.refs!.password!,
+      conversationId: 'conv-1',
+    });
+    expect(reConsumed).toEqual(passwordConsumed);
+  });
 });

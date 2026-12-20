@@ -8,6 +8,7 @@ export interface XopcSheetOverrides {
   dragBar?: boolean;
   showClose?: boolean;
   backgroundColor?: ResourceColor;
+  keyboardAvoidMode?: SheetKeyboardAvoidMode;
   onDisappear?: () => void;
   onWillDismiss?: Callback<DismissSheetAction>;
   shouldDismiss?: (action: SheetDismiss) => void;
@@ -59,6 +60,7 @@ export function xopcSheetOptions(preset: XopcSheetPreset, overrides?: XopcSheetO
     showClose: overrides?.showClose !== undefined ? overrides.showClose : false,
     backgroundColor: overrides?.backgroundColor ?? backgroundColor,
   };
+  if (overrides?.keyboardAvoidMode !== undefined) options.keyboardAvoidMode = overrides.keyboardAvoidMode;
   if (overrides?.onDisappear) options.onDisappear = overrides.onDisappear;
   if (overrides?.onWillDismiss) options.onWillDismiss = overrides.onWillDismiss;
   if (overrides?.shouldDismiss) options.shouldDismiss = overrides.shouldDismiss;

@@ -308,7 +308,7 @@ private fun AboutAppContent(
   ).forEach { (label, path, id) ->
     SettingsRow(stringResource(label), "", true, {
       try { uriHandler.openUri("https://xopc.ai/$language$path") }
-      catch (_: IllegalArgumentException) {
+      catch (_: Exception) {
         xopcShowToast(context, R.string.settings_link_error)
       }
     }, "settings-about-$id")

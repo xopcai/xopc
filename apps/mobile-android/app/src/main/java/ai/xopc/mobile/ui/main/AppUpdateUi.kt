@@ -366,7 +366,7 @@ internal fun AppUpdateAboutSection(
               onClick = {
                 try {
                   uriHandler.openUri(status.update.releaseNotesUrl)
-                } catch (_: IllegalArgumentException) {
+                } catch (_: Exception) {
                   xopcShowToast(context, R.string.settings_link_error)
                 }
               },
@@ -445,7 +445,7 @@ internal fun AppUpdateAboutSection(
               onClick = {
                 try {
                   uriHandler.openUri(status.update.releaseNotesUrl)
-                } catch (_: IllegalArgumentException) {
+                } catch (_: Exception) {
                   xopcShowToast(context, R.string.settings_link_error)
                 }
               },

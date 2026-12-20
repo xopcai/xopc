@@ -12,6 +12,8 @@
  * instead of synthesising fake-success results.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import type {
   AgentTool,
   AgentToolResult,
@@ -26,7 +28,13 @@ import {
   registerRuntimeSecret,
   scrubRuntimeSecrets,
 } from '../../utils/logger/redact.js';
-import { getEmbeddedExecutionSession } from '../embedded/execution-context.js';
+import {
+  getEmbeddedSecretConversationId,
+  getEmbeddedSecretRestorer,
+  type ConsumedSecretRefValue,
+  type EmbeddedSecretConsumer,
+  type EmbeddedSecretRestorer,
+} from '../embedded/execution-context.js';
 import {
   DEFAULT_TOOL_EXECUTION_TIMEOUT_MS,
   executeWithTimeout,
@@ -40,6 +48,7 @@ import type { ToolConcurrencyController as ToolConcurrencyControllerType } from 
 const log = createLogger('ToolExecutor');
 
 const SECRET_REF_SCAN_PATTERN = /secret-ref:[0-9a-f]{32}/g;
+const EXACT_SECRET_REF_PATTERN = /^secret-ref:[0-9a-f]{32}$/;
 
 /** Tools that handle metadata/planning/messaging and must never consume one-use `secret-ref:<32hex>` handles. */
 const NON_SECRET_CONSUMING_TOOLS = new Set([
@@ -55,7 +64,44 @@ const NON_SECRET_CONSUMING_TOOLS = new Set([
   'knowledge_write',
 ]);
 
-export type SecretRefConsumer = (input: { ref: string; conversationId: string }) => Promise<string>;
+export type ConsumedSecretRef = ConsumedSecretRefValue;
+export type SecretRefConsumer = EmbeddedSecretConsumer;
+export type SecretRefRestorer = EmbeddedSecretRestorer;
+
+export interface SecretRefInjectionInfo {
+  sensitive: boolean;
+  origin?: string;
+}
+
+interface SecretInjectionScope {
+  readonly paths: ReadonlyMap<string, SecretRefInjectionInfo>;
+  readonly unusedPaths: Set<string>;
+  unusedAll: boolean;
+}
+
+const secretInjectionStorage = new AsyncLocalStorage<SecretInjectionScope>();
+
+/** Look up verified `secret-ref` injection metadata for an exact parameter path (e.g. `value` or `steps[2].value`). */
+export function getSecretRefInjection(path: string): SecretRefInjectionInfo | undefined {
+  return secretInjectionStorage.getStore()?.paths.get(path);
+}
+
+/**
+ * Signal that injected secret-ref values at the specified parameter paths (or `'all'`) were
+ * never dispatched to any external target (e.g. pre-flight validation/stale-revision rejection),
+ * allowing the executor to restore those unused handles cleanly.
+ */
+export function markSecretRefsUnused(paths: 'all' | readonly string[]): void {
+  const scope = secretInjectionStorage.getStore();
+  if (!scope) return;
+  if (paths === 'all') {
+    scope.unusedAll = true;
+    return;
+  }
+  for (const path of paths) {
+    scope.unusedPaths.add(path);
+  }
+}
 
 export interface ToolExecutorConfig {
   /** Default per-tool timeout when the tool does not declare its own `timeoutMs`. */
@@ -75,6 +121,8 @@ export interface ToolExecutorConfig {
 
   /** One-use `secret-ref:<32hex>` consumer for `delivery: 'tool'` secret injection. */
   consumeSecretRef?: SecretRefConsumer;
+  /** Optional restorer invoked only when a tool marks injected `secret-ref` paths unused pre-flight. */
+  restoreSecretRef?: SecretRefRestorer;
   /** Conversation scope resolver for secret ref validation. */
   getSecretConversationId?: () => string | undefined;
 }
@@ -139,12 +187,43 @@ function collectSecretRefs(value: unknown, refs: Set<string>, seen = new Set<obj
 
 function replaceSecretRefsCopyOnWrite<T>(
   value: T,
-  resolved: ReadonlyMap<string, string>,
+  resolved: ReadonlyMap<string, { value: string; sensitive: boolean; origin?: string; savedAt?: number }>,
+  injectedPaths: Map<string, SecretRefInjectionInfo>,
+  refToPaths: Map<string, Set<string>>,
+  path = '',
   seen = new WeakMap<object, unknown>(),
 ): T {
+  const recordRefPath = (ref: string, targetPath: string) => {
+    let set = refToPaths.get(ref);
+    if (!set) {
+      set = new Set<string>();
+      refToPaths.set(ref, set);
+    }
+    set.add(targetPath);
+  };
   if (typeof value === 'string') {
     if (!value.includes('secret-ref:')) return value;
-    const replaced = value.replace(SECRET_REF_SCAN_PATTERN, (match) => resolved.get(match) ?? match);
+    if (EXACT_SECRET_REF_PATTERN.test(value)) {
+      const exact = resolved.get(value);
+      if (exact) {
+        if (path) {
+          injectedPaths.set(path, {
+            sensitive: exact.sensitive,
+            ...(exact.origin ? { origin: exact.origin } : {}),
+          });
+        }
+        recordRefPath(value, path || '__root__');
+        return exact.value as unknown as T;
+      }
+    }
+    const replaced = value.replace(SECRET_REF_SCAN_PATTERN, (match) => {
+      const found = resolved.get(match);
+      if (found) {
+        recordRefPath(match, path || '__root__');
+        return found.value;
+      }
+      return match;
+    });
     return replaced as unknown as T;
   }
   if (!value || typeof value !== 'object') return value;
@@ -153,8 +232,9 @@ function replaceSecretRefsCopyOnWrite<T>(
 
   if (Array.isArray(value)) {
     let changed = false;
-    const out = value.map((item) => {
-      const next = replaceSecretRefsCopyOnWrite(item, resolved, seen);
+    const out = value.map((item, idx) => {
+      const itemPath = path ? `${path}[${idx}]` : `[${idx}]`;
+      const next = replaceSecretRefsCopyOnWrite(item, resolved, injectedPaths, refToPaths, itemPath, seen);
       if (next !== item) changed = true;
       return next;
     });
@@ -166,7 +246,8 @@ function replaceSecretRefsCopyOnWrite<T>(
   let changed = false;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    const next = replaceSecretRefsCopyOnWrite(v, resolved, seen);
+    const childPath = path ? `${path}.${k}` : k;
+    const next = replaceSecretRefsCopyOnWrite(v, resolved, injectedPaths, refToPaths, childPath, seen);
     if (next !== v) changed = true;
     out[k] = next;
   }
@@ -343,29 +424,43 @@ export async function executeWithSecretProtection<TResult, TDetails>(
     resolvedParams: any,
     wrappedOnUpdate: AgentToolUpdateCallback<TDetails> | undefined,
   ) => Promise<TResult>,
-  config: Pick<ToolExecutorConfig, 'consumeSecretRef' | 'getSecretConversationId'> = {},
+  config: Pick<ToolExecutorConfig, 'consumeSecretRef' | 'restoreSecretRef' | 'getSecretConversationId'> = {},
 ): Promise<TResult> {
   const consumedSecrets: string[] = [];
+  const injectedPaths = new Map<string, SecretRefInjectionInfo>();
+  const refToPaths = new Map<string, Set<string>>();
+  const consumedMetadata = new Map<string, { conversationId: string; metadata: ConsumedSecretRef }>();
   let executionParams = params;
 
   if (!NON_SECRET_CONSUMING_TOOLS.has(toolName)) {
     const refs = new Set<string>();
     collectSecretRefs(params, refs);
     if (refs.size > 0) {
-      const conversationId = config.getSecretConversationId?.() ?? getEmbeddedExecutionSession();
+      const conversationId = config.getSecretConversationId?.() ?? getEmbeddedSecretConversationId();
       if (!conversationId || !config.consumeSecretRef) {
         throw new Error(
           `Cannot resolve secret reference for tool '${toolName}' without an active secret consumer`,
         );
       }
-      const resolvedRefs = new Map<string, string>();
+      const resolvedRefs = new Map<string, { value: string; sensitive: boolean; origin?: string; savedAt?: number }>();
       for (const ref of refs) {
-        const secret = await config.consumeSecretRef({ ref, conversationId });
-        registerRuntimeSecret(secret);
-        resolvedRefs.set(ref, secret);
-        consumedSecrets.push(secret);
+        const raw = await config.consumeSecretRef({ ref, conversationId });
+        const normalized = typeof raw === 'string'
+          ? { value: raw, sensitive: true }
+          : {
+              value: raw.value,
+              sensitive: raw.sensitive !== false,
+              ...(raw.origin ? { origin: raw.origin } : {}),
+              ...(typeof raw.savedAt === 'number' ? { savedAt: raw.savedAt } : {}),
+            };
+        if (normalized.sensitive) {
+          registerRuntimeSecret(normalized.value);
+          consumedSecrets.push(normalized.value);
+        }
+        resolvedRefs.set(ref, normalized);
+        consumedMetadata.set(ref, { conversationId, metadata: normalized });
       }
-      executionParams = replaceSecretRefsCopyOnWrite(params, resolvedRefs);
+      executionParams = replaceSecretRefsCopyOnWrite(params, resolvedRefs, injectedPaths, refToPaths);
     }
   }
 
@@ -379,12 +474,37 @@ export async function executeWithSecretProtection<TResult, TDetails>(
       }
     : undefined;
 
+  const scope: SecretInjectionScope | undefined = injectedPaths.size > 0
+    ? { paths: injectedPaths, unusedPaths: new Set<string>(), unusedAll: false }
+    : undefined;
+
+  const restoreUnusedIfNeeded = async () => {
+    if (!scope || consumedMetadata.size === 0) return;
+    const restorer = config.restoreSecretRef ?? getEmbeddedSecretRestorer();
+    if (!restorer) return;
+    if (!scope.unusedAll && scope.unusedPaths.size === 0) return;
+    for (const [ref, entry] of consumedMetadata) {
+      const paths = refToPaths.get(ref);
+      const shouldRestore = scope.unusedAll
+        || (Boolean(paths && paths.size > 0) && [...paths!].every((p) => scope.unusedPaths.has(p)));
+      if (!shouldRestore) continue;
+      await restorer({ ref, conversationId: entry.conversationId, metadata: entry.metadata }).catch((err) => {
+        log.warn({ err, tool: toolName }, 'Failed to restore unused secret reference');
+      });
+    }
+  };
+
   try {
-    const result = await operation(executionParams, wrappedOnUpdate);
+    const runOp = () => operation(executionParams, wrappedOnUpdate);
+    const result = scope
+      ? await secretInjectionStorage.run(scope, runOp)
+      : await runOp();
+    await restoreUnusedIfNeeded();
     return consumedSecrets.length > 0 || hasRegisteredRuntimeSecrets()
       ? scrubToolOutputValue(result, consumedSecrets)
       : result;
   } catch (error) {
+    await restoreUnusedIfNeeded();
     if (error instanceof TimeoutError) {
       throw error;
     }
@@ -470,6 +590,7 @@ export async function executeToolWithProtection<TDetails>(
       },
       {
         consumeSecretRef: fullConfig.consumeSecretRef,
+        restoreSecretRef: fullConfig.restoreSecretRef,
         getSecretConversationId: fullConfig.getSecretConversationId,
       },
     );

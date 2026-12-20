@@ -25,14 +25,6 @@ describe('request_secret tool', () => {
     });
     expect(badUrl.details).toMatchObject({ error: 'invalid_request' });
 
-    const badFieldsTool = await tool.execute('2', {
-      label: 'Creds',
-      reason: 'Auth',
-      delivery: 'tool',
-      fields: [{ id: 'user', label: 'User' }],
-    });
-    expect(badFieldsTool.details).toMatchObject({ error: 'invalid_request' });
-
     const dupFields = await tool.execute('3', {
       label: 'Creds',
       reason: 'Auth',
@@ -88,6 +80,41 @@ describe('request_secret tool', () => {
     expect(directRes.details).toMatchObject({
       status: 'saved',
       secretRef: 'secret-ref:0123456789abcdef0123456789abcdef',
+    });
+
+    const multiTool = createRequestSecretTool({
+      resolveRequestSecret: () => async (payload) => {
+        expect(payload.delivery).toBe('tool');
+        expect(payload.url).toBe('https://portal.example/signup');
+        expect(payload.fields).toEqual([
+          { id: 'email', label: 'Email', secret: false },
+          { id: 'password', label: 'Password', secret: true },
+        ]);
+        return {
+          status: 'saved',
+          refs: {
+            email: 'secret-ref:0123456789abcdef0123456789abcdef',
+            password: 'secret-ref:fedcba9876543210fedcba9876543210',
+          },
+        };
+      },
+    });
+    const multiToolRes = await multiTool.execute('13', {
+      label: 'Portal Signup',
+      reason: 'Complete form fields',
+      url: 'https://portal.example/signup',
+      delivery: 'tool',
+      fields: [
+        { id: 'email', label: 'Email', secret: false },
+        { id: 'password', label: 'Password', secret: true },
+      ],
+    });
+    expect(multiToolRes.details).toMatchObject({
+      status: 'saved',
+      secretRefs: {
+        email: 'secret-ref:0123456789abcdef0123456789abcdef',
+        password: 'secret-ref:fedcba9876543210fedcba9876543210',
+      },
     });
 
     const pastedRes = await directTool.execute('12', {

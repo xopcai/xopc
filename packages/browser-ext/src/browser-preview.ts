@@ -115,9 +115,23 @@ export function installBrowserPreview(send: (message: BrowserPreviewClientMessag
     }).catch(() => { if (captureId === request.requestId) clear(true); });
   }
 
+  async function isTabUserFocused(tabId: number): Promise<boolean> {
+    if (typeof chrome.tabs?.get !== 'function' || typeof chrome.windows?.get !== 'function') return false;
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab?.active || typeof tab.windowId !== 'number') return false;
+    const win = await chrome.windows.get(tab.windowId).catch(() => null);
+    return Boolean(win?.focused);
+  }
+
   async function publishFrame(current: PreviewRequest, port: chrome.runtime.Port): Promise<void> {
     if (publisher !== port || target !== current) return;
     if (!ownsTab(current) || !documentId) { clear(true); return; }
+    if (await isTabUserFocused(current.tabId)) {
+      if (publisher === port && target === current) {
+        frameTimer = setTimeout(() => { void publishFrame(current, port); }, CAPTURE_INTERVAL_MS);
+      }
+      return;
+    }
     const scope = { tabId: current.tabId, documentIds: [documentId] };
     try {
       const jpeg = await captureScreenshot(current.tabId, { format: 'jpeg', quality: 60 });

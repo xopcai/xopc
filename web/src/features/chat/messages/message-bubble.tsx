@@ -610,7 +610,6 @@ export const MessageBubble = memo(function MessageBubble({
                     style={isUser && !userMessageExpanded ? { maxHeight: `calc(${userMaxCollapsedLines}lh)` } : undefined}
                   >
                     {processDisclosure.summary}
-                    {browserActivityCard}
                     <ChunkedContent
                       taskRunId={message.taskResultDelivery?.taskRunId}
                       content={displayForFlow}
@@ -687,7 +686,7 @@ export const MessageBubble = memo(function MessageBubble({
                     </button>
                   ) : null}
                 </>
-              ) : browserActivityCard}
+              ) : null}
 
               {!personal ? assistantStepsBlock : null}
 
@@ -707,6 +706,8 @@ export const MessageBubble = memo(function MessageBubble({
                   conversationId={conversationId}
                 />
               ) : null}
+
+              {browserActivityCard}
 
               {!isUser ? (
                 <AssistantSpaceDeliverables

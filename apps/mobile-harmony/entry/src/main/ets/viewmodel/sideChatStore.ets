@@ -1,10 +1,13 @@
 import { historyRows } from '../common/chatProtocol';
+import { chatAnswerText } from '../common/chatRichContent';
 import { reduceChatStream } from '../common/chatStream';
 import {
   buildSideChatReadingSnapshot,
   estimateTextBytes,
+  isSideChatDisplayableRow,
   isSideChatEmpty,
   parseSideChatHttpError,
+  projectSideChatRows,
   pruneSideChatReadings,
   SIDE_CHAT_DRAFT_MAX_BYTES,
   sideChatIsRunning,
@@ -172,7 +175,8 @@ export class XopcSideChatStore {
   readingTruncated(id: string): boolean { return this.readingsById.get(id)?.truncated === true; }
 
   rowsFor(id: string): XopcChatRow[] {
-    const persisted = this.rowsById.get(id) || this.readingsById.get(id)?.rows || [];
+    const persisted = (this.rowsById.get(id) || this.readingsById.get(id)?.rows || [])
+      .filter((row: XopcChatRow): boolean => isSideChatDisplayableRow(row));
     const live = this.liveRowById.get(id);
     if (!live) return persisted;
     return persisted.concat([live]);
@@ -352,7 +356,7 @@ export class XopcSideChatStore {
     const staleLive = this.liveRowById.get(sideChatId);
     if (!staleLive) return existing;
     this.liveRowById.delete(sideChatId);
-    const liveText = staleLive.text.trim();
+    const liveText = chatAnswerText(staleLive).trim();
     const lastRow = existing[existing.length - 1];
     const alreadySaved = !!lastRow && lastRow.role === 'assistant' &&
       (lastRow.id === staleLive.id || (!!liveText && lastRow.text.trim() === liveText));
@@ -684,7 +688,7 @@ export class XopcSideChatStore {
     const session: XopcSessionDetail = { key: sideChatId, messages };
     const pagination: XopcHistoryPagination = { hasMore: false };
     const history: XopcHistory = { session, pagination };
-    return historyRows(history, 'side:' + sideChatId);
+    return projectSideChatRows(historyRows(history, 'side:' + sideChatId));
   }
 
   private handleRealtimeEvent(event: XopcEvent): void {

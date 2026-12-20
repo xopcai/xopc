@@ -281,7 +281,7 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
             }
           } else if (plugins) {
             XopcHeaderIconButton(onClick = {
-              searchFocus.requestFocus()
+              runCatching { searchFocus.requestFocus() }
               keyboard?.show()
             }, accent = true, modifier = Modifier.testTag("capability-add-plugins")) {
               ActionIcon(R.drawable.action_search, color = colors.primary, contentDescription = stringResource(R.string.capability_search_plugins))
@@ -636,7 +636,8 @@ private fun CapabilitySettingsPanel(name: String, summary: String, origin: Strin
     val revision = ++requestRevision
     val submitted = if (isMcpSetup) {
       panel?.objects("fields").orEmpty().filter { capabilityItemVisible(it, values) }
-        .associate { it.getString("id") to values[it.getString("id")].orEmpty() }
+        .mapNotNull { field -> field.optString("id").takeIf(String::isNotBlank)?.let { id -> id to values[id].orEmpty() } }
+        .toMap()
     } else values
     val priorPoll = panel?.value("pollAction")
     val priorFlow = panel?.value("flow")

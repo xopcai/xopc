@@ -71,7 +71,8 @@ internal fun ClarificationWizard(
     if (request.expiresAt != null) while (true) { now = System.currentTimeMillis(); delay(1000) }
   }
 
-  val data = JSONObject(record)
+  if (request.questions.isEmpty()) return
+  val data = runCatching { JSONObject(record) }.getOrElse { JSONObject() }
   val index = data.optInt("index").coerceIn(0, request.questions.lastIndex)
   val question = request.questions[index]
   val values = data.optJSONObject("values") ?: JSONObject()

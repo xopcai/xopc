@@ -439,7 +439,7 @@ private fun PendingSecretRequestCard(
                   imeAction = if (isLast) ImeAction.Done else ImeAction.Next,
                 ),
                 keyboardActions = KeyboardActions(
-                  onNext = { if (!isLast) focusRequesters[index + 1].requestFocus() },
+                  onNext = { if (!isLast) runCatching { focusRequesters[index + 1].requestFocus() } },
                   onDone = { submitSave() },
                 ),
                 trailingIcon = if (isSecret) {

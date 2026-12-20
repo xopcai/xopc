@@ -15,6 +15,7 @@ import {
   finishSessionInputRun,
   getSecretRequest,
   getSecretResumeInput,
+  getSessionInputById,
   getSessionInputState,
   insertSessionInput,
   isSecretRequestSuspended,
@@ -174,5 +175,39 @@ describe('secret request SQLite repository', () => {
       supportsReference: false,
     });
     expect(created.url).toBe('https://example.com/');
+  });
+
+  it('queues multi-field tool secret_resume content with per-field secret handles', () => {
+    const created = createSecretRequest({
+      conversationId,
+      runId: 'origin-run',
+      toolCallId: 'tc-multi-tool',
+      label: 'Account Form',
+      reason: 'Fill registration form',
+      url: 'https://portal.example/signup',
+      delivery: 'tool',
+      fields: [
+        { id: 'email', label: 'Email', secret: false },
+        { id: 'password', label: 'Password', secret: true },
+      ],
+      supportsReference: false,
+    });
+
+    const refs = {
+      email: 'secret-ref:0123456789abcdef0123456789abcdef',
+      password: 'secret-ref:fedcba9876543210fedcba9876543210',
+    };
+    const resolved = resolveSecretRequest({
+      requestId: created.requestId,
+      status: 'saved',
+      deliveryResult: { refs },
+    });
+    expect(resolved.ok).toBe(true);
+    if (!resolved.ok) throw new Error('expected resolved');
+
+    const queued = getSessionInputById(conversationId, resolved.resumeInputId);
+    expect(queued?.kind).toBe('secret_resume');
+    expect(queued?.content).toContain(JSON.stringify(refs));
+    expect(queued?.content).toContain('One-use secret handles:');
   });
 });

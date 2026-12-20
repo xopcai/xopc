@@ -195,7 +195,8 @@ export interface ToolFactoryDeps {
       context: { conversationId: string; runId: string; toolCallId: string },
       input: { label: string; value: string },
     ) => Promise<{ file: string }>;
-    consumeSecretRef?: (input: { ref: string; conversationId: string }) => Promise<string>;
+    consumeSecretRef?: import('../embedded/execution-context.js').EmbeddedSecretConsumer;
+    restoreSecretRef?: import('../embedded/execution-context.js').EmbeddedSecretRestorer;
   };
   /** Gateway: enables the `automation` tool. */
   getAutomationService?: () => AutomationService | undefined;
@@ -1596,12 +1597,14 @@ export class AgentToolsFactory {
   private executorConfigFor(conversationId?: string): Partial<ToolExecutorConfig> | undefined {
     const base = this.deps.toolExecutorConfig;
     const consumeSecretRef = base?.consumeSecretRef ?? this.deps.gatewaySecretRequest?.consumeSecretRef;
+    const restoreSecretRef = base?.restoreSecretRef ?? this.deps.gatewaySecretRequest?.restoreSecretRef;
     const getSecretConversationId = base?.getSecretConversationId
       ?? (() => getEmbeddedExecutionSession() ?? conversationId ?? this.deps.getCurrentContext?.()?.conversationId);
     if (!base && !consumeSecretRef) return undefined;
     return {
       ...base,
       ...(consumeSecretRef ? { consumeSecretRef } : {}),
+      ...(restoreSecretRef ? { restoreSecretRef } : {}),
       getSecretConversationId,
     };
   }
