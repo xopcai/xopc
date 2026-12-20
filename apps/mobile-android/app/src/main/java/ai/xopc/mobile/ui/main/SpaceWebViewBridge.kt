@@ -20,6 +20,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.HapticFeedbackConstants
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -678,6 +679,15 @@ internal fun SpaceWebView(
               runCatching {
                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri.toString())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
               }
+            }
+            return true
+          }
+
+          override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+            if (bridge.webView === view) bridge.webView = null
+            runCatching {
+              (view?.parent as? android.view.ViewGroup)?.removeView(view)
+              view?.destroy()
             }
             return true
           }

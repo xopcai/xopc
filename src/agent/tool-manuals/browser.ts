@@ -11,8 +11,8 @@ Start with \`observe\`, \`navigate\`, or \`run_script\`. Every observation retur
 
 - \`observe\`: return URL, title, interactive semantic nodes, and delta changes. Set \`visual: "always"\` for a Set-of-Mark screenshot when visual layout matters (unavailable on \`electron_embedded_tab\`).
 - \`navigate\`: open an HTTP(S) URL (optional \`maxChars\` / \`beforeHeading\` for direct text extraction, optional \`expect\`). Blocked on cross-origin/attached-tab constraints when policy forbids it.
-- \`click\`, \`hover\`, \`fill\`, \`select\`, \`press\`, \`scroll\`, \`wait\`: act on a semantic \`ref\` (or page) with the newest numeric \`revision\`. Never invent refs.
-- \`sequence\`: execute consecutive grounded fills/selections/clicks in one call using the latest \`revision\`. Put a navigating submit last.
+- \`click\`, \`hover\`, \`fill\`, \`select\`, \`press\`, \`scroll\`, \`wait\`: act on a semantic \`ref\` (or page) with the newest numeric \`revision\`. Never invent refs. \`fill\` / \`select\` accept one-use \`secret-ref:<32hex>\` handles returned by \`request_secret(delivery="tool")\` so sensitive values are injected safely at the browser boundary (origin-checked when \`url\` was set).
+- \`sequence\`: execute consecutive grounded fills/selections/clicks in one call using the latest \`revision\`. A \`secret-ref\` handle can be reused across multiple fields inside one \`sequence\` (e.g. password + confirm password). Put form fills in one \`sequence\` and perform the final submitting click separately when confirmation may be required.
 - \`tabs\`: \`list\`, \`create\`, \`activate\`, or \`close\` task-owned tabs (unavailable on single-tab \`electron_embedded_tab\` / \`chrome_attached_tab\`).
 - \`upload\`: attach workspace files to a file input (unavailable on \`electron_embedded_tab\` / \`remote_device\`).
 - \`fill_credential\`: inject a saved Vault credential (\`credentialId\` from the current login observation) directly at the browser boundary without exposing passwords to the model (respects \`manual_only\` / \`ask\` / \`auto\` policy).

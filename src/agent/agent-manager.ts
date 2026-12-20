@@ -14,7 +14,7 @@ import { traceTools } from '../observability/runtime.js';
 
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { readApprovalRemovalTargets, type ApprovalCommand } from '@xopcai/gateway-contract';
+import { type ApprovalCommand } from '@xopcai/gateway-contract';
 
 import {
   Agent,
@@ -63,7 +63,13 @@ import {
   type AgentCapabilityCatalogEntry,
   type AgentCapabilitySessionState,
 } from './capabilities/index.js';
-import { getEmbeddedExecutionRunId, getEmbeddedExecutionSession } from './embedded/execution-context.js';
+import {
+  getEmbeddedExecutionRunId,
+  getEmbeddedExecutionSession,
+  getEmbeddedSecretConversationId,
+  type EmbeddedSecretConsumer,
+  type EmbeddedSecretRestorer,
+} from './embedded/execution-context.js';
 import { evictAllEmbeddedSessionRunners, evictEmbeddedSessionRunner } from './embedded/session-runner.js';
 import { abortEmbeddedRun, isEmbeddedRunActive } from './embedded/runs.js';
 import type { GatewayClarifyRequestFn } from './tools/clarify-tool.js';
@@ -114,6 +120,7 @@ import {
   readShellAction,
   type RiskClassification,
 } from './authorization/risk-classifier.js';
+import { buildApprovalCommandPresentation } from './authorization/command-presentation.js';
 import {
   getSessionInteractionPolicy,
   resolveEffectiveApprovalTier,
@@ -221,7 +228,8 @@ export interface AgentManagerConfig {
       context: { conversationId: string; runId: string; toolCallId: string },
       input: { label: string; value: string },
     ) => Promise<{ file: string }>;
-    consumeSecretRef?: (input: { ref: string; conversationId: string }) => Promise<string>;
+    consumeSecretRef?: EmbeddedSecretConsumer;
+    restoreSecretRef?: EmbeddedSecretRestorer;
   };
   /** Gateway: exposes AutomationService for the `automation` tool. */
   getAutomationService?: () => AutomationService | undefined;
@@ -505,8 +513,12 @@ export class AgentManager implements AgentInstanceGateway {
     void this.workspaceRuntimes.clearAll();
   }
 
-  getSecretRefConsumer(): ((input: { ref: string; conversationId: string }) => Promise<string>) | undefined {
+  getSecretRefConsumer(): EmbeddedSecretConsumer | undefined {
     return this.config.gatewaySecretRequest?.consumeSecretRef;
+  }
+
+  getSecretRefRestorer(): EmbeddedSecretRestorer | undefined {
+    return this.config.gatewaySecretRequest?.restoreSecretRef;
   }
 
   getEndpointTools(): import('../endpoint-tools/index.js').EndpointToolRuntime | undefined {
@@ -537,7 +549,9 @@ export class AgentManager implements AgentInstanceGateway {
             .config.tools[toolName]?.timeoutMs;
         },
         consumeSecretRef: this.config.gatewaySecretRequest?.consumeSecretRef,
-        getSecretConversationId: () => getEmbeddedExecutionSession() ?? this.config.getCurrentContext?.()?.conversationId,
+        restoreSecretRef: this.config.gatewaySecretRequest?.restoreSecretRef,
+        getSecretConversationId: () =>
+          getEmbeddedSecretConversationId() ?? getEmbeddedExecutionSession() ?? this.config.getCurrentContext?.()?.conversationId,
       },
       getConfig: () => this.mergedConfig(),
       getPrimaryModel: () => this.resolveModelStringToModel(this.pickDefaultModelRef()),
@@ -1682,6 +1696,7 @@ export class AgentManager implements AgentInstanceGateway {
               ...classification,
               tier: review.risk === 'high' ? 'tier3_high_risk' : classification.tier,
               rationale: review.rationale,
+              ...('summary' in review && review.summary ? { reviewerSummary: review.summary } : {}),
             };
           }
         }
@@ -1774,16 +1789,13 @@ export class AgentManager implements AgentInstanceGateway {
     const rememberScope = classification.rememberScope;
     let command: ApprovalCommand | undefined;
     if (shell?.command.trim()) {
-      const text = redactSensitiveOutput(shell.command.trim());
-      const directory = redactSensitiveOutput(resolve(workspaceRoot, shell.cwd ?? '.'));
-      command = {
-        text: text.slice(0, 8_000),
-        workingDirectory: directory.length <= 2_000 ? directory : undefined,
-        truncated: text.length > 8_000,
-        removalTargets: readApprovalRemovalTargets(text),
-        ...(classification.reason === 'sandbox_network' ? { mayAccessNetwork: true } : {}),
-        ...(classification.reason === 'sandbox_outside_workspace' ? { outsideWorkspace: true } : {}),
-      };
+      command = buildApprovalCommandPresentation({
+        command: shell.command,
+        cwd: shell.cwd,
+        workspaceRoot,
+        classification,
+        reviewerSummary: classification.reviewerSummary,
+      });
     }
     const canRemember = allowedDecisions.includes('approve_session') && Boolean(rememberScope);
     const result = await request({ conversationId, runId, toolCallId: `approval:${approvalKey}` }, {

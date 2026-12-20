@@ -61,6 +61,8 @@ export interface AgentInstanceGateway {
   replaceMessages?(conversationId: string, messages: AgentMessage[]): boolean;
   /** Optional secret-ref consumer for embedded tool execution. */
   getSecretRefConsumer?(): import('./embedded/execution-context.js').EmbeddedSecretConsumer | undefined;
+  /** Optional secret-ref restorer for pre-flight rejected tool calls. */
+  getSecretRefRestorer?(): import('./embedded/execution-context.js').EmbeddedSecretRestorer | undefined;
   /** Optional paired endpoint runtime for assembling live device capabilities in `<turn_context>`. */
   getEndpointTools?(): import('../endpoint-tools/index.js').EndpointToolRuntime | undefined;
 

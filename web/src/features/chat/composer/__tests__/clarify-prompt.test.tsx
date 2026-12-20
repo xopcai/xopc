@@ -157,17 +157,71 @@ describe('clarify prompt', () => {
     };
     await render();
     expect(button(labels.clarifyApproveForSession)).toBeUndefined();
-    await click(labels.clarifyCompose);
+    await click(labels.clarifyDenyWithNote);
     await act(async () => {
       const input = container.querySelector('input[type="text"]') as HTMLInputElement;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Use a feature branch instead');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    const denyButtons = Array.from(container.querySelectorAll('button')).filter(b => b.textContent?.includes(labels.clarifyDeny));
+    const denyButtons = Array.from(container.querySelectorAll('button')).filter(b => b.textContent?.includes(labels.clarifyCancel) || b.textContent?.includes(labels.clarifyDeny));
     await act(async () => denyButtons[denyButtons.length - 1].click());
     expect(props.onSubmit).toHaveBeenCalledWith({
       decision: 'deny',
       response: { text: 'Use a feature branch instead' },
     });
+  });
+
+  it('uses layered disclosure for Tier 2 read commands and expands audit details by default for Tier 3 deletes', async () => {
+    props.prompt = {
+      ...props.prompt!,
+      requestId: 'q-ps-read',
+      kind: 'approval',
+      choiceDetails: undefined,
+      approval: {
+        operation: 'Run command: powershell ...',
+        riskTier: 'tier2',
+        argumentsPreview: { cmd: 'powershell ...', timeoutMs: 30000 },
+        command: {
+          text: `powershell -NoProfile -Command "Get-ChildItem 'C:\\Users\\Administrator\\Downloads'"`,
+          workingDirectory: 'C:\\Users\\Administrator\\.xopc\\workspace\\main',
+          outsideWorkspace: true,
+          actionKind: 'read',
+          shell: 'PowerShell',
+          accessedPaths: ['C:\\Users\\Administrator\\Downloads', 'C:\\Users\\Administrator\\Desktop'],
+        },
+      },
+    };
+    await render();
+    // Layer 1 shows semantic title, nature tags, friendly locations, and hides raw command by default.
+    expect(container.textContent).toContain(labels.clarifyReadOutsideFiles);
+    expect(container.textContent).toContain(labels.clarifyTagReadOnly);
+    expect(container.textContent).toContain(labels.clarifyTagOutsideWorkspace);
+    expect(container.textContent).toContain('Downloads, Desktop');
+    expect(container.querySelector('pre')).toBeNull();
+
+    // Expanding Layer 2 reveals the full raw command, working directory, and extra parameters.
+    await click(labels.clarifyAuditToggle);
+    expect(container.querySelector('pre')?.textContent).toContain('Get-ChildItem');
+    expect(container.textContent).toContain('timeoutMs');
+
+    // Tier 3 delete command expands raw command by default and renders target list.
+    props.prompt = {
+      ...props.prompt,
+      requestId: 'q-ps-delete',
+      approval: {
+        operation: 'Remove files',
+        riskTier: 'tier3',
+        command: {
+          text: 'rm -rf /tmp/old-logs',
+          removalTargets: ['/tmp/old-logs'],
+          actionKind: 'delete',
+          shell: 'Shell',
+        },
+      },
+    };
+    await render();
+    expect(container.textContent).toContain(labels.clarifyRemoveFiles);
+    expect(container.textContent).toContain('/tmp/old-logs');
+    expect(container.querySelector('pre')?.textContent).toContain('rm -rf /tmp/old-logs');
   });
 });

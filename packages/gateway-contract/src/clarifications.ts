@@ -84,6 +84,8 @@ export type ClarificationWaitSnapshot = {
 export type ClarificationResponseAction = 'answer' | 'agent_decide' | 'cancel';
 
 export const CLARIFICATION_ANSWER_LIMIT = 8_000;
+export const approvalCommandActionKindSchema = z.enum(['read', 'write', 'delete', 'network', 'exec']);
+export type ApprovalCommandActionKind = z.infer<typeof approvalCommandActionKindSchema>;
 const approvalCommandSchema = z.object({
   text: z.string().min(1).max(8_000),
   workingDirectory: z.string().max(2_000).optional(),
@@ -91,11 +93,49 @@ const approvalCommandSchema = z.object({
   mayAccessNetwork: z.boolean().optional(),
   outsideWorkspace: z.boolean().optional(),
   truncated: z.boolean().optional(),
+  actionKind: approvalCommandActionKindSchema.optional(),
+  shell: z.string().min(1).max(64).optional(),
+  summary: z.string().min(1).max(500).optional(),
+  accessedPaths: z.array(z.string().min(1).max(500)).max(8).optional(),
 }).strict();
 export type ApprovalCommand = z.infer<typeof approvalCommandSchema>;
 
-/** Recognize a leading rm and list only literal arguments from its first command. */
+function extractPowerShellInnerCommand(command: string): string | undefined {
+  const match = /^\s*(?:powershell(?:\.exe)?|pwsh(?:\.exe)?)\b.*?\s-(?:Command|c)\s+("([\s\S]*)"|'([\s\S]*)')\s*$/i.exec(command);
+  if (!match) return undefined;
+  return (match[2] ?? match[3] ?? '').trim();
+}
+
+function readPowerShellRemovalTargets(script: string): string[] | undefined {
+  const match = /^\s*(?:Remove-Item|ri|del|erase|rd|rmdir)\b/i.exec(script);
+  if (!match) return undefined;
+  const rest = script.slice(match[0].length);
+  const targets: string[] = [];
+  const tokenPattern = /[ \t,]+(?:'([^'\n]+)'|"([^"$`\n]+)"|([^\s;|&<>$"'`*?[\]{}()]+))/gy;
+  let index = 0;
+  let skipNextValue = false;
+  for (let token = tokenPattern.exec(rest); token; token = tokenPattern.exec(rest)) {
+    index = tokenPattern.lastIndex;
+    const raw = token[1] ?? token[2] ?? token[3]!;
+    if (skipNextValue) { skipNextValue = false; continue; }
+    if (/^-(?:LiteralPath|Path)$/i.test(raw)) continue;
+    if (/^-(?:Filter|Include|Exclude|Credential)$/i.test(raw)) { skipNextValue = true; continue; }
+    if (raw.startsWith('-')) continue;
+    if (targets.length >= 5 || raw.length > 500) return [];
+    targets.push(raw);
+  }
+  return /^\s*(?:[;|&<>\n]|$)/.test(rest.slice(index)) ? targets : [];
+}
+
+/** Recognize a leading rm or PowerShell Remove-Item and list only literal arguments from its first command. */
 export function readApprovalRemovalTargets(command: string): string[] | undefined {
+  const innerPs = extractPowerShellInnerCommand(command);
+  if (innerPs) {
+    return readPowerShellRemovalTargets(innerPs);
+  }
+  if (/^\s*Remove-Item(?:\s|$)/i.test(command)) {
+    return readPowerShellRemovalTargets(command);
+  }
   if (!/^\s*(?:(?:\/usr)?\/bin\/)?rm(?:\s|$)/.test(command)) return undefined;
   const literal = /[ \t]+(?:"([^"$`\\\n]+)"|'([^'\n]+)'|([^\s;|&<>$"'\\`*?[\]{}()~]+))/gy;
   literal.lastIndex = /^\s*(?:(?:\/usr)?\/bin\/)?rm/.exec(command)![0].length;

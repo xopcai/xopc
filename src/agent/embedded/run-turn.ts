@@ -394,6 +394,7 @@ export async function runXopcEmbeddedTurn(params: RunXopcEmbeddedTurnParams): Pr
     try {
       const result = await traceRun('agent.run', { conversationId: params.conversationId, runId: params.runId },
         () => runWithEmbeddedExecutionSession(params.conversationId, () => withBrowserWriteGuard(() => runXopcEmbeddedTurnInner(params)), params.runId, {
+          secretConversationId: params.toolPolicyConversationId ?? params.conversationId,
           onUiSurfaceUpdate: payload => params.onEvent?.({ type: 'ui_surface', runId: params.runId, payload }),
         }), params.userMessage);
       if (result.errorMessage?.includes('provider_usage_scope_denied')) return { ...result, ok: false, retryable: false };

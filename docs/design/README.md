@@ -16,7 +16,7 @@ See [Documentation information architecture](./documentation-information-archite
 
 - **交互式体验指南（Playbooks）：**
   - [浏览器体验指南](./browser-use-react-playbook.html)（23 个场景，源码 [playbooks/browser-use/](./playbooks/browser-use/)）· [场景与实测记录](./browser-use-interaction-playbook.html) · [移动端 WebRTC 接管基线](./mobile-browser-sota-webrtc-takeover.md)
-  - [对话与交付卡体验指南](./chat-cards-playbook.html)（10 个场景，源码 [playbooks/chat-cards/](./playbooks/chat-cards/)）
+  - [对话与交付卡体验指南](./chat-cards-playbook.html)（12 个场景，源码 [playbooks/chat-cards/](./playbooks/chat-cards/)）
   - [动态界面与微应用体验指南](./rich-ui-playbook.html)（10 个场景，源码 [playbooks/rich-ui/](./playbooks/rich-ui/)）· [技术与产品设计](./rich-ui-a2ui-mcp-apps.md)
   - [过夜委托与主动提醒体验指南](./delegation-proactive-playbook.html)（9 个场景，源码 [playbooks/delegation-proactive/](./playbooks/delegation-proactive/)）
   - [连接与能力体验指南](./connect-capabilities-playbook.html)（9 个场景，源码 [playbooks/connect-capabilities/](./playbooks/connect-capabilities/)）

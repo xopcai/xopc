@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -89,10 +90,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -542,20 +545,38 @@ internal fun SpaceContainerScreen(
       },
       confirmButton = {
         Button(onClick = {
-          coroutineScope.launch(Dispatchers.IO) {
-            recordsStore.resolveConflictKeepClient(accountScope, space.extensionId, first)
-            bridge.flushPendingMutations()
-            conflicts = recordsStore.conflicts(accountScope, space.extensionId)
-            showConflicts = conflicts.isNotEmpty()
+          coroutineScope.launch {
+            try {
+              val remaining = withContext(Dispatchers.IO) {
+                recordsStore.resolveConflictKeepClient(accountScope, space.extensionId, first)
+                bridge.flushPendingMutations()
+                recordsStore.conflicts(accountScope, space.extensionId)
+              }
+              conflicts = remaining
+              showConflicts = remaining.isNotEmpty()
+            } catch (e: CancellationException) {
+              throw e
+            } catch (_: Exception) {
+              showConflicts = false
+            }
           }
         }) { Text("采用手机修改") }
       },
       dismissButton = {
         OutlinedButton(onClick = {
-          coroutineScope.launch(Dispatchers.IO) {
-            recordsStore.resolveConflictKeepServer(accountScope, space.extensionId, first.clientMutationId)
-            conflicts = recordsStore.conflicts(accountScope, space.extensionId)
-            showConflicts = conflicts.isNotEmpty()
+          coroutineScope.launch {
+            try {
+              val remaining = withContext(Dispatchers.IO) {
+                recordsStore.resolveConflictKeepServer(accountScope, space.extensionId, first.clientMutationId)
+                recordsStore.conflicts(accountScope, space.extensionId)
+              }
+              conflicts = remaining
+              showConflicts = remaining.isNotEmpty()
+            } catch (e: CancellationException) {
+              throw e
+            } catch (_: Exception) {
+              showConflicts = false
+            }
           }
         }) { Text("保留电脑端") }
       },
@@ -971,7 +992,7 @@ internal fun SpacesHubScreen(
           }
           item("spotlight-carousel") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-              items(featuredStoreApps, key = { "spot:${it.name}" }) { item ->
+              itemsIndexed(featuredStoreApps, key = { idx, item -> "spot:${item.name}#$idx" }) { _, item ->
                 Surface(
                   shape = RoundedCornerShape(20.dp),
                   color = scheme.surface,
@@ -1054,7 +1075,7 @@ internal fun SpacesHubScreen(
           }
         }
 
-        items(filteredStoreApps, key = { "store:${it.name}:$selectedCategory" }) { item ->
+        itemsIndexed(filteredStoreApps, key = { idx, item -> "store:${item.name}:$selectedCategory#$idx" }) { _, item ->
           Surface(
             shape = RoundedCornerShape(18.dp),
             color = scheme.surface,
@@ -1163,6 +1184,7 @@ internal fun SpacesHubScreen(
         modifier = Modifier.offset { IntOffset(localX, localY) },
       )
     } else if (undoToastText != null && undoPreviousLayout != null) {
+      val currentUndoText = undoToastText ?: ""
       Surface(
         shape = RoundedCornerShape(14.dp),
         color = scheme.surfaceContainerHigh,
@@ -1176,9 +1198,9 @@ internal fun SpacesHubScreen(
           modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text(undoToastText!!, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+          Text(currentUndoText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
           TextButton(onClick = {
-            val prev = undoPreviousLayout!!
+            val prev = undoPreviousLayout ?: return@TextButton
             undoDismissJob?.cancel()
             undoToastText = null
             undoPreviousLayout = null

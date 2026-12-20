@@ -31,6 +31,7 @@ import {
   type BrowserWorkflowStore,
 } from '../../../../browser/workflow/index.js';
 import { getEmbeddedExecutionRunId } from '../../../embedded/execution-context.js';
+import { markSecretRefsUnused } from '../../executor.js';
 import { publishArtifactPaths } from '../../publish-artifacts.js';
 
 import { BATCH_TEXT_LIMIT, PageReadBuffer, splitPageReads } from './page-read-buffer.js';
@@ -201,7 +202,7 @@ export function createBrowserUseTool(
     name: 'browser_use',
     label: '🌐 Browser',
     description:
-      'Control a persistent browser. Start with observe, navigate or run_script. Use the latest numeric revision for DOM refs. Group known same-document edits in sequence, with expect (textIncludes, titleIncludes or urlIncludes) for the result. Stop at navigation or approval. After an uncertain write, inspect before retrying. Use query_dom for lists/tables, network for already-loaded JSON, and sandboxed run_script for loops (auto revisions, persistent state, browser.click(ref,{expect})). Use visual targets or x/y for click/hover/drag only when refs are unavailable. When a login page lists Saved Vault logins, you may call action="fill_credential" with credentialId to inject saved credentials safely at the browser boundary (passwords stay hidden from you). MANDATORY for login without usable Vault credentials, QR sign-in, CAPTCHA, MFA/OTP, payment, or manual confirmation: call action="request_user" with category and a short reason so the browser stays open for interactive takeover and auto-resumes after handback (do NOT just reply in plain text, or the live browser preview will close). Report the verified result and finish.',
+      'Control a persistent browser. Start with observe, navigate or run_script. Use the latest numeric revision for DOM refs. Group known same-document edits in sequence, with expect (textIncludes, titleIncludes or urlIncludes) for the result. Stop at navigation or approval. After an uncertain write, inspect before retrying. Use query_dom for lists/tables, network for already-loaded JSON, and sandboxed run_script for loops (auto revisions, persistent state, browser.click(ref,{expect})). Use visual targets or x/y for click/hover/drag only when refs are unavailable. When a login page lists Saved Vault logins, you may call action="fill_credential" with credentialId to inject saved credentials safely at the browser boundary (passwords stay hidden from you). For multi-field forms needing missing user inputs including sensitive fields (e.g. new password), collect them via request_secret(delivery="tool", url=<page url>, fields=[...]) and fill them via fill/sequence with the returned secret-ref handles first (do not immediately hand a blank form to the user). Reserve action="request_user" (with category and a short reason) for direct on-page barriers: login without usable Vault credentials, QR sign-in, CAPTCHA, MFA/OTP, payment, or final manual confirmation/terms review after pre-filling (do NOT just reply in plain text asking the user to take over, or the live browser preview will close). Report the verified result and finish.',
     parameters: toolParameters as typeof BrowserUseSchema,
 
     async execute(toolCallId, rawParams, signal) {
@@ -524,6 +525,7 @@ export function createBrowserUseTool(
       }
       const input = params.action === 'read_pages' ? undefined : decodeBrowserUseInput(params);
       if (!input && params.action !== 'read_pages') {
+        markSecretRefsUnused('all');
         const message = browserUseInputError(params.action, params.revision);
         return {
           content: [{ type: 'text', text: `[INVALID_INPUT] ${message}` }],
@@ -536,6 +538,7 @@ export function createBrowserUseTool(
       }
       const readiness = input?.action === 'close' ? null : await deps.getReadiness?.(preferredTarget);
       if (readiness) {
+        markSecretRefsUnused('all');
         return {
           content: [{ type: 'text', text: `Browser is not ready: ${readiness.hint.detail || readiness.hint.reason}. Open Settings → Browser.` }],
           details: { ok: false, kind: 'browser_setup_required', hint: readiness.hint },
@@ -543,7 +546,10 @@ export function createBrowserUseTool(
       }
 
       const resolved = resolveRuntime();
-      if (resolved.error) return resolved.error;
+      if (resolved.error) {
+        markSecretRefsUnused('all');
+        return resolved.error;
+      }
       const runtime = resolved.runtime;
       const taskId = deps.getTaskId();
       if (!input) return readPages(params, runtime.getLastObservationForTask(taskId), taskId, reads,

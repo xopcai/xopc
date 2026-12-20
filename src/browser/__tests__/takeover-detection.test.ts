@@ -8,6 +8,7 @@ import {
   detectBrowserTakeoverBarrier,
   formatTakeoverNotice,
   inferTakeoverCategory,
+  isFillableSensitiveForm,
 } from '../takeover-detection.js';
 import { formatBrowserObservation } from '../observation/format.js';
 
@@ -155,5 +156,31 @@ describe('browser takeover detection and Muse copy', () => {
       hasOtpInput: true,
       hasQrLoginCue: false,
     });
+  });
+
+  it('does not misclassify multi-field forms with password/confirmPassword inputs as login walls and emits a Form hint instead', () => {
+    const signupObs = makeObs({
+      url: 'https://www.marriott.com/loyalty/createAccount/createAccountPage1.mi',
+      title: 'Join Marriott Bonvoy',
+      nodes: [
+        { ref: 'xopc-e13', role: 'textbox', name: 'First Name', states: [] },
+        { ref: 'xopc-e14', role: 'textbox', name: 'Last Name', states: [] },
+        { ref: 'xopc-e15', role: 'combobox', name: 'Country/Region', states: [] },
+        { ref: 'xopc-e16', role: 'textbox', name: 'Zip/Postal Code', states: [] },
+        { ref: 'xopc-e19', role: 'textbox', name: 'Email', states: [] },
+        { ref: 'xopc-e20', role: 'textbox', name: 'password', states: ['sensitive'] },
+        { ref: 'xopc-e22', role: 'textbox', name: 'confirmPassword', states: ['disabled', 'sensitive'] },
+        { ref: 'xopc-e31', role: 'button', name: 'Join Today', states: ['submit'] },
+      ],
+      textExcerpt: 'Join Marriott Bonvoy for Free. Already a Member? Activate online account.',
+    });
+
+    expect(isFillableSensitiveForm(signupObs)).toBe(true);
+    expect(detectBrowserTakeoverBarrier(signupObs)).toBeUndefined();
+
+    const formatted = formatBrowserObservation(signupObs);
+    expect(formatted).not.toContain('Takeover hint (login)');
+    expect(formatted).toContain('Form hint:');
+    expect(formatted).toContain('request_secret(delivery="tool"');
   });
 });

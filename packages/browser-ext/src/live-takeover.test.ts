@@ -457,4 +457,143 @@ describe('browser-ext live takeover', () => {
       delete (cdpMocks as Record<string, unknown>).onTabCdpEvent;
     }
   });
+
+  it('caches the initial static-page fallback frame so subsequent live_frame polls never repeat Page.captureScreenshot', async () => {
+    vi.useFakeTimers();
+    const handlers = new Map<number, (method: string, params: unknown) => void>();
+    (cdpMocks as Record<string, unknown>).onTabCdpEvent = vi.fn((tabId: number, handler: (method: string, params: unknown) => void) => {
+      handlers.set(tabId, handler);
+      return () => { handlers.delete(tabId); };
+    });
+    cdpMocks.captureScreenshot.mockResolvedValue('c3RhdGljLWZyYW1l');
+
+    try {
+      const { executeBrowserCommand } = await import('./controller');
+      const { BROWSER_EXTENSION_PROTOCOL_VERSION } = await import('./protocol');
+
+      const firstPromise = executeBrowserCommand({
+        id: 'live-static-1',
+        protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+        connectionId: 'conn-1',
+        input: { action: 'live_frame', sessionId: 'sess-live', quality: 55 },
+        timeoutMs: 4_000,
+        visualFallback: true,
+      });
+      await vi.advanceTimersByTimeAsync(260);
+      const first = await firstPromise;
+      expect(first.result.ok).toBe(true);
+      if (first.result.ok) {
+        expect(first.result.receipt.live?.frameBase64).toBe('c3RhdGljLWZyYW1l');
+      }
+      expect(cdpMocks.captureScreenshot).toHaveBeenCalledTimes(1);
+
+      const second = await executeBrowserCommand({
+        id: 'live-static-2',
+        protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+        connectionId: 'conn-1',
+        input: { action: 'live_frame', sessionId: 'sess-live', quality: 55 },
+        timeoutMs: 4_000,
+        visualFallback: true,
+      });
+      expect(second.result.ok).toBe(true);
+      if (second.result.ok) {
+        expect(second.result.receipt.live?.frameBase64).toBe('c3RhdGljLWZyYW1l');
+      }
+      expect(cdpMocks.captureScreenshot).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (cdpMocks as Record<string, unknown>).onTabCdpEvent;
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops screencast and skips CDP capture when the user focuses Chrome or invokes live_focus_tab', async () => {
+    const handlers = new Map<number, (method: string, params: unknown) => void>();
+    (cdpMocks as Record<string, unknown>).onTabCdpEvent = vi.fn((tabId: number, handler: (method: string, params: unknown) => void) => {
+      handlers.set(tabId, handler);
+      return () => { handlers.delete(tabId); };
+    });
+    (cdpMocks as Record<string, unknown>).clearFocusEmulation = vi.fn().mockResolvedValue(undefined);
+    let chromeWindowFocused = false;
+    (chrome.windows as unknown as { get: ReturnType<typeof vi.fn> }).get = vi.fn(async () => ({
+      id: 7,
+      focused: chromeWindowFocused,
+    }));
+    cdpMocks.sendCommand.mockImplementation(async (tabId: number, method: string) => {
+      if (method === 'Page.getLayoutMetrics') {
+        return { cssVisualViewport: { clientWidth: 1280, clientHeight: 800 } };
+      }
+      if (method === 'Page.startScreencast') {
+        queueMicrotask(() => {
+          handlers.get(tabId)?.('Page.screencastFrame', { data: 'c2NyZWVuY2FzdC1qcGVn', sessionId: 88 });
+        });
+      }
+      return {};
+    });
+
+    try {
+      const { executeBrowserCommand } = await import('./controller');
+      const { BROWSER_EXTENSION_PROTOCOL_VERSION } = await import('./protocol');
+
+      const initial = await executeBrowserCommand({
+        id: 'live-bg-1',
+        protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+        connectionId: 'conn-1',
+        input: { action: 'live_frame', sessionId: 'sess-live', quality: 55 },
+        timeoutMs: 4_000,
+        visualFallback: true,
+      });
+      expect(initial.result.ok).toBe(true);
+      if (initial.result.ok) {
+        expect(initial.result.receipt.live?.frameBase64).toBe('c2NyZWVuY2FzdC1qcGVn');
+      }
+
+      cdpMocks.sendCommand.mockClear();
+      cdpMocks.captureScreenshot.mockClear();
+      cdpMocks.evaluate.mockClear();
+
+      // User jumps to Chrome via live_focus_tab.
+      chromeWindowFocused = true;
+      const focused = await executeBrowserCommand({
+        id: 'live-jump-1',
+        protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+        connectionId: 'conn-1',
+        input: { action: 'live_focus_tab', sessionId: 'sess-live' },
+        timeoutMs: 4_000,
+        visualFallback: true,
+      });
+      expect(focused.result.ok).toBe(true);
+      expect(cdpMocks.sendCommand).toHaveBeenCalledWith(101, 'Page.stopScreencast', {});
+      expect((cdpMocks as Record<string, unknown>).clearFocusEmulation).toHaveBeenCalledWith(101);
+
+      cdpMocks.sendCommand.mockClear();
+      const skippedFrame = await executeBrowserCommand({
+        id: 'live-fg-frame',
+        protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+        connectionId: 'conn-1',
+        input: { action: 'live_frame', sessionId: 'sess-live', quality: 55 },
+        timeoutMs: 4_000,
+        visualFallback: true,
+      });
+      expect(skippedFrame.result.ok).toBe(true);
+      if (skippedFrame.result.ok) {
+        expect(skippedFrame.result.receipt.live?.frameBase64).toBeUndefined();
+      }
+      expect(cdpMocks.sendCommand).not.toHaveBeenCalled();
+      expect(cdpMocks.captureScreenshot).not.toHaveBeenCalled();
+
+      const skippedFocus = await executeBrowserCommand({
+        id: 'live-fg-focus',
+        protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+        connectionId: 'conn-1',
+        input: { action: 'live_focus', sessionId: 'sess-live' },
+        timeoutMs: 4_000,
+        visualFallback: true,
+      });
+      expect(skippedFocus.result.ok).toBe(true);
+      expect(cdpMocks.evaluate).not.toHaveBeenCalled();
+    } finally {
+      delete (cdpMocks as Record<string, unknown>).onTabCdpEvent;
+      delete (cdpMocks as Record<string, unknown>).clearFocusEmulation;
+    }
+  });
 });

@@ -195,6 +195,18 @@ export async function ensureFocusEmulation(tabId: number): Promise<void> {
   }
 }
 
+/** Disable Blink focus emulation when handing direct focus back to the real Chrome window. */
+export async function clearFocusEmulation(tabId: number): Promise<void> {
+  if (!focusEmulatedTabs.has(tabId)) return;
+  focusEmulatedTabs.delete(tabId);
+  if (!attached.has(tabId)) return;
+  try {
+    await chrome.debugger.sendCommand({ tabId }, 'Emulation.setFocusEmulationEnabled', { enabled: false });
+  } catch {
+    /* ignore */
+  }
+}
+
 /** Send a CDP command to a tab. */
 export async function sendCommand(
   tabId: number,

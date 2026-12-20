@@ -16,6 +16,7 @@ vi.hoisted(() => {
     ObservedV2: (value: unknown) => value,
     Trace: () => undefined,
     SheetSize: { LARGE: 'LARGE', MEDIUM: 'MEDIUM' },
+    SheetKeyboardAvoidMode: { NONE: 0, TRANSLATE_AND_RESIZE: 1, RESIZE_ONLY: 2, TRANSLATE_AND_SCROLL: 3 },
     ClickEffectLevel: { LIGHT: 0 },
   });
 });
@@ -78,6 +79,12 @@ describe('HarmonyOS UI & interaction unification guard', () => {
     expect(immersive.height).toBe('94%');
     expect(immersive.dragBar).toBe(false);
     expect(immersive.backgroundColor).toBe(appThemeColors.chat.canvas);
+    expect(immersive.keyboardAvoidMode).toBeUndefined();
+
+    const resizedImmersive = xopcSheetOptions('immersive', { keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY });
+    expect(resizedImmersive.keyboardAvoidMode).toBe(SheetKeyboardAvoidMode.RESIZE_ONLY);
+    const noAvoid = xopcSheetOptions('immersive', { keyboardAvoidMode: SheetKeyboardAvoidMode.NONE });
+    expect(noAvoid.keyboardAvoidMode).toBe(SheetKeyboardAvoidMode.NONE);
   });
 
   it('forbids legacy showAlertDialog and showActionSheet across all views', () => {

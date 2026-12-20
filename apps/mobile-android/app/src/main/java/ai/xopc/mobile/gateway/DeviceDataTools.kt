@@ -315,8 +315,8 @@ internal object DeviceDataTools {
       if (!cursor.moveToFirst()) throw SecurityException()
       val name = cursor.getString(0)?.take(500)?.ifBlank { "Selected contact" } ?: "Selected contact"
       JSONObject().put("id", UUID.randomUUID().toString()).put("name", name)
-        .put("phones", JSONArray().apply { if (field == "phone") put(cursor.getString(1).take(100)) })
-        .put("emails", JSONArray().apply { if (field == "email") put(cursor.getString(1).take(320)) })
+        .put("phones", JSONArray().apply { if (field == "phone") cursor.getString(1)?.take(100)?.let(::put) })
+        .put("emails", JSONArray().apply { if (field == "email") cursor.getString(1)?.take(320)?.let(::put) })
     } ?: throw SecurityException()
     return JSONObject().put("type", "json").put("value", value)
   }

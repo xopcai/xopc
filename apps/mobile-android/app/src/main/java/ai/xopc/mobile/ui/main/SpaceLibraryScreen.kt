@@ -547,7 +547,7 @@ private fun ColumnScope.LibraryDetail(id: String, summary: LibraryItem?, profile
       text = { Text(reachability) },
       confirmButton = { TextButton(onClick = {
         val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.url)
-        context.startActivity(Intent.createChooser(intent, t("分享链接", "Share link")))
+        runCatching { context.startActivity(Intent.createChooser(intent, t("分享链接", "Share link"))) }
         sharedLink = null
       }) { Text(t("分享", "Share")) } },
       dismissButton = { TextButton(onClick = { sharedLink = null }) { Text(t("关闭", "Close")) } })

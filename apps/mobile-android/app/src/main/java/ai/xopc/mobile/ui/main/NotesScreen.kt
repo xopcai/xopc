@@ -52,6 +52,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
@@ -1105,7 +1106,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
           FilledTonalButton(onClick = { aiPreview = null }, shape = CircleShape,
             modifier = Modifier.weight(1f).height(46.dp)) { Text(stringResource(R.string.notes_ai_retry)) }
           Button(onClick = {
-            val proposal = aiPreview!!
+            val proposal = aiPreview ?: return@Button
             if (state.draft?.id == selectedId && state.draft?.markdown == proposal.originalMarkdown) {
               onApplyAi(proposal); aiOpen = false; editorOpen = true
             } else aiError = true
@@ -1261,7 +1262,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         Text(stringResource(R.string.notes_history_empty), modifier = Modifier.testTag("note-history-empty"))
       } else {
         LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
-          items(state.history, key = { it.timestamp }) { entry ->
+          itemsIndexed(state.history, key = { idx, entry -> "${entry.timestamp}#$idx" }) { _, entry ->
             TextButton(onClick = {
               historyTimestamp = entry.timestamp
               onLoadSnapshot(entry.timestamp)
@@ -1376,7 +1377,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, "${share.title}\n${share.url}")
           }
-          context.startActivity(Intent.createChooser(send, null))
+          runCatching { context.startActivity(Intent.createChooser(send, null)) }
         }, modifier = Modifier.testTag("note-share-system")) {
           Text(stringResource(R.string.notes_share_system))
         }

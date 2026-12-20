@@ -62,7 +62,7 @@ internal fun ChatMessageSearch(messages: List<ConversationMessage>, hasOlder: Bo
   val close = { keyboard?.hide(); onClose() }
   Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false,
     decorFitsSystemWindows = false)) {
-    LaunchedEffect(Unit) { focus.requestFocus(); keyboard?.show() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() }; keyboard?.show() }
     val results = remember(messages, query, kind) {
       messages.map { it to messageSearchContent(it, kind) }.filter { (_, text) ->
         text.isNotBlank() && (query.isBlank() && kind != "messages" ||
@@ -106,7 +106,7 @@ internal fun ChatMessageSearch(messages: List<ConversationMessage>, hasOlder: Bo
           listOf("messages" to R.string.chat_search_messages, "files" to R.string.chat_search_files,
             "links" to R.string.chat_search_links, "images" to R.string.chat_search_images).map { (id, label) ->
             SegmentOption(id, stringResource(label), "chat-search-category-$id")
-          }, kind, { id -> kind = id; focus.requestFocus(); keyboard?.show() }, swipeToSelect = true,
+          }, kind, { id -> kind = id; runCatching { focus.requestFocus() }; keyboard?.show() }, swipeToSelect = true,
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           Row(Modifier.weight(1f).heightIn(min = 48.dp).background(MaterialTheme.colorScheme.surface, CircleShape)

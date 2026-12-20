@@ -134,6 +134,6 @@ internal fun PageSearchButton(open: Boolean, @StringRes label: Int, tag: String,
 @Composable
 internal fun searchInputFocus(): Modifier {
   val requester = remember { FocusRequester() }
-  LaunchedEffect(requester) { requester.requestFocus() }
+  LaunchedEffect(requester) { runCatching { requester.requestFocus() } }
   return Modifier.focusRequester(requester)
 }

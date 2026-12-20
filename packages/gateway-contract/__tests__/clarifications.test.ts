@@ -42,7 +42,20 @@ describe('clarification compatibility and normalization', () => {
     expect(readApprovalRemovalTargets('rm *.txt')).toEqual([]);
     expect(readApprovalRemovalTargets('rm draft.md\nls')).toEqual(['draft.md']);
     expect(readApprovalRemovalTargets('ls')).toBeUndefined();
-    const approval = { operation: 'Run command', command: { text, workingDirectory: '/tmp/fixture', removalTargets: ['审批示例 2026.md'] } };
+    expect(readApprovalRemovalTargets(`powershell -NoProfile -Command "Remove-Item -LiteralPath 'C:\\Users\\Admin\\Downloads\\a.log','C:\\Users\\Admin\\Desktop\\tmp' -Recurse -Force"`))
+      .toEqual(['C:\\Users\\Admin\\Downloads\\a.log', 'C:\\Users\\Admin\\Desktop\\tmp']);
+    const approval = {
+      operation: 'Run command',
+      command: {
+        text,
+        workingDirectory: '/tmp/fixture',
+        removalTargets: ['审批示例 2026.md'],
+        actionKind: 'delete' as const,
+        shell: 'Shell',
+        summary: 'Delete draft file',
+        accessedPaths: ['/tmp/fixture/审批示例 2026.md'],
+      },
+    };
     expect(readClarificationPresentation({ approval }).approval).toEqual(approval);
   });
 

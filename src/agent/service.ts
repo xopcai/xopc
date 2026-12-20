@@ -923,7 +923,10 @@ export class AgentService {
         abortSignal: params.abortSignal,
         onEvent: params.onEvent,
         images: llmTurn.images,
-      }), params.runId, { consumeSecretRef: this.agentManager.getSecretRefConsumer() },
+      }), params.runId, {
+        consumeSecretRef: this.agentManager.getSecretRefConsumer(),
+        restoreSecretRef: this.agentManager.getSecretRefRestorer(),
+      },
     );
   }
 

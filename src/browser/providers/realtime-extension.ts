@@ -15,6 +15,22 @@ export interface RealtimeExtensionProviderConfig {
   commandTimeout?: number;
 }
 
+function stripUndefinedValues<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedValues(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedValues(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export class RealtimeExtensionBrowserProvider {
   readonly name = 'extension';
   private readonly connectionTimeout: number;
@@ -68,7 +84,7 @@ export class RealtimeExtensionBrowserProvider {
         endpointId: endpoint.endpointId,
         toolCallId: `browser-control:${id}`,
         toolName: tool.descriptor.name,
-        arguments: { input, timeoutMs, visualFallback },
+        arguments: { input: stripUndefinedValues(input), timeoutMs, visualFallback },
         descriptorRevision: tool.revision,
         signal: controller.signal,
       });

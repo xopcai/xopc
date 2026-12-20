@@ -53,6 +53,10 @@ struct ClarificationApprovalCommand: Codable, Equatable, Sendable {
     let mayAccessNetwork: Bool?
     let outsideWorkspace: Bool?
     let truncated: Bool?
+    let actionKind: String?
+    let shell: String?
+    let summary: String?
+    let accessedPaths: [String]?
 }
 
 struct ClarificationApproval: Codable, Equatable, Sendable {
@@ -62,6 +66,7 @@ struct ClarificationApproval: Codable, Equatable, Sendable {
     let argumentsPreview: [String: ClarificationJSON]?
     let command: ClarificationApprovalCommand?
     let riskTier: String?
+    let rationale: String?
     let allowedDecisions: [String]?
     let rememberScope: RememberScope?
 
@@ -82,7 +87,16 @@ struct ClarificationApproval: Codable, Equatable, Sendable {
             nil
         }
         return ClarificationApprovalCommand(text: text, workingDirectory: directory, removalTargets: nil,
-                                            mayAccessNetwork: nil, outsideWorkspace: nil, truncated: nil)
+                                            mayAccessNetwork: nil, outsideWorkspace: nil, truncated: nil,
+                                            actionKind: nil, shell: nil, summary: nil, accessedPaths: nil)
+    }
+
+    var extraCommandArgumentsPreview: String? {
+        guard let argumentsPreview else { return nil }
+        let filtered = argumentsPreview.filter { !["cmd", "command", "cwd"].contains($0.key) }
+        guard !filtered.isEmpty else { return nil }
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return (try? encoder.encode(filtered)).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     var preview: String? {
@@ -123,8 +137,12 @@ struct ClarificationSubmission: Codable, Equatable, Sendable {
         .init(response: .init(choiceId: choiceId, text: text), decision: nil)
     }
 
-    static func approval(_ decision: String) -> Self {
-        .init(response: nil, decision: decision)
+    static func approval(_ decision: String, guidance: String? = nil) -> Self {
+        let trimmed = guidance?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if decision == "deny", !trimmed.isEmpty {
+            return .init(response: .init(choiceId: nil, text: trimmed), decision: decision)
+        }
+        return .init(response: nil, decision: decision)
     }
 }
 

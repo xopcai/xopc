@@ -9,7 +9,7 @@ import type {
 } from '@xopcai/browser-control-contract';
 import { redactBrowserUrl } from '@xopcai/browser-control-contract';
 
-import { detectBrowserTakeoverBarrier } from '../takeover-detection.js';
+import { detectBrowserTakeoverBarrier, isFillableSensitiveForm } from '../takeover-detection.js';
 import type { BrowserVaultEntryMeta } from '../vault/browser-vault.js';
 
 const PREVIEW_CONTROL_ROLES = new Set(['link', 'button', 'textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'menuitem']);
@@ -433,6 +433,10 @@ export function formatBrowserObservation(
       : '';
     footerLines.push(
       `Takeover hint (${barrier.category}): ${barrier.hint}${totpNote} If this step blocks the task, call ${takeoverTool}(action="request_user", category="${barrier.category}", reason="...") now to keep the browser open for interactive user takeover. Replying in plain text without calling request_user will close the live browser preview.`,
+    );
+  } else if (isFillableSensitiveForm(observation)) {
+    footerLines.push(
+      `Form hint: Multi-field form with sensitive input(s) detected. If user values are missing, collect them in one request_secret(delivery="tool", url=${JSON.stringify(observation.url)}, fields=[...]) call (set secret=false on non-sensitive fields) — or return the missing field list to the parent agent if you lack request_secret — then fill via fill/sequence with the returned secret-ref handles; only call ${takeoverTool}(action="request_user") for CAPTCHA, verification code, or final manual confirmation after pre-filling.`,
     );
   }
   footerLines.push(

@@ -41,7 +41,8 @@ export interface AgentServiceConfig {
       context: { conversationId: string; runId: string; toolCallId: string },
       input: { label: string; value: string },
     ) => Promise<{ file: string }>;
-    consumeSecretRef?: (input: { ref: string; conversationId: string }) => Promise<string>;
+    consumeSecretRef?: import('./embedded/execution-context.js').EmbeddedSecretConsumer;
+    restoreSecretRef?: import('./embedded/execution-context.js').EmbeddedSecretRestorer;
   };
   getAutomationService?: () => AutomationService | undefined;
   getCalendarService?: () => import('../calendar/index.js').CalendarService | undefined;

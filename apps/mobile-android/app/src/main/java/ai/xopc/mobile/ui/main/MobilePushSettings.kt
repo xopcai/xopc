@@ -106,8 +106,10 @@ internal fun MobilePushSettings(profile: GatewayProfile, client: MobilePushClien
       Text(stringResource(R.string.push_permission), style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
       TextButton(onClick = {
-        context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-          .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        runCatching {
+          context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }
       }, modifier = Modifier.testTag("push-system-settings")) { Text(stringResource(R.string.push_system_settings)) }
     } else if (!busy) {
       (error ?: restoreFailures[device]?.let(::pushFailureMessage))?.let {

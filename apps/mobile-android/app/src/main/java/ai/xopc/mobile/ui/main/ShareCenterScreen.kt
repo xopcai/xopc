@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -285,7 +286,7 @@ private fun SharePreviewSheet(item: ShareItem, onClose: () -> Unit) {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, "${item.title}\n${item.url}")
               }
-              context.startActivity(Intent.createChooser(send, null))
+              runCatching { context.startActivity(Intent.createChooser(send, null)) }
             }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("share-system")) {
               Text(stringResource(R.string.notes_share_system))
             }
@@ -323,6 +324,13 @@ private fun ShareWebPreview(url: String) {
     onDispose { sheetGestureController?.releaseBlock?.invoke() }
   }
   val context = LocalContext.current
+  var renderFailed by remember(url) { mutableStateOf(false) }
+  if (renderFailed) {
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+      TextButton(onClick = { renderFailed = false }) { Text(stringResource(R.string.assistant_retry)) }
+    }
+    return
+  }
   val webView = remember(url) {
     PreviewWebView(context).apply {
       layoutParams = android.view.ViewGroup.LayoutParams(
@@ -345,6 +353,15 @@ private fun ShareWebPreview(url: String) {
         @Deprecated("Compatibility with API 26 WebView callbacks")
         override fun shouldOverrideUrlLoading(view: WebView, nextUrl: String): Boolean =
           !shareSameOrigin(nextUrl, url)
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+          renderFailed = true
+          runCatching {
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            view.destroy()
+          }
+          return true
+        }
       }
     }
   }

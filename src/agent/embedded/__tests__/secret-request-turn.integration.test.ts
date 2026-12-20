@@ -59,7 +59,7 @@ import { wrapToolsWithProtection } from '../../tools/executor.js';
 import { runWithEmbeddedExecutionSession } from '../execution-context.js';
 import { runXopcEmbeddedTurn } from '../run-turn.js';
 import { evictEmbeddedSessionRunner } from '../session-runner.js';
-import { createSqliteTranscriptRuntime } from '../transcript-runtime.js';
+import { createSqliteTranscriptRuntime, InMemoryTranscriptRuntime } from '../transcript-runtime.js';
 
 const MODEL = {
   id: 'gpt-4.1',
@@ -477,6 +477,152 @@ describe('runXopcEmbeddedTurn request_secret parallel blocking & secret-ref cons
     } finally {
       unsubTranscript();
       evictEmbeddedSessionRunner(conversationId);
+    }
+  }, 15_000);
+
+  it('allows a delegated child turn (toolPolicyConversationId=parent) to consume parent multi-field tool secret-refs with origin/sensitivity metadata', async () => {
+    tempRoot = await mkdtemp(join(tmpdir(), 'xopc-secret-delegated-'));
+    openXopcDatabase({ path: join(tempRoot, 'xopc.db') });
+    seedTestAgentCatalog({ agents: [{ id: 'main', enabled: true }] });
+    const parentConversationId = crypto.randomUUID();
+    const childConversationId = crypto.randomUUID();
+    ensureSessionRecord(parentConversationId, tempRoot, { agentId: 'main' });
+    const secretRequests = new SecretRequests({ rootDir: join(tempRoot, 'secrets-delegated') });
+    const req = createSecretRequest({
+      conversationId: parentConversationId,
+      runId: crypto.randomUUID(),
+      toolCallId: 'tc-multi-del',
+      label: 'Site Signup',
+      reason: 'Fill form fields',
+      url: 'https://portal.example/join',
+      delivery: 'tool',
+      fields: [
+        { id: 'email', label: 'Email', secret: false },
+        { id: 'password', label: 'Password', secret: true },
+      ],
+      supportsReference: false,
+    });
+
+    const answered = await secretRequests.answer({
+      request: req,
+      submission: {
+        action: 'save',
+        values: {
+          email: 'alice@example.com',
+          password: 'Delegated!SecretPass99',
+        },
+      },
+      canUseReference: false,
+      recordAnswer: ({ status, refs }) => {
+        const res = resolveSecretRequest({
+          requestId: req.requestId,
+          status,
+          deliveryResult: { refs },
+        });
+        if (res.ok === false) return { ok: false, reason: res.reason };
+        return { ok: true, request: res.request };
+      },
+    });
+    expect(answered.status).toBe('saved');
+    if (answered.status !== 'saved' || !answered.refs) throw new Error('expected saved refs');
+
+    const observed: Array<{ email: string; password: string; confirm: string }> = [];
+    const childBrowserTool = {
+      name: 'browser_use',
+      label: 'Browser Use',
+      description: 'Mock browser tool',
+      parameters: Type.Object({
+        steps: Type.Array(Type.Object({ action: Type.String(), value: Type.String() })),
+      }),
+      execute: async (_id: string, params: { steps: Array<{ action: string; value: string }> }) => {
+        observed.push({
+          email: params.steps[0]!.value,
+          password: params.steps[1]!.value,
+          confirm: params.steps[2]!.value,
+        });
+        return {
+          content: [{ type: 'text', text: `Filled ${params.steps[0]!.value} and ${params.steps[1]!.value}` }],
+          details: {},
+        };
+      },
+    } as unknown as AgentTool<any, any>;
+
+    let step = 0;
+    scripted.stream.mockImplementation(() => {
+      step += 1;
+      if (step === 1) {
+        return doneStream(
+          makeAssistantMessage(
+            [
+              {
+                type: 'toolCall',
+                id: 'tc-child-fill',
+                name: 'browser_use',
+                arguments: {
+                  steps: [
+                    { action: 'fill', value: answered.refs!.email! },
+                    { action: 'fill', value: answered.refs!.password! },
+                    { action: 'fill', value: answered.refs!.password! },
+                  ],
+                },
+              },
+            ],
+            'toolUse',
+          ),
+        );
+      }
+      return doneStream(makeAssistantMessage([{ type: 'text', text: 'Form filled.' }], 'stop'));
+    });
+
+    const wrappedChildTools = wrapToolsWithProtection([childBrowserTool], {
+      consumeSecretRef: ({ ref, conversationId: cid }) =>
+        secretRequests.consumeWithMetadata({ ref, conversationId: cid }),
+      enableRetry: false,
+    });
+
+    const childRuntime = new InMemoryTranscriptRuntime({ runtimeId: childConversationId, cwd: tempRoot! });
+    const childRunId = crypto.randomUUID();
+    try {
+      const turn = await runWithEmbeddedExecutionSession(
+        parentConversationId,
+        () =>
+          runXopcEmbeddedTurn({
+            conversationId: childConversationId,
+            toolPolicyConversationId: parentConversationId,
+            runId: childRunId,
+            workspaceDir: tempRoot!,
+            transcriptRuntime: childRuntime,
+            userMessage: {
+              role: 'user',
+              content: `Fill form with ${JSON.stringify(answered.refs)}`,
+              timestamp: Date.now(),
+            },
+            systemPrompt: 'Fill the browser form.',
+            modelRef: 'openai/gpt-4.1',
+            model: MODEL,
+            tools: wrappedChildTools,
+            timeoutMs: 10_000,
+          }),
+        childRunId,
+        {
+          consumeSecretRef: ({ ref, conversationId: cid }) =>
+            secretRequests.consumeWithMetadata({ ref, conversationId: cid }),
+        },
+      );
+      expect(turn).toMatchObject({ ok: true });
+      expect(observed).toEqual([
+        {
+          email: 'alice@example.com',
+          password: 'Delegated!SecretPass99',
+          confirm: 'Delegated!SecretPass99',
+        },
+      ]);
+      const childMessages = await childRuntime.loadMessages();
+      const serialized = JSON.stringify(childMessages);
+      expect(serialized).not.toContain('Delegated!SecretPass99');
+      expect(serialized).toContain('Filled alice@example.com and [REDACTED]');
+    } finally {
+      evictEmbeddedSessionRunner(childConversationId);
     }
   }, 15_000);
 });

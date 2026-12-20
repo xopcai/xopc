@@ -162,6 +162,7 @@ struct ClarificationCard: View {
     var onTakeoverBrowser: (() -> Void)?
     @State private var draft = ""; @State private var selectedID: String?
     @State private var editing = false; @State private var collapsed = false; @State private var paramsExpanded = false
+    @State private var auditExpanded = false; @State private var denyGuidanceOpen = false; @State private var denyGuidance = ""
     private var palette: ClarificationPalette {
         ClarificationPalette(theme: mobileTheme, dark: colorScheme == .dark)
     }
@@ -280,63 +281,206 @@ struct ClarificationCard: View {
 }
 
 private extension ClarificationCard {
+    private static let boilerplateRationales: Set<String> = [
+        "Unclassified shell command.",
+        "Command working directory is outside the workspace.",
+        "Command may access the internet or external services.",
+        "Approval required before running this action.",
+        "Tool policy requires confirmation.",
+    ]
+
     private func approvalBody(remaining: Int?, disabled: Bool) -> some View {
         let approval = clarification.approval
         let command = approval?.commandPreview
-        let removesFiles = command?.removalTargets != nil
+        let actionKind = inferredActionKind(command)
+        let removesFiles = actionKind == "delete" || command?.removalTargets != nil
+        let isHighRisk = removesFiles || approval?.riskTier == "tier3"
         let rawOp = approval?.operation
         let isVaultFillApproval = rawOp == "Fill saved login"
         let isBrowserApproval = isVaultFillApproval
             || rawOp == "Open website"
             || rawOp == "Submit form"
             || rawOp == "Upload files"
-        let eyebrow: LocalizedStringKey = isBrowserApproval ? "确认后继续" : "确认操作"
-        let iconName = isVaultFillApproval ? "key.fill" : "exclamationmark.shield"
+        let eyebrow: String = if isHighRisk, command != nil {
+            AppLocalization.resolve("高危不可逆操作 · 请核对下方目标与原始命令")
+        } else if command?.outsideWorkspace == true {
+            AppLocalization.resolve("确认操作 · 需要访问工作区以外的目录")
+        } else if isBrowserApproval {
+            AppLocalization.resolve("确认后继续")
+        } else {
+            AppLocalization.resolve("确认操作")
+        }
+        let iconName = isVaultFillApproval
+            ? "key.fill"
+            : removesFiles
+                ? "trash.fill"
+                : actionKind == "read"
+                    ? "doc.text.magnifyingglass"
+                    : "exclamationmark.shield"
         let approveLabel: LocalizedStringKey = isVaultFillApproval
             ? "允许本次填入"
-            : isBrowserApproval ? "允许这次" : "仅允许本次"
+            : isBrowserApproval
+                ? "允许这次"
+                : removesFiles ? "确认删除" : "仅允许本次"
         let denyLabel: LocalizedStringKey = isVaultFillApproval
             ? "我自己填"
-            : isBrowserApproval ? "取消" : "拒绝"
+            : (isBrowserApproval || isHighRisk) ? "取消" : "拒绝"
 
         return ClarificationCardShell(palette: palette, cornerRadius: mobileTheme.corner(20)) {
             VStack(alignment: .leading, spacing: 12) {
                 approvalHeader(
                     eyebrow: eyebrow,
-                    operation: approvalTitle(operation: rawOp, command: command),
+                    operation: approvalTitle(operation: rawOp, command: command, actionKind: actionKind),
                     iconName: iconName,
                     remaining: remaining,
-                    caution: removesFiles || approval?.riskTier == "tier3"
+                    caution: isHighRisk
                 )
-                approvalContext(approval)
+                approvalContext(approval, actionKind: actionKind, isHighRisk: isHighRisk)
+                if denyGuidanceOpen {
+                    HStack(spacing: 8) {
+                        TextField("告诉助手如何调整范围或改用其他方式…", text: $denyGuidance)
+                            .font(.subheadline).foregroundStyle(palette.primaryText)
+                            .padding(.horizontal, 11).padding(.vertical, 9)
+                            .background(palette.inputFill, in: .rect(cornerRadius: 12))
+                            .disabled(disabled)
+                        Button {
+                            clarificationHaptic()
+                            onRespond("answer", .approval("deny", guidance: denyGuidance))
+                        } label: {
+                            Text("拒绝").font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.tonalText)
+                                .padding(.horizontal, 12).frame(minHeight: 36)
+                                .background(palette.tonalFill, in: .rect(cornerRadius: 10))
+                        }.buttonStyle(.plain).disabled(disabled)
+                    }
+                }
                 if let errorMessage, !errorMessage.isEmpty {
                     Text(errorMessage).font(.caption).foregroundStyle(palette.danger)
                 }
                 Rectangle().fill(palette.divider).frame(height: 1).accessibilityHidden(true)
-                Text(command != nil && approval?.canApproveForSession == true
-                    ? "会话授权仅适用于相同命令和运行目录。" : "仅本次生效")
-                    .font(.caption).foregroundStyle(palette.secondaryText)
-                if let approval, approval.canApproveForSession {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(isHighRisk
+                        ? "仅本次生效 · 高危操作不支持本会话自动通过"
+                        : (command != nil && approval?.canApproveForSession == true
+                            ? "会话授权仅适用于相同命令和运行目录。" : "仅本次生效"))
+                        .font(.caption).foregroundStyle(palette.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    if !denyGuidanceOpen {
+                        Button {
+                            MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                                denyGuidanceOpen = true
+                            }
+                        } label: {
+                            Text("说明原因").font(.caption.weight(.medium)).foregroundStyle(palette.accentText)
+                        }.buttonStyle(.plain).disabled(disabled)
+                    }
+                }
+                if let approval, approval.canApproveForSession, !isHighRisk {
                     approvalButton("本会话内允许", decision: "approve_session", disabled: disabled)
                         .accessibilityIdentifier("clarification-approve-session")
                 }
                 HStack(spacing: 8) {
-                    approvalButton(approveLabel, decision: "approve", disabled: disabled)
+                    approvalButton(approveLabel, decision: "approve", disabled: disabled, destructive: removesFiles)
                         .accessibilityIdentifier("clarification-approve")
-                    approvalButton(denyLabel, decision: "deny", disabled: disabled, afterAction: isVaultFillApproval ? onTakeoverBrowser : nil)
+                    approvalButton(denyLabel, decision: "deny", disabled: disabled, guidance: denyGuidance,
+                                   afterAction: isVaultFillApproval ? onTakeoverBrowser : nil)
                         .accessibilityIdentifier("clarification-deny")
                 }
             }.padding(16)
         }
     }
 
+    private func inferredActionKind(_ command: ClarificationApprovalCommand?) -> String? {
+        guard let command else { return nil }
+        if let kind = command.actionKind, !kind.isEmpty { return kind }
+        if command.removalTargets != nil { return "delete" }
+        if command.mayAccessNetwork == true { return "network" }
+        return "exec"
+    }
+
+    private func friendlyLocations(_ paths: [String]?) -> String? {
+        guard let paths, !paths.isEmpty else { return nil }
+        let known: [String: String] = [
+            "desktop": AppLocalization.resolve("桌面"),
+            "downloads": AppLocalization.resolve("下载"),
+            "documents": AppLocalization.resolve("文档"),
+            "pictures": AppLocalization.resolve("图片"),
+            "movies": AppLocalization.resolve("影片"),
+            "videos": AppLocalization.resolve("视频"),
+            "music": AppLocalization.resolve("音乐"),
+        ]
+        var labels: [String] = []
+        var hasPublic = false
+        for raw in paths {
+            let norm = raw.replacingOccurrences(of: "\\", with: "/").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if norm.lowercased().contains("/users/public") { hasPublic = true }
+            let parts = norm.split(separator: "/").map(String.init)
+            guard let leaf = parts.last else { continue }
+            let label: String
+            if let mapped = known[leaf.lowercased()] {
+                label = mapped
+            } else if parts.count >= 2, let parentMapped = known[parts[parts.count - 2].lowercased()] {
+                label = "\(parentMapped) / \(leaf)"
+            } else if parts.count >= 2 {
+                label = "\(parts[parts.count - 2])/\(leaf)"
+            } else {
+                label = leaf
+            }
+            if !labels.contains(label) { labels.append(label) }
+        }
+        guard !labels.isEmpty else { return nil }
+        let joined = labels.prefix(4).joined(separator: "、")
+        let publicNote = hasPublic ? AppLocalization.resolve("（含公共目录）") : ""
+        return "\(joined)\(publicNote)"
+    }
+
+    private func synthesizedIntent(command: ClarificationApprovalCommand, actionKind: String?, locations: String?, rationale: String?) -> String {
+        if let summary = command.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+            return summary
+        }
+        if let rationale = rationale?.trimmingCharacters(in: .whitespacesAndNewlines), !rationale.isEmpty,
+           !Self.boilerplateRationales.contains(rationale)
+        {
+            return rationale
+        }
+        let isDelete = actionKind == "delete" || command.removalTargets != nil
+        if isDelete {
+            if let locations {
+                return String(format: AppLocalization.resolve("将直接删除「%@」中的目标文件，删除后可能无法恢复。"), locations)
+            }
+            return AppLocalization.resolve("命令会直接删除文件，可能无法恢复。")
+        }
+        if actionKind == "read" {
+            if let locations {
+                return String(format: AppLocalization.resolve("将在「%@」中仅读取文件信息，不会修改或删除原文件。"), locations)
+            }
+            return AppLocalization.resolve("仅读取本地文件或目录信息，不会修改原文件。")
+        }
+        if actionKind == "write" {
+            if let locations {
+                return String(format: AppLocalization.resolve("将修改或写入「%@」中的本地文件。"), locations)
+            }
+            return AppLocalization.resolve("将创建或修改本地文件，请确认目标范围无误。")
+        }
+        if actionKind == "network" || command.mayAccessNetwork == true {
+            return AppLocalization.resolve("将执行可能连接网络或外部服务的本地命令，请确认后继续。")
+        }
+        if command.outsideWorkspace == true, let locations {
+            return String(format: AppLocalization.resolve("将在工作区以外的「%@」执行本地命令，请确认后继续。"), locations)
+        }
+        return AppLocalization.resolve("将在本机执行一条终端命令，可展开下方技术详情查看完整内容。")
+    }
+
     @ViewBuilder
-    private func approvalContext(_ approval: ClarificationApproval?) -> some View {
+    private func approvalContext(_ approval: ClarificationApproval?, actionKind: String?, isHighRisk: Bool) -> some View {
         if let command = approval?.commandPreview {
-            approvalCommandDetails(command)
+            approvalCommandDetails(command, approval: approval, actionKind: actionKind, isHighRisk: isHighRisk)
         } else {
-            if let operation = approval?.operation, !clarification.question.isEmpty,
-               clarification.question.trimmingCharacters(in: .whitespacesAndNewlines) != operation.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let rationale = approval?.rationale, !rationale.isEmpty {
+                Text(rationale).font(.footnote).foregroundStyle(palette.secondaryText)
+            } else if let operation = approval?.operation, !clarification.question.isEmpty,
+                      clarification.question.trimmingCharacters(in: .whitespacesAndNewlines) != operation.trimmingCharacters(in: .whitespacesAndNewlines)
             {
                 Text(clarification.question).font(.footnote).foregroundStyle(palette.secondaryText)
             }
@@ -346,9 +490,22 @@ private extension ClarificationCard {
         }
     }
 
-    private func approvalTitle(operation: String?, command: ClarificationApprovalCommand?) -> String {
+    private func approvalTitle(operation: String?, command: ClarificationApprovalCommand?, actionKind: String?) -> String {
         if let command {
-            return AppLocalization.resolve(command.removalTargets != nil ? "运行含文件删除的命令" : "运行终端命令")
+            let outside = command.outsideWorkspace == true
+            if actionKind == "delete" || command.removalTargets != nil {
+                return AppLocalization.resolve("确认删除本地文件")
+            }
+            if actionKind == "read" {
+                return AppLocalization.resolve(outside ? "读取工作区外的本地文件" : "读取本地文件信息")
+            }
+            if actionKind == "write" {
+                return AppLocalization.resolve(outside ? "修改工作区外的文件" : "修改本地文件")
+            }
+            if actionKind == "network" {
+                return AppLocalization.resolve("执行联网操作")
+            }
+            return AppLocalization.resolve("运行本地命令")
         }
         return switch operation {
         case "Fill saved login": AppLocalization.resolve("确认使用密码本填入")
@@ -363,12 +520,17 @@ private extension ClarificationCard {
         _ title: LocalizedStringKey,
         decision: String,
         disabled: Bool,
+        destructive: Bool = false,
+        guidance: String? = nil,
         afterAction: (() -> Void)? = nil
     ) -> some View {
         let primary = decision == "approve"
+        let bgColor = primary
+            ? (destructive ? palette.danger : palette.accent).opacity(disabled ? 0.45 : 1)
+            : palette.tonalFill
         return Button {
             clarificationHaptic()
-            onRespond("answer", .approval(decision))
+            onRespond("answer", .approval(decision, guidance: guidance))
             afterAction?()
         } label: {
             Group {
@@ -382,13 +544,12 @@ private extension ClarificationCard {
             .padding(.horizontal, 8)
             .foregroundStyle(primary ? palette.onAccent : palette.tonalText)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background(primary ? palette.accent.opacity(disabled ? 0.45 : 1) : palette.tonalFill,
-                        in: .rect(cornerRadius: 12))
+            .background(bgColor, in: .rect(cornerRadius: 12))
         }.buttonStyle(.plain).disabled(disabled)
     }
 
     private func approvalHeader(
-        eyebrow: LocalizedStringKey,
+        eyebrow: String,
         operation: String,
         iconName: String,
         remaining: Int?,
@@ -416,6 +577,14 @@ private extension ClarificationCard {
                     .background(expired ? palette.danger.opacity(0.12) : urgent ? palette.badgeAmberFill : palette.grouped, in: Capsule())
             }
         }
+    }
+
+    private func approvalTag(_ text: String, bg: Color, fg: Color) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(fg)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(bg, in: Capsule())
     }
 
     private func approvalDetails(_ approval: ClarificationApproval) -> some View {
@@ -452,46 +621,136 @@ private extension ClarificationCard {
 
     private func approvalRow(label: LocalizedStringKey, value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(label).font(.caption).foregroundStyle(palette.tertiaryText).frame(width: 40, alignment: .leading)
+            Text(label).font(.caption).foregroundStyle(palette.tertiaryText).frame(width: 52, alignment: .leading)
             Text(value).font(.caption).foregroundStyle(palette.primaryText).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }.padding(.horizontal, 14).padding(.vertical, 10)
     }
 
-    func approvalCommandDetails(_ command: ClarificationApprovalCommand) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let targets = command.removalTargets {
-                if !targets.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("删除对象").font(.caption).foregroundStyle(palette.secondaryText)
-                        Text(targets.joined(separator: "\n")).font(.subheadline.weight(.medium))
-                            .textSelection(.enabled)
+    func approvalCommandDetails(_ command: ClarificationApprovalCommand, approval: ClarificationApproval?, actionKind: String?, isHighRisk: Bool) -> some View {
+        let isDelete = actionKind == "delete" || command.removalTargets != nil
+        let outside = command.outsideWorkspace == true
+        let network = command.mayAccessNetwork == true
+        let rawPaths = (command.accessedPaths?.isEmpty == false)
+            ? command.accessedPaths
+            : (outside ? command.workingDirectory.map { [$0] } : nil)
+        let locations = friendlyLocations(rawPaths)
+        let intent = synthesizedIntent(command: command, actionKind: actionKind, locations: locations, rationale: approval?.rationale)
+        let showAudit = isHighRisk || auditExpanded
+
+        return VStack(alignment: .leading, spacing: 10) {
+            // Slot 2: Plain-language intent
+            Text(intent)
+                .font(.subheadline)
+                .foregroundStyle(palette.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            // Slot 3a: Nature tags
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    if isDelete {
+                        approvalTag(AppLocalization.resolve("永久删除 · 不可恢复"), bg: palette.danger.opacity(0.12), fg: palette.danger)
+                    } else if actionKind == "read" {
+                        approvalTag(AppLocalization.resolve("仅读取 · 不修改文件"), bg: palette.accentSoft, fg: palette.accentText)
+                    } else if actionKind == "write" {
+                        approvalTag(AppLocalization.resolve("修改本地文件"), bg: palette.badgeAmberFill, fg: palette.badgeAmberTint)
+                    }
+                    if outside {
+                        approvalTag(AppLocalization.resolve("工作区外目录"), bg: palette.badgeAmberFill, fg: palette.badgeAmberTint)
+                    }
+                    if network {
+                        approvalTag(AppLocalization.resolve("可能访问网络"), bg: palette.badgeAmberFill, fg: palette.badgeAmberTint)
+                    } else if actionKind == "read" {
+                        approvalTag(AppLocalization.resolve("不访问网络"), bg: palette.grouped, fg: palette.secondaryText)
                     }
                 }
-                Text("命令会直接删除文件，可能无法恢复。").font(.footnote).foregroundStyle(palette.danger)
             }
-            if let directory = command.workingDirectory {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("运行目录").font(.caption).foregroundStyle(palette.secondaryText)
-                    Text(directory).font(.footnote).textSelection(.enabled)
+
+            // Slot 3b: Target list (delete) or friendly locations row
+            if let targets = command.removalTargets, !targets.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(String(format: AppLocalization.resolve("待删除目标 (%lld)"), targets.count))
+                        .font(.caption.weight(.semibold)).foregroundStyle(palette.danger)
+                    ForEach(targets, id: \.self) { path in
+                        Text(path).font(.caption.monospaced()).foregroundStyle(palette.primaryText)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
                 }
+                .padding(11).frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.danger.opacity(0.08), in: .rect(cornerRadius: 12))
+            } else if let locations {
+                VStack(spacing: 0) {
+                    approvalRow(label: "涉及目录", value: locations)
+                }.background(palette.grouped, in: .rect(cornerRadius: 12))
             }
-            VStack(alignment: .leading, spacing: 5) {
-                Text("命令").font(.caption.weight(.medium)).foregroundStyle(palette.secondaryText)
-                ScrollView {
-                    Text(command.text).font(.footnote.monospaced()).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(maxHeight: 100)
-                if command.truncated == true {
-                    Text("命令预览已截断。").font(.caption).foregroundStyle(palette.secondaryText)
+
+            // Slot 4: Layer 2 Audit Details (collapsed by default for Tier 2, always expanded for Tier 3)
+            VStack(alignment: .leading, spacing: 0) {
+                if isHighRisk {
+                    HStack(spacing: 6) {
+                        Image(systemName: "terminal").font(.caption).foregroundStyle(palette.secondaryText)
+                        Text("原始命令（高危操作默认展开）").font(.caption.weight(.medium)).foregroundStyle(palette.secondaryText)
+                        Spacer()
+                        if let shell = command.shell {
+                            Text(shell).font(.caption2).foregroundStyle(palette.tertiaryText)
+                        }
+                    }.padding(.horizontal, 12).padding(.vertical, 9)
+                } else {
+                    Button {
+                        MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                            auditExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "terminal").font(.caption).foregroundStyle(palette.secondaryText)
+                            Text("查看原始命令与技术详情").font(.caption.weight(.medium)).foregroundStyle(palette.secondaryText)
+                            Spacer()
+                            if let shell = command.shell {
+                                Text(shell).font(.caption2).foregroundStyle(palette.tertiaryText)
+                            }
+                            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(palette.tertiaryText)
+                                .rotationEffect(.degrees(auditExpanded ? 90 : 0))
+                        }.padding(.horizontal, 12).padding(.vertical, 10).contentShape(.rect)
+                    }.buttonStyle(.plain)
                 }
-            }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.grouped, in: .rect(cornerRadius: 12))
-            if command.outsideWorkspace == true {
-                Text("此命令将在工作区外运行。").font(.caption).foregroundStyle(palette.secondaryText)
-            }
-            if command.mayAccessNetwork == true {
-                Text("此命令可能访问网络。").font(.caption).foregroundStyle(palette.secondaryText)
-            }
+
+                if showAudit {
+                    Rectangle().fill(palette.divider).frame(height: 0.5)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ScrollView {
+                            Text(command.text).font(.caption.monospaced()).foregroundStyle(palette.primaryText)
+                                .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(maxHeight: 160)
+                            .padding(9).background(palette.surface, in: .rect(cornerRadius: 8))
+
+                        if command.truncated == true {
+                            Text("命令预览已截断。").font(.caption).foregroundStyle(palette.badgeAmberTint)
+                        }
+                        if let directory = command.workingDirectory, !directory.isEmpty {
+                            HStack(alignment: .top, spacing: 6) {
+                                Text("运行目录").font(.caption2).foregroundStyle(palette.tertiaryText)
+                                Text(directory).font(.caption2.monospaced()).foregroundStyle(palette.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            }
+                        }
+                        if let rationale = approval?.rationale, !rationale.isEmpty, rationale != intent {
+                            HStack(alignment: .top, spacing: 6) {
+                                Text("审校依据").font(.caption2).foregroundStyle(palette.tertiaryText)
+                                Text(rationale).font(.caption2).foregroundStyle(palette.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        if let extra = approval?.extraCommandArgumentsPreview {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("其他参数").font(.caption2).foregroundStyle(palette.tertiaryText)
+                                ScrollView {
+                                    Text(extra).font(.caption2.monospaced()).foregroundStyle(palette.secondaryText)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }.frame(maxHeight: 90)
+                            }
+                        }
+                    }.padding(10)
+                }
+            }.background(palette.grouped, in: .rect(cornerRadius: 12))
         }
     }
 }

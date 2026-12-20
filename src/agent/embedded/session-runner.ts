@@ -37,7 +37,12 @@ import {
 } from '../mcp/tool-execution-enhancer.js';
 import { McpAppMetadataCapture } from '../mcp/app-metadata-transport.js';
 import { abortEmbeddedRun } from './runs.js';
-import { getEmbeddedExecutionSession, getEmbeddedSecretConsumer } from './execution-context.js';
+import {
+  getEmbeddedExecutionSession,
+  getEmbeddedSecretConsumer,
+  getEmbeddedSecretConversationId,
+  getEmbeddedSecretRestorer,
+} from './execution-context.js';
 import { executeWithSecretProtection } from '../tools/executor.js';
 import { filterExecutionTools, resolveExecutionToolPolicy, type ExecutionToolPolicy } from './execution-tool-policy.js';
 import { createAutomationMcpSourceGuard } from '../../automations/mcp-source.js';
@@ -488,7 +493,8 @@ export class EmbeddedSessionRunnerPool {
                     },
                     {
                       consumeSecretRef: getEmbeddedSecretConsumer(),
-                      getSecretConversationId: () => getEmbeddedExecutionSession() ?? runtimeId,
+                      restoreSecretRef: getEmbeddedSecretRestorer(),
+                      getSecretConversationId: () => getEmbeddedSecretConversationId() ?? getEmbeddedExecutionSession() ?? runtimeId,
                     },
                   );
                   if (definition.name.startsWith('mcp__')) {

@@ -158,14 +158,19 @@ class MusicPlaybackService : Service() {
       Action.Load.name -> {
         val request = MusicPlayback.request
         if (request == null) {
-          promote()
+          runCatching { promote() }
           stopTrack()
         } else prepare(request, shouldPlay = MusicPlayback.state.value?.phase != MusicPhase.Paused)
       }
       Action.Play.name -> onPlayCommand()
       Action.Pause.name -> pause()
       Action.Stop.name -> MusicPlayback.stop()
-      else -> if (current == null) stopSelf(startId)
+      else -> if (current == null) {
+        runCatching { promote() }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        foreground = false
+        stopSelf(startId)
+      }
     }
     return START_NOT_STICKY
   }
@@ -210,7 +215,7 @@ class MusicPlaybackService : Service() {
       val saved = position.takeIf { it in 1 until duration } ?: 0
       phase = MusicPhase.Paused
       position = saved
-      if (saved > 0) native.seekTo(saved.toLong(), MediaPlayer.SEEK_CLOSEST)
+      if (saved > 0) runCatching { native.seekTo(saved.toLong(), MediaPlayer.SEEK_CLOSEST) }
       if (playWhenReady) resume() else { publish(); leaveForeground() }
     }
     native.setOnCompletionListener {
@@ -405,7 +410,7 @@ class MusicPlaybackService : Service() {
     }
     clearPlayer()
     scope.cancel()
-    unregisterReceiver(noisy)
+    runCatching { unregisterReceiver(noisy) }
     session.release()
     if (MusicPlayback.service === this) MusicPlayback.service = null
     super.onDestroy()

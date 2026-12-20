@@ -1,5 +1,6 @@
-import { XopcChatRow } from '../model/chat';
+import { XopcChatBlock, XopcChatRow } from '../model/chat';
 import { XopcClarification } from '../model/clarification';
+import { chatAnswerText, mergeAssistantRows } from './chatRichContent';
 import {
   XopcSideChatClarification,
   XopcSideChatDraft,
@@ -119,6 +120,27 @@ export function estimateTextBytes(text: string): number {
   return bytes;
 }
 
+export function isSideChatDisplayableRow(row: XopcChatRow): boolean {
+  if (row.role === 'user') {
+    return !!row.text.trim() || (row.media || []).length > 0 || (row.refs || []).length > 0;
+  }
+  if (row.role !== 'assistant') return false;
+  if (row.live) return true;
+  return !!chatAnswerText(row)
+    || (row.media || []).length > 0
+    || (row.deliveries || []).length > 0
+    || (row.a2uiUpdates || []).length > 0
+    || (row.generatedMediaIds || []).length > 0
+    || (row.outcome?.deliverables || []).length > 0
+    || row.outcome?.status === 'failed'
+    || (row.refs || []).length > 0
+    || (row.blocks || []).some((block: XopcChatBlock): boolean => block.kind === 'review');
+}
+
+export function projectSideChatRows(rows: XopcChatRow[]): XopcChatRow[] {
+  return mergeAssistantRows(rows).filter((row: XopcChatRow): boolean => isSideChatDisplayableRow(row));
+}
+
 export function buildSideChatReadingSnapshot(sideChatId: string, rows: XopcChatRow[], nowMs: number): XopcSideChatReadingSnapshot {
   let truncated = false;
   let kept = rows;
@@ -130,7 +152,7 @@ export function buildSideChatReadingSnapshot(sideChatId: string, rows: XopcChatR
   let bytes = 0;
   for (let i = kept.length - 1; i >= 0; i--) {
     const row = kept[i];
-    const cleanText = (row.text || '').trim();
+    const cleanText = (row.role === 'assistant' ? chatAnswerText(row) : (row.text || '')).trim();
     const rowBytes = estimateTextBytes(cleanText);
     if (bytes + rowBytes > SIDE_CHAT_READING_PER_ITEM_BYTES && compact.length > 0) {
       truncated = true;

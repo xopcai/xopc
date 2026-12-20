@@ -204,7 +204,9 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
         });
       },
       consumeSecretRef: ({ ref, conversationId }) =>
-        deps.agentRunner.secretRequests.consume({ ref, conversationId }),
+        deps.agentRunner.secretRequests.consumeWithMetadata({ ref, conversationId }),
+      restoreSecretRef: ({ ref, conversationId, metadata }) =>
+        deps.agentRunner.secretRequests.restoreConsumed({ ref, conversationId, metadata }),
     },
   });
 

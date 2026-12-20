@@ -119,3 +119,29 @@ it('closes on cross-origin navigation and never previews a tab outside the task'
   expect(send).toHaveBeenCalledWith({ type: 'close', requestId: 'second' });
   expect(preview.status()).toBeUndefined();
 });
+
+it('skips screenshot capture while the previewed Chrome tab is focused in the foreground window', async () => {
+  vi.useFakeTimers();
+  const { preview, connect } = setupChrome();
+  let focused = true;
+  (chrome.tabs as unknown as { get: ReturnType<typeof vi.fn> }).get = vi.fn(async () => ({
+    id: 1,
+    active: true,
+    windowId: 7,
+  }));
+  (chrome as unknown as { windows: { get: ReturnType<typeof vi.fn> } }).windows = {
+    get: vi.fn(async () => ({ id: 7, focused })),
+  };
+
+  preview.receive(request);
+  await vi.advanceTimersByTimeAsync(0);
+  const publisher = connect();
+  publisher.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(captureScreenshot).not.toHaveBeenCalled();
+
+  focused = false;
+  await vi.advanceTimersByTimeAsync(250);
+  expect(captureScreenshot).toHaveBeenCalledOnce();
+  preview.stop();
+});

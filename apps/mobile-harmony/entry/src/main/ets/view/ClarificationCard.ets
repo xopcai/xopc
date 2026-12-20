@@ -52,6 +52,58 @@ export function formatClarifyCountdown(seconds: number): string {
   return mins.toString() + ':' + (secs < 10 ? '0' : '') + secs.toString();
 }
 
+const BOILERPLATE_APPROVAL_RATIONALES: string[] = [
+  'Unclassified shell command.',
+  'Command working directory is outside the workspace.',
+  'Command may access the internet or external services.',
+  'Approval required before running this action.',
+  'Tool policy requires confirmation.',
+];
+
+function shortenApprovalPath(raw: string): string {
+  const norm = raw.replace(/\\/g, '/').replace(/\/+$/, '');
+  const parts = norm.split('/').filter((segment: string): boolean => segment.length > 0);
+  if (parts.length === 0) return raw;
+  const leaf = parts[parts.length - 1];
+  const lower = leaf.toLowerCase();
+  if (lower === 'desktop') return 'Desktop';
+  if (lower === 'downloads') return 'Downloads';
+  if (lower === 'documents') return 'Documents';
+  if (lower === 'pictures') return 'Pictures';
+  if (lower === 'movies') return 'Movies';
+  if (lower === 'videos') return 'Videos';
+  if (lower === 'music') return 'Music';
+  if (parts.length >= 2) {
+    return parts[parts.length - 2] + '/' + leaf;
+  }
+  return leaf;
+}
+
+function formatApprovalLocations(paths: string[] | undefined): string {
+  if (!paths || paths.length === 0) return '';
+  const labels: string[] = [];
+  for (let i = 0; i < paths.length; i++) {
+    const label = shortenApprovalPath(paths[i]);
+    if (!labels.includes(label)) labels.push(label);
+  }
+  return labels.slice(0, 4).join(', ');
+}
+
+function formatExtraCommandParams(raw: Object | undefined): string {
+  if (!raw) return '';
+  const source: Record<string, Object> = raw as Record<string, Object>;
+  const keys: string[] = Object.keys(source);
+  const filtered: Record<string, Object> = {};
+  let count = 0;
+  for (let i = 0; i < keys.length; i++) {
+    const key: string = keys[i];
+    if (key === 'cmd' || key === 'command' || key === 'cwd') continue;
+    filtered[key] = source[key];
+    count += 1;
+  }
+  return count > 0 ? JSON.stringify(filtered, null, 2) : '';
+}
+
 @ComponentV2
 export struct XopcClarificationCard {
   @Local colors: XopcThemeColors = appThemeColors;
@@ -66,6 +118,9 @@ export struct XopcClarificationCard {
   @Local selectedId: string = '';
   @Local editing: boolean = false;
   @Local expanded: boolean = false;
+  @Local auditExpanded: boolean = false;
+  @Local denyGuidanceOpen: boolean = false;
+  @Local denyGuidance: string = '';
   @Local collapsed: boolean = false;
   @Local now: number = Date.now();
   private timer: number = -1;
@@ -99,6 +154,9 @@ export struct XopcClarificationCard {
     this.selectedId = '';
     this.editing = false;
     this.expanded = false;
+    this.auditExpanded = false;
+    this.denyGuidanceOpen = false;
+    this.denyGuidance = '';
     this.collapsed = false;
     this.syncTimer();
   }
@@ -119,8 +177,12 @@ export struct XopcClarificationCard {
   private send(action: string, choiceId: string = '', text: string = '', decision: string = ''): void {
     if (this.disabled()) return;
     const command: XopcClarificationCommand = { action };
-    if (decision) command.decision = decision;
-    else if (action === 'answer') {
+    if (decision) {
+      command.decision = decision;
+      if (decision === 'deny' && text.trim().length > 0 && text.trim().length <= 8000) {
+        command.response = { text: text.trim() };
+      }
+    } else if (action === 'answer') {
       if ((!choiceId && !text.trim()) || text.trim().length > 8000) return;
       command.response = { choiceId: choiceId || undefined, text: text.trim() || undefined };
     }
@@ -187,15 +249,41 @@ export struct XopcClarificationCard {
     return op === 'Fill saved login' || op === 'Open website' || op === 'Submit form' || op === 'Upload files';
   }
 
+  private inferredActionKind(command: XopcApprovalCommand | undefined): string {
+    if (!command) return '';
+    if (command.actionKind) return command.actionKind;
+    if (command.removalTargets !== undefined) return 'delete';
+    if (command.mayAccessNetwork) return 'network';
+    return 'exec';
+  }
+
+  private approvalRemovesFiles(): boolean {
+    const command = this.approvalCommand();
+    return this.inferredActionKind(command) === 'delete' || command?.removalTargets !== undefined;
+  }
+
   private approvalHeaderSubtitle(): ResourceStr {
+    const command = this.approvalCommand();
+    if (command && this.approvalCaution()) return $r('app.string.clarify_high_risk_eyebrow');
+    if (command && command.outsideWorkspace) return $r('app.string.clarify_outside_eyebrow');
     if (this.isBrowserApproval()) return '确认后继续';
     return $r('app.string.clarify_approval_title');
   }
 
   private approvalTitle(): ResourceStr {
     const command = this.approvalCommand();
-    if (command?.removalTargets !== undefined) return $r('app.string.clarify_remove_files');
-    if (command) return $r('app.string.clarify_run_command');
+    if (command) {
+      const kind = this.inferredActionKind(command);
+      if (kind === 'delete' || command.removalTargets !== undefined) return $r('app.string.clarify_remove_files');
+      if (kind === 'read') {
+        return command.outsideWorkspace ? $r('app.string.clarify_read_outside_files') : $r('app.string.clarify_read_files');
+      }
+      if (kind === 'write') {
+        return command.outsideWorkspace ? $r('app.string.clarify_write_outside_files') : $r('app.string.clarify_write_files');
+      }
+      if (kind === 'network') return $r('app.string.clarify_network_command');
+      return $r('app.string.clarify_run_command');
+    }
     const op = this.prompt.approval?.operation;
     if (op === 'Fill saved login') return '确认使用密码本填入';
     if (op === 'Open website') return '确认打开网页';
@@ -208,48 +296,163 @@ export struct XopcClarificationCard {
     if (this.submitting) return $r('app.string.clarify_submitting');
     if (this.isVaultFillApproval()) return '允许本次填入';
     if (this.isBrowserApproval()) return '允许这次';
+    if (this.approvalRemovesFiles()) return $r('app.string.clarify_confirm_delete');
     return $r('app.string.clarify_approve');
   }
 
   private denyActionLabel(): ResourceStr {
     if (this.isVaultFillApproval()) return '我自己填';
-    if (this.isBrowserApproval()) return '取消';
+    if (this.isBrowserApproval() || this.approvalCaution()) return $r('app.string.clarify_cancel');
     return $r('app.string.clarify_deny');
   }
 
   private approvalCaution(): boolean {
-    return this.approvalCommand()?.removalTargets !== undefined || this.prompt.approval?.riskTier === 'tier3';
+    return this.approvalRemovesFiles() || this.prompt.approval?.riskTier === 'tier3';
   }
 
   private canApproveForSession(): boolean {
     const approval = this.prompt.approval;
-    return approval?.rememberScope !== undefined && approval.riskTier !== 'tier3'
+    return !this.approvalCaution() && approval?.rememberScope !== undefined && approval.riskTier !== 'tier3'
       && (approval.allowedDecisions === undefined || approval.allowedDecisions.includes('approve_session'));
+  }
+
+  private commandLocations(command: XopcApprovalCommand): string {
+    if (command.accessedPaths && command.accessedPaths.length > 0) {
+      return formatApprovalLocations(command.accessedPaths);
+    }
+    if (command.outsideWorkspace && command.workingDirectory) {
+      return formatApprovalLocations([command.workingDirectory]);
+    }
+    return '';
+  }
+
+  private commandIntent(command: XopcApprovalCommand): ResourceStr {
+    if (command.summary && command.summary.trim().length > 0) return command.summary.trim();
+    const rationale = this.prompt.approval?.rationale?.trim() ?? '';
+    if (rationale.length > 0 && !BOILERPLATE_APPROVAL_RATIONALES.includes(rationale)) {
+      return rationale;
+    }
+    const kind = this.inferredActionKind(command);
+    const locations = this.commandLocations(command);
+    if (kind === 'delete' || command.removalTargets !== undefined) {
+      return locations
+        ? $r('app.string.clarify_intent_delete_locations', locations)
+        : $r('app.string.clarify_remove_impact');
+    }
+    if (kind === 'read') {
+      return locations
+        ? $r('app.string.clarify_intent_read_locations', locations)
+        : $r('app.string.clarify_intent_read_default');
+    }
+    if (kind === 'write') {
+      return locations
+        ? $r('app.string.clarify_intent_write_locations', locations)
+        : $r('app.string.clarify_intent_write_default');
+    }
+    if (kind === 'network' || command.mayAccessNetwork) {
+      return $r('app.string.clarify_intent_network_default');
+    }
+    if (command.outsideWorkspace && locations) {
+      return $r('app.string.clarify_intent_outside_locations', locations);
+    }
+    return $r('app.string.clarify_intent_exec_default');
+  }
+
+  @Builder
+  approvalTagPill(label: ResourceStr, bg: ResourceColor, fg: ResourceColor) {
+    Text(label)
+      .fontSize(11).fontWeight(FontWeight.Medium).fontColor(fg)
+      .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+      .borderRadius(999).backgroundColor(bg)
   }
 
   @Builder
   approvalCommandDetails(command: XopcApprovalCommand, p: ClarifyPalette) {
-    Column({ space: 8 }) {
-      if (command.removalTargets !== undefined) {
-        if (command.removalTargets.length > 0) {
-          this.approvalCommandField($r('app.string.clarify_removal_targets'), command.removalTargets.join('\n'), p)
+    Column({ space: 10 }) {
+      // Slot 2: Plain-language intent
+      Text(this.commandIntent(command)).fontSize(14).fontColor(p.primaryText).width('100%')
+
+      // Slot 3a: Nature tags
+      Scroll() {
+        Row({ space: 6 }) {
+          if (this.approvalRemovesFiles()) {
+            this.approvalTagPill($r('app.string.clarify_tag_deletes'), p.dangerSoft, p.danger)
+          } else if (this.inferredActionKind(command) === 'read') {
+            this.approvalTagPill($r('app.string.clarify_tag_read_only'), p.accentSoft, p.accentText)
+          } else if (this.inferredActionKind(command) === 'write') {
+            this.approvalTagPill($r('app.string.clarify_tag_writes'), p.badgeAmberFill, p.badgeAmberTint)
+          }
+          if (command.outsideWorkspace) {
+            this.approvalTagPill($r('app.string.clarify_tag_outside_workspace'), p.badgeAmberFill, p.badgeAmberTint)
+          }
+          if (command.mayAccessNetwork) {
+            this.approvalTagPill($r('app.string.clarify_tag_network'), p.badgeAmberFill, p.badgeAmberTint)
+          } else if (this.inferredActionKind(command) === 'read') {
+            this.approvalTagPill($r('app.string.clarify_tag_offline'), p.grouped, p.secondaryText)
+          }
         }
-        Text($r('app.string.clarify_remove_impact')).fontSize(13).fontColor(p.danger).width('100%')
+      }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
+
+      // Slot 3b: Removal targets or friendly locations
+      if (command.removalTargets && command.removalTargets.length > 0) {
+        Column({ space: 4 }) {
+          Text($r('app.string.clarify_removal_targets_count', command.removalTargets.length))
+            .fontSize(12).fontWeight(FontWeight.Medium).fontColor(p.danger).width('100%')
+          ForEach(command.removalTargets, (targetPath: string) => {
+            Text(targetPath).fontSize(12).fontFamily('monospace').fontColor(p.primaryText).width('100%')
+          }, (targetPath: string): string => targetPath)
+        }.width('100%').padding(11).borderRadius(12).backgroundColor(p.dangerSoft)
+      } else if (this.commandLocations(command).length > 0) {
+        Row({ space: 10 }) {
+          Text($r('app.string.clarify_accessed_locations')).fontSize(12).fontColor(p.tertiaryText).width(56)
+          Text(this.commandLocations(command)).fontSize(13).fontColor(p.primaryText).layoutWeight(1)
+        }.width('100%').padding({ left: 12, right: 12, top: 10, bottom: 10 }).borderRadius(12).backgroundColor(p.grouped)
       }
-      if (command.workingDirectory) {
-        this.approvalCommandField($r('app.string.clarify_working_directory'), command.workingDirectory, p)
-      }
-      Column({ space: 5 }) {
-        Text($r('app.string.clarify_command')).fontSize(12).fontWeight(FontWeight.Medium).fontColor(p.secondaryText)
-        Scroll() {
-          Text(command.text).fontSize(13).fontFamily('monospace').fontColor(p.primaryText).width('100%')
-        }.width('100%').constraintSize({ maxHeight: 104 })
-        if (command.truncated) {
-          Text($r('app.string.clarify_preview_truncated')).fontSize(12).fontColor(p.secondaryText)
+
+      // Slot 4: Layer 2 Audit Details (collapsed for Tier 2, always expanded for Tier 3)
+      Column() {
+        if (this.approvalCaution()) {
+          Row({ space: 6 }) {
+            Text($r('app.string.clarify_audit_high_risk')).fontSize(12).fontWeight(FontWeight.Medium).fontColor(p.secondaryText).layoutWeight(1)
+            if (command.shell) {
+              Text(command.shell).fontSize(11).fontColor(p.tertiaryText)
+            }
+          }.width('100%').padding({ left: 12, right: 12, top: 9, bottom: 9 })
+        } else {
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 6 }) {
+              Text($r('app.string.clarify_audit_toggle')).fontSize(12).fontWeight(FontWeight.Medium).fontColor(p.secondaryText).layoutWeight(1)
+              if (command.shell) {
+                Text(command.shell).fontSize(11).fontColor(p.tertiaryText)
+              }
+              SymbolGlyph(this.auditExpanded ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+                .fontSize(12).fontColor([p.tertiaryText])
+            }.width('100%').padding({ left: 12, right: 12, top: 10, bottom: 10 })
+          }.width('100%').backgroundColor(Color.Transparent)
+            .onClick((): void => { this.auditExpanded = !this.auditExpanded; })
         }
-      }.width('100%').alignItems(HorizontalAlign.Start).padding(10).borderRadius(12).backgroundColor(p.grouped)
-      if (command.outsideWorkspace) { Text($r('app.string.clarify_outside_workspace')).fontSize(12).fontColor(p.secondaryText) }
-      if (command.mayAccessNetwork) { Text($r('app.string.clarify_network_impact')).fontSize(12).fontColor(p.secondaryText) }
+
+        if (this.approvalCaution() || this.auditExpanded) {
+          Column({ space: 8 }) {
+            Scroll() {
+              Text(command.text).fontSize(12).fontFamily('monospace').fontColor(p.primaryText).width('100%')
+            }.width('100%').constraintSize({ maxHeight: 160 }).padding(9).borderRadius(8).backgroundColor(p.surface)
+            if (command.truncated) {
+              Text($r('app.string.clarify_preview_truncated')).fontSize(12).fontColor(p.badgeAmberTint).width('100%')
+            }
+            if (command.workingDirectory) {
+              this.approvalCommandField($r('app.string.clarify_working_directory'), command.workingDirectory, p)
+            }
+            if (this.prompt.approval?.rationale) {
+              this.approvalCommandField($r('app.string.clarify_audit_rationale'), this.prompt.approval.rationale, p)
+            }
+            if (formatExtraCommandParams(this.prompt.approval?.argumentsPreview).length > 0) {
+              this.approvalCommandField($r('app.string.clarify_audit_extra_params'), formatExtraCommandParams(this.prompt.approval?.argumentsPreview), p)
+            }
+          }.width('100%').padding({ left: 10, right: 10, bottom: 10 })
+            .transition(xopcRevealTransition(TransitionEdge.TOP, this.layout.reduceMotion))
+        }
+      }.width('100%').borderRadius(12).backgroundColor(p.grouped).clip(true)
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -327,10 +530,33 @@ export struct XopcClarificationCard {
         }.width('100%').backgroundColor(p.grouped).borderRadius(14).clip(true)
       }
 
+      if (this.denyGuidanceOpen) {
+        Row({ space: 8 }) {
+          TextInput({ text: this.denyGuidance, placeholder: $r('app.string.clarify_deny_note_placeholder') })
+            .layoutWeight(1).height(38).fontSize(13).fontColor(p.primaryText)
+            .backgroundColor(p.inputFill).borderRadius(10).enabled(!this.disabled())
+            .onChange((val: string): void => { this.denyGuidance = val; })
+          Button({ type: ButtonType.Normal }) {
+            Text($r('app.string.clarify_deny')).fontSize(12).fontWeight(FontWeight.Medium).fontColor(p.tonalText)
+          }.height(38).padding({ left: 12, right: 12 }).borderRadius(10).backgroundColor(p.tonalFill).enabled(!this.disabled())
+            .onClick((): void => { this.send('answer', '', this.denyGuidance, 'deny'); })
+        }.width('100%')
+      }
+
       if (this.errorMessage) { Text(this.errorMessage).fontSize(12).fontColor(p.danger).width('100%') }
-      Text(this.canApproveForSession() && this.approvalCommand()
-        ? $r('app.string.clarify_session_scope') : $r('app.string.clarify_once'))
-        .fontSize(12).fontColor(p.secondaryText).width('100%')
+      Row({ space: 8 }) {
+        Text(this.approvalCaution()
+          ? $r('app.string.clarify_high_risk_once')
+          : (this.canApproveForSession() && this.approvalCommand()
+            ? $r('app.string.clarify_session_scope') : $r('app.string.clarify_once')))
+          .fontSize(12).fontColor(p.secondaryText).layoutWeight(1)
+        if (!this.denyGuidanceOpen) {
+          Button({ type: ButtonType.Normal }) {
+            Text($r('app.string.clarify_deny_with_note')).fontSize(12).fontWeight(FontWeight.Medium).fontColor(p.accentText)
+          }.height(28).padding({ left: 6, right: 6 }).backgroundColor(Color.Transparent).enabled(!this.disabled())
+            .onClick((): void => { this.denyGuidanceOpen = true; })
+        }
+      }.width('100%').alignItems(VerticalAlign.Center)
       if (this.canApproveForSession()) {
         Button({ type: ButtonType.Normal }) {
           Text($r('app.string.clarify_approve_session')).fontSize(14).fontWeight(FontWeight.Medium).fontColor(p.tonalText)
@@ -343,14 +569,15 @@ export struct XopcClarificationCard {
         Button({ type: ButtonType.Normal }) {
           Text(this.approveActionLabel())
             .fontSize(14).fontWeight(FontWeight.Medium).fontColor(p.onAccent)
-        }.layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(12).backgroundColor(p.accent).enabled(!this.disabled())
+        }.layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(12)
+          .backgroundColor(this.approvalRemovesFiles() ? p.danger : p.accent).enabled(!this.disabled())
           .opacity(this.disabled() ? 0.45 : 1)
           .onClick((): void => { this.send('answer', '', '', 'approve'); })
         Button({ type: ButtonType.Normal }) {
           Text(this.denyActionLabel()).fontSize(14).fontWeight(FontWeight.Medium).fontColor(p.tonalText)
         }.layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(12).backgroundColor(p.tonalFill).enabled(!this.disabled())
           .opacity(this.disabled() ? 0.45 : 1)
-          .onClick((): void => { this.send('answer', '', '', 'deny'); })
+          .onClick((): void => { this.send('answer', '', this.denyGuidance, 'deny'); })
       }.width('100%')
     }.padding(16).width('100%').backgroundColor(p.surface).borderRadius(this.colors.corner(20))
   }

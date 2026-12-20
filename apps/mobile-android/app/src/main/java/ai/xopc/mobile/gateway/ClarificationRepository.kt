@@ -54,7 +54,17 @@ data class ClarificationCommand(val action: String = "answer", val choiceId: Str
       return result
     }
     if (action == "answer") {
-      if (decision != null) { require(decision in setOf("approve", "approve_session", "deny")); result.put("decision", decision) }
+      if (decision != null) {
+        require(decision in setOf("approve", "approve_session", "deny"))
+        result.put("decision", decision)
+        if (decision == "deny") {
+          val trimmed = text?.trim().orEmpty()
+          if (trimmed.isNotEmpty()) {
+            require(trimmed.length <= 8000) { "ANSWER_TOO_LONG" }
+            result.put("response", JSONObject().put("text", trimmed))
+          }
+        }
+      }
       else {
         val trimmed = text?.trim().orEmpty()
         require(choiceId != null || trimmed.isNotEmpty()) { "ANSWER_REQUIRED" }

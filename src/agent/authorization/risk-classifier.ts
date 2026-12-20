@@ -36,6 +36,7 @@ export interface RiskClassification {
   target?: string;
   impact?: string;
   rationale?: string;
+  reviewerSummary?: string;
   rememberScope?: ApprovalRememberScope;
 }
 

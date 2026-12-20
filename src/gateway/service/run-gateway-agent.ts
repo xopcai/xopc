@@ -2,6 +2,7 @@ import { currentDeviceExecutionActor } from '../../endpoint-tools/execution-acto
 import { hasGatewayScope } from '../security/gateway-scopes.js';
 import type { RealtimeAudience } from '../../realtime/broker.js';
 import { getBrowserResumeInput, isBrowserAssistanceSuspended, requireBrowserAssistance } from '../../browser/assistance.js';
+import { getSecretResumeInput } from '../../storage/sqlite/secret-request-repository.js';
 import {
   detectAssistantBarrierBlocker,
   detectAssistantTakeoverIntent,
@@ -192,11 +193,12 @@ export async function *runGatewayAgent(
     || (origin.type === 'system' && origin.source === 'internal'
       && Boolean(webchatConversationId && getAsyncHandleWakeupInput(webchatConversationId, runId)));
   const isBrowserResume = Boolean(webchatConversationId && getBrowserResumeInput(webchatConversationId, runId));
+  const isSecretResume = Boolean(webchatConversationId && getSecretResumeInput(webchatConversationId, runId));
   if (webchatConversationId) {
     if (!webchatMetadata) throw new Error('Session metadata is unavailable');
     const parsedSession = getConversationRouting(webchatConversationId);
     if (!parsedSession) throw new Error('Resolved webchat session key is invalid');
-    if (!getConnectionResumeInput(webchatConversationId, runId) && !isBrowserResume && !isAsyncHandleWakeup) {
+    if (!getConnectionResumeInput(webchatConversationId, runId) && !isBrowserResume && !isSecretResume && !isAsyncHandleWakeup) {
       updateInteractionStateFromMessage({ conversationId: webchatConversationId, message });
       recordExplicitRelationshipFollowUp({
         conversationId: webchatConversationId,
@@ -218,7 +220,7 @@ export async function *runGatewayAgent(
     });
   }
   const mapper = new ChatStreamMapper({ runId, conversationId: streamConversationId, channel,
-    userText: isAsyncHandleWakeup || isBrowserResume ? undefined : message,
+    userText: isAsyncHandleWakeup || isBrowserResume || isSecretResume ? undefined : message,
     ...(isAssistantConversation(streamConversationId) ? { textSurface: 'conversation' as const } : {}),
     startsNewBubble: isAsyncHandleWakeup || (origin.type === 'system' && (origin.source === 'task_update' || origin.source === 'ui_surface')),
     ...(origin.type === 'system' && origin.source === 'task_update' && webchatConversationId

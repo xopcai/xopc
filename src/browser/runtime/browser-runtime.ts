@@ -12,6 +12,7 @@ import type {
   ManagedViewportPreset,
 } from '@xopcai/browser-control-contract';
 
+import { getSecretRefInjection, markSecretRefsUnused } from '../../agent/tools/executor.js';
 import type { Config } from '../../config/schema.js';
 import { BrowserHostFactsLedger, type BrowserHostFacts } from '../host-facts.js';
 import { BrowserWriteGuard, currentBrowserWriteGuard } from './write-guard.js';
@@ -221,9 +222,16 @@ export class BrowserRuntime {
 
   async execute(taskKey: string, input: BrowserActionInput, signal?: AbortSignal): Promise<BrowserControlResult> {
     this.evictExpiredSessions();
-    if (!this.options.getConfig().enabled && input.action !== 'close') return failure('DRIVER_UNAVAILABLE', 'Browser Control is disabled.');
-    if (signal?.aborted) return failure('ABORTED', 'Operation was aborted.');
+    if (!this.options.getConfig().enabled && input.action !== 'close') {
+      markSecretRefsUnused('all');
+      return failure('DRIVER_UNAVAILABLE', 'Browser Control is disabled.');
+    }
+    if (signal?.aborted) {
+      markSecretRefsUnused('all');
+      return failure('ABORTED', 'Operation was aborted.');
+    }
     if (input.action !== 'close' && (this.humanControlledTasks.has(taskKey) || this.options.isHumanControlled?.(taskKey))) {
+      markSecretRefsUnused('all');
       return failure('INVALID_INPUT', 'The user currently controls this browser session. Wait for explicit handback before continuing.');
     }
     const current = this.sessionsByTask.get(taskKey);
@@ -236,6 +244,7 @@ export class BrowserRuntime {
       ? boundTarget : this.options.resolveTarget?.(taskKey);
     if (boundTarget && input.action !== 'close'
       && !isDeepStrictEqual(resolvedTarget, boundTarget)) {
+      markSecretRefsUnused('all');
       return failure('SESSION_NOT_FOUND', 'The bound browser target changed. Restore the original binding or close this session before switching.');
     }
     if (input.action === 'run_script') {
@@ -276,9 +285,13 @@ export class BrowserRuntime {
     try {
       session = await this.resolveSession(taskKey, effectiveInput.sessionId);
       if (session && resolvedTarget) session.boundTarget ??= resolvedTarget;
-      if (!session || session.closing) return failure('SESSION_NOT_FOUND', 'The browser session is unavailable for this task.');
+      if (!session || session.closing) {
+        markSecretRefsUnused('all');
+        return failure('SESSION_NOT_FOUND', 'The browser session is unavailable for this task.');
+      }
       driver = await this.getDriver();
     } catch (error) {
+      markSecretRefsUnused('all');
       return failureFromError(error, signal);
     }
     session.lastUsedAt = Date.now();
@@ -490,6 +503,7 @@ export class BrowserRuntime {
     session: RuntimeSession,
     input: BrowserActionInput,
     signal?: AbortSignal,
+    secretValuePath = 'value',
   ): Promise<BrowserControlResult> {
     if (
       input.action === 'live_frame'
@@ -561,6 +575,7 @@ export class BrowserRuntime {
 
     if (input.action === 'resolve') return driver.perform(session.id, input, signal);
     if ('revision' in input && input.revision !== undefined && session.observation && input.revision !== session.observation.revision) {
+      markSecretRefsUnused([secretValuePath]);
       return failure('STALE_OBSERVATION', 'Observation revision is stale; call observe before retrying.', session.observation);
     }
     const target = findActionTarget(input, session.observation);
@@ -578,7 +593,15 @@ export class BrowserRuntime {
       const invalidPath = this.invalidUploadPath(session.taskKey, input.paths);
       if (invalidPath) return failure('INVALID_INPUT', invalidPath);
     }
-    const actionPolicy = this.evaluateActionPolicy(input, risk);
+    const currentUrl = driver.getLiveHandle?.(session.id)?.getUrl() || session.observation?.url;
+    const secretCheck = this.checkSecretRefValuePolicy(input, secretValuePath, currentUrl);
+    if (secretCheck.blocked) {
+      return failure('BLOCKED_URL', secretCheck.blocked, session.observation);
+    }
+    const rawActionPolicy = this.evaluateActionPolicy(input, risk);
+    const actionPolicy = rawActionPolicy === 'ask' && risk === 'sensitive' && secretCheck.authorizedSensitiveFill
+      ? 'allow'
+      : rawActionPolicy;
     const perform = async (execute: (onMutation?: () => void) => Promise<BrowserControlResult>) => {
       const before = session.observation;
       const guard = currentBrowserWriteGuard() ?? (session.writes ??= new BrowserWriteGuard());
@@ -606,12 +629,14 @@ export class BrowserRuntime {
           });
         }
       }
+      markSecretRefsUnused([secretValuePath]);
       return failure(
         'POLICY_REQUIRES_USER',
         `Browser action requires user review (${risk}). Call request_user so the user can review and complete this step manually.`,
       );
     }
     if (actionPolicy === 'deny') {
+      markSecretRefsUnused([secretValuePath]);
       if (input.target?.kind === 'embedded_tab') {
         return failure(
           'POLICY_REQUIRES_USER',
@@ -1531,57 +1556,105 @@ export class BrowserRuntime {
   ): Promise<BrowserControlResult> {
     const config = this.options.getConfig();
     if (input.steps.length === 0 || input.steps.length > config.limits.maxSequenceLength) {
+      markSecretRefsUnused('all');
       return failure('INVALID_INPUT', `Sequence length must be between 1 and ${config.limits.maxSequenceLength}.`);
     }
     const startedAt = Date.now();
     const initial = session.observation;
     if (!initial || input.revision !== initial.revision) {
+      markSecretRefsUnused('all');
       return failure('STALE_OBSERVATION', 'Sequence requires the latest browser observation.', initial);
     }
     let revision = input.revision;
     let last: BrowserControlResult | undefined;
     let highestRisk: BrowserRiskLevel = 'draft';
-    for (const step of input.steps) {
+    let highestPolicyRisk: BrowserRiskLevel = 'draft';
+    const currentUrl = driver.getLiveHandle?.(session.id)?.getUrl() || initial.url;
+    for (const [index, step] of input.steps.entries()) {
       const target = findActionTarget(step as BrowserActionInput, session.observation);
       const risk = classifyBrowserRisk(step as BrowserActionInput, target);
       if (riskRank(risk) > riskRank(highestRisk)) highestRisk = risk;
+      const secretCheck = this.checkSecretRefValuePolicy(step as BrowserActionInput, `steps[${index}].value`, currentUrl);
+      if (secretCheck.blocked) {
+        return failure('BLOCKED_URL', secretCheck.blocked, initial);
+      }
+      const stepPolicyRisk: BrowserRiskLevel =
+        risk === 'sensitive'
+        && secretCheck.authorizedSensitiveFill
+        && this.evaluateActionPolicy(step as BrowserActionInput, risk) === 'ask'
+          ? 'draft'
+          : risk;
+      if (riskRank(stepPolicyRisk) > riskRank(highestPolicyRisk)) highestPolicyRisk = stepPolicyRisk;
     }
-    const sequencePolicy = this.evaluateActionPolicy(input, highestRisk);
+    const sequencePolicy = this.evaluateActionPolicy(input, highestPolicyRisk);
     if (sequencePolicy === 'ask') {
+      markSecretRefsUnused('all');
       return failure(
         'POLICY_REQUIRES_USER',
-        `Browser action requires user review (${highestRisk}). Call request_user so the user can review and complete this step manually.`,
+        `Browser action requires user review (${highestPolicyRisk}). Call request_user so the user can review and complete this step manually.`,
       );
     }
     if (sequencePolicy === 'deny') {
+      markSecretRefsUnused('all');
       if (input.target?.kind === 'embedded_tab') {
         return failure(
           'POLICY_REQUIRES_USER',
-          `Browser action is denied by embedded tab safety policy (${highestRisk}). Call request_user so the user can review and complete this step manually.`,
+          `Browser action is denied by embedded tab safety policy (${highestPolicyRisk}). Call request_user so the user can review and complete this step manually.`,
         );
       }
-      return failure('INVALID_INPUT', `Browser action is denied by policy (${highestRisk}).`);
+      return failure('INVALID_INPUT', `Browser action is denied by policy (${highestPolicyRisk}).`);
     }
+
+    const markRemainingStepsUnused = (fromIndex: number) => {
+      const remaining: string[] = [];
+      for (let i = fromIndex; i < input.steps.length; i += 1) {
+        remaining.push(`steps[${i}].value`);
+      }
+      if (remaining.length > 0) markSecretRefsUnused(remaining);
+    };
 
     for (const [index, step] of input.steps.entries()) {
       const expect = step.expect ?? (index === input.steps.length - 1 ? input.expect : undefined);
-      const primitive: BrowserPrimitiveInput = { ...step, sessionId: session.id, target: input.target, revision, expect };
-      if (signal?.aborted) return failure('ABORTED', 'Operation was aborted.');
+      const primitive: BrowserPrimitiveInput = {
+        ...step,
+        sessionId: session.id,
+        ...(input.target !== undefined ? { target: input.target } : {}),
+        revision,
+        ...(expect !== undefined ? { expect } : {}),
+      };
+      if (signal?.aborted) {
+        markRemainingStepsUnused(index);
+        return failure('ABORTED', 'Operation was aborted.');
+      }
       if (session.closing || this.humanControlledTasks.has(session.taskKey) || this.options.isHumanControlled?.(session.taskKey)
         || (session.boundTarget && !isDeepStrictEqual(session.boundTarget, this.options.resolveTarget?.(session.taskKey)))) {
+        markRemainingStepsUnused(index);
         return failure('STALE_OBSERVATION', 'Sequence stopped because control changed. Observe after handback before continuing.');
       }
-      last = await this.dispatch(driver, session, primitive, signal);
-      if (!last.ok) return last;
+      try {
+        last = await this.dispatch(driver, session, primitive, signal, `steps[${index}].value`);
+      } catch (error) {
+        markRemainingStepsUnused(index + 1);
+        throw error;
+      }
+      if (!last.ok) {
+        markRemainingStepsUnused(index + 1);
+        return last;
+      }
       if (riskRank(last.receipt.risk) > riskRank(highestRisk)) highestRisk = last.receipt.risk;
       const observation = last.receipt.observation;
       if (!observation) {
+        markRemainingStepsUnused(index + 1);
         return failure('EXPECTATION_FAILED', 'Sequence step did not return an observation. Check the page before continuing.');
       }
       const mismatch = verifyBrowserExpectation(expect, observation);
-      if (mismatch) return failure('EXPECTATION_FAILED', mismatch, observation);
+      if (mismatch) {
+        markRemainingStepsUnused(index + 1);
+        return failure('EXPECTATION_FAILED', mismatch, observation);
+      }
       if (index < input.steps.length - 1 && (observation.documentId !== initial.documentId
         || observation.tabId !== initial.tabId || observation.revision <= revision)) {
+        markRemainingStepsUnused(index + 1);
         return failure('STALE_OBSERVATION', 'Sequence stopped because the document, tab or observation changed unexpectedly.', observation);
       }
       session.observation = observation;
@@ -1596,6 +1669,32 @@ export class BrowserRuntime {
     return {
       ok: true,
       receipt: { ...last.receipt, action: 'sequence', risk: highestRisk, durationMs: Date.now() - startedAt },
+    };
+  }
+
+  private checkSecretRefValuePolicy(
+    input: BrowserActionInput,
+    valuePath: string,
+    currentUrl: string | undefined,
+  ): { blocked?: string; authorizedSensitiveFill: boolean } {
+    if (input.action !== 'fill' && input.action !== 'select') {
+      return { authorizedSensitiveFill: false };
+    }
+    const injection = getSecretRefInjection(valuePath);
+    if (!injection) {
+      return { authorizedSensitiveFill: false };
+    }
+    if (injection.origin) {
+      const pageOrigin = parseHttpOrigin(currentUrl);
+      if (!pageOrigin || pageOrigin !== injection.origin) {
+        return {
+          blocked: `Secret handle is bound to ${injection.origin}, not ${pageOrigin ?? 'the current page'}. Refusing cross-origin browser injection.`,
+          authorizedSensitiveFill: false,
+        };
+      }
+    }
+    return {
+      authorizedSensitiveFill: input.action === 'fill' && input.submit !== true,
     };
   }
 

@@ -73,7 +73,7 @@ internal fun MessageMenuItem(@StringRes label: Int, @DrawableRes icon: Int, id: 
 internal fun shareMessageText(context: Context, text: String) {
   if (text.isEmpty()) return
   val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-  context.startActivity(Intent.createChooser(send, null))
+  runCatching { context.startActivity(Intent.createChooser(send, null)) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -122,7 +122,7 @@ internal fun ChatSelectableText(source: String, pressInWindow: Offset?,
       word.max.coerceIn(0, textLen),
     )
     initialized = true
-    focus.requestFocus()
+    runCatching { focus.requestFocus() }
     state.edit { this.selection = selection }
     initialSelection = selection
   }

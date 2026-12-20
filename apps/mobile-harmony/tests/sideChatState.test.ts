@@ -2,13 +2,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { historyRows } from '../entry/src/main/ets/common/chatProtocol';
 import {
   buildSideChatReadingSnapshot,
   formatQuoteForMainChat,
   formatSideChatRemaining,
+  isSideChatDisplayableRow,
   isSideChatEmpty,
   isSideChatExpiringSoon,
   parseSideChatHttpError,
+  projectSideChatRows,
   pruneSideChatReadings,
   SIDE_CHAT_READING_MAX_ITEMS,
   SIDE_CHAT_READING_MAX_MESSAGES,
@@ -145,6 +148,7 @@ describe('HarmonyOS sideChatState helpers', () => {
     expect(chatView).not.toContain('.bindSheet($$this.sideChats.sheetOpen');
     expect(chatView).not.toContain('.bindSheet($$this.sideChats.quotaSheetOpen');
     expect(chatView).toContain('.bindSheet(this.sideChatSheetVisible, this.sideChatSheetBuilder');
+    expect(chatView).toContain('keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY');
     expect(chatView).toContain('.bindSheet(this.sideChatQuotaVisible, this.sideChatQuotaSheetBuilder');
     expect(chatView).toContain('if (_rev < 0 || !this.activePage || !this.canOpenSideChat) return false;');
 
@@ -154,5 +158,34 @@ describe('HarmonyOS sideChatState helpers', () => {
     expect(sideChatSheet).toContain('minHeight: !this.expandedComposer ? ROOT_DOCK_CONTROL_HEIGHT_VP : 0');
     expect(sideChatSheet).toContain('backgroundColor(Color.Transparent)');
     expect(sideChatSheet).toContain('backgroundColor(this.colors.chat.action)');
+    expect(sideChatSheet).toContain('.layoutWeight(1).width(\'100%\').align(Alignment.Top).scrollBar(BarState.Off)');
+  });
+
+  it('merges multi-tool assistant steps and drops empty/tool-only bubbles from side chat history', () => {
+    const rows = historyRows({
+      session: {
+        key: 'sc-1',
+        messages: [
+          { id: 'u1', role: 'user', content: '这个大概要跑多久' },
+          { id: 'a1', role: 'assistant', turnId: 'run-1', content: [{ type: 'toolCall', id: 'tc1', name: 'read_file', args: { path: 'a.log' } }] },
+          { id: 'tr1', role: 'toolResult', toolCallId: 'tc1', content: 'ok' },
+          { id: 'a2', role: 'assistant', turnId: 'run-1', content: [{ type: 'thinking', thinking: 'estimating' }, { type: 'toolCall', id: 'tc2', name: 'read_file', args: { path: 'b.log' } }] },
+          { id: 'tr2', role: 'toolResult', toolCallId: 'tc2', content: 'ok' },
+          { id: 'a3', role: 'assistant', turnId: 'run-1', content: [{ type: 'text', text: '大约需要 3 - 4.5 小时' }] },
+          { id: 'orphan-tool', role: 'toolResult', toolCallId: 'missing', content: 'orphan' },
+          { id: 'empty-turn', role: 'assistant', turnId: 'run-2', content: [{ type: 'thinking', thinking: 'silent' }] },
+        ],
+      },
+      pagination: { hasMore: false },
+    }, 'side:sc-1');
+
+    const projected = projectSideChatRows(rows);
+    expect(projected).toHaveLength(2);
+    expect(projected[0].role).toBe('user');
+    expect(projected[0].text).toBe('这个大概要跑多久');
+    expect(projected[1].role).toBe('assistant');
+    expect(projected[1].text).toContain('大约需要 3 - 4.5 小时');
+    expect(isSideChatDisplayableRow({ id: 'live-1', role: 'assistant', text: '', live: true })).toBe(true);
+    expect(isSideChatDisplayableRow({ id: 'empty-1', role: 'assistant', text: '', blocks: [{ id: 't1', kind: 'tool', text: '' }] })).toBe(false);
   });
 });

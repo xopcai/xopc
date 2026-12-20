@@ -1089,8 +1089,10 @@ internal fun MainScreen(
     onDismiss = { pairingPermissionPermanentlyDenied = false },
     onConfirm = {
       pairingPermissionPermanentlyDenied = false
-      context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-        Uri.fromParts("package", context.packageName, null)))
+      runCatching {
+        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          Uri.fromParts("package", context.packageName, null)))
+      }
     },
     title = stringResource(R.string.pairing_camera_permission_title),
     message = stringResource(R.string.pairing_camera_permission_settings_message),
@@ -2043,7 +2045,7 @@ internal fun MainContent(
   LaunchedEffect(inputVoiceMode) {
     if (!inputVoiceMode && restoreInputKeyboard) {
       restoreInputKeyboard = false
-      assistantComposerFocus.requestFocus()
+      runCatching { assistantComposerFocus.requestFocus() }
       keyboardController?.show()
     }
     if (inputVoiceMode) {

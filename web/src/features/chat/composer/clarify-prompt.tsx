@@ -1,5 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, ChevronUp, KeyRound, Loader2, Pencil, ShieldAlert, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  FolderSearch,
+  KeyRound,
+  Loader2,
+  Pencil,
+  ShieldAlert,
+  Terminal,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   CLARIFICATION_ANSWER_LIMIT,
   normalizeClarificationSubmission,
@@ -18,6 +30,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { ClarificationChoice } from '../clarification/clarification-choice';
 import { ClarificationWizard } from '../clarification/clarification-wizard';
+import { buildApprovalCommandViewModel, type ApprovalTagTone } from './approval-command-view';
 
 export type ClarifyPromptState = ClarificationPresentation & {
   conversationId?: string;
@@ -43,8 +56,13 @@ export type ClarifyPromptCopy = Pick<ChatMessages,
   | 'clarifyTimeRemaining' | 'clarifyQuickHint' | 'clarifyCompose' | 'clarifySupplement'
   | 'clarifyRecommended' | 'clarifyClearChoice' | 'clarifyKeyboardHint' | 'clarifyApprovalTitle'
   | 'clarifyApprove' | 'clarifyApproveForSession' | 'clarifyDeny' | 'clarifyOperation' | 'clarifyTarget' | 'clarifyImpact'
-  | 'clarifyRunCommand' | 'clarifyRemoveFiles' | 'clarifyRemoveImpact' | 'clarifyCommand'
-  | 'clarifyWorkingDirectory' | 'clarifyRemovalTargets' | 'clarifyPreviewTruncated'
+  | 'clarifyRunCommand' | 'clarifyReadFiles' | 'clarifyReadOutsideFiles' | 'clarifyWriteFiles'
+  | 'clarifyWriteOutsideFiles' | 'clarifyNetworkCommand' | 'clarifyRemoveFiles' | 'clarifyConfirmDelete'
+  | 'clarifyRemoveImpact' | 'clarifyCommand' | 'clarifyWorkingDirectory' | 'clarifyRemovalTargets'
+  | 'clarifyAccessedLocations' | 'clarifyAuditToggle' | 'clarifyAuditHighRisk' | 'clarifyAuditRationale'
+  | 'clarifyAuditExtraParams' | 'clarifyTagReadOnly' | 'clarifyTagWrites' | 'clarifyTagDeletes'
+  | 'clarifyTagOutsideWorkspace' | 'clarifyTagNetwork' | 'clarifyTagOffline' | 'clarifyHighRiskOnce'
+  | 'clarifyDenyWithNote' | 'clarifyDenyNotePlaceholder' | 'clarifyPreviewTruncated'
   | 'clarifyNetworkImpact' | 'clarifyOutsideWorkspace' | 'clarifySessionScope'
   | 'clarifyDetails' | 'clarifyOnce' | 'clarifyExpired' | 'clarifyAnswerTooLong' | 'clarifySubmitting'
   | 'clarifyCollapse' | 'clarifyExpand' | 'clarifyPendingLabel' | 'clarifyParamsCount'>;
@@ -84,6 +102,7 @@ function ClarifyPromptBody({
   const [editing, setEditing] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [paramsOpen, setParamsOpen] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
   const [denyGuidanceOpen, setDenyGuidanceOpen] = useState(false);
   const [denyGuidance, setDenyGuidance] = useState('');
   const [now, setNow] = useState(Date.now);
@@ -206,46 +225,63 @@ function ClarifyPromptBody({
     const extraParams = Object.fromEntries(Object.entries(params ?? {}).filter(([key]) =>
       !command || !['cmd', 'command', 'cwd'].includes(key)));
     const paramCount = Object.keys(extraParams).length;
-    const removesFiles = command?.removalTargets !== undefined;
-    const title = command
-      ? removesFiles ? labels.clarifyRemoveFiles : labels.clarifyRunCommand
-      : presentation?.operation || prompt.question;
-    const detailRows = ([
-      [labels.clarifyRemovalTargets, command?.removalTargets?.join('\n')],
-      [labels.clarifyTarget, !command ? presentation?.target : undefined],
-      [labels.clarifyWorkingDirectory, command?.workingDirectory],
-      [labels.clarifyImpact, removesFiles ? labels.clarifyRemoveImpact : !command ? presentation?.impact : undefined],
-    ] as const).filter(([, value]) => Boolean(value));
+    const zh = useLocaleStore.getState().language === 'zh';
+    const commandView = command && presentation
+      ? buildApprovalCommandViewModel({ command, approval: presentation, labels, zh })
+      : undefined;
+    const removesFiles = commandView?.isDelete ?? command?.removalTargets !== undefined;
+    const isHighRisk = commandView?.isHighRisk ?? (removesFiles || presentation?.riskTier === 'tier3');
+    const detailRows = !command
+      ? ([
+        [labels.clarifyTarget, presentation?.target],
+        [labels.clarifyImpact, presentation?.impact],
+      ] as const).filter(([, value]) => Boolean(value))
+      : [];
     const rememberScope = prompt.approval?.rememberScope;
     const canApproveSession = Boolean(
       rememberScope
+      && !isHighRisk
       && prompt.approval?.riskTier !== 'tier3'
       && (!prompt.approval?.allowedDecisions || prompt.approval.allowedDecisions.includes('approve_session')),
     );
-    const isHighRisk = removesFiles || presentation?.riskTier === 'tier3';
-    const zh = useLocaleStore.getState().language === 'zh';
     const rawOp = prompt.approval?.operation;
     const isVaultFillApproval = rawOp === 'Fill saved login';
     const isBrowserApproval = isVaultFillApproval || rawOp === 'Open website' || rawOp === 'Submit form' || rawOp === 'Upload files';
-    const browserOpTitle = isVaultFillApproval
-      ? (zh ? '确认使用密码本填入' : 'Confirm password book autofill')
-      : rawOp === 'Open website'
-        ? (zh ? '确认打开网页' : 'Confirm opening website')
-        : rawOp === 'Submit form'
-          ? (zh ? '确认提交网页表单' : 'Confirm form submission')
-          : rawOp === 'Upload files'
-            ? (zh ? '确认上传文件' : 'Confirm file upload')
-            : title;
+    const headerTitle = commandView
+      ? commandView.title
+      : isVaultFillApproval
+        ? (zh ? '确认使用密码本填入' : 'Confirm password book autofill')
+        : rawOp === 'Open website'
+          ? (zh ? '确认打开网页' : 'Confirm opening website')
+          : rawOp === 'Submit form'
+            ? (zh ? '确认提交网页表单' : 'Confirm form submission')
+            : rawOp === 'Upload files'
+              ? (zh ? '确认上传文件' : 'Confirm file upload')
+              : (presentation?.operation || prompt.question);
+    const headerEyebrow = commandView
+      ? commandView.subtitle
+      : isBrowserApproval
+        ? (zh ? '确认后继续' : 'Confirm to continue')
+        : labels.clarifyApprovalTitle;
     const approveBtnLabel = isVaultFillApproval
       ? (zh ? '允许本次填入' : 'Allow fill once')
       : isBrowserApproval
         ? (zh ? '允许这次' : 'Allow once')
-        : labels.clarifyApprove;
+        : removesFiles
+          ? labels.clarifyConfirmDelete
+          : labels.clarifyApprove;
     const denyBtnLabel = isVaultFillApproval
       ? (zh ? '我自己填' : 'I will fill it')
-      : isBrowserApproval
-        ? (zh ? '取消' : 'Cancel')
+      : (isBrowserApproval || isHighRisk)
+        ? labels.clarifyCancel
         : labels.clarifyDeny;
+    const tagToneClass: Record<ApprovalTagTone, string> = {
+      read: 'border-accent/25 bg-accent-soft text-accent-fg',
+      warning: 'border-warning-solid/25 bg-warning-soft text-warning-fg',
+      danger: 'border-danger-solid/25 bg-danger-soft text-danger-fg',
+      neutral: 'border-edge-subtle bg-surface-grouped text-fg-muted',
+    };
+    const showAuditBody = Boolean(command && (isHighRisk || auditOpen));
 
     return (
       <section
@@ -255,12 +291,17 @@ function ClarifyPromptBody({
         aria-label={labels.clarifyApprovalTitle}
         aria-busy={submitting || busy}
         className={cn(
-          'mb-3 flex max-h-[min(32rem,62dvh)] min-h-0 flex-col overflow-hidden rounded-2xl border bg-surface-overlay text-sm text-fg shadow-elevated dark:shadow-surface outline-none',
-          isBrowserApproval ? 'border-warning-solid/40' : 'border-edge',
+          'mb-3 flex max-h-[min(36rem,68dvh)] min-h-0 flex-col overflow-hidden rounded-2xl border bg-surface-overlay text-sm text-fg shadow-elevated dark:shadow-surface outline-none',
+          isHighRisk
+            ? 'border-danger-solid/40'
+            : isBrowserApproval
+              ? 'border-warning-solid/40'
+              : 'border-edge',
           interaction.focusRingPanel,
         )}
       >
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+          {/* Slot 1: Header (semantic title + urgency) */}
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-2.5">
               <span
@@ -272,14 +313,15 @@ function ClarifyPromptBody({
                     : 'bg-warning-soft text-warning-fg',
                 )}
               >
-                {isVaultFillApproval ? <KeyRound className="size-4" /> : <ShieldAlert className="size-4" />}
+                {isVaultFillApproval ? <KeyRound className="size-4" />
+                  : removesFiles ? <Trash2 className="size-4" />
+                    : commandView?.actionKind === 'read' ? <FolderSearch className="size-4" />
+                      : <ShieldAlert className="size-4" />}
               </span>
               <div className="min-w-0">
-                <p className="text-xs font-medium text-fg-muted">
-                  {isBrowserApproval ? (zh ? '确认后继续' : 'Confirm to continue') : labels.clarifyApprovalTitle}
-                </p>
+                <p className="text-xs font-medium text-fg-muted">{headerEyebrow}</p>
                 <h3 className="break-words text-[15px] font-semibold leading-snug text-fg">
-                  {browserOpTitle}
+                  {headerTitle}
                 </h3>
               </div>
             </div>
@@ -300,51 +342,159 @@ function ClarifyPromptBody({
             ) : null}
           </div>
 
-          {!command && presentation?.rationale ? (
-            <p className="text-sm leading-relaxed text-fg-muted">{presentation.rationale}</p>
-          ) : !command && presentation?.operation && prompt.question.trim() !== presentation.operation.trim() ? (
-            <MarkdownView content={prompt.question} compact className="text-sm text-fg-muted" />
-          ) : null}
+          {/* Slot 2 & 3: Layered command view (Intent + Nature tags + Fact rows) */}
+          {command && commandView ? (
+            <>
+              <p className="text-sm leading-relaxed text-fg">{commandView.intent}</p>
 
-          {detailRows.length > 0 ? (
-            <dl className="space-y-2">
-              {detailRows.map(([label, value]) => (
-                <div key={label} className="grid min-w-0 gap-0.5 sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-3">
-                  <dt className="text-xs font-medium leading-5 text-fg-muted">{label}</dt>
-                  <dd className={cn('min-w-0 whitespace-pre-wrap text-[13px] leading-5 [overflow-wrap:anywhere]',
-                    label === labels.clarifyRemovalTargets && 'font-medium text-fg')}>{value}</dd>
+              {commandView.tags.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {commandView.tags.map((tag) => (
+                    <span
+                      key={tag.label}
+                      className={cn(
+                        'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium',
+                        tagToneClass[tag.tone],
+                      )}
+                    >
+                      {tag.label}
+                    </span>
+                  ))}
                 </div>
-              ))}
-            </dl>
-          ) : null}
-
-          {command ? (
-            <div className="overflow-hidden rounded-xl border border-edge-subtle bg-surface-grouped">
-              <div className="border-b border-edge-subtle px-3 py-1.5 text-xs font-medium text-fg-muted">{labels.clarifyCommand}</div>
-              <pre tabIndex={0} aria-label={labels.clarifyCommand} className="max-h-32 overflow-auto whitespace-pre-wrap px-3 py-2.5 font-mono text-[13px] leading-relaxed text-fg [overflow-wrap:anywhere] focus-visible:outline-accent">
-                {command.text}
-              </pre>
-              {command.truncated ? <p className="border-t border-edge-subtle px-3 py-2 text-xs text-warning-fg">{labels.clarifyPreviewTruncated}</p> : null}
-            </div>
-          ) : null}
-          {command?.outsideWorkspace ? <p className="text-xs text-fg-muted">{labels.clarifyOutsideWorkspace}</p> : null}
-          {command?.mayAccessNetwork ? <p className="text-xs text-fg-muted">{labels.clarifyNetworkImpact}</p> : null}
-
-          {paramCount > 0 ? (
-            <div>
-              <button type="button" aria-expanded={paramsOpen} onClick={() => setParamsOpen(prev => !prev)}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-xs font-medium text-fg-muted hover:text-fg focus-visible:outline-accent">
-                <ChevronRight aria-hidden="true" className={cn('size-3.5', paramsOpen && 'rotate-90')} />
-                {labels.clarifyDetails}
-                <span className="font-normal text-fg-subtle">{labels.clarifyParamsCount.replace('{{count}}', String(paramCount))}</span>
-              </button>
-              {paramsOpen ? (
-                <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded-lg bg-surface-inset p-3 font-mono text-xs text-fg-muted [overflow-wrap:anywhere]">
-                  {JSON.stringify(extraParams, null, 2)}
-                </pre>
               ) : null}
-            </div>
-          ) : null}
+
+              {command.removalTargets && command.removalTargets.length > 0 ? (
+                <div className="space-y-1.5 rounded-xl border border-danger-solid/25 bg-danger-soft/50 px-3 py-2.5">
+                  <div className="text-xs font-semibold text-danger-fg">
+                    {labels.clarifyRemovalTargets} ({command.removalTargets.length})
+                  </div>
+                  <ul className="space-y-1">
+                    {command.removalTargets.map((targetPath) => (
+                      <li key={targetPath} className="font-mono text-xs text-fg [overflow-wrap:anywhere]">
+                        {targetPath}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {commandView.locationsSummary && !(command.removalTargets && command.removalTargets.length > 0) ? (
+                <dl className="space-y-1.5 rounded-xl border border-edge-subtle bg-surface-grouped px-3 py-2.5">
+                  <div className="grid min-w-0 gap-0.5 sm:grid-cols-[6rem_minmax(0,1fr)] sm:gap-3">
+                    <dt className="text-xs font-medium leading-5 text-fg-muted">{labels.clarifyAccessedLocations}</dt>
+                    <dd className="min-w-0 text-[13px] font-medium leading-5 text-fg [overflow-wrap:anywhere]">
+                      {commandView.locationsSummary}
+                    </dd>
+                  </div>
+                </dl>
+              ) : null}
+
+              {/* Slot 4: Layer 2 Audit Details (collapsed by default for Tier 2, expanded for Tier 3) */}
+              <div className="overflow-hidden rounded-xl border border-edge-subtle bg-surface-grouped">
+                {isHighRisk ? (
+                  <div className="flex items-center justify-between gap-2 border-b border-edge-subtle px-3 py-2 text-xs font-medium text-fg-muted">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Terminal aria-hidden="true" className="size-3.5" />
+                      {labels.clarifyAuditHighRisk}
+                    </span>
+                    {command.shell ? <span className="text-[11px] text-fg-subtle">{command.shell}</span> : null}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    aria-expanded={auditOpen}
+                    onClick={() => setAuditOpen((prev) => !prev)}
+                    className="flex min-h-9 w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-fg-muted hover:bg-surface-hover/60 hover:text-fg focus-visible:outline-accent"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Terminal aria-hidden="true" className="size-3.5" />
+                      {labels.clarifyAuditToggle}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-fg-subtle">
+                      {command.shell ? <span>{command.shell}</span> : null}
+                      <ChevronDown aria-hidden="true" className={cn('size-3.5 transition-transform', auditOpen && 'rotate-180')} />
+                    </span>
+                  </button>
+                )}
+
+                {showAuditBody ? (
+                  <div className={cn('space-y-2.5 p-3', !isHighRisk && 'border-t border-edge-subtle')}>
+                    <pre
+                      tabIndex={0}
+                      aria-label={labels.clarifyCommand}
+                      className="max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-edge-subtle bg-surface-panel px-3 py-2 font-mono text-xs leading-relaxed text-fg [overflow-wrap:anywhere] focus-visible:outline-accent"
+                    >
+                      {command.text}
+                    </pre>
+                    {command.truncated ? (
+                      <p className="text-xs text-warning-fg">{labels.clarifyPreviewTruncated}</p>
+                    ) : null}
+                    <dl className="space-y-1 text-xs text-fg-muted">
+                      {command.workingDirectory ? (
+                        <div className="flex flex-wrap gap-x-2 gap-y-0.5">
+                          <dt className="shrink-0 text-fg-subtle">{labels.clarifyWorkingDirectory}</dt>
+                          <dd className="min-w-0 font-mono text-[11px] [overflow-wrap:anywhere]">{command.workingDirectory}</dd>
+                        </div>
+                      ) : null}
+                      {commandView.auditRationale && commandView.auditRationale !== commandView.intent ? (
+                        <div className="flex flex-wrap gap-x-2 gap-y-0.5">
+                          <dt className="shrink-0 text-fg-subtle">{labels.clarifyAuditRationale}</dt>
+                          <dd className="min-w-0 [overflow-wrap:anywhere]">{commandView.auditRationale}</dd>
+                        </div>
+                      ) : null}
+                      {paramCount > 0 ? (
+                        <div className="space-y-1 pt-0.5">
+                          <dt className="text-fg-subtle">
+                            {labels.clarifyAuditExtraParams} ({paramCount})
+                          </dt>
+                          <dd>
+                            <pre className="max-h-28 overflow-auto whitespace-pre-wrap rounded-lg bg-surface-inset px-2.5 py-2 font-mono text-[11px] text-fg-muted [overflow-wrap:anywhere]">
+                              {JSON.stringify(extraParams, null, 2)}
+                            </pre>
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                  </div>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <>
+              {presentation?.rationale ? (
+                <p className="text-sm leading-relaxed text-fg-muted">{presentation.rationale}</p>
+              ) : presentation?.operation && prompt.question.trim() !== presentation.operation.trim() ? (
+                <MarkdownView content={prompt.question} compact className="text-sm text-fg-muted" />
+              ) : null}
+
+              {detailRows.length > 0 ? (
+                <dl className="space-y-2 rounded-xl border border-edge-subtle bg-surface-grouped px-3 py-2.5">
+                  {detailRows.map(([label, value]) => (
+                    <div key={label} className="grid min-w-0 gap-0.5 sm:grid-cols-[6rem_minmax(0,1fr)] sm:gap-3">
+                      <dt className="text-xs font-medium leading-5 text-fg-muted">{label}</dt>
+                      <dd className="min-w-0 whitespace-pre-wrap text-[13px] leading-5 text-fg [overflow-wrap:anywhere]">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
+
+              {paramCount > 0 ? (
+                <div>
+                  <button type="button" aria-expanded={paramsOpen} onClick={() => setParamsOpen(prev => !prev)}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-xs font-medium text-fg-muted hover:text-fg focus-visible:outline-accent">
+                    <ChevronRight aria-hidden="true" className={cn('size-3.5', paramsOpen && 'rotate-90')} />
+                    {labels.clarifyDetails}
+                    <span className="font-normal text-fg-subtle">{labels.clarifyParamsCount.replace('{{count}}', String(paramCount))}</span>
+                  </button>
+                  {paramsOpen ? (
+                    <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded-lg bg-surface-inset p-3 font-mono text-xs text-fg-muted [overflow-wrap:anywhere]">
+                      {JSON.stringify(extraParams, null, 2)}
+                    </pre>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          )}
 
           {denyGuidanceOpen ? (
             <div className="flex items-center gap-2">
@@ -360,7 +510,7 @@ function ClarifyPromptBody({
                     void submit({ decision: 'deny', ...(text ? { response: { text } } : {}) });
                   }
                 }}
-                placeholder={labels.clarifyPlaceholder}
+                placeholder={labels.clarifyDenyNotePlaceholder}
                 className="h-9 min-w-0 flex-1 rounded-xl border border-edge bg-surface-panel px-3 text-xs text-fg outline-none focus:border-accent"
               />
               <Button
@@ -384,21 +534,33 @@ function ClarifyPromptBody({
           ) : null}
 
         </div>
+        {/* Slot 5: Action Footer */}
         <div className="shrink-0 space-y-2 border-t border-edge-subtle px-3.5 py-3 sm:px-4">
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <span className="text-xs text-fg-muted">
-              {command && canApproveSession ? labels.clarifySessionScope : labels.clarifyOnce}
+              {isHighRisk
+                ? labels.clarifyHighRiskOnce
+                : command && canApproveSession
+                  ? labels.clarifySessionScope
+                  : labels.clarifyOnce}
             </span>
             {!denyGuidanceOpen ? (
               <button type="button" disabled={disabled} onClick={() => setDenyGuidanceOpen(true)}
                 className="min-h-8 text-xs text-fg-muted underline decoration-edge underline-offset-2 hover:text-fg disabled:opacity-50">
-                {labels.clarifyCompose}
+                {labels.clarifyDenyWithNote}
               </button>
             ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="primary" className="h-9 flex-1 rounded-lg px-4 text-xs font-medium sm:flex-none"
-              disabled={disabled} onClick={() => void submit({ decision: 'approve' })}>
+            <Button
+              variant="primary"
+              className={cn(
+                'h-9 flex-1 rounded-lg px-4 text-xs font-medium sm:flex-none',
+                removesFiles && 'bg-danger-solid text-white hover:bg-danger-solid/90',
+              )}
+              disabled={disabled}
+              onClick={() => void submit({ decision: 'approve' })}
+            >
               {submitting || busy ? (
                 <><Loader2 aria-hidden="true" className="size-3.5 animate-spin" />{labels.clarifySubmitting}</>
               ) : approveBtnLabel}

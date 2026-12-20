@@ -34,6 +34,7 @@ import { XopcSideChatView } from '../model/sideChat';
 import { pickChatAttachment } from '../service/chatAttachmentPicker';
 import { copyChatMessage, saveChatMessage } from '../service/chatMessageActions';
 import { pickChatPhoto } from '../service/chatPhotoPicker';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { appSettings } from '../service/settings';
 import { sideChatStore, XopcSideChatStore } from '../viewmodel/sideChatStore';
 import { XopcChatMessageContent } from './ChatMessageContent';
@@ -43,6 +44,7 @@ import { XopcSideChatSettingsSheet } from './SideChatSettingsSheet';
 @ComponentV2
 export struct XopcSideChatSheet {
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
   @Local store: XopcSideChatStore = sideChatStore;
   @Param sideChatId: string = '';
   @Param parentConversationId: string = '';
@@ -359,7 +361,7 @@ export struct XopcSideChatSheet {
                     .backgroundColor(this.colors.chat.bubble).borderRadius(16)
                     .constraintSize({ maxWidth: '84%' })
                 }.width('100%')
-              } else {
+              } else if (row.role === 'assistant') {
                 Column() {
                   XopcChatMessageContent({
                     row,
@@ -381,7 +383,7 @@ export struct XopcSideChatSheet {
             }
           }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 16 })
         }
-      }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
+      }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
 
       // Expiring soon warning (final 5 min only)
       if (this.showExpiringWarning && this.item) {
@@ -560,7 +562,7 @@ export struct XopcSideChatSheet {
           left: ROOT_DOCK_HORIZONTAL_PADDING_VP,
           right: ROOT_DOCK_HORIZONTAL_PADDING_VP,
           top: ROOT_DOCK_TOP_PADDING_VP,
-          bottom: ROOT_DOCK_KEYBOARD_SPACING_VP + 8,
+          bottom: this.layout.keyboardVisible ? ROOT_DOCK_KEYBOARD_SPACING_VP : ROOT_DOCK_KEYBOARD_SPACING_VP + 8,
         }).backgroundColor(this.colors.chat.canvas)
       }
     }.width('100%').height('100%').backgroundColor(this.colors.chat.canvas)
