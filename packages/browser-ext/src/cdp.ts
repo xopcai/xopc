@@ -15,6 +15,7 @@ import { createLogger } from './logger';
 
 const log = createLogger('CDP');
 const attached = new Set<number>();
+const focusEmulatedTabs = new Set<number>();
 const eventListeners = new Map<number, Set<(method: string, params: unknown, sessionId?: string) => void>>();
 const idleDetachTimers = new Map<number, ReturnType<typeof setTimeout>>();
 const DEFAULT_IDLE_DETACH_MS = 25_000;
@@ -172,11 +173,26 @@ export function scheduleIdleDetach(tabId: number, delayMs = DEFAULT_IDLE_DETACH_
 /** Detach from a tab. */
 export async function detach(tabId: number): Promise<void> {
   cancelIdleDetach(tabId);
+  focusEmulatedTabs.delete(tabId);
   if (!attached.has(tabId)) return;
   try {
     await chrome.debugger.detach({ tabId });
   } catch { /* already detached */ }
   attached.delete(tabId);
+}
+
+/**
+ * Enable Blink focus emulation so Input.insertText and Input.dispatchKeyEvent
+ * work reliably even when the Chrome window is unfocused in the background.
+ */
+export async function ensureFocusEmulation(tabId: number): Promise<void> {
+  if (focusEmulatedTabs.has(tabId)) return;
+  focusEmulatedTabs.add(tabId);
+  try {
+    await sendCommand(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+  } catch {
+    focusEmulatedTabs.delete(tabId);
+  }
 }
 
 /** Send a CDP command to a tab. */
@@ -186,6 +202,19 @@ export async function sendCommand(
   params?: Record<string, unknown>,
 ): Promise<unknown> {
   cancelIdleDetach(tabId);
+  if (attached.has(tabId)) {
+    await assertTabControl(tabId);
+    try {
+      return await chrome.debugger.sendCommand({ tabId }, method, params ?? {});
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (!/not attached|detached|no tab|target closed/i.test(msg)) {
+        throw error;
+      }
+      attached.delete(tabId);
+      focusEmulatedTabs.delete(tabId);
+    }
+  }
   await ensureAttached(tabId);
   await assertTabControl(tabId);
   return chrome.debugger.sendCommand({ tabId }, method, params ?? {});
@@ -310,12 +339,15 @@ chrome.debugger.onDetach.addListener((source, reason) => {
   if (source.tabId === undefined) return;
   cancelIdleDetach(source.tabId);
   attached.delete(source.tabId);
+  focusEmulatedTabs.delete(source.tabId);
   if (reason === 'canceled_by_user') void pauseTabControl(source.tabId)
     .catch(error => { log.warn('Could not persist Chrome tab pause', { error: String(error) }); });
 });
 
 chrome.tabs?.onRemoved?.addListener(tabId => {
   cancelIdleDetach(tabId);
+  attached.delete(tabId);
+  focusEmulatedTabs.delete(tabId);
   eventListeners.delete(tabId);
   void resumeTabControl(tabId).catch(() => {});
 });

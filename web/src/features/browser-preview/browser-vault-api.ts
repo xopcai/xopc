@@ -113,6 +113,74 @@ export interface SaveManagedVaultPayload {
   notes?: string;
 }
 
+export interface AssistanceBrowserVaultContext {
+  origin: string;
+  assistanceId: string;
+  mode: 'managed' | 'extension';
+  category: 'login' | 'form' | 'captcha' | 'mfa' | 'payment' | 'confirmation' | 'other';
+  sensitiveOrigin: boolean;
+  canFill: boolean;
+  canSave: boolean;
+  formHints?: {
+    hasPasswordInput: boolean;
+    hasOtpInput: boolean;
+    hasQrLoginCue: boolean;
+  };
+  entries: BrowserVaultEntry[];
+}
+
+export type AssistanceVaultLoginPayload =
+  | {
+      mode: 'saved';
+      assistanceId: string;
+      credentialId: string;
+      autoResume?: boolean;
+    }
+  | {
+      mode: 'direct';
+      assistanceId: string;
+      username: string;
+      password: string;
+      label?: string;
+      totpSecret?: string;
+      saveToVault?: boolean;
+      policy?: BrowserVaultPolicy;
+      autoResume?: boolean;
+    };
+
+export interface AssistanceVaultLoginResult {
+  origin: string;
+  credentialId?: string;
+  filledUsername: boolean;
+  filledPassword: boolean;
+  resumed: boolean;
+  savedEntry?: BrowserVaultEntry;
+  saveWarning?: string;
+}
+
+export type AssistanceVaultOtpPayload =
+  | {
+      mode: 'totp';
+      assistanceId: string;
+      credentialId: string;
+      autoResume?: boolean;
+    }
+  | {
+      mode: 'code';
+      assistanceId: string;
+      code: string;
+      autoResume?: boolean;
+    };
+
+export interface AssistanceVaultOtpResult {
+  origin: string;
+  credentialId?: string;
+  filled: boolean;
+  resumed: boolean;
+  remainingSeconds?: number;
+  period?: number;
+}
+
 export { browserVaultOrigin as extractVaultOrigin } from '@xopcai/gateway-contract';
 
 export function vaultErrorText(error: unknown, zh: boolean): string {
@@ -130,6 +198,8 @@ export function vaultErrorText(error: unknown, zh: boolean): string {
     case 'VAULT_LIMIT_REACHED': return zh ? '已达到 500 条上限，请先移除不用的账号。' : 'Limit of 500 logins reached. Remove unused logins first.';
     case 'BROWSER_CONTROL_LOST': return zh ? '接管已结束，请重新接管浏览器。' : 'Take control again to fill this page.';
     case 'BROWSER_CONTROL_BUSY': return zh ? '页面正在响应操作，请稍后重试。' : 'Wait for the page to settle and retry.';
+    case 'BROWSER_TARGET_CHANGED': return zh ? '当前登录请求已变更，请刷新后重试。' : 'This login request changed. Refresh and retry.';
+    case 'DRIVER_UNAVAILABLE': return zh ? '浏览器扩展暂未连接，请检查 Chrome 后重试。' : 'Browser extension is offline. Check Chrome and retry.';
     case 'VAULT_ORIGIN_MISMATCH': return zh ? '当前网站已变化，请核对网址后重新打开保险箱。' : 'Site changed. Check the address and reopen the vault.';
     case 'VAULT_ENTRY_NOT_FOUND': return zh ? '此账号已移除，请刷新列表。' : 'This login was removed. Refresh the list.';
     case 'VAULT_FILL_UNSUPPORTED': return zh ? '此浏览器不支持填入，请在页面上登录。' : 'Sign in directly on this page. Autofill is unavailable.';
@@ -257,4 +327,45 @@ export async function fetchExternalVaultProviders(): Promise<ExternalVaultProvid
     apiUrl('/api/browser/vault/providers'),
   );
   return data.payload.providers;
+}
+
+export async function fetchAssistanceBrowserVault(
+  conversationId: string,
+  assistanceId: string,
+): Promise<AssistanceBrowserVaultContext> {
+  const query = new URLSearchParams({ assistanceId });
+  const data = await fetchJson<{ ok: boolean; payload: AssistanceBrowserVaultContext }>(
+    apiUrl(`/api/browser/assistance/${encodeURIComponent(conversationId)}/vault?${query}`),
+  );
+  return data.payload;
+}
+
+export async function submitAssistanceVaultLogin(
+  conversationId: string,
+  payload: AssistanceVaultLoginPayload,
+): Promise<AssistanceVaultLoginResult> {
+  const data = await fetchJson<{ ok: boolean; payload: AssistanceVaultLoginResult }>(
+    apiUrl(`/api/browser/assistance/${encodeURIComponent(conversationId)}/vault-login`),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
+  return data.payload;
+}
+
+export async function submitAssistanceVaultOtp(
+  conversationId: string,
+  payload: AssistanceVaultOtpPayload,
+): Promise<AssistanceVaultOtpResult> {
+  const data = await fetchJson<{ ok: boolean; payload: AssistanceVaultOtpResult }>(
+    apiUrl(`/api/browser/assistance/${encodeURIComponent(conversationId)}/vault-otp`),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
+  return data.payload;
 }

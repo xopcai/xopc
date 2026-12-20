@@ -147,6 +147,18 @@ private struct BrowserActivityPresentation {
         isChromeNeedsUser && !status.isApprovalPending && !status.isTakeoverPending
     }
 
+    var canUseInlineVault: Bool {
+        isWaiting
+            && !isResuming
+            && !isStopped
+            && !isPrivacyPaused
+            && !status.isApprovalPending
+            && !status.isTakeoverPending
+            && status.assistanceVaultAvailable == true
+            && status.assistanceId?.isEmpty == false
+            && (status.assistanceCategory == .login || status.assistanceCategory == .mfa)
+    }
+
     var badgeIconName: String {
         if isPrivacyPaused {
             return "eye.slash"
@@ -239,7 +251,7 @@ private struct BrowserActivityPresentation {
         if isResuming {
             return String(localized: "已交还，正在继续处理")
         }
-        if isChromeNeedsUser {
+        if isChromeNeedsUser, !canUseInlineVault {
             if status.assistanceCategory == .form {
                 return site.isEmpty ? String(localized: "请在电脑 Chrome 中补充填写") : String(localized: "请在电脑 Chrome 中补充填写 \(site)")
             }
@@ -283,6 +295,15 @@ private struct BrowserActivityPresentation {
         }
         if isHuman {
             return String(localized: "助手已暂停，完成后可交回")
+        }
+        if canUseInlineVault {
+            let reason = status.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !reason.isEmpty {
+                return reason
+            }
+            return status.assistanceCategory == .mfa
+                ? String(localized: "可直接在手机安全填入验证码，助手不可见内容")
+                : String(localized: "可直接在手机通过密码本安全登录，无需切到浏览器")
         }
         if isChromeNeedsUser {
             return String(localized: "任务运行在你电脑的 Chrome 中，在电脑登录后这里会自动同步")
@@ -376,6 +397,7 @@ struct ChatBrowserActivityCard: View {
     let onTakeover: () -> Void
     let onStop: () -> Void
     var onHandback: (() -> Void)?
+    var onVaultSignIn: (() -> Void)?
 
     private var presentation: BrowserActivityPresentation {
         BrowserActivityPresentation(status: status, mobileTheme: mobileTheme)
@@ -592,7 +614,49 @@ private extension ChatBrowserActivityCard {
 
     @ViewBuilder
     private var actionButtonsRow: some View {
-        if presentation.isChromeNeedsUser {
+        if presentation.canUseInlineVault, let onVaultSignIn {
+            let primaryLabel = status.assistanceCategory == .mfa
+                ? String(localized: "安全填入验证码")
+                : String(localized: "密码本安全登录")
+            HStack(spacing: 8) {
+                Button(action: onVaultSignIn) {
+                    Text(verbatim: primaryLabel)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.onAction)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background(mobileTheme.action, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(isBusy)
+                .accessibilityIdentifier("browser-banner-vault-action")
+
+                if presentation.isChromeNeedsUser, let onHandback {
+                    Button(action: onHandback) {
+                        Text("已在电脑完成，继续")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(mobileTheme.foreground)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 38)
+                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+                    .accessibilityIdentifier("browser-banner-extension-handback")
+                } else if presentation.isManagedNeedsUser {
+                    Button(action: onTakeover) {
+                        Text("去浏览器操作")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(mobileTheme.foreground)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 38)
+                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+                    .accessibilityIdentifier("browser-banner-takeover")
+                }
+            }
+        } else if presentation.isChromeNeedsUser {
             // Cross-device Desktop Chrome: Primary-left ("已在电脑完成，继续") / Secondary-right ("查看画面")
             HStack(spacing: 8) {
                 if let onHandback {
@@ -672,6 +736,7 @@ struct ChatFloatingBrowserBar: View {
     let onTakeover: () -> Void
     let onStop: () -> Void
     var onHandback: (() -> Void)?
+    var onVaultSignIn: (() -> Void)?
 
     private var presentation: BrowserActivityPresentation {
         BrowserActivityPresentation(status: status, mobileTheme: mobileTheme)
@@ -768,5 +833,442 @@ struct ChatFloatingBrowserBar: View {
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-floating-browser-bar")
+    }
+}
+
+/// Native iOS chat-first Vault login and OTP sheet that injects credentials directly into
+/// managed or Chrome Extension browser targets without entering remote browser takeover.
+struct BrowserAssistanceVaultSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.mobileTheme) private var mobileTheme
+
+    let configuration: GatewayConfiguration
+    let target: AssistanceVaultSheetTarget
+    let onResumed: () -> Void
+    let onFallbackBrowser: () -> Void
+
+    @State private var context: AssistanceBrowserVaultContext?
+    @State private var loadError: String?
+    @State private var isLoading = true
+    @State private var showDirectForm = false
+    @State private var username = ""
+    @State private var password = ""
+    @State private var saveToVault = true
+    @State private var policy: BrowserVaultPolicy = .ask
+    @State private var otpCode = ""
+    @State private var busyKey: String?
+    @State private var errorMessage: String?
+
+    private var isBusy: Bool { busyKey != nil }
+    private var entries: [BrowserVaultLogin] { context?.entries ?? [] }
+    private var totpEntries: [BrowserVaultLogin] { entries.filter(\.hasTotp) }
+    private var hostLabel: String {
+        if let origin = context?.origin, let host = URL(string: origin)?.host, !host.isEmpty {
+            return host
+        }
+        return target.site.isEmpty ? (context?.origin ?? "") : target.site
+    }
+
+    private var isFinancial: Bool {
+        guard let context else { return false }
+        return context.sensitiveOrigin == true || BrowserVaultSecurity.isSensitiveFinancialOrigin(context.origin)
+    }
+
+    private var isQrOnlyCollapsed: Bool {
+        target.category == .login
+            && entries.isEmpty
+            && !showDirectForm
+            && context?.formHints?.hasPasswordInput == false
+            && context?.formHints?.hasQrLoginCue == true
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    headerBanner
+
+                    if isLoading {
+                        ProgressView()
+                            .frame(maxWidth: .infinity, minHeight: 80)
+                    } else if let loadError {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(verbatim: loadError)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                            Button("重试") {
+                                Task { await loadContext() }
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    } else if target.category == .login {
+                        loginSection
+                    } else {
+                        otpSection
+                    }
+
+                    if let errorMessage {
+                        Text(verbatim: errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+
+                    Divider()
+                        .padding(.top, 4)
+
+                    Button {
+                        onFallbackBrowser()
+                    } label: {
+                        Text(target.mode == .extension ? "查看电脑 Chrome 画面" : "改去浏览器手动操作")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(mobileTheme.secondary)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+                }
+                .padding(16)
+            }
+            .navigationTitle(target.category == .mfa ? "安全填入验证码" : "密码本安全登录")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") {
+                        dismiss()
+                    }
+                    .disabled(isBusy)
+                }
+            }
+        }
+        .privacySensitive()
+        .presentationDetents([.medium, .large])
+        .interactiveDismissDisabled(isBusy)
+        .task(id: target.id) {
+            await loadContext()
+        }
+        .onDisappear {
+            password = ""
+            otpCode = ""
+        }
+    }
+
+    private var headerBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: target.category == .mfa ? "checkmark.shield.fill" : "lock.fill")
+                .font(.subheadline)
+                .foregroundStyle(mobileTheme.action)
+            Text(verbatim: hostLabel.isEmpty ? "直填网页，助手不可见密码" : "\(hostLabel) · 直填网页，助手不可见")
+                .font(.caption)
+                .foregroundStyle(mobileTheme.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    @ViewBuilder
+    private var loginSection: some View {
+        if isQrOnlyCollapsed {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("当前网页为扫码登录，可直接扫码后在聊天中点击继续，或切换为账号密码登录。")
+                    .font(.footnote)
+                    .foregroundStyle(mobileTheme.secondary)
+                Button("改用账号密码登录") {
+                    showDirectForm = true
+                    errorMessage = nil
+                }
+                .buttonStyle(.bordered)
+                .disabled(isBusy)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        } else if !showDirectForm, !entries.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(entries) { entry in
+                    let rowBusy = busyKey == "saved:\(entry.id)"
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: entry.label)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(mobileTheme.foreground)
+                                .lineLimit(1)
+                            Text(verbatim: entry.hasTotp ? "\(entry.usernameHint) · 2FA" : entry.usernameHint)
+                                .font(.caption)
+                                .foregroundStyle(mobileTheme.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Button {
+                            Task { await performSavedLogin(entry) }
+                        } label: {
+                            Text(rowBusy ? "填入中…" : "一键登录")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(mobileTheme.onAction)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 34)
+                                .background(mobileTheme.action, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isBusy)
+                    }
+                    .padding(12)
+                    .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                Button("+ 使用其他账号登录") {
+                    showDirectForm = true
+                    errorMessage = nil
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(mobileTheme.action)
+                .disabled(isBusy)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                TextField("用户名、手机号或邮箱", text: $username)
+                    .textContentType(.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(12)
+                    .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .disabled(isBusy)
+
+                SecureField("密码（直填网页，助手不可见）", text: $password)
+                    .textContentType(.password)
+                    .padding(12)
+                    .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .disabled(isBusy)
+
+                Toggle("安全保存到密码本（下次免输）", isOn: $saveToVault)
+                    .font(.footnote)
+                    .disabled(isBusy)
+
+                if saveToVault, !isFinancial {
+                    Picker("填充策略", selection: $policy) {
+                        Text("每次询问").tag(BrowserVaultPolicy.ask)
+                        Text("仅手动").tag(BrowserVaultPolicy.manualOnly)
+                        Text("自动填").tag(BrowserVaultPolicy.auto)
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(isBusy)
+                } else if saveToVault, isFinancial {
+                    Text("敏感金融站点将自动设为「仅手动」保护策略。")
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.secondary)
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await performDirectLogin() }
+                    } label: {
+                        Text(busyKey == "direct" ? "安全填入中…" : "安全填入并登录")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(mobileTheme.onAction)
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .background(mobileTheme.action, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
+
+                    if !entries.isEmpty {
+                        Button("已存账号") {
+                            showDirectForm = false
+                            password = ""
+                            errorMessage = nil
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(isBusy)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var otpSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !totpEntries.isEmpty {
+                ForEach(totpEntries) { entry in
+                    let rowBusy = busyKey == "totp:\(entry.id)"
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: entry.label)
+                                .font(.subheadline.weight(.medium))
+                            Text(verbatim: entry.usernameHint)
+                                .font(.caption)
+                                .foregroundStyle(mobileTheme.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Button {
+                            Task { await performSavedTotp(entry) }
+                        } label: {
+                            Text(rowBusy ? "填入中…" : "填入 2FA")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(mobileTheme.onAction)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 34)
+                                .background(mobileTheme.action, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isBusy)
+                    }
+                    .padding(12)
+                    .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+
+            TextField("短信 / 邮箱 / 动态验证码", text: $otpCode)
+                .textContentType(.oneTimeCode)
+                .keyboardType(.numberPad)
+                .padding(12)
+                .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .disabled(isBusy)
+
+            Button {
+                Task { await performDirectOtp() }
+            } label: {
+                Text(busyKey == "otp-code" ? "安全填入中…" : "填入验证码并继续")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(mobileTheme.onAction)
+                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .background(mobileTheme.action, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy || otpCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private func loadContext() async {
+        isLoading = true
+        loadError = nil
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let loaded = try await GatewayClient(configuration: configuration).browserAssistanceVault(
+                conversationID: target.conversationID,
+                assistanceID: target.assistanceID
+            )
+            context = loaded
+            let financial = loaded.sensitiveOrigin == true || BrowserVaultSecurity.isSensitiveFinancialOrigin(loaded.origin)
+            policy = financial ? .manualOnly : .ask
+            let qrOnly = loaded.entries.isEmpty
+                && loaded.formHints?.hasPasswordInput == false
+                && loaded.formHints?.hasQrLoginCue == true
+            showDirectForm = loaded.entries.isEmpty && !qrOnly
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+
+    private func performSavedLogin(_ entry: BrowserVaultLogin) async {
+        guard !isBusy else { return }
+        busyKey = "saved:\(entry.id)"
+        errorMessage = nil
+        defer { busyKey = nil }
+        let auth = await BiometricAuth.authenticate(reason: "验证身份以使用密码本登录 \(hostLabel)")
+        guard case .authenticated = auth else {
+            if case let .failed(msg) = auth { errorMessage = msg }
+            return
+        }
+        do {
+            let result = try await GatewayClient(configuration: configuration).browserAssistanceVaultLoginSaved(
+                conversationID: target.conversationID,
+                assistanceID: target.assistanceID,
+                credentialID: entry.id
+            )
+            if !result.filledUsername, !result.filledPassword {
+                errorMessage = "当前网页未检测到账号密码输入框，请先切到密码登录或改用浏览器操作。"
+                return
+            }
+            onResumed()
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func performDirectLogin() async {
+        let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawPass = password
+        guard !isBusy, !trimmedUser.isEmpty, !rawPass.isEmpty else { return }
+        busyKey = "direct"
+        errorMessage = nil
+        password = ""
+        defer { busyKey = nil }
+        do {
+            let effectivePolicy: BrowserVaultPolicy = isFinancial ? .manualOnly : policy
+            let result = try await GatewayClient(configuration: configuration).browserAssistanceVaultLoginDirect(
+                conversationID: target.conversationID,
+                assistanceID: target.assistanceID,
+                username: trimmedUser,
+                password: rawPass,
+                saveToVault: saveToVault,
+                policy: effectivePolicy
+            )
+            if !result.filledUsername, !result.filledPassword {
+                password = rawPass
+                errorMessage = "当前网页未检测到账号密码输入框，请先切到密码登录或改用浏览器操作。"
+                return
+            }
+            username = ""
+            onResumed()
+            dismiss()
+        } catch {
+            password = rawPass
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func performSavedTotp(_ entry: BrowserVaultLogin) async {
+        guard !isBusy else { return }
+        busyKey = "totp:\(entry.id)"
+        errorMessage = nil
+        defer { busyKey = nil }
+        let auth = await BiometricAuth.authenticate(reason: "验证身份以填入 \(hostLabel) 2FA 动态码")
+        guard case .authenticated = auth else {
+            if case let .failed(msg) = auth { errorMessage = msg }
+            return
+        }
+        do {
+            let result = try await GatewayClient(configuration: configuration).browserAssistanceVaultOtpTotp(
+                conversationID: target.conversationID,
+                assistanceID: target.assistanceID,
+                credentialID: entry.id
+            )
+            if !result.filled {
+                errorMessage = "当前网页未检测到验证码输入框，请打开验证框或改用浏览器操作。"
+                return
+            }
+            onResumed()
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func performDirectOtp() async {
+        let trimmed = otpCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isBusy, !trimmed.isEmpty else { return }
+        busyKey = "otp-code"
+        errorMessage = nil
+        otpCode = ""
+        defer { busyKey = nil }
+        do {
+            let result = try await GatewayClient(configuration: configuration).browserAssistanceVaultOtpCode(
+                conversationID: target.conversationID,
+                assistanceID: target.assistanceID,
+                code: trimmed
+            )
+            if !result.filled {
+                otpCode = trimmed
+                errorMessage = "当前网页未检测到验证码输入框，请改用浏览器操作。"
+                return
+            }
+            onResumed()
+            dismiss()
+        } catch {
+            otpCode = trimmed
+            errorMessage = error.localizedDescription
+        }
     }
 }

@@ -7,8 +7,10 @@ import {
   BrowserLiveDisplayMode,
   BrowserLiveQuality,
   BrowserLiveStatus,
+  BrowserLoginFormHints,
   BrowserViewportPreset,
   clampSurfaceTransform,
+  extractDisplayDomain,
   isSensitiveFinancialOrigin,
   parseBrowserLiveStatus,
   parseBrowserLiveUpdatedEvent,
@@ -346,6 +348,66 @@ interface VaultAuditPayload {
   entries: BrowserVaultAuditEntry[];
 }
 
+export interface AssistanceBrowserVaultContext {
+  origin: string;
+  assistanceId: string;
+  mode: string;
+  category: string;
+  sensitiveOrigin?: boolean;
+  formHints?: BrowserLoginFormHints;
+  entries: BrowserVaultLogin[];
+}
+
+export interface AssistanceVaultLoginResult {
+  origin: string;
+  credentialId?: string;
+  filledUsername: boolean;
+  filledPassword: boolean;
+  resumed: boolean;
+  savedEntry?: BrowserVaultLogin;
+  saveWarning?: string;
+}
+
+export interface AssistanceVaultOtpResult {
+  origin: string;
+  credentialId?: string;
+  filled: boolean;
+  resumed: boolean;
+  remainingSeconds?: number;
+  period?: number;
+}
+
+interface AssistanceVaultSavedLoginBody {
+  mode: string;
+  assistanceId: string;
+  credentialId: string;
+  autoResume: boolean;
+}
+
+interface AssistanceVaultDirectLoginBody {
+  mode: string;
+  assistanceId: string;
+  username: string;
+  password: string;
+  saveToVault: boolean;
+  policy?: string;
+  autoResume: boolean;
+}
+
+interface AssistanceVaultTotpOtpBody {
+  mode: string;
+  assistanceId: string;
+  credentialId: string;
+  autoResume: boolean;
+}
+
+interface AssistanceVaultCodeOtpBody {
+  mode: string;
+  assistanceId: string;
+  code: string;
+  autoResume: boolean;
+}
+
 export class BrowserLiveAccess {
   async vaultLogins(conversationId: string, clientId: string, epoch: number, origin: string): Promise<BrowserVaultLogin[]> {
     const query = '?origin=' + encodeURIComponent(origin) + '&conversationId=' + encodeURIComponent(conversationId)
@@ -364,6 +426,97 @@ export class BrowserLiveAccess {
     const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
     if (!data.ok || !data.payload) throw new Error('VAULT_UNAVAILABLE');
     return data.payload as BrowserVaultResult;
+  }
+
+  async assistanceVault(conversationId: string, assistanceId: string): Promise<AssistanceBrowserVaultContext> {
+    const path = '/api/browser/assistance/' + encodeURIComponent(conversationId)
+      + '/vault?assistanceId=' + encodeURIComponent(assistanceId);
+    const data = JSON.parse(await gatewaySession.request(path, 'GET')) as ManagedApiEnvelope;
+    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UNAVAILABLE');
+    const payload = data.payload as AssistanceBrowserVaultContext;
+    return {
+      origin: payload.origin,
+      assistanceId: payload.assistanceId,
+      mode: payload.mode,
+      category: payload.category,
+      sensitiveOrigin: payload.sensitiveOrigin === true || isSensitiveFinancialOrigin(payload.origin),
+      formHints: payload.formHints,
+      entries: (payload.entries ?? []).map((login: BrowserVaultLogin): BrowserVaultLogin => normalizeVaultLogin(login)),
+    };
+  }
+
+  async assistanceVaultLoginSaved(
+    conversationId: string,
+    assistanceId: string,
+    credentialId: string,
+  ): Promise<AssistanceVaultLoginResult> {
+    const body: AssistanceVaultSavedLoginBody = {
+      mode: 'saved',
+      assistanceId,
+      credentialId,
+      autoResume: true,
+    };
+    const path = '/api/browser/assistance/' + encodeURIComponent(conversationId) + '/vault-login';
+    const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
+    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UNAVAILABLE');
+    return data.payload as AssistanceVaultLoginResult;
+  }
+
+  async assistanceVaultLoginDirect(
+    conversationId: string,
+    assistanceId: string,
+    username: string,
+    password: string,
+    saveToVault: boolean,
+    policy: string,
+  ): Promise<AssistanceVaultLoginResult> {
+    const body: AssistanceVaultDirectLoginBody = {
+      mode: 'direct',
+      assistanceId,
+      username: username.trim(),
+      password,
+      saveToVault,
+      autoResume: true,
+    };
+    if (saveToVault) body.policy = policy;
+    const path = '/api/browser/assistance/' + encodeURIComponent(conversationId) + '/vault-login';
+    const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
+    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UNAVAILABLE');
+    return data.payload as AssistanceVaultLoginResult;
+  }
+
+  async assistanceVaultOtpTotp(
+    conversationId: string,
+    assistanceId: string,
+    credentialId: string,
+  ): Promise<AssistanceVaultOtpResult> {
+    const body: AssistanceVaultTotpOtpBody = {
+      mode: 'totp',
+      assistanceId,
+      credentialId,
+      autoResume: true,
+    };
+    const path = '/api/browser/assistance/' + encodeURIComponent(conversationId) + '/vault-otp';
+    const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
+    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UNAVAILABLE');
+    return data.payload as AssistanceVaultOtpResult;
+  }
+
+  async assistanceVaultOtpCode(
+    conversationId: string,
+    assistanceId: string,
+    code: string,
+  ): Promise<AssistanceVaultOtpResult> {
+    const body: AssistanceVaultCodeOtpBody = {
+      mode: 'code',
+      assistanceId,
+      code: code.trim(),
+      autoResume: true,
+    };
+    const path = '/api/browser/assistance/' + encodeURIComponent(conversationId) + '/vault-otp';
+    const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
+    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UNAVAILABLE');
+    return data.payload as AssistanceVaultOtpResult;
   }
 
   async vaultSaveDuringTakeover(
@@ -644,6 +797,35 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   @Trace panOffsetY: number = 0;
   @Trace focusPulseRevision: number = 0;
   @Trace backgroundPrivacyShield: boolean = false;
+  @Trace assistanceVaultOpen: boolean = false;
+  @Trace assistanceVaultConversationId: string = '';
+  @Trace assistanceVaultId: string = '';
+  @Trace assistanceVaultCategory: 'login' | 'mfa' = 'login';
+  @Trace assistanceVaultSite: string = '';
+  @Trace assistanceVaultMode: 'managed' | 'extension' = 'managed';
+  @Trace assistanceVaultStatus?: BrowserLiveStatus = undefined;
+
+  openAssistanceVault(conversationId: string, status: BrowserLiveStatus): void {
+    const assistanceId = status.assistanceId ?? '';
+    if (!conversationId || !assistanceId) return;
+    if (status.assistanceCategory !== 'login' && status.assistanceCategory !== 'mfa') return;
+    this.assistanceVaultConversationId = conversationId;
+    this.assistanceVaultId = assistanceId;
+    this.assistanceVaultCategory = status.assistanceCategory;
+    this.assistanceVaultSite = extractDisplayDomain(status.url);
+    this.assistanceVaultMode = status.mode;
+    this.assistanceVaultStatus = status;
+    this.assistanceVaultOpen = true;
+  }
+
+  closeAssistanceVault(): void {
+    this.assistanceVaultOpen = false;
+  }
+
+  async completeAssistanceVaultResume(conversationId: string): Promise<void> {
+    this.assistanceVaultOpen = false;
+    await this.refreshStatus(conversationId);
+  }
 
   private pendingTakeover?: BrowserLiveStatus;
   private backgroundResumeConversationId: string = '';

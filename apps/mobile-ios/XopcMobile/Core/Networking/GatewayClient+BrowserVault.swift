@@ -125,6 +125,35 @@ struct BrowserVaultLoginDraft: Sendable {
     let policy: BrowserVaultPolicy
 }
 
+struct AssistanceBrowserVaultContext: Decodable, Sendable {
+    let origin: String
+    let assistanceId: String
+    let mode: String
+    let category: String
+    let sensitiveOrigin: Bool?
+    let formHints: BrowserLoginFormHints?
+    let entries: [BrowserVaultLogin]
+}
+
+struct AssistanceVaultLoginResult: Decodable, Sendable {
+    let origin: String
+    let credentialId: String?
+    let filledUsername: Bool
+    let filledPassword: Bool
+    let resumed: Bool
+    let savedEntry: BrowserVaultLogin?
+    let saveWarning: String?
+}
+
+struct AssistanceVaultOtpResult: Decodable, Sendable {
+    let origin: String
+    let credentialId: String?
+    let filled: Bool
+    let resumed: Bool
+    let remainingSeconds: Int?
+    let period: Int?
+}
+
 private struct BrowserVaultTakeoverSaveRequest: Encodable, Sendable {
     let clientId: String
     let epoch: Int
@@ -257,5 +286,122 @@ extension GatewayClient {
             timeout: 12
         )
         return result.payload.entries
+    }
+
+    func browserAssistanceVault(
+        conversationID: String,
+        assistanceID: String
+    ) async throws -> AssistanceBrowserVaultContext {
+        struct Envelope: Decodable { let payload: AssistanceBrowserVaultContext }
+        let segment = try pathSegment(conversationID)
+        let result: Envelope = try await request(
+            path: "/api/browser/assistance/\(segment)/vault",
+            queryItems: [URLQueryItem(name: "assistanceId", value: assistanceID)],
+            timeout: 10
+        )
+        return result.payload
+    }
+
+    func browserAssistanceVaultLoginSaved(
+        conversationID: String,
+        assistanceID: String,
+        credentialID: String
+    ) async throws -> AssistanceVaultLoginResult {
+        struct RequestBody: Encodable {
+            let mode = "saved"
+            let assistanceId: String
+            let credentialId: String
+            let autoResume = true
+        }
+        struct Envelope: Decodable { let payload: AssistanceVaultLoginResult }
+        let segment = try pathSegment(conversationID)
+        let result: Envelope = try await request(
+            path: "/api/browser/assistance/\(segment)/vault-login",
+            method: "POST",
+            body: encoder.encode(RequestBody(assistanceId: assistanceID, credentialId: credentialID)),
+            timeout: 12
+        )
+        return result.payload
+    }
+
+    func browserAssistanceVaultLoginDirect(
+        conversationID: String,
+        assistanceID: String,
+        username: String,
+        password: String,
+        saveToVault: Bool,
+        policy: BrowserVaultPolicy
+    ) async throws -> AssistanceVaultLoginResult {
+        struct RequestBody: Encodable {
+            let mode = "direct"
+            let assistanceId: String
+            let username: String
+            let password: String
+            let saveToVault: Bool
+            let policy: BrowserVaultPolicy?
+            let autoResume = true
+        }
+        struct Envelope: Decodable { let payload: AssistanceVaultLoginResult }
+        let segment = try pathSegment(conversationID)
+        let result: Envelope = try await request(
+            path: "/api/browser/assistance/\(segment)/vault-login",
+            method: "POST",
+            body: encoder.encode(RequestBody(
+                assistanceId: assistanceID,
+                username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+                password: password,
+                saveToVault: saveToVault,
+                policy: saveToVault ? policy : nil
+            )),
+            timeout: 12
+        )
+        return result.payload
+    }
+
+    func browserAssistanceVaultOtpTotp(
+        conversationID: String,
+        assistanceID: String,
+        credentialID: String
+    ) async throws -> AssistanceVaultOtpResult {
+        struct RequestBody: Encodable {
+            let mode = "totp"
+            let assistanceId: String
+            let credentialId: String
+            let autoResume = true
+        }
+        struct Envelope: Decodable { let payload: AssistanceVaultOtpResult }
+        let segment = try pathSegment(conversationID)
+        let result: Envelope = try await request(
+            path: "/api/browser/assistance/\(segment)/vault-otp",
+            method: "POST",
+            body: encoder.encode(RequestBody(assistanceId: assistanceID, credentialId: credentialID)),
+            timeout: 12
+        )
+        return result.payload
+    }
+
+    func browserAssistanceVaultOtpCode(
+        conversationID: String,
+        assistanceID: String,
+        code: String
+    ) async throws -> AssistanceVaultOtpResult {
+        struct RequestBody: Encodable {
+            let mode = "code"
+            let assistanceId: String
+            let code: String
+            let autoResume = true
+        }
+        struct Envelope: Decodable { let payload: AssistanceVaultOtpResult }
+        let segment = try pathSegment(conversationID)
+        let result: Envelope = try await request(
+            path: "/api/browser/assistance/\(segment)/vault-otp",
+            method: "POST",
+            body: encoder.encode(RequestBody(
+                assistanceId: assistanceID,
+                code: code.trimmingCharacters(in: .whitespacesAndNewlines)
+            )),
+            timeout: 12
+        )
+        return result.payload
     }
 }

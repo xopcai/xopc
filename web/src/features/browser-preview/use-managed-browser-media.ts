@@ -256,5 +256,6 @@ export function useManagedBrowserMedia(conversationId: string, clientId: string,
       return true;
     } catch { return false; }
   }, []);
-  return { videoRef, playing, privacy, remoteFocus, overlay, telemetry, sendInput, retryVideo };
+  const isDataChannelOpen = useCallback(() => channelRef.current?.readyState === 'open', []);
+  return { videoRef, playing, privacy, remoteFocus, overlay, telemetry, sendInput, isDataChannelOpen, retryVideo };
 }

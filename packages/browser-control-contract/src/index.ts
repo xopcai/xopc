@@ -284,6 +284,8 @@ export type BrowserLiveInteractiveEvent =
 export interface BrowserLiveFrameInput extends BrowserInputBase {
   action: 'live_frame';
   quality?: number;
+  /** When true, suppresses in-page DOM agent overlay while a remote live viewer renders client-side vector chrome. */
+  suppressOverlay?: boolean;
 }
 
 export interface BrowserLiveInputInput extends BrowserInputBase {
@@ -489,6 +491,8 @@ export interface BrowserLiveActionResult {
   filledUsername?: boolean;
   filledPassword?: boolean;
   filled?: boolean;
+  /** Confirms the extension suppressed its in-page DOM agent overlay for this live frame. */
+  overlaySuppressed?: boolean;
 }
 
 export interface BrowserActionReceipt {

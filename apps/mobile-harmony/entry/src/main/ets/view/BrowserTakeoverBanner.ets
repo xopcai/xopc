@@ -18,7 +18,9 @@ function browserCardHeading(status: BrowserLiveStatus): string {
     return '已交还，正在继续处理';
   }
   if (status.status === 'needs_user') {
-    if (status.mode === 'extension') {
+    const canUseVaultInline = status.assistanceVaultAvailable === true
+      && (status.assistanceCategory === 'login' || status.assistanceCategory === 'mfa');
+    if (status.mode === 'extension' && !canUseVaultInline) {
       if (status.handoffBrowser === 'embedded') {
         return site ? ('请在电脑浏览器中登录 ' + site) : '请在电脑浏览器中完成操作';
       }
@@ -53,6 +55,13 @@ function browserCardSubtitle(status: BrowserLiveStatus): string {
   }
   if (status.approvalPending) {
     return status.reason?.trim() || site || '等待你的确认';
+  }
+  if (status.status === 'needs_user' && status.assistanceVaultAvailable === true
+    && (status.assistanceCategory === 'login' || status.assistanceCategory === 'mfa')) {
+    if (status.reason?.trim()) return status.reason.trim();
+    return status.assistanceCategory === 'mfa'
+      ? '可直接在手机安全填入验证码，助手不可见内容'
+      : '可直接在手机通过密码本安全登录，无需切到浏览器';
   }
   if (status.mode === 'extension' && status.status === 'needs_user') {
     if (status.reason?.trim()) return status.reason.trim();
@@ -111,6 +120,7 @@ export struct XopcChatBrowserActivityCard {
   @Event onTakeover: () => void = (): void => {};
   @Event onHandback: () => void = (): void => {};
   @Event onStopTask: () => void = (): void => {};
+  @Event onVaultSignIn?: () => void = undefined;
   @Local colors: XopcThemeColors = appThemeColors;
 
   private domainText(): string {
@@ -140,7 +150,19 @@ export struct XopcChatBrowserActivityCard {
   }
 
   private needsSourceDevice(): boolean {
-    return this.status.mode === 'extension' && this.isWaiting();
+    return this.status.mode === 'extension' && this.isWaiting() && !this.canUseInlineVault();
+  }
+
+  private canUseInlineVault(): boolean {
+    return this.isWaiting()
+      && !this.isStopped()
+      && !this.isPrivacyPaused()
+      && this.status.approvalPending !== true
+      && this.status.takeoverPending !== true
+      && this.status.assistanceVaultAvailable === true
+      && Boolean(this.status.assistanceId)
+      && (this.status.assistanceCategory === 'login' || this.status.assistanceCategory === 'mfa')
+      && this.onVaultSignIn !== undefined;
   }
 
   private hasThumbnail(): boolean {
@@ -385,7 +407,45 @@ export struct XopcChatBrowserActivityCard {
         }
 
         // Unified horizontal Primary-left / Secondary-right actions
-        if (this.needsSourceDevice() && !this.status.approvalPending) {
+        if (this.canUseInlineVault() && this.onVaultSignIn) {
+          Row({ space: 8 }) {
+            Button({ type: ButtonType.Normal }) {
+              Text(this.status.assistanceCategory === 'mfa' ? '安全填入验证码' : '密码本安全登录')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.onAccent)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .id('browser-banner-vault-action')
+            .layoutWeight(1)
+            .height(38)
+            .padding({ left: 12, right: 12 })
+            .borderRadius(10)
+            .backgroundColor(this.colors.accent)
+            .enabled(!this.busy)
+            .onClick((): void => { this.onVaultSignIn?.(); })
+
+            Button({ type: ButtonType.Normal }) {
+              Text(this.status.mode === 'extension' ? '已在电脑完成，继续' : '去浏览器操作')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.foreground)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .id('browser-banner-fallback-action')
+            .height(38)
+            .padding({ left: 12, right: 12 })
+            .borderRadius(10)
+            .backgroundColor(this.colors.input)
+            .enabled(!this.busy)
+            .onClick((): void => {
+              if (this.status.mode === 'extension') this.onHandback();
+              else this.onTakeover();
+            })
+          }.width('100%')
+        } else if (this.needsSourceDevice() && !this.status.approvalPending) {
           Row({ space: 8 }) {
             Button({ type: ButtonType.Normal }) {
               Text('已在电脑完成，继续')
@@ -489,6 +549,7 @@ export struct XopcFloatingBrowserBar {
   @Event onTakeover: () => void = (): void => {};
   @Event onHandback: () => void = (): void => {};
   @Event onStopTask: () => void = (): void => {};
+  @Event onVaultSignIn?: () => void = undefined;
   @Local colors: XopcThemeColors = appThemeColors;
 
   private isPrivacyPaused(): boolean {
@@ -506,7 +567,19 @@ export struct XopcFloatingBrowserBar {
   }
 
   private needsSourceDevice(): boolean {
-    return this.status.mode === 'extension' && this.isWaiting();
+    return this.status.mode === 'extension' && this.isWaiting() && !this.canUseInlineVault();
+  }
+
+  private canUseInlineVault(): boolean {
+    return this.isWaiting()
+      && !(this.status.outcome === 'stopped' || this.status.stopped === true)
+      && !this.isPrivacyPaused()
+      && this.status.approvalPending !== true
+      && this.status.takeoverPending !== true
+      && this.status.assistanceVaultAvailable === true
+      && Boolean(this.status.assistanceId)
+      && (this.status.assistanceCategory === 'login' || this.status.assistanceCategory === 'mfa')
+      && this.onVaultSignIn !== undefined;
   }
 
   private canOpen(): boolean {

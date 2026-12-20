@@ -36,6 +36,12 @@ internal data class BrowserTabSummary(
     }
 }
 
+internal data class BrowserLoginFormHints(
+  val hasPasswordInput: Boolean = false,
+  val hasOtpInput: Boolean = false,
+  val hasQrLoginCue: Boolean = false,
+)
+
 internal data class BrowserPreviewStatus(
   val available: Boolean,
   val mode: String = "extension",
@@ -48,6 +54,8 @@ internal data class BrowserPreviewStatus(
   val assistanceId: String? = null,
   val assistanceCategory: String? = null,
   val assistanceStatus: String? = null,
+  val assistanceVaultAvailable: Boolean = false,
+  val assistanceFormHints: BrowserLoginFormHints? = null,
   val approvalPending: Boolean = false,
   val takeoverPending: Boolean = false,
   val sourceDevice: String? = null,
@@ -113,6 +121,14 @@ internal fun parseBrowserPreviewStatus(json: JSONObject): BrowserPreviewStatus {
     assistanceId = json.optString("assistanceId").takeIf { it.isNotBlank() && it != "null" },
     assistanceCategory = json.optString("assistanceCategory").takeIf { it.isNotBlank() && it != "null" },
     assistanceStatus = json.optString("assistanceStatus").takeIf { it.isNotBlank() && it != "null" },
+    assistanceVaultAvailable = json.optBoolean("assistanceVaultAvailable", false),
+    assistanceFormHints = json.optJSONObject("assistanceFormHints")?.let { hints ->
+      BrowserLoginFormHints(
+        hasPasswordInput = hints.optBoolean("hasPasswordInput", false),
+        hasOtpInput = hints.optBoolean("hasOtpInput", false),
+        hasQrLoginCue = hints.optBoolean("hasQrLoginCue", false),
+      )
+    },
     approvalPending = json.optBoolean("approvalPending", false),
     takeoverPending = json.optBoolean("takeoverPending", false),
     sourceDevice = json.optString("sourceDevice").takeIf { it.isNotBlank() && it != "null" },
@@ -275,6 +291,143 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
       )
       val row = JSONObject(raw).getJSONObject("payload").getJSONObject("entry")
       parseBrowserVaultLogin(row, fallbackOrigin = lease.origin, fallbackPolicy = policy)
+    }
+
+  suspend fun assistanceVault(
+    gatewayId: String,
+    conversationId: String,
+    assistanceId: String,
+  ): AssistanceBrowserVaultContext =
+    runInterruptible(Dispatchers.IO) {
+      val query = "assistanceId=${URLEncoder.encode(assistanceId, "UTF-8")}"
+      val raw = gateway.request(
+        "/api/browser/assistance/${URLEncoder.encode(conversationId, "UTF-8")}/vault?$query",
+        expectedGatewayId = gatewayId,
+      )
+      val payload = JSONObject(raw).getJSONObject("payload")
+      val origin = payload.optString("origin")
+      val entriesArray = payload.optJSONArray("entries")
+      val entries = buildList {
+        if (entriesArray != null) {
+          for (i in 0 until entriesArray.length()) {
+            add(parseBrowserVaultLogin(entriesArray.getJSONObject(i), fallbackOrigin = origin))
+          }
+        }
+      }
+      val hints = payload.optJSONObject("formHints")?.let { h ->
+        BrowserLoginFormHints(
+          hasPasswordInput = h.optBoolean("hasPasswordInput", false),
+          hasOtpInput = h.optBoolean("hasOtpInput", false),
+          hasQrLoginCue = h.optBoolean("hasQrLoginCue", false),
+        )
+      }
+      AssistanceBrowserVaultContext(
+        origin = origin,
+        assistanceId = payload.optString("assistanceId", assistanceId),
+        mode = payload.optString("mode", "managed"),
+        category = payload.optString("category", "login"),
+        sensitiveOrigin = payload.optBoolean("sensitiveOrigin", isSensitiveFinancialOrigin(origin)),
+        formHints = hints,
+        entries = entries,
+      )
+    }
+
+  suspend fun assistanceVaultLoginSaved(
+    gatewayId: String,
+    conversationId: String,
+    assistanceId: String,
+    credentialId: String,
+  ): AssistanceVaultLoginResult =
+    runInterruptible(Dispatchers.IO) {
+      val body = JSONObject()
+        .put("mode", "saved")
+        .put("assistanceId", assistanceId)
+        .put("credentialId", credentialId)
+        .put("autoResume", true)
+      val raw = gateway.request(
+        "/api/browser/assistance/${URLEncoder.encode(conversationId, "UTF-8")}/vault-login",
+        method = "POST",
+        body = body.toString(),
+        expectedGatewayId = gatewayId,
+      )
+      parseAssistanceVaultLoginResult(JSONObject(raw).getJSONObject("payload"))
+    }
+
+  suspend fun assistanceVaultLoginDirect(
+    gatewayId: String,
+    conversationId: String,
+    assistanceId: String,
+    username: String,
+    password: String,
+    saveToVault: Boolean,
+    policy: String,
+    label: String? = null,
+    totpSecret: String? = null,
+  ): AssistanceVaultLoginResult =
+    runInterruptible(Dispatchers.IO) {
+      val body = JSONObject()
+        .put("mode", "direct")
+        .put("assistanceId", assistanceId)
+        .put("username", username.trim())
+        .put("password", password)
+        .put("saveToVault", saveToVault)
+        .put("autoResume", true)
+        .apply {
+          if (saveToVault) {
+            put("policy", policy)
+            if (!label.isNullOrBlank()) put("label", label.trim())
+            if (!totpSecret.isNullOrBlank()) put("totpSecret", totpSecret.trim())
+          }
+        }
+      val raw = gateway.request(
+        "/api/browser/assistance/${URLEncoder.encode(conversationId, "UTF-8")}/vault-login",
+        method = "POST",
+        body = body.toString(),
+        expectedGatewayId = gatewayId,
+      )
+      parseAssistanceVaultLoginResult(JSONObject(raw).getJSONObject("payload"))
+    }
+
+  suspend fun assistanceVaultOtpTotp(
+    gatewayId: String,
+    conversationId: String,
+    assistanceId: String,
+    credentialId: String,
+  ): AssistanceVaultOtpResult =
+    runInterruptible(Dispatchers.IO) {
+      val body = JSONObject()
+        .put("mode", "totp")
+        .put("assistanceId", assistanceId)
+        .put("credentialId", credentialId)
+        .put("autoResume", true)
+      val raw = gateway.request(
+        "/api/browser/assistance/${URLEncoder.encode(conversationId, "UTF-8")}/vault-otp",
+        method = "POST",
+        body = body.toString(),
+        expectedGatewayId = gatewayId,
+      )
+      parseAssistanceVaultOtpResult(JSONObject(raw).getJSONObject("payload"))
+    }
+
+  suspend fun assistanceVaultOtpCode(
+    gatewayId: String,
+    conversationId: String,
+    assistanceId: String,
+    code: String,
+  ): AssistanceVaultOtpResult =
+    runInterruptible(Dispatchers.IO) {
+      val body = JSONObject()
+        .put("mode", "code")
+        .put("assistanceId", assistanceId)
+        .put("code", code.trim())
+        .put("autoResume", true)
+      val raw = gateway.request(
+        "/api/browser/assistance/${URLEncoder.encode(conversationId, "UTF-8")}/vault-otp",
+        method = "POST",
+        body = body.toString(),
+        expectedGatewayId = gatewayId,
+      )
+      parseAssistanceVaultOtpResult(JSONObject(raw).getJSONObject("payload"))
     }
 
   suspend fun vaultListAll(gatewayId: String): BrowserVaultListPayload =
@@ -555,6 +708,56 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
 }
 
 internal data class BrowserVaultLease(val origin: String, val conversationId: String, val clientId: String, val epoch: Int)
+
+internal data class AssistanceBrowserVaultContext(
+  val origin: String,
+  val assistanceId: String,
+  val mode: String,
+  val category: String,
+  val sensitiveOrigin: Boolean,
+  val formHints: BrowserLoginFormHints?,
+  val entries: List<BrowserVaultLogin>,
+)
+
+internal data class AssistanceVaultLoginResult(
+  val origin: String,
+  val credentialId: String?,
+  val filledUsername: Boolean,
+  val filledPassword: Boolean,
+  val resumed: Boolean,
+  val savedEntry: BrowserVaultLogin?,
+  val saveWarning: String?,
+)
+
+internal data class AssistanceVaultOtpResult(
+  val origin: String,
+  val credentialId: String?,
+  val filled: Boolean,
+  val resumed: Boolean,
+  val remainingSeconds: Int,
+)
+
+private fun parseAssistanceVaultLoginResult(payload: JSONObject): AssistanceVaultLoginResult {
+  val origin = payload.optString("origin")
+  return AssistanceVaultLoginResult(
+    origin = origin,
+    credentialId = payload.optString("credentialId").takeIf { it.isNotBlank() && it != "null" },
+    filledUsername = payload.optBoolean("filledUsername", false),
+    filledPassword = payload.optBoolean("filledPassword", false),
+    resumed = payload.optBoolean("resumed", false),
+    savedEntry = payload.optJSONObject("savedEntry")?.let { parseBrowserVaultLogin(it, fallbackOrigin = origin) },
+    saveWarning = payload.optString("saveWarning").takeIf { it.isNotBlank() && it != "null" },
+  )
+}
+
+private fun parseAssistanceVaultOtpResult(payload: JSONObject): AssistanceVaultOtpResult =
+  AssistanceVaultOtpResult(
+    origin = payload.optString("origin"),
+    credentialId = payload.optString("credentialId").takeIf { it.isNotBlank() && it != "null" },
+    filled = payload.optBoolean("filled", false),
+    resumed = payload.optBoolean("resumed", false),
+    remainingSeconds = payload.optInt("remainingSeconds", 0),
+  )
 internal data class BrowserVaultLogin(
   val id: String,
   val label: String,

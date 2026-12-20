@@ -482,6 +482,18 @@ export class ElectronManagedBrowserExecutor {
 
   private readonly noClosedShadowGeneration = new WeakMap<Electron.WebContents, number>();
   private readonly webMcpCache = new WeakMap<Electron.WebContents, { generation: number; tools: BrowserWebMcpTool[] }>();
+  private readonly cleanCaptureDepth = new WeakMap<Electron.WebContents, number>();
+
+  private async withCleanCaptureSuspended<T>(wc: Electron.WebContents, fn: () => Promise<T>): Promise<T> {
+    this.cleanCaptureDepth.set(wc, (this.cleanCaptureDepth.get(wc) ?? 0) + 1);
+    try {
+      return await fn();
+    } finally {
+      const next = (this.cleanCaptureDepth.get(wc) ?? 0) - 1;
+      if (next <= 0) this.cleanCaptureDepth.delete(wc);
+      else this.cleanCaptureDepth.set(wc, next);
+    }
+  }
 
   private getOopifSessions(wc: Electron.WebContents): Map<string, { sessionId: string; url: string }> {
     let map = this.oopifSessions.get(wc);
@@ -522,6 +534,7 @@ export class ElectronManagedBrowserExecutor {
     this.inFlightCaptures.delete(wc);
     this.noClosedShadowGeneration.delete(wc);
     this.webMcpCache.delete(wc);
+    this.cleanCaptureDepth.delete(wc);
     this.overlayDockRects.delete(wc);
 
     if (wc.isDestroyed()) return;
@@ -1213,38 +1226,40 @@ export class ElectronManagedBrowserExecutor {
           w: Math.round(node.bounds!.width),
           h: Math.round(node.bounds!.height),
         }));
-      try {
-        await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(false)).catch(() => {});
-        await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(true, somMarks)).catch(() => {});
-        const image = typeof wc.capturePage === 'function'
-          ? await wc.capturePage().catch(() => undefined)
-          : undefined;
-        const jpeg = image && !image.isEmpty() ? image.toJPEG(78).toString('base64') : undefined;
-        const fallback = !jpeg && wc.debugger
-          ? await (async () => {
-              if (!wc.debugger.isAttached() && typeof wc.debugger.attach === 'function') {
-                wc.debugger.attach('1.3');
-              }
-              return wc.debugger.isAttached()
-                ? await wc.debugger.sendCommand('Page.captureScreenshot', {
-                    format: 'jpeg', quality: 78, fromSurface: true,
-                  }).catch(() => undefined) as { data?: string } | undefined
-                : undefined;
-            })()
-          : undefined;
-        const data = jpeg || fallback?.data;
-        if (data) {
-          visual = {
-            mimeType: 'image/jpeg',
-            data,
-            ...(raw.viewport?.width ? { width: raw.viewport.width } : {}),
-            ...(raw.viewport?.height ? { height: raw.viewport.height } : {}),
-          };
+      await this.withCleanCaptureSuspended(wc, async () => {
+        try {
+          await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(false)).catch(() => {});
+          await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(true, somMarks)).catch(() => {});
+          const image = typeof wc.capturePage === 'function'
+            ? await wc.capturePage().catch(() => undefined)
+            : undefined;
+          const jpeg = image && !image.isEmpty() ? image.toJPEG(78).toString('base64') : undefined;
+          const fallback = !jpeg && wc.debugger
+            ? await (async () => {
+                if (!wc.debugger.isAttached() && typeof wc.debugger.attach === 'function') {
+                  wc.debugger.attach('1.3');
+                }
+                return wc.debugger.isAttached()
+                  ? await wc.debugger.sendCommand('Page.captureScreenshot', {
+                      format: 'jpeg', quality: 78, fromSurface: true,
+                    }).catch(() => undefined) as { data?: string } | undefined
+                  : undefined;
+              })()
+            : undefined;
+          const data = jpeg || fallback?.data;
+          if (data) {
+            visual = {
+              mimeType: 'image/jpeg',
+              data,
+              ...(raw.viewport?.width ? { width: raw.viewport.width } : {}),
+              ...(raw.viewport?.height ? { height: raw.viewport.height } : {}),
+            };
+          }
+        } finally {
+          await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(false)).catch(() => {});
+          await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(true)).catch(() => {});
         }
-      } finally {
-        await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(false)).catch(() => {});
-        await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(true)).catch(() => {});
-      }
+      });
     }
 
     let webMcpTools: BrowserWebMcpTool[];
@@ -1451,7 +1466,7 @@ export class ElectronManagedBrowserExecutor {
       if (typeof p.sessionId === 'number') {
         void dbg.sendCommand('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {});
       }
-      if (!p.data || wc.isDestroyed()) return;
+      if (!p.data || wc.isDestroyed() || (this.cleanCaptureDepth.get(wc) ?? 0) > 0) return;
       const bytes = Uint8Array.from(Buffer.from(p.data, 'base64'));
       const cached = this.interactiveBoundsCache.get(wc);
       onFrame({
@@ -1946,35 +1961,32 @@ export class ElectronManagedBrowserExecutor {
         if ('error' in normalized) {
           return fail('INVALID_INPUT', normalized.error);
         }
-        await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(false)).catch(() => {});
-        try {
-          const raw = await this.runIsolated<RawQueryDomEvalResult>(wc, buildQueryDomScript(normalized));
-          if (raw.error) return fail('INVALID_INPUT', raw.error);
-          const items = sanitizeQueryDomItems(raw.items ?? []);
-          const cached = this.caches.get(target.tabId);
-          return {
-            ok: true,
-            receipt: {
-              action: 'query_dom',
-              risk: 'read',
-              durationMs: Date.now() - startedAt,
-              verified: true,
-              domQuery: {
-                sessionId,
-                tabId: target.tabId,
-                revision: cached?.revision ?? 0,
-                url: redactBrowserUrl(raw.url || wc.getURL()),
-                title: raw.title || wc.getTitle(),
-                selector: normalized.selector,
-                totalMatched: raw.totalMatched ?? items.length,
-                returnedCount: items.length,
-                items,
-              },
+        // `buildQueryDomScript` already excludes `#xopc-agent-overlay-host` and `#xopc-element-picker-host`,
+        // so hiding/restoring the in-page overlay here is unnecessary and caused visible border flicker.
+        const raw = await this.runIsolated<RawQueryDomEvalResult>(wc, buildQueryDomScript(normalized));
+        if (raw.error) return fail('INVALID_INPUT', raw.error);
+        const items = sanitizeQueryDomItems(raw.items ?? []);
+        const cached = this.caches.get(target.tabId);
+        return {
+          ok: true,
+          receipt: {
+            action: 'query_dom',
+            risk: 'read',
+            durationMs: Date.now() - startedAt,
+            verified: true,
+            domQuery: {
+              sessionId,
+              tabId: target.tabId,
+              revision: cached?.revision ?? 0,
+              url: redactBrowserUrl(raw.url || wc.getURL()),
+              title: raw.title || wc.getTitle(),
+              selector: normalized.selector,
+              totalMatched: raw.totalMatched ?? items.length,
+              returnedCount: items.length,
+              items,
             },
-          };
-        } finally {
-          await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(true)).catch(() => {});
-        }
+          },
+        };
       }
 
       if (input.action === 'network') {

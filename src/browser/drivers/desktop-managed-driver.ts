@@ -88,6 +88,19 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
     tabs: ManagedBrowserTabSummary[];
     liveHandle?: ManagedBrowserLiveHandle;
   }>();
+  private readonly sessionOverlayListeners = new Map<string, Set<(status: BrowserOverlayStatus) => void>>();
+
+  private emitOverlay(sessionId: string, status: BrowserOverlayStatus): void {
+    const listeners = this.sessionOverlayListeners.get(sessionId);
+    if (!listeners || listeners.size === 0) return;
+    for (const listener of listeners) {
+      try {
+        listener(status);
+      } catch {
+        // Ignore overlay listener errors.
+      }
+    }
+  }
 
   constructor(private readonly options: DesktopManagedBrowserDriverOptions) {}
 
@@ -98,6 +111,7 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
   async disconnect(): Promise<void> {
     await Promise.allSettled([...this.sessions.keys()].map((id) => this.closeSession(id)));
     this.sessions.clear();
+    this.sessionOverlayListeners.clear();
   }
 
   async createSession(sessionId: string, options?: BrowserCreateSessionOptions): Promise<void> {
@@ -142,6 +156,7 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
   async closeSession(sessionId: string, _target?: BrowserTarget): Promise<void> {
     if (!this.sessions.has(sessionId)) return;
     this.sessions.delete(sessionId);
+    this.sessionOverlayListeners.delete(sessionId);
     await this.invoke({
       version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
       op: 'closeSession',
@@ -170,6 +185,7 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
 
   async setOverlayStatus(sessionId: string, status: BrowserOverlayStatus, signal?: AbortSignal): Promise<void> {
     if (!this.sessions.has(sessionId)) return;
+    this.emitOverlay(sessionId, status);
     const mappedStatus = status.phase === 'acting' ? 'running' : status.phase;
     await this.invoke({
       version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
@@ -465,8 +481,34 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
           }
         }
       },
+      hasInPageOverlay: () => true,
+      captureThumbnail: async () => {
+        try {
+          if (this.sessions.get(sessionId) !== session) return undefined;
+          const reply = await capture();
+          if (!reply.ok || !reply.frame?.data) return undefined;
+          const bytes = Uint8Array.from(Buffer.from(reply.frame.data, 'base64'));
+          return bytes.byteLength > 0 ? bytes : undefined;
+        } catch {
+          return undefined;
+        }
+      },
       clearOverlay: async () => {
         await this.setOverlayStatus(sessionId, { phase: 'idle' }).catch(() => {});
+      },
+      subscribeOverlay: (listener: (status: BrowserOverlayStatus) => void) => {
+        let listeners = this.sessionOverlayListeners.get(sessionId);
+        if (!listeners) {
+          listeners = new Set();
+          this.sessionOverlayListeners.set(sessionId, listeners);
+        }
+        listeners.add(listener);
+        return () => {
+          listeners?.delete(listener);
+          if (listeners && listeners.size === 0) {
+            this.sessionOverlayListeners.delete(sessionId);
+          }
+        };
       },
       setViewportPreset: async (preset: ManagedViewportPreset): Promise<ManagedBrowserViewport> => {
         const state = this.sessions.get(sessionId);

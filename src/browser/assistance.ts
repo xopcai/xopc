@@ -8,7 +8,7 @@ import { findSessionInputByRunId, getSessionInputById, getSessionInputState, ins
 import { TaskRunRepository } from '../tasks/task-run-repository.js';
 
 import { browserSubagentRegistry } from './subagent-registry.js';
-import type { BrowserAssistanceCategory } from './takeover-detection.js';
+import type { BrowserAssistanceCategory, BrowserLoginFormHints } from './takeover-detection.js';
 
 export interface BrowserAssistanceCheckpoint {
   resumeId?: string;
@@ -19,6 +19,7 @@ export interface BrowserAssistanceCheckpoint {
   reason: string;
   url: string;
   title: string;
+  formHints?: BrowserLoginFormHints;
   embeddedTab?: {
     tabId: string;
     origin: string;
@@ -186,7 +187,7 @@ export function suspendEmbeddedBrowserAssistance(
 export function queueBrowserAssistance(
   conversationId: string,
   waitId: string,
-  options?: { embeddedBrowserGrantId?: string },
+  options?: { embeddedBrowserGrantId?: string; resumeNote?: string },
 ): BrowserAssistance {
   return runSqliteWriteTransaction(() => {
     const wait = browserAssistance(conversationId);
@@ -207,6 +208,9 @@ export function queueBrowserAssistance(
       : isEmbedded
       ? '请先调用 browser_use 的 observe（无需传 sessionId）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。'
       : `请先调用 browser_use 的 observe（sessionId: "${wait.checkpoint.browserSessionId}"${target}）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。`;
+    const resumePrefix = options?.resumeNote?.trim()
+      ? options.resumeNote.trim()
+      : '用户已完成浏览器上的人工操作并交还控制权，请继续原任务。';
     const input = insertSessionInput({
       id: randomUUID(),
       conversationId,
@@ -216,7 +220,7 @@ export function queueBrowserAssistance(
       effectiveDelivery: 'next',
       status: 'queued',
       kind: 'browser_resume',
-      content: `用户已完成浏览器上的人工操作并交还控制权，请继续原任务。原请求时间：${new Date(original?.createdAtMs ?? wait.createdAt).toISOString()}；原目标：${original?.content ?? wait.checkpoint.reason}。${observeHint}`,
+      content: `${resumePrefix}原请求时间：${new Date(original?.createdAtMs ?? wait.createdAt).toISOString()}；原目标：${original?.content ?? wait.checkpoint.reason}。${observeHint}`,
       origin: { type: 'system', source: 'internal' },
       thinking: original?.thinking,
       taskRunId: original?.taskRunId,

@@ -1,4 +1,5 @@
 import type {
+  AgentOverlayTargetRect,
   BrowserActionInput,
   BrowserControlResult,
   BrowserNavigateInput,
@@ -52,6 +53,67 @@ const DEFAULT_EXTENSION_VIEWPORT: ManagedBrowserViewport = {
   preset: 'desktop',
 };
 
+function overlayFromPrimitiveInput(
+  input: BrowserPrimitiveInput,
+  nodeBounds?: Map<string, AgentOverlayTargetRect>,
+): BrowserOverlayStatus | undefined {
+  if (input.action === 'click_at' || input.action === 'hover_at') {
+    return {
+      phase: 'acting',
+      label: input.action === 'click_at' ? 'Clicking...' : 'Hovering...',
+      x: Math.round(input.x),
+      y: Math.round(input.y),
+      ...(input.action === 'click_at' ? { ripple: true } : {}),
+    };
+  }
+  if (input.action === 'drag') {
+    const fromRect = input.fromRef ? nodeBounds?.get(input.fromRef) : undefined;
+    const x = typeof input.fromX === 'number'
+      ? Math.round(input.fromX)
+      : fromRect
+        ? Math.round(fromRect.x + fromRect.width / 2)
+        : undefined;
+    const y = typeof input.fromY === 'number'
+      ? Math.round(input.fromY)
+      : fromRect
+        ? Math.round(fromRect.y + fromRect.height / 2)
+        : undefined;
+    return {
+      phase: 'acting',
+      label: 'Dragging...',
+      ...(typeof x === 'number' ? { x } : {}),
+      ...(typeof y === 'number' ? { y } : {}),
+      ...(fromRect ? { targetRect: fromRect } : {}),
+      ripple: true,
+    };
+  }
+  const ref = 'ref' in input ? input.ref : undefined;
+  const rect = ref ? nodeBounds?.get(ref) : undefined;
+  const center = rect
+    ? { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
+    : undefined;
+  switch (input.action) {
+    case 'click':
+      return { phase: 'acting', label: 'Clicking...', ...center, ...(rect ? { targetRect: rect } : {}), ripple: true };
+    case 'hover':
+      return { phase: 'acting', label: 'Hovering...', ...center, ...(rect ? { targetRect: rect } : {}) };
+    case 'fill':
+      return { phase: 'acting', label: 'Typing...', ...center, ...(rect ? { targetRect: rect } : {}), ripple: true };
+    case 'select':
+      return { phase: 'acting', label: 'Selecting...', ...center, ...(rect ? { targetRect: rect } : {}), ripple: true };
+    case 'check':
+      return { phase: 'acting', label: 'Toggling...', ...center, ...(rect ? { targetRect: rect } : {}), ripple: true };
+    case 'press':
+      return { phase: 'acting', label: `Pressing ${input.key}`, ...center, ...(rect ? { targetRect: rect } : {}) };
+    case 'scroll':
+      return { phase: 'acting', label: 'Scrolling...', ...center };
+    case 'upload':
+      return { phase: 'acting', label: 'Uploading files...', ...center, ...(rect ? { targetRect: rect } : {}) };
+    default:
+      return undefined;
+  }
+}
+
 export class ExtensionDriver implements BrowserDriver {
   readonly kind = 'extension' as const;
   private readonly previewEndpoints = new Map<string, string>();
@@ -59,6 +121,9 @@ export class ExtensionDriver implements BrowserDriver {
   private readonly liveHandles = new Map<string, ManagedBrowserLiveHandle>();
   private readonly inputQueues = new Map<string, Promise<void>>();
   private readonly screencastWakeups = new Map<string, () => void>();
+  private readonly sessionOverlayListeners = new Map<string, Set<(status: BrowserOverlayStatus) => void>>();
+  private readonly sessionNodeBounds = new Map<string, Map<string, AgentOverlayTargetRect>>();
+  private readonly sessionOverlaySuppressed = new Set<string>();
 
   constructor(
     private readonly provider: ExtensionProvider,
@@ -78,7 +143,22 @@ export class ExtensionDriver implements BrowserDriver {
     this.liveHandles.clear();
     this.inputQueues.clear();
     this.screencastWakeups.clear();
+    this.sessionOverlayListeners.clear();
+    this.sessionNodeBounds.clear();
+    this.sessionOverlaySuppressed.clear();
     await this.release();
+  }
+
+  private emitOverlay(sessionId: string, status: BrowserOverlayStatus): void {
+    const listeners = this.sessionOverlayListeners.get(sessionId);
+    if (!listeners || listeners.size === 0) return;
+    for (const listener of listeners) {
+      try {
+        listener(status);
+      } catch {
+        // Ignore overlay listener errors.
+      }
+    }
   }
 
   async createSession(_sessionId: string): Promise<void> {
@@ -104,6 +184,8 @@ export class ExtensionDriver implements BrowserDriver {
   }
 
   perform(sessionId: string, input: BrowserPrimitiveInput, signal?: AbortSignal): Promise<BrowserControlResult> {
+    const overlay = overlayFromPrimitiveInput(input, this.sessionNodeBounds.get(sessionId));
+    if (overlay) this.emitOverlay(sessionId, overlay);
     return this.send({ ...input, sessionId }, signal);
   }
 
@@ -112,6 +194,7 @@ export class ExtensionDriver implements BrowserDriver {
   }
 
   async setOverlayStatus(sessionId: string, status: BrowserOverlayStatus, signal?: AbortSignal): Promise<void> {
+    this.emitOverlay(sessionId, status);
     await this.send({
       action: 'set_status',
       sessionId,
@@ -169,9 +252,19 @@ export class ExtensionDriver implements BrowserDriver {
           if (stopped || inFlight || !this.previewEndpoints.has(sessionId)) return;
           inFlight = true;
           try {
-            const result = await this.sendLive(sessionId, { action: 'live_frame', sessionId, quality: 55 }, 4_000);
+            const result = await this.sendLive(sessionId, {
+              action: 'live_frame',
+              sessionId,
+              quality: 55,
+              suppressOverlay: true,
+            }, 4_000);
             if (stopped) return;
             const live = result.ok ? result.receipt.live : undefined;
+            if (live?.overlaySuppressed === true) {
+              this.sessionOverlaySuppressed.add(sessionId);
+            } else if (live?.frameBase64) {
+              this.sessionOverlaySuppressed.delete(sessionId);
+            }
             const frameBase64 = live?.frameBase64;
             if (frameBase64) {
               lastErrorMessage = '';
@@ -238,6 +331,7 @@ export class ExtensionDriver implements BrowserDriver {
 
         return async () => {
           stopped = true;
+          this.sessionOverlaySuppressed.delete(sessionId);
           if (this.screencastWakeups.get(sessionId) === wake) {
             this.screencastWakeups.delete(sessionId);
           }
@@ -355,6 +449,36 @@ export class ExtensionDriver implements BrowserDriver {
           }
         };
       },
+      hasInPageOverlay: () => !this.sessionOverlaySuppressed.has(sessionId),
+      captureThumbnail: async () => {
+        try {
+          const result = await this.sendLive(sessionId, { action: 'live_frame', sessionId, quality: 55 }, 2_500);
+          const frameBase64 = result.ok ? result.receipt.live?.frameBase64 : undefined;
+          if (!frameBase64) return undefined;
+          const bytes = Uint8Array.from(Buffer.from(frameBase64, 'base64'));
+          return bytes.byteLength > 0 ? bytes : undefined;
+        } catch {
+          return undefined;
+        }
+      },
+      clearOverlay: async () => {
+        this.emitOverlay(sessionId, { phase: 'idle' });
+        await this.setOverlayStatus(sessionId, { phase: 'idle' }).catch(() => {});
+      },
+      subscribeOverlay: (listener: (status: BrowserOverlayStatus) => void) => {
+        let listeners = this.sessionOverlayListeners.get(sessionId);
+        if (!listeners) {
+          listeners = new Set();
+          this.sessionOverlayListeners.set(sessionId, listeners);
+        }
+        listeners.add(listener);
+        return () => {
+          listeners?.delete(listener);
+          if (listeners && listeners.size === 0) {
+            this.sessionOverlayListeners.delete(sessionId);
+          }
+        };
+      },
       invalidateRefs: () => {
         // Extension observations carry revision tokens and refresh cleanly after handback.
       },
@@ -380,6 +504,20 @@ export class ExtensionDriver implements BrowserDriver {
       if (obs.url) meta.url = obs.url;
       if (obs.title !== undefined) meta.title = obs.title;
       if (obs.tabId) meta.activeTabId = obs.tabId;
+      if (Array.isArray(obs.nodes)) {
+        const bounds = new Map<string, AgentOverlayTargetRect>();
+        for (const node of obs.nodes) {
+          if (node.bounds && node.bounds.width > 1 && node.bounds.height > 1) {
+            bounds.set(node.ref, {
+              x: node.bounds.x,
+              y: node.bounds.y,
+              width: node.bounds.width,
+              height: node.bounds.height,
+            });
+          }
+        }
+        this.sessionNodeBounds.set(sessionId, bounds);
+      }
       if (obs.viewport && obs.viewport.width > 0 && obs.viewport.height > 0) {
         const changed = meta.viewport.width !== obs.viewport.width || meta.viewport.height !== obs.viewport.height;
         meta.viewport = {
@@ -453,6 +591,9 @@ export class ExtensionDriver implements BrowserDriver {
         this.sessionMeta.delete(input.sessionId);
         this.liveHandles.delete(input.sessionId);
         this.inputQueues.delete(input.sessionId);
+        this.sessionOverlayListeners.delete(input.sessionId);
+        this.sessionNodeBounds.delete(input.sessionId);
+        this.sessionOverlaySuppressed.delete(input.sessionId);
       } else {
         if (response.connectionId) {
           this.previewEndpoints.set(input.sessionId, response.connectionId);

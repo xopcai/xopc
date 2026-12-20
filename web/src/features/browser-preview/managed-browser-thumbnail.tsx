@@ -145,7 +145,7 @@ export function ManagedBrowserThumbnail({
             className={
               glowTone === 'waiting'
                 ? 'pointer-events-none absolute inset-0 shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--color-warning-solid)_78%,transparent),inset_0_0_14px_color-mix(in_srgb,var(--color-warning-solid)_24%,transparent)]'
-                : 'pointer-events-none absolute inset-0 shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--color-accent)_74%,transparent),inset_0_0_14px_color-mix(in_srgb,var(--color-accent)_26%,transparent)] motion-safe:animate-pulse'
+                : 'pointer-events-none absolute inset-0 shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--color-accent)_74%,transparent),inset_0_0_14px_color-mix(in_srgb,var(--color-accent)_22%,transparent)]'
             }
           />
         ) : null}

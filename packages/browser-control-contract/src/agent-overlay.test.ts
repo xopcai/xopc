@@ -48,6 +48,11 @@ describe('agent-overlay scripts', () => {
     expect(shadow?.getElementById('stop-text')?.textContent).toBe('Stop');
     expect(shadow?.getElementById('stop-wrap')?.style.display).toBe('block');
     expect(shadow?.getElementById('spark')?.querySelector('svg')).not.toBeNull();
+    // Viewport frame uses a steady border without pulsing keyframes so low-FPS captures never flicker.
+    const cssText = shadow?.querySelector('style')?.textContent ?? '';
+    expect(cssText).not.toContain('.frame[data-phase="thinking"] { box-shadow: inset 0 0 0 2px rgba(var(--ag-accent-rgb), 0.72), inset 0 0 24px rgba(var(--ag-accent-rgb), 0.24), inset 0 0 46px rgba(var(--ag-accent-rgb), 0.11); animation: xopcGlowPulse');
+    expect(cssText).not.toMatch(/\.frame\[data-phase="thinking"\][^}]*animation:/);
+    expect(cssText).not.toMatch(/\.frame\[data-phase="needs_user"\][^}]*animation:/);
     // Trusted Types CSP safety: must never use innerHTML.
     expect(script).not.toContain('innerHTML');
   });

@@ -20,6 +20,12 @@ import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 export type BrowserAssistanceCategory = 'login' | 'form' | 'captcha' | 'mfa' | 'payment' | 'confirmation' | 'other';
 
+export interface BrowserLoginFormHints {
+  hasPasswordInput: boolean;
+  hasOtpInput: boolean;
+  hasQrLoginCue: boolean;
+}
+
 export interface BrowserPreviewStatus {
   available: boolean;
   mode?: 'managed' | 'extension';
@@ -33,6 +39,8 @@ export interface BrowserPreviewStatus {
   assistanceId?: string;
   assistanceStatus?: 'open' | 'queued' | 'resuming';
   assistanceCategory?: BrowserAssistanceCategory;
+  assistanceVaultAvailable?: boolean;
+  assistanceFormHints?: BrowserLoginFormHints;
   reason?: string;
   actionLabel?: string;
   url?: string;
@@ -61,6 +69,7 @@ export interface ManagedBrowserStatus extends BrowserPreviewStatus {
   privacyPaused: boolean;
   focus?: RemoteFocusInfo;
   overlay?: ManagedBrowserOverlayTelemetry;
+  inPageOverlay?: boolean;
   pendingApproval?: ManagedBrowserPendingApproval;
 }
 

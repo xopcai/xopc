@@ -220,6 +220,16 @@ describe('gateway scopes', () => {
     expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'gateway.admin')).toBe(false);
   });
 
+  it('allows paired mobile clients to use in-chat browser assistance vault login and OTP endpoints', () => {
+    expect(requiredGatewayScope('GET', '/api/browser/assistance/conv-1/vault')).toBe('sessions.read');
+    expect(requiredGatewayScope('POST', '/api/browser/assistance/conv-1/vault-login')).toBe('agents.run');
+    expect(requiredGatewayScope('POST', '/api/browser/assistance/conv-1/vault-otp')).toBe('agents.run');
+    expect(requiredGatewayScope('POST', '/api/browser/assistance/conv-1/vault')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/browser/assistance/conv-1/vault-login')).toBe('gateway.admin');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'sessions.read')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'agents.run')).toBe(true);
+  });
+
   it('drops retired phone scopes when reading stored devices while still rejecting unknown scopes', () => {
     expect(parseGatewayScopes(JSON.stringify(['gateway.status', 'phone.view', 'phone.control', 'sessions.read']))).toEqual([
       'gateway.status',

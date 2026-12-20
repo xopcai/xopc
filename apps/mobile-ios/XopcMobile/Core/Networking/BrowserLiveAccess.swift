@@ -139,6 +139,12 @@ struct BrowserTabSummary: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+struct BrowserLoginFormHints: Codable, Equatable, Sendable {
+    let hasPasswordInput: Bool
+    let hasOtpInput: Bool
+    let hasQrLoginCue: Bool
+}
+
 struct BrowserPreviewStatus: Codable, Equatable, Sendable {
     let available: Bool
     let mode: BrowserLiveMode?
@@ -153,6 +159,8 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
     let assistanceId: String?
     let assistanceCategory: BrowserAssistanceCategory?
     let assistanceStatus: String?
+    let assistanceVaultAvailable: Bool?
+    let assistanceFormHints: BrowserLoginFormHints?
     let approvalPending: Bool?
     let takeoverPending: Bool?
     let sourceDevice: String?
@@ -186,6 +194,8 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         assistanceId: String? = nil,
         assistanceCategory: BrowserAssistanceCategory? = nil,
         assistanceStatus: String? = nil,
+        assistanceVaultAvailable: Bool? = nil,
+        assistanceFormHints: BrowserLoginFormHints? = nil,
         approvalPending: Bool? = nil,
         takeoverPending: Bool? = nil,
         sourceDevice: String? = nil,
@@ -218,6 +228,8 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         self.assistanceId = assistanceId
         self.assistanceCategory = assistanceCategory
         self.assistanceStatus = assistanceStatus
+        self.assistanceVaultAvailable = assistanceVaultAvailable
+        self.assistanceFormHints = assistanceFormHints
         self.approvalPending = approvalPending
         self.takeoverPending = takeoverPending
         self.sourceDevice = sourceDevice

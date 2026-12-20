@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
-import { BrowserTabView } from '../browser-tab';
+import { BrowserTabView, useBrowserEvents } from '../browser-tab';
 import { useEmbeddedBrowserStore } from '../browser-store';
 
 let root: ReturnType<typeof createRoot> | undefined;
@@ -23,4 +23,46 @@ it('keeps the idempotent native instance alive through StrictMode effect replay'
   expect(api.ensure).toHaveBeenCalledTimes(2);
   expect(api.close).not.toHaveBeenCalled();
   expect(useEmbeddedBrowserStore.getState().tabs.browser.id).toBe('native');
+});
+
+it('registers Electron managed tabs quietly when the right pane is closed and follows switches only when already watching a browser tab', async () => {
+  let listener: ((event: any) => void) | undefined;
+  window.electronAPI = {
+    browser: {
+      onEvent: vi.fn((cb: (event: any) => void) => {
+        listener = cb;
+        return () => { listener = undefined; };
+      }),
+    },
+  } as any;
+  useRightWorkspaceStore.setState({ panes: {} });
+
+  function Harness() {
+    useBrowserEvents();
+    return null;
+  }
+
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(<Harness />));
+
+  // Right pane closed -> registers managed tab without auto-opening the right workspace pane.
+  await act(async () => {
+    listener?.({ kind: 'open-managed-tab', workspaceTabId: 'tab-1', scope: 'conv-1', title: 'News', url: 'https://news.google.com' });
+  });
+  let pane = useRightWorkspaceStore.getState().panes['conv-1'];
+  expect(pane?.open).toBe(false);
+  expect(pane?.tabs.some((t) => t.id === 'tab-1')).toBe(true);
+
+  // User opens tab-1 in right pane -> subsequent managed tab switch follows cleanly.
+  await act(async () => {
+    useRightWorkspaceStore.getState().openManagedBrowserTab('tab-1', 'conv-1', 'News', 'https://news.google.com', true);
+  });
+  await act(async () => {
+    listener?.({ kind: 'open-managed-tab', workspaceTabId: 'tab-2', scope: 'conv-1', title: 'Article', url: 'https://news.google.com/a' });
+  });
+  pane = useRightWorkspaceStore.getState().panes['conv-1'];
+  expect(pane?.open).toBe(true);
+  expect(pane?.activeId).toBe('tab-2');
 });

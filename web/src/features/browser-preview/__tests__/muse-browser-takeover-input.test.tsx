@@ -196,4 +196,78 @@ describe('Muse ManagedBrowserSurface UI & direct takeover input', () => {
     await vi.waitFor(() => expect(sentBodies).toHaveLength(5));
     expect(sentBodies[4]).toEqual({ seq: 5, event: { kind: 'tab', action: 'activate', tabId: 'tab-2' } });
   });
+
+  it('coalesces rapid HTTP text typing while a request is in flight and keeps IME input focused on stage mousedown', async () => {
+    const sentBodies: Array<{ seq: number; event: Record<string, unknown> }> = [];
+    let releaseFirst!: () => void;
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/frame?')) return new Promise<Response>(() => {});
+      if (url.includes('/input')) {
+        const body = JSON.parse(String(init?.body)) as { seq: number; event: Record<string, unknown> };
+        sentBodies.push({ seq: body.seq, event: body.event });
+        if (sentBodies.length === 1) {
+          await new Promise<void>((resolve) => { releaseFirst = resolve; });
+        }
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 204 });
+    }));
+
+    const status: ManagedBrowserStatus = {
+      available: true,
+      mode: 'managed',
+      interactive: true,
+      driver: 'extension',
+      status: 'human',
+      browserSessionId: 'sess-2',
+      url: 'https://kyfw.12306.cn/otn/leftTicket/init',
+      title: '12306',
+      viewport: { width: 1280, height: 720, version: 1, preset: 'desktop' },
+      ownControl: true,
+      controlEpoch: 1,
+      privacyPaused: false,
+    };
+    const control = makeControl(status);
+
+    await act(async () => root.render(<ManagedBrowserSurface conversationId="conv-2" control={control} />));
+
+    const imeInput = container.querySelector<HTMLInputElement>('input[aria-label="Remote browser keyboard input"]')!;
+    const stage = container.querySelector<HTMLDivElement>('[data-managed-browser-stage]')!;
+    expect(imeInput.type).toBe('text');
+
+    // Clicking the gray stage padding re-focuses the hidden IME input.
+    imeInput.blur();
+    await act(async () => {
+      stage.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(imeInput);
+
+    // Rapid typing queues the first request and coalesces subsequent characters into a single HTTP POST.
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      valueSetter.call(imeInput, '1');
+      imeInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(sentBodies).toHaveLength(1);
+    expect(sentBodies[0]).toEqual({ seq: 1, event: { kind: 'text', text: '1' } });
+
+    await act(async () => {
+      valueSetter.call(imeInput, '3');
+      imeInput.dispatchEvent(new Event('input', { bubbles: true }));
+      valueSetter.call(imeInput, '8');
+      imeInput.dispatchEvent(new Event('input', { bubbles: true }));
+      valueSetter.call(imeInput, '0');
+      imeInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(sentBodies).toHaveLength(1);
+
+    await act(async () => {
+      releaseFirst();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(sentBodies).toHaveLength(2));
+    expect(sentBodies[1]).toEqual({ seq: 2, event: { kind: 'text', text: '380' } });
+  });
 });

@@ -76,3 +76,22 @@ it('auto-detaches debugger after idle timeout to dismiss Chrome yellow banner', 
     vi.useRealTimers();
   }
 });
+it('enables focus emulation once per attached tab and avoids redundant ping evaluations on fast-path sendCommand', async () => {
+  const cdp = await import('./cdp');
+  const sendMock = chrome.debugger.sendCommand as ReturnType<typeof vi.fn>;
+  await cdp.ensureAttached(11);
+  sendMock.mockClear();
+
+  await cdp.ensureFocusEmulation(11);
+  await cdp.ensureFocusEmulation(11);
+  await cdp.dispatchInput(11, 'insertText', { text: 'hello' });
+
+  const methods = sendMock.mock.calls.map((call) => call[1]);
+  expect(methods).toEqual(['Emulation.setFocusEmulationEnabled', 'Input.insertText']);
+
+  detached({ tabId: 11 }, 'target_closed');
+  await cdp.ensureAttached(11);
+  sendMock.mockClear();
+  await cdp.ensureFocusEmulation(11);
+  expect(sendMock).toHaveBeenCalledWith({ tabId: 11 }, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+});

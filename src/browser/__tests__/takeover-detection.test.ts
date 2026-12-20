@@ -4,6 +4,7 @@ import type { BrowserObservation } from '@xopcai/browser-control-contract';
 import {
   detectAssistantBarrierBlocker,
   detectAssistantTakeoverIntent,
+  detectBrowserLoginFormHints,
   detectBrowserTakeoverBarrier,
   formatTakeoverNotice,
   inferTakeoverCategory,
@@ -124,5 +125,35 @@ describe('browser takeover detection and Muse copy', () => {
     });
     expect(enNotice).toContain('Sign in to continue (kyfw.12306.cn)');
     expect(enNotice).toContain('hand control back');
+  });
+
+  it('extracts login, OTP, and QR form hints for inline chat Vault UI decisions', () => {
+    const dual12306 = detectBrowserLoginFormHints(makeObs({
+      url: 'https://kyfw.12306.cn/otn/leftTicket/init',
+      title: '中国铁路12306',
+      textExcerpt: '账号登录 扫码登录 忘记密码',
+      nodes: [
+        { ref: 'xopc-e1', role: 'textbox', name: '用户名/邮箱/手机号', states: [] },
+        { ref: 'xopc-e2', role: 'textbox', name: '密码', states: ['sensitive'] },
+        { ref: 'xopc-e3', role: 'button', name: '立即登录', states: [] },
+      ],
+    }));
+    expect(dual12306).toEqual({
+      hasPasswordInput: true,
+      hasOtpInput: false,
+      hasQrLoginCue: true,
+    });
+
+    const otpStep = detectBrowserLoginFormHints(makeObs({
+      url: 'https://kyfw.12306.cn/otn/leftTicket/init',
+      title: '短信验证',
+      textExcerpt: '请输入手机验证码',
+      nodes: [{ ref: 'xopc-e1', role: 'textbox', name: '短信验证码', states: [] }],
+    }));
+    expect(otpStep).toEqual({
+      hasPasswordInput: false,
+      hasOtpInput: true,
+      hasQrLoginCue: false,
+    });
   });
 });

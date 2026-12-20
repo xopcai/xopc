@@ -83,4 +83,39 @@ describe('fill-script (Shadow DOM & origin guards)', () => {
     expect(user.value).toBe('');
     expect(pass.value).toBe('');
   });
+
+  it('fills credentials inside a same-origin iframe modal while skipping cross-origin iframes', () => {
+    const iframe = document.createElement('iframe');
+    stubVisibleRect(iframe);
+    document.body.append(iframe);
+    const frameDoc = iframe.contentDocument!;
+    const form = frameDoc.createElement('form');
+    const user = frameDoc.createElement('input');
+    user.type = 'text';
+    user.placeholder = '用户名/邮箱/手机号';
+    const pass = frameDoc.createElement('input');
+    pass.type = 'password';
+    pass.placeholder = '密码';
+    stubVisibleRect(user);
+    stubVisibleRect(pass);
+    form.append(user, pass);
+    frameDoc.body.append(form);
+
+    // Cross-origin iframe whose contentDocument access throws SecurityError is safely ignored.
+    const foreignIframe = document.createElement('iframe');
+    stubVisibleRect(foreignIframe);
+    Object.defineProperty(foreignIframe, 'contentDocument', {
+      configurable: true,
+      get() { throw new DOMException('Blocked cross-origin frame', 'SecurityError'); },
+    });
+    document.body.prepend(foreignIframe);
+
+    const result = (0, eval)(credentialFillScript(window.location.origin, {
+      username: '13800001234',
+      password: 'FramePassword!9',
+    })) as { filledUsername: boolean; filledPassword: boolean };
+    expect(result).toEqual({ filledUsername: true, filledPassword: true });
+    expect(user.value).toBe('13800001234');
+    expect(pass.value).toBe('FramePassword!9');
+  });
 });

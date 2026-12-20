@@ -13,7 +13,7 @@ import {
   formatBrowserWebMcpResult,
 } from '../browser/observation/format.js';
 import type { BrowserRuntime } from '../browser/runtime/browser-runtime.js';
-import { inferTakeoverCategory } from '../browser/takeover-detection.js';
+import { detectBrowserLoginFormHints, inferTakeoverCategory } from '../browser/takeover-detection.js';
 import {
   getDefaultBrowserWorkflowStore,
   runBrowserWorkflow,
@@ -335,6 +335,7 @@ async function executeMcpRequestUser(
     url,
     observation: lastObservation,
   });
+  const formHints = detectBrowserLoginFormHints(lastObservation);
   const wait = requireBrowserAssistance(conversationId, runId, `mcp-takeover:${runId}:${browserSessionId}`, {
     browserTarget: extensionTab ? 'chrome' : undefined,
     toolSurface: 'mcp',
@@ -343,6 +344,7 @@ async function executeMcpRequestUser(
     reason,
     url,
     title,
+    ...(formHints ? { formHints } : {}),
     embeddedTab,
     extensionTab,
   });

@@ -32,6 +32,18 @@ class BrowserPreviewUnitTest {
     assertNull(status.copy(ownControl = false).vaultLease("qa", "phone"))
   }
 
+  @Test fun parsesAssistanceVaultAvailabilityAndFormHintsForChatFirstLogin() {
+    val status = parseBrowserPreviewStatus(JSONObject(
+      """{"available":true,"mode":"extension","status":"needs_user","assistanceId":"wait-12306","assistanceCategory":"login","assistanceVaultAvailable":true,"assistanceFormHints":{"hasPasswordInput":true,"hasOtpInput":false,"hasQrLoginCue":true},"url":"https://kyfw.12306.cn/otn/leftTicket/init"}""",
+    ))
+    assertTrue(status.assistanceVaultAvailable)
+    assertEquals(true, status.assistanceFormHints?.hasPasswordInput)
+    assertEquals(false, status.assistanceFormHints?.hasOtpInput)
+    assertEquals(true, status.assistanceFormHints?.hasQrLoginCue)
+    assertEquals("需要你登录 kyfw.12306.cn", resolveBrowserCardHeading(status, "kyfw.12306.cn"))
+    assertTrue(resolveBrowserCardSubtitle(status, "kyfw.12306.cn", "").contains("密码本"))
+  }
+
 
   @Test
   fun browserOutcomeStaysWithItsOriginalTurnAfterAnotherMessage() {

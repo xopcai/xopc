@@ -9,6 +9,12 @@ export type BrowserAssistanceCategory =
   | 'confirmation'
   | 'other';
 
+export interface BrowserLoginFormHints {
+  hasPasswordInput: boolean;
+  hasOtpInput: boolean;
+  hasQrLoginCue: boolean;
+}
+
 export interface BrowserTakeoverBarrier {
   category: Exclude<BrowserAssistanceCategory, 'other'>;
   /** Short machine/prompt hint explaining what was detected on the page. */
@@ -37,18 +43,13 @@ const ASSISTANT_TAKEOVER_ZH_RE = /(?:请|需要你|麻烦你|请你).{0,24}(?:�
 const ASSISTANT_TAKEOVER_EN_RE = /(?:please|need you to).{0,32}(?:sign in|log in|login|scan the qr|complete (?:the )?(?:login|sign-in|captcha|verification|2fa|mfa|payment|checkout)|enter your (?:password|credentials|verification code|otp)|take over|take control)|(?:once|after|when)\s+you(?:'ve| have)?\s+(?:signed in|logged in|completed (?:the )?(?:login|verification|captcha|payment)|finished).{0,32}(?:let me know|tell me|hand back|return control)/i;
 const ASSISTANT_BARRIER_BLOCKER_RE = /(?:需要(?:先)?(?:登录|扫码|验证|付款|支付|授权|确认)|无法(?:继续|查看|访问|查询|操作).{0,24}(?:登录|验证|验证码|权限)|未登录|登录页|滑块|验证码|二次验证|人机验证|requires?\s+(?:you\s+to\s+)?(?:sign\s*in|log\s*in|login|authentication|verification|captcha|2fa|mfa|payment)|blocked\s+by\s+(?:login|captcha|verification|paywall)|cannot\s+(?:continue|proceed|access).{0,24}(?:login|sign\s*in|verification|captcha))/i;
 
-/**
- * Detect whether a live browser observation is sitting on a user-action barrier
- * (login wall, CAPTCHA/anti-bot check, MFA/OTP prompt, or payment checkout).
- */
-export function detectBrowserTakeoverBarrier(observation?: BrowserObservation): BrowserTakeoverBarrier | undefined {
-  if (!observation) return undefined;
-  const url = observation.url || '';
-  const title = observation.title || '';
-  const excerpt = (observation.textExcerpt || '').slice(0, 2000);
-  const combined = `${title}\n${excerpt}`;
-  const nodes = observation.nodes ?? [];
+interface ObservationFormSignals extends BrowserLoginFormHints {
+  hasLoginSubmit: boolean;
+  hasPaymentControl: boolean;
+}
 
+function inspectObservationFormSignals(observation: BrowserObservation): ObservationFormSignals {
+  const nodes = observation.nodes ?? [];
   let hasPasswordInput = false;
   let hasOtpInput = false;
   let hasQrLoginCue = false;
@@ -70,6 +71,42 @@ export function detectBrowserTakeoverBarrier(observation?: BrowserObservation): 
     }
     if (PAYMENT_NODE_RE.test(label)) hasPaymentControl = true;
   }
+
+  return { hasPasswordInput, hasOtpInput, hasQrLoginCue, hasLoginSubmit, hasPaymentControl };
+}
+
+/**
+ * Inspect a browser observation for safe structural login/OTP/QR form hints
+ * used to decide whether inline chat Vault login or OTP entry can be offered.
+ */
+export function detectBrowserLoginFormHints(observation?: BrowserObservation): BrowserLoginFormHints | undefined {
+  if (!observation) return undefined;
+  const { hasPasswordInput, hasOtpInput, hasQrLoginCue } = inspectObservationFormSignals(observation);
+  const combined = `${observation.title || ''}\n${(observation.textExcerpt || '').slice(0, 2000)}`;
+  return {
+    hasPasswordInput,
+    hasOtpInput,
+    hasQrLoginCue: hasQrLoginCue || /扫码登录|二维码|scan.*qr/i.test(combined),
+  };
+}
+
+/**
+ * Detect whether a live browser observation is sitting on a user-action barrier
+ * (login wall, CAPTCHA/anti-bot check, MFA/OTP prompt, or payment checkout).
+ */
+export function detectBrowserTakeoverBarrier(observation?: BrowserObservation): BrowserTakeoverBarrier | undefined {
+  if (!observation) return undefined;
+  const url = observation.url || '';
+  const title = observation.title || '';
+  const excerpt = (observation.textExcerpt || '').slice(0, 2000);
+  const combined = `${title}\n${excerpt}`;
+  const {
+    hasPasswordInput,
+    hasOtpInput,
+    hasQrLoginCue,
+    hasLoginSubmit,
+    hasPaymentControl,
+  } = inspectObservationFormSignals(observation);
 
   // 1. CAPTCHA / anti-bot challenge
   if (CAPTCHA_URL_RE.test(url) && CAPTCHA_TEXT_RE.test(combined)) {
@@ -207,10 +244,15 @@ export function formatTakeoverNotice(params: {
     };
     const hostSuffix = safeHostLabel(params.url);
     const title = hostSuffix ? `${headline[category]}（${hostSuffix}）` : headline[category];
+    const footerZh = category === 'login'
+      ? '我已暂停操作并保留页面。你可以直接在上方安全卡片通过密码本（Vault）登录，或到浏览器完成后点击「交给助手继续」；请勿在聊天中发送密码或验证码。'
+      : category === 'mfa'
+        ? '我已暂停操作并保留页面。你可以直接在上方安全卡片填入验证码，或到浏览器完成后点击「交给助手继续」；请勿在聊天中发送密码或验证码。'
+        : '我已暂停操作并保留页面。完成后点击「交给助手继续」，请勿在聊天中发送密码或验证码。';
     const parts = [
       `**${title}**`,
       reason && reason !== headline[category] ? reason : undefined,
-      '我已暂停操作并保留页面。完成后点击「交给助手继续」，请勿在聊天中发送密码或验证码。',
+      footerZh,
     ].filter(Boolean);
     return parts.join('\n\n');
   }
@@ -226,10 +268,15 @@ export function formatTakeoverNotice(params: {
   };
   const hostSuffix = safeHostLabel(params.url);
   const title = hostSuffix ? `${headlineEn[category]} (${hostSuffix})` : headlineEn[category];
+  const footerEn = category === 'login'
+    ? 'I’ve paused and kept the page open. Sign in directly in the secure Vault card above, or complete it in the browser and hand control back to continue. Keep passwords and codes out of chat.'
+    : category === 'mfa'
+      ? 'I’ve paused and kept the page open. Enter your verification code in the secure card above, or complete it in the browser and hand control back to continue. Keep passwords and codes out of chat.'
+      : 'I’ve paused and kept the page open. When done, hand control back to continue. Keep passwords and codes out of chat.';
   const parts = [
     `**${title}**`,
     reason && reason !== headlineEn[category] ? reason : undefined,
-    'I’ve paused and kept the page open. When done, hand control back to continue. Keep passwords and codes out of chat.',
+    footerEn,
   ].filter(Boolean);
   return parts.join('\n\n');
 }
