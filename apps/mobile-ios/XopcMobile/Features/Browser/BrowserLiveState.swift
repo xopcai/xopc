@@ -20,7 +20,9 @@ struct AssistanceVaultSheetTarget: Identifiable, Equatable, Sendable {
     let mode: BrowserLiveMode
     let status: BrowserPreviewStatus
 
-    var id: String { "\(conversationID):\(assistanceID)" }
+    var id: String {
+        "\(conversationID):\(assistanceID)"
+    }
 }
 
 enum BrowserStreamPhase: Equatable, Sendable {
