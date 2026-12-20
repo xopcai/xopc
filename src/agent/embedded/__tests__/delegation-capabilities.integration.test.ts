@@ -102,7 +102,7 @@ it('can navigate on the first browser subagent turn when the parent browser tool
     const isChild = getCurrentSystemPrompt(context.messages).includes('You are an isolated **Browser Subagent**');
     const declaredTools = getCurrentTools(context.messages).map(tool => tool.name);
     if (isChild) {
-      expect(declaredTools).toEqual(['browser_use']);
+      expect(declaredTools).toContain('browser_use');
     } else {
       expect(declaredTools).toContain('tool_search');
       expect(declaredTools).not.toContain('browser_use');

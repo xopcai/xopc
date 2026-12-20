@@ -18,7 +18,7 @@ import { inspectGitRepository, runGit } from '../../execution-environments/git.j
 import { DELEGATION_CAPABILITIES, DELEGATION_TOOL_CAPABILITIES, resolveDelegationTools, protectDelegatedTool, type DelegationMode } from './delegation-policy.js';
 import { formatBrowserHostFacts, type BrowserHostFacts } from '../../browser/host-facts.js';
 import type { BrowserRuntimeProfile } from '../../browser/runtime/browser-profile.js';
-import type { BrowserPreferredTarget } from './browser/tool/schemas.js';
+import type { BrowserPreferredTarget } from '../../browser/engine/browser-session-manager.js';
 import { withBrowserWriteGuard } from '../../browser/runtime/write-guard.js';
 import { browserDelegateContext, browserSubagentRegistry } from '../../browser/subagent-registry.js';
 import type { AgentTurnPolicy } from '../orchestration/agent-turn-policy.js';
@@ -271,7 +271,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
               conversationId: browserChildId,
               transcriptRuntime: browserTranscriptRuntime,
               workspace, goal: mode === 'review'
-                ? `Independently review the actual changes. Inspect review_workspace and relevant source/tests. Report actionable defects with file and line evidence, severity and a concrete failure example. If there are no findings, state the checks and remaining uncertainty. Do not treat the parent's completion claim as evidence.\n\n${input.goal}` : input.goal,
+                ? `Independently review the actual changes. Inspect git status/diff via exec_command and relevant source/tests. Report actionable defects with file and line evidence, severity and a concrete failure example. If there are no findings, state the checks and remaining uncertainty. Do not treat the parent's completion claim as evidence.\n\n${input.goal}` : input.goal,
               context: [input.context, browserResumeHint, research ? researchResumeContext(research.checkpoint) : undefined].filter(Boolean).join('\n\n') || undefined,
               researchCheckpoint: checkpointSink, requesterConversationId: parentConversationId, allowedToolNames: tools,
               budgetTier: effectiveBudgetTier,
@@ -280,11 +280,11 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
               authorizeToolCall,
               buildChildTools: opts => {
                 const local = mode === 'implement' ? new Map(deps.buildChildTools(opts).map(tool => [tool.name, tool])) : undefined;
-                const rebound = new Set(['data_batch', 'read_file', 'grep', 'find', 'list_dir', 'review_workspace', 'code_intelligence', 'workspace_checkpoint', 'write_file', 'apply_patch', 'exec_command', 'language_diagnostics']);
+                const rebound = new Set(['read_file', 'grep', 'find', 'list_dir', 'write_file', 'apply_patch', 'exec_command']);
                 return parentTools.flatMap(tool => {
                   const candidate = local && rebound.has(tool.name) ? local.get(tool.name) : tool;
                   if (!candidate) return [];
-                  if (candidate.name === 'browser_use' && parentConversationId && browserParentRunId) {
+                  if ((candidate.name === 'browser' || candidate.name === 'browser_use') && parentConversationId && browserParentRunId) {
                     // Preview and durable assistance belong to the user's run, not the isolated model session.
                     const supportsVision = Boolean(model.input?.includes('image'));
                     return [{ ...candidate, execute: (id, args, toolSignal, onUpdate) => {
@@ -362,7 +362,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
           ? deps.getBrowserHostFacts?.(parentConversationId, browserTarget)
           : undefined;
         const browserDetails = mode === 'browser' ? result.messages.flatMap(message => {
-          if (message.role !== 'toolResult' || message.toolName !== 'browser_use') return [];
+          if (message.role !== 'toolResult' || (message.toolName !== 'browser' && message.toolName !== 'browser_use')) return [];
           const details = projectBrowserActivityDetails(message.details);
           return details ? [details] : [];
         }) : [];
@@ -426,7 +426,6 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
             waitId: assistance.waitId, browserSessionId: assistance.browserSessionId,
           } : {}),
           ...(research ? { resumeId: research.id, checkpoint: research.checkpoint, attempts: attempt, totalAttempts: research.attempts, attemptBudgets } : {}),
-          ...(result.verification ? { childVerification: result.verification } : {}),
           ...(result.status !== 'success' && result.executionSnapshot
             ? { unansweredSnapshot: { stopReason: result.stopReason, ...result.executionSnapshot } }
             : {}),

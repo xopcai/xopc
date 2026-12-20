@@ -321,18 +321,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
-    id: 'event-subscriptions',
-    samplePaths: ['/api/event-sources', '/api/sessions/session-1/event-subscriptions',
-      '/api/sessions/session-1/event-subscriptions/preview', '/api/sessions/session-1/event-subscriptions/cancel',
-      '/api/sessions/session-1/event-subscriptions/sub-1', '/api/sessions/session-1/event-subscriptions/sub-1/history'],
-    match: routeTemplates('/api/event-sources', '/api/sessions/:key/event-subscriptions',
-      '/api/sessions/:key/event-subscriptions/:id', '/api/sessions/:key/event-subscriptions/:id/history'),
-    load: async () => {
-      const { registerEventSubscriptionRoutes } = await import('./event-subscriptions.js');
-      return { register: registerEventSubscriptionRoutes };
-    },
-  },
-  {
     id: 'chat-schedules',
     samplePaths: [
       '/api/chat-schedules',
@@ -414,18 +402,10 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     samplePaths: [
       '/api/proactive/inbox',
       '/api/proactive/inbox/item-1/act',
-      '/api/proactive/subscriptions/sub-1',
     ],
     match: routeTemplates(
       '/api/proactive/inbox',
       '/api/proactive/inbox/:itemId/act',
-      '/api/proactive/digests',
-      '/api/proactive/digests/flush',
-      '/api/proactive/briefings',
-      '/api/proactive/briefings/generate',
-      '/api/proactive/signals/endpoint',
-      '/api/proactive/subscriptions',
-      '/api/proactive/subscriptions/:subscriptionId',
     ),
     load: async () => {
       const { registerProactiveRoutes } = await import('./proactive.js');
@@ -492,15 +472,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
       '/api/local-apps/app-1/records/expenses/rec-1/review',
       '/api/local-apps/app-1/records/sync',
       '/api/local-apps/app-1/records/seed',
-      '/api/local-apps/app-1/feeds',
-      '/api/local-apps/app-1/feeds/flight-watch',
-      '/api/local-apps/app-1/feeds/flight-watch/sync',
-      '/api/local-apps/app-1/recipes',
-      '/api/local-apps/app-1/recipes/draft-price-match',
-      '/api/local-apps/app-1/recipes/draft-price-match/runs',
-      '/api/local-apps/app-1/recipe-runs',
-      '/api/local-apps/app-1/decision-packs',
-      '/api/local-apps/app-1/decision-packs/dpack-1/review',
       '/api/local-apps/app-1/memory-slices',
       '/api/local-apps/app-1/blueprint/export',
       '/api/local-apps/app-1/mobile-refine',
@@ -523,15 +494,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
       '/api/local-apps/:appId/records/:collection',
       '/api/local-apps/:appId/records/:collection/:recordId',
       '/api/local-apps/:appId/records/:collection/:recordId/review',
-      '/api/local-apps/:appId/feeds',
-      '/api/local-apps/:appId/feeds/:feedId',
-      '/api/local-apps/:appId/feeds/:feedId/sync',
-      '/api/local-apps/:appId/recipes',
-      '/api/local-apps/:appId/recipes/:recipeId',
-      '/api/local-apps/:appId/recipes/:recipeId/runs',
-      '/api/local-apps/:appId/recipe-runs',
-      '/api/local-apps/:appId/decision-packs',
-      '/api/local-apps/:appId/decision-packs/:packId/review',
       '/api/local-apps/:appId/memory-slices',
       '/api/local-apps/:appId/blueprint/export',
       '/api/local-apps/:appId/mobile-refine',
@@ -1281,7 +1243,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     match: prefixPaths(
       '/api/user-model',
       '/api/knowledge-memory',
-      '/api/memory-maintenance',
       '/api/memory-learning',
       '/api/turns',
     ),

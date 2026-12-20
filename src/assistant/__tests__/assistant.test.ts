@@ -17,7 +17,6 @@ import { AgentCatalogService } from '../../agent-catalog/service.js';
 import { normalizeSpecialistRequirements } from '../../agent-matching/schema.js';
 import { matchSpecialists } from '../../agent-matching/service.js';
 import { AgentToolsFactory } from '../../agent/tools/factory.js';
-import { createDelegateTaskTool } from '../../agent/tools/delegate-task-tool.js';
 import { TaskRepository } from '../../tasks/task-repository.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
 import { taskOutcomeReferencesMediaUri } from '../../media/session-references.js';
@@ -112,17 +111,16 @@ describe('personal Agent identity', () => {
       const tools = new AgentToolsFactory({ workspace: dir, bus: {} as MessageBus,
         getCurrentContext: () => null, dispatchTaskRuns: () => {} })
         .createCoreTools({ agentId: first.agentId, conversationId: first.conversationId,
-          toolAllowlist: ['xopc_use', 'exec_command', 'delegate_task', 'read_task_result'] })
+          toolAllowlist: ['xopc_use', 'exec_command', 'delegate_task'] })
         .map(tool => tool.name);
       expect(tools).toContain('delegate_task');
-      expect(tools).toContain('read_task_result');
       expect(tools).toContain('xopc_use');
       expect(tools).toContain('exec_command');
       const ordinary = createConversation({ agentId: first.agentId }, dir).key;
       const ordinaryTools = new AgentToolsFactory({ workspace: dir, bus: {} as MessageBus,
         getCurrentContext: () => null, dispatchTaskRuns: () => {} })
         .createCoreTools({ agentId: first.agentId, conversationId: ordinary,
-          toolAllowlist: ['xopc_use', 'exec_command', 'delegate_task', 'read_task_result'] }).map(tool => tool.name);
+          toolAllowlist: ['xopc_use', 'exec_command', 'delegate_task'] }).map(tool => tool.name);
       expect(ordinaryTools).toContain('xopc_use');
       expect(ordinaryTools).toContain('exec_command');
       expect(ordinaryTools).not.toContain('delegate_task');

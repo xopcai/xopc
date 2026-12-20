@@ -49,11 +49,11 @@ export interface AuthorizationEvaluation {
 const READ_ONLY_TOOLS = new Set([
   'read_file', 'list_dir', 'list_directory', 'find', 'grep', 'repository_search',
   'web_search', 'web_fetch', 'fetch_text', 'web_extract',
-  'knowledge_search', 'knowledge_get', 'session_status', 'session_search', 'session_recall',
-  'product_search', 'user_context_search', 'user_context_get',
-  'skills_list', 'skill_view', 'tool_manual', 'clarify', 'update_plan',
-  'media_read', 'image', 'capability_catalog', 'read_task_result', 'research_checkpoint',
-  'code_intelligence', 'language_diagnostics', 'todo', 'review_workspace',
+  'memory_read', 'memory_search',
+  'session_status', 'session_search',
+  'product_search',
+  'skills_list', 'skill_view', 'clarify', 'update_plan',
+  'media_read', 'image', 'research_checkpoint',
 ]);
 
 const EXTERNAL_SEND_TOOLS = new Set(['message', 'send_media']);
@@ -182,18 +182,6 @@ export function classifyToolAction(params: {
     if (['list', 'status', 'wait'].includes(String(record.action))) {
       return { tier: 'tier0_read', summary: 'Inspect a managed job' };
     }
-  }
-
-  if (toolName === 'workspace_checkpoint') {
-    if (record.action === 'list' || record.action === 'diff') {
-      return { tier: 'tier0_read', summary: `Inspect workspace checkpoint (${String(record.action)})` };
-    }
-    return {
-      tier: 'tier1_safe',
-      summary: record.action === 'restore'
-        ? `Restore workspace checkpoint ${typeof record.checkpointId === 'string' ? record.checkpointId : ''}`.trim()
-        : 'Create workspace checkpoint',
-    };
   }
   if (toolName === 'worktree_delivery') {
     if (record.action === 'inspect') {

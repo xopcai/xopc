@@ -305,4 +305,4 @@ export type {
   MockExtensionApiOptions,
   TestGateway,
 } from './testing.js';
-export type { EventSource, SourceChange } from '../../event-center/registry.js';
+export type { EventSource, SourceChange } from '../event-source-grant.js';

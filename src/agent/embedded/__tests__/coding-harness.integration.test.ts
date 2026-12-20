@@ -1,9 +1,8 @@
-import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createAssistantMessageEventStream, getCurrentSystemPrompt, type AssistantMessage } from '@earendil-works/pi-ai';
+import { createAssistantMessageEventStream, type AssistantMessage } from '@earendil-works/pi-ai';
 import { expect, it, vi } from 'vitest';
 
 const scripted = vi.hoisted(() => ({ stream: vi.fn() }));
@@ -27,11 +26,7 @@ import { commandRegistry } from '../../commands/command-registry.js';
 import { createManagedJobTool } from '../../tools/managed-job-tool.js';
 import { InMemoryTranscriptRuntime } from '../transcript-runtime.js';
 import { evictEmbeddedSessionRunner } from '../session-runner.js';
-import { createApplyPatchTool } from '../../tools/apply-patch.js';
 import { createExecCommandTool } from '../../tools/exec-command.js';
-import { createReviewWorkspaceTool } from '../../tools/review-workspace.js';
-import { createReadFileTool } from '../../tools/read.js';
-import { createDataBatchTool } from '../../tools/dataBatch.js';
 import { createAgentTurnPolicy } from '../../orchestration/agent-turn-policy.js';
 
 it('yields a running command and a subsequent job wait when steered, then collects the same process result', async () => {
@@ -109,169 +104,6 @@ it('yields a running command and a subsequent job wait when steered, then collec
     await rm(root, { recursive: true, force: true });
   }
 }, 12_000);
-
-it('delivers batch evidence through the real session and tool-result guard in two model rounds', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'data-harness-'));
-  const conversationId = crypto.randomUUID();
-  let round = 0;
-  try {
-    await writeFile(join(root, 'a.md'), 'Alice: accessibility review');
-    await writeFile(join(root, 'b.md'), 'Bob: Friday migration');
-    scripted.stream.mockImplementation((_model, context) => {
-      const first = round++ === 0;
-      if (!first) {
-        const toolResult = context.messages.findLast((message: any) => message.role === 'toolResult' && message.toolName === 'data_batch');
-        expect(toolResult.content[0].text).toContain('Alice');
-        expect(toolResult.content[0].text).toContain('Friday');
-        expect(JSON.parse(toolResult.content[0].text).operations).toHaveLength(2);
-      }
-      const message = { role: 'assistant', api: 'openai-completions', provider: 'openai', model: 'gpt-4.1',
-        content: first ? [{ type: 'toolCall', id: 'batch', name: 'data_batch', arguments: { operations: [
-          { id: 'a', kind: 'file_read', path: 'a.md' }, { id: 'b', kind: 'file_read', path: 'b.md' },
-        ] } }] : [{ type: 'text', text: 'Alice reviews accessibility; Bob migrates on Friday.' }],
-        stopReason: first ? 'toolUse' : 'stop', timestamp: Date.now(),
-        usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-      } as AssistantMessage;
-      const stream = createAssistantMessageEventStream();
-      stream.push({ type: 'done', reason: message.stopReason as 'stop' | 'toolUse', message });
-      return stream;
-    });
-    const result = await runXopcEmbeddedTurn({ conversationId, runId: 'data-test', workspaceDir: root,
-      transcriptRuntime: new InMemoryTranscriptRuntime({ runtimeId: conversationId, cwd: root }),
-      userMessage: { role: 'user', content: 'Summarize both notes.', timestamp: Date.now() },
-      systemPrompt: 'Use the notes and cite their decisions.', modelRef: 'openai/gpt-4.1', timeoutMs: 10000,
-      model: { id: 'gpt-4.1', name: 'Test', provider: 'openai', api: 'openai-completions', baseUrl: 'https://example.invalid', reasoning: false, input: ['text'], contextWindow: 128000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
-      tools: [createReadFileTool(root), createDataBatchTool(root, () => new Set(['read_file']))],
-      turnPolicy: createAgentTurnPolicy({ maxTurns: 3 }),
-    });
-    expect(result).toMatchObject({ ok: true, lastAssistantText: 'Alice reviews accessibility; Bob migrates on Friday.' });
-    expect(round).toBe(2);
-  } finally { evictEmbeddedSessionRunner(conversationId); await rm(root, { recursive: true, force: true }); }
-}, 15000);
-
-it('runs a real AgentSession through edit, early completion, bounded repair and final evidence', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'coding-harness-'));
-  const conversationId = crypto.randomUUID();
-  const runtime = new InMemoryTranscriptRuntime({ runtimeId: conversationId, cwd: root });
-  try {
-    await writeFile(join(root, 'answer.mjs'), 'export const answer = 0;\n');
-    await writeFile(join(root, 'test.mjs'), 'import { answer } from "./answer.mjs"; import assert from "node:assert/strict"; assert.equal(answer, 42);');
-    execFileSync('git', ['init', '-q'], { cwd: root }); execFileSync('git', ['add', '.'], { cwd: root });
-    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@xopc.local', 'commit', '-qm', 'fixture'], { cwd: root });
-    const responses: AssistantMessage['content'][] = [
-      [{ type: 'toolCall', id: 'edit', name: 'apply_patch', arguments: { patch: '*** Begin Patch\n*** Update File: answer.mjs\n@@\n-export const answer = 0;\n+export const answer = 42;\n*** End Patch' } }],
-      [{ type: 'text', text: 'Done early.' }],
-      [{ type: 'toolCall', id: 'review', name: 'review_workspace', arguments: {} },
-        { type: 'toolCall', id: 'check', name: 'exec_command', arguments: { cmd: 'node --test test.mjs' } }],
-      [{ type: 'text', text: 'Verified the change.' }],
-    ];
-    scripted.stream.mockImplementation((_model, context) => {
-      if (responses.length === 3) {
-        const edited = context.messages.findLast((message: any) => message.role === 'toolResult' && message.toolName === 'apply_patch');
-        expect(edited.content).toContainEqual({ type: 'text', text: expect.stringContaining('standalone assertion test, review_workspace') });
-      }
-      if (responses.length === 1) {
-        const checked = context.messages.findLast((message: any) => message.role === 'toolResult' && message.toolName === 'exec_command');
-        expect(checked.content).toContainEqual({ type: 'text', text: 'Verification pending for current files: none.' });
-        expect(getCurrentSystemPrompt(context.messages)).toContain('give the final answer now');
-      }
-      if (responses.length === 4) expect(getCurrentSystemPrompt(context.messages)).toContain('Read the inputs named by the current request directly');
-      const content = responses.shift();
-      if (!content) throw new Error('Harness made an unexpected extra model request');
-      const message = { role: 'assistant', content, api: 'openai-completions', provider: 'openai', model: 'gpt-4.1',
-        stopReason: content.some(block => block.type === 'toolCall') ? 'toolUse' : 'stop', timestamp: Date.now(),
-        usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-      } as AssistantMessage;
-      const stream = createAssistantMessageEventStream();
-      stream.push({ type: 'start', partial: message }); stream.push({ type: 'done', reason: message.stopReason as 'stop' | 'toolUse', message });
-      return stream;
-    });
-    const events: string[] = [];
-    const applyPatch = createApplyPatchTool(root);
-    const executePatch = applyPatch.execute.bind(applyPatch);
-    applyPatch.execute = (...args) => {
-      const checkpoints = runtime.openSessionManager(root).getBranch()
-        .filter(entry => entry.type === 'custom' && entry.customType === 'coding_run_started');
-      expect(checkpoints).toHaveLength(2);
-      expect(checkpoints[0]).toMatchObject({ data: { workspaceSnapshotStarted: false } });
-      expect(checkpoints[1]).toMatchObject({ data: { workspaceSnapshotStarted: true, revision: expect.any(String) } });
-      return executePatch(...args);
-    };
-    const result = await runXopcEmbeddedTurn({ verifyChanges: true,
-      conversationId, runId: 'test-run', userMessage: { role: 'user', content: 'Fix answer.', timestamp: Date.now() },
-      model: { id: 'gpt-4.1', name: 'Test', provider: 'openai', api: 'openai-completions', baseUrl: 'https://example.invalid', reasoning: false, input: ['text'], contextWindow: 128000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }, modelRef: 'openai/gpt-4.1', systemPrompt: 'Fix and verify the code.',
-      tools: [applyPatch, createExecCommandTool(root), createReviewWorkspaceTool(root)],
-      workspaceDir: root, transcriptRuntime: runtime, timeoutMs: 10_000,
-      turnPolicy: createAgentTurnPolicy({ maxTurns: 5 }), onAgentEvent: event => events.push(event.type),
-    });
-    expect(result, JSON.stringify(result)).toMatchObject({ ok: true, lastAssistantText: 'Verified the change.' });
-    expect(responses).toHaveLength(0);
-    expect(events).toContain('turn_end'); expect(events).toContain('tool_execution_end');
-    const receipt = runtime.openSessionManager(root).getBranch().findLast(entry => entry.type === 'custom' && entry.customType === 'coding_verification');
-    expect(JSON.stringify(runtime.openSessionManager(root).getBranch())).not.toContain('xopc.execution-focus');
-    expect(receipt).toMatchObject({ data: { changed: true, evidence: expect.arrayContaining([
-      expect.objectContaining({ kind: 'check', command: 'node --test test.mjs', status: 'passed' }),
-      expect.objectContaining({ kind: 'diff-review', status: 'passed' }),
-    ]) } });
-  } finally { evictEmbeddedSessionRunner(conversationId); await rm(root, { recursive: true, force: true }); }
-}, 20_000);
-
-it('shares repeated reads and reviews in model context without rewriting their durable receipts', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'evidence-harness-'));
-  const conversationId = crypto.randomUUID();
-  const runtime = new InMemoryTranscriptRuntime({ runtimeId: conversationId, cwd: root });
-  const note = 'Relevant evidence kept in full.\n'.repeat(150);
-  try {
-    await writeFile(join(root, 'answer.mjs'), 'export const answer = 0;\n');
-    await writeFile(join(root, 'test.mjs'), 'import { answer } from "./answer.mjs"; import assert from "node:assert/strict"; assert.equal(answer, 42);');
-    execFileSync('git', ['init', '-q'], { cwd: root }); execFileSync('git', ['add', '.'], { cwd: root });
-    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@xopc.local', 'commit', '-qm', 'fixture'], { cwd: root });
-    await writeFile(join(root, 'notes.md'), note);
-    const calls = [
-      { id: 'read-first', name: 'read_file', arguments: { path: 'notes.md' } },
-      { id: 'read-latest', name: 'read_file', arguments: { path: 'notes.md' } },
-      { id: 'edit', name: 'apply_patch', arguments: { patch: '*** Begin Patch\n*** Update File: answer.mjs\n@@\n-export const answer = 0;\n+export const answer = 42;\n*** End Patch' } },
-      { id: 'review-first', name: 'review_workspace', arguments: {} },
-      { id: 'review-latest', name: 'review_workspace', arguments: {} },
-      { id: 'check', name: 'exec_command', arguments: { cmd: 'node --test test.mjs' } },
-    ];
-    let request = 0;
-    scripted.stream.mockImplementation((_model, context) => {
-      if (request === 2) expect(JSON.stringify(context.messages)).toContain('Repeated tool calls are producing no new evidence');
-      if (request === 6) {
-        const readResults = context.messages.filter((message: any) => message.role === 'toolResult' && message.toolName === 'read_file');
-        const [firstRead, latestRead] = readResults;
-        const firstReview = context.messages.find((message: any) => message.role === 'toolResult' && message.toolName === 'review_workspace');
-        expect(JSON.stringify(firstRead.content)).toContain('later retained read_file result');
-        expect(latestRead.content[0].text).toBe(note);
-        expect(JSON.stringify(firstReview.content)).toContain('last complete review in this user turn');
-        expect(getCurrentSystemPrompt(context.messages)).toContain('give the final answer now');
-      }
-      const call = calls[request++];
-      const message = { role: 'assistant', api: 'openai-completions', provider: 'openai', model: 'gpt-4.1',
-        content: call ? [{ type: 'toolCall', ...call }] : [{ type: 'text', text: 'Verified.' }],
-        stopReason: call ? 'toolUse' : 'stop', timestamp: Date.now(),
-        usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-      } as AssistantMessage;
-      const stream = createAssistantMessageEventStream();
-      stream.push({ type: 'done', reason: message.stopReason as 'stop' | 'toolUse', message });
-      return stream;
-    });
-    const result = await runXopcEmbeddedTurn({ conversationId, runId: 'evidence-test', workspaceDir: root, transcriptRuntime: runtime,
-      userMessage: { role: 'user', content: 'Inspect the notes and fix answer.', timestamp: Date.now() },
-      systemPrompt: 'Fix and verify the code.', modelRef: 'openai/gpt-4.1', verifyChanges: true, timeoutMs: 15000,
-      model: { id: 'gpt-4.1', name: 'Test', provider: 'openai', api: 'openai-completions', baseUrl: 'https://example.invalid', reasoning: false, input: ['text'], contextWindow: 128000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
-      tools: [createReadFileTool(root), createApplyPatchTool(root), createExecCommandTool(root), createReviewWorkspaceTool(root)],
-      turnPolicy: createAgentTurnPolicy({ maxTurns: 9 }),
-    });
-    expect(result, JSON.stringify(result)).toMatchObject({ ok: true, lastAssistantText: 'Verified.' });
-    expect(request).toBe(7);
-    const transcript = JSON.stringify(runtime.openSessionManager(root).getBranch());
-    expect(transcript).not.toContain('context sharing');
-    expect(transcript).not.toContain('Identical successful read');
-    expect(transcript).not.toContain('xopc.execution-focus');
-  } finally { evictEmbeddedSessionRunner(conversationId); await rm(root, { recursive: true, force: true }); }
-}, 20_000);
 
 it('enforces a child tool budget inside one parallel batch without a second runtime loop', async () => {
   const { Type } = await import('@sinclair/typebox');
@@ -399,101 +231,7 @@ it('hands off saved research after aborting a real long model request at the res
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 15_000);
 
-it('reviews prose changes without requiring shell tools or generating an assertion script', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'prose-harness-'));
-  const conversationId = crypto.randomUUID();
-  const runtime = new InMemoryTranscriptRuntime({ runtimeId: conversationId, cwd: root });
-  try {
-    await writeFile(join(root, 'report.md'), 'Old wording\n');
-    execFileSync('git', ['init', '-q'], { cwd: root });
-    execFileSync('git', ['add', '.'], { cwd: root });
-    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@xopc.local', 'commit', '-qm', 'fixture'], { cwd: root });
-    const responses: AssistantMessage['content'][] = [
-      [{ type: 'toolCall', id: 'edit-prose', name: 'apply_patch', arguments: {
-        patch: '*** Begin Patch\n*** Update File: report.md\n@@\n-Old wording\n+Clear wording\n*** End Patch',
-      } }],
-      [{ type: 'toolCall', id: 'review-prose', name: 'review_workspace', arguments: {} }],
-      [{ type: 'text', text: 'Wording updated and reviewed.' }],
-    ];
-    scripted.stream.mockImplementation((_model, context) => {
-      const prompt = getCurrentSystemPrompt(context.messages);
-      expect(prompt).not.toContain('exec_command');
-      if (responses.length === 2) {
-        expect(prompt).toContain('no assertion script is required');
-        const edited = context.messages.findLast((message: any) => message.role === 'toolResult' && message.toolName === 'apply_patch');
-        expect(edited.content).toContainEqual({ type: 'text', text: 'Verification pending for current files: review_workspace.' });
-        expect(JSON.stringify(edited.content)).not.toContain('standalone assertion test');
-      }
-      const content = responses.shift();
-      if (!content) throw new Error('Prose editing triggered an unnecessary continuation');
-      const message = { role: 'assistant', content, api: 'openai-completions', provider: 'openai', model: 'gpt-4.1',
-        stopReason: content.some(block => block.type === 'toolCall') ? 'toolUse' : 'stop', timestamp: Date.now(),
-        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-      } as AssistantMessage;
-      const stream = createAssistantMessageEventStream();
-      stream.push({ type: 'done', reason: message.stopReason as 'stop' | 'toolUse', message });
-      return stream;
-    });
-    const result = await runXopcEmbeddedTurn({ verifyChanges: true, conversationId, runId: 'prose',
-      userMessage: { role: 'user', content: 'Improve report.md wording.', timestamp: Date.now() },
-      model: { id: 'gpt-4.1', name: 'Test', provider: 'openai', api: 'openai-completions', baseUrl: 'https://example.invalid',
-        reasoning: false, input: ['text'], contextWindow: 128000, maxTokens: 4096,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
-      modelRef: 'openai/gpt-4.1', systemPrompt: 'Improve the requested wording and inspect it.',
-      tools: [createApplyPatchTool(root), createReviewWorkspaceTool(root)],
-      workspaceDir: root, transcriptRuntime: runtime, timeoutMs: 10_000,
-      turnPolicy: createAgentTurnPolicy({ maxTurns: 4 }),
-    });
-    expect(result, JSON.stringify(result)).toMatchObject({ ok: true, lastAssistantText: 'Wording updated and reviewed.' });
-    expect(responses).toHaveLength(0);
-  } finally {
-    evictEmbeddedSessionRunner(conversationId);
-    await rm(root, { recursive: true, force: true });
-  }
-}, 15000);
-
-it('projects passive prose closeout without enabling coding verification or another model turn', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'prose-closeout-'));
-  const conversationId = crypto.randomUUID();
-  const runtime = new InMemoryTranscriptRuntime({ runtimeId: conversationId, cwd: root });
-  let round = 0;
-  try {
-    await writeFile(join(root, 'note.md'), 'Old wording.\n');
-    execFileSync('git', ['init', '-q'], { cwd: root }); execFileSync('git', ['add', '.'], { cwd: root });
-    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@xopc.local', 'commit', '-qm', 'fixture'], { cwd: root });
-    scripted.stream.mockImplementation((_model, context) => {
-      round++;
-      if (round === 3) expect(getCurrentSystemPrompt(context.messages)).toContain('Document changes have been read back in full');
-      const content: AssistantMessage['content'] = round === 1
-        ? [{ type: 'toolCall', id: 'edit', name: 'apply_patch', arguments: { patch: '*** Begin Patch\n*** Update File: note.md\n@@\n-Old wording.\n+New wording.\n*** End Patch' } }]
-        : round === 2 ? [{ type: 'toolCall', id: 'inspect', name: 'read_file', arguments: { path: 'note.md' } }]
-        : [{ type: 'text', text: 'Updated and inspected the wording; no executable test was run.' }];
-      const message = { role: 'assistant', content, api: 'openai-completions', provider: 'openai', model: 'gpt-4.1',
-        stopReason: round < 3 ? 'toolUse' : 'stop', timestamp: Date.now(),
-        usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-      } as AssistantMessage;
-      const stream = createAssistantMessageEventStream();
-      stream.push({ type: 'start', partial: message }); stream.push({ type: 'done', reason: message.stopReason as 'stop' | 'toolUse', message });
-      return stream;
-    });
-    const result = await runXopcEmbeddedTurn({ verifyChanges: false,
-      conversationId, runId: 'prose-closeout', userMessage: { role: 'user', content: 'Change the wording in note.md.', timestamp: Date.now() },
-      model: { id: 'gpt-4.1', name: 'Test', provider: 'openai', api: 'openai-completions', baseUrl: 'https://example.invalid', reasoning: false, input: ['text'], contextWindow: 128000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
-      modelRef: 'openai/gpt-4.1', systemPrompt: 'Edit the requested document.', workspaceDir: root, transcriptRuntime: runtime,
-      tools: [createApplyPatchTool(root), createReadFileTool(root)], timeoutMs: 10_000,
-      turnPolicy: createAgentTurnPolicy({ maxTurns: 4 }),
-    });
-    expect(result.ok).toBe(true);
-    expect(round).toBe(3);
-    const branch = runtime.openSessionManager(root).getBranch();
-    expect(JSON.stringify(branch)).not.toContain('xopc.execution-focus');
-    expect(branch.findLast(entry => entry.type === 'custom' && entry.customType === 'coding_verification'))
-      .toMatchObject({ data: { required: false, evidence: [] } });
-  } finally { evictEmbeddedSessionRunner(conversationId); await rm(root, { recursive: true, force: true }); }
-}, 15_000);
-
-it('suspends a blocked approval request without recording a denial, execution failure or verification evidence', async () => {
+it('suspends a blocked approval request without recording a denial or execution failure', async () => {
   const { initializeTestAgentCatalog } = await import('../../../agent-catalog/test-support.js');
   const { closeXopcDatabase, createClarificationWait, ensureSessionRecord } = await import('../../../storage/sqlite/index.js');
   const root = await mkdtemp(join(tmpdir(), 'approval-harness-'));
@@ -529,8 +267,6 @@ it('suspends a blocked approval request without recording a denial, execution fa
     expect(messages.find(message => message.role === 'toolResult')).toMatchObject({
       isError: false, details: { status: 'waiting', kind: 'approval' },
     });
-    expect(runtime.openSessionManager(root).getBranch().findLast(entry => entry.type === 'custom' && entry.customType === 'coding_verification'))
-      .toMatchObject({ data: { evidence: [] } });
     const transcript = JSON.stringify(messages);
     expect(transcript).toContain('This operation has not executed.');
     expect(transcript).not.toContain('User did not approve');

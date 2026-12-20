@@ -41,7 +41,7 @@ export function originalReadAuthorizationNotice(context: CaptureScopeContext, us
       return { subject, property };
     });
   return grants.length ? 'The current author request matches a scoped original-record re-read exception for ONLY the following subject and field: '
-    + JSON.stringify(grants) + '. The derived fact remains forgotten. Use session_search for original records in other conversations, or session_recall for this conversation. '
+    + JSON.stringify(grants) + '. The derived fact remains forgotten. Use session_search for original records in other conversations, or session_search(scope="current") for this conversation. '
     + 'Missing active memory does not establish that authorized originals are unavailable. All source access checks still apply. '
     + 'Read only for this turn; do not infer missing values or save the recalled fact again.' : '';
 }

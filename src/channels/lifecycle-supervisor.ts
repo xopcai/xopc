@@ -18,7 +18,6 @@
  * Extracted from `ChannelManager` so the manager can be a thin composition root.
  */
 
-import {slackAdmission} from '../event-center/followups.js';
 import type { Config } from '../config/schema.js';
 import type { MessageBus } from '../infra/bus/index.js';
 import { resolveRoute } from '../routing/resolve-route.js';
@@ -356,7 +355,6 @@ export class ChannelLifecycleSupervisor {
         sessionModel: this.opts.getSessionModelHooks?.(),
         host: {
           resolveRoute, issuePairingChallenge, registerPairingChannelResolver,
-          ...(plugin.id==='slack'?{acceptPrivateSlackMessage:slackAdmission}:{}),
           notifyStatusChanged: () => this.opts.onStatusChanged?.(),
           warn: (message) => log.warn({ channel: plugin.id }, message),
         },

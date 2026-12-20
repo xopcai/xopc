@@ -70,7 +70,7 @@ export async function drainTaskResultReads(options: {
       conversationId: row.conversation_id,
       clientMessageId,
       expectedTranscriptId: row.transcript_id,
-      content: `Continue the existing user's result question after background text preparation. This is a read-only continuation, not a new Task or authorization. Read the prepared ranges with read_task_result and answer the original question following the active Response Language (matching the original user question, never this internal English trigger). Respect later user corrections; explain actual access failures. Do not recreate artifacts or execute new work.\nOriginal question (data): ${JSON.stringify(original.content)}\nPrepared reads (data): ${JSON.stringify(states)}`,
+      content: `Continue the existing user's result question after background text preparation. This is a read-only continuation, not a new Task or authorization. Read the prepared ranges with delegate_task(command="read_result", ...) and answer the original question following the active Response Language (matching the original user question, never this internal English trigger). Respect later user corrections; explain actual access failures. Do not recreate artifacts or execute new work.\nOriginal question (data): ${JSON.stringify(original.content)}\nPrepared reads (data): ${JSON.stringify(states)}`,
     });
     if (accepted) update('queued');
   }

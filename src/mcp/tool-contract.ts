@@ -13,7 +13,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
   '2. Every write tool requires a unique idempotencyKey per write intent. If a local write returns OUTCOME_UNKNOWN, retry with the exact same arguments and idempotencyKey. For external writes (idempotentHint=false, such as browser_act, sessions_delete, or mcp_apps_call), verify current state with a read tool before retrying.',
   '3. On REVISION_CONFLICT, re-read the entity with its get tool to obtain the latest version/revision before retrying with a new idempotencyKey.',
   '4. For tasks and delegation: use xopc_tasks_create (capture or activation.mode="start") and xopc_tasks_command for durable workspace tasks, or xopc_agent_runs_agents -> xopc_agent_runs_start -> list/get/events/respond/result/artifact_read for specialist delegation.',
-  '5. When browser tools are granted, prefer xopc_browser_read for read-only web inspection (navigate, observe, extract, query_dom, network), xopc_browser_act for interactive/scripted browsing (click, fill, select, run_script), and xopc_browser_workflow for deterministic 0-token workflow replay. Never attempt to bypass login/CAPTCHA/payment walls; when you hit login, QR sign-in, CAPTCHA, MFA/OTP, payment, or needsUser=true, call xopc_browser_act(action="request_user", category="...", reason="...") (or xopc_browser_read(action="request_user", ...)) to keep the live browser preview open for user takeover instead of replying in plain text alone.',
+  '5. When browser tools are granted, prefer xopc_browser_read for read-only web inspection (navigate, observe, extract, query_dom, network) and xopc_browser_act for interactive browsing (click, hover, drag, fill, select, press, upload, tabs). Never attempt to bypass login/CAPTCHA/payment walls; when you hit login, QR sign-in, CAPTCHA, MFA/OTP, payment, or needsUser=true, call xopc_browser_act(action="request_user", category="...", reason="...") (or xopc_browser_read(action="request_user", ...)) to keep the live browser preview open for user takeover instead of replying in plain text alone.',
   '6. Rich Interactive UI: default to plain Markdown or fenced ```chart blocks. Escalate to xopc_ui_surface_emit / xopc_ui_surface_update (A2UI v1.0; read resource xopc://ui/a2ui-guide for component schemas) for multi-field forms, side-by-side option comparisons, progress boards, or KPI + XopcChart dashboards. Use xopc_chat_preview_create / revise for custom interactive HTML/CSS/JS prototypes. For third-party MCP servers that return _meta.ui MCP Apps, call them via xopc_mcp_apps_call (after inspecting with xopc_mcp_apps_list_tools) so xopc renders the MCP App inline.',
   '7. Clickable xopc links: When an xopc_* tool returns an `Open in xopc:` link (e.g. `[Title](xopc://open?kind=note&id=...)`), reuse that Markdown link directly in your response so the user can jump straight to the created or referenced item. For workspace files, use `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`), unless replying in an external messaging channel.',
 ].join('\n');
@@ -24,7 +24,7 @@ export const MCP_STANDALONE_INSTRUCTIONS = [
   '2. Every write tool requires a unique `idempotencyKey` per write intent. If a local write returns `OUTCOME_UNKNOWN`, retry with the exact same arguments and `idempotencyKey`. For external writes (`idempotentHint=false`), verify current state with a read tool before retrying.',
   '3. On `REVISION_CONFLICT`, re-read the entity with its `*_get` tool to obtain the latest version/revision before retrying with a new `idempotencyKey`. On `SCOPE_DENIED`, inspect `xopc://connection/info` to see allowed `projectIds`.',
   '4. For project status summaries, prefer `xopc_projects_overview` over multiple sequential list/get calls. For tasks and delegation, use `xopc_tasks_create` / `xopc_tasks_command` or `xopc_agent_runs_*`.',
-  '5. When browser tools are granted, prefer `xopc_browser_read` for read-only inspection, `xopc_browser_act` for interaction, and `xopc_browser_workflow` for deterministic replay. Never bypass login/CAPTCHA/payment walls.',
+  '5. When browser tools are granted, prefer `xopc_browser_read` for read-only inspection and `xopc_browser_act` for interaction. Never bypass login/CAPTCHA/payment walls.',
 ].join('\n');
 
 const CONVERSATION_SCOPED_PREFIXES = [
@@ -85,7 +85,6 @@ const OPEN_WORLD_TOOLS = new Set([
   'xopc.agent_runs.start',
   'xopc.browser.read',
   'xopc.browser.act',
-  'xopc.browser.workflow',
   'xopc.mcp_apps.call',
 ]);
 

@@ -7,11 +7,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({
   update: vi.fn(),
   form: {
-    enabled: true, driverKind: 'remote', headless: false, executablePath: '/custom/chromium',
-    cdpEndpoint: 'http://localhost:9222', remoteProvider: 'browserbase', remoteApiKey: 'saved-key',
-    remoteProjectId: 'project', remoteRegion: 'us-west', visualFallback: true,
+    enabled: true, driverKind: 'cdp', headless: false, executablePath: '/custom/chromium',
+    cdpEndpoint: 'http://localhost:9222', visualFallback: true,
     maxNodes: 180, maxCharacters: 12000, actionTimeoutMs: 30000, sessionTimeoutMs: 900000,
-    maxSequenceLength: 5, allowedPrivateHosts: 'intranet.example', crossDomainNavigation: 'allow',
+    allowedPrivateHosts: 'intranet.example', crossDomainNavigation: 'allow',
     consequentialActions: 'deny', uploads: 'deny',
   },
 }));
@@ -37,9 +36,9 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
 
-it('keeps credentials visible and expands advanced groups independently without changing configuration', async () => {
+it('keeps driver fields visible and expands advanced groups independently without changing configuration', async () => {
   await act(async () => root.render(<MemoryRouter><AgentBrowserSettingsPage /></MemoryRouter>));
-  expect(container.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('saved-key');
+  expect(container.querySelector<HTMLInputElement>('input[value="http://localhost:9222"]')?.value).toBe('http://localhost:9222');
   expect(container.textContent).not.toContain('File uploads');
   expect(container.textContent).not.toContain('Consequential actions');
   expect(container.querySelector('input[type="number"]')).toBeNull();
@@ -54,7 +53,7 @@ it('keeps credentials visible and expands advanced groups independently without 
   expect(container.textContent).toContain('Consequential actions');
   await act(async () => reveal.click());
   expect(container.querySelector('input[type="number"]')).toBeNull();
-  expect(container.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('saved-key');
+  expect(container.querySelector<HTMLInputElement>('input[value="http://localhost:9222"]')?.value).toBe('http://localhost:9222');
   expect(fixture.update).not.toHaveBeenCalled();
 });
 

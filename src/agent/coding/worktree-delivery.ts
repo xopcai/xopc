@@ -8,8 +8,6 @@ import { inspectGitRepository } from '../../execution-environments/git.js';
 import type { ExecutionEnvironment } from '../../execution-environments/types.js';
 import { runProcessChecked } from '../../process/run-process.js';
 import { prepareSafeToolEnv } from '../sandbox/sanitize-env-vars.js';
-import { analyzeDiffTestIntegrity, type TestIntegrityReport } from './test-integrity.js';
-import { createWorkspaceCheckpoint, type WorkspaceCheckpointRecord } from './workspace-checkpoint.js';
 
 const GIT_TIMEOUT_MS = 30_000;
 
@@ -21,16 +19,13 @@ export interface WorktreeDeliveryInspectResult {
   changedFiles: string[];
   diff: string;
   truncated: boolean;
-  testIntegrity: TestIntegrityReport;
 }
 
 export interface WorktreeDeliveryApplyResult {
   environmentId: string;
   applied: boolean;
   changedFiles: string[];
-  safetyCheckpoint?: WorkspaceCheckpointRecord;
   cleanedUp: boolean;
-  testIntegrity: TestIntegrityReport;
   conflictDetail?: string;
 }
 
@@ -123,7 +118,6 @@ export async function inspectWorktreeDelivery(
   const { environment, repositoryRoot, baseSha } = await resolveOwnedWorktree(workspace, environmentId, options);
   const { patch, changedFiles } = await captureWorktreePatch(environment.rootPath, baseSha);
   const maxChars = options.maxDiffChars ?? 80_000;
-  const testIntegrity = analyzeDiffTestIntegrity(patch);
   return {
     environmentId: environment.id,
     worktreePath: environment.rootPath,
@@ -132,7 +126,6 @@ export async function inspectWorktreeDelivery(
     changedFiles,
     diff: patch.slice(0, maxChars),
     truncated: patch.length > maxChars,
-    testIntegrity,
   };
 }
 
@@ -143,7 +136,6 @@ export async function applyWorktreeDelivery(
 ): Promise<WorktreeDeliveryApplyResult> {
   const { environment, repositoryRoot, baseSha } = await resolveOwnedWorktree(workspace, environmentId, options);
   const { patch, changedFiles } = await captureWorktreePatch(environment.rootPath, baseSha);
-  const testIntegrity = analyzeDiffTestIntegrity(patch);
 
   if (!patch || changedFiles.length === 0) {
     let cleanedUp = false;
@@ -157,7 +149,6 @@ export async function applyWorktreeDelivery(
       applied: false,
       changedFiles: [],
       cleanedUp,
-      testIntegrity,
     };
   }
 
@@ -177,16 +168,9 @@ export async function applyWorktreeDelivery(
         applied: false,
         changedFiles,
         cleanedUp: false,
-        testIntegrity,
         conflictDetail: detail,
       };
     }
-
-    // Auto-create a rollback checkpoint in the parent workspace before applying.
-    const safetyCheckpoint = await createWorkspaceCheckpoint(
-      repositoryRoot,
-      `pre-worktree-apply(${environment.id.slice(0, 8)})`,
-    );
 
     await runGitEnv(repositoryRoot, ['apply', '--3way', patchFile]);
 
@@ -201,9 +185,7 @@ export async function applyWorktreeDelivery(
       environmentId: environment.id,
       applied: true,
       changedFiles,
-      safetyCheckpoint,
       cleanedUp,
-      testIntegrity,
     };
   } finally {
     await rm(tempDir, { recursive: true, force: true }).catch(() => {});

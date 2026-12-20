@@ -3,7 +3,12 @@ import { Type } from '@sinclair/typebox';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 
 import { resolveStateDir } from '../../config/paths.js';
+import type { Config } from '../../config/schema.js';
 import { createSkillConfigManager, isSkillEnabled, resolveSkillConfig } from '../skills/config.js';
+import {
+  searchSkillMarketplaces,
+  type SkillsMarketplaceSearchSource,
+} from '../skills/marketplace/search.js';
 import { resolveSkillReadablePath } from '../skills/skill-view-path.js';
 import type { SkillManager } from '../skills/skill-manager.js';
 import { truncateHead, formatSize, DEFAULT_MAX_BYTES } from './truncate.js';
@@ -15,15 +20,31 @@ const MAX_SKILLS_LIST_LIMIT = 50;
 const MAX_LIST_DESCRIPTION_CHARS = 200;
 
 const SkillsListSchema = Type.Object({
+  source: Type.Optional(
+    Type.Union([Type.Literal('installed'), Type.Literal('marketplace')], {
+      description: 'Search installed skills (default "installed") or remote skill marketplaces ("marketplace": XOPC Store, SkillHub, ClawHub, skills.sh; read-only).',
+    }),
+  ),
   query: Type.Optional(
     Type.String({
       description:
-        'Optional search keywords or natural-language query across skill name, category, tags, descriptions (en/zh-CN), and headings',
+        'Optional search keywords or natural-language query across skill name, category, tags, descriptions (en/zh-CN), and headings (required, min 2 chars when source="marketplace")',
     }),
+  ),
+  marketplaceSources: Type.Optional(
+    Type.Array(
+      Type.Union([
+        Type.Literal('store'),
+        Type.Literal('skillhub'),
+        Type.Literal('clawhub'),
+        Type.Literal('skills-sh'),
+      ]),
+      { minItems: 1, maxItems: 4, uniqueItems: true, description: 'Optional marketplace provider filter when source="marketplace".' },
+    ),
   ),
   category: Type.Optional(
     Type.String({
-      description: 'Optional category filter (e.g. "devops", "writing", or "uncategorized")',
+      description: 'Optional category filter for installed skills (e.g. "devops", "writing", or "uncategorized")',
     }),
   ),
   limit: Type.Optional(
@@ -33,7 +54,7 @@ const SkillsListSchema = Type.Object({
   ),
   offset: Type.Optional(
     Type.Number({
-      description: 'Pagination offset (default 0)',
+      description: 'Pagination offset for installed skills (default 0)',
     }),
   ),
 });
@@ -53,6 +74,13 @@ const SkillViewSchema = Type.Object({
 
 export interface SkillsToolsDeps {
   getSkillManager: () => SkillManager | undefined;
+  getConfig?: () => Config | undefined;
+  searchMarketplace?: (params: {
+    config: Config;
+    query: string;
+    sources?: SkillsMarketplaceSearchSource[];
+    limit?: number;
+  }) => Promise<Awaited<ReturnType<typeof searchSkillMarketplaces>>>;
   getProjectId?: () => string | undefined;
   getSkillIndexingContext?: () =>
     | { registeredToolNames: string[]; skillAllowlist?: string[] }
@@ -77,12 +105,64 @@ export function createSkillsListTool(deps: SkillsToolsDeps): AgentTool {
     name: 'skills_list',
     label: '📚 Skills',
     description:
-      'Search or browse available skills (name, category, and short description; supports keywords, category filter, and pagination). Use skill_view(name) to load SKILL.md or a file under references/, templates/, scripts/, or assets/.',
+      'Search or browse installed skills (default source="installed") or search remote skill marketplaces (source="marketplace": XOPC Store, SkillHub, ClawHub, skills.sh; read-only, never installs). Use skill_view(name) to load SKILL.md or supporting files.',
     parameters: SkillsListSchema,
     async execute(
       _toolCallId: string,
       params: any,
     ): Promise<AgentToolResult<{}>> {
+      const input = (params ?? {}) as {
+        source?: 'installed' | 'marketplace';
+        query?: string;
+        marketplaceSources?: SkillsMarketplaceSearchSource[];
+        category?: string;
+        limit?: number;
+        offset?: number;
+      };
+
+      if (input.source === 'marketplace') {
+        const config = deps.getConfig?.();
+        if (!config) {
+          return {
+            content: [{ type: 'text', text: JSON.stringify({ success: false, error: 'XOPC config is not available in this runtime context.' }, null, 2) }],
+            details: {},
+          };
+        }
+        const query = input.query?.trim() ?? '';
+        if (query.length < 2) {
+          return {
+            content: [{ type: 'text', text: JSON.stringify({ success: false, error: 'query must contain at least 2 characters.' }, null, 2) }],
+            details: {},
+          };
+        }
+        const search = deps.searchMarketplace ?? searchSkillMarketplaces;
+        const response = await search({
+          config,
+          query,
+          sources: input.marketplaceSources,
+          limit: Math.min(20, Math.max(1, input.limit ?? 10)),
+        });
+        const manager = deps.getSkillManager();
+        const results = response.results.map((result) => ({
+          ...result,
+          installed: Boolean(manager?.findSkill(result.name)),
+        }));
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              success: true,
+              query,
+              scoreIsHeuristic: true,
+              sources: response.sources,
+              results,
+              installationRequiresConfirmation: true,
+            }, null, 2),
+          }],
+          details: {},
+        };
+      }
+
       const mgr = deps.getSkillManager();
       if (!mgr) {
         return {
@@ -99,12 +179,6 @@ export function createSkillsListTool(deps: SkillsToolsDeps): AgentTool {
       const projectId = deps.getProjectId?.();
       skills = skills.filter(skill => !skill.origin.projectId || skill.origin.projectId === projectId);
 
-      const input = (params ?? {}) as {
-        query?: string;
-        category?: string;
-        limit?: number;
-        offset?: number;
-      };
       const result = mgr.searchSkills(skills, {
         query: input.query,
         category: input.category,

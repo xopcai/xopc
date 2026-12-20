@@ -23,12 +23,9 @@ import { RealtimeClient, RealtimeConnectionError, type RealtimeWebSocket } from 
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 import {
   DESKTOP_MANAGED_BROWSER_DESCRIPTOR,
-  EMBEDDED_BROWSER_DESCRIPTOR,
   type DesktopManagedBrowserRequest,
-  type EmbeddedBrowserCommand,
 } from '@xopcai/browser-control-contract/embedded';
 import type { EmbeddedBrowserService } from '../browser/browser-host.js';
-import { DesktopEmbeddedBrowserControlBridge, type DesktopEmbeddedBrowserSessionInfo } from '../browser/desktop-control-bridge.js';
 import { getElectronShellLanguage, showEndpointNotification } from '../ipc/system-settings-ipc.js';
 import { MIME_TYPE_BY_EXTENSION } from '../ipc/file-ipc.js';
 import { normalizeExternalHttpUrl } from '../external-url.js';
@@ -63,27 +60,13 @@ export class DesktopEndpointHost {
   private changeCapability?: (value: unknown) => Promise<DesktopCapabilitySnapshot | undefined>;
   private screenLocked = false;
   private verifiedGatewayId?: string;
-  private embeddedBrowserSession?: DesktopEmbeddedBrowserSessionInfo;
-  private readonly embeddedBridge?: DesktopEmbeddedBrowserControlBridge;
 
   constructor(private readonly options: {
     connection(): (DesktopGatewayTarget | { port: number; token: string }) | undefined;
     window(): BrowserWindow | null;
     embeddedBrowser?: EmbeddedBrowserService;
     launchSecret?: () => string | undefined;
-  }) {
-    if (options.embeddedBrowser) {
-      this.embeddedBridge = new DesktopEmbeddedBrowserControlBridge({
-        embeddedBrowser: options.embeddedBrowser,
-        window: options.window,
-        connection: options.connection,
-        launchSecret: () => options.launchSecret?.(),
-        session: () => this.embeddedBrowserSession,
-        signal: this.lifetime.signal,
-      });
-      options.embeddedBrowser.setControlBridge(this.embeddedBridge);
-    }
-  }
+  }) {}
 
   private visible(): boolean {
     const w = this.options.window();
@@ -241,8 +224,6 @@ export class DesktopEndpointHost {
     this.reenrollmentRequired = true;
     clearTimeout(this.retry);
     this.claim = undefined;
-    this.embeddedBrowserSession = undefined;
-    this.embeddedBridge?.stopAllLeases();
     this.options.embeddedBrowser?.revokeAllGrants('principal_revoked');
     this.changeCapability = undefined;
     this.client?.disconnect();
@@ -402,28 +383,6 @@ export class DesktopEndpointHost {
         },
         system: { showEndpointNotification: async (input) => showEndpointNotification(input) },
       })).filter(definition => compatibility.payload?.deviceStateToolsV1 === true || !definition.descriptor.name.includes('.device.get_')),
-      ...(embeddedBrowserSupported && this.options.embeddedBrowser && this.options.launchSecret?.() ? [{
-        descriptor: structuredClone(EMBEDDED_BROWSER_DESCRIPTOR) as any,
-        execute: async (args, context) => {
-          const host = this.options.embeddedBrowser?.getActiveHost();
-          if (!host) {
-            return {
-              content: [{
-                type: 'json' as const,
-                value: {
-                  version: 1,
-                  dispatch: 'notStarted',
-                  epoch: 0,
-                  documentGeneration: 0,
-                  result: { ok: false, error: { code: 'DRIVER_UNAVAILABLE', message: 'Embedded browser host is unavailable.' } },
-                },
-              }],
-            };
-          }
-          const reply = await host.executeEmbeddedCommand(args as unknown as EmbeddedBrowserCommand, context.signal);
-          return { content: [{ type: 'json' as const, value: reply }] };
-        },
-      }] satisfies import('@xopcai/endpoint-tools-client').EndpointToolDefinition[] : []),
       ...(this.options.embeddedBrowser && this.options.launchSecret?.() ? [{
         descriptor: structuredClone(DESKTOP_MANAGED_BROWSER_DESCRIPTOR) as any,
         execute: async (args, context) => {
@@ -562,16 +521,6 @@ export class DesktopEndpointHost {
         if (this.stopped || this.reenrollmentRequired || this.client !== realtime) return;
         const claim: EndpointTurnClaim = { type: 'endpoint', endpointId, token: turnToken };
         this.claim = claim;
-        if (gatewayId && latestConnectionInstanceId) {
-          this.embeddedBrowserSession = {
-            gatewayId,
-            principalId: identity.data.principalId,
-            privateKey: identity.privateKey,
-            claim,
-            connectionInstanceId: latestConnectionInstanceId,
-            supported: embeddedBrowserSupported,
-          };
-        }
         controller.connect(message => realtime.sendEndpointMessage(message));
         if (capabilityStore) {
           const publish = async (snapshot: DesktopCapabilitySnapshot) => {
@@ -625,8 +574,6 @@ export class DesktopEndpointHost {
       onMessage: message => { void controller.handleMessage(message); },
       onDisconnected: () => {
         this.claim = undefined;
-        this.embeddedBrowserSession = undefined;
-        this.embeddedBridge?.stopAllLeases();
         this.options.embeddedBrowser?.revokeAllGrants('endpoint_disconnected');
         this.publishFolders = undefined;
         this.changeCapability = undefined;
@@ -646,12 +593,7 @@ export class DesktopEndpointHost {
     this.stopped = true;
     this.lifetime.abort();
     clearTimeout(this.retry);
-    this.embeddedBrowserSession = undefined;
-    this.embeddedBridge?.stopAllLeases();
     this.options.embeddedBrowser?.revokeAllGrants('host_closed');
-    if (this.embeddedBridge && this.options.embeddedBrowser?.getControlBridge() === this.embeddedBridge) {
-      this.options.embeddedBrowser.setControlBridge(undefined);
-    }
     this.client?.disconnect();
     this.controller?.disconnect();
   }

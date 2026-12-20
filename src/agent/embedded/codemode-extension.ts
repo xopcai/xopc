@@ -8,8 +8,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 
 import type { EffectiveAgentConfig } from '../../agent-config/schema.js';
-import { codemodeToolCall, isCodemodeCoreRead } from '../tools/codemode-permissions.js';
-import { withDataToolPermissions } from '../tools/dataBatch.js';
+import { codemodeToolCall, isCodemodeBrowserTool, isCodemodeCoreRead } from '../tools/codemode-permissions.js';
 import { getXopcToolMetadata } from './tool-metadata.js';
 import { retainCodemodeOutput } from './codemode-output.js';
 
@@ -33,10 +32,10 @@ export function createXopcCodemodeExtension(
 ): ExtensionFactory {
   const isAllowed = (name: string) => {
     const tool = liveTools.get(name);
-    if (tool) return isCodemodeCoreRead(tool) || getXopcToolMetadata(tool)?.external?.readOnly === true;
+    if (tool) return isCodemodeCoreRead(tool) || isCodemodeBrowserTool(tool) || getXopcToolMetadata(tool)?.external?.readOnly === true;
     return name.startsWith('mcp__') || ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'].includes(name);
   };
-  const inlineReads = tools.filter(isCodemodeCoreRead).map(tool => tool.name);
+  const inlineReads = tools.filter(tool => isCodemodeCoreRead(tool) || isCodemodeBrowserTool(tool)).map(tool => tool.name);
   const execution = new AsyncLocalStorage<Execution>();
   const original = createCodemodeExtension({ mode: 'on', models: false });
 
@@ -159,15 +158,24 @@ export function createXopcCodemodeExtension(
                 callSignal.throwIfAborted();
                 running++;
                 try {
-                  return await execution.run({ parentId: id, signal: callSignal, ctx },
+                  const res = await execution.run({ parentId: id, signal: callSignal, ctx },
                     () => codemodeToolCall.run(name, () => ctx.executeTool(name, args, { ...options, signal: callSignal })));
+                  if (name === 'browser' || name === 'browser_use') {
+                    const details = res.result.details as { kind?: string; reason?: string; error?: { code?: string; message?: string } } | undefined;
+                    if (details?.kind === 'browser_assistance_required') {
+                      budgetAbort.abort(new Error(details.reason || 'Browser takeover required.'));
+                    } else if (details?.error?.code && (details.error.code === 'BLOCKED_URL' || details.error.code === 'POLICY_REQUIRES_USER' || details.error.code === 'ABORTED')) {
+                      budgetAbort.abort(new Error(`[${details.error.code}] ${details.error.message || 'Browser policy stop.'}`));
+                    }
+                  }
+                  return res;
                 } finally {
                   running--;
                   waiting.values().next().value?.();
                 }
               },
             };
-            return execution.run({ parentId: id, signal: combined, ctx }, () => withDataToolPermissions(new Set([...liveTools.keys()].filter(isAllowed)), async () => {
+            return execution.run({ parentId: id, signal: combined, ctx }, async () => {
               const result = await definition.execute(id, { ...params, code: source }, combined, onUpdate, boundedContext);
               const details = result.details as Record<string, unknown>;
               let outputPath: string | undefined;
@@ -193,7 +201,7 @@ export function createXopcCodemodeExtension(
               });
               details.fullOutputPath = outputPath;
               return { ...result, content: [...(retainedLink ? [{ type: 'text' as const, text: retainedLink }] : []), ...content] };
-            }));
+            });
           },
         });
       },

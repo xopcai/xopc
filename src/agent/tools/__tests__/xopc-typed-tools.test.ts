@@ -51,6 +51,6 @@ describe('typed xopc product tools', () => {
 
     const cmdErr = errorText('Unknown command: bogus', { mode: 'settings', command: 'bogus', dryRun: false });
     const cmdText = (cmdErr.content[0] as { text: string }).text;
-    expect(cmdText).toContain('tool_manual({ tool: "xopc_use", topic: "settings" })');
+    expect(cmdText).toContain('Valid commands for mode "settings"');
   });
 });

@@ -6,7 +6,6 @@ import { resolveEffectiveAgentProfileForSession } from '../../config/agent-profi
 import { SessionEnvironmentService } from '../../execution-environments/session-environment-service.js';
 import { readProcessStdoutSync } from '../../process/run-process.js';
 import { resolveAgentProfileDir } from '../agent-scope.js';
-import { listWorkspaceCheckpointsSync } from '../coding/workspace-checkpoint.js';
 import { prepareSafeToolEnv } from '../sandbox/sanitize-env-vars.js';
 
 const MAX_CONTEXT_CHARS = 1800;
@@ -242,8 +241,7 @@ export function readPostCompactionContext(params: {
       workspace = undefined;
     }
   }
-  const checkpointIds = params.checkpointIds
-    ?? (workspace ? listWorkspaceCheckpointsSync(workspace).map(cp => `${cp.id} (${cp.label})`) : undefined);
+  const checkpointIds = params.checkpointIds;
 
   const codingAnchor = workspace && agentId === 'coder'
     ? buildCodingPostCompactionSnapshot({

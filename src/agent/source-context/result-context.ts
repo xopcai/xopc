@@ -14,6 +14,6 @@ export function buildResultAgentContext(conversationId: string, sourceId: string
     if (selection.sourceId !== 'body' && !artifact) return null;
     return { kind: 'result', sourceId, version, title: artifact?.title ?? delivery.taskTitle,
       text: JSON.stringify({ ...selection, taskId: delivery.taskId, version,
-        guidance: 'The user selected this result. Read its exact content with read_task_result; this reference is not the full source.' }) };
+        guidance: 'The user selected this result. Read its exact content with delegate_task(command="read_result", ...); this reference is not the full source.' }) };
   } catch { return null; }
 }

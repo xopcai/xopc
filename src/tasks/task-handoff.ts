@@ -299,7 +299,7 @@ export function pinTaskHandoffReference(conversationId: string, ref: TurnContext
   const artifacts = delivery.outcome.deliverables;
   const named = artifacts.filter(item => item.title === selection.sourceId);
   const artifact = artifacts.find(item => item.artifactId === selection.sourceId) ?? (named.length === 1 ? named[0] : undefined);
-  if (artifact?.availability !== 'available') throw new Error('Select an available artifact by its exact ID from read_task_result(command="get", resultId)');
+  if (artifact?.availability !== 'available') throw new Error('Select an available artifact by its exact ID from delegate_task(command="read_result", resultAction="get", resultId)');
   return { ...ref, sourceId: resultReferenceId(delivery.deliveryId, artifact.artifactId), expectedVersion: version };
 }
 

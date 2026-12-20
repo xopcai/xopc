@@ -43,14 +43,14 @@ describe('research delegation resume', () => {
       options.researchCheckpoint.save({ findings: [finding], nextSteps: ['Check concurrency'] });
       return result('deadline_exceeded');
     } })).mockImplementationOnce(options => ({ abort() {}, run: async () => {
-      expect(options.allowedToolNames).toEqual(['knowledge_get']);
+      expect(options.allowedToolNames).toEqual(['memory_search']);
       expect(options.context).toContain('Check concurrency');
       options.researchCheckpoint.save({ findings: [], nextSteps: [] });
       return result('completed', 'success');
     } }));
     const first = await tool().execute('first', { goal: 'Research Vendor', maxAttempts: 1 });
     const input = { goal: 'Research Vendor', resumeId: first.details.resumeId };
-    expect((await tool(conversationId, ['knowledge_get']).execute('resume', input)).details.status).toBe('success');
+    expect((await tool(conversationId, ['memory_search']).execute('resume', input)).details.status).toBe('success');
     expect((await tool().execute('again', input)).details.status).toBe('success');
     expect(embedded.child).toHaveBeenCalledTimes(2);
     await expect(tool('other-conversation').execute('foreign', input)).rejects.toThrow('not found');

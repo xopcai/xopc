@@ -20,11 +20,6 @@ export interface BrowserAssistanceCheckpoint {
   url: string;
   title: string;
   formHints?: BrowserLoginFormHints;
-  embeddedTab?: {
-    tabId: string;
-    origin: string;
-    grantId?: string;
-  };
   extensionTab?: { endpointId: string; tabId: number; origin: string };
 }
 
@@ -41,7 +36,6 @@ export interface BrowserAssistance {
   queuedInputId?: string;
   taskRunId?: string;
   objectiveInputId?: string;
-  embeddedBrowserGrantId?: string;
 }
 
 export class BrowserAssistanceError extends Error {
@@ -176,18 +170,10 @@ export function cancelBrowserAssistance(conversationId: string): void {
   });
 }
 
-export function suspendEmbeddedBrowserAssistance(
-  conversationId: string,
-  runId: string,
-  checkpoint: BrowserAssistanceCheckpoint,
-): BrowserAssistance {
-  return requireBrowserAssistance(conversationId, runId, `embedded-takeover:${runId}`, checkpoint, false);
-}
-
 export function queueBrowserAssistance(
   conversationId: string,
   waitId: string,
-  options?: { embeddedBrowserGrantId?: string; resumeNote?: string },
+  options?: { resumeNote?: string },
 ): BrowserAssistance {
   return runSqliteWriteTransaction(() => {
     const wait = browserAssistance(conversationId);
@@ -197,16 +183,13 @@ export function queueBrowserAssistance(
     if (wait.status !== 'open') return wait;
     const original = (wait.objectiveInputId ? getSessionInputById(conversationId, wait.objectiveInputId) : undefined)
       ?? findSessionInputByRunId(conversationId, wait.originRunId);
-    const isEmbedded = Boolean(options?.embeddedBrowserGrantId || wait.checkpoint.embeddedTab);
     const resumeId = wait.checkpoint.resumeId;
-    const resume = !isEmbedded && resumeId && browserSubagentRegistry.get(resumeId, conversationId);
+    const resume = resumeId && browserSubagentRegistry.get(resumeId, conversationId);
     const target = wait.checkpoint.browserTarget ? `，browserTarget: "${wait.checkpoint.browserTarget}"` : '';
     const observeHint = resume
       ? `使用 delegate_subagent(mode="browser", resumeId="${resume.resumeId}"${target}) 恢复原浏览器任务，先观察当前页面，避免重复执行已完成的操作。`
       : wait.checkpoint.toolSurface === 'mcp'
       ? `请先调用 xopc_browser_read 的 observe（sessionId: "${wait.checkpoint.browserSessionId}"）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。`
-      : isEmbedded
-      ? '请先调用 browser_use 的 observe（无需传 sessionId）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。'
       : `请先调用 browser_use 的 observe（sessionId: "${wait.checkpoint.browserSessionId}"${target}）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。`;
     const resumePrefix = options?.resumeNote?.trim()
       ? options.resumeNote.trim()
@@ -234,7 +217,6 @@ export function queueBrowserAssistance(
       ...wait,
       status: 'queued',
       queuedInputId: input.id,
-      ...(options?.embeddedBrowserGrantId ? { embeddedBrowserGrantId: options.embeddedBrowserGrantId } : {}),
       version: wait.version + 1,
     };
     waits.set(conversationId, next);

@@ -101,7 +101,7 @@ export function resolveTaskHandoffResult(conversationId: string, reference: stri
   if (rows.length === 1 && rows[0]?.status === 'delivered') {
     return resolveTaskResultReference(conversationId, rows[0].delivery_id);
   }
-  throw new Error('Select a result from read_task_result(command="list", taskId) and use its exact resultId. The source is unavailable or has multiple delivered versions.');
+  throw new Error('Select a result from delegate_task(command="read_result", resultAction="list", taskId) and use its exact resultId. The source is unavailable or has multiple delivered versions.');
 }
 
 /** Retry only an exhausted delivery outbox; never reopen execution, parsing, or a historical revision. */

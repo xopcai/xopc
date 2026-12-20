@@ -13,7 +13,6 @@ metadata:
     emoji: "🎯"
     requires_tools:
       - xopc_use
-      - tool_manual
 ---
 
 # Task definition

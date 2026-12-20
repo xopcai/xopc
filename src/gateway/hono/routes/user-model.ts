@@ -22,7 +22,6 @@ import {
   searchKnowledgeItems,
 } from '../../../knowledge-memory/index.js';
 import { memoryVersion } from '../../../user-context/memory-version.js';
-import { listMemoryMaintenanceRuns } from '../../../memory-maintenance/index.js';
 import { listUnderstandingSourceGrants } from '../../../user-context/sources/repository.js';
 import { getActiveUnderstandingConsent } from '../../../user-context/sources/consent-repository.js';
 import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
@@ -280,7 +279,6 @@ export function registerUserModelRoutes(authenticated: Hono, deps: Authenticated
       assertionEdges: listUserAssertionEdges(assertions.map((item) => item.id)),
       observations: listUserModelObservations({ limit: 500 }),
       knowledge: knowledge.map(item => ({ ...item, version: memoryVersion(item) })),
-      maintenance: { lastRun: listMemoryMaintenanceRuns(1)[0] ?? null },
       counts: {
         activeAssertions: assertions.filter((item) => item.status === 'active').length,
         reviewAssertions: assertions.filter((item) => item.status === 'needs_review' || item.status === 'conflicted').length,
@@ -871,9 +869,6 @@ export function registerUserModelRoutes(authenticated: Hono, deps: Authenticated
     }
   });
 
-  authenticated.get('/api/memory-maintenance/runs', (c) => c.json({
-    runs: listMemoryMaintenanceRuns(Math.max(1, Math.min(100, Number(c.req.query('limit') ?? 20)))),
-  }));
   authenticated.get('/api/turns/:turnId/execution-context', (c) => {
     const audit = getExecutionContextAudit(c.req.param('turnId'));
     if (!audit) return c.json({ error: 'Execution context not found' }, 404);

@@ -34,7 +34,6 @@ const LOGIN_TEXT_RE = /\b(?:sign in|log in|login|forgot password|scan qr code|qr
 const PAYMENT_TEXT_RE = /\b(?:credit card|debit card|card number|cvv|cvc|place order|pay now|complete payment|billing address)\b|(?:立即支付|确认支付|付款方式|银行卡号|支付密码|微信支付|支付宝支付|收银台)/i;
 
 const PASSWORD_NODE_RE = /\b(?:password|passwd|passcode)\b|(?:密码)/i;
-const CONFIRM_PASSWORD_NODE_RE = /\b(?:confirm\s*[-_]?password|re-?enter\s*[-_]?password|repeat\s*[-_]?password|new\s*[-_]?password)\b|(?:确认密码|再次输入密码|新密码)/i;
 const OTP_NODE_RE = /\b(?:otp|one-time|verification code|sms code|2fa|auth code)\b|(?:短信验证码|动态码|验证码)/i;
 const QR_LOGIN_NODE_RE = /(?:扫码登录|二维码登录|scan.*qr|qr.*login|微信扫码|app扫码)/i;
 const LOGIN_SUBMIT_RE = /^(?:sign in|log in|login|continue with|登录|立即登录|确认登录|下一步)$/i;
@@ -45,18 +44,13 @@ const ASSISTANT_TAKEOVER_EN_RE = /(?:please|need you to).{0,32}(?:sign in|log in
 const ASSISTANT_BARRIER_BLOCKER_RE = /(?:需要(?:先)?(?:登录|扫码|验证|付款|支付|授权|确认)|无法(?:继续|查看|访问|查询|操作).{0,24}(?:登录|验证|验证码|权限)|未登录|登录页|滑块|验证码|二次验证|人机验证|requires?\s+(?:you\s+to\s+)?(?:sign\s*in|log\s*in|login|authentication|verification|captcha|2fa|mfa|payment)|blocked\s+by\s+(?:login|captcha|verification|paywall)|cannot\s+(?:continue|proceed|access).{0,24}(?:login|sign\s*in|verification|captcha))/i;
 
 interface ObservationFormSignals extends BrowserLoginFormHints {
-  passwordInputCount: number;
-  nonPasswordInputCount: number;
-  hasConfirmPassword: boolean;
   hasLoginSubmit: boolean;
   hasPaymentControl: boolean;
 }
 
 function inspectObservationFormSignals(observation: BrowserObservation): ObservationFormSignals {
   const nodes = observation.nodes ?? [];
-  let passwordInputCount = 0;
-  let nonPasswordInputCount = 0;
-  let hasConfirmPassword = false;
+  let hasPasswordInput = false;
   let hasOtpInput = false;
   let hasQrLoginCue = false;
   let hasLoginSubmit = false;
@@ -65,18 +59,14 @@ function inspectObservationFormSignals(observation: BrowserObservation): Observa
   for (const node of nodes) {
     const label = `${node.name ?? ''} ${node.description ?? ''}`.trim();
     const isInput = node.role === 'textbox' || node.role === 'searchbox' || node.role === 'spinbutton';
-    const isFormControl = isInput || node.role === 'combobox';
     if (isInput && (node.states.includes('sensitive') || PASSWORD_NODE_RE.test(label))) {
       if (OTP_NODE_RE.test(label)) {
         hasOtpInput = true;
       } else {
-        passwordInputCount += 1;
-        if (CONFIRM_PASSWORD_NODE_RE.test(label)) hasConfirmPassword = true;
+        hasPasswordInput = true;
       }
     } else if (isInput && OTP_NODE_RE.test(label)) {
       hasOtpInput = true;
-    } else if (isFormControl && node.role !== 'searchbox') {
-      nonPasswordInputCount += 1;
     }
     if (QR_LOGIN_NODE_RE.test(label)) hasQrLoginCue = true;
     if ((node.role === 'button' || node.role === 'link') && LOGIN_SUBMIT_RE.test(node.name?.trim() ?? '')) {
@@ -86,29 +76,12 @@ function inspectObservationFormSignals(observation: BrowserObservation): Observa
   }
 
   return {
-    hasPasswordInput: passwordInputCount > 0,
-    passwordInputCount,
-    nonPasswordInputCount,
-    hasConfirmPassword: hasConfirmPassword || passwordInputCount >= 2,
+    hasPasswordInput,
     hasOtpInput,
     hasQrLoginCue,
     hasLoginSubmit,
     hasPaymentControl,
   };
-}
-
-/**
- * Return true when the page looks like a multi-field form with sensitive input(s)
- * (e.g. account creation, onboarding, password setup) rather than a simple login wall.
- */
-export function isFillableSensitiveForm(observation?: BrowserObservation): boolean {
-  if (!observation) return false;
-  const signals = inspectObservationFormSignals(observation);
-  if (!signals.hasPasswordInput) return false;
-  const isMultiFieldForm = signals.hasConfirmPassword || signals.nonPasswordInputCount >= 3;
-  if (!isMultiFieldForm) return false;
-  const loginUrl = LOGIN_URL_RE.test(observation.url || '');
-  return !signals.hasQrLoginCue && !(loginUrl && signals.hasLoginSubmit);
 }
 
 /**
@@ -143,7 +116,6 @@ export function detectBrowserTakeoverBarrier(observation?: BrowserObservation): 
     hasLoginSubmit,
     hasPaymentControl,
   } = inspectObservationFormSignals(observation);
-  const multiFieldSensitiveForm = isFillableSensitiveForm(observation);
 
   // 1. CAPTCHA / anti-bot challenge
   if (CAPTCHA_URL_RE.test(url) && CAPTCHA_TEXT_RE.test(combined)) {
@@ -184,17 +156,14 @@ export function detectBrowserTakeoverBarrier(observation?: BrowserObservation): 
     };
   }
 
-  // 4. Login / QR sign-in wall (do not misclassify multi-field forms with new/confirm password inputs as login walls)
+  // 4. Login / QR sign-in wall
   const loginUrl = LOGIN_URL_RE.test(url);
   const loginText = LOGIN_TEXT_RE.test(combined);
   if (
-    !multiFieldSensitiveForm
-    && (
-      loginUrl
-      || hasPasswordInput
-      || (hasQrLoginCue && loginText)
-      || (hasLoginSubmit && loginText)
-    )
+    loginUrl
+    || hasPasswordInput
+    || (hasQrLoginCue && loginText)
+    || (hasLoginSubmit && loginText)
   ) {
     const qrMention = hasQrLoginCue || /扫码登录|二维码|scan.*qr/i.test(combined);
     return {

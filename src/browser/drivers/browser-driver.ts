@@ -35,8 +35,6 @@ export type BrowserPrimitiveInput = Exclude<
   | BrowserLiveVaultFillInput
   | BrowserLiveViewportInput
   | BrowserLiveFocusTabInput
-  | { action: 'sequence' }
-  | { action: 'run_script' }
   | { action: 'close' }
 >;
 
@@ -172,36 +170,6 @@ export interface BrowserDriver {
     approval: BrowserActionApproval;
     execute: () => Promise<BrowserControlResult>;
   } | undefined>;
-  /** Optional high-resolution viewport region screenshot for 2-stage crop-and-ground or visual_read. */
-  captureRegion?(
-    sessionId: string,
-    clip: { x: number; y: number; width: number; height: number },
-    signal?: AbortSignal,
-  ): Promise<BrowserVisual | undefined>;
-  /** Optional parallel multi-tab read-only fan-out across validated URLs in the same session context. */
-  mapUrls?(
-    sessionId: string,
-    params: {
-      urls: string[];
-      concurrency?: number;
-      selector?: string;
-      fields?: Record<string, string>;
-      limit?: number;
-      maxChars?: number;
-      query?: string;
-    },
-    signal?: AbortSignal,
-  ): Promise<Array<{
-    url: string;
-    ok: boolean;
-    finalUrl?: string;
-    title?: string;
-    text?: string;
-    items?: Array<Record<string, string>>;
-    totalMatched?: number;
-    error?: string;
-    blockedCode?: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER';
-  }>>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   createSession(sessionId: string, options?: BrowserCreateSessionOptions): Promise<void>;

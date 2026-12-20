@@ -37,7 +37,7 @@ describe('delegated capabilities', () => {
   afterAll(() => closeXopcDatabase());
 
   it('inherits available research tools and reports precise narrowing failures', () => {
-    const parent = ['read_file', 'web_search', 'web_fetch', 'web_extract', 'knowledge_get', 'skill_view', 'xopc_tool_execute', 'write_file', 'delegate_task', 'unclassified'];
+    const parent = ['read_file', 'web_search', 'web_fetch', 'web_extract', 'memory_read', 'skill_view', 'xopc_tool_execute', 'write_file', 'delegate_task', 'unclassified'];
     expect(resolveDelegationTools(parent, 'research').granted).toEqual(parent.slice(0, 7));
     expect(resolveDelegationTools(parent, 'research', ['web_search', 'browser_use', 'write_file'])).toEqual({
       granted: ['web_search'], rejected: [
@@ -58,7 +58,7 @@ describe('delegated capabilities', () => {
   });
 
   it('defaults ordinary delegation to research and reuses scoped parent tools without requiring Git', async () => {
-    const parent = ['web_search', 'knowledge_get', 'skill_view', 'xopc_tool_execute'].map(fakeTool);
+    const parent = ['web_search', 'memory_read', 'skill_view', 'xopc_tool_execute'].map(fakeTool);
     const build = vi.fn(() => []);
     const authorize = vi.fn();
     const tool = createDelegateTool({ workspace: '/tmp/non-git-research', bus: {} as MessageBus, getConfig: () => undefined,
@@ -130,11 +130,4 @@ describe('delegated capabilities', () => {
     updatePolicy('deny');
     expect(await policy.beforeToolCall(call)).toMatchObject({ block: true, reason: expect.stringContaining('deny') });
   });
-});
-
-it('delegates the batch wrapper only with underlying capabilities and confines inherited batch reads', async () => {
-  const names = ['data_batch', 'read_file', 'web_search', 'xopc_tool_execute'];
-  expect(resolveDelegationTools(names, 'custom', ['data_batch', 'web_search'], ['web_read']).granted).toEqual(['data_batch', 'web_search']);
-  expect(resolveDelegationTools(['data_batch', 'web_search'], 'inspect').granted).toEqual([]);
-  expect(resolveDelegationTools(names, 'review').granted).toEqual(['data_batch', 'read_file']);
 });

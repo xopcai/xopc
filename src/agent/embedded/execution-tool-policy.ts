@@ -10,10 +10,9 @@ import { allowsReadOnlyRetryTool } from '../../tasks/task-retry-policy.js';
 
 export const TASK_EXECUTION_TOOL_IDS: readonly string[] = ['task_collaboration', 'publish_task_result'];
 
-/** Only these 4 product tools are exclusive to the Personal Agent permanent conversation. */
+/** Only these product tools are exclusive to the Personal Agent permanent conversation. */
 export const ASSISTANT_ONLY_TOOL_IDS: ReadonlySet<string> = new Set([
   'delegate_task',
-  'read_task_result',
   'follow_up',
   'inbox',
 ]);

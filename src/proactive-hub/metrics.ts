@@ -1,5 +1,3 @@
-import { countAttentionConsumptions } from './attention-sync.js';
-import { listDailyBriefings } from './daily-briefing.js';
 import { listFocusRules } from './focus-rules.js';
 import { listAutonomyPromotions } from './graduated-autonomy.js';
 import { getProactiveHubMetrics } from './repository.js';
@@ -41,8 +39,9 @@ export function getProactivityObservabilitySnapshot(
   const promotions = listAutonomyPromotions(ownerId);
   const pendingAutonomyPromotions = promotions.filter((p) => p.status === 'pending').length;
   const acceptedAutonomyPromotions = promotions.filter((p) => p.status === 'accepted').length;
-  const briefingsGenerated = listDailyBriefings(ownerId, 30).filter((b) => b.createdAt >= sinceMs).length;
-  const crossSurfaceConsumptions = countAttentionConsumptions(ownerId, sinceMs);
+  const briefingsGenerated = 0;
+  const crossSurfaceConsumptions = 0;
+  void sinceMs;
 
   return {
     windowDays,

@@ -170,9 +170,8 @@ export function recoveryHintForXopcError(message: string, details: XopcUseDetail
   if (/unknown.*command|unsupported.*command|invalid.*command/i.test(lower)) {
     const validCommands = XOPC_USE_COMMANDS_BY_MODE[details.mode];
     const suggestion = validCommands ? formatDidYouMean(details.command, validCommands) : undefined;
-    const topic = ['agent', 'settings', 'automation'].includes(details.mode) ? `, topic: "${details.mode}"` : '';
-    const manualHint = `Check valid commands in tool_manual({ tool: "xopc_use"${topic} }).`;
-    return suggestion ? `${suggestion} ${manualHint}` : manualHint;
+    const validList = validCommands?.length ? `Valid commands for mode "${details.mode}": ${validCommands.join(', ')}.` : 'Check the registered tool schema for valid commands.';
+    return suggestion ? `${suggestion} ${validList}` : validList;
   }
   if (/not found/i.test(lower) && details.command !== 'list') {
     const inferredMode: XopcUseMode =

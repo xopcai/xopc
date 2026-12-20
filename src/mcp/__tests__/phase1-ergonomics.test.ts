@@ -62,7 +62,7 @@ describe('MCP & xopc_use Phase 1 ergonomic & security contracts', () => {
     const cmdDetails: XopcUseDetails = { mode: 'project', command: 'lst', dryRun: false };
     const cmdHint = recoveryHintForXopcError('Unsupported project command: lst', cmdDetails);
     expect(cmdHint).toContain('Did you mean: list');
-    expect(cmdHint).toContain('tool_manual');
+    expect(cmdHint).toContain('Valid commands for mode "project"');
 
     const modeDetails: XopcUseDetails = { mode: 'projct' as XopcUseDetails['mode'], command: 'list', dryRun: false };
     const modeHint = recoveryHintForXopcError('Unsupported mode: projct', modeDetails);

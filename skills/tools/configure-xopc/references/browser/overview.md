@@ -1,7 +1,6 @@
 # Browser setup
 
-Read tool_manual({tool:"xopc_use",topic:"browser_setup"}), discover xopc_use if needed, then
-call browser_setup inspect. Explain the intended outcome and carry out missing preparation
+Discover `xopc_use` if needed, then call `xopc_use` with `mode: "browser_setup"` and `command: "inspect"`. Explain the intended outcome and carry out missing preparation
 with tools; all guidance and progress in chat are ordinary text, no full settings page embedded in chat.
 
 For the user's signed-in local Chrome, read chrome-extension.md. Reuse a healthy extension

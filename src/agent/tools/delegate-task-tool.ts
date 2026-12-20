@@ -24,7 +24,10 @@ import { TaskRepository } from '../../tasks/task-repository.js';
 import { TaskCollaborationRepository } from '../../tasks/task-collaboration-repository.js';
 import { TaskOriginRepository } from '../../tasks/task-origin-repository.js';
 import { TaskResultDeliveryRepository } from '../../tasks/task-result-delivery-repository.js';
+import { readTaskResult, retryTaskResultDelivery, type TaskResultInput } from '../../tasks/result-reader/result-reader.js';
+import { waitForTaskResult } from '../../tasks/result-reader/result-read-continuations.js';
 import { buildHostPowerGuidance } from '../../gateway/desktop-power-state.js';
+import { LOCAL_READ_MAX_CHARS } from './local-read-budget.js';
 import { createXopcUseTool, type XopcUseToolDeps } from './xopc-use-tool.js';
 
 export const DELEGATE_TASK_COMMANDS = [
@@ -33,7 +36,10 @@ export const DELEGATE_TASK_COMMANDS = [
   'get',
   'list',
   'cancel',
+  'read_result',
 ] as const;
+
+const RESULT_ACTIONS = ['list', 'get', 'read', 'search', 'retry_delivery'] as const;
 
 const TASK_SECTIONS = [
   'status', 'revision', 'task', 'waits', 'runs', 'receipts', 'context',
@@ -44,24 +50,33 @@ const SOURCE_REF_KINDS = ['result', 'note', 'task', 'file'] as const;
 const DelegateTaskSchema = Type.Object({
   command: Type.String({
     enum: [...DELEGATE_TASK_COMMANDS],
-    description: 'Required. submit=escalate heavy, long-running, or tracked work to a background specialist Task; follow_up=steer running work, answer worker questions, retry/recover failed or blocked work, continue completed work in its warm session, or update notification preference; get=check live status/details; list=locate tasks; cancel=stop work.',
+    description: 'submit|follow_up|get|list|cancel|read_result.',
   }),
   requirements: Type.Optional(Type.Object({
     version: Type.Optional(Type.Literal(1)),
     summary: Type.Optional(Type.String({ maxLength: 300 })),
-    domain: Type.Optional(Type.String({ description: 'Exact declared Specialist domain for a clear automatic match. Omit when uncertain.' })),
+    domain: Type.Optional(Type.String({ description: 'Declared Specialist domain.' })),
     taskType: Type.Optional(Type.String()),
     inputKinds: Type.Optional(Type.Array(Type.String())),
     outputKinds: Type.Optional(Type.Array(Type.String())),
-    requestedAgentId: Type.Optional(Type.String({ minLength: 1, description: 'ID of the best-fit specialist Agent from the Specialists snapshot (or the specialist explicitly named by the user). Omit for general background work.' })),
+    requestedAgentId: Type.Optional(Type.String({ minLength: 1, description: 'Best-fit specialist ID from the Specialists snapshot.' })),
   }, { additionalProperties: false })),
   offset: Type.Optional(Type.Integer({ minimum: 0 })),
-  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
-  query: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: 'Search query for list.' })),
-  title: Type.Optional(Type.String({ description: 'Short task title under 60 chars.' })),
-  objective: Type.Optional(Type.String({ minLength: 1, description: 'One-sentence outcome for a new Task.' })),
-  useOriginalRequest: Type.Optional(Type.Boolean({ description: 'Preferred for speed: true copies the active user message verbatim into the Task brief so you avoid writing a long description.' })),
-  description: Type.Optional(Type.String({ minLength: 1, description: 'Concise 1–3 sentence brief only when useOriginalRequest is not self-contained; never write long outlines or specs.' })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 4000 })),
+  query: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+  resultAction: Type.Optional(Type.Unsafe<(typeof RESULT_ACTIONS)[number]>(Type.String({
+    enum: [...RESULT_ACTIONS],
+    description: 'read_result action: list|get|read|search|retry_delivery.',
+  }))),
+  resultId: Type.Optional(Type.String({ minLength: 1 })),
+  sourceId: Type.Optional(Type.String({ description: 'read_result source: "body" or artifact sourceId.' })),
+  revision: Type.Optional(Type.String()),
+  sectionId: Type.Optional(Type.String()),
+  cursor: Type.Optional(Type.String({ maxLength: 1024 })),
+  title: Type.Optional(Type.String({ description: 'Short task title (<60 chars).' })),
+  objective: Type.Optional(Type.String({ minLength: 1, description: 'One-sentence task outcome.' })),
+  useOriginalRequest: Type.Optional(Type.Boolean({ description: 'true copies the active user message verbatim into the Task brief.' })),
+  description: Type.Optional(Type.String({ minLength: 1, description: 'Brief 1–3 sentence context if useOriginalRequest is not self-contained.' })),
   taskId: Type.Optional(Type.String()),
   notificationPreference: Type.Optional(Type.Unsafe<(typeof TASK_NOTIFICATION_PREFERENCES)[number]>(Type.String({
     enum: [...TASK_NOTIFICATION_PREFERENCES],
@@ -97,7 +112,7 @@ const DelegateTaskSchema = Type.Object({
   conversationExcerpts: Type.Optional(Type.Array(Type.Object({
     entryId: Type.String({ minLength: 1, maxLength: 100 }),
     quote: Type.String({ minLength: 1, maxLength: 800 }),
-  }, { additionalProperties: false }), { maxItems: 3, description: 'Exact quotes and entry IDs from session_recall needed by submit.' })),
+  }, { additionalProperties: false }), { maxItems: 3, description: 'Exact quotes and entry IDs from session_search(scope="current") needed by submit.' })),
   idempotencyKey: Type.Optional(Type.String()),
 }, { additionalProperties: false, anyOf: [
   { properties: { command: { const: 'follow_up' } }, required: ['command', 'instruction'] },
@@ -108,6 +123,7 @@ const DelegateTaskSchema = Type.Object({
   { properties: { command: { const: 'submit' }, useOriginalRequest: { const: true } }, required: ['command', 'objective', 'useOriginalRequest'] },
   { properties: { command: { const: 'list' } } },
   { properties: { command: { enum: ['get', 'cancel'] } }, required: ['taskId'] },
+  { properties: { command: { const: 'read_result' } } },
 ] });
 
 export interface DelegateTaskToolDeps extends XopcUseToolDeps {
@@ -180,7 +196,7 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
   return {
     name: 'delegate_task',
     label: 'Personal Task',
-    description: 'Delegate long-running, specialist, or explicitly tracked work to background Tasks. Keep short interactive workflows in the current conversation.\n- submit: Prefer useOriginalRequest=true + a short objective for speed (avoid long descriptions). Pass sourceRefs for pinned inputs, and set requirements.requestedAgentId to the best-fit specialist from your Specialists snapshot (or the one named by the user), or omit it for general background work.\n- follow_up: Unified continuation for an existing Task (omit taskId when unambiguous). Automatically steers running workers, answers pending questions, retries failed or blocked runs, updates notificationPreference, or continues completed work in its warm worker session.\n- get / list / cancel: Inspect live status (section="status"), search tasks, or stop work on explicit request.',
+    description: 'Delegate long-running, specialist, or tracked work to background Tasks, and read retained Task results. Keep short interactive workflows in the current conversation.\n- submit: Prefer useOriginalRequest=true + short objective; pass sourceRefs for pinned inputs and requirements.requestedAgentId for the best-fit specialist from your Specialists snapshot.\n- follow_up: Steer running workers, answer questions, retry failed/blocked runs, update notificationPreference, or continue completed work.\n- get / list / cancel: Inspect status (section="status"), search tasks, or stop work.\n- read_result: Read/search retained results & artifacts (resultAction=list|get|read|search|retry_delivery) without creating a new Task.',
     parameters: DelegateTaskSchema,
     mutatesWorkspace: true,
     mutationScope: 'external',
@@ -217,6 +233,41 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
       const ownAgentId = deps.getCurrentAgentId?.();
       if (!conversationId || !ownAgentId || !isAssistantConversation(conversationId)) {
         throw new Error('Personal conversation context is unavailable');
+      }
+
+      if (input.command === 'read_result') {
+        signal?.throwIfAborted();
+        const action = input.resultAction ?? (input.resultId ? (input.query ? 'search' : 'read') : 'list');
+        if (action === 'retry_delivery') {
+          if (!input.resultId) throw new Error('resultId is required');
+          return { content: [{ type: 'text', text: JSON.stringify(retryTaskResultDelivery(conversationId, input.resultId)) }], details: {} };
+        }
+        const request: TaskResultInput = {
+          command: action === 'list' && input.resultId ? 'get' : action,
+          resultId: input.resultId,
+          taskId: input.taskId,
+          sourceId: input.sourceId,
+          revision: input.revision,
+          sectionId: input.sectionId,
+          query: input.query,
+          cursor: input.cursor,
+          offset: input.offset,
+          limit: input.limit,
+        };
+        let result = await readTaskResult(conversationId, request);
+        if (result.status === 'preparing') {
+          result.continuationScheduled = waitForTaskResult(conversationId, request);
+          result.guidance = result.continuationScheduled
+            ? 'This question will continue automatically here after preparation; finish this turn without polling or creating a Task.'
+            : 'Preparation continues in the background; retry this same result read later.';
+        }
+        signal?.throwIfAborted();
+        for (let limit = Math.min(request.limit ?? 4000, 4000); JSON.stringify(result).length > LOCAL_READ_MAX_CHARS && limit > 1;) {
+          limit = Math.max(1, Math.floor(limit / 2));
+          result = await readTaskResult(conversationId, { ...request, limit });
+        }
+        if (JSON.stringify(result).length > LOCAL_READ_MAX_CHARS) throw new Error('Result metadata exceeds the read budget');
+        return { content: [{ type: 'text', text: JSON.stringify(result) }], details: {} };
       }
 
       if (input.command === 'follow_up') {

@@ -3,26 +3,20 @@ import type { BrowserActivityDriver } from '@xopcai/gateway-contract';
 
 export type BrowserProfileDriverKind =
   | 'electron_managed'
-  | 'electron_embedded_tab'
   | 'chrome_extension'
   | 'chrome_attached_tab'
-  | 'remote_device'
   | 'playwright'
-  | 'cdp'
-  | 'remote_cloud';
+  | 'cdp';
 
 export type BrowserCapabilityFlag =
   | 'dom'
   | 'extract'
   | 'query_dom'
   | 'history'
-  | 'script'
   | 'network'
   | 'visual'
-  | 'visual_grounding'
   | 'tabs'
   | 'upload'
-  | 'webmcp'
   | 'takeover';
 
 export type BrowserConstraintFlag =
@@ -45,40 +39,12 @@ export interface BrowserRuntimeProfile {
 export function resolveBrowserRuntimeProfile(params: {
   driverKind?: 'playwright' | 'extension' | 'desktop';
   activityDriver?: BrowserActivityDriver;
-  configuredDriver?: 'playwright' | 'extension' | 'cdp' | 'remote';
+  configuredDriver?: 'playwright' | 'extension' | 'cdp';
   target?: BrowserTarget;
-  embeddedMode?: 'read' | 'act';
   attachedMode?: 'read' | 'act';
-  embeddedOrigin?: string;
   supportsUserTakeover?: boolean;
   isElectronManaged?: boolean;
 }): BrowserRuntimeProfile {
-  if (params.target?.kind === 'embedded_tab' || params.embeddedOrigin) {
-    return {
-      driver: 'electron_embedded_tab',
-      label: 'Electron built-in side tab (granted)',
-      capabilities: ['dom', 'takeover'],
-      constraints: [
-        ...(params.embeddedMode === 'read' ? ['read_only' as const] : []),
-        'same_origin_only',
-        'no_screenshots',
-        'no_uploads',
-        'no_tabs',
-        'consequential_denied',
-      ],
-      ...(params.embeddedOrigin ? { origin: params.embeddedOrigin } : {}),
-    };
-  }
-
-  if (params.activityDriver === 'device' || params.supportsUserTakeover === false) {
-    return {
-      driver: 'remote_device',
-      label: 'Remote paired desktop browser',
-      capabilities: ['dom', 'visual', 'tabs'],
-      constraints: ['no_uploads', 'no_takeover'],
-    };
-  }
-
   if (params.target?.kind === 'attached_tab') {
     return {
       driver: 'chrome_attached_tab',
@@ -93,7 +59,7 @@ export function resolveBrowserRuntimeProfile(params: {
     return {
       driver: 'chrome_extension',
       label: 'Chrome extension (user Chrome)',
-      capabilities: ['dom', 'extract', 'query_dom', 'history', 'script', 'visual', 'tabs', 'upload', 'takeover'],
+      capabilities: ['dom', 'extract', 'query_dom', 'history', 'visual', 'tabs', 'upload', 'takeover'],
       constraints: [],
     };
   }
@@ -102,7 +68,7 @@ export function resolveBrowserRuntimeProfile(params: {
     return {
       driver: 'electron_managed',
       label: 'Electron built-in browser',
-      capabilities: ['dom', 'extract', 'query_dom', 'history', 'script', 'network', 'visual', 'visual_grounding', 'tabs', 'upload', 'webmcp', 'takeover'],
+      capabilities: ['dom', 'extract', 'query_dom', 'history', 'network', 'visual', 'tabs', 'upload', 'takeover'],
       constraints: [],
     };
   }
@@ -111,16 +77,7 @@ export function resolveBrowserRuntimeProfile(params: {
     return {
       driver: 'cdp',
       label: 'CDP browser',
-      capabilities: ['dom', 'extract', 'query_dom', 'history', 'script', 'network', 'visual', 'visual_grounding', 'tabs', 'upload', 'webmcp', 'takeover'],
-      constraints: [],
-    };
-  }
-
-  if (params.configuredDriver === 'remote' || params.activityDriver === 'remote') {
-    return {
-      driver: 'remote_cloud',
-      label: 'Remote cloud browser',
-      capabilities: ['dom', 'extract', 'query_dom', 'history', 'script', 'network', 'visual', 'visual_grounding', 'tabs', 'webmcp', 'takeover'],
+      capabilities: ['dom', 'extract', 'query_dom', 'history', 'network', 'visual', 'tabs', 'upload', 'takeover'],
       constraints: [],
     };
   }
@@ -128,7 +85,7 @@ export function resolveBrowserRuntimeProfile(params: {
   return {
     driver: 'playwright',
     label: 'Managed Chromium browser',
-    capabilities: ['dom', 'extract', 'query_dom', 'history', 'script', 'network', 'visual', 'visual_grounding', 'tabs', 'upload', 'webmcp', 'takeover'],
+    capabilities: ['dom', 'extract', 'query_dom', 'history', 'network', 'visual', 'tabs', 'upload', 'takeover'],
     constraints: [],
   };
 }

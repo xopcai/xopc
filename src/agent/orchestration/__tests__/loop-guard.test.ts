@@ -3,8 +3,9 @@ import { detectToolLoops, type RecentToolCall } from '../loop-guard.js';
 
 const call = (revision = 'a', resultPreview = 'same'): RecentToolCall => ({ name: 'exec_command', params: { cmd: 'pnpm test' }, revision, resultPreview });
 describe('loop guard', () => {
-  it('warns about repeated failures but keeps tools available for repair', () => {
-    expect(detectToolLoops([call(), call(), call()]).injection).toContain('3 identical');
+  it('warns about repeated failures at streak >= 4 without busting cache on 2-3 retries', () => {
+    expect(detectToolLoops([call(), call(), call()]).injection).toBeNull();
+    expect(detectToolLoops([call(), call(), call(), call()]).injection).toContain('4 identical');
   });
   it('does not carry an old stalled group across progress', () => {
     expect(detectToolLoops([call(), call(), call('b')]).injection).toBeNull();
@@ -14,8 +15,12 @@ describe('loop guard', () => {
     expect(detectToolLoops([call('a', 'x'.repeat(500) + 'a'), call('a', 'x'.repeat(500) + 'b')]).injection).toBeNull();
   });
   it('ignores receipt paths and timing but preserves substantive output', () => {
-    expect(detectToolLoops([call('a', 'pass\nℹ duration_ms 12.5\nLog: /tmp/one.log'),
-      call('a', 'pass\nℹ duration_ms 31.7\nLog: /tmp/two.log')]).injection).toContain('2 identical');
+    expect(detectToolLoops([
+      call('a', 'pass\nℹ duration_ms 12.5\nLog: /tmp/one.log'),
+      call('a', 'pass\nℹ duration_ms 31.7\nLog: /tmp/two.log'),
+      call('a', 'pass\nℹ duration_ms 41.0\nLog: /tmp/three.log'),
+      call('a', 'pass\nℹ duration_ms 52.1\nLog: /tmp/four.log'),
+    ]).injection).toContain('4 identical');
     expect(detectToolLoops([call('a', 'pass\nLog: /tmp/one.log'), call('a', 'fail\nLog: /tmp/two.log')]).injection).toBeNull();
   });
   it('detects a stalled two-call cycle without treating an edit as a duplicate', () => {
@@ -40,8 +45,8 @@ describe('loop guard', () => {
     expect(cycle2.stalledStreak).toBe(6);
     expect(cycle2.escalateToClosing).toBe(true);
 
-    const shortWarn = detectToolLoops([call(), call(), call()]);
-    expect(shortWarn.stalledStreak).toBe(3);
+    const shortWarn = detectToolLoops([call(), call(), call(), call()]);
+    expect(shortWarn.stalledStreak).toBe(4);
     expect(shortWarn.escalateToClosing).toBe(false);
   });
 });

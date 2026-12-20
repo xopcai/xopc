@@ -34,8 +34,7 @@ describe('workspace revision', () => {
   });
 });
 
-it('fingerprints and reviews untracked files in a repository without a first commit', async () => {
-  const { createReviewWorkspaceTool } = await import('../../tools/review-workspace.js');
+it('fingerprints untracked files in a repository without a first commit', async () => {
   const root = await mkdtemp(join(tmpdir(), 'unborn-revision-'));
   try {
     execFileSync('git', ['init', '-q'], { cwd: root });
@@ -43,8 +42,5 @@ it('fingerprints and reviews untracked files in a repository without a first com
     expect(empty).toMatch(/^[a-f0-9]{64}$/);
     await writeFile(join(root, 'new.ts'), 'export const created = true;');
     expect(await readWorkspaceRevision(root)).not.toBe(empty);
-    const reviewed = await createReviewWorkspaceTool(root).execute('review', {});
-    expect(reviewed.details.complete).toBe(true);
-    expect((reviewed.content[0] as { text: string }).text).toContain('export const created = true;');
   } finally { await rm(root, { recursive: true, force: true }); }
 });

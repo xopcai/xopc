@@ -129,9 +129,4 @@ describe('browser readiness', () => {
     })).toBeNull();
     expect(playwrightDoctor).not.toHaveBeenCalled();
   });
-
-  it('requires remote provider credentials', async () => {
-    const error = await checkBrowserReadiness(cfg({ kind: 'remote', provider: 'browserbase' }));
-    expect(error?.hint).toMatchObject({ driver: 'remote', reason: 'remote_api_key_missing' });
-  });
 });

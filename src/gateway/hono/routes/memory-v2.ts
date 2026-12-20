@@ -234,6 +234,47 @@ export function registerMemoryV2Routes(authenticated: Hono, deps: AuthenticatedR
     return c.json({ ok: true });
   });
 
+  const getMemorySettings = () => {
+    const userContext = deps.service.currentConfig.userContext;
+    return {
+      memoryEnabled: userContext.enabled
+        && userContext.userModel.enabled
+        && userContext.knowledgeMemory.enabled,
+      showMemoryReferences: userContext.userModel.showMemoryReferences,
+      sensitiveWritePolicy: userContext.userModel.sensitiveWritePolicy,
+    };
+  };
+
+  authenticated.get('/api/memory/settings', (c) => c.json({ settings: getMemorySettings() }));
+
+  authenticated.patch('/api/memory/settings', deps.strictRateLimitMiddleware, async (c) => {
+    const input = await readJsonBody(c);
+    const memoryEnabled = input.memoryEnabled;
+    const showMemoryReferences = input.showMemoryReferences;
+    const sensitiveWritePolicy = input.sensitiveWritePolicy;
+    if ((memoryEnabled !== undefined && typeof memoryEnabled !== 'boolean')
+      || (showMemoryReferences !== undefined && typeof showMemoryReferences !== 'boolean')
+      || (sensitiveWritePolicy !== undefined && !['deny', 'confirm', 'allow'].includes(String(sensitiveWritePolicy)))
+      || (memoryEnabled === undefined && showMemoryReferences === undefined && sensitiveWritePolicy === undefined)) {
+      return c.json({ error: 'At least one valid memory setting is required' }, 400);
+    }
+    const nextConfig = structuredClone(deps.service.currentConfig);
+    if (typeof memoryEnabled === 'boolean') {
+      nextConfig.userContext.userModel.enabled = memoryEnabled;
+      nextConfig.userContext.knowledgeMemory.enabled = memoryEnabled;
+    }
+    if (typeof showMemoryReferences === 'boolean') {
+      nextConfig.userContext.userModel.showMemoryReferences = showMemoryReferences;
+    }
+    if (sensitiveWritePolicy === 'deny' || sensitiveWritePolicy === 'confirm' || sensitiveWritePolicy === 'allow') {
+      nextConfig.userContext.userModel.sensitiveWritePolicy = sensitiveWritePolicy;
+    }
+    const result = await deps.service.saveConfig(nextConfig);
+    return result.saved
+      ? c.json({ settings: getMemorySettings() })
+      : c.json({ error: result.error ?? 'Failed to save memory settings' }, 500);
+  });
+
   authenticated.get('/api/memory/export', (c) => {
     const store = getMemoryFileStore();
     const docs = store.listDocs({ includeArchive: true }).map((meta) => {

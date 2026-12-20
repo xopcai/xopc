@@ -13,13 +13,6 @@ const BrowserDriverSchema = z.discriminatedUnion('kind', [
     kind: z.literal('cdp'),
     endpoint: z.string().url(),
   }).strict(),
-  z.object({
-    kind: z.literal('remote'),
-    provider: z.enum(['browserbase', 'browser-use']),
-    apiKey: z.string().optional(),
-    projectId: z.string().optional(),
-    region: z.string().optional(),
-  }).strict(),
 ]);
 
 const BrowserHostnameSchema = z.string().min(1).refine((value) => {
@@ -69,26 +62,15 @@ export const BrowserConfigSchema = z
       /** Optional directory storing named profile storage-state files (defaults to ~/.xopc/browser-profiles). */
       dir: z.string().min(1).optional(),
     }).strict().prefault({}),
-    visualGrounder: z.object({
-      /** Dedicated vision grounding model ref (e.g. 'openrouter/bytedance/ui-tars-1.5-7b') or 'auto'. */
-      model: z.string().min(1).max(160).default('auto'),
-      /** Optional custom HTTP grounding endpoint (e.g. local UI-TARS / OmniParser v2 server). */
-      endpoint: z.string().url().optional(),
-      /** Coordinate space returned by the grounder. */
-      coordinateSpace: z.enum(['auto', 'pixels', 'normalized_1000', 'normalized_1']).default('auto'),
-    }).strict().prefault({}),
     subagent: z.object({
       /** Dedicated fast vision-capable model ref for the browser subagent (e.g. 'google/gemini-2.5-flash') or 'inherit'. */
       model: z.string().min(1).max(160).default('inherit'),
       /** Show live in-page Thinking... / cursor / Stop overlay while the browser subagent runs. */
       thinkingOverlay: z.boolean().default(true),
-      /** Prefer batching multi-step deterministic browser interactions via run_script. */
-      preferBatchScript: z.boolean().default(true),
     }).strict().prefault({}),
     limits: z.object({
       actionTimeoutMs: z.number().int().min(1_000).max(120_000).default(30_000),
       sessionTimeoutMs: z.number().int().min(60_000).max(3_600_000).default(900_000),
-      maxSequenceLength: z.number().int().min(1).max(20).default(10),
     }).strict().prefault({}),
     security: z.object({
       privateNetworks: z.literal('deny').default('deny'),

@@ -66,7 +66,6 @@ export class PendingMcpBrowserActivities {
     if (
       capabilityId !== 'xopc.browser.read'
       && capabilityId !== 'xopc.browser.act'
-      && capabilityId !== 'xopc.browser.workflow'
     ) return;
     const details = projectBrowserActivityDetails(result);
     if (details) this.pending.push({ capabilityId, idempotencyKey, details });

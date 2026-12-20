@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { createAgentTurnPolicy } from '../agent-turn-policy.js';
 import {
   computeEffectiveDelegationTokens,
   createDelegationBudgetPolicy,
@@ -45,14 +44,6 @@ describe('delegation budgets', () => {
       budget.policy.shouldStopAfterTurn(browser ? { toolResults: [] } as any : turn);
       expect(budget.policy.takeContinuationMessage?.()).toBeUndefined();
     }
-  });
-
-  it('counts underlying batch reads rather than one wrapper call', async () => {
-    const budget = createDelegationBudgetPolicy(resolveDelegationBudget(), {});
-    const expanded = createAgentTurnPolicy({ authorizeToolCall: budget.policy.beforeToolCall });
-    const args = { operations: [1, 2, 3].map(n => ({ id: String(n), kind: 'file_read', path: `file${n}` })) };
-    await expanded.beforeToolCall({ toolCall: { id: 'batch', name: 'data_batch', arguments: args }, args } as any);
-    expect(budget.snapshot().usage.toolCalls).toBe(3);
   });
 
   it('reserves one summary round and denies further tools without executing them', async () => {

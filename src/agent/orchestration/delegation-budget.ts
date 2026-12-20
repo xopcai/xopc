@@ -122,8 +122,7 @@ export function createDelegationBudgetPolicy(budget: ReturnType<typeof resolveDe
       }
       if (now() - startedAt >= limits.timeoutMs * 0.8) requestHandoff('timeout');
       if (handoffRequested && (context.toolCall.name !== 'research_checkpoint' || handoffRequestStarted)) return { block: true, reason: handoff() };
-      // The generic turn policy expands data_batch into its individual operations.
-      if (context.toolCall.name !== 'data_batch' && context.toolCall.name !== 'research_checkpoint') usage.toolCalls++;
+      if (context.toolCall.name !== 'research_checkpoint') usage.toolCalls++;
       const decision = await options.authorizeToolCall?.(context, signal);
       if (decision?.block && decision.terminate) { stopReason = 'parent_policy'; stopMessage = decision.reason; }
       return decision;

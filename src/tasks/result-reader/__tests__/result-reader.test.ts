@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { seedTestDatabase } from '../../../../test/sqlite-fixture.js';
 import { createDelegateTaskTool } from '../../../agent/tools/delegate-task-tool.js';
-import { createReadTaskResultTool } from '../../../agent/tools/read-task-result-tool.js';
 import { buildResultAgentContext } from '../../../agent/source-context/result-context.js';
 import { saveMediaBuffer, resolveMediaBufferPath } from '../../../media/store.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
@@ -75,12 +74,15 @@ describe('Personal result continuity', () => {
 
   it('scopes a list call carrying a result ID to that exact result', async () => {
     const prior = await result('Retained report');
-    const tool = createReadTaskResultTool(() => prior.conversationId);
-    const response = await tool.execute('targeted-result', { command: 'list', resultId: prior.resultId });
+    const tool = createDelegateTaskTool({
+      getCurrentConversationId: () => prior.conversationId,
+      getCurrentAgentId: () => assistantAgentId('local-owner'),
+    });
+    const response = await tool.execute('targeted-result', { command: 'read_result', resultAction: 'list', resultId: prior.resultId });
     const content = JSON.parse((response.content[0] as { text: string }).text);
     expect(content).toMatchObject({ resultId: prior.resultId, body: { sourceId: 'body' } });
     expect(content.items).toBeUndefined();
-    await expect(tool.execute('missing-result', { command: 'list', resultId: 'unknown-result' })).rejects.toThrow('unavailable');
+    await expect(tool.execute('missing-result', { command: 'read_result', resultAction: 'list', resultId: 'unknown-result' })).rejects.toThrow('unavailable');
   });
 
   it('retains full reports, finds facts beyond the chat excerpt, and reads all Unicode ranges without loss', async () => {
@@ -185,8 +187,11 @@ describe('Personal result continuity', () => {
     const r = await result('"\\\n'.repeat(10000));
     await ready(r.conversationId, { command: 'read', resultId: r.resultId });
     closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); openXopcDatabase({ path: join(root, 'xopc.db') });
-    const tool = createReadTaskResultTool(() => r.conversationId);
-    const value = await tool.execute('read', { command: 'read', resultId: r.resultId, limit: 4000 });
+    const tool = createDelegateTaskTool({
+      getCurrentConversationId: () => r.conversationId,
+      getCurrentAgentId: () => assistantAgentId('local-owner'),
+    });
+    const value = await tool.execute('read', { command: 'read_result', resultAction: 'read', resultId: r.resultId, limit: 4000 });
     const output = (value.content[0] as { text: string }).text;
     expect(output.length).toBeLessThanOrEqual(8000);
     expect(JSON.parse(output).nextCursor).toBeTruthy();

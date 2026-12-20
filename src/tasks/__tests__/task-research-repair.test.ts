@@ -294,7 +294,7 @@ describe('personal repair benchmark v1', () => {
     const call = (name: string, args: object) => ({ role: 'assistant',
       content: [{ type: 'toolCall', id: name, name, arguments: args }] });
     const failure = (name: string) => ({ role: 'toolResult', toolCallId: name, toolName: name, isError: true });
-    const batch = [call('data_batch', { operations: [] }), failure('data_batch')];
+    const batch = [call('read_file', { path: 'a.txt' }), failure('read_file')];
     const read = call('task_collaboration', { command: 'get', section: 'evidence' });
     const write = call('task_collaboration', { command: 'post', kind: 'question' });
     const materialize = call('task_collaboration', { command: 'get', section: 'source', materialize: true });

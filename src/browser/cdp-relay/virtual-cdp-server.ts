@@ -1,0 +1,451 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+import { WebSocketServer, type WebSocket } from 'ws';
+
+export interface CdpRelayTabInfo {
+  tabId: string;
+  title: string;
+  url: string;
+  active?: boolean;
+}
+
+export interface CdpRelayEvent {
+  tabId: string;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface CdpAttachedTabConstraint {
+  singleTabId: string;
+  allowedOrigin?: string;
+  readOnly?: boolean;
+}
+
+/**
+ * Minimal 6-method tab-scoped CDP adapter implemented by Electron
+ * (`webContents.debugger`) and Chrome Extension (`chrome.debugger`).
+ */
+export interface CdpTabBackend {
+  listTabs(): Promise<CdpRelayTabInfo[]>;
+  createTab(url?: string): Promise<CdpRelayTabInfo>;
+  activateTab(tabId: string): Promise<void>;
+  closeTab(tabId: string): Promise<void>;
+  sendCommand(
+    tabId: string,
+    method: string,
+    params?: Record<string, unknown>,
+  ): Promise<Record<string, unknown>>;
+  onEvent(listener: (event: CdpRelayEvent) => void): () => void;
+  getVersion?(): Promise<{ product?: string; userAgent?: string; revision?: string }>;
+}
+
+interface CdpRpcMessage {
+  id?: number;
+  method?: string;
+  params?: Record<string, unknown>;
+  sessionId?: string;
+}
+
+const READ_ONLY_BLOCKED_PREFIXES = [
+  'Input.',
+  'DOM.setFileInputFiles',
+  'DOM.setAttributeValue',
+  'DOM.setNodeValue',
+  'DOM.removeNode',
+];
+
+function safeOrigin(rawUrl: string): string | undefined {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.origin;
+  } catch {
+    // Ignore non-HTTP URLs.
+  }
+  return undefined;
+}
+
+function tokensEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Authenticated loopback-only Virtual CDP Server that presents any tab-scoped
+ * debugger backend (`webContents.debugger` or `chrome.debugger`) as a standard
+ * browser-level CDP WebSocket endpoint consumable by `chromium.connectOverCDP`.
+ */
+export class VirtualCdpServer {
+  private wss: WebSocketServer | null = null;
+  private readonly token = randomBytes(24).toString('hex');
+  private readonly clients = new Set<WebSocket>();
+  private readonly sessionToTab = new Map<string, string>();
+  private readonly tabToSession = new Map<string, string>();
+  private readonly tabToTarget = new Map<string, string>();
+  private readonly targetToTab = new Map<string, string>();
+  private readonly tabInfoCache = new Map<string, CdpRelayTabInfo>();
+  private unsubscribeEvents?: () => void;
+  private port = 0;
+
+  constructor(
+    private readonly backend: CdpTabBackend,
+    private readonly constraint?: CdpAttachedTabConstraint,
+  ) {}
+
+  get wsEndpoint(): string {
+    if (!this.port) throw new Error('VirtualCdpServer has not been started.');
+    return `ws://127.0.0.1:${this.port}/cdp?token=${this.token}`;
+  }
+
+  async start(): Promise<string> {
+    if (this.wss) return this.wsEndpoint;
+
+    this.wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>((resolve, reject) => {
+      this.wss!.once('listening', () => resolve());
+      this.wss!.once('error', reject);
+    });
+    const addr = this.wss.address();
+    if (!addr || typeof addr === 'string') {
+      throw new Error('Failed to bind VirtualCdpServer loopback port.');
+    }
+    this.port = addr.port;
+
+    this.unsubscribeEvents = this.backend.onEvent((event) => {
+      if (this.constraint && event.tabId !== this.constraint.singleTabId) return;
+      const sessionId = this.tabToSession.get(event.tabId);
+      if (!sessionId) return;
+      if (event.method === 'Page.frameNavigated') {
+        const frame = (event.params as { frame?: { parentId?: string; url?: string } } | undefined)?.frame;
+        if (frame && !frame.parentId && frame.url) {
+          const cached = this.tabInfoCache.get(event.tabId);
+          if (cached) cached.url = frame.url;
+        }
+      }
+      this.broadcast({
+        sessionId,
+        method: event.method,
+        params: event.params ?? {},
+      });
+    });
+
+    this.wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
+      if (!this.isAuthorized(req)) {
+        ws.close(1008, 'Unauthorized');
+        return;
+      }
+      this.clients.add(ws);
+      ws.on('message', (raw) => {
+        void this.handleClientMessage(ws, String(raw));
+      });
+      ws.on('close', () => {
+        this.clients.delete(ws);
+      });
+    });
+
+    return this.wsEndpoint;
+  }
+
+  async close(): Promise<void> {
+    this.unsubscribeEvents?.();
+    this.unsubscribeEvents = undefined;
+    for (const ws of this.clients) {
+      ws.close();
+    }
+    this.clients.clear();
+    if (this.wss) {
+      const server = this.wss;
+      this.wss = null;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    this.port = 0;
+  }
+
+  /** Notify connected Playwright clients when a tab closes out-of-band. */
+  notifyTabClosed(tabId: string): void {
+    const sessionId = this.tabToSession.get(tabId);
+    if (!sessionId) return;
+    const targetId = this.tabToTarget.get(tabId) ?? `page-${tabId}`;
+    this.tabToSession.delete(tabId);
+    this.sessionToTab.delete(sessionId);
+    this.tabToTarget.delete(tabId);
+    this.targetToTab.delete(targetId);
+    this.tabInfoCache.delete(tabId);
+    this.broadcast({
+      method: 'Target.detachedFromTarget',
+      params: { sessionId, targetId },
+    });
+    this.broadcast({
+      method: 'Target.targetDestroyed',
+      params: { targetId },
+    });
+  }
+
+  private isAuthorized(req: IncomingMessage): boolean {
+    try {
+      const parsed = new URL(req.url ?? '/', 'http://127.0.0.1');
+      if (parsed.pathname !== '/cdp') return false;
+      const provided = parsed.searchParams.get('token') ?? '';
+      return provided.length > 0 && tokensEqual(provided, this.token);
+    } catch {
+      return false;
+    }
+  }
+
+  private async handleClientMessage(ws: WebSocket, raw: string): Promise<void> {
+    let msg: CdpRpcMessage;
+    try {
+      msg = JSON.parse(raw) as CdpRpcMessage;
+    } catch {
+      return;
+    }
+    const { id, method, params = {}, sessionId } = msg;
+    if (typeof id !== 'number' || !method) return;
+
+    try {
+      const result = sessionId
+        ? await this.handleSessionCommand(sessionId, method, params)
+        : await this.handleBrowserCommand(ws, method, params);
+      this.send(ws, { id, ...(sessionId ? { sessionId } : {}), result });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.send(ws, {
+        id,
+        ...(sessionId ? { sessionId } : {}),
+        error: { code: -32000, message },
+      });
+    }
+  }
+
+  private async handleBrowserCommand(
+    ws: WebSocket,
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    switch (method) {
+      case 'Browser.getVersion': {
+        const ver = await this.backend.getVersion?.().catch(() => undefined);
+        return {
+          protocolVersion: '1.3',
+          product: ver?.product || 'Chrome/130.0.0.0',
+          revision: ver?.revision || 'xopc-cdp-relay',
+          userAgent: ver?.userAgent || 'Mozilla/5.0 Chrome/130.0.0.0',
+          jsVersion: '',
+        };
+      }
+
+      case 'Browser.getWindowForTarget':
+        return { windowId: 1, bounds: { left: 0, top: 0, width: 1280, height: 800, windowState: 'normal' } };
+
+      case 'Target.getBrowserContexts':
+        return { browserContextIds: [] };
+
+      case 'Target.setDiscoverTargets':
+        return {};
+
+      case 'Target.setAutoAttach': {
+        const tabs = await this.listAllowedTabs();
+        for (const tab of tabs) {
+          await this.ensureSessionAndAttach(ws, tab);
+        }
+        return {};
+      }
+
+      case 'Target.getTargets': {
+        const tabs = await this.listAllowedTabs();
+        const infos = await Promise.all(tabs.map((tab) => this.buildTargetInfo(tab)));
+        return { targetInfos: infos };
+      }
+
+      case 'Target.getTargetInfo': {
+        const targetId = typeof params.targetId === 'string' ? params.targetId : undefined;
+        const tabs = await this.listAllowedTabs();
+        const resolvedTabId = targetId ? this.targetToTab.get(targetId) : undefined;
+        const match = resolvedTabId
+          ? tabs.find((tab) => tab.tabId === resolvedTabId)
+          : tabs[0];
+        if (!match) {
+          return {
+            targetInfo: {
+              targetId: 'browser',
+              type: 'browser',
+              title: '',
+              url: '',
+              attached: true,
+              canAccessOpener: false,
+            },
+          };
+        }
+        return { targetInfo: await this.buildTargetInfo(match) };
+      }
+
+      case 'Target.attachToTarget': {
+        const targetId = String(params.targetId ?? '');
+        const tabs = await this.listAllowedTabs();
+        const resolvedTabId = this.targetToTab.get(targetId);
+        const match = tabs.find((tab) => tab.tabId === resolvedTabId || this.tabToTarget.get(tab.tabId) === targetId);
+        if (!match) throw new Error(`Target not found: ${targetId}`);
+        const sessionId = await this.ensureSessionAndAttach(ws, match);
+        return { sessionId };
+      }
+
+      case 'Target.createTarget': {
+        if (this.constraint) {
+          throw new Error('Cannot create new tabs while attached to a single user tab.');
+        }
+        const url = typeof params.url === 'string' ? params.url : undefined;
+        const tab = await this.backend.createTab(url);
+        await this.ensureSessionAndAttach(ws, tab);
+        return { targetId: await this.resolveTargetId(tab.tabId) };
+      }
+
+      case 'Target.activateTarget': {
+        const targetId = String(params.targetId ?? '');
+        const tabId = this.targetToTab.get(targetId) ?? tabIdFromTarget(targetId);
+        if (this.constraint && tabId !== this.constraint.singleTabId) {
+          throw new Error('Cannot switch tabs outside attached tab.');
+        }
+        await this.backend.activateTab(tabId);
+        return {};
+      }
+
+      case 'Target.closeTarget': {
+        if (this.constraint) {
+          throw new Error('Cannot close an attached user tab.');
+        }
+        const targetId = String(params.targetId ?? '');
+        const tabId = this.targetToTab.get(targetId) ?? tabIdFromTarget(targetId);
+        await this.backend.closeTab(tabId);
+        this.notifyTabClosed(tabId);
+        return { success: true };
+      }
+
+      case 'Target.detachFromTarget':
+      case 'Browser.setDownloadBehavior':
+      case 'Emulation.setFocusEmulationEnabled':
+        return {};
+
+      default:
+        return {};
+    }
+  }
+
+  private async handleSessionCommand(
+    sessionId: string,
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const tabId = this.sessionToTab.get(sessionId);
+    if (!tabId) throw new Error(`Unknown CDP sessionId: ${sessionId}`);
+
+    if (this.constraint) {
+      if (this.constraint.readOnly && READ_ONLY_BLOCKED_PREFIXES.some((prefix) => method.startsWith(prefix))) {
+        throw new Error(`CDP command "${method}" is blocked on read-only attached tab.`);
+      }
+      if (method === 'Page.navigate' && this.constraint.allowedOrigin) {
+        const navUrl = typeof params.url === 'string' ? params.url : '';
+        if (navUrl && safeOrigin(navUrl) !== this.constraint.allowedOrigin) {
+          throw new Error(`Navigation to "${navUrl}" is outside attached tab origin ${this.constraint.allowedOrigin}.`);
+        }
+      }
+    }
+
+    // Intercept Target.setAutoAttach inside a page session so tab-level debuggers
+    // (which do not support nested OOPIF browser target commands on some shells)
+    // do not fail Playwright's initialization sequence.
+    if (method === 'Target.setAutoAttach') {
+      try {
+        return await this.backend.sendCommand(tabId, method, params);
+      } catch {
+        return {};
+      }
+    }
+
+    return this.backend.sendCommand(tabId, method, params);
+  }
+
+  private async listAllowedTabs(): Promise<CdpRelayTabInfo[]> {
+    const tabs = await this.backend.listTabs();
+    const filtered = this.constraint
+      ? tabs.filter((tab) => tab.tabId === this.constraint!.singleTabId)
+      : tabs;
+    for (const tab of filtered) {
+      this.tabInfoCache.set(tab.tabId, tab);
+    }
+    return filtered;
+  }
+
+  private async resolveTargetId(tabId: string): Promise<string> {
+    const existing = this.tabToTarget.get(tabId);
+    if (existing) return existing;
+    try {
+      const tree = await this.backend.sendCommand(tabId, 'Page.getFrameTree', {}) as {
+        frameTree?: { frame?: { id?: string } };
+      };
+      const frameId = tree?.frameTree?.frame?.id;
+      if (frameId) {
+        this.tabToTarget.set(tabId, frameId);
+        this.targetToTab.set(frameId, tabId);
+        return frameId;
+      }
+    } catch {
+      // Fallback to synthetic target id if Page.getFrameTree is temporarily unavailable.
+    }
+    const fallback = `page-${tabId}`;
+    this.tabToTarget.set(tabId, fallback);
+    this.targetToTab.set(fallback, tabId);
+    return fallback;
+  }
+
+  private async ensureSessionAndAttach(ws: WebSocket, tab: CdpRelayTabInfo): Promise<string> {
+    this.tabInfoCache.set(tab.tabId, tab);
+    let sessionId = this.tabToSession.get(tab.tabId);
+    if (!sessionId) {
+      sessionId = `sess-${tab.tabId}`;
+      this.tabToSession.set(tab.tabId, sessionId);
+      this.sessionToTab.set(sessionId, tab.tabId);
+    }
+    const targetInfo = await this.buildTargetInfo(tab);
+    this.send(ws, {
+      method: 'Target.attachedToTarget',
+      params: {
+        sessionId,
+        targetInfo,
+        waitingForDebugger: false,
+      },
+    });
+    return sessionId;
+  }
+
+  private async buildTargetInfo(tab: CdpRelayTabInfo): Promise<Record<string, unknown>> {
+    const targetId = await this.resolveTargetId(tab.tabId);
+    return {
+      targetId,
+      type: 'page',
+      title: tab.title,
+      url: tab.url,
+      attached: true,
+      canAccessOpener: false,
+      browserContextId: 'default',
+    };
+  }
+
+  private send(ws: WebSocket, payload: Record<string, unknown>): void {
+    if (ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  }
+
+  private broadcast(payload: Record<string, unknown>): void {
+    const serialized = JSON.stringify(payload);
+    for (const ws of this.clients) {
+      if (ws.readyState === ws.OPEN) {
+        ws.send(serialized);
+      }
+    }
+  }
+}
+
+function tabIdFromTarget(targetId: string): string {
+  return targetId.startsWith('page-') ? targetId.slice(5) : targetId;
+}

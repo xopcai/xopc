@@ -53,7 +53,6 @@ describe('tool activity contract', () => {
     expect(isBrowserToolActivityId('browser_use')).toBe(true);
     expect(isBrowserToolActivityId('xopc_browser_read')).toBe(true);
     expect(isBrowserToolActivityId('xopc_browser_act')).toBe(true);
-    expect(isBrowserToolActivityId('xopc_browser_workflow')).toBe(true);
     expect(isBrowserToolActivityId('mcp__xopc__xopc_browser_act')).toBe(true);
     expect(isBrowserToolActivityId('xopc.browser.read')).toBe(true);
     expect(isBrowserToolActivityId('read_file')).toBe(false);

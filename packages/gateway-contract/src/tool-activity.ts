@@ -78,10 +78,10 @@ const TOOL_ACTIVITY_CATALOG: Readonly<Record<string, ToolActivityDefinition>> = 
   web_fetch: { category: 'web', action: 'read', source: 'internet', sensitivity: 'normal' },
   fetch_url: { category: 'web', action: 'read', source: 'internet', sensitivity: 'normal' },
   open_url: { category: 'navigation', action: 'open', source: 'internet', sensitivity: 'normal' },
+  browser: { category: 'navigation', action: 'open', source: 'internet', sensitivity: 'normal' },
   browser_use: { category: 'navigation', action: 'open', source: 'internet', sensitivity: 'normal' },
   xopc_browser_read: { category: 'navigation', action: 'open', source: 'internet', sensitivity: 'normal' },
   xopc_browser_act: { category: 'navigation', action: 'open', source: 'internet', sensitivity: 'normal' },
-  xopc_browser_workflow: { category: 'navigation', action: 'open', source: 'internet', sensitivity: 'normal' },
   grep: { category: 'code', action: 'search', source: 'workspace', sensitivity: 'normal' },
   find: { category: 'code', action: 'search', source: 'workspace', sensitivity: 'normal' },
   glob: { category: 'code', action: 'search', source: 'workspace', sensitivity: 'normal' },
@@ -112,13 +112,12 @@ export function isBrowserToolActivityId(name: string): boolean {
   const normalized = name.trim().toLowerCase().replace(/-/g, '_');
   const namespaced = normalized.split('__').at(-1) ?? normalized;
   const tail = namespaced.split('.').at(-1) ?? namespaced;
-  return tail === 'browser_use'
+  return tail === 'browser'
+    || tail === 'browser_use'
     || tail === 'xopc_browser_read'
     || tail === 'xopc_browser_act'
-    || tail === 'xopc_browser_workflow'
     || namespaced === 'xopc.browser.read'
-    || namespaced === 'xopc.browser.act'
-    || namespaced === 'xopc.browser.workflow';
+    || namespaced === 'xopc.browser.act';
 }
 
 function resolveToolActivityDefinition(name: string): ToolActivityDefinition {

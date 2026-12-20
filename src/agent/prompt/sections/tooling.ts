@@ -12,7 +12,6 @@ const ALWAYS_SHOWN_SYSTEM_TOOLS = new Set([
 
 const CORE_TOOL_ORDER = [
   'read_file',
-  'data_batch',
   'write_file',
   'apply_patch',
   'grep',
@@ -23,21 +22,17 @@ const CORE_TOOL_ORDER = [
   'web_search',
   'web_fetch',
   'web_extract',
+  'browser',
   'browser_use',
   'send_message',
   'send_media',
   'publish_artifacts',
-  'user_context_search',
-  'user_context_get',
-  'user_context_update',
-  'knowledge_search',
-  'knowledge_get',
-  'knowledge_write',
-  'session_recall',
+  'memory_write',
+  'memory_read',
+  'memory_search',
   'session_search',
   'product_search',
   'session_status',
-  'tool_manual',
   'delegate_task',
   'delegate_subagent',
   'wait_async',
@@ -45,15 +40,11 @@ const CORE_TOOL_ORDER = [
   'skills_list',
   'skill_view',
   'skill_manage',
-  'skills_marketplace_search',
-  'skill_install',
-  'todo',
   'clarify',
   'request_secret',
   'text_to_speech',
   'image',
   'image_generation',
-  'image_generate',
   'video_draft',
   'music_generation',
   'create_share',
@@ -61,50 +52,41 @@ const CORE_TOOL_ORDER = [
 
 const CORE_TOOL_SUMMARIES: Record<string, string> = {
   read_file: 'Read targeted file contents before editing',
-  data_batch: 'Batch independent reads/searches; check partial results',
   write_file: 'Create new files or complete rewrites',
   apply_patch: 'Apply source edits (`*** Begin Patch` ... `*** End Patch`)',
   grep: 'Search file contents',
   find: 'Find files by glob pattern',
   list_dir: 'List directory contents',
   exec_command: 'Run tests, checks, builds, and safe inspection commands',
-  update_plan: 'Track the current multi-step coding plan',
+  update_plan: 'Track the current multi-step plan',
   web_search: 'Search the web for facts and static docs',
   web_fetch: 'Fetch readable content from a static URL',
   web_extract: 'Extract structured content from a static URL',
+  browser: 'Run Playwright JavaScript (`page`, `vault`, `user`, `state`) in the live browser',
   browser_use: 'Operate the selected live browser or bound tab',
   send_message: 'Send messages to the current or configured channel',
   send_media: 'Send media attachments to the current channel',
   publish_artifacts: 'Publish completed requested files (cannot read/edit/execute)',
-  user_context_search: 'Search user facts, preferences, routines, and state',
-  user_context_get: 'Read one user assertion with scope/authority',
-  user_context_update: 'Apply explicit user confirmation, correction, rejection, or forget',
-  knowledge_search: 'Search project, workspace, and session knowledge',
-  knowledge_get: 'Read one knowledge item',
-  knowledge_write: 'Store scoped knowledge candidate with provenance',
-  session_recall: 'Search exact raw turns in the current session',
+  memory_write: 'Save, update, pin, or forget persistent Markdown memory notes',
+  memory_read: 'Read a Markdown memory file from ~/.xopc/memory/',
+  memory_search: 'Search Markdown memory notes across ~/.xopc/memory/',
   product_search: 'Find xopc chats, projects, tasks, or notes',
-  session_search: 'Search/read owner sessions across agents and projects',
+  session_search: 'Search/read current (scope="current") or other owner sessions across agents and projects',
   session_status: 'Show session usage/time/model state',
-  tool_manual: 'Load built-in manuals for complex tools',
   xopc_settings: 'Inspect and configure xopc settings with typed parameters and rollback',
   xopc_agent: 'List, inspect, create, or patch xopc Agents with typed parameters',
-  delegate_task: 'Create and manage persistent background tasks',
+  delegate_task: 'Create, manage, and read results of persistent background tasks',
   delegate_subagent: 'Spawn an isolated sub-agent (supports parallel calls, background:true, mode="browser" / "implement")',
   wait_async: 'Event-driven wait, status, list, or cancel for background commands and sub-agents',
   automation: 'Manage product automations (explicit local requests authorize directly)',
-  skills_list: 'List available skills',
+  skills_list: 'List installed skills or search skill marketplaces (source="marketplace")',
   skill_view: 'Load a skill SKILL.md or resource',
-  skill_manage: 'Manage skills on disk',
-  skills_marketplace_search: 'Search skills across marketplaces without installing',
-  skill_install: 'Install a requested skill from marketplace or source (explicit request is consent)',
-  todo: 'Manage in-session todos',
+  skill_manage: 'Manage and install skills (status/enable/disable/install/create/edit/patch/delete)',
   clarify: 'Ask a blocking clarification question',
   request_secret: 'Request credentials via Secret Request Card (never in plain chat)',
   text_to_speech: 'Send a standalone voice message',
   image: 'Analyze an image with vision model',
-  image_generation: 'Generate/revise images asynchronously in this conversation',
-  image_generate: 'Generate images synchronously to workspace files',
+  image_generation: 'Generate or revise images',
   music_generation: 'Create songs/music asynchronously in this conversation',
   video_draft: 'Prepare/revise a video draft for confirmation',
   create_share: 'Create a shareable link for workspace files',
@@ -194,7 +176,6 @@ export function buildToolingSection(params: {
   const hasWaitAsync = availableTools.has('wait_async');
   const delegateToolName = resolveToolName('delegate_subagent');
   const waitAsyncToolName = resolveToolName('wait_async');
-  const hasToolManual = availableTools.has('tool_manual');
   const hasRead = availableTools.has('read_file');
   const hasPatch = availableTools.has('apply_patch');
   const hasWrite = availableTools.has('write_file');
@@ -204,7 +185,7 @@ export function buildToolingSection(params: {
   const hasPlan = availableTools.has('update_plan');
   const hasPublishArtifacts = availableTools.has('publish_artifacts');
   const hasSendMedia = availableTools.has('send_media');
-  const hasImageGenerate = availableTools.has('image_generate');
+  const hasImageGeneration = availableTools.has('image_generation');
   const mediaCardTools = (['image_generation', 'music_generation', 'video_draft'] as const)
     .filter((name) => availableTools.has(name));
   const hasXopcUse = availableTools.has('xopc_use');
@@ -214,7 +195,7 @@ export function buildToolingSection(params: {
   const isExternalChannel = isExternalMessagingChannel(currentChannel);
   const isPersonalDelegating = params.promptRole === 'personal' && availableTools.has('delegate_task');
 
-  const hasBrowser = availableTools.has('browser_use');
+  const hasBrowser = availableTools.has('browser') || availableTools.has('browser_use');
   const orchestrationLines: string[] = [];
   if (hasDelegate) {
     orchestrationLines.push(
@@ -237,8 +218,8 @@ export function buildToolingSection(params: {
   return [
     '## Tooling',
     'Tool availability (filtered by policy):',
-    (hasToolSearch || availableTools.has('xopc_require_connection') || availableTools.has('browser_use'))
-      ? 'Use exact case-sensitive schema names; never probe invented names. On policy denial or missing prerequisites, state the blocker (unconnected external apps are recoverable via discovery, setup, or browser_use).'
+    (hasToolSearch || availableTools.has('xopc_require_connection') || hasBrowser)
+      ? 'Use exact case-sensitive schema names; never probe invented names. On policy denial or missing prerequisites, state the blocker (unconnected external apps are recoverable via discovery, setup, or browser).'
       : 'Use exact case-sensitive schema names; never probe invented names. Missing prerequisites: state the blocker without unrelated calls.',
     hasToolSearch ? 'Use tool_search (keywords + optional server="<name>") for discovery. Call loaded tools directly.' : '',
     availableTools.has('codemode') ? 'Prefer codemode for allowed batch reads, loops and filtering large payloads.' : '',
@@ -294,12 +275,9 @@ export function buildToolingSection(params: {
     !hasExec && (hasWrite || hasPatch)
       ? 'Without execution, inspect source and callers before editing once, and note tests could not run.'
       : '',
-    availableTools.has('review_workspace') && !isPersonalDelegating
-      ? `After code changes, use \`${resolveToolName('review_workspace')}\` to inspect the final diff.`
-      : '',
     isExternalChannel
       ? hasSendMedia
-        ? `You are replying in an external messaging channel (\`${currentChannel}\`). Do not output \`xopc://\` or \`file://\` links. To deliver a workspace file or image, send it directly with \`${resolveToolName('send_media')}\`${hasImageGenerate ? ` (\`${resolveToolName('image_generate')}\` already delivers new images)` : ''}.`
+        ? `You are replying in an external messaging channel (\`${currentChannel}\`). Do not output \`xopc://\` or \`file://\` links. To deliver a workspace file or image, send it directly with \`${resolveToolName('send_media')}\`${hasImageGeneration ? ` (\`${resolveToolName('image_generation')}\` already delivers new images)` : ''}.`
         : `You are replying in an external messaging channel (\`${currentChannel}\`). Do not output \`xopc://\` or \`file://\` links.`
       : (hasWrite || hasExec)
         ? 'Link delivered workspace files with `xopc://workspace/file?path=<workspace-relative-path>` (URL-encoded; never invent HTTP or `file://` URLs).'
@@ -311,9 +289,6 @@ export function buildToolingSection(params: {
       : '',
     hasPlan && !isPersonalDelegating
       ? `Use \`${planToolName}\` for multi-step coding work (one active step at a time).`
-      : '',
-    hasToolManual
-      ? 'Read the relevant `tool_manual` topic when the workflow or arguments are unclear.'
       : '',
     ...orchestrationLines,
   ]

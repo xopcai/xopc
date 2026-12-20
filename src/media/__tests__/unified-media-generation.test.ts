@@ -80,7 +80,7 @@ describe('unified media generation across channels', () => {
     }
   });
 
-  it('keeps synchronous image_generate and omits async media tools for cli, cron, heartbeat, and automationSetup sessions', () => {
+  it('keeps synchronous image_generation and omits async media tools for cli, cron, heartbeat, and automationSetup sessions', () => {
     const cases = [
       createConversation({ agentId: 'main', sourceChannel: 'cli', sessionType: 'chat' }, dir),
       createConversation({ agentId: 'main', sourceChannel: 'webchat', sessionType: 'cron' }, dir),
@@ -90,8 +90,8 @@ describe('unified media generation across channels', () => {
     for (const conv of cases) {
       const factory = createFactory(dir);
       const names = factory.createCoreTools({ conversationId: conv.key, agentId: 'main' }).map(tool => tool.name);
-      expect(names).toContain('image_generate');
-      expect(names).not.toContain('image_generation');
+      expect(names).toContain('image_generation');
+      expect(names).not.toContain('image_generate');
       expect(names).not.toContain('music_generation');
       expect(names).not.toContain('video_draft');
     }

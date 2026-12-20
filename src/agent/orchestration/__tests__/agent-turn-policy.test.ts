@@ -34,18 +34,6 @@ describe('agent turn policy', () => {
       .toEqual(['xopc_tool_execute', 'cli:wecom:doc.search']);
   });
 
-  it('applies underlying tool approvals and limits to every batch access', async () => {
-    const authorize = vi.fn().mockResolvedValue(undefined);
-    const policy = createAgentTurnPolicy({ resolveToolLimit: name => name === 'read_file' ? { id: name, maxCalls: 1 } : undefined, authorizeToolCall: authorize });
-    const context = { ...beforeContext('data_batch'), args: { operations: [
-      { id: 'a', kind: 'file_read', path: 'a.md' },
-      { id: 'b', kind: 'file_read', path: 'b.md' },
-    ] } };
-    expect(await policy.beforeToolCall(context)).toMatchObject({ block: true, reason: expect.stringContaining('read_file') });
-    expect(authorize.mock.calls.map(([call]) => call.toolCall.name)).toEqual(['data_batch', 'read_file']);
-    const deny = createAgentTurnPolicy({ authorizeToolCall: async context => context.toolCall.name === 'grep' ? { block: true, reason: 'Approval required' } : undefined });
-    expect(await deny.beforeToolCall({ ...beforeContext('data_batch'), args: { operations: [{ id: 's', kind: 'file_search', paths: ['src', 'docs'], patterns: ['value'] }] } })).toMatchObject({ block: true });
-  });
   it('enforces tool calls across the whole user-visible run and resets explicitly', async () => {
     const authorizeToolCall = vi.fn().mockResolvedValue(undefined);
     const policy = createAgentTurnPolicy({
@@ -83,17 +71,4 @@ describe('agent turn policy', () => {
     // A repair continuation has its own newMessages, but shares the run budget.
     expect(policy.shouldStopAfterTurn(stopContext(1))).toBe(true);
   });
-});
-
-it('counts each underlying batch query once across a child-to-parent authorization chain', async () => {
-  const calls = vi.fn(async () => undefined);
-  const parent = createAgentTurnPolicy({ resolveToolLimit: name => name === 'web_search' ? { id: name, maxCalls: 2 } : undefined,
-    authorizeToolCall: calls });
-  const child = createAgentTurnPolicy({ authorizeToolCall: parent.beforeToolCall });
-  const context = { ...beforeContext('data_batch'), args: { operations: [
-    { id: 'a', kind: 'web_search', query: 'Vendor A' }, { id: 'b', kind: 'web_search', query: 'Vendor B' },
-  ] } };
-  expect(await child.beforeToolCall(context)).toBeUndefined();
-  expect(calls.mock.calls.map(([context]) => context.toolCall.name)).toEqual(['data_batch', 'web_search', 'web_search']);
-  expect(await child.beforeToolCall(beforeContext('web_search'))).toMatchObject({ block: true, terminate: true });
 });

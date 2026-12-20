@@ -5,8 +5,6 @@ import type { AuthenticatedRouteDeps } from '../deps.js';
 import { removeSessionContextItem, upsertSessionContextItem } from '../../../session-context-items.js';
 import { getSessionContextSummary } from '../../../session-context-summary.js';
 import { getGatewayPrincipal } from '../../../security/gateway-principal.js';
-import { eventCenterEnabled } from '../../../../event-center/registry.js';
-import { target } from '../../../../event-center/subscriptions.js';
 import { SessionStatus } from '../../../../session/types.js';
 import {
   getSidebarLayout,
@@ -32,12 +30,6 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
     if (blocked) return blocked;
     c.header('Cache-Control', 'no-store');
     const summary = await getSessionContextSummary(service.currentConfig, c.req.param('key'), getGatewayPrincipal(c).scopes);
-    if (summary && eventCenterEnabled() && getGatewayPrincipal(c).kind === 'owner') {
-      try {
-        target(c.req.param('key'));
-        return c.json({ summary: { ...summary, eventSubscriptionsEnabled: true } });
-      } catch { /* Not an eligible private conversation. */ }
-    }
     return summary ? c.json({ summary }) : c.json({ error: 'Session not found' }, 404);
   });
 

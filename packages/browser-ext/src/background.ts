@@ -12,9 +12,8 @@ import type { EndpointToolDescriptor } from '@xopcai/endpoint-tools-protocol';
 import { RealtimeClient, type RealtimeWebSocket } from '@xopcai/realtime-client';
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 
-import { installBrowserPreview } from './browser-preview';
 import { isControlPaused, isTabControlPaused, pauseControl, pauseTabControl, resumeControl, resumeTabControl } from './cdp';
-import { executeBrowserCommand } from './controller';
+import { executeExtensionRelayInput, wrapRelayResult } from './cdp-relay';
 import { t } from './i18n';
 import { createLogger } from './logger';
 import { fitBrowserControlResultToFrame } from './result-budget';
@@ -85,23 +84,14 @@ function scheduleReconnectAlarm(): void {
   }).catch((error) => log.warn('Could not schedule browser reconnect', { error: String(error) }));
 }
 
-const preview = installBrowserPreview(message => realtime?.sendBrowserPreview(message));
-
 const browserToolRegistry = new EndpointToolRegistry([{
   descriptor: BROWSER_CONTROL_ENDPOINT_DESCRIPTOR as unknown as EndpointToolDescriptor,
   execute: async (args, context) => {
     const input = args.input;
     if (!input || typeof input !== 'object') throw new TypeError('Browser control input is required');
     const action = input as BrowserActionInput;
-    const result = await executeBrowserCommand({
-      id: crypto.randomUUID(),
-      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
-      connectionId: 'gateway-realtime',
-      input: action,
-      timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : 30_000,
-      visualFallback: args.visualFallback !== false,
-    }, context.signal);
-    return { content: [{ type: 'json', value: fitBrowserControlResultToFrame(result.result) }] };
+    const outcome = await executeExtensionRelayInput(action, context.signal);
+    return { content: [{ type: 'json', value: fitBrowserControlResultToFrame(wrapRelayResult(action.action, outcome)) }] };
   },
 }]);
 
@@ -160,16 +150,6 @@ async function connect(generation: number): Promise<void> {
       return { ticket: body.payload.ticket, realtime: body.payload.realtime,
         connectionProof: await createBrowserRequestProof(profile, new Request(`${profile.gatewayUrl}/api/realtime/v1/ws`), body.payload.ticket, 'CONNECT') };
     },
-    onBrowserPreview: message => {
-      if (message.type !== 'requested') {
-        preview?.receive(message);
-        return;
-      }
-      void Promise.all([isControlPaused(), isTabControlPaused(message.tabId)]).then(([paused, tabPaused]) => {
-        if (paused || tabPaused) realtime?.sendBrowserPreview({ type: 'close', requestId: message.requestId });
-        else preview?.receive(message);
-      }).catch(() => realtime?.sendBrowserPreview({ type: 'close', requestId: message.requestId }));
-    },
     createWebSocket: (url) => new WebSocket(url) as unknown as RealtimeWebSocket,
     onStateChange: (state, error) => {
       lastConnectionError = error;
@@ -204,7 +184,6 @@ async function connect(generation: number): Promise<void> {
     },
     onMessage: (message) => { void endpointHost.handleMessage(message); },
     onDisconnected: () => {
-      preview?.clear();
       endpointClaim = undefined;
       publishEndpointStatus();
       endpointHost.disconnect();
@@ -227,7 +206,6 @@ function retryStartup(generation: number): void {
 }
 
 function disconnect(): void {
-  preview?.clear();
   clearTimeout(startupRetry);
   startupRetry = undefined;
   startupRetryDelay = STARTUP_RETRY_MIN_MS;
@@ -284,21 +262,13 @@ chrome.runtime.onConnect.addListener(port => {
 chrome.runtime.onMessage.addListener((message: BrowserRuntimeMessage, sender, sendResponse) => {
   if (message.type === 'browser/get-status') {
     void Promise.all([isControlPaused(), typeof message.tabId === 'number' ? isTabControlPaused(message.tabId) : false])
-      .then(([controlPaused, tabControlPaused]) => sendResponse({ connected: Boolean(endpointClaim), transport: 'gateway-realtime', error: lastConnectionError, controlPaused, tabControlPaused, preview: preview?.status() }))
+      .then(([controlPaused, tabControlPaused]) => sendResponse({ connected: Boolean(endpointClaim), transport: 'gateway-realtime', error: lastConnectionError, controlPaused, tabControlPaused }))
       .catch(() => sendResponse({ ok: false }));
   } else if (message.type === 'browser/get-endpoint-claim') {
     sendResponse({ claim: endpointClaim, error: lastConnectionError });
-  } else if (message.type === 'browser/preview-stop') {
-    if (sender.url?.split('?')[0] !== chrome.runtime.getURL('dist/sidepanel.html')) {
-      sendResponse({ ok: false });
-    } else {
-      preview?.stop(typeof message.requestId === 'string' ? message.requestId : undefined);
-      sendResponse({ ok: true });
-    }
   } else if (message.type === 'browser/pause-control' || message.type === 'browser/resume-control') {
     if (sender.url?.split('?')[0] !== chrome.runtime.getURL('dist/sidepanel.html')) { sendResponse({ ok: false, error: 'Use the extension control to resume.' }); return true; }
     const pause = message.type === 'browser/pause-control';
-    if (pause) preview?.stop();
     void (pause ? pauseControl() : resumeControl()).then(() => sendResponse({ ok: true }))
       .catch(() => sendResponse({ ok: false, error: 'Could not update Chrome control.' }));
   } else if (message.type === 'browser/pause-tab' || message.type === 'browser/resume-tab') {
@@ -309,9 +279,7 @@ chrome.runtime.onMessage.addListener((message: BrowserRuntimeMessage, sender, se
     const pause = message.type === 'browser/pause-tab';
     void chrome.tabs.get(tabId!).then(async () => {
       if (pause) {
-        const update = pauseTabControl(tabId!);
-        preview?.stopTab(tabId!);
-        await update;
+        await pauseTabControl(tabId!);
       } else {
         await resumeTabControl(tabId!);
       }
@@ -328,10 +296,6 @@ chrome.runtime.onMessage.addListener((message: BrowserRuntimeMessage, sender, se
     sendResponse({ ok: false, error: `Unknown message: ${message.type}` });
   }
   return true;
-});
-
-chrome.debugger?.onDetach?.addListener((source, reason) => {
-  if (reason === 'canceled_by_user' && source.tabId !== undefined) preview?.stopTab(source.tabId);
 });
 
 async function fetchContextMenuImageAttachment(srcUrl: string): Promise<{

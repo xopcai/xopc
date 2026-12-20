@@ -6,13 +6,9 @@ import {
   MobileAppCreateRequestSchema,
   SpaceBlueprintImportRequestSchema,
   SpaceCaptureRequestSchema,
-  SpaceDecisionPackReviewRequestSchema,
-  SpaceFeedPatchSchema,
   SpaceMobileRefineRequestSchema,
   SpacePromoteRequestSchema,
   SpaceQuickSettingsPatchSchema,
-  SpaceRecipePatchSchema,
-  SpaceRecipeRunRequestSchema,
   SpaceRecordReviewInputSchema,
   SpaceRecordsSyncRequestSchema,
   SpaceRecordUpsertInputSchema,
@@ -22,12 +18,7 @@ import {
 
 import { capabilityHttpError } from '../../../capabilities/adapters/http.js';
 import { CapabilityError } from '../../../capabilities/runtime/errors.js';
-import { readDeclaredFeedsFromWorkspace } from '../../../local-apps/feed-store.js';
 import { readScopedSpaceMemorySlices } from '../../../local-apps/memory-slice.js';
-import {
-  readDeclaredRecipesFromWorkspace,
-  SpaceDecisionPackConflictError,
-} from '../../../local-apps/recipe-store.js';
 import {
   readCollectionsFromWorkspace,
   SpaceRecordQuotaExceededError,
@@ -425,187 +416,31 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       if (!parsed.success) {
         return c.json({ error: 'Invalid record review payload', issues: parsed.error.issues }, 400);
       }
-      const outcome = deps.service.localApps.feedIngestion.reviewInboxRecord({
-        app: target,
-        collection: c.req.param('collection'),
-        recordId: c.req.param('recordId'),
-        input: parsed.data,
-      });
+      const collection = c.req.param('collection');
+      const schema = readCollectionsFromWorkspace(target.workspaceRoot).find((item) => item.name === collection);
+      const outcome = deps.service.localApps.records.review(
+        target.extensionId,
+        collection,
+        c.req.param('recordId'),
+        parsed.data,
+        schema,
+      );
+      if (!outcome.deduplicated) {
+        deps.service.emit('local_app.records.delta', {
+          appId: target.id,
+          extensionId: target.extensionId,
+          collection: outcome.record.collection,
+          recordId: outcome.record.recordId,
+          version: outcome.record.version,
+          reviewState: outcome.record.reviewState ?? 'accepted',
+          pendingInboxCount: outcome.pendingInboxCount,
+          record: outcome.record,
+        });
+      }
       return c.json(outcome);
     } catch (error) {
       if (error instanceof SpaceRecordVersionConflictError) {
         return c.json({ error: error.message, code: 'VERSION_CONFLICT', serverRecord: error.serverRecord }, 409);
-      }
-      return capabilityHttpError(c, error);
-    }
-  });
-
-  app.get('/api/local-apps/:appId/feeds', (c) => {
-    try {
-      const target = resolveAppOr404(deps, c.req.param('appId'));
-      if (!target) return c.json({ error: 'Space not found' }, 404);
-      return c.json(deps.service.localApps.feeds.listByApp(target.id, target.extensionId, target.workspaceRoot));
-    } catch (error) {
-      return capabilityHttpError(c, error);
-    }
-  });
-
-  app.patch('/api/local-apps/:appId/feeds/:feedId', async (c) => {
-    try {
-      const principal = getGatewayPrincipal(c);
-      if (!hasGatewayScope(principal.scopes, 'gateway.admin')) {
-        return c.json({ error: 'Admin scope required to configure Space feeds' }, 403);
-      }
-      const target = resolveAppOr404(deps, c.req.param('appId'));
-      if (!target) return c.json({ error: 'Space not found' }, 404);
-      const raw = await c.req.json().catch(() => null);
-      const parsed = SpaceFeedPatchSchema.safeParse(raw);
-      if (!parsed.success) {
-        return c.json({ error: 'Invalid feed patch payload', issues: parsed.error.issues }, 400);
-      }
-      const feedId = c.req.param('feedId');
-      const declared = readDeclaredFeedsFromWorkspace(target.workspaceRoot).find((item) => item.id === feedId);
-      const updated = deps.service.localApps.feeds.patch(
-        target.id,
-        target.extensionId,
-        feedId,
-        parsed.data,
-        declared,
-      );
-      deps.service.emit('local_app.feed.status', {
-        appId: target.id,
-        extensionId: target.extensionId,
-        feedId: updated.feedId,
-        status: updated.lastStatus,
-        enabled: updated.enabled,
-        autoAccept: updated.autoAccept,
-        lastSyncedAtMs: updated.lastSyncedAtMs,
-      });
-      return c.json({ feed: updated });
-    } catch (error) {
-      return capabilityHttpError(c, error);
-    }
-  });
-
-  app.post('/api/local-apps/:appId/feeds/:feedId/sync', async (c) => {
-    try {
-      const target = resolveAppOr404(deps, c.req.param('appId'));
-      if (!target) return c.json({ error: 'Space not found' }, 404);
-      const result = await deps.service.localApps.feedIngestion.syncFeedNow({
-        app: target,
-        feedId: c.req.param('feedId'),
-      });
-      return c.json(result);
-    } catch (error) {
-      return capabilityHttpError(c, error);
-    }
-  });
-
-  app.get('/api/local-apps/:appId/recipes', (c) => {
-    try {
-      const target = resolveAppOr404(deps, c.req.param('appId'));
-      if (!target) return c.json({ error: 'Space not found' }, 404);
-      return c.json(deps.service.localApps.recipes.listByApp(target.id, target.extensionId, target.workspaceRoot));
-    } catch (error) {
-      return capabilityHttpError(c, error);
-    }
-  });
-
-  app.patch('/api/local-apps/:appId/recipes/:recipeId', async (c) => {
-    try {
-      const principal = getGatewayPrincipal(c);
-      if (!hasGatewayScope(principal.scopes, 'gateway.admin')) {
-        return c.json({ error: 'Admin scope required to configure Space recipes' }, 403);
-      }
-      const target = resolveAppOr404(deps, c.req.param('appId'));
-      if (!target) return c.json({ error: 'Space not found' }, 404);
-      const raw = await c.req.json().catch(() => null);
-      const parsed = SpaceRecipePatchSchema.safeParse(raw);
-      if (!parsed.success) {
-        return c.json({ error: 'Invalid recipe patch payload', issues: parsed.error.issues }, 400);
-      }
-      const recipeId = c.req.param('recipeId');
-      const declared = readDeclaredRecipesFromWorkspace(target.workspaceRoot).find((item) => item.id === recipeId);
-      const updated = deps.service.localApps.recipes.patch(
-        target.id,
-        target.extensionId,
-        recipeId,
-        parsed.data,
-        declared,
-      );
-      return c.json({ recipe: updated });
-    } catch (error) {
-      return capabilityHttpError(c, error);
-    }
-  });
-
-  app.post('/api/local-apps/:appId/recipes/:recipeId/runs', async (c) => {
-    try {
-      const target = resolveAppOr404(deps, c.req.param('appId'));
-      if (!target) return c.json({ error: 'Space not found' }, 404);
-      const raw = await c.req.json().catch(() => ({}));
-      const parsed = SpaceRecipeRunRequestSchema.safeParse(raw ?? {});
-      if (!parsed.success) {
-        return c.json({ error: 'Invalid recipe run payload', issues: parsed.error.issues }, 400);
-      }
-      const run = await deps.service.localApps.recipeExecutor.runRecipe({
-        app: target,
-        recipeId: c.req.param('recipeId'),
-        request: parsed.data,
-      });
-      return c.json({ run }, run.status === 'succeeded' ? 200 : 202);
-    } catch (error) {
-      return capabilityHttpError(c, error);
-    }
-  });
-
-  app.get('/api/local-apps/:appId/recipe-runs', (c) => {
-    try {
-      const target = resolveAppOr404(deps, c.req.param('appId'));
-      if (!target) return c.json({ error: 'Space not found' }, 404);
-      const limitRaw = c.req.query('limit');
-      const limit = limitRaw !== undefined && Number.isFinite(Number(limitRaw)) ? Number(limitRaw) : 20;
-      return c.json({ runs: deps.service.localApps.recipes.listRuns(target.extensionId, limit) });
-    } catch (error) {
-      return capabilityHttpError(c, error);
-    }
-  });
-
-  app.get('/api/local-apps/:appId/decision-packs', (c) => {
-    try {
-      const target = resolveAppOr404(deps, c.req.param('appId'));
-      if (!target) return c.json({ error: 'Space not found' }, 404);
-      const statusRaw = c.req.query('status');
-      const status = statusRaw === 'pending' ? 'pending' : 'all';
-      return c.json(deps.service.localApps.recipes.listDecisionPacks(target.id, target.extensionId, status));
-    } catch (error) {
-      return capabilityHttpError(c, error);
-    }
-  });
-
-  app.post('/api/local-apps/:appId/decision-packs/:packId/review', async (c) => {
-    try {
-      const principal = getGatewayPrincipal(c);
-      if (!hasGatewayScope(principal.scopes, 'gateway.admin')) {
-        return c.json({ error: 'Admin scope required to review Space decision packs' }, 403);
-      }
-      const target = resolveAppOr404(deps, c.req.param('appId'));
-      if (!target) return c.json({ error: 'Space not found' }, 404);
-      const raw = await c.req.json().catch(() => null);
-      const parsed = SpaceDecisionPackReviewRequestSchema.safeParse(raw);
-      if (!parsed.success) {
-        return c.json({ error: 'Invalid decision pack review payload', issues: parsed.error.issues }, 400);
-      }
-      const outcome = await deps.service.localApps.recipeExecutor.reviewDecisionPack({
-        app: target,
-        packId: c.req.param('packId'),
-        input: parsed.data,
-        reviewerPrincipalId: principal.principalId,
-      });
-      return c.json(outcome);
-    } catch (error) {
-      if (error instanceof SpaceDecisionPackConflictError) {
-        return c.json({ error: error.message, code: 'DECISION_CONFLICT' }, 409);
       }
       return capabilityHttpError(c, error);
     }

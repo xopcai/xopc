@@ -5,8 +5,6 @@ import { relative, isAbsolute, sep } from 'node:path';
 
 import { checkedFilePath, readWorkspaceFile, writeWorkspaceFile, deleteWorkspaceFile } from '../sandbox/fileAccess.js';
 import { detectLineEnding, generateDiffString, normalizeToLF, restoreLineEndings } from './edit-diff.js';
-import { collectPostEditFeedback } from './post-edit-diagnostics.js';
-import type { CodeDiagnostic } from '../coding/code-intelligence/index.js';
 
 const ApplyPatchSchema = Type.Object({
   patch: Type.String({
@@ -41,7 +39,6 @@ export interface ApplyPatchDetails {
   diff: string;
   added: number;
   removed: number;
-  postEditDiagnostics?: CodeDiagnostic[];
 }
 
 type ParsedPatch =
@@ -363,9 +360,6 @@ export function createApplyPatchTool(
   const allowOutsideWorkspace = typeof allowOutsideOrOptions === 'boolean'
     ? allowOutsideOrOptions
     : Boolean(allowOutsideOrOptions.allowOutsideWorkspace);
-  const isWorkspaceTrusted = typeof allowOutsideOrOptions === 'boolean'
-    ? undefined
-    : allowOutsideOrOptions.isWorkspaceTrusted;
   return {
     name: 'apply_patch',
     label: 'Apply Patch',
@@ -406,19 +400,8 @@ export function createApplyPatchTool(
           })
           .join('\n');
 
-        const modifiedForDiagnostics = changes
-          .filter((change) => change.kind !== 'delete')
-          .map((change) => {
-            const target = change.absoluteMoveTo ?? change.absolutePath;
-            return relative(canonicalWorkspace, target);
-          })
-          .filter((relPath) => !isAbsolute(relPath) && relPath !== '..' && !relPath.startsWith(`..${sep}`));
-        const postEdit = await collectPostEditFeedback(canonicalWorkspace, modifiedForDiagnostics, {
-          trust: { isWorkspaceTrusted },
-        });
-
         return {
-          content: [{ type: 'text', text: `${summary || 'Patch applied.'}${postEdit.text}` }],
+          content: [{ type: 'text', text: summary || 'Patch applied.' }],
           details: {
             changes,
             files,
@@ -426,7 +409,6 @@ export function createApplyPatchTool(
             diff,
             added,
             removed,
-            ...(postEdit.diagnostics.length > 0 ? { postEditDiagnostics: postEdit.diagnostics } : {}),
           },
         };
       } catch (error) {

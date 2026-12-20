@@ -15,14 +15,6 @@ export interface PointTargetRect {
   height: number;
 }
 
-export interface PointNearbyMatch {
-  name: string;
-  role?: string;
-  cx: number;
-  cy: number;
-  distancePx: number;
-}
-
 export interface PointTargetInspection {
   found: boolean;
   tag?: string;
@@ -39,53 +31,13 @@ export interface PointTargetInspection {
   topTag?: string;
   topRole?: string;
   topName?: string;
-  nearbyMatch?: PointNearbyMatch;
 }
-
-export interface RefusedVisualClickSpot {
-  x: number;
-  y: number;
-  actualLabel: string;
-  documentId?: string;
-  at: number;
-}
-
-export type CheckedClickDecision =
-  | {
-      decision: 'allow';
-      x: number;
-      y: number;
-      snapped?: boolean;
-      overrideRepeat?: boolean;
-      actualLabel?: string;
-    }
-  | {
-      decision: 'refuse_mismatch';
-      actualLabel: string;
-      message: string;
-      nearbyMatch?: PointNearbyMatch;
-    };
 
 export interface TargetOcclusionCheck {
   connected: boolean;
   occluded: boolean;
   occluderLabel?: string;
 }
-
-const MAX_SAFE_SNAP_PX = 24;
-const REPEAT_OVERRIDE_WINDOW_MS = 60_000;
-
-const GENERIC_UI_STOPWORDS = new Set([
-  'the', 'a', 'an', 'of', 'to', 'in', 'on', 'at', 'for', 'and', 'or', 'with',
-  'button', 'btn', 'link', 'icon', 'tab', 'menu', 'item', 'option', 'field',
-  'input', 'box', 'checkbox', 'radio', 'switch', 'control', 'element', 'area',
-  'click', 'press', 'tap', 'select', 'top', 'bottom', 'left', 'right', 'upper',
-  'lower', 'center', 'middle', 'first', 'second', 'third', 'next', 'blue', 'red',
-  'green', 'white', 'black', 'gray', 'grey', 'primary', 'secondary',
-  '按钮', '链接', '图标', '标签', '菜单', '选项', '输入框', '复选框', '开关', '控件',
-  '点击', '按下', '选择', '顶部', '底部', '左侧', '右侧', '左边', '右边', '上方', '下方',
-  '中间', '蓝色', '红色', '绿色', '白色', '黑色', '灰色', '的', '个', '这', '那',
-]);
 
 /**
  * Self-contained browser evaluation script (string form so esbuild/tsx `__name` helpers
@@ -96,19 +48,16 @@ const GENERIC_UI_STOPWORDS = new Set([
 export function buildInspectPointTargetScript(params: {
   x: number;
   y: number;
-  targetHint?: string;
 }): string {
   const payload = JSON.stringify({
     x: Math.round(params.x),
     y: Math.round(params.y),
-    targetHint: typeof params.targetHint === 'string' ? params.targetHint.trim().slice(0, 160) : '',
   });
   return `((params) => {
     const doc = globalThis.document;
     if (!doc || typeof doc.elementsFromPoint !== 'function') return { found: false };
     const x = params.x;
     const y = params.y;
-    const targetHint = params.targetHint || '';
 
     const isOverlayNode = (el) => {
       let cur = el;
@@ -282,39 +231,6 @@ export function buildInspectPointTargetScript(params: {
     const topRole = inferRole(topEl);
     const topName = readAccessibleName(topEl);
 
-    let nearbyMatch;
-    if (targetHint) {
-      const hintLower = targetHint.toLowerCase();
-      const candidates = Array.from(
-        doc.querySelectorAll('button, a[href], input:not([type="hidden"]), select, textarea, [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="option"]'),
-      ).slice(0, 120);
-      let best;
-      for (const cand of candidates) {
-        if (cand === resolved || isOverlayNode(cand)) continue;
-        const cr = cand.getBoundingClientRect();
-        if (cr.width < 4 || cr.height < 4) continue;
-        const cx = cr.left + cr.width / 2;
-        const cy = cr.top + cr.height / 2;
-        const dist = Math.hypot(cx - x, cy - y);
-        if (dist > 180) continue;
-        const cname = readAccessibleName(cand);
-        if (!cname) continue;
-        const cnameLower = cname.toLowerCase();
-        if (cnameLower === hintLower || cnameLower.includes(hintLower) || hintLower.includes(cnameLower)) {
-          if (!best || dist < best.distancePx) {
-            best = {
-              name: cname,
-              role: inferRole(cand),
-              cx: Math.round(cx),
-              cy: Math.round(cy),
-              distancePx: Math.round(dist),
-            };
-          }
-        }
-      }
-      nearbyMatch = best;
-    }
-
     return {
       found: true,
       tag,
@@ -334,7 +250,6 @@ export function buildInspectPointTargetScript(params: {
         height: Math.round(r.height),
       },
       ...(topEl !== resolved ? { topTag, topRole, ...(topName ? { topName } : {}) } : {}),
-      ...(nearbyMatch ? { nearbyMatch } : {}),
     };
   })(${payload})`;
 }
@@ -342,7 +257,7 @@ export function buildInspectPointTargetScript(params: {
 /**
  * Classifies the risk of clicking `(x, y)` using the ACTUAL DOM element found at
  * the landing point, taking the strict maximum over the model's claimed risk so a
- * vague description like "bottom button" can never downgrade a destructive/payment click.
+ * coordinate click can never downgrade a destructive/payment click.
  */
 export function classifyGroundedPointRisk(
   claimedRisk: BrowserRiskLevel,
@@ -372,148 +287,4 @@ export function classifyGroundedPointRisk(
   }
 
   return maxBrowserRisk(claimedRisk, grounded);
-}
-
-function extractSemanticTokens(raw?: string): string[] {
-  if (!raw) return [];
-  const lower = raw.toLowerCase();
-  const tokens = new Set<string>();
-  for (const word of lower.match(/[a-z0-9]+/g) ?? []) {
-    if (word.length >= 2 && !GENERIC_UI_STOPWORDS.has(word)) {
-      tokens.add(word);
-    }
-  }
-  const cjkRuns = lower.match(/[\u4e00-\u9fff]+/g) ?? [];
-  for (const run of cjkRuns) {
-    if (run.length === 1) {
-      if (!GENERIC_UI_STOPWORDS.has(run)) tokens.add(run);
-      continue;
-    }
-    if (!GENERIC_UI_STOPWORDS.has(run)) tokens.add(run);
-    for (let i = 0; i < run.length - 1; i += 1) {
-      const bigram = run.slice(i, i + 2);
-      if (!GENERIC_UI_STOPWORDS.has(bigram)) tokens.add(bigram);
-    }
-  }
-  return [...tokens];
-}
-
-function hasSemanticOverlap(targetTokens: string[], actualTokens: string[], targetRaw: string, actualRaw: string): boolean {
-  if (!targetTokens.length || !actualTokens.length) return true;
-  const targetLower = targetRaw.toLowerCase();
-  const actualLower = actualRaw.toLowerCase();
-  if (actualLower.length >= 2 && (targetLower.includes(actualLower) || actualLower.includes(targetLower))) {
-    return true;
-  }
-  const actualSet = new Set(actualTokens);
-  for (const tok of targetTokens) {
-    if (actualSet.has(tok)) return true;
-    for (const act of actualTokens) {
-      if (tok.length >= 3 && act.length >= 3 && (tok.startsWith(act) || act.startsWith(tok))) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-/**
- * Checked Click gate for visual clicks:
- * - Refuses ONCE when `(x, y)` lands on a clearly different named interactive control
- *   than `targetDescription`, reporting what is actually under the cursor (and nearby match if found).
- * - Never shifts destructive/sensitive targets > 24px (or at all on mismatch).
- * - Allows a deliberate 2nd attempt on the same spot within 60s (still subject to grounded risk/policy).
- */
-export function evaluateCheckedClick(params: {
-  targetDescription: string;
-  inspection?: PointTargetInspection | null;
-  x: number;
-  y: number;
-  risk: BrowserRiskLevel;
-  documentId?: string;
-  lastRefusedSpot?: RefusedVisualClickSpot;
-  now?: number;
-}): CheckedClickDecision {
-  const { targetDescription, inspection, x, y, risk, documentId, lastRefusedSpot, now = Date.now() } = params;
-  if (!inspection?.found || !inspection.isInteractive) {
-    return { decision: 'allow', x, y };
-  }
-  const actualName = inspection.name?.trim() || '';
-  const actualLabel = [inspection.role, actualName ? `"${actualName}"` : ''].filter(Boolean).join(' ') || inspection.tag || 'element';
-  if (!actualName) {
-    return { decision: 'allow', x, y, actualLabel };
-  }
-
-  const targetTokens = extractSemanticTokens(targetDescription);
-  const actualTokens = extractSemanticTokens(`${actualName} ${inspection.description ?? ''}`);
-  if (!targetTokens.length || !actualTokens.length) {
-    return { decision: 'allow', x, y, actualLabel };
-  }
-
-  if (hasSemanticOverlap(targetTokens, actualTokens, targetDescription, actualName)) {
-    // Gentle center snap within <=24px for compact matching non-destructive controls.
-    if (
-      inspection.rect
-      && risk !== 'destructive'
-      && risk !== 'sensitive'
-      && inspection.rect.width > 0
-      && inspection.rect.height > 0
-      && inspection.rect.width <= 260
-      && inspection.rect.height <= 90
-    ) {
-      const cx = Math.round(inspection.rect.x + inspection.rect.width / 2);
-      const cy = Math.round(inspection.rect.y + inspection.rect.height / 2);
-      if (Math.hypot(cx - x, cy - y) <= MAX_SAFE_SNAP_PX) {
-        return { decision: 'allow', x: cx, y: cy, snapped: cx !== x || cy !== y, actualLabel };
-      }
-    }
-    return { decision: 'allow', x, y, actualLabel };
-  }
-
-  // If a unique nearby match is within 24px and BOTH the current risk and the nearby control itself are non-consequential, snap safely to it.
-  if (
-    inspection.nearbyMatch
-    && inspection.nearbyMatch.distancePx <= MAX_SAFE_SNAP_PX
-    && risk !== 'external_effect'
-    && risk !== 'destructive'
-    && risk !== 'sensitive'
-  ) {
-    const nearbyRisk = classifyGroundedPointRisk('draft', {
-      found: true,
-      role: inspection.nearbyMatch.role,
-      name: inspection.nearbyMatch.name,
-      isInteractive: true,
-    });
-    if (nearbyRisk === 'read' || nearbyRisk === 'draft') {
-      return {
-        decision: 'allow',
-        x: inspection.nearbyMatch.cx,
-        y: inspection.nearbyMatch.cy,
-        snapped: true,
-        actualLabel: [inspection.nearbyMatch.role, `"${inspection.nearbyMatch.name}"`].filter(Boolean).join(' '),
-      };
-    }
-  }
-
-  // Allow a deliberate retry at the same spot on the same document & element after a prior mismatch refusal.
-  if (
-    lastRefusedSpot
-    && now - lastRefusedSpot.at <= REPEAT_OVERRIDE_WINDOW_MS
-    && (!documentId || !lastRefusedSpot.documentId || lastRefusedSpot.documentId === documentId)
-    && lastRefusedSpot.actualLabel === actualLabel
-    && Math.hypot(x - lastRefusedSpot.x, y - lastRefusedSpot.y) <= MAX_SAFE_SNAP_PX
-  ) {
-    return { decision: 'allow', x, y, overrideRepeat: true, actualLabel };
-  }
-
-  const nearbyHint = inspection.nearbyMatch
-    ? ` Nearby matching control: ${inspection.nearbyMatch.role ?? 'element'} "${inspection.nearbyMatch.name}" at (${inspection.nearbyMatch.cx}, ${inspection.nearbyMatch.cy}).`
-    : '';
-
-  return {
-    decision: 'refuse_mismatch',
-    actualLabel,
-    nearbyMatch: inspection.nearbyMatch,
-    message: `Checked click paused: aimed at (${Math.round(x)}, ${Math.round(y)}) for "${targetDescription}", but the element actually at that point is ${actualLabel}.${nearbyHint} Re-observe or use a DOM ref to avoid misclicking, or retry the same coordinates if that element is genuinely intended.`,
-  };
 }

@@ -63,13 +63,13 @@ export function detectToolLoops(
   }
 
   const alternating = alternatingStreak >= 4;
-  const stalledStreak = Math.max(identicalCount >= 2 ? identicalCount : 0, alternatingStreak);
-  if (stalledStreak < 2) {
+  const stalledStreak = Math.max(identicalCount >= 4 ? identicalCount : 0, alternatingStreak);
+  if (stalledStreak < 4) {
     return { injection: null, stalledStreak: 0, alternating: false, escalateToClosing: false };
   }
 
   const escalateToClosing = stalledStreak >= escalationThreshold;
-  const detail = identicalCount >= 2 ? `${identicalCount} identical calls` : 'repeated cycle';
+  const detail = identicalCount >= 4 ? `${identicalCount} identical calls` : 'repeated cycle';
   const injection = escalateToClosing
     ? `Sustained tool loop detected (${last.name}, ${detail}, streak ${stalledStreak}) with no new evidence. Stop exploratory retries immediately, publish any verified artifacts/findings you already have, and deliver a concise final handoff stating the remaining blocker.`
     : `Repeated tool calls are producing no new evidence (${last.name}, ${detail}). Change the query or fix the cause before retrying. For a running job use managed_job wait. Tools remain available for a different argument or a changed workspace.`;

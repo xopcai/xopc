@@ -22,7 +22,7 @@ describe('browser config API', () => {
         enabled: true,
         driver: { kind: 'cdp', endpoint: 'http://127.0.0.1:9333' },
         observation: { maxNodes: 240, maxCharacters: 16_000, visualFallback: false },
-        limits: { actionTimeoutMs: 20_000, sessionTimeoutMs: 600_000, maxSequenceLength: 4 },
+        limits: { actionTimeoutMs: 20_000, sessionTimeoutMs: 600_000 },
         security: {
           allowedPrivateHosts: ['localhost'],
           crossDomainNavigation: 'ask',
@@ -36,7 +36,7 @@ describe('browser config API', () => {
       enabled: true,
       driver: { kind: 'cdp', endpoint: 'http://127.0.0.1:9333' },
       observation: { maxNodes: 240, maxCharacters: 16_000, visualFallback: false },
-      limits: { actionTimeoutMs: 20_000, sessionTimeoutMs: 600_000, maxSequenceLength: 4 },
+      limits: { actionTimeoutMs: 20_000, sessionTimeoutMs: 600_000 },
       security: {
         privateNetworks: 'deny',
         allowedPrivateHosts: ['localhost'],

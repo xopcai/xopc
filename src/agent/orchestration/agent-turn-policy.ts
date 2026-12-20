@@ -5,8 +5,6 @@ import type {
   BeforeToolCallContext,
   BeforeToolCallResult,
 } from '@earendil-works/pi-agent-core';
-import type { JsonObject } from '@earendil-works/pi-ai';
-import { dataOperationCalls } from '../data-acquisition/schema.js';
 
 export interface AfterToolCallPolicyResult extends AfterToolCallResult {
   /** Optional host-injected guidance appended to the tool result before the next model request. */
@@ -61,9 +59,6 @@ export interface AgentTurnPolicyOptions {
   ) => Promise<BeforeToolCallResult | undefined>;
 }
 
-// Context provenance is host-owned; tool arguments cannot bypass operation expansion.
-const expandedBatchContexts = new WeakSet<BeforeToolCallContext>();
-
 /** One user-visible run policy. A fresh instance is created for every embedded run. */
 export function createAgentTurnPolicy(options: AgentTurnPolicyOptions): AgentTurnPolicy {
   const toolCalls = new Map<string, number>();
@@ -78,31 +73,15 @@ export function createAgentTurnPolicy(options: AgentTurnPolicyOptions): AgentTur
     },
 
     async beforeToolCall(context, signal) {
-      const wrapper = { ...context };
-      const expand = context.toolCall.name === 'data_batch' && !expandedBatchContexts.has(context);
-      if (expand) expandedBatchContexts.add(wrapper);
-      const contexts = expand
-        ? [wrapper, ...dataOperationCalls(context.args).map((call, index) => ({
-            ...context, args: call.args,
-            toolCall: {
-              ...context.toolCall,
-              id: `${context.toolCall.id}:${index}`,
-              name: call.name,
-              arguments: call.args as JsonObject,
-            },
-          }))]
-        : [context];
-      for (const item of contexts) {
-        signal?.throwIfAborted();
-        const limits = options.resolveToolLimit?.(item.toolCall.name, item.args) ?? [];
-        for (const limit of Array.isArray(limits) ? limits : [limits]) {
-          const count = (toolCalls.get(limit.id) ?? 0) + 1;
-          toolCalls.set(limit.id, count);
-          if (count > limit.maxCalls) return { block: true, terminate: true, reason: `${limit.id} exceeded its per-turn call limit.` };
-        }
-        const decision = await options.authorizeToolCall?.(item, signal);
-        if (decision?.block) return decision;
+      signal?.throwIfAborted();
+      const limits = options.resolveToolLimit?.(context.toolCall.name, context.args) ?? [];
+      for (const limit of Array.isArray(limits) ? limits : [limits]) {
+        const count = (toolCalls.get(limit.id) ?? 0) + 1;
+        toolCalls.set(limit.id, count);
+        if (count > limit.maxCalls) return { block: true, terminate: true, reason: `${limit.id} exceeded its per-turn call limit.` };
       }
+      const decision = await options.authorizeToolCall?.(context, signal);
+      if (decision?.block) return decision;
       return undefined;
     },
 

@@ -1,4 +1,38 @@
-export { BrowserRuntime, type BrowserRuntimeOptions } from './runtime/browser-runtime.js';
+export {
+  BrowserSessionManager,
+  type BrowserLiveSink,
+  type BrowserPreferredTarget,
+  type BrowserSessionManagerOptions,
+} from './engine/browser-session-manager.js';
+export {
+  BrowserCodeEngine,
+  type BrowserScriptOutcome,
+  type BrowserScriptRunOptions,
+} from './engine/browser-engine.js';
+export {
+  GuardedBrowserInterrupt,
+  GuardedPageController,
+  type BrowserTakeoverRequest,
+  type GuardedNetworkEntry,
+  type GuardedPageOptions,
+} from './engine/guarded-page.js';
+export { PlaywrightLiveHandle } from './engine/playwright-live-handle.js';
+export {
+  VirtualCdpServer,
+  type CdpAttachedTabConstraint,
+  type CdpRelayEvent,
+  type CdpRelayTabInfo,
+  type CdpTabBackend,
+} from './cdp-relay/virtual-cdp-server.js';
+export { ExtensionCdpBackend } from './cdp-relay/extension-cdp-backend.js';
+export {
+  findChromeBrowserEndpoint,
+  findDesktopManagedBrowserEndpoint,
+  launchUnifiedPlaywrightSession,
+  type LaunchUnifiedSessionOptions,
+  type UnifiedBrowserBackendKind,
+  type UnifiedPlaywrightSession,
+} from './cdp-relay/session-launcher.js';
 export {
   BrowserHostFactsLedger,
   formatBrowserHostFacts,
@@ -12,11 +46,18 @@ export {
   isPathWithinAllowedRoots,
   isSensitiveUploadPath,
 } from './upload-staging.js';
-export { createBrowserDriver } from './drivers/create-driver.js';
-export type { BrowserDriver, BrowserPrimitiveInput } from './drivers/browser-driver.js';
-export { PlaywrightDriver, type PlaywrightDriverOptions } from './drivers/playwright-driver.js';
-export { ExtensionDriver } from './drivers/extension-driver.js';
-export { formatBrowserObservation } from './observation/format.js';
+export type {
+  BrowserDriver,
+  BrowserInteractiveInput,
+  BrowserInteractiveKey,
+  BrowserOverlayStatus,
+  BrowserPrimitiveInput,
+  ManagedBrowserFrame,
+  ManagedBrowserLiveHandle,
+  ManagedBrowserViewport,
+  ManagedWebRtcPublisherCallbacks,
+  ManagedWebRtcPublisherSession,
+} from './drivers/browser-driver.js';
 export { classifyBrowserRisk } from './policy/browser-policy.js';
 export { verifyBrowserExpectation } from './verification/expectation.js';
 export {

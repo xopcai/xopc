@@ -33,7 +33,7 @@ describe('Task source identity', () => {
     expect(source[0].toolCallId).toBe('call_00_actual');
   });
 
-  it.each(['publish_artifacts', 'image_generate'])('exposes exact %s artifact IDs so final selection never requires guessing filenames', async name => {
+  it.each(['publish_artifacts', 'image_generation'])('exposes exact %s artifact IDs so final selection never requires guessing filenames', async name => {
     const tool = {
       name, label: 'Publish', description: '', parameters: {} as never,
       execute: async () => ({

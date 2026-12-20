@@ -1,0 +1,443 @@
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import type { BrowserActivityDriver } from '@xopcai/gateway-contract';
+
+import type { Config } from '../../config/schema.js';
+import { resolveStateDir } from '../../config/paths.js';
+import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
+import { getBrowserTabBinding } from '../../storage/sqlite/browser-tab-binding-repository.js';
+import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
+import type { BrowserActionApproval } from '../browser-approval.js';
+import {
+  findDesktopManagedBrowserEndpoint,
+  launchUnifiedPlaywrightSession,
+  type UnifiedBrowserBackendKind,
+  type UnifiedPlaywrightSession,
+} from '../cdp-relay/session-launcher.js';
+import { BrowserHostFactsLedger, type BrowserHostFacts } from '../host-facts.js';
+import type { ManagedBrowserLiveHandle } from '../drivers/browser-driver.js';
+import {
+  formatBrowserRuntimeContext,
+  resolveBrowserRuntimeProfile,
+  type BrowserRuntimeProfile,
+} from '../runtime/browser-profile.js';
+import { BrowserUploadStaging } from '../upload-staging.js';
+import type { BrowserVaultService } from '../vault/browser-vault.js';
+import { BrowserCodeEngine, type BrowserScriptOutcome } from './browser-engine.js';
+import { GuardedPageController } from './guarded-page.js';
+import { PlaywrightLiveHandle } from './playwright-live-handle.js';
+
+export type BrowserPreferredTarget = 'auto' | 'builtin' | 'chrome';
+
+export interface BrowserLiveSink {
+  setSource(
+    conversationId: string,
+    source: {
+      browserSessionId: string;
+      handle: ManagedBrowserLiveHandle;
+      url: string;
+      title: string;
+      driver?: BrowserActivityDriver;
+      actionLabel?: string;
+    },
+  ): void;
+  clearSource(conversationId: string): void;
+  notifyNeedsUser?(conversationId: string): void;
+  getControlEpoch?(conversationId: string): number;
+}
+
+export interface BrowserSessionManagerOptions {
+  getConfig: () => Config['browser'];
+  endpointTools?: EndpointToolRuntime;
+  getVault?: () => BrowserVaultService | undefined;
+  liveSink?: BrowserLiveSink;
+  allowedUploadRoots?: () => string[];
+  desktopFillSecret?: string;
+  requestApproval?: (conversationId: string, approval: BrowserActionApproval) => Promise<boolean>;
+  requestCrossDomainApproval?: (conversationId: string, fromOrigin: string, toUrl: string) => Promise<boolean>;
+}
+
+interface ActiveManagedSession {
+  sessionId: string;
+  conversationId: string;
+  targetGroup: 'builtin' | 'chrome' | 'cdp';
+  unified: UnifiedPlaywrightSession;
+  controller: GuardedPageController;
+  liveHandle: PlaywrightLiveHandle;
+  engine: BrowserCodeEngine;
+  lastUsedAt: number;
+  pinned: boolean;
+  humanControlled: boolean;
+  controlEpoch: number;
+  inflight?: Promise<unknown>;
+  activeAbort?: AbortController;
+}
+
+/**
+ * Unified session lifecycle manager for the single `browser({ code })` tool.
+ * Owns one QuickJS-WASM + Guarded Playwright session per conversation across
+ * Built-in (Electron / Playwright / CDP) and Chrome Extension CDP Relay backends.
+ */
+export class BrowserSessionManager {
+  private readonly sessions = new Map<string, ActiveManagedSession>();
+  readonly hostFacts = new BrowserHostFactsLedger();
+  readonly supportsUserTakeover = true;
+  private readonly uploadStaging: BrowserUploadStaging;
+
+  constructor(private readonly options: BrowserSessionManagerOptions) {
+    this.uploadStaging = new BrowserUploadStaging(join(resolveStateDir(), 'browser-staging'));
+  }
+
+  hasSessions(): boolean {
+    return this.sessions.size > 0;
+  }
+
+  getSessionId(conversationId: string): string | undefined {
+    return this.sessions.get(conversationId)?.sessionId;
+  }
+
+  getLiveHandle(conversationId: string): ManagedBrowserLiveHandle | undefined {
+    return this.sessions.get(conversationId)?.liveHandle;
+  }
+
+  getHostFacts(conversationId: string): BrowserHostFacts | undefined {
+    return this.hostFacts.snapshot(conversationId);
+  }
+
+  recordTakeover(
+    conversationId: string,
+    event: { browserSessionId: string; reason: string; url: string },
+  ): void {
+    this.hostFacts.recordTakeover(conversationId, event);
+  }
+
+  beginHostAudit(conversationId: string): void {
+    this.hostFacts.beginAudit(conversationId);
+  }
+
+  async setOverlayStatus(
+    conversationId: string,
+    status: { phase: 'idle' | 'thinking' | 'acting' | 'needs_user'; label?: string },
+  ): Promise<void> {
+    this.sessions.get(conversationId)?.liveHandle.emitOverlay({
+      phase: status.phase,
+      label: status.label,
+      targetRect: null,
+    });
+  }
+
+  async waitForIdle(conversationId: string): Promise<void> {
+    const active = this.sessions.get(conversationId);
+    if (active?.inflight) {
+      await active.inflight.catch(() => {});
+    }
+  }
+
+  pinSession(conversationId: string): void {
+    const active = this.sessions.get(conversationId);
+    if (active) active.pinned = true;
+  }
+
+  unpinSession(conversationId: string): void {
+    const active = this.sessions.get(conversationId);
+    if (active) active.pinned = false;
+  }
+
+  setHumanControlled(conversationId: string, activeFlag: boolean): void {
+    const active = this.sessions.get(conversationId);
+    if (!active) return;
+    active.humanControlled = activeFlag;
+    active.controlEpoch += 1;
+    if (activeFlag) {
+      active.activeAbort?.abort(new Error('Human took control of browser session.'));
+      void active.liveHandle.clearOverlay();
+    }
+  }
+
+  getExtensionAssistanceTarget(conversationId: string): { endpointId: string; tabId: number; origin: string } | undefined {
+    const binding = this.readTabBinding(conversationId);
+    if (!binding) return undefined;
+    const numericTab = Number(binding.tabId);
+    if (!Number.isInteger(numericTab)) return undefined;
+    return {
+      endpointId: binding.endpointId,
+      tabId: numericTab,
+      origin: binding.urlOrigin,
+    };
+  }
+
+  async reloadDriverIfIdle(): Promise<void> {
+    // New sessions pick up updated config automatically on next launch.
+  }
+
+  describeProfile(conversationId: string): BrowserRuntimeProfile {
+    const active = this.sessions.get(conversationId);
+    if (active) {
+      return profileFromBackendKind(active.unified.backendKind, this.getAttachedBindingMode(conversationId));
+    }
+    const binding = this.readTabBinding(conversationId);
+    if (binding) {
+      return {
+        ...resolveBrowserRuntimeProfile({
+          target: { kind: 'attached_tab', bindingId: binding.id },
+          attachedMode: binding.mode,
+        }),
+        origin: binding.urlOrigin,
+      };
+    }
+    const selectedEndpoint = this.options.endpointTools?.targets.resolve(conversationId);
+    if (selectedEndpoint?.kind === 'browser') {
+      return resolveBrowserRuntimeProfile({
+        driverKind: 'extension',
+        target: { kind: 'endpoint', endpointId: selectedEndpoint.endpointId },
+      });
+    }
+    const cfg = this.options.getConfig();
+    return resolveBrowserRuntimeProfile({
+      configuredDriver: cfg.driver.kind,
+      isElectronManaged: Boolean(findDesktopManagedBrowserEndpoint(this.options.endpointTools)),
+    });
+  }
+
+  getRuntimeContext(conversationId: string): string | undefined {
+    if (!this.sessions.has(conversationId) && !this.readTabBinding(conversationId)) return undefined;
+    return formatBrowserRuntimeContext(this.describeProfile(conversationId));
+  }
+
+  async executeScript(
+    conversationId: string,
+    params: {
+      code: string;
+      timeoutMs?: number;
+      browserTarget?: BrowserPreferredTarget;
+      signal?: AbortSignal;
+    },
+  ): Promise<BrowserScriptOutcome & { sessionId: string; backendKind: UnifiedBrowserBackendKind }> {
+    const active = await this.ensureSession(conversationId, params.browserTarget);
+    if (active.humanControlled) {
+      throw new Error('Browser session is currently controlled by the user. Wait until control is returned.');
+    }
+    active.lastUsedAt = Date.now();
+    const runAbort = new AbortController();
+    const onCallerAbort = () => runAbort.abort(params.signal?.reason);
+    if (params.signal) {
+      if (params.signal.aborted) runAbort.abort(params.signal.reason);
+      else params.signal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+    active.activeAbort = runAbort;
+
+    const runPromise = active.engine.run(active.controller, {
+      code: params.code,
+      timeoutMs: params.timeoutMs,
+      signal: runAbort.signal,
+      driverLabel: active.unified.backendKind,
+    });
+    active.inflight = runPromise;
+
+    let outcome: BrowserScriptOutcome;
+    try {
+      outcome = await runPromise;
+    } finally {
+      params.signal?.removeEventListener('abort', onCallerAbort);
+      if (active.inflight === runPromise) active.inflight = undefined;
+      if (active.activeAbort === runAbort) active.activeAbort = undefined;
+    }
+
+    if (outcome.requestedClose) {
+      await this.closeTaskSession(conversationId);
+      return {
+        ...outcome,
+        sessionId: active.sessionId,
+        backendKind: active.unified.backendKind,
+      };
+    }
+
+    const url = active.controller.safePageUrl();
+    const title = await active.controller.safePageTitle();
+    this.options.liveSink?.setSource(conversationId, {
+      browserSessionId: active.sessionId,
+      handle: active.liveHandle,
+      url,
+      title,
+      driver: toActivityDriver(active.unified.backendKind),
+    });
+
+    if (outcome.takeover) {
+      this.options.liveSink?.notifyNeedsUser?.(conversationId);
+    }
+
+    return {
+      ...outcome,
+      sessionId: active.sessionId,
+      backendKind: active.unified.backendKind,
+    };
+  }
+
+  async closeTaskSession(conversationId: string): Promise<void> {
+    const active = this.sessions.get(conversationId);
+    if (!active) return;
+    this.sessions.delete(conversationId);
+    active.controller.markClosed();
+    active.engine.clearState();
+    this.uploadStaging.clearTaskUploads(conversationId);
+    this.options.liveSink?.clearSource(conversationId);
+    await active.liveHandle.dispose().catch(() => {});
+    await active.unified.close().catch(() => {});
+  }
+
+  async shutdown(): Promise<void> {
+    await Promise.all([...this.sessions.keys()].map((id) => this.closeTaskSession(id)));
+  }
+
+  private async ensureSession(
+    conversationId: string,
+    requestedTarget?: BrowserPreferredTarget,
+  ): Promise<ActiveManagedSession> {
+    const existing = this.sessions.get(conversationId);
+    const desired = requestedTarget && requestedTarget !== 'auto' ? requestedTarget : undefined;
+    if (existing && !existing.controller.isClosed) {
+      if (desired) {
+        if (existing.targetGroup === 'cdp') {
+          throw new Error('Close the current CDP browser session before changing browser targets.');
+        }
+        if (desired === 'builtin' && existing.targetGroup === 'chrome') {
+          throw new Error('Release the active Chrome binding or session before switching to the built-in browser.');
+        }
+        if (desired === 'chrome' && existing.targetGroup === 'builtin') {
+          throw new Error('Close the built-in session before switching to Chrome.');
+        }
+      }
+      return existing;
+    }
+
+    const binding = this.readTabBinding(conversationId);
+    if (binding && desired === 'builtin') {
+      throw new Error('Release the active Chrome binding or session before switching to the built-in browser.');
+    }
+
+    const sessionId = `bs_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const config = this.options.getConfig();
+    const unified = await launchUnifiedPlaywrightSession({
+      sessionId,
+      conversationId,
+      config,
+      endpointTools: this.options.endpointTools,
+      browserTarget: desired,
+      attachedTab: binding
+        ? {
+            endpointId: binding.endpointId,
+            tabId: binding.tabId,
+            origin: binding.urlOrigin,
+            readOnly: binding.mode !== 'act',
+          }
+        : undefined,
+      desktopFillSecret: this.options.desktopFillSecret,
+    });
+
+    let controller!: GuardedPageController;
+    const liveHandle = new PlaywrightLiveHandle(sessionId, {
+      getPage: () => controller.page,
+      getTabs: () => controller.getTabsSummary(),
+      getActiveTabId: () => controller.getActiveTabId(),
+      switchTab: (tabId) => controller.switchTabById(tabId),
+      closeTab: (tabId) => controller.closeTabById(tabId),
+      createTab: async (url) => { await controller.createNewTab(url); },
+      fillCredentials: unified.fillCredentials,
+      fillTotpCode: unified.fillTotpCode,
+    });
+
+    controller = new GuardedPageController({
+      taskKey: conversationId,
+      sessionId,
+      driverKind: unified.driverKind,
+      context: unified.context,
+      initialPage: unified.initialPage,
+      config,
+      liveHandle,
+      hostFacts: this.hostFacts,
+      vault: this.options.getVault?.(),
+      uploadStaging: this.uploadStaging,
+      allowedUploadRoots: this.options.allowedUploadRoots?.(),
+      getControlEpoch: () => this.sessions.get(conversationId)?.controlEpoch ?? this.options.liveSink?.getControlEpoch?.(conversationId) ?? 0,
+      requestApproval: this.options.requestApproval
+        ? (approval) => this.options.requestApproval!(conversationId, approval)
+        : undefined,
+      requestCrossDomainApproval: this.options.requestCrossDomainApproval
+        ? (fromOrigin, toUrl) => this.options.requestCrossDomainApproval!(conversationId, fromOrigin, toUrl)
+        : undefined,
+      attachedTabConstraint: binding
+        ? { readOnly: binding.mode !== 'act', allowedOrigin: binding.urlOrigin }
+        : undefined,
+    });
+    await controller.installRouteGuard();
+
+    const entry: ActiveManagedSession = {
+      sessionId,
+      conversationId,
+      targetGroup: targetGroupFor(unified.backendKind),
+      unified,
+      controller,
+      liveHandle,
+      engine: new BrowserCodeEngine(),
+      lastUsedAt: Date.now(),
+      pinned: false,
+      humanControlled: false,
+      controlEpoch: 0,
+    };
+    this.sessions.set(conversationId, entry);
+
+    this.options.liveSink?.setSource(conversationId, {
+      browserSessionId: sessionId,
+      handle: liveHandle,
+      url: controller.safePageUrl(),
+      title: await controller.safePageTitle(),
+      driver: toActivityDriver(unified.backendKind),
+    });
+
+    return entry;
+  }
+
+  private readTabBinding(conversationId: string) {
+    if (!isXopcDatabaseOpen()) return undefined;
+    return getBrowserTabBinding(conversationId);
+  }
+
+  private getAttachedBindingMode(conversationId: string): 'read' | 'act' | undefined {
+    return this.readTabBinding(conversationId)?.mode;
+  }
+}
+
+function targetGroupFor(kind: UnifiedBrowserBackendKind): 'builtin' | 'chrome' | 'cdp' {
+  if (kind === 'chrome_extension' || kind === 'chrome_attached_tab') return 'chrome';
+  if (kind === 'cdp') return 'cdp';
+  return 'builtin';
+}
+
+function toActivityDriver(kind: UnifiedBrowserBackendKind): BrowserActivityDriver {
+  if (kind === 'chrome_extension' || kind === 'chrome_attached_tab') return 'extension';
+  if (kind === 'electron_managed') return 'desktop';
+  if (kind === 'cdp') return 'cdp';
+  return 'playwright';
+}
+
+function profileFromBackendKind(
+  kind: UnifiedBrowserBackendKind,
+  attachedMode?: 'read' | 'act',
+): BrowserRuntimeProfile {
+  if (kind === 'chrome_attached_tab') {
+    return resolveBrowserRuntimeProfile({
+      target: { kind: 'attached_tab', bindingId: 'active' },
+      attachedMode,
+    });
+  }
+  if (kind === 'chrome_extension') {
+    return resolveBrowserRuntimeProfile({ driverKind: 'extension' });
+  }
+  if (kind === 'electron_managed') {
+    return resolveBrowserRuntimeProfile({ driverKind: 'desktop', isElectronManaged: true });
+  }
+  if (kind === 'cdp') {
+    return resolveBrowserRuntimeProfile({ configuredDriver: 'cdp', activityDriver: 'cdp' });
+  }
+  return resolveBrowserRuntimeProfile({ driverKind: 'playwright' });
+}

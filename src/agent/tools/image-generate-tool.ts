@@ -298,7 +298,7 @@ export function createImageGenerateTool(options: {
   const capabilities = primaryModel ? primaryProvider?.modelCapabilities?.[primaryModel] ?? primaryProvider?.capabilities : undefined;
 
   return {
-    name: 'image_generate',
+    name: 'image_generation',
     label: 'Image Generation',
     description:
       `Generate and attach images with the configured image-generation model (${primaryRef}). ${capabilities ? `Configured model capabilities: ${JSON.stringify(capabilities)}. ` : ''}Omit optional image parameters unless needed. Keep the configured model unless the user asks for another provider/model. Use action="list" to see providers. Also saves files under workspace/media/generated/. Do not call send_media for generated images.`,

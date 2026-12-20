@@ -17,7 +17,7 @@ import { BrowserVaultPanel } from './browser-vault-panel';
 import { AgentDefaultsRouteLayout } from './browser-settings-route-layout';
 import { useAgentDefaultsForm } from './use-browser-settings-form';
 
-const driverKinds = ['playwright', 'extension', 'cdp', 'remote'] as const;
+const driverKinds = ['playwright', 'extension', 'cdp'] as const;
 
 export function AgentBrowserSettingsPage() {
   const language = useLocaleStore((state) => state.language);
@@ -41,7 +41,6 @@ export function AgentBrowserSettingsPage() {
     { value: 'playwright', label: zh ? '内置浏览器（推荐）' : 'Built-in browser (recommended)' },
     { value: 'extension', label: zh ? 'Chrome 扩展' : 'Chrome extension' },
     { value: 'cdp', label: zh ? 'CDP 已有浏览器' : 'Existing browser over CDP' },
-    { value: 'remote', label: zh ? '远程浏览器' : 'Remote browser' },
   ];
 
   return (
@@ -83,12 +82,6 @@ export function AgentBrowserSettingsPage() {
             {form.profileStorage !== 'temporary' ? <ClearSiteSignIn zh={zh} disabled={vm.dirty} /> : null}
           </BrowserSettingsDisclosure> : null}
           {form.driverKind === 'cdp' ? <div className="rounded-lg bg-surface-inset p-4"><TextField label="CDP endpoint" description={zh ? '例如 http://127.0.0.1:9222。Chrome 需要开启 remote debugging。' : 'For example http://127.0.0.1:9222. Chrome must be started with remote debugging enabled.'} value={form.cdpEndpoint} onChange={(cdpEndpoint) => vm.update({ cdpEndpoint })} /></div> : null}
-          {form.driverKind === 'remote' ? <div className="space-y-4 rounded-lg bg-surface-inset p-4">
-            <Field label={zh ? '服务商' : 'Provider'}><PopoverSelect value={form.remoteProvider} options={[{ value: 'browserbase', label: 'Browserbase' }, { value: 'browser-use', label: 'Browser Use' }]} placeholder={zh ? '选择服务商' : 'Choose a provider'} allowEmpty={false} onChange={(remoteProvider) => vm.update({ remoteProvider: remoteProvider as typeof form.remoteProvider })} /></Field>
-            <TextField label="API key" type="password" autoComplete="off" value={form.remoteApiKey} onChange={(remoteApiKey) => vm.update({ remoteApiKey })} />
-            <TextField label="Project ID" value={form.remoteProjectId} onChange={(remoteProjectId) => vm.update({ remoteProjectId })} />
-            <BrowserSettingsDisclosure name="remote-options" title={zh ? '服务商选项' : 'Provider options'} inset><TextField label="Region" value={form.remoteRegion} onChange={(remoteRegion) => vm.update({ remoteRegion })} /></BrowserSettingsDisclosure>
-          </div> : null}
         </Section>
 
         <BrowserStatusPanel enabled={form.enabled} driverKind={form.driverKind} autosaveStatus={vm.autosaveStatus} zh={zh} />
@@ -103,7 +96,7 @@ export function AgentBrowserSettingsPage() {
             </Section>
 
             <Section title={zh ? '执行限制' : 'Execution limits'} icon={<Gauge className="size-4" />}>
-              <div className="grid gap-4 sm:grid-cols-3"><NumberField label={zh ? '操作超时（毫秒）' : 'Action timeout (ms)'} min={1_000} max={120_000} step={1_000} value={form.actionTimeoutMs} onChange={(actionTimeoutMs) => vm.update({ actionTimeoutMs })} /><NumberField label={zh ? '会话超时（毫秒）' : 'Session timeout (ms)'} min={60_000} max={3_600_000} step={60_000} value={form.sessionTimeoutMs} onChange={(sessionTimeoutMs) => vm.update({ sessionTimeoutMs })} /><NumberField label={zh ? '批量步骤上限' : 'Sequence step limit'} min={1} max={10} value={form.maxSequenceLength} onChange={(maxSequenceLength) => vm.update({ maxSequenceLength })} /></div>
+              <div className="grid gap-4 sm:grid-cols-2"><NumberField label={zh ? '操作超时（毫秒）' : 'Action timeout (ms)'} min={1_000} max={120_000} step={1_000} value={form.actionTimeoutMs} onChange={(actionTimeoutMs) => vm.update({ actionTimeoutMs })} /><NumberField label={zh ? '会话超时（毫秒）' : 'Session timeout (ms)'} min={60_000} max={3_600_000} step={60_000} value={form.sessionTimeoutMs} onChange={(sessionTimeoutMs) => vm.update({ sessionTimeoutMs })} /></div>
             </Section>
           </>
         </BrowserSettingsDisclosure>
@@ -161,7 +154,6 @@ function DriverDescription({ kind, zh }: { kind: typeof driverKinds[number]; zh:
     playwright: zh ? '内置浏览器模式；当检测到 Chrome 扩展已连接时，会自动优先使用你的 Chrome 扩展，扩展未连接或显式指定内置浏览器时使用隔离的内置浏览器（支持右侧实时预览、人工接管登录与自动记住登录态）。' : 'Uses the built-in browser with automatic preference for a connected Chrome extension; falls back to the isolated built-in browser when disconnected or when builtin is explicitly requested.',
     extension: zh ? '优先操作已连接的 Chrome 扩展，保留现有登录状态和标签页；在桌面端未连接扩展时自动回退到内置浏览器。' : 'Prefers your connected Chrome extension with its signed-in state and existing tabs; falls back to the built-in browser on desktop when disconnected.',
     cdp: zh ? '连接已开启远程调试的 Chrome 或 Chromium，适合自定义浏览器启动方式。' : 'Connect to Chrome or Chromium already running with remote debugging.',
-    remote: zh ? '使用 Browserbase 或 Browser Use 的云端浏览器，适合服务器环境和长任务。' : 'Use a Browserbase or Browser Use cloud browser for servers and long-running tasks.',
   };
   return <p className="rounded-lg bg-surface-inset px-3 py-2 text-xs leading-5 text-fg-muted">{copy[kind]}</p>;
 }

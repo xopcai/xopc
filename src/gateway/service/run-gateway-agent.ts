@@ -561,50 +561,40 @@ export async function *runGatewayAgent(
         ) {
           const runtime = agentService.getBrowserRuntime();
           const liveHandle = runtime.getLiveHandle(conversationId);
-          const embeddedTab = runtime.getEmbeddedAssistanceTarget?.();
           const extensionTab = runtime.getExtensionAssistanceTarget?.(conversationId);
           const browserSessionId = liveHandle?.sessionId ?? runtime.getSessionId(conversationId);
-          const lastObservation = runtime.getLastObservationForTask?.(conversationId);
-          const barrier = detectBrowserTakeoverBarrier(lastObservation);
           const assistantAskedForTakeover = detectAssistantTakeoverIntent(lastExternalAssistantText);
-          const blockedByBarrier = Boolean(barrier) && detectAssistantBarrierBlocker(lastExternalAssistantText);
           if (
             browserSessionId
-            && runtime.supportsUserTakeover !== false
-            && (liveHandle || embeddedTab || extensionTab)
-            && (assistantAskedForTakeover || blockedByBarrier)
+            && runtime.supportsUserTakeover
+            && (liveHandle || extensionTab)
+            && assistantAskedForTakeover
           ) {
-            const url = liveHandle?.getUrl() || lastObservation?.url || '';
-            const title = (liveHandle ? await liveHandle.getTitle().catch(() => '') : '') || lastObservation?.title || '';
+            const url = liveHandle?.getUrl() || '';
+            const title = (liveHandle ? await liveHandle.getTitle().catch(() => '') : '') || '';
             const preferZh = lastExternalAssistantText ? /[\u4e00-\u9fff]/.test(lastExternalAssistantText) : true;
-            const category = barrier?.category ?? inferTakeoverCategory({
+            const category = inferTakeoverCategory({
               reason: lastExternalAssistantText,
               url,
-              observation: lastObservation,
             });
-            const reason = barrier
-              ? (preferZh ? barrier.defaultReasonZh : barrier.defaultReasonEn)
-              : (preferZh
-                ? '请在浏览器中完成当前操作，完成后点击「完成并交还」继续任务。'
-                : 'Complete the required step in the browser, then click "Done, hand back" to resume.');
-            const formHints = detectBrowserLoginFormHints(lastObservation);
+            const reason = preferZh
+              ? '请在浏览器中完成当前操作，完成后点击「完成并交还」继续任务。'
+              : 'Complete the required step in the browser, then click "Done, hand back" to resume.';
             try {
               requireBrowserAssistance(conversationId, runId, `auto-takeover:${runId}`, {
                 browserTarget: extensionTab ? 'chrome' : undefined,
                 toolSurface: 'mcp',
-                browserSessionId: embeddedTab?.grantId ?? browserSessionId,
+                browserSessionId,
                 category,
                 reason,
                 url,
                 title,
-                ...(formHints ? { formHints } : {}),
-                embeddedTab,
                 extensionTab,
               });
               runtime.pinSession(conversationId);
-              runtime.recordTakeover?.(conversationId, { browserSessionId, reason, url });
+              runtime.recordTakeover(conversationId, { browserSessionId, reason, url });
               log.info(
-                { conversationId, runId, category, assistantAskedForTakeover, barrierDetected: Boolean(barrier) },
+                { conversationId, runId, category, assistantAskedForTakeover },
                 'Auto-triggered browser takeover for external agent to keep live session open',
               );
             } catch (err) {

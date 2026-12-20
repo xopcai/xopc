@@ -9,9 +9,7 @@ import {
   resetXopcDatabaseSingletonForTest,
 } from '../../storage/sqlite/index.js';
 import { SpaceBlueprintService } from '../blueprint-service.js';
-import { SpaceFeedStore } from '../feed-store.js';
 import { SpacesLayoutStore } from '../layout-store.js';
-import { SpaceRecipeStore } from '../recipe-store.js';
 import { SpaceRecordsStore } from '../records-store.js';
 import type { LocalApp } from '../types.js';
 
@@ -119,29 +117,20 @@ describe('Living Spaces M3: sanitized blueprint Remix and lightweight shares', (
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('exports strictly sanitized blueprints (zero user records/secrets), blocks unsafe imports, and imports with feeds/recipes disabled', async () => {
+  it('exports strictly sanitized blueprints (zero user records/secrets) and blocks unsafe imports', async () => {
     const records = new SpaceRecordsStore();
     const layout = new SpacesLayoutStore();
-    const feeds = new SpaceFeedStore();
-    const recipes = new SpaceRecipeStore();
     const apps: LocalApp[] = [];
 
     const sourceApp = seedApp(tempDir, 'app-src', 'local-trip-src', '我的东京行程');
     apps.push(sourceApp);
 
-    // Insert real sensitive user data and bind a real connector account ID.
+    // Insert real sensitive user data.
     records.upsert(
       sourceApp.extensionId,
       'itinerary',
       { data: { title: '绝密机票确认号 PNR-998877', amount: 8888, done: true } },
       'user',
-    );
-    feeds.patch(
-      sourceApp.id,
-      sourceApp.extensionId,
-      'flight-watch',
-      { enabled: true, autoAccept: true, connectorAccountId: 'acct-secret-gmail-001' },
-      feeds.listByApp(sourceApp.id, sourceApp.extensionId, sourceApp.workspaceRoot).declaredOnly[0],
     );
 
     const blueprints = new SpaceBlueprintService({
@@ -156,8 +145,6 @@ describe('Living Spaces M3: sanitized blueprint Remix and lightweight shares', (
         install: async () => {},
         records,
         layout,
-        feeds,
-        recipes,
       },
     });
 
@@ -165,9 +152,9 @@ describe('Living Spaces M3: sanitized blueprint Remix and lightweight shares', (
     const serialized = JSON.stringify(exported);
     expect(serialized).not.toContain('PNR-998877');
     expect(serialized).not.toContain('8888');
-    expect(serialized).not.toContain('acct-secret-gmail-001');
     expect(serialized).not.toContain('secret_token=private123');
-    expect(exported.feeds[0]?.defaultUrl).toBe('https://flights.example.com/tyo');
+    expect(exported.feeds).toEqual([]);
+    expect(exported.recipes).toEqual([]);
     expect(exported.sampleRecords.itinerary).toHaveLength(1);
 
     // Reject malicious blueprint containing inline script.
@@ -182,7 +169,7 @@ describe('Living Spaces M3: sanitized blueprint Remix and lightweight shares', (
       }),
     ).rejects.toThrow(/Inline <script>/i);
 
-    // Valid import seeds synthetic sample records and keeps imported feeds/recipes strictly disabled!
+    // Valid import seeds synthetic sample records.
     const imported = await blueprints.importBlueprint({
       blueprint: exported,
       name: '我的大阪 Remix',
@@ -190,13 +177,7 @@ describe('Living Spaces M3: sanitized blueprint Remix and lightweight shares', (
       autoPinDesktop: true,
     });
     expect(imported.seededSampleCount).toBe(2);
-    expect(imported.registeredFeedCount).toBe(1);
-    expect(imported.registeredRecipeCount).toBe(1);
-
-    const impFeeds = feeds.listByApp(imported.appId, imported.extensionId).feeds;
-    expect(impFeeds[0]?.enabled).toBe(false);
-    expect(impFeeds[0]?.autoAccept).toBe(false);
-    const impRecipes = recipes.listByApp(imported.appId, imported.extensionId).recipes;
-    expect(impRecipes[0]?.enabled).toBe(false);
+    expect(imported.registeredFeedCount).toBe(0);
+    expect(imported.registeredRecipeCount).toBe(0);
   });
 });

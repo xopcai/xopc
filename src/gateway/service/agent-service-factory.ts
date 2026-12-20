@@ -3,8 +3,7 @@ import type { McpConversationSetup } from '../../agent/mcp/conversation-setup.js
 import { AgentService } from '../../agent/service.js';
 import type { AutomationService } from '../../automations/index.js';
 import type { ManagedBrowserLiveRuntime } from '../../browser/managed-live-runtime.js';
-import type { BrowserRuntime } from '../../browser/runtime/browser-runtime.js';
-import type { EmbeddedBrowserGrantRegistry } from '../../browser/embedded/grant-registry.js';
+import type { BrowserSessionManager } from '../../browser/engine/browser-session-manager.js';
 import type { BrowserSetupService } from '../../browser/setup/service.js';
 import type { BrowserVaultService } from '../../browser/vault/browser-vault.js';
 import type { ChannelManager } from '../../channels/manager.js';
@@ -41,8 +40,7 @@ export interface GatewayAgentServiceFactoryDeps {
   browserPreviews: BrowserPreviewRuntime;
   managedBrowserLive: ManagedBrowserLiveRuntime;
   browserVault?: BrowserVaultService;
-  managedBrowserRuntimes: Map<string, BrowserRuntime>;
-  embeddedBrowserGrants?: EmbeddedBrowserGrantRegistry;
+  managedBrowserRuntimes: Map<string, BrowserSessionManager>;
   automationService: AutomationService;
   calendarService?: import('../../calendar/index.js').CalendarService;
   chatSchedules?: import('../../chat-schedules/index.js').ChatScheduleService;
@@ -89,7 +87,6 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
     },
     extensionRegistry: deps.getExtensionLoader()?.getRegistry(),
     endpointTools: deps.endpointTools,
-    embeddedBrowserGrants: deps.embeddedBrowserGrants,
     getAutomationService: () => deps.automationService,
     getCalendarService: () => deps.calendarService,
     getChatScheduleService: () => deps.chatSchedules,
@@ -125,7 +122,7 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
         const { conversationId, source, runtime } = payload as {
           conversationId: string;
           source?: Parameters<ManagedBrowserLiveRuntime['setSource']>[1];
-          runtime?: BrowserRuntime;
+          runtime?: BrowserSessionManager;
         };
         if (source) {
           if (runtime) deps.managedBrowserRuntimes.set(conversationId, runtime);

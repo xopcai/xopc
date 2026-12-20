@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SkillManager } from '../../skills/skill-manager.js';
 import { createSkillConfigManager } from '../../skills/config.js';
 import { createSkillManageTool } from '../skill-manage-tool.js';
-import { createSkillInstallTool } from '../skill-install-tool.js';
 import { openXopcDatabase, closeXopcDatabase } from '../../../storage/sqlite/connection.js';
 
 const roots: string[] = [];
@@ -60,29 +59,29 @@ describe('conversational Skill configuration', () => {
   });
 
   it('replays a durable install receipt and rejects reuse for a different intent', async () => {
-    const { root } = setup(); openXopcDatabase({ path: join(root, 'xopc.db') });
+    const { root, manager } = setup(); openXopcDatabase({ path: join(root, 'xopc.db') });
     const installSkillFromSource = vi.fn(async () => ({ skillId: 'report', path: root, source: 'fixture.zip', kind: 'archive' as const, contentHash: 'abc' }));
-    const deps = { installSkillFromSource, getConversationId: () => 'conversation-a' };
-    const first = createSkillInstallTool(deps);
-    const input = { source: 'fixture.zip', idempotencyKey: 'install-report' };
+    const deps = { getSkillManager: () => manager, getWorkspace: () => root, installSkillFromSource, getConversationId: () => 'conversation-a' };
+    const first = createSkillManageTool(deps);
+    const input = { action: 'install' as const, source: 'fixture.zip', idempotencyKey: 'install-report' };
     const original = await first.execute('call-a', input);
     closeXopcDatabase(); openXopcDatabase({ path: join(root, 'xopc.db') });
-    expect(await createSkillInstallTool(deps).execute('call-b', input)).toEqual(original);
-    expect(await createSkillInstallTool(deps).execute('call-defaults', { ...input, target: 'global', force: false, strictScan: false })).toEqual(original);
+    expect(await createSkillManageTool(deps).execute('call-b', input)).toEqual(original);
+    expect(await createSkillManageTool(deps).execute('call-defaults', { ...input, target: 'global', force: false, strictScan: false })).toEqual(original);
     const conflict = await first.execute('call-c', { ...input, source: 'other.zip' });
     expect(conflict.details).toMatchObject({ errorCode: 'intent_conflict' });
     expect(installSkillFromSource).toHaveBeenCalledTimes(1);
   });
 
   it('does not repeat an installation whose outcome is still unknown after reopening storage', async () => {
-    const { root } = setup(); openXopcDatabase({ path: join(root, 'xopc.db') });
+    const { root, manager } = setup(); openXopcDatabase({ path: join(root, 'xopc.db') });
     let complete!: (value: any) => void;
     const installSkillFromSource = vi.fn(() => new Promise<any>(resolve => { complete = resolve; }));
-    const deps = { installSkillFromSource, getConversationId: () => 'conversation-a' };
-    const input = { source: 'fixture.zip', idempotencyKey: 'interrupted-install' };
-    const pending = createSkillInstallTool(deps).execute('call-a', input);
+    const deps = { getSkillManager: () => manager, getWorkspace: () => root, installSkillFromSource, getConversationId: () => 'conversation-a' };
+    const input = { action: 'install' as const, source: 'fixture.zip', idempotencyKey: 'interrupted-install' };
+    const pending = createSkillManageTool(deps).execute('call-a', input);
     closeXopcDatabase(); openXopcDatabase({ path: join(root, 'xopc.db') });
-    const result = await createSkillInstallTool(deps).execute('call-b', input);
+    const result = await createSkillManageTool(deps).execute('call-b', input);
     expect(result.details).toMatchObject({ errorCode: 'install_unknown' });
     expect(installSkillFromSource).toHaveBeenCalledTimes(1);
     complete({ skillId: 'report', path: root, source: 'fixture.zip', kind: 'archive', contentHash: 'abc' });

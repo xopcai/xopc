@@ -175,7 +175,7 @@ export interface ExtensionApi {
   registerMigration(migration: Migration): void;
   
   // Service Registration
-  registerEventSource?(source: import('../../event-center/registry.js').EventSource): void;
+  registerEventSource?(source: import('../event-source-grant.js').EventSource): void;
   registerService(service: ExtensionService): void;
   
   // Gateway Method Registration

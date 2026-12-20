@@ -19,12 +19,11 @@ export function buildExecutionBiasSection(): string {
 
 export function buildProblemSolvingSection(toolNames: string[] = []): string {
   const tools = new Map(toolNames.map(name => [name.trim().toLowerCase(), name.trim()]));
-  const hasWriteOrExec = ['exec_command', 'write_file', 'apply_patch', 'data_batch'].some(name => tools.has(name));
+  const hasWriteOrExec = ['exec_command', 'write_file', 'apply_patch'].some(name => tools.has(name));
   return [
     '## Problem Solving',
     'Do simple work directly. Scale planning and verification to the task.',
     '- Read named inputs directly. Search only if missing; no unrelated files or Git history.',
-    tools.has('data_batch') ? `- Batch independent reads with ${tools.get('data_batch')}; inspect partial failures.` : '',
     '- Reuse facts and successful tool receipts. Follow-ups change affected files only; do not reread unchanged inputs.',
     ...(hasWriteOrExec ? [
       '- Use tests for executable behavior, content or layout inspection for documents. Finish changes before verification; reuse passing checks until edits invalidate them; do not create assertion scripts for simple prose edits.',

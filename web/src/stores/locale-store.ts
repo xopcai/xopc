@@ -60,18 +60,14 @@ async function drainGatewayLanguageSync(): Promise<void> {
         method: 'POST',
         body: JSON.stringify({ language: target.language }),
       }),
-      fetchJson(apiUrl('/api/user-model/assertions'), {
+      fetchJson(apiUrl('/api/memory/docs/profile/patch'), {
         method: 'POST',
         body: JSON.stringify({
-          scope: { type: 'global' },
-          subject: { type: 'user', id: 'self' },
-          predicate: 'preference.locale',
-          cardinality: 'single',
-          kind: 'preference',
-          value: target.language === 'zh' ? 'zh-CN' : 'en',
-          statement: target.language === 'zh' ? 'The user prefers Chinese.' : 'The user prefers English.',
-          volatility: 'slow',
-          declaredImportance: 0.8,
+          action: 'replace',
+          section: 'Preferences',
+          match: 'The user prefers',
+          content: target.language === 'zh' ? 'The user prefers Chinese (zh-CN).' : 'The user prefers English (en).',
+          reason: 'locale-sync',
         }),
       }),
     ]);

@@ -3,7 +3,7 @@ import { Type } from '@sinclair/typebox';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import { stat } from 'fs/promises';
 import { checkedFilePath, readWorkspaceFileAsync } from '../sandbox/fileAccess.js';
-import { dataScheduler } from '../data-acquisition/scheduler.js';
+import { dataScheduler } from './data-scheduler.js';
 import { checkFileSafety } from '../prompt/safety.js';
 import { truncateHead, formatSize, DEFAULT_MAX_BYTES } from './truncate.js';
 import {

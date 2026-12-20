@@ -28,14 +28,6 @@ export type AutomationAction =
       model?: string;
       timeoutSeconds?: number;
   } | {
-      kind: 'browser_workflow';
-      workflowId: string;
-      params?: Record<string, string | number | boolean | null>;
-      selfHeal?: boolean;
-      agentId?: string;
-      model?: string;
-      timeoutSeconds?: number;
-    } | {
       kind: 'assistant_task';
       conversationId: string;
       agentId: string;
@@ -335,12 +327,6 @@ export interface PrepareAutomationAgentSessionInput {
 }
 
 export interface AutomationDeps {
-  executeBrowserWorkflow?: (input: {
-    action: Extract<AutomationAction, { kind: 'browser_workflow' }>;
-    run: AutomationRun;
-    signal: AbortSignal;
-    selfHeal?: (healPrompt: string) => Promise<{ summary: string; conversationId?: string; model?: string } | null>;
-  }) => Promise<AutomationActionTask>;
   getConfig?: () => unknown;
   agentService?: {
     sessionConfig?: {

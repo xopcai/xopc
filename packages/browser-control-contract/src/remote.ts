@@ -5,7 +5,7 @@ export const REMOTE_BROWSER_FRAME_MAX_BYTES = 5 * 1024 * 1024;
 
 type DistributedOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** Device selection belongs to the authenticated endpoint, never to a browser command or server path. */
-export type RemoteBrowserInput = DistributedOmit<Exclude<BrowserActionInput, { action: 'upload' | 'sequence' }>, 'target' | 'sessionId'>;
+export type RemoteBrowserInput = DistributedOmit<Exclude<BrowserActionInput, { action: 'upload' }>, 'target' | 'sessionId'>;
 export interface RemoteBrowserCommand {
   version: 1;
   owner: string;

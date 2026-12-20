@@ -20,7 +20,6 @@ import {
   type SelfConfigAvatarTarget,
   type SelfConfigDomain,
 } from '../../self-config/index.js';
-import { getEmbeddedExecutionRunId } from '../embedded/execution-context.js';
 import { getDelegationScope } from '../orchestration/delegation-scope.js';
 
 import { deliveryForSelfConfigReceipt, deliveryForXopcResult } from './xopc-use-delivery.js';
@@ -225,7 +224,7 @@ export async function handleDirectAdminCommand(
       return okText({ ...details, result, delivery: deliveryForXopcResult(mode, command, result, dryRun) });
     } catch (error) {
       const message = error instanceof CapabilityError && error.code === 'INVALID_INPUT'
-        ? 'Invalid settings target. Read tool_manual({tool:"xopc_use",topic:"settings"}); never invent a settings section.'
+        ? 'Invalid settings target. Check valid settings sections in xopc_settings schema; never invent a settings section.'
         : error instanceof Error ? error.message : String(error);
       return errorText(message, details);
     }

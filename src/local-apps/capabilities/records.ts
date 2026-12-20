@@ -282,17 +282,30 @@ export function registerLocalAppRecordCapabilities(
     execute(input, context) {
       const app = resolveTargetApp(getLocalApps, input, context.localApp?.extensionId);
       try {
-        return getLocalApps().feedIngestion.reviewInboxRecord({
-          app,
-          collection: input.collection,
-          recordId: input.recordId,
-          input: {
+        const schema = readCollectionsFromWorkspace(app.workspaceRoot).find((item) => item.name === input.collection);
+        const outcome = getLocalApps().records.review(
+          app.extensionId,
+          input.collection,
+          input.recordId,
+          {
             decision: input.decision,
             patchData: input.patchData,
             expectedVersion: input.expectedVersion,
             clientMutationId: input.clientMutationId,
           },
-        });
+          schema,
+        );
+        if (!outcome.deduplicated) {
+          onRecordChanged?.({
+            appId: app.id,
+            extensionId: app.extensionId,
+            collection: outcome.record.collection,
+            recordId: outcome.record.recordId,
+            version: outcome.record.version,
+            record: outcome.record,
+          });
+        }
+        return outcome;
       } catch (error) {
         rethrowRecordError(error);
       }

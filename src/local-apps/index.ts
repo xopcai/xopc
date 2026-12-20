@@ -12,32 +12,10 @@ export {
 } from './records-store.js';
 export { SpacesLayoutStore } from './layout-store.js';
 export {
-  SpaceFeedStore,
-  readDeclaredFeedsFromManifestJson,
-  readDeclaredFeedsFromWorkspace,
-} from './feed-store.js';
-export {
-  SpaceFeedIngestionService,
-  mapSignalToCollectionData,
-  type SpaceFeedCandidateItem,
-  type SpaceFeedIngestionDeps,
-} from './feed-ingestion-service.js';
-export {
   SpacePromotionService,
   type SpacePromotionDeps,
   type SpacePromotionLocalAppAdapter,
 } from './promotion-service.js';
-export {
-  SpaceRecipeStore,
-  SpaceDecisionPackConflictError,
-  computeDecisionPackDigest,
-  readDeclaredRecipesFromManifestJson,
-  readDeclaredRecipesFromWorkspace,
-} from './recipe-store.js';
-export {
-  SpaceRecipeExecutor,
-  type SpaceRecipeExecutorDeps,
-} from './recipe-executor.js';
 export { readScopedSpaceMemorySlices } from './memory-slice.js';
 export {
   SpaceBlueprintService,
@@ -50,13 +28,6 @@ export {
   parseLocalAppAcceptanceConfig,
   readLocalAppAcceptanceConfig,
 } from './acceptance.js';
-export {
-  classifyAcceptanceCheckFailure,
-  summarizeLocalAppAcceptanceQuality,
-  type LocalAppFailureCode,
-  type LocalAppFailureCount,
-  type LocalAppQualitySummary,
-} from './acceptance-metrics.js';
 export type {
   LocalAppAcceptanceConfig,
   LocalAppAcceptanceScenario,

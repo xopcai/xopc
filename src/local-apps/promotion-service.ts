@@ -8,7 +8,6 @@ import {
   type SpaceCaptureRequest,
   type SpaceCaptureResponse,
   type SpaceCollection,
-  type SpaceFeedDeclaration,
   type SpacePromoteRequest,
   type SpacePromoteResponse,
   type SpaceRecord,
@@ -16,13 +15,59 @@ import {
 } from '@xopcai/gateway-contract';
 
 import { createLogger } from '../utils/logger.js';
-import { mapSignalToCollectionData } from './feed-ingestion-service.js';
-import type { SpaceFeedStore } from './feed-store.js';
 import type { SpacesLayoutStore } from './layout-store.js';
 import { readCollectionsFromWorkspace, type SpaceRecordsStore } from './records-store.js';
 import type { LocalApp } from './types.js';
 
 const log = createLogger('LocalApps:PromotionService');
+
+function mapSignalToCollectionData(
+  signal: { title?: string; url?: string; summary?: string; date?: string; extra?: Record<string, unknown> },
+  schema?: SpaceCollection,
+): Record<string, unknown> {
+  if (!schema) {
+    return {
+      ...(signal.title ? { title: signal.title } : {}),
+      ...(signal.url ? { url: signal.url } : {}),
+      ...(signal.summary ? { note: signal.summary } : {}),
+      ...(signal.date ? { date: signal.date } : {}),
+      ...(signal.extra ?? {}),
+    };
+  }
+  const out: Record<string, unknown> = {};
+  for (const field of schema.fields) {
+    if (signal.extra && signal.extra[field.key] !== undefined) {
+      out[field.key] = signal.extra[field.key];
+      continue;
+    }
+    const lower = field.key.toLowerCase();
+    if (field.type === 'string') {
+      if ((lower.includes('title') || lower.includes('name') || lower.includes('merchant') || lower.includes('item')) && signal.title) {
+        out[field.key] = signal.title;
+      } else if ((lower.includes('url') || lower.includes('link') || lower.includes('source')) && signal.url) {
+        out[field.key] = signal.url;
+      } else if ((lower.includes('note') || lower.includes('summary') || lower.includes('excerpt') || lower.includes('body')) && signal.summary) {
+        out[field.key] = signal.summary;
+      } else if (field.default !== undefined) {
+        out[field.key] = field.default;
+      } else if (field.required) {
+        out[field.key] = signal.title || signal.summary || signal.url || 'Untitled';
+      }
+    } else if (field.type === 'date') {
+      if (signal.date) out[field.key] = signal.date;
+      else if (field.required) out[field.key] = new Date().toISOString().slice(0, 10);
+    } else if (field.type === 'boolean') {
+      out[field.key] = typeof field.default === 'boolean' ? field.default : false;
+    } else if (field.type === 'number') {
+      if (typeof field.default === 'number') out[field.key] = field.default;
+      else if (field.required) out[field.key] = 0;
+    } else if (field.type === 'enum') {
+      if (typeof field.default === 'string') out[field.key] = field.default;
+      else if (field.required && field.values?.[0]) out[field.key] = field.values[0];
+    }
+  }
+  return out;
+}
 
 export interface SpacePromotionLocalAppAdapter {
   list(): LocalApp[];
@@ -34,7 +79,6 @@ export interface SpacePromotionLocalAppAdapter {
   listStoreCatalog?(params?: { q?: string; pageSize?: number }): Promise<{ items: Array<{ name: string; verified: boolean }> }>;
   records: SpaceRecordsStore;
   layout: SpacesLayoutStore;
-  feeds: SpaceFeedStore;
 }
 
 export interface SpacePromotionDeps {
@@ -47,7 +91,6 @@ interface ExtractedPromotionSeed {
   idea: string;
   collection: SpaceCollection;
   records: Array<{ data: Record<string, unknown>; sourceOrigin: SpaceRecordSourceOrigin; dedupeKey: string }>;
-  feeds: SpaceFeedDeclaration[];
   storeMatchHint?: string;
 }
 
@@ -98,33 +141,11 @@ function derivePromotionSeed(request: SpacePromoteRequest): ExtractedPromotionSe
       },
     }));
 
-    const feeds: SpaceFeedDeclaration[] = [
-      {
-        id: 'page-watch',
-        title: isPrice ? '网页价格变动追踪' : '网页更新追踪',
-        sourceKind: 'web_watch',
-        targetCollection: 'items',
-        defaultUrl: tabs[0]?.url,
-        defaultIntervalMinutes: 360,
-        defaultMode: 'inbox',
-        maxItemsPerDay: 20,
-      },
-      {
-        id: 'quick-clip',
-        title: '浏览器与消息剪藏',
-        sourceKind: 'quick_capture',
-        targetCollection: 'items',
-        defaultMode: 'inbox',
-        maxItemsPerDay: 50,
-      },
-    ];
-
     return {
       name: defaultName,
       idea: request.userGoal?.trim() || `由 ${tabs.length} 个浏览器标签页升格生成的「${defaultName}」专属活空间`,
       collection,
       records,
-      feeds,
       storeMatchHint: isTravel ? 'travel-budget' : undefined,
     };
   }
@@ -191,16 +212,6 @@ function derivePromotionSeed(request: SpacePromoteRequest): ExtractedPromotionSe
       idea: request.userGoal?.trim() || `从对话交互卡片「${defaultName}」升格的常驻空间`,
       collection,
       records,
-      feeds: [
-        {
-          id: 'quick-clip',
-          title: '快捷收集与追加',
-          sourceKind: 'quick_capture',
-          targetCollection: 'entries',
-          defaultMode: 'inbox',
-          maxItemsPerDay: 50,
-        },
-      ],
     };
   }
 
@@ -239,16 +250,6 @@ function derivePromotionSeed(request: SpacePromoteRequest): ExtractedPromotionSe
     idea: request.userGoal?.trim() || summaryText.trim() || `由上下文升格创建的「${fallbackName}」空间`,
     collection,
     records,
-    feeds: [
-      {
-        id: 'quick-clip',
-        title: '快捷收集',
-        sourceKind: 'quick_capture',
-        targetCollection: 'items',
-        defaultMode: 'inbox',
-        maxItemsPerDay: 50,
-      },
-    ],
   };
 }
 
@@ -263,7 +264,6 @@ function patchPromotedManifestAndUi(
       ui?: {
         permissions?: string[];
         collections?: unknown[];
-        feeds?: unknown[];
       };
     };
     manifest.ui = manifest.ui ?? {};
@@ -272,10 +272,9 @@ function patchPromotedManifestAndUi(
     perms.add('storage');
     manifest.ui.permissions = [...perms];
     manifest.ui.collections = [seed.collection];
-    manifest.ui.feeds = seed.feeds;
     writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   } catch (error) {
-    log.warn({ err: error, workspaceRoot }, 'Failed to enrich promoted manifest with collections and feeds');
+    log.warn({ err: error, workspaceRoot }, 'Failed to enrich promoted manifest with collections');
   }
 }
 
@@ -355,23 +354,7 @@ export class SpacePromotionService {
       }
     }
 
-    let configuredFeedCount = 0;
-    for (const feedDecl of seed.feeds) {
-      try {
-        this.deps.localApps.feeds.ensureFromDeclaration(
-          app.id,
-          app.extensionId,
-          {
-            ...feedDecl,
-            targetCollection: targetCollectionName,
-          },
-          { enabled: feedDecl.sourceKind === 'quick_capture' },
-        );
-        configuredFeedCount += 1;
-      } catch (error) {
-        log.warn({ err: error, appId: app.id, feedId: feedDecl.id }, 'Failed to register feed for promoted Space');
-      }
-    }
+    const configuredFeedCount = 0;
 
     if (request.autoPinDesktop) {
       try {

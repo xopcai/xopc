@@ -1,6 +1,5 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
-import { withDataToolPermissions } from '../tools/dataBatch.js';
 import { getXopcToolMetadata } from './tool-metadata.js';
 import { recordAssistantPerformance } from '../../assistant/performance.js';
 
@@ -160,10 +159,7 @@ export function xopcToolsToDefinitions(tools: AgentTool[]): ToolDefinition[] {
           signal as never,
           onUpdate as never,
         );
-        // Launching another execution must not leak this session's read scope into it.
-        return (tool.name === 'data_batch'
-          ? withDataToolPermissions(new Set(tools.map(item => item.name)), execute)
-          : execute()) as never;
+        return execute() as never;
       },
     };
     return def as unknown as ToolDefinition;

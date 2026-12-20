@@ -24,7 +24,7 @@ import type { SessionStore } from '../../session/store.js';
 import type { TranscriptStoredRow } from '../../session/session-context-for-llm.js';
 import { resolveAgentAbortReason } from '../orchestration/run-termination.js';
 import { resolveAgentTurnTimeoutMs } from '../orchestration/run-agent-turn-with-timeout.js';
-import { runWithEmbeddedExecutionSession, type EmbeddedSecretConsumer } from './execution-context.js';
+import { runWithEmbeddedExecutionSession } from './execution-context.js';
 import type { EmbeddedStreamEvent, RunXopcEmbeddedTurnParams, RunXopcEmbeddedTurnResult } from './types.js';
 import { applyStartupContextToUserMessage } from '../reply/apply-turn-user-enrichment.js';
 import { createLogger } from '../../utils/logger.js';
@@ -50,8 +50,6 @@ import { getTaskContinuation, getTaskExecutionDeadline } from '../../tasks/task-
 import { resolveTaskBudgetPolicyForSession } from '../../tasks/task-budget-policy.js';
 import { resolveTaskOutboxGuardForSession } from '../../tasks/task-outbox-guard.js';
 import { composeAgentTurnPolicies } from '../orchestration/agent-turn-policy.js';
-import { createDelegationGuardPolicy } from '../orchestration/delegation-guard-policy.js';
-import { createForegroundExplorePolicy } from '../orchestration/foreground-explore-policy.js';
 import { resolveTaskPreEffectGateForSession } from '../orchestration/pre-effect-gate-policy.js';
 import { boundAutomationMcpSource, restrictAutomationMcpConfig } from '../../automations/mcp-source.js';
 
@@ -281,26 +279,13 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
     const preEffectGate = resolveTaskPreEffectGateForSession(conversationId, runId, supervisor.signal, resolveToolMetadata);
     const taskBudget = resolveTaskBudgetPolicyForSession(conversationId, runId);
     const taskOutboxGuard = resolveTaskOutboxGuardForSession(conversationId, runId, workspaceDir);
-    const rawUserContent = 'content' in userMessage ? userMessage.content : '';
-    const preferZh = /[\u3400-\u9fff]/u.test(typeof rawUserContent === 'string'
-      ? rawUserContent
-      : Array.isArray(rawUserContent)
-        ? rawUserContent.map((b: unknown) => (b && typeof b === 'object' && 'text' in b && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('')
-        : '');
-    const foregroundExploreGuard = personal
-      ? createForegroundExplorePolicy({ conversationId, preferZh })
-      : undefined;
-    const delegationGuard = personal ? createDelegationGuardPolicy({ conversationId, preferZh }) : undefined;
-    // Run pre-effect liveness/epoch gate and budget first, then Outbox staging and personal
-    // foreground guards BEFORE baseTurnPolicy so stale executors cannot emit orphan side effects,
-    // overnight external writes are staged cleanly, and Personal main turns stay responsive.
-    const turnPolicy = (preEffectGate || taskBudget || taskOutboxGuard || foregroundExploreGuard || delegationGuard)
+    // Run pre-effect liveness/epoch gate and budget first, then Outbox staging
+    // BEFORE baseTurnPolicy so stale executors cannot emit orphan side effects.
+    const turnPolicy = (preEffectGate || taskBudget || taskOutboxGuard)
       ? composeAgentTurnPolicies(
           preEffectGate,
           taskBudget?.policy,
           taskOutboxGuard,
-          foregroundExploreGuard,
-          delegationGuard,
           baseTurnPolicy,
         )
       : baseTurnPolicy;

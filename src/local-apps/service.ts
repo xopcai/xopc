@@ -72,11 +72,7 @@ import {
 import { readLocalAppPermissions, scaffoldLocalApp } from './scaffold.js';
 import { buildLocalAppBundleManifest } from './bundle-archive.js';
 import { SpacesLayoutStore } from './layout-store.js';
-import { SpaceFeedStore } from './feed-store.js';
-import { SpaceFeedIngestionService } from './feed-ingestion-service.js';
 import { SpacePromotionService } from './promotion-service.js';
-import { SpaceRecipeStore } from './recipe-store.js';
-import { SpaceRecipeExecutor } from './recipe-executor.js';
 import { SpaceBlueprintService } from './blueprint-service.js';
 import { readCollectionsFromWorkspace, SpaceRecordsStore } from './records-store.js';
 import { LocalAppStore } from './store.js';
@@ -251,10 +247,6 @@ function validateLocalAppPackage(root: string, extensionId: string): {
 export class LocalAppService {
   readonly records = new SpaceRecordsStore();
   readonly layout = new SpacesLayoutStore();
-  readonly feeds = new SpaceFeedStore();
-  readonly feedIngestion: SpaceFeedIngestionService;
-  readonly recipes = new SpaceRecipeStore();
-  readonly recipeExecutor: SpaceRecipeExecutor;
   readonly blueprints: SpaceBlueprintService;
   readonly promotion: SpacePromotionService;
   readonly previews = new LocalAppPreviewSessions(() => resolveStateDir(),
@@ -266,26 +258,12 @@ export class LocalAppService {
     private readonly store = new LocalAppStore(),
     private readonly snapshots = new LocalAppSnapshotStore(),
   ) {
-    this.feedIngestion = new SpaceFeedIngestionService({
-      feeds: this.feeds,
-      records: this.records,
-      emit: (event, payload) => this.options.emit(event, payload),
-      getConfig: () => this.options.getConfig(),
-    });
-    this.recipeExecutor = new SpaceRecipeExecutor({
-      recipes: this.recipes,
-      records: this.records,
-      emit: (event, payload) => this.options.emit(event, payload),
-      getConfig: () => this.options.getConfig(),
-    });
     this.blueprints = new SpaceBlueprintService({
       localApps: {
         create: (input) => this.create(input),
         install: (appId) => this.install(appId),
         records: this.records,
         layout: this.layout,
-        feeds: this.feeds,
-        recipes: this.recipes,
       },
       emit: (event, payload) => this.options.emit(event, payload),
     });
@@ -299,7 +277,6 @@ export class LocalAppService {
         installFromStore: async (input) => (await this.installFromStore(input)).app,
         records: this.records,
         layout: this.layout,
-        feeds: this.feeds,
       },
       emit: (event, payload) => this.options.emit(event, payload),
     });

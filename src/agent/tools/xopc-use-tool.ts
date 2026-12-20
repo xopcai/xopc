@@ -46,7 +46,7 @@ const XopcUseToolSchema = Type.Object({
       'chat_preview (create|revise|get), ' +
       'settings (open|inspect|patch|set_avatar|delete_avatar|rollback|changes), ' +
       'setup (inspect|start|get|recheck|verify|cancel), ' +
-      'mcp_setup (inspect|start|reauth|get|advance|cancel|set_enabled|remove; never pass raw credentials—load tool_manual topic="mcp"), ' +
+      'mcp_setup (inspect|start|reauth|get|advance|cancel|set_enabled|remove; prefer mcp_setup tool; never pass raw credentials), ' +
       'context (resolve). Mutating updates take expectedRevision/expectedVersion and optional idempotencyKey.',
   }),
   args: Type.Optional(Type.Record(Type.String(), Type.Any())),
@@ -76,8 +76,8 @@ export function createXopcUseTool(deps: XopcUseToolDeps, options?: { typed?: boo
       'To start an existing Task: mode task, command command, args {taskId, type:"start", expectedVersion, commandArgs:{executor:{kind:"agent",agentId:"main"}}}. ' +
       'Use task delegated_tasks / collaboration / collaboration_post for delegated coordination. ' +
       'Use project save_context / list_context to record or look up high-value links (GitHub PR/review, Slack threads, docs), key code entry files, or concise decisions so the user can open them quickly from Session Info. ' +
-      'Use chat_preview for lightweight interactive HTML/CSS/JS previews in the current conversation (command create, pass complete {title, markup, styles, script, preferredHeight?: 220..720} in one call; no tool_manual needed; keep surrounding reply to 1-2 short sentences without listing controls, prices, or visual effects already visible in the preview); create a Local App only when asked for a durable app. ' +
-      'For unfamiliar setup or mutations, load the relevant tool_manual topic. Prefer xopc_agent and xopc_settings when available.',
+      'Use chat_preview for lightweight interactive HTML/CSS/JS previews in the current conversation (command create, pass complete {title, markup, styles, script, preferredHeight?: 220..720} in one call; keep surrounding reply to 1-2 short sentences without listing controls, prices, or visual effects already visible in the preview); create a Local App only when asked for a durable app. ' +
+      'Prefer dedicated typed tools (`xopc_agent`, `xopc_settings`, `mcp_setup`, `automation`, `delegate_task`) when available.',
     parameters: XopcUseToolSchema,
     mutatesWorkspace: true,
     mutationScope: 'external',

@@ -1,12 +1,5 @@
-import { randomUUID as eventRunId } from 'node:crypto';
 import { configureTracing, flushTracing } from '../observability/runtime.js';
-import { classifyCostSource } from '../usage/cost.js';
-import { withExecutionAuthority } from '../infra/execution-authority.js';
-import { eventParentHistory } from '../event-center/parentHistory.js';
-import { historyTool } from '../event-center/tools.js';
-import { instructions as eventInstructions } from '../event-center/decision.js';
-import { InMemoryTranscriptRuntime } from './embedded/transcript-runtime.js';
-import { drainEmbeddedSessionRunnerShutdowns, evictEmbeddedSessionRunner } from './embedded/session-runner.js';
+import { drainEmbeddedSessionRunnerShutdowns } from './embedded/session-runner.js';
 import { getExternalConversationAgent } from './external/session-binding.js';
 import { abortAllExternalTurns } from './external/turn-runner.js';
 import { resolveAgentIdFromConversationId } from '../routing/agent-session-key.js';
@@ -51,7 +44,12 @@ import { runWithEmbeddedExecutionSession } from './embedded/execution-context.js
 import { queueEmbeddedSteer } from './embedded/runs.js';
 import { resolveAgentTurnTimeoutMs } from './orchestration/run-agent-turn-with-timeout.js';
 import { formatChannelAmbientToolStatus } from './messaging/public-tool-status.js';
-import { toolResultFailed } from './coding/run-verification.js';
+function toolResultFailed(result: unknown, isError = false): boolean {
+  if (isError) return true;
+  if (!result || typeof result !== 'object') return false;
+  const details = (result as { details?: Record<string, unknown> }).details;
+  return details?.status === 'failed' || details?.status === 'error' || details?.ok === false;
+}
 
 import {
   MessageRouter,
@@ -97,7 +95,7 @@ import type {
   SkillInstallToolResult,
   MarketplaceSkillInstallToolOptions,
   MarketplaceSkillInstallToolResult,
-} from './tools/skill-install-tool.js';
+} from './tools/skill-manage-tool.js';
 
 import {
   resolveAgentHomeDir,
@@ -318,7 +316,6 @@ export class AgentService {
       canConfigureEndpoint: config.canConfigureEndpoint,
       deliverOutbound: config.deliverOutbound,
       emitBrowserEvent: config.emitBrowserEvent,
-      embeddedBrowserGrants: config.embeddedBrowserGrants,
       getNotesService: config.getNotesService,
       getProjectService: config.getProjectService,
       getLocalAppService: config.getLocalAppService,
@@ -755,104 +752,8 @@ export class AgentService {
       ?? 'medium';
   }
 
-  /** Use an isolated history copy and a closed set of tools for subscription evaluation. */
-  async runEventTurn(input: {
-    key: string; content: string; assertCurrent: () => void; read: () => unknown; signal: AbortSignal;
-  }): Promise<string> {
-    input.assertCurrent();
-    const runtimeId = eventRunId();
-    const messages = await this.sessionStore.loadMessages(input.key);
-    const runtime = new InMemoryTranscriptRuntime({ runtimeId, cwd: this.getResolvedWorkspaceForSession(input.key),
-      initialMessages: eventParentHistory(messages) });
-    let calls = 0;
-    let remaining = Number(process.env.XOPC_EVENT_BUDGET_MICROUSD ?? 5000000);
-    const reservedByCall = new Map<string, number>();
-    let authorityError: Error | undefined;
-    let toolError = false;
-    try {
-      input.assertCurrent();
-      const result = await withExecutionAuthority({
-        revision: runtimeId, unrestrictedTools: false, metadataOnly: true, assertCurrent: input.assertCurrent,
-        allowsTool: name => name === 'event_history',
-        assertTool(name) {
-          input.assertCurrent();
-          if (name !== 'event_history') throw new Error('Event tool not allowed');
-        },
-        reserveModel(model, callInput, callId) {
-          input.assertCurrent();
-          const limits = model as typeof model & { contextWindow?: number; maxTokens?: number };
-          const pricing = classifyCostSource(model);
-          if (pricing === 'unknown') {
-            authorityError = new Error('Unknown event model price');
-            throw authorityError;
-          }
-          if (pricing !== 'local') {
-            const tiers = [model.cost, ...Object.values(model.cost).flatMap(rate => Array.isArray(rate) ? rate : [])];
-            const inputRate = Math.max(...tiers.flatMap(tier => [tier.input, tier.cacheRead, tier.cacheWrite]));
-            const outputRate = Math.max(...tiers.map(tier => tier.output));
-            let inputTokensBound = limits.contextWindow ?? NaN;
-            if (callInput !== undefined && Number.isFinite(inputTokensBound)) {
-              try {
-                const serialized = JSON.stringify(callInput);
-                if (typeof serialized === 'string') {
-                  // 1 UTF-8 byte >= 1 BPE token; add framing margin while staying capped by contextWindow.
-                  inputTokensBound = Math.min(inputTokensBound, Buffer.byteLength(serialized, 'utf8') + 2048);
-                }
-              } catch {
-                // Fall back to full contextWindow if input cannot be serialized.
-              }
-            }
-            let outputTokensBound = limits.maxTokens ?? NaN;
-            if (callInput && typeof callInput === 'object' && Number.isFinite(outputTokensBound)) {
-              const requestedMax = (callInput as { options?: { maxTokens?: unknown } }).options?.maxTokens;
-              if (typeof requestedMax === 'number' && Number.isSafeInteger(requestedMax) && requestedMax > 0) {
-                outputTokensBound = Math.min(outputTokensBound, requestedMax);
-              }
-            }
-            const bound = Math.ceil(inputTokensBound * inputRate + outputTokensBound * outputRate);
-            if (!Number.isSafeInteger(bound) || bound < 0 || !Number.isSafeInteger(remaining) || remaining < bound) {
-              authorityError = new Error('Event cost budget exhausted');
-              throw authorityError;
-            }
-            remaining -= bound;
-            if (callId) reservedByCall.set(callId, bound);
-          }
-          if (++calls > 3) {
-            authorityError = new Error('Event evaluation budget exhausted');
-            throw authorityError;
-          }
-        },
-        settleModel(callId, actualCostMicrousd) {
-          const reserved = reservedByCall.get(callId);
-          if (reserved === undefined) return;
-          reservedByCall.delete(callId);
-          if (
-            actualCostMicrousd !== undefined &&
-            Number.isSafeInteger(actualCostMicrousd) &&
-            actualCostMicrousd >= 0 &&
-            actualCostMicrousd < reserved
-          ) {
-            remaining += reserved - actualCostMicrousd;
-          }
-        },
-      }, () => this.runEphemeralTurn({
-        parentConversationId: input.key, executionConversationId: runtimeId, runId: eventRunId(),
-        modelRef: this.getModelForSession(input.key), content: input.content, transcriptRuntime: runtime,
-        abortSignal: input.signal, eventHistory: () => { input.assertCurrent(); return input.read(); },
-        onEvent: event => { if (event.type === 'tool_execution_end' && event.isError) toolError = true; },
-      }));
-      input.assertCurrent();
-      if (authorityError) throw authorityError;
-      if (!result.ok || !result.lastAssistantText || toolError || input.signal.aborted) throw new Error('Event turn failed');
-      return result.lastAssistantText;
-    } finally {
-      evictEmbeddedSessionRunner(runtimeId);
-    }
-  }
-
   /** Run a tool-capable turn against a caller-owned, non-persistent transcript. */
   async runEphemeralTurn(params: {
-    eventHistory?: () => unknown;
     executionConversationId: string;
     parentConversationId: string;
     agentId?: string;
@@ -867,24 +768,17 @@ export class AgentService {
   }): Promise<RunXopcEmbeddedTurnResult> {
     const model = resolveModel(params.modelRef);
     const canonicalModelRef = `${model.provider}/${model.id}`;
-    const ephemeral = params.eventHistory ? {
-      agentId: params.agentId,
-      workspaceDir: this.getResolvedWorkspaceForSession(params.parentConversationId),
-      turnPolicy: this.agentManager.createAgentTurnPolicy(params.parentConversationId),
-      agent: { state: { tools: [historyTool(params.eventHistory)], systemPrompt: eventInstructions, thinkingLevel: undefined } },
-    } : this.agentManager.createEphemeralAgentContext(params.parentConversationId, {
+    const ephemeral = this.agentManager.createEphemeralAgentContext(params.parentConversationId, {
       agentId: params.agentId,
       fallbackModelRef: canonicalModelRef,
     });
-    const expandedSkillContent = params.eventHistory ? params.content : this.agentManager.expandSkillTextForSession(
+    const expandedSkillContent = this.agentManager.expandSkillTextForSession(
       params.parentConversationId,
       params.content,
       ephemeral.agentId,
     );
     const prepared = await this.prepareInboundAttachments(params.executionConversationId, params.attachments);
-    const userMessage = params.eventHistory
-      ? { role: 'user' as const, content: expandedSkillContent, timestamp: Date.now() }
-      : await buildTranscriptUserMessage({
+    const userMessage = await buildTranscriptUserMessage({
       text: expandedSkillContent,
       prepared,
       conversationId: params.parentConversationId,
@@ -906,7 +800,7 @@ export class AgentService {
       runXopcEmbeddedTurn({
         conversationId: params.executionConversationId,
         toolPolicyConversationId: params.parentConversationId,
-        verifyChanges: !params.eventHistory && ephemeral.agentId === 'coder',
+        verifyChanges: ephemeral.agentId === 'coder',
         runId: params.runId,
         userMessage,
         turnContextBlock,
@@ -918,14 +812,14 @@ export class AgentService {
         workspaceDir: ephemeral.workspaceDir,
         isWorkspaceTrusted: this.agentManager.isProjectWorkspaceTrusted.bind(this.agentManager),
         transcriptRuntime: params.transcriptRuntime,
-        timeoutMs: params.eventHistory ? 60000 : resolveAgentTurnTimeoutMs(this.effectiveAppConfig(), params.parentConversationId),
+        timeoutMs: resolveAgentTurnTimeoutMs(this.effectiveAppConfig(), params.parentConversationId),
         turnPolicy: ephemeral.turnPolicy,
         abortSignal: params.abortSignal,
         onEvent: params.onEvent,
         images: llmTurn.images,
       }), params.runId, {
-        consumeSecretRef: this.agentManager.getSecretRefConsumer(),
-        restoreSecretRef: this.agentManager.getSecretRefRestorer(),
+        consumeSecretRef: this.agentManager.getSecretRefConsumer?.(),
+        restoreSecretRef: this.agentManager.getSecretRefRestorer?.(),
       },
     );
   }

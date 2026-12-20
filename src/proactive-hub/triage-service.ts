@@ -46,7 +46,7 @@ import {
   computeProactiveDisruptionPenalty,
   preTriageSignalDeterministically,
   routeProactiveSignalTier,
-} from '../tasks/attention-governor.js';
+} from './attention-governor.js';
 import type {
   CoalescedSignal,
   PreparedScoutPackage,
