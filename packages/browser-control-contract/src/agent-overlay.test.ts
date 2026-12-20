@@ -26,7 +26,7 @@ describe('agent-overlay scripts', () => {
     delete (globalThis as Record<string, unknown>)[AGENT_OVERLAY_PICK_BINDING];
   });
 
-  it('mounts thinking overlay with glowing frame, cursor pill, and Stop button', () => {
+  it('mounts calm thinking overlay with steady frame, no fake cursor, no scan shimmer, and no redundant default dock', () => {
     const script = buildAgentOverlayScript({
       phase: 'thinking',
       label: 'Thinking...',
@@ -43,21 +43,23 @@ describe('agent-overlay scripts', () => {
 
     const shadow = host?.shadowRoot;
     expect(shadow?.getElementById('frame')?.getAttribute('data-phase')).toBe('thinking');
-    expect(shadow?.getElementById('scan-line')?.getAttribute('data-visible')).toBe('1');
-    expect(shadow?.getElementById('pill')?.textContent).toBe('Thinking...');
-    expect(shadow?.getElementById('stop-text')?.textContent).toBe('Stop');
-    expect(shadow?.getElementById('stop-wrap')?.style.display).toBe('block');
-    expect(shadow?.getElementById('spark')?.querySelector('svg')).not.toBeNull();
-    // Viewport frame uses a steady border without pulsing keyframes so low-FPS captures never flicker.
+    expect(shadow?.getElementById('scan-line')).toBeNull();
+    expect(shadow?.getElementById('spark')).toBeNull();
+    expect(shadow?.getElementById('cursor')?.getAttribute('data-hidden')).toBe('1');
+    expect(shadow?.getElementById('target-box')?.getAttribute('data-visible')).toBe('0');
+    expect(shadow?.getElementById('stop-wrap')?.style.display).toBe('none');
+    // Viewport frame uses a steady border without pulsing or scan keyframes so low-FPS captures never flicker.
     const cssText = shadow?.querySelector('style')?.textContent ?? '';
-    expect(cssText).not.toContain('.frame[data-phase="thinking"] { box-shadow: inset 0 0 0 2px rgba(var(--ag-accent-rgb), 0.72), inset 0 0 24px rgba(var(--ag-accent-rgb), 0.24), inset 0 0 46px rgba(var(--ag-accent-rgb), 0.11); animation: xopcGlowPulse');
+    expect(cssText).not.toContain('xopcGlowPulse');
+    expect(cssText).not.toContain('xopcScanSweep');
+    expect(cssText).not.toContain('xopcSparkleSpin');
     expect(cssText).not.toMatch(/\.frame\[data-phase="thinking"\][^}]*animation:/);
     expect(cssText).not.toMatch(/\.frame\[data-phase="needs_user"\][^}]*animation:/);
     // Trusted Types CSP safety: must never use innerHTML.
     expect(script).not.toContain('innerHTML');
   });
 
-  it('highlights target bounding box, emits dual-ring ripple, and flips pill near right edge', () => {
+  it('highlights target bounding box, emits single restrained ripple, flips pill near right edge, and shows explicit dock', () => {
     const script = buildAgentOverlayScript({
       phase: 'acting',
       label: '点击导出账单',
@@ -77,10 +79,12 @@ describe('agent-overlay scripts', () => {
     expect(box.style.width).toBe('160px');
     expect(box.style.height).toBe('36px');
     expect(box.style.transform).toContain('translate3d(580px, 240px, 0)');
-    expect(shadow.getElementById('scan-line')?.getAttribute('data-visible')).toBe('0');
+    expect(shadow.getElementById('cursor')?.getAttribute('data-hidden')).toBe('0');
     expect(shadow.getElementById('cursor')?.getAttribute('data-flip')).toBe('1');
+    expect(shadow.getElementById('pill')?.textContent).toBe('点击导出账单');
     expect(shadow.querySelectorAll('.ripple-ring')).toHaveLength(1);
-    expect(shadow.querySelectorAll('.ripple-ring-outer')).toHaveLength(1);
+    expect(shadow.querySelectorAll('.ripple-ring-outer')).toHaveLength(0);
+    expect(shadow.getElementById('stop-wrap')?.style.display).toBe('block');
 
     const bindingSpy = vi.fn();
     const eventSpy = vi.fn();
@@ -106,7 +110,7 @@ describe('agent-overlay scripts', () => {
   });
 
   it('observes site controls and excludes the app overlay Stop button', () => {
-    (0, eval)(buildAgentOverlayScript({ phase: 'acting' }));
+    (0, eval)(buildAgentOverlayScript({ phase: 'acting', showStop: true }));
     const stop = document.getElementById(AGENT_OVERLAY_HOST_ID)!.shadowRoot!.getElementById('stop-btn')!;
     vi.spyOn(stop, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 32, 32));
 
@@ -130,7 +134,7 @@ describe('agent-overlay scripts', () => {
     (globalThis as Record<string, unknown>)[AGENT_OVERLAY_STOP_BINDING] = bindingSpy;
     window.addEventListener(AGENT_OVERLAY_STOP_EVENT, eventSpy, { once: true });
 
-    (0, eval)(buildAgentOverlayScript({ phase: 'acting', label: 'Clicking Comment', x: 100, y: 120, ripple: true }));
+    (0, eval)(buildAgentOverlayScript({ phase: 'acting', label: 'Clicking Comment', x: 100, y: 120, ripple: true, showStop: true }));
     const host = document.getElementById(AGENT_OVERLAY_HOST_ID);
     const btn = host?.shadowRoot?.getElementById('stop-btn') as HTMLButtonElement | null;
     expect(btn).not.toBeNull();

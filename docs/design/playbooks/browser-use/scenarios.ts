@@ -25,7 +25,13 @@ export type Phase =
   | 'schedule_expired'
   | 'ag_thinking'
   | 'ag_acting'
-  | 'ag_waiting';
+  | 'ag_waiting'
+  | 'chat_vault_login'
+  | 'chat_vault_otp'
+  | 'secret_collect'
+  | 'secret_filling'
+  | 'wf_replay'
+  | 'wf_heal';
 
 export type VaultSubView = 'list' | 'add' | 'audit' | 'totp';
 export type VaultPolicy = 'ask' | 'manual_only' | 'auto';
@@ -233,13 +239,13 @@ export const scenarioGroups: { title: string; scenarios: Scenario[] }[] = [
         id: '08',
         group: '需要你时',
         title: '密码本 · 策略与管理',
-        phase: 'vault_ask',
-        note: '可为每个网站设置「自动填 / 每次询问 / 仅手动」，金融网站强制仅手动，所有使用均有清晰记录。',
+        phase: 'vault_manage',
+        note: '系统钥匙串（OS Keychain）托管 AES-256-GCM 加密密钥；按网站设「自动填 / 每次询问 / 仅手动」（金融网站禁自动填），支持 CSV 批量导入与全量审计记录。',
         prompt: '帮我登录北辰云盘，导出 11 月和 12 月的账单。',
-        highlights: ['按网站灵活控制填充权限', '金融/支付类网站强制仅手动填入', '每次使用与保存均留痕可查'],
+        highlights: ['OS Keychain 托管密钥 · Origin 绑定防篡改', '金融/支付站点禁自动填，支持 CSV 批量导入', '按策略/2FA 筛选，每次使用与导入留痕可查'],
         steps: [
           { phase: 'vault_ask', label: '填入前询问' },
-          { phase: 'vault_manage', label: '策略与使用记录', vaultView: 'list' },
+          { phase: 'vault_manage', label: '策略与 CSV 导入', vaultView: 'list' },
           { phase: 'vault_manage', label: '查看使用记录', vaultView: 'audit' },
           { phase: 'completed', label: '导出完成' },
         ],
@@ -478,13 +484,13 @@ export const scenarioGroups: { title: string; scenarios: Scenario[] }[] = [
         group: '进阶能力',
         title: '网页内操作动效',
         phase: 'ag_acting',
-        note: '客户端 60fps 矢量叠层（经 WebRTC DataChannel 驱动、零截屏污染）：蓝光边框、平滑幽灵光标、目标蓝框与点击波纹实时展示每一步，等你接手时切琥珀光，由你操作时自动淡出零遮挡。',
+        note: '克制极简的客户端矢量叠层（经 WebRTC DataChannel 驱动、零截屏污染）：观察思考期仅保留静谧蓝边（无假光标游走、无顶部扫光）；实际操作时才以目标蓝框为主，配合 180ms 极简指针与单环微涟漪；状态与控制统一收口至顶栏（无重复页内 Dock），人工接管时彻底无遮挡。',
         prompt: '帮我筛选北辰云盘 2026 年的 11 月和 12 月账单并批量导出。',
-        highlights: ['客户端矢量光标、目标框与波纹（零截屏污染）', '思考蓝光呼吸 + 操作目标蓝框高亮', '等你接手切琥珀光，你操作时彻底无遮挡'],
+        highlights: ['思考期仅静谧蓝边，无假光标与扫光噪音', '操作期目标蓝框为主 + 180ms 指针与单环微涟漪', '控制收口顶栏无重复页内 Dock，接管零遮挡'],
         steps: [
-          { phase: 'ag_thinking', label: '观察与思考' },
-          { phase: 'ag_acting', label: '光标与点击波纹' },
-          { phase: 'ag_waiting', label: '等待接手琥珀光' },
+          { phase: 'ag_thinking', label: '静谧观察（无假光标）' },
+          { phase: 'ag_acting', label: '目标蓝框与微涟漪' },
+          { phase: 'ag_waiting', label: '等待接手琥珀边' },
           { phase: 'human', label: '由你操作无遮挡' },
         ],
         initialSurface: 'browser',
@@ -504,6 +510,54 @@ export const scenarioGroups: { title: string; scenarios: Scenario[] }[] = [
           { phase: 'stopped', label: '急停保留成果' },
         ],
         delivered: 1,
+        initialSurface: 'browser',
+      },
+      {
+        id: '25',
+        group: '进阶能力',
+        title: '聊天内安全卡片免接管登录',
+        phase: 'chat_vault_login',
+        note: '遇到登录或 2FA 验证时无需切去手动接管网页：直接在聊天卡片中一键选用密码本登录、输入其他账号并顺手保存，或直填 2FA/短信验证码，密码在浏览器隔离世界边界注入后自动续跑。',
+        prompt: '帮我打开北辰云盘，导出 11 月和 12 月的账单。',
+        highlights: ['免接管聊天内一键安全登录与 2FA 续跑', '明文不进对话与 LLM 上下文（隔离世界直填）', '支持直填新账号顺手保存到密码本'],
+        steps: [
+          { phase: 'chat_vault_login', label: '聊天内安全登录', surface: 'chat' },
+          { phase: 'chat_vault_otp', label: '聊天内 2FA / OTP', surface: 'chat' },
+          { phase: 'resuming', label: '自动续跑', surface: 'chat' },
+          { phase: 'completed', label: '拿到账单', surface: 'chat' },
+        ],
+        initialSurface: 'chat',
+      },
+      {
+        id: '26',
+        group: '进阶能力',
+        title: '新表单安全采集（secret-ref）',
+        phase: 'secret_collect',
+        note: '面对注册、新建空间或配置新密码等多字段表单（无匹配密码本账号）时，助手不把空白网页甩给你，而是先在聊天内一次性安全采集，转为仅单次有效、严格同源的 secret-ref 句柄自动填表，提交前再由你核对。',
+        prompt: '帮我在北辰云盘新建一个「2026 审计协作空间」，设置初始访问密码并开通。',
+        highlights: ['多字段混采（普通项 + 敏感密码项）不甩空白表单', '一次性 secret-ref 句柄按精确域名边界解引用注入', '填表与最终提交分离，明文绝不落盘聊天记录'],
+        steps: [
+          { phase: 'secret_collect', label: '聊天内安全采集', surface: 'chat' },
+          { phase: 'secret_filling', label: '句柄边界填表', surface: 'browser' },
+          { phase: 'approval', label: '提交前核对', surface: 'browser' },
+          { phase: 'completed', label: '空间已创建', surface: 'chat' },
+        ],
+        result: 'read',
+        initialSurface: 'chat',
+      },
+      {
+        id: '27',
+        group: '进阶能力',
+        title: '工作流 0-Token 回放与自愈',
+        phase: 'wf_replay',
+        note: '高频网页流程沉淀为受控沙箱脚本后，日常以 0 LLM Token 确定性秒级回放；若因网站改版导致选择器失效（绝不含登录/支付拦截），自动触发 LLM 观察活页、修复脚本并升级版本。',
+        prompt: '按保存的「北辰月度账单汇总」工作流，直接帮我拉取本月账单。',
+        highlights: ['沙箱 JS REPL 0-Token 确定性回放 + Playbook 加速', '网站改版自动触发 LLM 自愈并升级版本 (v1 → v2)', '安全铁律：登录墙 / 支付 / CAPTCHA 绝不自愈'],
+        steps: [
+          { phase: 'wf_replay', label: '0-Token 回放', surface: 'browser' },
+          { phase: 'wf_heal', label: '改版自动自愈', surface: 'browser' },
+          { phase: 'completed', label: '新版回放交付', surface: 'chat' },
+        ],
         initialSurface: 'browser',
       },
     ],
@@ -540,6 +594,12 @@ export const phaseLabels: Record<Phase, string> = {
   ag_thinking: '助手正在观察页面',
   ag_acting: '助手正在操作页面',
   ag_waiting: '等待你接手',
+  chat_vault_login: '聊天内安全登录',
+  chat_vault_otp: '聊天内 2FA 验证',
+  secret_collect: '安全采集表单信息',
+  secret_filling: '句柄边界填表中',
+  wf_replay: '0-Token 工作流回放',
+  wf_heal: '工作流改版自愈中',
 };
 
 export const vaultPolicyLabels: Record<VaultPolicy, string> = {

@@ -17,6 +17,7 @@ import {
   FilePenLine,
   FileSpreadsheet,
   FileText,
+  FileUp,
   Folder,
   Globe,
   Hand,
@@ -41,10 +42,13 @@ import {
   Sparkles,
   Square,
   Sun,
+  Terminal,
   Trash2,
   Upload,
   WifiOff,
+  Wrench,
   X,
+  Zap,
   ZoomIn,
 } from 'lucide-react';
 
@@ -87,6 +91,12 @@ const activePhases: Phase[] = [
   'ag_thinking',
   'ag_acting',
   'ag_waiting',
+  'chat_vault_login',
+  'chat_vault_otp',
+  'secret_collect',
+  'secret_filling',
+  'wf_replay',
+  'wf_heal',
 ];
 const terminalPhases: Phase[] = ['completed', 'partial', 'stopped', 'denied', 'upload_done'];
 
@@ -124,6 +134,16 @@ type Demo = {
   paymentDone: boolean;
   draftText: string;
   feedback: string;
+  chatVaultDirectOpen: boolean;
+  chatVaultOtpInput: string;
+  secretSpaceName: string;
+  secretAdminEmail: string;
+  secretPassword: string;
+  secretConfirm: string;
+  secretRefHandle: string;
+  workflowVersion: number;
+  workflowHealed: boolean;
+  csvImportBanner: string;
 };
 
 function createDemo(
@@ -157,19 +177,27 @@ function createDemo(
       || phase === 'ag_thinking'
       || phase === 'ag_acting'
       || phase === 'ag_waiting'
+      || phase === 'secret_filling'
+      || phase === 'wf_replay'
+      || phase === 'wf_heal'
       ? 'browser'
-      : phase === 'mobile_push' || phase === 'waiting' || phase === 'completed'
+      : phase === 'mobile_push'
+        || phase === 'waiting'
+        || phase === 'completed'
+        || phase === 'chat_vault_login'
+        || phase === 'chat_vault_otp'
+        || phase === 'secret_collect'
         ? 'chat'
         : scenario.initialSurface ?? 'chat');
 
   return {
     phase,
-    note: isTotpStep ? 'finance@beichen.cn' : '',
-    password: isTotpStep ? '••••••••••••' : '',
+    note: isTotpStep || phase === 'chat_vault_otp' ? 'finance@beichen.cn' : '',
+    password: isTotpStep || phase === 'chat_vault_otp' ? '••••••••••••' : '',
     otpCode: '',
     otpExpiresAt: null,
-    loginStage: isTotpStep ? 'totp' : 'credentials',
-    accountFilled: isTotpStep,
+    loginStage: isTotpStep || phase === 'chat_vault_otp' ? 'totp' : 'credentials',
+    accountFilled: isTotpStep || phase === 'chat_vault_otp',
     siteReady: phase === 'running'
       || phase === 'snapshot'
       || phase === 'grant'
@@ -179,6 +207,9 @@ function createDemo(
       || phase === 'ag_thinking'
       || phase === 'ag_acting'
       || phase === 'ag_waiting'
+      || phase === 'secret_filling'
+      || phase === 'wf_replay'
+      || phase === 'wf_heal'
       || scenario.id === '23'
       || scenario.id === '24'
       || terminalPhases.includes(phase)
@@ -201,6 +232,16 @@ function createDemo(
     paymentDone: false,
     draftText: '顺便把去年同期数据也拉一下，等导出完一起对比',
     feedback: '',
+    chatVaultDirectOpen: false,
+    chatVaultOtpInput: '',
+    secretSpaceName: '2026 审计协作空间',
+    secretAdminEmail: 'audit-lead@beichen.cn',
+    secretPassword: '',
+    secretConfirm: '',
+    secretRefHandle: phase === 'secret_filling' || (scenario.id === '26' && (phase === 'approval' || phase === 'completed')) ? 'secret-ref:8f3a9d1c…c91e' : '',
+    workflowVersion: phase === 'wf_heal' ? 1 : scenario.id === '27' && phase === 'completed' ? 2 : 1,
+    workflowHealed: scenario.id === '27' && phase === 'completed',
+    csvImportBanner: '',
   };
 }
 
@@ -221,6 +262,10 @@ function stageTone(phase: Phase): 'active' | 'warning' | 'success' | 'danger' | 
     || phase === 'upload_confirm'
     || phase === 'schedule_expired'
     || phase === 'ag_waiting'
+    || phase === 'chat_vault_login'
+    || phase === 'chat_vault_otp'
+    || phase === 'secret_collect'
+    || phase === 'wf_heal'
   ) return 'warning';
   if (phase === 'completed' || phase === 'upload_done') return 'success';
   if (phase === 'login_error') return 'danger';
@@ -239,6 +284,12 @@ function StatusDot({ phase, muted = false }: { phase: Phase; muted?: boolean }) 
     || phase === 'ag_thinking'
     || phase === 'ag_acting'
     || phase === 'ag_waiting'
+    || phase === 'chat_vault_login'
+    || phase === 'chat_vault_otp'
+    || phase === 'secret_collect'
+    || phase === 'secret_filling'
+    || phase === 'wf_replay'
+    || phase === 'wf_heal'
   );
   return <span className={`status-dot${pulse ? ' pulse' : ''}`} data-tone={tone} aria-hidden="true" />;
 }
@@ -414,11 +465,32 @@ type Actions = {
   setProfileMode: (mode: 'persist' | 'temporary') => void;
   clearSiteLogin: () => void;
   setDraftText: (text: string) => void;
+  chatVaultLoginSaved: (account: VaultAccount) => void;
+  chatVaultLoginDirect: (data: { username: string; password: string; saveToVault: boolean; policy: VaultPolicy }) => void;
+  chatVaultToggleDirect: () => void;
+  chatVaultSubmitTotp: (account: VaultAccount) => void;
+  chatVaultSubmitOtpCode: (code: string) => void;
+  submitSecretCollect: (data: { spaceName: string; adminEmail: string; password: string; confirm: string }) => void;
+  advanceSecretApproval: () => void;
+  triggerWorkflowHeal: () => void;
+  completeWorkflowReplay: (healed?: boolean) => void;
+  importVaultCsv: () => void;
 };
+
+function maskDemoUsername(username: string): string {
+  const value = username.trim();
+  const at = value.indexOf('@');
+  if (at > 0) {
+    const local = value.slice(0, at);
+    return `${local.slice(0, Math.min(2, local.length))}***@${value.slice(at + 1)}`;
+  }
+  return value.length <= 3 ? `${value[0] ?? '*'}**` : `${value.slice(0, 2)}***`;
+}
 
 function BrowserCard({
   scenario,
   demo,
+  accounts,
   privacy,
   frame,
   isMobileView,
@@ -426,12 +498,24 @@ function BrowserCard({
 }: {
   scenario: Scenario;
   demo: Demo;
+  accounts: VaultAccount[];
   privacy: boolean;
   frame: number;
   isMobileView: boolean;
   actions: Actions;
 }) {
+  const [directUser, setDirectUser] = useState('');
+  const [directPass, setDirectPass] = useState('');
+  const [saveToVault, setSaveToVault] = useState(true);
+  const [directPolicy, setDirectPolicy] = useState<VaultPolicy>('ask');
+  const [otpDraft, setOtpDraft] = useState('');
+  const [spaceName, setSpaceName] = useState(demo.secretSpaceName);
+  const [adminEmail, setAdminEmail] = useState(demo.secretAdminEmail);
+  const [spacePass, setSpacePass] = useState('');
+  const [spaceConfirm, setSpaceConfirm] = useState('');
   const { phase, paneOpen, delivered } = demo;
+  const siteAccounts = accounts.filter(acc => acc.host === siteHost);
+  const totpAccounts = siteAccounts.filter(acc => acc.hasTotp);
   const readOnly = scenario.result === 'read';
   const isChrome = scenario.source === 'Chrome' || demo.sourceOverride === 'Chrome';
   const isForm = scenario.id === '03';
@@ -598,6 +682,40 @@ function BrowserCard({
     icon = <Hand size={16} aria-hidden="true" />;
     title = '等待你核对筛选条件';
     subtitle = '助手已暂停，随时可点击接手操作';
+  } else if (phase === 'chat_vault_login') {
+    cardTone = 'warning';
+    badgeTone = 'warning';
+    icon = <KeyRound size={16} aria-hidden="true" />;
+    title = `在聊天内安全登录${siteName}`;
+    subtitle = `已匹配 ${siteAccounts.length} 个密码本账号 · 密码经隔离世界直填`;
+  } else if (phase === 'chat_vault_otp') {
+    cardTone = 'warning';
+    badgeTone = 'warning';
+    icon = <ShieldCheck size={16} aria-hidden="true" />;
+    title = '需要 2FA 动态码或短信验证码';
+    subtitle = '在下方安全卡片一键填入后自动继续导出';
+  } else if (phase === 'secret_collect') {
+    cardTone = 'warning';
+    badgeTone = 'warning';
+    icon = <LockKeyhole size={16} aria-hidden="true" />;
+    title = '请补充新建空间信息（含密码）';
+    subtitle = `仅限 ${siteHost} · 敏感项转为一次性 secret-ref 句柄`;
+  } else if (phase === 'secret_filling') {
+    icon = <Sparkles size={16} aria-hidden="true" />;
+    badgeTone = 'active';
+    title = '正在按安全句柄自动填表';
+    subtitle = `${demo.secretRefHandle || 'secret-ref:8f3a…c91e'} · 精确域名校验通过`;
+  } else if (phase === 'wf_replay') {
+    icon = <Zap size={16} aria-hidden="true" />;
+    badgeTone = 'active';
+    title = `工作流 v${demo.workflowVersion} 确定性回放中`;
+    subtitle = '0 LLM Token · 沙箱 run_script · Site Playbook 已命中';
+  } else if (phase === 'wf_heal') {
+    cardTone = 'warning';
+    badgeTone = 'warning';
+    icon = <Wrench size={16} aria-hidden="true" />;
+    title = '检测到网站改版，正在自动自愈';
+    subtitle = '重新定位选择器并升级脚本 v1 → v2（安全/支付绝不自愈）';
   }
 
   const showLiveDot = phase === 'running'
@@ -605,7 +723,10 @@ function BrowserCard({
     || phase === 'resuming'
     || phase === 'floating_bar'
     || phase === 'ag_thinking'
-    || phase === 'ag_acting';
+    || phase === 'ag_acting'
+    || phase === 'secret_filling'
+    || phase === 'wf_replay'
+    || phase === 'wf_heal';
   const showPreview = (
     phase === 'running'
     || phase === 'snapshot'
@@ -616,7 +737,7 @@ function BrowserCard({
     || phase === 'ag_thinking'
     || phase === 'ag_acting'
     || phase === 'ag_waiting'
-    || (phase === 'completed' && readOnly)
+    || (phase === 'completed' && readOnly && scenario.id !== '26')
   );
   const showOpenInline = !paneOpen && !showPreview && ['setup', 'grant', 'completed', 'partial'].includes(phase);
   const showPeekLink = paneOpen && !showPreview && (phase === 'completed' || phase === 'partial');
@@ -793,6 +914,233 @@ function BrowserCard({
         </div>
       ) : null}
 
+      {phase === 'chat_vault_login' ? (
+        <div className="assist-vault-box">
+          <div className="assist-vault-list">
+            {siteAccounts.slice(0, 3).map(acc => (
+              <div key={acc.id} className="assist-vault-row">
+                <div className="assist-vault-meta">
+                  <div className="vault-account-title">
+                    <strong>{acc.label}</strong>
+                    {acc.hasTotp ? <span className="vault-totp-tag">含 2FA</span> : null}
+                  </div>
+                  <span className="assist-vault-hint">{maskDemoUsername(acc.username)} · {vaultPolicyLabels[acc.policy]}</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-xs"
+                  onClick={() => actions.chatVaultLoginSaved(acc)}
+                >
+                  一键安全登录
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="btn-link assist-vault-toggle"
+            onClick={actions.chatVaultToggleDirect}
+          >
+            {demo.chatVaultDirectOpen ? '收起其他账号登录' : '使用其他账号登录（可顺手保存）'}
+          </button>
+
+          {demo.chatVaultDirectOpen ? (
+            <form
+              className="assist-vault-form"
+              onSubmit={event => {
+                event.preventDefault();
+                if (!directUser.trim() || !directPass) return;
+                actions.chatVaultLoginDirect({
+                  username: directUser.trim(),
+                  password: directPass,
+                  saveToVault,
+                  policy: directPolicy,
+                });
+                setDirectPass('');
+              }}
+            >
+              <input
+                value={directUser}
+                onChange={e => setDirectUser(e.target.value)}
+                placeholder="工作邮箱或账号"
+                aria-label="工作邮箱或账号"
+                required
+              />
+              <input
+                type="password"
+                value={directPass}
+                onChange={e => setDirectPass(e.target.value)}
+                placeholder="密码（直填网页，不入聊天）"
+                aria-label="登录密码"
+                required
+              />
+              <label className="assist-vault-check">
+                <input
+                  type="checkbox"
+                  checked={saveToVault}
+                  onChange={e => setSaveToVault(e.target.checked)}
+                />
+                <span>安全保存到密码本（AES-256-GCM 加密）</span>
+              </label>
+              {saveToVault ? (
+                <div className="vault-policy-grid" role="radiogroup" aria-label="保存后的填充策略">
+                  {(['ask', 'manual_only'] as VaultPolicy[]).map(opt => (
+                    <button
+                      key={opt}
+                      type="button"
+                      role="radio"
+                      aria-checked={directPolicy === opt}
+                      className={`policy-chip${directPolicy === opt ? ' is-selected' : ''}`}
+                      onClick={() => setDirectPolicy(opt)}
+                    >
+                      {vaultPolicyLabels[opt]}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <button type="submit" className="btn btn-primary btn-xs btn-full">
+                安全填入并继续任务
+              </button>
+            </form>
+          ) : null}
+
+          <div className="assist-vault-foot">
+            <span>无需切走页面；扫码或验证码仍可点右侧亲自操作。</span>
+            <button type="button" className="btn-link" onClick={actions.take}>改由我来操作</button>
+          </div>
+        </div>
+      ) : null}
+
+      {phase === 'chat_vault_otp' ? (
+        <div className="assist-vault-box">
+          {totpAccounts.length > 0 ? (
+            <div className="assist-vault-list">
+              {totpAccounts.map(acc => (
+                <div key={acc.id} className="assist-vault-row">
+                  <div className="assist-vault-meta">
+                    <strong>{acc.label} · 2FA 验证器</strong>
+                    <span className="assist-vault-hint">{maskDemoUsername(acc.username)} · RFC 6238 动态口令</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-xs"
+                    onClick={() => actions.chatVaultSubmitTotp(acc)}
+                  >
+                    一键填 2FA 并继续
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <form
+            className="assist-otp-inline"
+            onSubmit={event => {
+              event.preventDefault();
+              if (!otpDraft.trim()) return;
+              actions.chatVaultSubmitOtpCode(otpDraft.trim());
+              setOtpDraft('');
+            }}
+          >
+            <input
+              value={otpDraft}
+              onChange={e => setOtpDraft(e.target.value)}
+              placeholder="或输入 6 位短信 / 邮箱验证码"
+              aria-label="一次性验证码"
+              maxLength={8}
+            />
+            <button type="submit" className="btn btn-soft btn-xs">
+              安全填入
+            </button>
+          </form>
+          <p className="assist-vault-note">验证码通过隔离世界直填表单并自动续跑，绝不留存在聊天记录中。</p>
+        </div>
+      ) : null}
+
+      {phase === 'secret_collect' ? (
+        <form
+          className="assist-vault-box secret-collect-form"
+          onSubmit={event => {
+            event.preventDefault();
+            const pwd = spacePass || 'Audit#2026!Safe';
+            const conf = spaceConfirm || pwd;
+            actions.submitSecretCollect({
+              spaceName: spaceName.trim() || '2026 审计协作空间',
+              adminEmail: adminEmail.trim() || 'audit-lead@beichen.cn',
+              password: pwd,
+              confirm: conf,
+            });
+            setSpacePass('');
+            setSpaceConfirm('');
+          }}
+        >
+          <div className="secret-origin-pill">
+            <LockKeyhole size={12} aria-hidden="true" />
+            <span>绑定目标：https://{siteHost}/spaces/new</span>
+          </div>
+          <label className="secret-field">
+            <span>空间名称 <small>普通字段</small></span>
+            <input value={spaceName} onChange={e => setSpaceName(e.target.value)} required />
+          </label>
+          <label className="secret-field">
+            <span>管理员邮箱 <small>普通字段</small></span>
+            <input value={adminEmail} onChange={e => setAdminEmail(e.target.value)} required />
+          </label>
+          <div className="secret-field-row">
+            <label className="secret-field is-sensitive">
+              <span>初始访问密码 <small>敏感 · 一次性句柄</small></span>
+              <input
+                type="password"
+                value={spacePass}
+                onChange={e => setSpacePass(e.target.value)}
+                placeholder="默认填充演示强密码"
+              />
+            </label>
+            <label className="secret-field is-sensitive">
+              <span>确认密码 <small>敏感 · 复用同句柄</small></span>
+              <input
+                type="password"
+                value={spaceConfirm}
+                onChange={e => setSpaceConfirm(e.target.value)}
+                placeholder="留空则与左框一致"
+              />
+            </label>
+          </div>
+          <div className="secret-collect-foot">
+            <button type="submit" className="btn btn-primary btn-xs btn-full">
+              安全提交（生成 secret-ref 自动填表）
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {phase === 'secret_filling' ? (
+        <div className="bcard-actions">
+          <button type="button" className="btn btn-primary" onClick={actions.advanceSecretApproval}>
+            填表完成，进入提交前核对
+          </button>
+        </div>
+      ) : null}
+
+      {phase === 'wf_replay' ? (
+        <div className="bcard-actions">
+          <button type="button" className="btn btn-primary" onClick={() => actions.completeWorkflowReplay(false)}>
+            0-Token 直接交付结果
+          </button>
+          <button type="button" className="btn btn-soft" onClick={actions.triggerWorkflowHeal}>
+            模拟页面改版（触发自愈）
+          </button>
+        </div>
+      ) : null}
+
+      {phase === 'wf_heal' ? (
+        <div className="bcard-actions">
+          <button type="button" className="btn btn-primary" onClick={() => actions.completeWorkflowReplay(true)}>
+            保存 v2 脚本并交付
+          </button>
+        </div>
+      ) : null}
+
       {delivered > 0 ? (
         <div className="bcard-files">
           {sampleFiles.slice(0, delivered).map((file, index) => (
@@ -816,6 +1164,7 @@ function BrowserCard({
 function Chat({
   scenario,
   demo,
+  accounts,
   privacy,
   frame,
   isMobileView,
@@ -823,6 +1172,7 @@ function Chat({
 }: {
   scenario: Scenario;
   demo: Demo;
+  accounts: VaultAccount[];
   privacy: boolean;
   frame: number;
   isMobileView: boolean;
@@ -835,6 +1185,10 @@ function Chat({
   if (!privacy) {
     if (phase === 'resuming') followup = '好的，我来继续帮你处理剩下的步骤。';
     else if (phase === 'completed' && scenario.id === '19') followup = '已核实页面回执：北辰企业版已成功续费 1 年（订单号 #BC-20261219），有效期至 2027-12-19。';
+    else if (phase === 'completed' && scenario.id === '26') followup = `已创建「${demo.secretSpaceName}」（管理员 ${demo.secretAdminEmail}）。初始密码通过一次性句柄在浏览器边界注入后即销毁，未进入对话上下文或日志。`;
+    else if (phase === 'completed' && scenario.id === '27') followup = demo.workflowHealed
+      ? `已完成自愈并将工作流升级为 v${demo.workflowVersion}（新选择器 [data-testid="billing-item"] 已验证入库），下次运行将恢复 0-Token 秒级回放。`
+      : `已通过工作流 v${demo.workflowVersion} 完成 0-Token 确定性回放（耗时 1.2s），两份账单已整理好。`;
     else if (phase === 'completed' && readOnly) followup = '帮你查好了：11 月账单 ¥348，12 月账单 ¥420，两月合计 ¥768。';
     else if (phase === 'completed' && !readOnly) followup = '两份账单都已经导出好了，可以直接点击卡片里的文件下载。';
     else if (phase === 'upload_done') followup = '已将《2026年Q4财务对账单.pdf》上传到北辰云盘的「财务归档」目录。';
@@ -906,6 +1260,7 @@ function Chat({
             <BrowserCard
               scenario={scenario}
               demo={demo}
+              accounts={accounts}
               privacy={privacy}
               frame={frame}
               isMobileView={isMobileView}
@@ -1148,36 +1503,71 @@ function VaultManageView({
   audit: VaultAuditItem[];
   actions: Actions;
 }) {
+  const [filter, setFilter] = useState<'all' | VaultPolicy | 'totp'>('all');
+  const [query, setQuery] = useState('');
   const isAudit = demo.vaultView === 'audit';
+
+  const visibleAccounts = accounts.filter(acc => {
+    if (filter === 'totp' && !acc.hasTotp) return false;
+    if (filter !== 'all' && filter !== 'totp' && acc.policy !== filter) return false;
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return acc.site.toLowerCase().includes(q)
+      || acc.host.toLowerCase().includes(q)
+      || acc.label.toLowerCase().includes(q)
+      || acc.username.toLowerCase().includes(q);
+  });
+
   return (
     <div className="vault-manage">
       <div className="vault-manage-head">
         <div>
-          <h3>密码本管理</h3>
-          <p>按网站控制助手能否填入，所有凭据本地加密保存。</p>
+          <div className="vault-title-row">
+            <h3>密码本管理</h3>
+            <span className="vault-keychain-badge" title="AES-256-GCM 静态加密，Origin:ID 绑定 AAD，主密钥由系统钥匙串托管">
+              <ShieldCheck size={12} aria-hidden="true" />
+              OS Keychain 已保护
+            </span>
+          </div>
+          <p>按精确域名（Origin）加密隔离，明文永不进入 LLM 上下文。</p>
         </div>
-        <div className="segmented" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            className="segment"
-            aria-pressed={!isAudit}
-            onClick={() => actions.toggleVault(false, 'list')}
-          >
-            已保存账号 ({accounts.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="segment"
-            aria-pressed={isAudit}
-            onClick={() => actions.toggleVault(false, 'audit')}
-          >
-            <History size={13} aria-hidden="true" />
-            使用记录
-          </button>
+        <div className="vault-head-tools">
+          <div className="segmented" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              className="segment"
+              aria-pressed={!isAudit}
+              onClick={() => actions.toggleVault(false, 'list')}
+            >
+              已保存 ({accounts.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="segment"
+              aria-pressed={isAudit}
+              onClick={() => actions.toggleVault(false, 'audit')}
+            >
+              <History size={13} aria-hidden="true" />
+              使用记录
+            </button>
+          </div>
+          {!isAudit ? (
+            <button type="button" className="btn btn-soft btn-xs" onClick={actions.importVaultCsv}>
+              <FileUp size={13} aria-hidden="true" />
+              导入 CSV
+            </button>
+          ) : null}
         </div>
       </div>
+
+      {demo.csvImportBanner ? (
+        <div className="vault-import-banner" role="status">
+          <Check size={13} aria-hidden="true" />
+          <span>{demo.csvImportBanner}</span>
+        </div>
+      ) : null}
 
       {isAudit ? (
         <ul className="vault-manage-audit">
@@ -1193,43 +1583,80 @@ function VaultManageView({
           ))}
         </ul>
       ) : (
-        <div className="vault-manage-list">
-          {accounts.map(account => (
-            <div key={account.id} className="vault-manage-card">
-              <div className="vault-manage-top">
-                <div>
-                  <div className="vault-account-title">
-                    <strong>{account.label}</strong>
-                    {account.hasTotp ? <span className="vault-totp-tag">含 2FA</span> : null}
-                    {account.financial ? <span className="vault-guard-tag">金融保护</span> : null}
+        <>
+          <div className="vault-filter-bar">
+            <div className="vault-search-inline">
+              <Search size={13} aria-hidden="true" />
+              <input
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="筛选网站、备注或账号"
+                aria-label="筛选密码本账号"
+              />
+            </div>
+            <div className="vault-filter-pills" role="group" aria-label="按策略筛选">
+              {([
+                { id: 'all', label: '全部' },
+                { id: 'ask', label: '每次询问' },
+                { id: 'manual_only', label: '仅手动' },
+                { id: 'auto', label: '自动填' },
+                { id: 'totp', label: '含 2FA' },
+              ] as const).map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`policy-chip${filter === item.id ? ' is-selected' : ''}`}
+                  onClick={() => setFilter(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="vault-manage-list">
+            {visibleAccounts.map(account => (
+              <div key={account.id} className="vault-manage-card">
+                <div className="vault-manage-top">
+                  <div>
+                    <div className="vault-account-title">
+                      <strong>{account.label}</strong>
+                      {account.hasTotp ? <span className="vault-totp-tag">含 2FA</span> : null}
+                      {account.financial ? <span className="vault-guard-tag">金融保护</span> : null}
+                    </div>
+                    <span className="vault-manage-sub">https://{account.host} · {account.username}</span>
                   </div>
-                  <span className="vault-manage-sub">{account.site} · {account.username}</span>
+                </div>
+                <div className="vault-manage-policy">
+                  {(['ask', 'manual_only', 'auto'] as VaultPolicy[]).map(option => {
+                    const blocked = Boolean(account.financial && option === 'auto');
+                    const active = account.policy === option;
+                    return (
+                      <button
+                        key={option}
+                        type="button"
+                        disabled={blocked}
+                        className={`policy-chip${active ? ' is-selected' : ''}`}
+                        title={blocked ? '金融/支付类网站硬性禁止自动填入' : undefined}
+                        onClick={() => actions.updateAccountPolicy(account.id, option)}
+                      >
+                        {vaultPolicyLabels[option]}
+                      </button>
+                    );
+                  })}
+                  {account.financial ? (
+                    <span className="vault-guard-note">金融网站默认仅手动，硬性禁止自动填</span>
+                  ) : null}
                 </div>
               </div>
-              <div className="vault-manage-policy">
-                {(['ask', 'manual_only', 'auto'] as VaultPolicy[]).map(option => {
-                  const blocked = Boolean(account.financial && option === 'auto');
-                  const active = account.policy === option;
-                  return (
-                    <button
-                      key={option}
-                      type="button"
-                      disabled={blocked}
-                      className={`policy-chip${active ? ' is-selected' : ''}`}
-                      title={blocked ? '金融类网站不支持自动填入' : undefined}
-                      onClick={() => actions.updateAccountPolicy(account.id, option)}
-                    >
-                      {vaultPolicyLabels[option]}
-                    </button>
-                  );
-                })}
-                {account.financial ? (
-                  <span className="vault-guard-note">金融网站仅支持人工接管时手动填入</span>
-                ) : null}
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+
+          <div className="vault-ext-bar">
+            <Terminal size={13} aria-hidden="true" />
+            <span>外部密码管理器探针（只读）：1Password CLI (op v2.30) 已检测 · Bitwarden CLI 未安装 — 支持导出 CSV 一键迁移。</span>
+          </div>
+        </>
       )}
     </div>
   );
@@ -1402,49 +1829,32 @@ function AntigravityBillingPage({
 function AgentPageOverlay({
   mode,
   targetRect,
-  targetBadge,
   cursorPos,
   flipPillLeft = false,
   pillText,
   ripple,
   clicking,
-  paused,
-  showDock = true,
   showWaitingChip = true,
-  onTogglePause,
-  onTake,
-  onStop,
   compact = false,
 }: {
   mode: OverlayMode;
   targetRect: TargetRect | null;
-  targetBadge?: string;
   cursorPos: { x: number; y: number } | null;
   flipPillLeft?: boolean;
   pillText: string;
   ripple: { x: number; y: number; id: number } | null;
   clicking: boolean;
-  paused?: boolean;
-  showDock?: boolean;
   showWaitingChip?: boolean;
-  onTogglePause?: () => void;
-  onTake?: () => void;
-  onStop?: () => void;
   compact?: boolean;
 }) {
-  const showCursor = (mode === 'thinking' || mode === 'acting') && cursorPos !== null;
+  // Calm minimalist spec: show target highlight + pointer ONLY during grounded `acting`
+  // (never render a fake wandering cursor during `thinking` or duplicate bottom dock when outer chrome exists).
+  const showCursor = mode === 'acting' && cursorPos !== null;
   const showTarget = mode === 'acting' && targetRect !== null;
-  const dockLabel = mode === 'thinking'
-    ? '正在观察网页'
-    : mode === 'waiting'
-      ? '等待你接手'
-      : '正在操作网页';
 
   return (
     <div className={`ag-overlay-root${compact ? ' is-compact' : ''}`} data-mode={mode}>
-      <div className="ag-frame" data-mode={mode} aria-hidden="true">
-        {mode === 'thinking' ? <div className="ag-scan-line" /> : null}
-      </div>
+      <div className="ag-frame" data-mode={mode} aria-hidden="true" />
 
       {showTarget && targetRect ? (
         <div
@@ -1466,7 +1876,6 @@ function AgentPageOverlay({
           style={{ left: `${ripple.x}px`, top: `${ripple.y}px` }}
         >
           <span className="ag-ripple-ring" />
-          <span className="ag-ripple-ring ag-ripple-ring-outer" />
         </div>
       ) : null}
 
@@ -1484,7 +1893,7 @@ function AgentPageOverlay({
         style={cursorPos ? { transform: `translate3d(${cursorPos.x}px, ${cursorPos.y}px, 0)` } : undefined}
       >
         <div className="ag-cursor-head">
-          <svg className="ag-pointer-svg" viewBox="0 0 24 24" width="22" height="22">
+          <svg className="ag-pointer-svg" viewBox="0 0 24 24" width="20" height="20">
             <path
               d="M4.5 3.5L18.5 11.2L12.4 13.1L9.6 19.2L4.5 3.5Z"
               fill="currentColor"
@@ -1493,46 +1902,9 @@ function AgentPageOverlay({
               strokeLinejoin="round"
             />
           </svg>
-          <span className={`ag-spark-badge${mode === 'thinking' ? ' is-spinning' : ''}`}>
-            <svg viewBox="0 0 16 16" width="11" height="11">
-              <path
-                d="M8 1.2L9.7 6.3L14.8 8L9.7 9.7L8 14.8L6.3 9.7L1.2 8L6.3 6.3L8 1.2Z"
-                fill="currentColor"
-              />
-            </svg>
-          </span>
         </div>
         {pillText ? <span className="ag-cursor-pill">{pillText}</span> : null}
       </div>
-
-      {mode !== 'off' && showDock ? (
-        <div className="ag-dock" data-mode={mode}>
-          <span className="ag-dock-dot" data-mode={mode} />
-          <span className="ag-dock-label">{dockLabel}</span>
-          {onTogglePause ? (
-            <button
-              type="button"
-              className="ag-dock-btn"
-              onClick={onTogglePause}
-              aria-label={paused ? '继续播放动效' : '暂停动效'}
-            >
-              {paused ? <Play size={11} /> : <Pause size={11} />}
-              <span>{paused ? '继续' : '暂停'}</span>
-            </button>
-          ) : null}
-          {onTake ? (
-            <button type="button" className="ag-dock-btn ag-dock-btn-primary" onClick={onTake}>
-              我来操作
-            </button>
-          ) : null}
-          {onStop ? (
-            <button type="button" className="ag-dock-btn ag-dock-btn-stop" onClick={onStop}>
-              <Square size={9} fill="currentColor" />
-              <span>停止</span>
-            </button>
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -1559,7 +1931,14 @@ function SiteContent({
   const vaultFocus = scenario.id === '07' || scenario.id === '17';
   const supportsQr = scenario.id === '04' || scenario.id === '15';
   const editable = phase === 'human';
-  const showForm = (phase === 'waiting' || phase === 'human' || phase === 'vault_ask' || phase === 'schedule_expired') && !siteReady;
+  const showForm = (
+    phase === 'waiting'
+    || phase === 'human'
+    || phase === 'vault_ask'
+    || phase === 'schedule_expired'
+    || phase === 'chat_vault_login'
+    || phase === 'chat_vault_otp'
+  ) && !siteReady;
   const firstAccount = accounts.find(acc => acc.host === siteHost);
 
   useEffect(() => {
@@ -1785,6 +2164,131 @@ function SiteContent({
     );
   }
 
+  if (phase === 'secret_collect' || phase === 'secret_filling' || (scenario.id === '26' && (phase === 'approval' || phase === 'completed'))) {
+    const filled = phase !== 'secret_collect';
+    return (
+      <div className="drive">
+        <div className="drive-brand">
+          <span><Folder size={15} aria-hidden="true" /></span>
+          <strong>{siteName} · 新建协作空间</strong>
+          <small>多字段敏感表单</small>
+        </div>
+        <div className="login-area">
+          <div className="login-form">
+            <div className="login-head">
+              <span className="login-icon"><LockKeyhole size={18} aria-hidden="true" /></span>
+              <div>
+                <h3>创建加密协作空间</h3>
+                <p>
+                  {phase === 'secret_collect'
+                    ? '助手已识别表单必填项，正在聊天内安全采集后再自动填写。'
+                    : phase === 'completed'
+                      ? '空间已开通，初始密码句柄已在注入后自动销毁。'
+                      : '已通过 sequence + secret-ref 句柄完成边界预填，提交单独核对。'}
+                </p>
+              </div>
+            </div>
+
+            {filled && demo.secretRefHandle ? (
+              <div className="secret-injected-badge">
+                <ShieldCheck size={13} aria-hidden="true" />
+                <span>{demo.secretRefHandle} · 同源校验通过并已一次性消费</span>
+              </div>
+            ) : null}
+
+            <label>
+              <span>空间名称</span>
+              <input value={filled ? demo.secretSpaceName : ''} readOnly placeholder="等待采集…" />
+            </label>
+            <label>
+              <span>管理员邮箱</span>
+              <input value={filled ? demo.secretAdminEmail : ''} readOnly placeholder="等待采集…" />
+            </label>
+            <label>
+              <span>初始访问密码 / 确认密码</span>
+              <input type="password" value={filled ? '••••••••••••' : ''} readOnly placeholder="敏感项将由句柄边界注入" />
+            </label>
+            <button
+              type="button"
+              data-ag-target="secret-submit"
+              className="btn btn-primary btn-full"
+              disabled={phase !== 'secret_filling'}
+              onClick={actions.advanceSecretApproval}
+            >
+              {phase === 'completed' ? '✓ 空间已创建' : phase === 'approval' ? '等待你确认提交' : '确认创建空间'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'wf_replay' || phase === 'wf_heal') {
+    const isHeal = phase === 'wf_heal';
+    return (
+      <div className="drive">
+        <div className="drive-brand">
+          <span>{isHeal ? <Wrench size={15} aria-hidden="true" /> : <Zap size={15} aria-hidden="true" />}</span>
+          <strong>工作流 · 北辰月度账单汇总</strong>
+          <small>{isHeal ? 'LLM 自愈中' : '0 LLM Token'}</small>
+        </div>
+        <div className="wf-stage">
+          <div className="wf-meta-row">
+            <span className="wf-chip is-accent">wf_beichen_bills · v{demo.workflowVersion}</span>
+            <span className={`wf-chip${isHeal ? ' is-warn' : ' is-success'}`}>
+              {isHeal ? 'SELECTOR DRIFT · 自动自愈' : 'CACHE HIT · 0 LLM Token · 1.2s'}
+            </span>
+            <span className="wf-chip">Site Playbook 命中</span>
+          </div>
+
+          {isHeal ? (
+            <div className="wf-heal-panel">
+              <div className="wf-err-banner">
+                <CircleAlert size={14} aria-hidden="true" />
+                <span>[VALIDATION_FAILED] 列表选择器 <code>.bill-row</code> 返回 0 项（网页 DOM 已改版）</span>
+              </div>
+              <div className="wf-diff-box">
+                <div className="wf-diff-line is-del">- const rows = await browser.queryDom('.bill-row', fields);</div>
+                <div className="wf-diff-line is-add">+ const rows = await browser.queryDom('[data-testid="billing-item"]', fields);</div>
+              </div>
+              <div className="wf-guard-box">
+                <ShieldCheck size={14} aria-hidden="true" />
+                <span>安全铁律：遇到登录墙、CAPTCHA、支付拦截或策略阻断时绝不触发自愈，直接交还用户处理。</span>
+              </div>
+              <button type="button" className="btn btn-primary btn-full" onClick={() => actions.completeWorkflowReplay(true)}>
+                验证通过，保存 v2 并交付结果
+              </button>
+            </div>
+          ) : (
+            <div className="wf-replay-panel">
+              <ol className="wf-steps">
+                <li><strong>1. browser.navigate</strong><span>https://{siteHost}/billing (受控 node:vm 沙箱)</span></li>
+                <li><strong>2. browser.queryDom</strong><span>读取 2026-11 / 2026-12 结构化账单行</span></li>
+                <li><strong>3. validate(expectKeys)</strong><span>校验 month / total / files 非空通过</span></li>
+              </ol>
+              <pre className="wf-json">{`{
+  "workflow": "wf_beichen_bills@v${demo.workflowVersion}",
+  "llmTokensUsed": 0,
+  "bills": [
+    { "month": "2026-11", "total": "¥348.00" },
+    { "month": "2026-12", "total": "¥420.00" }
+  ]
+}`}</pre>
+              <div className="wf-actions">
+                <button type="button" className="btn btn-primary" onClick={() => actions.completeWorkflowReplay(false)}>
+                  交付结果
+                </button>
+                <button type="button" className="btn btn-soft" onClick={actions.triggerWorkflowHeal}>
+                  模拟页面改版
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={`drive${demo.zoomed ? ' is-zoomed' : ''}`}>
       <div className="drive-brand">
@@ -1795,7 +2299,7 @@ function SiteContent({
 
       {showForm ? (
         <div className="login-area">
-          {loginStage === 'totp' && editable ? (
+          {loginStage === 'totp' && (editable || phase === 'chat_vault_otp') ? (
             <form
               className="login-form"
               onSubmit={(event: FormEvent<HTMLFormElement>) => {
@@ -2084,7 +2588,6 @@ function BrowserPane({
   const escTimerRef = useRef<number | undefined>(undefined);
   const directTakeDownRef = useRef<{ x: number; y: number } | null>(null);
   const [motionStep, setMotionStep] = useState(0);
-  const [thinkStep, setThinkStep] = useState(0);
   const [showcase, setShowcase] = useState<ShowcaseState>({
     filterText: '2026',
     typing: false,
@@ -2105,11 +2608,13 @@ function BrowserPane({
     || phase === 'mobile_bg'
     || phase === 'login_error'
     || phase === 'grant'
+    || phase === 'wf_replay'
+    || phase === 'wf_heal'
     || terminalPhases.includes(phase)
     ? 'off'
     : phase === 'ag_thinking'
       ? 'thinking'
-      : phase === 'ag_acting' || phase === 'running' || phase === 'resuming'
+      : phase === 'ag_acting' || phase === 'running' || phase === 'resuming' || phase === 'secret_filling'
         ? 'acting'
         : phase === 'ag_waiting'
           || phase === 'waiting'
@@ -2119,6 +2624,9 @@ function BrowserPane({
           || phase === 'mobile_slider'
           || phase === 'upload_confirm'
           || phase === 'schedule_expired'
+          || phase === 'chat_vault_login'
+          || phase === 'chat_vault_otp'
+          || phase === 'secret_collect'
           ? 'waiting'
           : 'off';
 
@@ -2155,7 +2663,6 @@ function BrowserPane({
   useEffect(() => {
     setMotionPaused(false);
     setMotionStep(0);
-    setThinkStep(0);
     setClicking(false);
     setRipple(null);
     if (isMotionShowcase) {
@@ -2171,27 +2678,12 @@ function BrowserPane({
     }
   }, [scenario.id, phase, isMotionShowcase]);
 
-  // Thinking phase gentle observation drift (Scenario 23)
-  useEffect(() => {
-    if (overlayMode !== 'thinking') return;
-    const id = window.setInterval(() => setThinkStep(s => (s + 1) % 3), 1800);
-    return () => window.clearInterval(id);
-  }, [overlayMode]);
-
+  // Thinking phase stays calm: steady blue edge border only, no fake wandering cursor.
   useLayoutEffect(() => {
     if (overlayMode !== 'thinking') return;
     setTargetRect(null);
-    const root = viewportRef.current;
-    if (!root) return;
-    const w = root.clientWidth || 420;
-    const h = root.clientHeight || 390;
-    const anchors = [
-      { x: Math.round(w * 0.42), y: Math.round(h * 0.34) },
-      { x: Math.round(w * 0.58), y: Math.round(h * 0.54) },
-      { x: Math.round(w * 0.36), y: Math.round(h * 0.68) },
-    ];
-    setCursorPos(anchors[thinkStep % anchors.length]);
-  }, [overlayMode, thinkStep, isMobileView]);
+    setCursorPos(null);
+  }, [overlayMode]);
 
   // Acting phase choreography for Scenario 23
   const showcaseTargets: { key: ShowcaseTarget; badge: string; pill: string }[] = [
@@ -2229,7 +2721,7 @@ function BrowserPane({
       timers.push(window.setTimeout(syncRect, 60));
     }
 
-    // Fire click ripple + page effect after cursor arrives (~520ms)
+    // Fire restrained click ripple + page effect right after the 180ms pointer glides in (~220ms)
     timers.push(window.setTimeout(() => {
       const latest = syncRect();
       if (latest) {
@@ -2241,7 +2733,7 @@ function BrowserPane({
       timers.push(window.setTimeout(() => {
         setClicking(false);
         setShowcase(prev => ({ ...prev, pressedTarget: null }));
-      }, 240));
+      }, 180));
 
       if (current.key === 'search') {
         setShowcase({ filterText: '', typing: true, checked: [false, false], exported: false, pressedTarget: 'search' });
@@ -2262,7 +2754,7 @@ function BrowserPane({
       } else if (current.key === 'export') {
         setShowcase(prev => ({ ...prev, filterText: '2026', typing: false, checked: [true, true], exported: true }));
       }
-    }, 520));
+    }, 220));
 
     return () => {
       timers.forEach(t => window.clearTimeout(t));
@@ -2313,7 +2805,7 @@ function BrowserPane({
   // Clear target box when not acting (except approval on motion showcase, which anchors onto the real Export button)
   useEffect(() => {
     if (phase === 'approval') {
-      const targetKey = isMotionShowcase ? 'export' : 'row-2';
+      const targetKey = scenario.id === '26' ? 'secret-submit' : isMotionShowcase ? 'export' : 'row-2';
       const sync = () => {
         const m = measureTarget(targetKey);
         if (m) setTargetRect(m.rect);
@@ -2331,7 +2823,7 @@ function BrowserPane({
     if (overlayMode === 'off' || overlayMode === 'waiting') {
       setRipple(null);
     }
-  }, [isMotionShowcase, measureTarget, overlayMode, phase, fullscreen, viewportTick]);
+  }, [isMotionShowcase, measureTarget, overlayMode, phase, fullscreen, viewportTick, scenario.id]);
 
   const activeTargetMeta = isMotionShowcase
     ? showcaseTargets[motionStep % 4]
@@ -2341,12 +2833,11 @@ function BrowserPane({
       { key: 'row-2', badge: '读取', pill: '读取 12 月账单.csv' },
     ][frame % 3];
 
-  const thinkingPills = ['正在观察页面结构…', '识别筛选栏与账单列表…', '准备筛选 2026 年账单…'];
-  const overlayPillText = overlayMode === 'thinking'
-    ? thinkingPills[thinkStep % thinkingPills.length]
-    : overlayMode === 'waiting'
-      ? (isMotionShowcase ? '等待你核对筛选条件' : '等待你完成操作')
-      : activeTargetMeta.pill;
+  const overlayPillText = overlayMode === 'waiting'
+    ? (isMotionShowcase ? '等待你核对筛选条件' : '等待你完成操作')
+    : overlayMode === 'acting'
+      ? activeTargetMeta.pill
+      : '';
 
   const handleJumpTarget = (target: ShowcaseTarget) => {
     const idx = showcaseTargets.findIndex(item => item.key === target);
@@ -2437,10 +2928,6 @@ function BrowserPane({
     };
   }, [actions, fullscreen, isMobileView, phase, privacy]);
 
-  const showInPageDock = (isMotionShowcase || phase === 'running' || phase === 'resuming')
-    && phase !== 'approval'
-    && phase !== 'upload_confirm';
-
   return (
     <section className={`browser-pane${fullscreen ? ' is-fullscreen' : ''}`} aria-label="网页画面">
       <div className="pane-heading browser-heading">
@@ -2459,6 +2946,18 @@ function BrowserPane({
         </div>
 
         <div className="browser-actions">
+          {isMotionShowcase && phase === 'ag_acting' && !privacy ? (
+            <button
+              type="button"
+              className="btn btn-soft btn-xs"
+              aria-label={motionPaused ? '继续演示动效' : '暂停演示动效'}
+              onClick={() => setMotionPaused(p => !p)}
+            >
+              {motionPaused ? <Play size={11} aria-hidden="true" /> : <Pause size={11} aria-hidden="true" />}
+              <span>{motionPaused ? '继续' : '暂停'}</span>
+            </button>
+          ) : null}
+
           {showVaultTrigger ? (
             <button
               type="button"
@@ -2535,15 +3034,8 @@ function BrowserPane({
               <ArrowLeft size={13} aria-hidden="true" />
               <RotateCcw size={12} aria-hidden="true" />
               <span>
-                {overlayMode === 'thinking' || overlayMode === 'acting' ? (
-                  <span className="ag-tab-ring" aria-hidden="true">
-                    <span className="ag-tab-ring-spin" />
-                    <Sparkles size={9} />
-                  </span>
-                ) : (
-                  <LockKeyhole size={12} aria-hidden="true" />
-                )}
-                {siteHost}{phase === 'login_error' ? '/login/callback' : '/billing'}
+                <LockKeyhole size={12} aria-hidden="true" />
+                {siteHost}{phase === 'login_error' ? '/login/callback' : scenario.id === '26' ? '/spaces/new' : '/billing'}
               </span>
               {!isMobileView ? (
                 <button
@@ -2645,31 +3137,29 @@ function BrowserPane({
             <AgentPageOverlay
               mode={overlayMode}
               targetRect={targetRect}
-              targetBadge={activeTargetMeta.badge}
               cursorPos={cursorPos}
-              flipPillLeft={Boolean(cursorPos && viewportRef.current && cursorPos.x > viewportRef.current.clientWidth * 0.52)}
+              flipPillLeft={Boolean(cursorPos && viewportRef.current && cursorPos.x > viewportRef.current.clientWidth * 0.56)}
               pillText={overlayPillText}
               ripple={ripple}
               clicking={clicking}
-              paused={motionPaused}
-              showDock={showInPageDock && !fullscreen}
               showWaitingChip={isMotionShowcase && phase !== 'approval'}
-              onTogglePause={isMotionShowcase && phase === 'ag_acting' ? () => setMotionPaused(p => !p) : undefined}
-              onTake={!isChrome ? actions.take : undefined}
-              onStop={actions.stop}
               compact={isMobileView}
             />
 
             {phase === 'approval' || phase === 'upload_confirm' ? (
               <AnchoredApprovalPill
-                operation={phase === 'upload_confirm' ? '上传文件' : '提交表单'}
-                destination={`${siteHost}/${phase === 'upload_confirm' ? 'archive/upload' : 'billing/export'}`}
+                operation={phase === 'upload_confirm' ? '上传文件' : scenario.id === '26' ? '创建协作空间' : '提交表单'}
+                destination={`${siteHost}/${phase === 'upload_confirm' ? 'archive/upload' : scenario.id === '26' ? 'spaces/new' : 'billing/export'}`}
                 question={phase === 'upload_confirm'
                   ? '允许将《2026年Q4财务对账单.pdf》上传到北辰云盘吗？'
-                  : '允许在北辰云盘提交批量导出请求吗？'}
+                  : scenario.id === '26'
+                    ? `允许提交创建「${demo.secretSpaceName}」吗？（初始密码已通过一次性句柄填入）`
+                    : '允许在北辰云盘提交批量导出请求吗？'}
                 impact={phase === 'upload_confirm'
                   ? '2026年Q4财务对账单.pdf (1.4 MB)'
-                  : 'months: 2026-11, 2026-12\nformat: csv'}
+                  : scenario.id === '26'
+                    ? `space: ${demo.secretSpaceName}\nadmin: ${demo.secretAdminEmail}\npassword: [secret-ref 已隐藏]`
+                    : 'months: 2026-11, 2026-12\nformat: csv'}
                 targetRect={targetRect}
                 viewportHeight={viewportRef.current?.clientHeight}
                 onApprove={() => (phase === 'upload_confirm' ? actions.approveUpload(true) : actions.approve(true))}
@@ -3046,6 +3536,144 @@ function App() {
       feedback: '已清除北辰云盘的登录态，不影响其他网站',
     })),
     setDraftText: draftText => setDemo(current => ({ ...current, draftText })),
+    chatVaultLoginSaved: account => {
+      addAudit('聊天内一键登录', account.site, `${account.label} (${maskDemoUsername(account.username)}) · 隔离世界直填`);
+      if (account.hasTotp) {
+        setDemo(current => ({
+          ...withPhase(current, 'chat_vault_otp', `已为「${account.label}」安全填入账号密码，请继续一键填入 2FA 动态码`),
+          note: account.username,
+          password: '••••••••••••',
+          accountFilled: true,
+          loginStage: 'totp',
+        }));
+      } else {
+        setDemo(current => ({
+          ...withPhase(current, 'resuming', `已为「${account.label}」安全登录，自动续跑导出账单`),
+          note: account.username,
+          password: '••••••••••••',
+          accountFilled: true,
+          siteReady: true,
+        }));
+      }
+    },
+    chatVaultLoginDirect: data => {
+      if (data.saveToVault) {
+        const created: VaultAccount = {
+          id: `acc-${Date.now()}`,
+          site: siteName,
+          host: siteHost,
+          label: `${siteName}（${maskDemoUsername(data.username)}）`,
+          username: data.username,
+          hasTotp: false,
+          policy: data.policy,
+        };
+        setAccounts(current => [created, ...current]);
+        addAudit('聊天内登录并保存', siteName, `${maskDemoUsername(data.username)} · 策略：${vaultPolicyLabels[data.policy]}`);
+      } else {
+        addAudit('聊天内直填登录', siteName, `${maskDemoUsername(data.username)} · 仅本次使用未保存`);
+      }
+      setDemo(current => ({
+        ...withPhase(current, 'resuming', data.saveToVault ? '已安全填入并保存到密码本，自动续跑原任务' : '已安全填入登录并自动续跑原任务'),
+        note: data.username,
+        password: '••••••••••••',
+        accountFilled: true,
+        chatVaultDirectOpen: false,
+        siteReady: true,
+      }));
+    },
+    chatVaultToggleDirect: () => setDemo(current => ({ ...current, chatVaultDirectOpen: !current.chatVaultDirectOpen })),
+    chatVaultSubmitTotp: account => {
+      addAudit('聊天内填入 2FA', account.site, `${account.label} · 6 位 TOTP 已注入隔离世界并自动续跑`);
+      setDemo(current => ({
+        ...withPhase(current, 'resuming', `已一键填入「${account.label}」6 位动态码，正在自动续跑`),
+        otpCode: '482 916',
+        siteReady: true,
+      }));
+    },
+    chatVaultSubmitOtpCode: () => {
+      addAudit('聊天内填入一次性验证码', siteName, '短信/邮箱验证码直填网页，未进入聊天记录');
+      setDemo(current => ({
+        ...withPhase(current, 'resuming', '验证码已安全填入网页（不进聊天记录），正在自动续跑'),
+        otpCode: '••••••',
+        siteReady: true,
+      }));
+    },
+    submitSecretCollect: data => {
+      setDemo(current => ({
+        ...withPhase(current, 'secret_filling', '已生成一次性 secret-ref 句柄，正在浏览器同源边界自动填表'),
+        secretSpaceName: data.spaceName,
+        secretAdminEmail: data.adminEmail,
+        secretPassword: '',
+        secretConfirm: '',
+        secretRefHandle: 'secret-ref:8f3a9d1c…c91e',
+        siteReady: true,
+        surface: 'browser',
+      }));
+    },
+    advanceSecretApproval: () => setDemo(current => ({
+      ...withPhase(current, 'approval', '表单已预填完成（密码句柄已消费），请在目标按钮旁核对最终提交'),
+      siteReady: true,
+      surface: 'browser',
+    })),
+    triggerWorkflowHeal: () => setDemo(current => ({
+      ...withPhase(current, 'wf_heal', '页面选择器漂移（非安全拦截），已自动唤醒 LLM 修复工作流脚本'),
+      workflowVersion: 1,
+      workflowHealed: false,
+      surface: 'browser',
+    })),
+    completeWorkflowReplay: (healed = false) => setDemo(current => ({
+      ...withPhase(
+        current,
+        'completed',
+        healed
+          ? '自愈完成并已保存工作流 v2，下次执行将恢复 0-Token 秒级回放'
+          : '工作流 v1 已完成 0-Token 确定性回放并交付账单',
+      ),
+      workflowVersion: healed ? 2 : current.workflowVersion,
+      workflowHealed: healed,
+      delivered: 2,
+      siteReady: true,
+      surface: 'chat',
+    })),
+    importVaultCsv: () => {
+      const hasImported = accounts.some(acc => acc.id === 'acc-csv-crm');
+      if (hasImported) {
+        setDemo(current => ({
+          ...current,
+          csvImportBanner: '去重检查完成：本次 CSV 中 3 条均已存在，跳过重复 3 条。',
+          feedback: 'CSV 重复条目已自动去重跳过',
+        }));
+        return;
+      }
+      const imported: VaultAccount[] = [
+        {
+          id: 'acc-csv-crm',
+          site: '云帆报销系统',
+          host: 'expense.yunfan.cn',
+          label: '财务审核账号',
+          username: 'reviewer@beichen.cn',
+          hasTotp: true,
+          policy: 'ask',
+        },
+        {
+          id: 'acc-csv-pay',
+          site: '招财通收银台',
+          host: 'pay.zhaocaitong.cn',
+          label: '对公结算口令',
+          username: 'settlement@beichen.cn',
+          hasTotp: true,
+          policy: 'manual_only',
+          financial: true,
+        },
+      ];
+      setAccounts(current => [...imported, ...current]);
+      addAudit('批量导入 CSV', '多站点', '成功导入 2 条（1 条金融站点自动降级仅手动），去重跳过 1 条');
+      setDemo(current => ({
+        ...current,
+        csvImportBanner: 'CSV 导入完成：新增 2 条（pay.zhaocaitong.cn 触发金融保护自动设为「仅手动」），去重跳过 1 条。',
+        feedback: '已从 CSV 批量导入 2 条账号并写入审计日志',
+      }));
+    },
   };
 
   return (
@@ -3217,6 +3845,7 @@ function App() {
               <Chat
                 scenario={scenario}
                 demo={demo}
+                accounts={accounts}
                 privacy={privacy}
                 frame={frame}
                 isMobileView={isMobileView}

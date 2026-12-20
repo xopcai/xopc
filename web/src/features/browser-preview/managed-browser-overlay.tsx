@@ -1,5 +1,5 @@
 import { Check, Minimize2, ShieldAlert, Square, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   ManagedBrowserOverlayTelemetry,
   ManagedBrowserPendingApproval,
@@ -72,6 +72,23 @@ export function ManagedBrowserOverlay({
   const [approvalError, setApprovalError] = useState('');
   const [rippleSeq, setRippleSeq] = useState<number | null>(null);
   const lastRippleSeqRef = useRef<number>(0);
+  const approvalCardRef = useRef<HTMLDivElement>(null);
+  const [measuredApprovalHeight, setMeasuredApprovalHeight] = useState<number>(168);
+
+  // Measure actual approval card height so multi-line impact/errors never clip Approve/Deny buttons.
+  useLayoutEffect(() => {
+    const el = approvalCardRef.current;
+    if (!pendingApproval || !el) return;
+    const sync = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > 40) setMeasuredApprovalHeight(h);
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [pendingApproval, approvalError]);
 
   // 350ms arming delay on target-anchored approval pill prevents accidental double-click approval.
   useEffect(() => {
@@ -86,24 +103,25 @@ export function ManagedBrowserOverlay({
     return () => window.clearTimeout(timer);
   }, [pendingApproval?.requestId, pendingApproval?.version]);
 
-  // Trigger transient expanding click ripple whenever a new ripple seq arrives.
+  // Trigger single restrained click ring whenever a new acting ripple seq arrives.
   useEffect(() => {
-    if (!overlay?.ripple || overlay.seq === lastRippleSeqRef.current) return;
+    if (overlay?.phase !== 'acting' || !overlay?.ripple || overlay.seq === lastRippleSeqRef.current) return;
     lastRippleSeqRef.current = overlay.seq;
     setRippleSeq(overlay.seq);
     const timer = window.setTimeout(() => {
       setRippleSeq((cur) => (cur === overlay.seq ? null : cur));
-    }, 650);
+    }, 380);
     return () => window.clearTimeout(timer);
-  }, [overlay?.ripple, overlay?.seq]);
+  }, [overlay?.phase, overlay?.ripple, overlay?.seq]);
 
+  // Show vector target/pointer ONLY during grounded `acting` (never render a fake cursor in `thinking` or `needs_user`).
   const showVectorAgent = Boolean(
     !ownControl
     && !hasInPageOverlay
     && !pendingApproval
     && statusPhase !== 'ended'
     && overlay
-    && overlay.phase !== 'idle',
+    && overlay.phase === 'acting',
   );
 
   const frameStyle = useMemo(() => {
@@ -126,7 +144,7 @@ export function ManagedBrowserOverlay({
       return { anchored: false as const };
     }
     const cardW = Math.min(320, Math.max(220, box.width - 24));
-    const cardH = 148;
+    const cardH = Math.max(120, Math.min(measuredApprovalHeight, box.stageHeight - 24));
     const targetLeft = box.left + tr.x * box.width;
     const targetTop = box.top + tr.y * box.height;
     const targetW = tr.width * box.width;
@@ -147,7 +165,7 @@ export function ManagedBrowserOverlay({
       top: Math.round(clampedTop),
       width: Math.round(cardW),
     };
-  }, [box, pendingApproval]);
+  }, [box, measuredApprovalHeight, pendingApproval]);
 
   const dodgeHintToTop = Boolean(
     showVectorAgent
@@ -197,17 +215,23 @@ export function ManagedBrowserOverlay({
           />
         ) : null}
 
-        {/* Target highlight rect for active agent action */}
+        {/* Target highlight rect for active agent action (GPU translate3d when box dimensions are known) */}
         {showVectorAgent && overlay?.targetRect ? (
           <div
             data-overlay-target-rect
-            style={{
-              left: `${overlay.targetRect.x * 100}%`,
-              top: `${overlay.targetRect.y * 100}%`,
-              width: `${overlay.targetRect.width * 100}%`,
-              height: `${overlay.targetRect.height * 100}%`,
-            }}
-            className="pointer-events-none absolute rounded-md border-2 border-accent bg-accent/10 shadow-[0_0_16px_rgba(59,130,246,0.28)] transition-[left,top,width,height] duration-150 ease-out"
+            style={box && box.width > 0 && box.height > 0
+              ? {
+                  transform: `translate3d(${Math.round(overlay.targetRect.x * box.width)}px, ${Math.round(overlay.targetRect.y * box.height)}px, 0)`,
+                  width: `${Math.round(overlay.targetRect.width * box.width)}px`,
+                  height: `${Math.round(overlay.targetRect.height * box.height)}px`,
+                }
+              : {
+                  left: `${overlay.targetRect.x * 100}%`,
+                  top: `${overlay.targetRect.y * 100}%`,
+                  width: `${overlay.targetRect.width * 100}%`,
+                  height: `${overlay.targetRect.height * 100}%`,
+                }}
+            className="pointer-events-none absolute left-0 top-0 rounded-md border-[1.5px] border-accent bg-accent/10 shadow-[0_0_0_2px_rgba(59,130,246,0.16)] will-change-transform transition-[transform,width,height] duration-[180ms] ease-out motion-reduce:transition-none"
           />
         ) : null}
 
@@ -221,47 +245,51 @@ export function ManagedBrowserOverlay({
               width: `${pendingApproval.targetRect.width * 100}%`,
               height: `${pendingApproval.targetRect.height * 100}%`,
             }}
-            className="pointer-events-none absolute rounded-md border-2 border-amber-500 bg-amber-500/15 shadow-[0_0_18px_rgba(245,158,11,0.35)] motion-safe:animate-pulse"
+            className="pointer-events-none absolute rounded-md border-2 border-amber-500 bg-amber-500/15 shadow-[0_0_14px_rgba(245,158,11,0.28)]"
           />
         ) : null}
 
-        {/* Gliding crisp SVG ghost cursor + auto-flipping action pill */}
+        {/* Crisp GPU-composited vector pointer + compact auto-flipping action pill */}
         {showVectorAgent && typeof overlay?.x === 'number' && typeof overlay?.y === 'number' ? (
           <div
             data-overlay-cursor
-            style={{
-              left: `${overlay.x * 100}%`,
-              top: `${overlay.y * 100}%`,
-            }}
-            className="pointer-events-none absolute transition-[left,top] duration-150 ease-out"
+            style={box && box.width > 0 && box.height > 0
+              ? {
+                  transform: `translate3d(${Math.round(overlay.x * box.width)}px, ${Math.round(overlay.y * box.height)}px, 0)`,
+                }
+              : {
+                  left: `${overlay.x * 100}%`,
+                  top: `${overlay.y * 100}%`,
+                }}
+            className="pointer-events-none absolute left-0 top-0 will-change-transform transition-transform duration-[180ms] ease-out motion-reduce:transition-none"
           >
             {rippleSeq === overlay.seq ? (
               <span
                 key={rippleSeq}
                 data-overlay-ripple
-                className="pointer-events-none absolute -left-4 -top-4 size-8 rounded-full border-2 border-accent/80 bg-accent/15 motion-safe:animate-ping"
+                className="pointer-events-none absolute -left-3.5 -top-3.5 size-7 rounded-full border-[1.5px] border-accent/80 bg-accent/15 motion-safe:animate-[ping_360ms_cubic-bezier(0.16,1,0.3,1)_1_forwards]"
               />
             ) : null}
             <svg
-              width="22"
-              height="22"
+              width="20"
+              height="20"
               viewBox="0 0 24 24"
               fill="none"
               aria-hidden
-              className="-translate-x-0.5 -translate-y-0.5 drop-shadow-[0_2px_6px_rgba(15,23,42,0.45)]"
+              className="-translate-x-0.5 -translate-y-0.5 drop-shadow-[0_2px_5px_rgba(15,23,42,0.36)]"
             >
               <path
-                d="M4.5 3.5L11.2 20.3L13.8 13.7L20.4 11.1L4.5 3.5Z"
+                d="M4.5 3.5L18.5 11.2L12.4 13.1L9.6 19.2L4.5 3.5Z"
                 className="fill-accent stroke-white"
-                strokeWidth="1.75"
+                strokeWidth="1.8"
                 strokeLinejoin="round"
               />
             </svg>
             {overlay.label ? (
               <div
                 className={cn(
-                  'pointer-events-none absolute whitespace-nowrap rounded-full border border-edge bg-surface-panel/95 px-2.5 py-0.5 text-[11px] font-medium text-fg shadow-md backdrop-blur-sm',
-                  overlay.x > 0.72 ? 'right-4' : 'left-4',
+                  'pointer-events-none absolute max-w-[200px] truncate whitespace-nowrap rounded-full border border-edge bg-surface-panel/95 px-2.5 py-0.5 text-[11px] font-medium text-fg shadow-sm backdrop-blur-sm',
+                  overlay.x > 0.68 ? 'right-4' : 'left-4',
                   overlay.y > 0.82 ? '-top-7' : 'top-4',
                 )}
               >
@@ -275,6 +303,7 @@ export function ManagedBrowserOverlay({
       {/* 2. Target-anchored approval confirmation pill ("Approval where your eyes are") */}
       {pendingApproval && approvalCardPos ? (
         <div
+          ref={approvalCardRef}
           role="dialog"
           aria-label={zh ? '浏览器操作审批' : 'Browser action approval'}
           data-browser-approval-pill
