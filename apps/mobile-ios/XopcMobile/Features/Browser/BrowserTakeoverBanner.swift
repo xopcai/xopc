@@ -1055,12 +1055,13 @@ private extension BrowserAssistanceVaultSheet {
                     .disabled(isBusy)
 
                 if saveToVault, !isFinancial {
-                    Picker("填充策略", selection: $policy) {
-                        Text("每次询问").tag(BrowserVaultPolicy.ask)
-                        Text("仅手动").tag(BrowserVaultPolicy.manualOnly)
-                        Text("自动填").tag(BrowserVaultPolicy.auto)
+                    SegmentedTabs(options: [
+                        SegmentOption(id: .ask, title: "每次询问", accessibilityID: "assistance-vault-policy-ask"),
+                        SegmentOption(id: .manualOnly, title: "仅手动", accessibilityID: "assistance-vault-policy-manual"),
+                        SegmentOption(id: .auto, title: "自动填", accessibilityID: "assistance-vault-policy-auto")
+                    ], selected: policy, label: "填充策略") { next in
+                        policy = next
                     }
-                    .pickerStyle(.segmented)
                     .disabled(isBusy)
                 } else if saveToVault, isFinancial {
                     Text("敏感金融站点将自动设为「仅手动」保护策略。")
