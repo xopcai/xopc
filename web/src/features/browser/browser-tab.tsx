@@ -640,9 +640,13 @@ export function useBrowserEvents() {
     } else if (event.kind === 'open-managed-tab') {
       const workspace = useRightWorkspaceStore.getState();
       const pane = workspace.panes[event.scope];
-      const reveal = useChatSessionStore.getState().focusedConversationId === event.scope
-        && !pane?.open && !pane?.tabs.some(tab => tab.kind === 'browser');
-      workspace.openManagedBrowserTab(event.workspaceTabId, event.scope, event.title, event.url, reveal);
+      const activeTab = pane?.open && pane.activeId
+        ? pane.tabs.find((tab) => tab.id === pane.activeId)
+        : undefined;
+      // Muse-aligned policy: do not auto-open the right workspace pane during background browsing.
+      // Only follow managed tab switches if the user already has a browser tab open in the right pane.
+      const followActiveBrowser = activeTab?.kind === 'browser';
+      workspace.openManagedBrowserTab(event.workspaceTabId, event.scope, event.title, event.url, followActiveBrowser);
     } else {
       const store = useRightWorkspaceStore.getState();
       const count = Object.values(store.panes).flatMap((p) => p.tabs).filter((t) => t.kind === 'browser').length;

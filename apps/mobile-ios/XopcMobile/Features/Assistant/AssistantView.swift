@@ -1686,6 +1686,10 @@ struct AssistantView<Dock: View>: View {
                 },
                 onHandback: {
                     Task { await browserLive?.handbackFromNeedsUser(for: conversation.id) }
+                },
+                onVaultSignIn: {
+                    composerFocused = false
+                    browserLive?.openAssistanceVault(conversationID: conversation.id, status: status)
                 }
             )
             .onGeometryChange(for: Bool.self) { proxy in

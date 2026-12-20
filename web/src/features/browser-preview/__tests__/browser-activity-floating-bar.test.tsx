@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BrowserActivityCard } from '@/features/chat/messages/browser-activity-card';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 import { ChatFloatingBrowserBar } from '../chat-floating-browser-bar';
 import { useLiveBrowserCardRegistry } from '../live-browser-card-registry';
@@ -45,6 +46,7 @@ describe('BrowserActivityCard streamlined controls and ChatFloatingBrowserBar', 
     preview.openBrowserActivity.mockClear();
     preview.stopManagedBrowserTask.mockClear();
     useLiveBrowserCardRegistry.setState({ cards: {} });
+    useRightWorkspaceStore.setState({ panes: {} });
   });
 
   it('places Stop task in the header, removes collapse toggle, and omits duplicate footer buttons while running', async () => {
@@ -268,6 +270,108 @@ describe('BrowserActivityCard streamlined controls and ChatFloatingBrowserBar', 
     } finally {
       await act(async () => root.unmount());
       container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps inline live thumbnail mounted when the right browser-preview panel opens so chat layout stays steady', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    const container = document.createElement('div');
+    const root = createRoot(container);
+
+    preview.data = {
+      available: true,
+      mode: 'managed',
+      driver: 'extension',
+      status: 'running',
+      runId: 'run-dedup',
+      browserSessionId: 'session-dedup',
+      url: 'https://news.google.com/',
+      actionLabel: 'Reading page',
+    };
+
+    try {
+      // Closed right pane -> shows inline live viewport
+      await act(async () => root.render(
+        <MemoryRouter>
+          <BrowserActivityCard conversationId="conv-dedup" runId="run-dedup" streaming readonly={false} />
+        </MemoryRouter>,
+      ));
+      expect(container.querySelector('button[aria-label*="查看"], button[aria-label*="View"]')).not.toBeNull();
+
+      // Open right browser-preview panel -> inline live viewport remains visible without collapsing card height
+      await act(async () => {
+        useRightWorkspaceStore.getState().openBrowserPreview('conv-dedup', 'managed');
+      });
+      expect(container.querySelector('button[aria-label*="查看"], button[aria-label*="View"]')).not.toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('stably renders the persisted per-run final-frame screenshot on completed cards even after a newer run', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:outcome-run-1');
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/outcome-thumbnail?runId=run-1')) {
+        return new Response(new Uint8Array([0xff, 0xd8, 1, 0xff, 0xd9]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    // Gateway preview status already moved on to a newer run-2, while this card represents historical completed run-1.
+    preview.data = {
+      available: false,
+      mode: 'managed',
+      status: 'ended',
+      outcome: 'completed',
+      runId: 'run-2',
+      browserSessionId: 'session-2',
+      url: 'https://example.com',
+      hasThumbnail: true,
+    };
+
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <MemoryRouter>
+          <BrowserActivityCard
+            conversationId="conv-hist"
+            runId="run-1"
+            streaming={false}
+            readonly={false}
+            activity={{
+              sessionId: 'session-1',
+              driver: 'extension',
+              site: 'news.google.com',
+              issue: undefined,
+              waitId: undefined,
+              running: false,
+              verified: true,
+              setupRequired: false,
+              files: [],
+            }}
+          />
+        </MemoryRouter>,
+      ));
+
+      await vi.waitFor(() => {
+        const img = container.querySelector<HTMLImageElement>('[data-browser-outcome-thumbnail] img');
+        expect(img?.getAttribute('src')).toBe('blob:outcome-run-1');
+      });
+    } finally {
+      await act(async () => root.unmount());
+      createObjectURL.mockRestore();
+      revokeObjectURL.mockRestore();
       vi.unstubAllGlobals();
     }
   });

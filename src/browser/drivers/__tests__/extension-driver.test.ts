@@ -262,4 +262,98 @@ describe('ExtensionDriver', () => {
       vi.useRealTimers();
     }
   });
+
+  it('emits client-side vector overlay telemetry and clears hasInPageOverlay once extension confirms overlaySuppressed', async () => {
+    const send = vi.fn().mockImplementation(async (input: { action: string }) => {
+      if (input.action === 'navigate') {
+        return {
+          id: 'cmd-nav',
+          connectionId: 'ep-ext-vec',
+          result: {
+            ok: true,
+            receipt: {
+              action: 'navigate',
+              risk: 'read',
+              durationMs: 10,
+              verified: true,
+              observation: {
+                sessionId: 'sess-vec',
+                tabId: '101',
+                revision: 1,
+                documentId: 'doc-1',
+                url: 'https://kyfw.12306.cn/',
+                title: '12306',
+                nodes: [
+                  { ref: 'xopc-e1', role: 'button', name: '查询', states: [], bounds: { x: 960, y: 180, width: 88, height: 32 } },
+                ],
+                changes: { added: [], changed: [], removed: [] },
+              },
+            },
+          },
+        };
+      }
+      if (input.action === 'live_frame') {
+        return {
+          id: 'cmd-frame',
+          connectionId: 'ep-ext-vec',
+          result: {
+            ok: true,
+            receipt: {
+              action: 'live_frame',
+              risk: 'read',
+              durationMs: 8,
+              verified: true,
+              live: {
+                frameBase64: Buffer.from('jpeg-clean').toString('base64'),
+                width: 1280,
+                height: 720,
+                overlaySuppressed: true,
+              },
+            },
+          },
+        };
+      }
+      return {
+        id: 'cmd-ok',
+        connectionId: 'ep-ext-vec',
+        result: { ok: true, receipt: { action: input.action, risk: 'read', durationMs: 2, verified: true } },
+      };
+    });
+
+    const provider = {
+      start: vi.fn(),
+      waitForConnection: vi.fn(),
+      send,
+    } as unknown as RealtimeExtensionBrowserProvider;
+    const driver = new ExtensionDriver(provider, 2_000, true, vi.fn());
+
+    await driver.navigate('sess-vec', { action: 'navigate', sessionId: 'sess-vec', url: 'https://kyfw.12306.cn/' });
+    const handle = driver.getLiveHandle('sess-vec')!;
+    expect(handle.hasInPageOverlay?.()).toBe(true);
+
+    const overlays: unknown[] = [];
+    const unsub = handle.subscribeOverlay?.((s) => overlays.push(s));
+
+    const stop = await handle.startScreencast(vi.fn());
+    await vi.waitFor(() => expect(handle.hasInPageOverlay?.()).toBe(false));
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'live_frame', suppressOverlay: true }),
+      expect.any(Number),
+      false,
+    );
+
+    await driver.perform('sess-vec', { action: 'click', revision: 1, ref: 'xopc-e1' });
+    expect(overlays).toContainEqual(expect.objectContaining({
+      phase: 'acting',
+      label: 'Clicking...',
+      x: 1004,
+      y: 196,
+      targetRect: { x: 960, y: 180, width: 88, height: 32 },
+      ripple: true,
+    }));
+
+    unsub?.();
+    await stop();
+    expect(handle.hasInPageOverlay?.()).toBe(true);
+  });
 });

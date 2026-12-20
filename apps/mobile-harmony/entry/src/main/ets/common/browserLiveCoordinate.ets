@@ -55,6 +55,12 @@ export interface BrowserTabSummary {
   active: boolean;
 }
 
+export interface BrowserLoginFormHints {
+  hasPasswordInput: boolean;
+  hasOtpInput: boolean;
+  hasQrLoginCue: boolean;
+}
+
 export interface BrowserLiveStatus {
   available: boolean;
   mode: BrowserLiveMode;
@@ -69,6 +75,8 @@ export interface BrowserLiveStatus {
   assistanceId?: string;
   assistanceStatus?: BrowserAssistanceStatus;
   assistanceCategory?: BrowserAssistanceCategory;
+  assistanceVaultAvailable?: boolean;
+  assistanceFormHints?: BrowserLoginFormHints;
   approvalPending?: boolean;
   takeoverPending?: boolean;
   handoffBrowser?: string;
@@ -496,6 +504,8 @@ export function parseBrowserLiveStatus(raw: Object | undefined | null): BrowserL
     assistanceId: readString(rec, 'assistanceId'),
     assistanceStatus,
     assistanceCategory,
+    assistanceVaultAvailable: readBoolean(rec, 'assistanceVaultAvailable'),
+    assistanceFormHints: parseLoginFormHints(rec['assistanceFormHints']),
     approvalPending: readBoolean(rec, 'approvalPending'),
     takeoverPending: readBoolean(rec, 'takeoverPending'),
     handoffBrowser: readString(rec, 'handoffBrowser'),
@@ -532,6 +542,16 @@ function parseBrowserTabs(raw: Object | undefined | null): BrowserTabSummary[] {
     });
   }
   return tabs;
+}
+
+function parseLoginFormHints(raw: Object | undefined | null): BrowserLoginFormHints | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  return {
+    hasPasswordInput: readBoolean(rec, 'hasPasswordInput') ?? false,
+    hasOtpInput: readBoolean(rec, 'hasOtpInput') ?? false,
+    hasQrLoginCue: readBoolean(rec, 'hasQrLoginCue') ?? false,
+  };
 }
 
 export function parseBrowserLiveUpdatedEvent(raw: Object | undefined | null): BrowserLiveEventUpdate | undefined {

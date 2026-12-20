@@ -185,6 +185,30 @@ struct BrowserLiveTests {
         #expect(BrowserVaultLease(status: lost, conversationID: "qa", clientID: "phone") == nil)
     }
 
+    @Test func decodesAssistanceVaultAvailabilityAndFormHints() throws {
+        let raw = """
+        {
+          "available": true,
+          "mode": "extension",
+          "status": "needs_user",
+          "assistanceId": "wait-12306",
+          "assistanceCategory": "login",
+          "assistanceVaultAvailable": true,
+          "assistanceFormHints": {
+            "hasPasswordInput": true,
+            "hasOtpInput": false,
+            "hasQrLoginCue": true
+          },
+          "url": "https://kyfw.12306.cn/otn/leftTicket/init"
+        }
+        """
+        let status = try JSONDecoder().decode(BrowserPreviewStatus.self, from: Data(raw.utf8))
+        #expect(status.assistanceVaultAvailable == true)
+        #expect(status.assistanceFormHints?.hasPasswordInput == true)
+        #expect(status.assistanceFormHints?.hasOtpInput == false)
+        #expect(status.assistanceFormHints?.hasQrLoginCue == true)
+    }
+
     @Test func browserOutcomeStaysWithItsOriginalTurnAfterAnotherMessage() throws {
         let status = try JSONDecoder().decode(
             BrowserPreviewStatus.self,

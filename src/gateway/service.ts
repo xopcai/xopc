@@ -917,8 +917,8 @@ export class GatewayService {
   submitSessionInput(...args: Parameters<GatewayAgentRunner['submitSessionInput']>) {
     return this.agentRunner.submitSessionInput(...args);
   }
-  resumeBrowserAssistance(conversationId: string, waitId: string): void {
-    this.agentRunner.inputs.resumeBrowser(conversationId, waitId);
+  resumeBrowserAssistance(conversationId: string, waitId: string, options?: { resumeNote?: string }): void {
+    this.agentRunner.inputs.resumeBrowser(conversationId, waitId, options);
   }
   resumeEmbeddedBrowserAssistance(conversationId: string, waitId: string, grantId: string): void {
     this.agentRunner.inputs.resumeBrowser(conversationId, waitId, { embeddedBrowserGrantId: grantId });

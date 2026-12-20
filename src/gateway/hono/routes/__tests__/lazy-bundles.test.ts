@@ -1220,10 +1220,13 @@ describe('declarative matcher builders, samplePaths anti-shadowing, and defineGa
       '/api/browser/managed/conv-1/vault-fill',
       '/api/browser/managed/conv-1/vault-totp',
       '/api/browser/managed/conv-1/vault-save',
+      '/api/browser/assistance/conv-1/vault',
+      '/api/browser/assistance/conv-1/vault-login',
+      '/api/browser/assistance/conv-1/vault-otp',
     ]) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('browser');
     }
-    for (const path of ['/api/browser-session', '/api/vault', '/api/browser-setup']) {
+    for (const path of ['/api/browser-session', '/api/vault', '/api/browser-setup', '/api/browser-assistance/conv-1/vault']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('browser');
     }
   });

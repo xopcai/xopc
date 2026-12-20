@@ -12,6 +12,17 @@ enum BrowserLivePresentation: Equatable, Sendable {
     case takeover
 }
 
+struct AssistanceVaultSheetTarget: Identifiable, Equatable, Sendable {
+    let conversationID: String
+    let assistanceID: String
+    let category: BrowserAssistanceCategory
+    let site: String
+    let mode: BrowserLiveMode
+    let status: BrowserPreviewStatus
+
+    var id: String { "\(conversationID):\(assistanceID)" }
+}
+
 enum BrowserStreamPhase: Equatable, Sendable {
     case idle
     case connecting
@@ -49,6 +60,7 @@ final class BrowserLiveStore {
 
     var isSliderDragMode = false
     var isKeyboardForcedOpen = false
+    var assistanceVaultSheetTarget: AssistanceVaultSheetTarget?
 
     private var pendingTakeover: BrowserPreviewStatus?
     private var snapshotFallback = false
@@ -553,6 +565,30 @@ final class BrowserLiveStore {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func openAssistanceVault(conversationID: String, status: BrowserPreviewStatus) {
+        guard let assistanceID = status.assistanceId, !assistanceID.isEmpty else { return }
+        let category = status.assistanceCategory ?? .login
+        guard category == .login || category == .mfa else { return }
+        let host = status.url.flatMap { URL(string: $0)?.host } ?? ""
+        assistanceVaultSheetTarget = AssistanceVaultSheetTarget(
+            conversationID: conversationID,
+            assistanceID: assistanceID,
+            category: category,
+            site: host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression),
+            mode: status.mode ?? .managed,
+            status: status
+        )
+    }
+
+    func dismissAssistanceVault() {
+        assistanceVaultSheetTarget = nil
+    }
+
+    func completeAssistanceVaultResume(for conversationID: String) async {
+        assistanceVaultSheetTarget = nil
+        await refreshStatus(for: conversationID)
     }
 
     func resumeFromBackgroundPrivacy() async {

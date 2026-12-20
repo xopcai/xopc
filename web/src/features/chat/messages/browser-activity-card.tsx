@@ -31,6 +31,7 @@ import {
   resolveBrowserSite,
   resolveBrowserSourceLabel,
 } from '@/features/browser-preview/browser-activity-presentation';
+import { BrowserAssistanceVaultPanel } from '@/features/browser-preview/browser-assistance-vault-panel';
 import { BrowserStopButton } from '@/features/browser-preview/browser-stop-button';
 import { useLiveBrowserCardRegistry } from '@/features/browser-preview/live-browser-card-registry';
 import {
@@ -152,15 +153,33 @@ const issueLabels: Record<string, [string, string]> = {
   UNSUPPORTED_PAGE: ['此页面暂不支持自动操作', 'This page does not support automated actions'],
 };
 
-function OutcomeReceiptThumbnail({ conversationId, runId, site, zh }: {
+function OutcomeReceiptThumbnail({
+  conversationId,
+  runId,
+  site,
+  zh,
+  hasThumbnailHint,
+  onOpen,
+  openLabel,
+}: {
   conversationId: string;
   runId?: string;
   site?: string;
   zh: boolean;
+  hasThumbnailHint?: boolean;
+  onOpen?: () => void;
+  openLabel?: string;
 }) {
   const [src, setSrc] = useState('');
+  const loadedRef = useRef(false);
 
   useEffect(() => {
+    loadedRef.current = false;
+    setSrc('');
+  }, [conversationId, runId]);
+
+  useEffect(() => {
+    if (loadedRef.current) return;
     const controller = new AbortController();
     let objectUrl = '';
     const query = runId ? `?runId=${encodeURIComponent(runId)}` : '';
@@ -174,6 +193,7 @@ function OutcomeReceiptThumbnail({ conversationId, runId, site, zh }: {
         const blob = await res.blob();
         if (controller.signal.aborted || blob.size === 0) return;
         objectUrl = URL.createObjectURL(blob);
+        loadedRef.current = true;
         setSrc(objectUrl);
       } catch {
         // Silently omit receipt thumbnail when unavailable or expired.
@@ -181,30 +201,54 @@ function OutcomeReceiptThumbnail({ conversationId, runId, site, zh }: {
     })();
     return () => {
       controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (objectUrl && !loadedRef.current) URL.revokeObjectURL(objectUrl);
     };
-  }, [conversationId, runId]);
+  }, [conversationId, hasThumbnailHint, runId]);
+
+  useEffect(() => () => {
+    if (src) URL.revokeObjectURL(src);
+  }, [src]);
 
   if (!src) return null;
+  const content = (
+    <>
+      {site ? (
+        <div className="flex h-5 items-center gap-1.5 border-b border-edge-subtle bg-surface-panel px-2 text-[10px] text-fg-subtle">
+          <span className="inline-flex gap-0.5" aria-hidden>
+            <span className="size-1.5 rounded-full bg-edge-strong" />
+            <span className="size-1.5 rounded-full bg-edge-strong" />
+            <span className="size-1.5 rounded-full bg-edge-strong" />
+          </span>
+          <span className="truncate font-mono">{site}</span>
+        </div>
+      ) : null}
+      <img
+        src={src}
+        alt={zh ? '任务完成时的页面快照' : 'Page snapshot at task completion'}
+        draggable={false}
+        className="block aspect-[16/10] max-h-40 w-full select-none object-cover object-top"
+      />
+    </>
+  );
   return (
-    <div className="px-2.5 pb-2.5">
-      <div className="overflow-hidden rounded-lg border border-edge-subtle bg-surface-inset">
-        {site ? (
-          <div className="flex h-5 items-center gap-1.5 border-b border-edge-subtle bg-surface-panel px-2 text-[10px] text-fg-subtle">
-            <span className="inline-flex gap-0.5" aria-hidden>
-              <span className="size-1.5 rounded-full bg-edge-strong" />
-              <span className="size-1.5 rounded-full bg-edge-strong" />
-              <span className="size-1.5 rounded-full bg-edge-strong" />
+    <div className="px-2.5 pb-2.5" data-browser-outcome-thumbnail>
+      <div className="group relative overflow-hidden rounded-lg border border-edge-subtle bg-surface-inset transition-colors hover:border-accent/50">
+        {onOpen ? (
+          <button
+            type="button"
+            onClick={onOpen}
+            className="block w-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+            aria-label={openLabel || (zh ? '查看页面' : 'View page')}
+          >
+            {content}
+            <span
+              aria-hidden
+              className="pointer-events-none absolute right-2 top-6 flex size-6 items-center justify-center rounded-md bg-black/55 text-white opacity-0 transition-opacity group-hover:opacity-100"
+            >
+              <Maximize2 className="size-3.5" />
             </span>
-            <span className="truncate font-mono">{site}</span>
-          </div>
-        ) : null}
-        <img
-          src={src}
-          alt={zh ? '任务完成时的页面快照' : 'Page snapshot at task completion'}
-          draggable={false}
-          className="block aspect-[16/10] max-h-40 w-full select-none object-cover object-top"
-        />
+          </button>
+        ) : content}
       </div>
     </div>
   );
@@ -254,24 +298,6 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
     register(conversationId, element);
     return () => unregister(conversationId, element);
   }, [conversationId, isLiveCard]);
-  const activeWorkspaceBrowserTabId = useRightWorkspaceStore((state) => {
-    if (!conversationId || typeof window === 'undefined' || !window.electronAPI?.browser) return undefined;
-    const pane = state.panes[conversationId];
-    if (!pane?.open || !pane.activeId) return undefined;
-    const activeTab = pane.tabs.find((tab) => tab.id === pane.activeId);
-    return activeTab?.kind === 'browser' ? activeTab.id : undefined;
-  });
-  const nativeSessionVisible = useEmbeddedBrowserStore((state) => {
-    if (!activeWorkspaceBrowserTabId || !target?.browserSessionId) return false;
-    const tab = state.tabs[activeWorkspaceBrowserTabId];
-    return Boolean(
-      tab
-      && !tab.crashed
-      && !tab.error
-      && tab.managed?.sessionId === target.browserSessionId
-      && tab.managed.status !== 'idle',
-    );
-  });
   if (!recordedActivity && !target) return null;
 
   // Scenario 01: First-time browser component setup card (zero permission checkbox)
@@ -334,7 +360,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
     && !target.privacyPaused
     ? target.browserSessionId
     : undefined;
-  const showInlineViewport = Boolean(canShowThumbnail && conversationId && !nativeSessionVisible);
+  const showInlineViewport = Boolean(canShowThumbnail && conversationId);
   const availableFiles = activity.files.filter(file => file.availability === 'available' && file.uri?.startsWith('media://outbound/'));
   const failedFiles = activity.files.filter(file => file.availability !== 'available');
   const partialSuccess = availableFiles.length > 0 && failedFiles.length > 0;
@@ -379,6 +405,18 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
     );
   }
 
+  const inlineVaultCategory = !readonly
+    && expanded
+    && !stopped
+    && needsUser
+    && !blocking
+    && conversationId
+    && target?.assistanceId
+    && target.assistanceVaultAvailable
+    && (target.assistanceCategory === 'login' || target.assistanceCategory === 'mfa')
+    ? target.assistanceCategory
+    : undefined;
+
   // Contextual task-first heading (never generic "浏览器")
   const heading = stopped
     ? (zh ? '已停止任务' : 'Task stopped')
@@ -389,9 +427,11 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
         : human
           ? (zh ? `你正在操作${site ? ` ${site}` : '网页'}` : `Controlling${site ? ` ${site}` : ' webpage'}`)
           : needsUser && !resuming
-            ? (isChrome
-              ? (zh ? `请在 Chrome 中完成操作${site ? ` · ${site}` : ''}` : `Continue in Chrome${site ? ` · ${site}` : ''}`)
-              : `${assistanceTitle(target?.assistanceCategory, zh)}${site ? ` ${site}` : ''}`)
+            ? (inlineVaultCategory
+              ? `${assistanceTitle(inlineVaultCategory, zh)}${site ? ` · ${site}` : ''}`
+              : isChrome
+                ? (zh ? `请在 Chrome 中完成操作${site ? ` · ${site}` : ''}` : `Continue in Chrome${site ? ` · ${site}` : ''}`)
+                : `${assistanceTitle(target?.assistanceCategory, zh)}${site ? ` ${site}` : ''}`)
             : resuming
               ? (zh ? '已交还，正在继续处理' : 'Handed back, resuming')
               : chromePreviewPaused
@@ -542,7 +582,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
       data-browser-activity-live={isLiveCard ? 'true' : undefined}
       data-browser-wait-id={needsUser ? target.assistanceId : undefined}
       data-browser-activity-state={stopped ? 'stopped' : needsUser ? 'needs-user' : expanded ? 'active' : 'summary'}
-      className={`w-full max-w-[20.5rem] self-start overflow-hidden rounded-2xl border bg-surface-panel text-sm shadow-surface ${cardBorder}`}
+      className={`w-full ${inlineVaultCategory ? 'max-w-[22.5rem]' : 'max-w-[20.5rem]'} self-start overflow-hidden rounded-2xl border bg-surface-panel text-sm shadow-surface ${cardBorder}`}
     >
       {/* Compact Playbook card header */}
       <div className="flex items-center gap-2.5 px-3 py-3">
@@ -647,18 +687,32 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
         </div>
       ) : null}
 
+      {/* Inline Vault login / OTP panel for chat-first sign-in without browser takeover */}
+      {inlineVaultCategory && conversationId && target?.assistanceId ? (
+        <BrowserAssistanceVaultPanel
+          conversationId={conversationId}
+          assistanceId={target.assistanceId}
+          category={inlineVaultCategory}
+          site={site}
+          zh={zh}
+          onResumed={() => { void mutate(); }}
+        />
+      ) : null}
+
       {/* Unified horizontal Primary-left / Secondary-right action bar */}
       {expanded && !stopped && needsUser && !blocking && (openWatch || canResumeDirectly) ? (
-        <div className={`flex flex-wrap items-center gap-2 pb-3 ${showInlineViewport ? 'px-2.5' : 'px-3 pl-[52px]'}`}>
+        <div className={`flex flex-wrap items-center gap-2 pb-3 ${showInlineViewport || inlineVaultCategory ? 'px-2.5' : 'px-3 pl-[52px]'}`}>
           {openWatch ? (
             <Button
               type="button"
-              variant="primary"
+              variant={inlineVaultCategory ? 'secondary' : 'primary'}
               disabled={pending}
               onClick={openWatch}
-              className="h-8 rounded-lg px-3 text-xs font-medium"
+              className={`h-8 rounded-lg px-3 text-xs font-medium ${inlineVaultCategory ? 'text-fg-muted hover:text-fg' : ''}`}
             >
-              {openAction}
+              {inlineVaultCategory
+                ? (isChrome ? (zh ? '去 Chrome 操作' : 'Open Chrome') : (zh ? '去浏览器操作' : 'Open browser'))
+                : openAction}
             </Button>
           ) : null}
           {canResumeDirectly ? (
@@ -692,11 +746,19 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
 
       {actionError ? <p role="alert" className="px-3 pb-3 text-xs text-danger-fg">{actionError}</p> : null}
 
-      {/* Post-run visual receipt thumbnail (read-only completed turns only) */}
-      {!expanded && !stopped && availableFiles.length === 0 && failedFiles.length === 0
-        && conversationId && data?.status === 'ended' && data.outcome === 'completed'
-        && data.hasThumbnail && (!runId || !data.runId || data.runId === runId) ? (
-          <OutcomeReceiptThumbnail conversationId={conversationId} runId={data.runId} site={site} zh={zh} />
+      {/* Post-run visual receipt thumbnail (persisted per conversation + runId) */}
+      {!readonly && !expanded && !stopped && !issue && availableFiles.length === 0 && failedFiles.length === 0
+        && conversationId && (runId || (data?.status === 'ended' && data.outcome === 'completed' && data.hasThumbnail))
+        && !(data?.runId === runId && data?.status === 'ended' && data.outcome && data.outcome !== 'completed') ? (
+          <OutcomeReceiptThumbnail
+            conversationId={conversationId}
+            runId={runId ?? data?.runId}
+            site={site}
+            zh={zh}
+            hasThumbnailHint={data?.runId === (runId ?? data?.runId) ? data?.hasThumbnail : undefined}
+            onOpen={openWatch}
+            openLabel={zh ? '查看页面' : 'View page'}
+          />
         ) : null}
 
       {/* Post-run deliverables & per-file failure rows (Scenarios 12–13) */}

@@ -17,30 +17,56 @@ struct BrowserLiveHost: View {
     @State private var dragTranslation: CGSize = .zero
 
     var body: some View {
-        if store.isPresented {
-            GeometryReader { proxy in
-                let size = proxy.size
-                let safeInsets = proxy.safeAreaInsets
+        ZStack {
+            if store.isPresented {
+                GeometryReader { proxy in
+                    let size = proxy.size
+                    let safeInsets = proxy.safeAreaInsets
 
-                ZStack {
-                    if store.isFullScreen {
-                        BrowserTakeoverWorkbench(store: store) {
-                            persistentMediaLayer
+                    ZStack {
+                        if store.isFullScreen {
+                            BrowserTakeoverWorkbench(store: store) {
+                                persistentMediaLayer
+                            }
+                            .frame(width: size.width, height: size.height)
+                            .transition(.opacity)
+                        } else {
+                            miniPiPCard(containerSize: size, safeInsets: safeInsets)
+                                .transition(.scale(scale: 0.92).combined(with: .opacity))
                         }
-                        .frame(width: size.width, height: size.height)
-                        .transition(.opacity)
-                    } else {
-                        miniPiPCard(containerSize: size, safeInsets: safeInsets)
-                            .transition(.scale(scale: 0.92).combined(with: .opacity))
                     }
+                    .frame(width: size.width, height: size.height)
                 }
-                .frame(width: size.width, height: size.height)
+                .privacySensitive()
+                .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
+                    store.updateScreenCaptured(UIScreen.main.isCaptured)
+                }
+                .zIndex(50)
             }
-            .privacySensitive()
-            .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
-                store.updateScreenCaptured(UIScreen.main.isCaptured)
+        }
+        .sheet(
+            item: Binding(
+                get: { store.assistanceVaultSheetTarget },
+                set: { store.assistanceVaultSheetTarget = $0 }
+            )
+        ) { target in
+            if let configuration = store.configuration {
+                BrowserAssistanceVaultSheet(
+                    configuration: configuration,
+                    target: target,
+                    onResumed: {
+                        Task { await store.completeAssistanceVaultResume(for: target.conversationID) }
+                    },
+                    onFallbackBrowser: {
+                        store.dismissAssistanceVault()
+                        if target.mode == .extension {
+                            store.openViewer(conversationID: target.conversationID, preferMiniPiP: false)
+                        } else {
+                            store.openTakeoverDirectly(conversationID: target.conversationID, target: target.status)
+                        }
+                    }
+                )
             }
-            .zIndex(50)
         }
     }
 

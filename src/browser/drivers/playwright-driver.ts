@@ -828,6 +828,7 @@ export class PlaywrightDriver implements BrowserDriver {
   private sessionOverlayZh = new Map<string, boolean>();
   private sessionOverlayListeners = new Map<string, Set<(status: BrowserOverlayStatus) => void>>();
   private screencastActiveSessions = new Set<string>();
+  private cleanCapturePages = new WeakMap<Page, number>();
   private touchCdpSessions = new WeakMap<Page, Promise<CDPSession>>();
   private observationRevision = 0;
 
@@ -945,7 +946,7 @@ export class PlaywrightDriver implements BrowserDriver {
           currentCdp = cdp;
           cdp.on('Page.screencastFrame', (event: { data: string; sessionId: number; metadata?: { deviceWidth?: number; deviceHeight?: number } }) => {
             void cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => {});
-            if (stopped || currentCdp !== cdp) return;
+            if (stopped || currentCdp !== cdp || (this.cleanCapturePages.get(page) ?? 0) > 0) return;
             const bytes = Uint8Array.from(Buffer.from(event.data, 'base64'));
             const liveVp = getViewport();
             onFrame({
@@ -1043,6 +1044,26 @@ export class PlaywrightDriver implements BrowserDriver {
         const browser = this.connection?.browser;
         if (!browser || !browser.isConnected()) return undefined;
         return createChromiumWebRtcPublisher(browser, ice, callbacks);
+      },
+      hasInPageOverlay: () => false,
+      captureThumbnail: async () => {
+        try {
+          const page = activePage();
+          const hideOverlay = !this.screencastActiveSessions.has(sessionId) && typeof page.evaluate === 'function';
+          if (hideOverlay) {
+            await page.evaluate(buildAgentOverlayVisibilityScript(false)).catch(() => {});
+          }
+          try {
+            const raw = await page.screenshot({ type: 'jpeg', quality: 60, fullPage: false, scale: 'css' }).catch(() => null);
+            return raw && raw.length > 0 ? Uint8Array.from(raw) : undefined;
+          } finally {
+            if (hideOverlay) {
+              await page.evaluate(buildAgentOverlayVisibilityScript(true)).catch(() => {});
+            }
+          }
+        } catch {
+          return undefined;
+        }
       },
       clearOverlay: async () => {
         this.emitOverlay(sessionId, { phase: 'idle' });
@@ -2794,33 +2815,34 @@ export class PlaywrightDriver implements BrowserDriver {
         h: Math.round(node.bounds!.height),
       }));
     let injectedSom = false;
-    if (somNodes.length > 0 && typeof page.evaluate === 'function') {
-      injectedSom = await page.evaluate(`((marks) => {
-        const doc = globalThis.document;
-        if (!doc || !doc.body) return false;
-        const old = doc.getElementById('__xopc_som_overlay');
-        if (old) old.remove();
-        const layer = doc.createElement('div');
-        layer.id = '__xopc_som_overlay';
-        layer.setAttribute('aria-hidden', 'true');
-        layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;';
-        for (const m of marks) {
-          const box = doc.createElement('div');
-          box.style.cssText = 'position:fixed;box-sizing:border-box;border:1.5px solid rgba(220,38,38,0.85);border-radius:3px;left:' + m.x + 'px;top:' + m.y + 'px;width:' + m.w + 'px;height:' + m.h + 'px;';
-          const tag = doc.createElement('span');
-          tag.textContent = m.label;
-          tag.style.cssText = 'position:absolute;left:-1px;top:-1px;background:#dc2626;color:#fff;font:700 10px/12px ui-monospace,SFMono-Regular,Menlo,monospace;padding:1px 3px;border-radius:2px;white-space:nowrap;';
-          box.appendChild(tag);
-          layer.appendChild(box);
-        }
-        doc.body.appendChild(layer);
-        return true;
-      })(${JSON.stringify(somNodes)})`).catch(() => false) as boolean;
-    }
-    if (typeof page.evaluate === 'function') {
-      await page.evaluate(buildAgentOverlayVisibilityScript(false)).catch(() => {});
-    }
+    this.cleanCapturePages.set(page, (this.cleanCapturePages.get(page) ?? 0) + 1);
     try {
+      if (somNodes.length > 0 && typeof page.evaluate === 'function') {
+        injectedSom = await page.evaluate(`((marks) => {
+          const doc = globalThis.document;
+          if (!doc || !doc.body) return false;
+          const old = doc.getElementById('__xopc_som_overlay');
+          if (old) old.remove();
+          const layer = doc.createElement('div');
+          layer.id = '__xopc_som_overlay';
+          layer.setAttribute('aria-hidden', 'true');
+          layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;';
+          for (const m of marks) {
+            const box = doc.createElement('div');
+            box.style.cssText = 'position:fixed;box-sizing:border-box;border:1.5px solid rgba(220,38,38,0.85);border-radius:3px;left:' + m.x + 'px;top:' + m.y + 'px;width:' + m.w + 'px;height:' + m.h + 'px;';
+            const tag = doc.createElement('span');
+            tag.textContent = m.label;
+            tag.style.cssText = 'position:absolute;left:-1px;top:-1px;background:#dc2626;color:#fff;font:700 10px/12px ui-monospace,SFMono-Regular,Menlo,monospace;padding:1px 3px;border-radius:2px;white-space:nowrap;';
+            box.appendChild(tag);
+            layer.appendChild(box);
+          }
+          doc.body.appendChild(layer);
+          return true;
+        })(${JSON.stringify(somNodes)})`).catch(() => false) as boolean;
+      }
+      if (typeof page.evaluate === 'function') {
+        await page.evaluate(buildAgentOverlayVisibilityScript(false)).catch(() => {});
+      }
       const data = await page.screenshot({ type: 'jpeg', quality: 70, fullPage: false, scale: 'css' });
       return {
         mimeType: 'image/jpeg' as const,
@@ -2835,6 +2857,9 @@ export class PlaywrightDriver implements BrowserDriver {
       if (typeof page.evaluate === 'function') {
         await page.evaluate(buildAgentOverlayVisibilityScript(true)).catch(() => {});
       }
+      const remaining = (this.cleanCapturePages.get(page) ?? 0) - 1;
+      if (remaining <= 0) this.cleanCapturePages.delete(page);
+      else this.cleanCapturePages.set(page, remaining);
     }
   }
 

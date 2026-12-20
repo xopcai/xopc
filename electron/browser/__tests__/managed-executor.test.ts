@@ -459,4 +459,32 @@ describe('ElectronManagedBrowserExecutor captureFrame fallback', () => {
     expect(capturePage).toHaveBeenCalledTimes(1);
     expect(f1.data).toBe(f2.data);
   });
+
+  it('does not toggle in-page overlay visibility during query_dom', async () => {
+    const executedScripts: string[] = [];
+    const wc = {
+      isDestroyed: () => false,
+      isLoadingMainFrame: () => false,
+      getURL: () => 'https://example.com/list',
+      getTitle: () => 'List',
+      executeJavaScriptInIsolatedWorld: vi.fn(async (_worldId: number, scripts: Array<{ code: string }>) => {
+        const code = scripts[0]?.code ?? '';
+        executedScripts.push(code);
+        if (code.includes('querySelectorAll')) {
+          return { url: 'https://example.com/list', title: 'List', totalMatched: 1, items: [{ title: 'Row 1' }] };
+        }
+        return true;
+      }),
+    } as unknown as Electron.WebContents;
+
+    const executor = new ElectronManagedBrowserExecutor();
+    const res = await executor.executeAction(
+      { tabId: 'tab-q', contents: wc, setActionLabel: vi.fn() },
+      'sess-q',
+      { action: 'query_dom', selector: 'li', fields: { title: '.' } },
+    );
+    expect(res.ok).toBe(true);
+    // Must never hide/restore the overlay host (`style.display = 'none'`) during query_dom.
+    expect(executedScripts.some((code) => code.includes("display = 'none'"))).toBe(false);
+  });
 });

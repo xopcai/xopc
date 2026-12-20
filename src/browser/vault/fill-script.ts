@@ -15,7 +15,8 @@ const fillExpr = `((payload) => {
   }
   const isVisible = (el) => {
     if (!el || el.disabled || el.readOnly) return false;
-    const style = getComputedStyle(el);
+    const win = el.ownerDocument?.defaultView || window;
+    const style = win.getComputedStyle(el);
     if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return false;
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
@@ -27,15 +28,31 @@ const fillExpr = `((payload) => {
       const node = nodes[i];
       if (node.tagName === 'INPUT' && isVisible(node)) out.push(node);
       if (node.shadowRoot) collectInputs(node.shadowRoot, depth + 1, out);
+      if (node.tagName === 'IFRAME' && isVisible(node)) {
+        const sandboxAttr = node.getAttribute('sandbox');
+        if (sandboxAttr !== null && !/\ballow-same-origin\b/i.test(sandboxAttr)) continue;
+        try {
+          const doc = node.contentDocument;
+          const docOrigin = doc?.location?.origin;
+          const inheritsParent = doc?.location?.href === 'about:blank'
+            && doc.defaultView?.parent?.location?.origin === payload.origin;
+          if (doc && (docOrigin === payload.origin || inheritsParent)) {
+            collectInputs(doc, depth + 1, out);
+          }
+        } catch {}
+      }
     }
     return out;
   };
   const setVal = (el, val) => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    const win = el.ownerDocument?.defaultView || window;
+    const proto = (win.HTMLInputElement || HTMLInputElement).prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
     if (!setter) return false;
+    const Evt = win.Event || Event;
     setter.call(el, val);
-    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+    el.dispatchEvent(new Evt('input', { bubbles: true, composed: true }));
+    el.dispatchEvent(new Evt('change', { bubbles: true, composed: true }));
     return true;
   };
   const allInputs = collectInputs(document);
@@ -49,9 +66,10 @@ const fillExpr = `((payload) => {
   if (!passwordField && allInputs.some(el => el.type === 'password' || el.autocomplete === 'new-password')) {
     return { filledUsername: false, filledPassword: false };
   }
+  const ownerDoc = passwordField?.ownerDocument || document;
   const scope = passwordField?.form
     || passwordField?.closest('form, [role="dialog"], main, section')
-    || (passwordField?.getRootNode && passwordField.getRootNode() instanceof ShadowRoot ? passwordField.getRootNode() : document);
+    || (passwordField?.getRootNode && passwordField.getRootNode() instanceof (ownerDoc.defaultView?.ShadowRoot || ShadowRoot) ? passwordField.getRootNode() : ownerDoc);
   const scopeInputs = collectInputs(scope);
   const excludedUserRe = /captcha|verify|code|otp|sms|search|query|验证码|校验码|搜索/i;
   const preferredUserRe = /user|account|login|email|mail|phone|mobile|tel|^id$|账号|用户名|手机|邮箱/i;
@@ -96,7 +114,8 @@ const totpExpr = `((payload) => {
   }
   const isVisible = (el) => {
     if (!el || el.disabled || el.readOnly) return false;
-    const style = getComputedStyle(el);
+    const win = el.ownerDocument?.defaultView || window;
+    const style = win.getComputedStyle(el);
     if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return false;
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
@@ -108,22 +127,41 @@ const totpExpr = `((payload) => {
       const node = nodes[i];
       if (node.tagName === 'INPUT' && isVisible(node)) out.push(node);
       if (node.shadowRoot) collectInputs(node.shadowRoot, depth + 1, out);
+      if (node.tagName === 'IFRAME' && isVisible(node)) {
+        const sandboxAttr = node.getAttribute('sandbox');
+        if (sandboxAttr !== null && !/\ballow-same-origin\b/i.test(sandboxAttr)) continue;
+        try {
+          const doc = node.contentDocument;
+          const docOrigin = doc?.location?.origin;
+          const inheritsParent = doc?.location?.href === 'about:blank'
+            && doc.defaultView?.parent?.location?.origin === payload.origin;
+          if (doc && (docOrigin === payload.origin || inheritsParent)) {
+            collectInputs(doc, depth + 1, out);
+          }
+        } catch {}
+      }
     }
     return out;
   };
   const setVal = (el, val) => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    const win = el.ownerDocument?.defaultView || window;
+    const proto = (win.HTMLInputElement || HTMLInputElement).prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
     if (!setter) return false;
+    const Evt = win.Event || Event;
     setter.call(el, val);
-    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+    el.dispatchEvent(new Evt('input', { bubbles: true, composed: true }));
+    el.dispatchEvent(new Evt('change', { bubbles: true, composed: true }));
     return true;
   };
   const allInputs = collectInputs(document).filter((el) => {
     const type = (el.getAttribute('type') || el.type || 'text').toLowerCase();
     return ['text', 'tel', 'number', 'password', ''].includes(type);
   });
-  const isActive = (el) => el === document.activeElement || (el.getRootNode && el.getRootNode().activeElement === el);
+  const isActive = (el) => {
+    const doc = el.ownerDocument || document;
+    return el === doc.activeElement || (el.getRootNode && el.getRootNode().activeElement === el);
+  };
   // Support segmented 6/8-box OTP inputs (maxlength=1) first.
   const singleCharBoxes = allInputs.filter((el) => Number(el.getAttribute('maxlength')) === 1);
   if (singleCharBoxes.length === payload.code.length

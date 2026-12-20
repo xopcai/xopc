@@ -32,7 +32,14 @@ import type {
 } from './protocol';
 import { BROWSER_EXTENSION_PROTOCOL_VERSION } from './protocol';
 import * as cdp from './cdp';
-import { clearLiveTakeoverState, executeLiveTakeoverAction, isLiveTakeoverAction } from './live-takeover';
+import {
+  clearLiveTakeoverState,
+  executeLiveTakeoverAction,
+  isInPageOverlaySuppressed,
+  isLiveTakeoverAction,
+  markInPageOverlayDirty,
+  suspendLiveFrameCapture,
+} from './live-takeover';
 import * as sessionManager from './session-manager';
 import {
   addTabToAutomationGroup,
@@ -90,7 +97,13 @@ async function tryUpdateGroupAppearance(
   } catch { /* partial unit-test mock or unsupported Chrome API */ }
 }
 
-async function updateTabOverlay(tabId: number, state: AgentOverlayState): Promise<void> {
+async function updateTabOverlay(tabId: number, state: AgentOverlayState, sessionId?: string): Promise<void> {
+  if (sessionId && state.phase !== 'idle' && isInPageOverlaySuppressed(sessionId)) {
+    return;
+  }
+  if (state.phase !== 'idle') {
+    markInPageOverlayDirty(tabId);
+  }
   await Promise.resolve(
     cdp.sendCommand(tabId, 'Runtime.evaluate', {
       expression: buildAgentOverlayScript(state),
@@ -290,7 +303,7 @@ async function execute(
         ...(typeof input.x === 'number' ? { x: input.x } : {}),
         ...(typeof input.y === 'number' ? { y: input.y } : {}),
         showStop: input.phase === 'thinking' || input.phase === 'acting',
-      });
+      }, sessionId);
       if (input.phase === 'idle') {
         tryScheduleIdleDetach(tabId);
       }
@@ -364,7 +377,7 @@ async function execute(
       y: coordinates.y,
       ripple: input.action === 'click_at',
       showStop: true,
-    });
+    }, sessionId);
     if (input.action === 'hover_at') {
       await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', ...coordinates });
     } else {
@@ -412,9 +425,9 @@ async function execute(
       ...(fromBounds && fromBounds.width > 1 && fromBounds.height > 1 ? { targetRect: fromBounds } : {}),
       ripple: true,
       showStop: true,
-    });
+    }, sessionId);
     await cdpDispatchDrag(getTabTransport(tabId), start.x, start.y, end.x, end.y, { steps: input.steps });
-    await updateTabOverlay(tabId, { phase: 'acting', label: 'Dragging...', x: end.x, y: end.y, showStop: true });
+    await updateTabOverlay(tabId, { phase: 'acting', label: 'Dragging...', x: end.x, y: end.y, showStop: true }, sessionId);
     await new Promise((resolve) => setTimeout(resolve, 200));
     const observation = await observe(sessionId, visualFallback ? 'auto' : 'never', attached);
     return success('drag', 'draft', startedAt, observation);
@@ -486,7 +499,7 @@ async function execute(
       ...(targetRect ? { targetRect } : {}),
       ripple: true,
       showStop: true,
-    });
+    }, sessionId);
     await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', x: coordinates.x, y: coordinates.y });
     await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mousePressed', x: coordinates.x, y: coordinates.y, button: 'left', clickCount: 1 });
     await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseReleased', x: coordinates.x, y: coordinates.y, button: 'left', clickCount: 1 });
@@ -511,7 +524,7 @@ async function execute(
       y: coordinates.y,
       ...(targetRect ? { targetRect } : {}),
       showStop: true,
-    });
+    }, sessionId);
     await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', x: coordinates.x, y: coordinates.y });
   } else if (input.action === 'fill') {
     if (piercedTarget) {
@@ -525,7 +538,7 @@ async function execute(
         ...(cachedTargetRect ? { targetRect: cachedTargetRect } : {}),
         ripple: true,
         showStop: true,
-      });
+      }, sessionId);
       await cdpDispatchMouseClick(transport, center.x, center.y, { sessionId: piercedTarget.sessionId });
       await cdpFillFocusedElement(transport, input.value, { submit: input.submit, sessionId: piercedTarget.sessionId });
     } else {
@@ -554,7 +567,7 @@ async function execute(
         ...(focused.bounds ? { targetRect: focused.bounds } : {}),
         ripple: true,
         showStop: true,
-      });
+      }, sessionId);
       // Prefer genuine CDP Input.insertText so modern rich editors (GitHub Markdown, CodeMirror,
       // Slate, ProseMirror, Lexical) and controlled React forms synchronize cleanly.
       try {
@@ -584,7 +597,7 @@ async function execute(
         targetRect: cachedTargetRect,
         ripple: true,
         showStop: true,
-      });
+      }, sessionId);
     }
     const changed = await evaluateRef(tabId, input.ref, `(element, checked) => {
       if (!['checkbox', 'radio'].includes(element.type)) return false;
@@ -602,7 +615,7 @@ async function execute(
         targetRect: cachedTargetRect,
         ripple: true,
         showStop: true,
-      });
+      }, sessionId);
     }
     const changed = await evaluateRef(tabId, input.ref, `(element, value) => {
       element.value = value;
@@ -773,14 +786,19 @@ async function observe(
         w: Math.round(node.bounds!.width),
         h: Math.round(node.bounds!.height),
       }));
-    image = await cdpCaptureCleanScreenshot(transport, {
-      format: 'jpeg',
-      quality: 74,
-      somMarks: somMarks.length > 0 ? somMarks : undefined,
-      evaluate: async (expr) => {
-        await cdp.sendCommand(tabId, 'Runtime.evaluate', { expression: expr, returnByValue: true });
-      },
-    }).catch(() => undefined);
+    const resumeLiveFrames = suspendLiveFrameCapture(sessionId);
+    try {
+      image = await cdpCaptureCleanScreenshot(transport, {
+        format: 'jpeg',
+        quality: 74,
+        somMarks: somMarks.length > 0 ? somMarks : undefined,
+        evaluate: async (expr) => {
+          await cdp.sendCommand(tabId, 'Runtime.evaluate', { expression: expr, returnByValue: true });
+        },
+      }).catch(() => undefined);
+    } finally {
+      resumeLiveFrames();
+    }
     if (!image) {
       image = await cdp.captureScreenshot(tabId, { format: 'jpeg', quality: 70, fullPage: false });
     }

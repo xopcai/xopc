@@ -18,10 +18,15 @@ import {
 
 import { browserPreviewIce } from '../realtime/browser-preview-ice.js';
 import { createLogger } from '../utils/logger.js';
-import { latestBrowserOutcome, saveBrowserOutcome } from './browser-outcome.js';
+import {
+  latestBrowserOutcome,
+  MAX_OUTCOME_THUMBNAIL_BYTES,
+  saveBrowserOutcome,
+  saveBrowserOutcomeThumbnail,
+} from './browser-outcome.js';
 import { activeBrowserApproval, cancelBrowserApproval, getBrowserApprovalRect } from './browser-approval.js';
 import { browserAssistance, cancelBrowserAssistance, type BrowserAssistanceCheckpoint } from './assistance.js';
-import type { BrowserAssistanceCategory } from './takeover-detection.js';
+import type { BrowserAssistanceCategory, BrowserLoginFormHints } from './takeover-detection.js';
 import type {
   BrowserInteractiveInput,
   BrowserInteractiveKey,
@@ -77,6 +82,8 @@ export interface ManagedBrowserLiveSnapshot {
   approvalPending?: boolean;
   pendingApproval?: ManagedBrowserPendingApproval;
   overlay?: ManagedBrowserOverlayTelemetry;
+  /** True when the captured stream already contains an in-page DOM agent overlay. */
+  inPageOverlay?: boolean;
   outcome?: 'completed' | 'stopped' | 'incomplete';
   runId?: string;
   driver?: BrowserActivityDriver;
@@ -86,6 +93,8 @@ export interface ManagedBrowserLiveSnapshot {
   assistanceId?: string;
   assistanceStatus?: 'open' | 'queued' | 'resuming';
   assistanceCategory?: BrowserAssistanceCategory;
+  assistanceVaultAvailable?: boolean;
+  assistanceFormHints?: BrowserLoginFormHints;
   reason?: string;
   actionLabel?: string;
   url: string;
@@ -95,6 +104,7 @@ export interface ManagedBrowserLiveSnapshot {
   controlOwner?: string;
   controlEpoch: number;
   privacyPaused: boolean;
+  hasThumbnail?: boolean;
   focus?: RemoteFocusInfo;
 }
 
@@ -171,6 +181,7 @@ interface ManagedLiveEntry {
   latestFrame?: ManagedBrowserStoredFrame;
   /** Last non-sensitive Agent-driven JPEG frame kept for post-run visual receipt (cleared on human takeover). */
   lastCleanFrame?: Uint8Array;
+  lastCleanFrameAt?: number;
   frameWaiters: Set<FrameWaiter>;
   webrtcViewers: Map<string, WebRtcViewerSession>;
   inputQueue: Promise<unknown>;
@@ -372,8 +383,76 @@ export class ManagedBrowserLiveRuntime {
     const entry = this.entries.get(conversationId);
     if (entry?.runId !== runId || status === 'suspended') return;
     if (status !== 'success' && status !== 'error' && status !== 'aborted' && status !== 'cancelled') return;
-    this.recordOutcome(entry, status === 'success' ? 'completed' : 'incomplete');
+    const outcome = status === 'success' ? 'completed' : 'incomplete';
+    const eligibleForThumbnail = outcome === 'completed'
+      && !entry.controlOwner
+      && !entry.vaultOwner
+      && !entry.takeoverPending
+      && !entry.stopped;
+    const staleOrMissingFrame = !entry.lastCleanFrame
+      || !entry.lastCleanFrameAt
+      || (Date.now() - entry.lastCleanFrameAt > 1_000);
+    const captureHandle = eligibleForThumbnail && staleOrMissingFrame && entry.handle.captureThumbnail
+      ? entry.handle
+      : undefined;
+    const sessionId = entry.browserSessionId;
+    const controlEpoch = entry.controlEpoch;
+    const viewport = entry.handle.getViewport();
+    this.recordOutcome(entry, outcome);
     this.clearSource(conversationId);
+    if (captureHandle) {
+      void this.captureFinalOutcomeThumbnail(conversationId, runId, sessionId, captureHandle, controlEpoch, viewport);
+    }
+  }
+
+  private async captureFinalOutcomeThumbnail(
+    conversationId: string,
+    runId: string,
+    browserSessionId: string,
+    handle: ManagedBrowserLiveHandle,
+    controlEpoch: number,
+    viewport: ManagedBrowserViewport,
+  ): Promise<void> {
+    if (!handle.captureThumbnail) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const bytes = await Promise.race([
+        handle.captureThumbnail(),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), 2_500);
+          timer.unref?.();
+        }),
+      ]);
+      if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_OUTCOME_THUMBNAIL_BYTES) return;
+      const saved = saveBrowserOutcomeThumbnail(conversationId, runId, bytes);
+      if (!saved) return;
+      // Only push an ended status refresh if no newer live browser session has taken over this conversation.
+      if (this.entries.has(conversationId)) return;
+      const latest = latestBrowserOutcome(conversationId);
+      const result = latest?.runId === runId ? latest : undefined;
+      this.deps.onStatusChanged?.(conversationId, {
+        available: false,
+        mode: 'managed',
+        interactive: false,
+        webrtcAvailable: false,
+        status: 'ended',
+        stopped: false,
+        outcome: result?.outcome ?? 'completed',
+        runId,
+        browserSessionId,
+        url: result?.url ?? '',
+        title: result?.title ?? '',
+        viewport,
+        ownControl: false,
+        controlEpoch,
+        privacyPaused: false,
+        hasThumbnail: true,
+      });
+    } catch {
+      // Final-frame thumbnail capture is strictly best-effort.
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   private recordOutcome(entry: ManagedLiveEntry, outcome: 'completed' | 'stopped' | 'incomplete'): void {
@@ -427,6 +506,7 @@ export class ManagedBrowserLiveRuntime {
       ownControl: false,
       controlEpoch: entry.controlEpoch,
       privacyPaused: false,
+      ...(result?.hasThumbnail ? { hasThumbnail: true } : {}),
     });
   }
 
@@ -463,12 +543,22 @@ export class ManagedBrowserLiveRuntime {
     const privacyPaused = privacyPausedFor(entry, actorKey, deviceId);
     const url = privacyPaused ? '' : entry.handle.getUrl() || '';
     const vaultOrigin = ownControl && entry.handle.fillCredentials ? browserVaultOrigin(url) : undefined;
+    const approvalWait = entry.runId ? activeBrowserApproval(conversationId, entry.runId) : undefined;
+    const assistanceVaultAvailable = Boolean(
+      openWait?.status === 'open'
+      && !owner
+      && !entry.takeoverPending
+      && !approvalWait
+      && !privacyPaused
+      && !entry.stopped
+      && entry.handle.fillCredentials
+      && browserVaultOrigin(url || entry.url),
+    );
     const state: ManagedBrowserLiveSnapshot['status'] = owner
       ? 'human'
       : openWait?.status === 'open'
         ? 'needs_user'
         : 'running';
-    const approvalWait = entry.runId ? activeBrowserApproval(conversationId, entry.runId) : undefined;
     const approvalTargetRect = approvalWait ? getBrowserApprovalRect(approvalWait.approvalKey) : undefined;
     const pendingApproval: ManagedBrowserPendingApproval | undefined = !privacyPaused && approvalWait
       ? {
@@ -496,6 +586,7 @@ export class ManagedBrowserLiveRuntime {
       approvalPending: Boolean(approvalWait),
       ...(pendingApproval ? { pendingApproval } : {}),
       ...(!privacyPaused && !owner && !entry.stopped && entry.latestOverlay ? { overlay: entry.latestOverlay } : {}),
+      ...(typeof entry.handle.hasInPageOverlay === 'function' ? { inPageOverlay: entry.handle.hasInPageOverlay() } : {}),
       ...(entry.runId ? { runId: entry.runId } : {}),
       ...(entry.driver ? { driver: entry.driver } : {}),
       browserSessionId: entry.browserSessionId,
@@ -504,6 +595,8 @@ export class ManagedBrowserLiveRuntime {
       assistanceId: openWait?.id,
       assistanceStatus: openWait?.status as ManagedBrowserLiveSnapshot['assistanceStatus'],
       ...(openWait?.checkpoint.category ? { assistanceCategory: openWait.checkpoint.category } : {}),
+      ...(assistanceVaultAvailable ? { assistanceVaultAvailable } : {}),
+      ...(openWait?.checkpoint.formHints ? { assistanceFormHints: openWait.checkpoint.formHints } : {}),
       reason: openWait?.checkpoint.reason,
       ...(entry.actionLabel && state === 'running' ? { actionLabel: entry.actionLabel } : {}),
       url: url || (privacyPaused || ownControl ? '' : entry.url),
@@ -662,6 +755,7 @@ export class ManagedBrowserLiveRuntime {
     if (entry.takeoverPending) throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', 'Browser control is being transferred.', 409);
     entry.takeoverPending = true;
     entry.lastCleanFrame = undefined;
+    entry.lastCleanFrameAt = undefined;
     this.deps.pinSession(conversationId);
     this.deps.setHumanControlled?.(conversationId, true);
     this.emitStatusChanged(conversationId);
@@ -845,6 +939,114 @@ export class ManagedBrowserLiveRuntime {
     return this.queueVaultInput(conversationId, actorKey, epoch, expectedOrigin, async handle => {
       if (!handle.fillTotpCode) throw new ManagedBrowserLiveError('VAULT_FILL_UNSUPPORTED', 'Autofill is unavailable.', 409);
       return { ...await handle.fillTotpCode(expectedOrigin, code), origin: expectedOrigin };
+    });
+  }
+
+  /**
+   * Inject credentials directly from an in-chat Vault login prompt while the browser
+   * is paused on an open assistance wait (without requiring manual browser takeover).
+   */
+  async fillAssistanceVaultCredentials(
+    conversationId: string,
+    assistanceId: string,
+    expectedOrigin: string,
+    credentials: { username: string; password: string },
+  ): Promise<{ filledUsername: boolean; filledPassword: boolean; origin: string }> {
+    return this.queueAssistanceVaultInput(conversationId, assistanceId, expectedOrigin, async handle => {
+      if (!handle.fillCredentials) throw new ManagedBrowserLiveError('VAULT_FILL_UNSUPPORTED', 'Autofill is unavailable.', 409);
+      return { ...await handle.fillCredentials(expectedOrigin, credentials), origin: expectedOrigin };
+    });
+  }
+
+  /**
+   * Inject a TOTP or one-time verification code directly from an in-chat Vault prompt
+   * while the browser is paused on an open assistance wait.
+   */
+  async fillAssistanceVaultTotp(
+    conversationId: string,
+    assistanceId: string,
+    expectedOrigin: string,
+    code: string,
+  ): Promise<{ filled: boolean; origin: string }> {
+    return this.queueAssistanceVaultInput(conversationId, assistanceId, expectedOrigin, async handle => {
+      if (!handle.fillTotpCode) throw new ManagedBrowserLiveError('VAULT_FILL_UNSUPPORTED', 'Autofill is unavailable.', 409);
+      return { ...await handle.fillTotpCode(expectedOrigin, code), origin: expectedOrigin };
+    });
+  }
+
+  /**
+   * Clear transient privacy/pin state and emit a live status update when an in-chat
+   * assistance Vault login/OTP resumes the paused browser wait without manual takeover.
+   */
+  notifyAssistanceResumed(conversationId: string): void {
+    const entry = this.entries.get(conversationId);
+    if (!entry || entry.closed) return;
+    entry.vaultOwner = undefined;
+    this.refreshViewerPrivacy(entry);
+    entry.handle.invalidateRefs();
+    this.deps.unpinSession(conversationId);
+    this.emitStatusChanged(conversationId);
+  }
+
+  private queueAssistanceVaultInput<T>(
+    conversationId: string,
+    assistanceId: string,
+    expectedOrigin: string,
+    fill: (handle: ManagedBrowserLiveHandle) => Promise<T>,
+  ): Promise<T> {
+    const entry = this.requireLiveEntry(conversationId);
+    this.expireControlLeaseIfNeeded(entry);
+    if (entry.controlOwner) {
+      throw new ManagedBrowserLiveError(
+        'BROWSER_CONTROL_BUSY',
+        `${entry.controlOwner.deviceName} is currently controlling this browser.`,
+        409,
+      );
+    }
+    if (entry.takeoverPending || entry.vaultOwner || (entry.runId && activeBrowserApproval(conversationId, entry.runId))) {
+      throw new ManagedBrowserLiveError(
+        'BROWSER_CONTROL_BUSY',
+        'Finish the active browser review or control handoff before filling credentials.',
+        409,
+      );
+    }
+    if (entry.pendingInputs) {
+      throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', 'Wait for the page to settle and retry.', 409);
+    }
+    const wait = browserAssistance(conversationId);
+    if (!wait || wait.status !== 'open' || wait.id !== assistanceId || wait.checkpoint.browserSessionId !== entry.browserSessionId) {
+      throw new ManagedBrowserLiveError(
+        'BROWSER_TARGET_CHANGED',
+        'The browser login request is no longer active. Refresh and try again.',
+        409,
+      );
+    }
+    entry.pendingInputs += 1;
+    const task = entry.inputQueue.catch(() => undefined).then(async () => {
+      const currentWait = browserAssistance(conversationId);
+      if (
+        entry.closed
+        || entry.stopped
+        || entry.controlOwner
+        || entry.takeoverPending
+        || entry.vaultOwner
+        || (entry.runId && activeBrowserApproval(conversationId, entry.runId))
+        || !currentWait
+        || currentWait.status !== 'open'
+        || currentWait.id !== assistanceId
+      ) {
+        throw new ManagedBrowserLiveError('BROWSER_TARGET_CHANGED', 'The browser login request changed. Retry from the latest prompt.', 409);
+      }
+      if (URL.parse(entry.handle.getUrl())?.origin !== expectedOrigin) {
+        throw new ManagedBrowserLiveError('VAULT_ORIGIN_MISMATCH', 'The active site changed. Check the page and retry.', 409);
+      }
+      const result = await fill(entry.handle);
+      entry.handle.invalidateRefs();
+      return result;
+    });
+    entry.inputQueue = task.then(() => undefined, () => undefined);
+    return task.finally(() => {
+      entry.pendingInputs = Math.max(0, entry.pendingInputs - 1);
     });
   }
 
@@ -1105,6 +1307,27 @@ export class ManagedBrowserLiveRuntime {
     }
   }
 
+  getFrameOverlayMeta(
+    conversationId: string,
+    actorKey: string,
+    deviceId?: string,
+  ): { overlay?: ManagedBrowserOverlayTelemetry; inPageOverlay?: boolean } {
+    const entry = this.entries.get(conversationId);
+    if (!entry || entry.closed || entry.stopped) return {};
+    const inPageOverlay = typeof entry.handle.hasInPageOverlay === 'function'
+      ? entry.handle.hasInPageOverlay()
+      : undefined;
+    if (entry.controlOwner || privacyPausedFor(entry, actorKey, deviceId)) {
+      return { ...(inPageOverlay !== undefined ? { inPageOverlay } : {}) };
+    }
+    const overlay: ManagedBrowserOverlayTelemetry | undefined = entry.latestOverlay
+      ?? (entry.overlaySeq > 0 ? { phase: 'idle', seq: entry.overlaySeq } : undefined);
+    return {
+      ...(overlay ? { overlay } : {}),
+      ...(inPageOverlay !== undefined ? { inPageOverlay } : {}),
+    };
+  }
+
   private handleOverlayUpdate(entry: ManagedLiveEntry, raw: BrowserOverlayStatus): void {
     if (entry.closed || entry.stopped || entry.controlOwner) return;
     const vp = entry.handle.getViewport();
@@ -1243,8 +1466,9 @@ export class ManagedBrowserLiveRuntime {
       const stored: ManagedBrowserStoredFrame = { ...frame, seq: entry.frameSeq };
       entry.latestFrame = stored;
       if (!entry.controlOwner && !entry.vaultOwner && !entry.takeoverPending && !entry.stopped
-        && frame.bytes.byteLength > 0 && frame.bytes.byteLength <= 180 * 1024) {
+        && frame.bytes.byteLength > 0 && frame.bytes.byteLength <= MAX_OUTCOME_THUMBNAIL_BYTES) {
         entry.lastCleanFrame = frame.bytes;
+        entry.lastCleanFrameAt = Date.now();
       }
       for (const waiter of [...entry.frameWaiters]) {
         if (privacyPausedFor(entry, waiter.actorKey, waiter.deviceId)) {

@@ -5,6 +5,7 @@ import { getBrowserResumeInput, isBrowserAssistanceSuspended, requireBrowserAssi
 import {
   detectAssistantBarrierBlocker,
   detectAssistantTakeoverIntent,
+  detectBrowserLoginFormHints,
   detectBrowserTakeoverBarrier,
   inferTakeoverCategory,
 } from '../../browser/takeover-detection.js';
@@ -584,6 +585,7 @@ export async function *runGatewayAgent(
               : (preferZh
                 ? '请在浏览器中完成当前操作，完成后点击「完成并交还」继续任务。'
                 : 'Complete the required step in the browser, then click "Done, hand back" to resume.');
+            const formHints = detectBrowserLoginFormHints(lastObservation);
             try {
               requireBrowserAssistance(conversationId, runId, `auto-takeover:${runId}`, {
                 browserTarget: extensionTab ? 'chrome' : undefined,
@@ -593,6 +595,7 @@ export async function *runGatewayAgent(
                 reason,
                 url,
                 title,
+                ...(formHints ? { formHints } : {}),
                 embeddedTab,
                 extensionTab,
               });

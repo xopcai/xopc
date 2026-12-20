@@ -35,6 +35,8 @@ export function ManagedBrowserOverlay({
   overlay,
   statusPhase,
   ownControl,
+  hasFrame = true,
+  hasInPageOverlay = false,
   pendingApproval,
   zh,
   escArmed,
@@ -51,6 +53,8 @@ export function ManagedBrowserOverlay({
   overlay: ManagedBrowserOverlayTelemetry | null;
   statusPhase?: 'running' | 'needs_user' | 'human' | 'ended';
   ownControl: boolean;
+  hasFrame?: boolean;
+  hasInPageOverlay?: boolean;
   pendingApproval?: ManagedBrowserPendingApproval | null;
   zh: boolean;
   escArmed: boolean;
@@ -95,6 +99,7 @@ export function ManagedBrowserOverlay({
 
   const showVectorAgent = Boolean(
     !ownControl
+    && !hasInPageOverlay
     && !pendingApproval
     && statusPhase !== 'ended'
     && overlay
@@ -163,13 +168,15 @@ export function ManagedBrowserOverlay({
     }
   };
 
-  const ambientTone = pendingApproval || statusPhase === 'needs_user'
-    ? 'amber'
-    : ownControl
-      ? 'human'
-      : statusPhase === 'running'
-        ? 'blue'
-        : 'none';
+  const ambientTone = !hasFrame
+    ? 'none'
+    : pendingApproval || statusPhase === 'needs_user'
+      ? 'amber'
+      : ownControl
+        ? 'human'
+        : statusPhase === 'running' && !hasInPageOverlay
+          ? 'blue'
+          : 'none';
 
   return (
     <div

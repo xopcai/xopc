@@ -171,6 +171,7 @@ internal val LocalBrowserPreviewHandback = staticCompositionLocalOf<(() -> Unit)
 internal val LocalBrowserPreviewStopTask = staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalBrowserPreviewRefresh = staticCompositionLocalOf<(String) -> Unit> { {} }
 internal val LocalBrowserInlineThumbnail = staticCompositionLocalOf<Bitmap?> { null }
+internal val LocalBrowserAssistanceVaultOpen = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 private data class PreviewSelection(
   val conversationId: String,
@@ -501,6 +502,58 @@ internal fun BrowserPreviewHost(
     { pendingStopTarget = takeoverTarget }
   } else null
 
+  val assistanceVaultStatus = previewStatus?.takeIf {
+    it.available &&
+      it.status == "needs_user" &&
+      !it.stopped &&
+      !it.approvalPending &&
+      !it.takeoverPending &&
+      it.assistanceStatus != "queued" &&
+      it.assistanceStatus != "resuming" &&
+      it.assistanceVaultAvailable &&
+      !it.assistanceId.isNullOrBlank() &&
+      (it.assistanceCategory == "login" || it.assistanceCategory == "mfa")
+  }
+  var showingAssistanceVault by remember(gatewayId, conversationId, assistanceVaultStatus?.assistanceId) {
+    mutableStateOf(false)
+  }
+  val openAssistanceVault: (() -> Unit)? = if (
+    assistanceVaultStatus != null && conversationId != null && access != null && gatewayId != null
+  ) {
+    { showingAssistanceVault = true }
+  } else null
+
+  if (showingAssistanceVault && assistanceVaultStatus != null && conversationId != null && access != null && gatewayId != null) {
+    val activeAssistanceId = assistanceVaultStatus.assistanceId!!
+    val activeCategory = assistanceVaultStatus.assistanceCategory ?: "login"
+    BrowserAssistanceVaultSheet(
+      assistanceId = activeAssistanceId,
+      category = activeCategory,
+      siteFallback = extractTrustedHost(assistanceVaultStatus.url),
+      mode = assistanceVaultStatus.mode,
+      loadContext = { access.assistanceVault(gatewayId, conversationId, activeAssistanceId) },
+      submitSavedLogin = { credentialId ->
+        access.assistanceVaultLoginSaved(gatewayId, conversationId, activeAssistanceId, credentialId)
+      },
+      submitDirectLogin = { user, pass, save, policy ->
+        access.assistanceVaultLoginDirect(gatewayId, conversationId, activeAssistanceId, user, pass, save, policy)
+      },
+      submitSavedTotp = { credentialId ->
+        access.assistanceVaultOtpTotp(gatewayId, conversationId, activeAssistanceId, credentialId)
+      },
+      submitDirectOtp = { code ->
+        access.assistanceVaultOtpCode(gatewayId, conversationId, activeAssistanceId, code)
+      },
+      onResumed = { notice ->
+        showingAssistanceVault = false
+        xopcShowToast(context, notice)
+        statusRefresh = conversationId to UUID.randomUUID()
+      },
+      onFallbackBrowser = openTakeover ?: open,
+      onClose = { showingAssistanceVault = false },
+    )
+  }
+
   if (pendingStopTarget != null && conversationId != null && access != null && gatewayId != null) {
     val targetToStop = pendingStopTarget!!
     XopcConfirmDialog(
@@ -535,6 +588,7 @@ internal fun BrowserPreviewHost(
     LocalBrowserPreviewStopTask provides stopTask,
     LocalBrowserPreviewRefresh provides { id -> statusRefresh = id to UUID.randomUUID() },
     LocalBrowserInlineThumbnail provides inlineThumbnail,
+    LocalBrowserAssistanceVaultOpen provides openAssistanceVault,
   ) {
     Box(Modifier.fillMaxSize()) {
       content()
@@ -675,7 +729,9 @@ internal fun resolveBrowserCardHeading(status: BrowserPreviewStatus, site: Strin
   if (status.takeoverPending) return "正在切换控制…"
   if (status.status == "human") return "你正在操作${if (site.isNotBlank()) " $site" else "网页"}"
   if (status.status == "needs_user" && !resuming) {
-    if (status.mode == "extension") {
+    val canUseVaultInline = status.assistanceVaultAvailable &&
+      (status.assistanceCategory == "login" || status.assistanceCategory == "mfa")
+    if (status.mode == "extension" && !canUseVaultInline) {
       return if (status.assistanceCategory == "form") {
         "请在电脑 Chrome 中填写$siteSuffix"
       } else {
@@ -738,6 +794,14 @@ internal fun resolveBrowserCardSubtitle(
       "助手已暂停，完成后可交回"
     status.handoffBrowser == "embedded" ->
       embeddedHandoffHint
+    status.status == "needs_user" && !resuming && status.assistanceVaultAvailable &&
+      (status.assistanceCategory == "login" || status.assistanceCategory == "mfa") ->
+      status.reason?.takeIf(String::isNotBlank)
+        ?: if (status.assistanceCategory == "mfa") {
+          "可直接在手机安全填入验证码，助手不可见内容"
+        } else {
+          "可直接在手机通过密码本安全登录，无需切到浏览器"
+        }
     status.status == "needs_user" && !resuming && status.mode == "extension" ->
       "任务运行在你电脑的 Chrome 中，在电脑登录后这里会自动同步"
     status.status == "needs_user" && !resuming ->
@@ -1054,8 +1118,61 @@ internal fun BrowserActivityCard(
       }
 
       // Unified horizontal Primary-left / Secondary-right action row.
+      val openAssistanceVault = LocalBrowserAssistanceVaultOpen.current
+      val useVaultPrimary = waiting &&
+        !resuming &&
+        !status.approvalPending &&
+        !status.takeoverPending &&
+        !stopped &&
+        status.assistanceVaultAvailable &&
+        (status.assistanceCategory == "login" || status.assistanceCategory == "mfa") &&
+        openAssistanceVault != null
       if (waiting && !resuming && !status.approvalPending && !status.takeoverPending && !stopped) {
-        if (isChrome) {
+        if (useVaultPrimary) {
+          val vaultCtaLabel = if (status.assistanceCategory == "mfa") "安全填入验证码" else "密码本安全登录"
+          val secondaryAction: (() -> Unit)? = if (isChrome) onHandback ?: onOpen else onTakeover ?: onHandback
+          val secondaryLabel = if (isChrome) {
+            if (onHandback != null) "已在电脑完成，继续" else "查看画面"
+          } else if (onTakeover != null) {
+            "去浏览器操作"
+          } else if (status.assistanceCategory == "login") {
+            "已扫码，继续"
+          } else {
+            "已完成，继续"
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Button(
+              onClick = { openAssistanceVault.invoke() },
+              modifier = Modifier.weight(1f).height(38.dp).testTag("browser-takeover-vault-action"),
+              shape = themedCorners(10),
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            ) {
+              Text(vaultCtaLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (secondaryAction != null) {
+              Surface(
+                onClick = { secondaryAction.invoke() },
+                shape = themedCorners(10),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                modifier = Modifier.height(38.dp).testTag("browser-takeover-fallback-action"),
+              ) {
+                Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                  Text(
+                    text = secondaryLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+            }
+          }
+        } else if (isChrome) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

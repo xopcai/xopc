@@ -11,7 +11,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import type { BrowserInteractiveModifier } from '@xopcai/browser-control-contract';
+import type { BrowserInteractiveModifier, ManagedBrowserOverlayTelemetry } from '@xopcai/browser-control-contract';
 
 import { Skeleton } from '@/components/ui/skeleton';
 import { apiFetch } from '@/lib/fetch';
@@ -51,7 +51,10 @@ function extractModifiers(event: {
   return mods;
 }
 
-function contentBox(el: HTMLImageElement | HTMLVideoElement): {
+function contentBox(
+  el: HTMLImageElement | HTMLVideoElement,
+  fallbackViewport?: { width: number; height: number } | null,
+): {
   left: number;
   top: number;
   drawW: number;
@@ -59,8 +62,10 @@ function contentBox(el: HTMLImageElement | HTMLVideoElement): {
 } | null {
   const rect = el.getBoundingClientRect();
   if (!rect.width || !rect.height) return null;
-  const naturalW = el instanceof HTMLVideoElement ? (el.videoWidth || 1280) : (el.naturalWidth || 1280);
-  const naturalH = el instanceof HTMLVideoElement ? (el.videoHeight || 720) : (el.naturalHeight || 720);
+  const fallbackW = fallbackViewport && fallbackViewport.width > 0 ? fallbackViewport.width : 1280;
+  const fallbackH = fallbackViewport && fallbackViewport.height > 0 ? fallbackViewport.height : 720;
+  const naturalW = el instanceof HTMLVideoElement ? (el.videoWidth || fallbackW) : (el.naturalWidth || fallbackW);
+  const naturalH = el instanceof HTMLVideoElement ? (el.videoHeight || fallbackH) : (el.naturalHeight || fallbackH);
   const boxRatio = rect.width / rect.height;
   const contentRatio = naturalW / naturalH;
   let drawW = rect.width;
@@ -82,8 +87,13 @@ function contentBox(el: HTMLImageElement | HTMLVideoElement): {
   };
 }
 
-function normalizedCoords(el: HTMLImageElement | HTMLVideoElement, clientX: number, clientY: number): { x: number; y: number } | null {
-  const box = contentBox(el);
+function normalizedCoords(
+  el: HTMLImageElement | HTMLVideoElement,
+  clientX: number,
+  clientY: number,
+  fallbackViewport?: { width: number; height: number } | null,
+): { x: number; y: number } | null {
+  const box = contentBox(el, fallbackViewport);
   if (!box) return null;
   const relX = (clientX - box.left) / box.drawW;
   const relY = (clientY - box.top) / box.drawH;
@@ -97,6 +107,22 @@ function resolveRemoteAddressUrl(raw: string): string | null {
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)+([/:?#].*)?$/i.test(trimmed)) return `https://${trimmed}`;
   return null;
+}
+
+function decodeOverlayHeader(raw: string | null): ManagedBrowserOverlayTelemetry | null {
+  if (!raw) return null;
+  try {
+    const binary = atob(raw);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as ManagedBrowserOverlayTelemetry;
+    if (parsed && typeof parsed.phase === 'string' && typeof parsed.seq === 'number') {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function ManagedBrowserView({ conversationId }: { conversationId: string }) {
@@ -123,7 +149,10 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   const lastEpoch = useRef(0);
   const httpQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pendingHttpMoveRef = useRef<Record<string, unknown> | null>(null);
+  const pendingHttpTextRef = useRef('');
   const [frameUrl, setFrameUrl] = useState('');
+  const [frameOverlay, setFrameOverlay] = useState<ManagedBrowserOverlayTelemetry | null>(null);
+  const [frameInPageOverlay, setFrameInPageOverlay] = useState<boolean | null>(null);
   const [framePrivacyPaused, setPrivacyPaused] = useState(false);
   const media = useManagedBrowserMedia(conversationId, clientId, status?.webrtcAvailable ? liveSessionId : undefined);
   const showVideo = media.playing;
@@ -141,6 +170,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   const escTimerRef = useRef<number | undefined>(undefined);
   const directTakeoverDownRef = useRef<{ clientX: number; clientY: number } | null>(null);
   const approvalAttemptRef = useRef<{ signature: string; idempotencyKey: string } | null>(null);
+  const lastNaturalSizeRef = useRef<{ width: number; height: number } | null>(null);
 
   const sendInput = useCallback(async (event: Record<string, unknown>) => {
     const current = statusRef.current;
@@ -150,6 +180,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       lastEpoch.current = epoch;
       seqRef.current = 0;
       pendingHttpMoveRef.current = null;
+      pendingHttpTextRef.current = '';
     }
 
     // Fast path: ordered WebRTC DataChannel.
@@ -184,6 +215,34 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       return;
     }
 
+    // Coalesce consecutive text characters queued behind an in-flight HTTP input POST so typing stays snappy.
+    if (event.kind === 'text' && typeof event.text === 'string') {
+      const hadPending = pendingHttpTextRef.current.length > 0;
+      pendingHttpTextRef.current = (pendingHttpTextRef.current + event.text).slice(0, 1024);
+      if (hadPending) return;
+      const work = httpQueueRef.current.then(async () => {
+        const text = pendingHttpTextRef.current;
+        pendingHttpTextRef.current = '';
+        if (!text) return;
+        const active = statusRef.current;
+        if (!active?.ownControl || active.controlEpoch !== epoch) return;
+        const sequence = ++seqRef.current;
+        try {
+          const res = await apiFetch(apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/input`), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ clientId, epoch, seq: sequence, event: { kind: 'text', text } }),
+          });
+          if (res.status === 409) await refresh();
+        } catch {
+          /* Next heartbeat/status poll reconciles control state. */
+        }
+      });
+      httpQueueRef.current = work;
+      await work;
+      return;
+    }
+
     const work = httpQueueRef.current.then(async () => {
       const active = statusRef.current;
       if (!active?.ownControl || active.controlEpoch !== epoch) return;
@@ -208,10 +267,13 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     if (!liveSessionId || showVideo) return;
     const controller = new AbortController();
     let currentUrl = '';
+    let pendingRevokeUrl = '';
     let after = 0;
     let transientErrors = 0;
 
     const clearFrame = () => {
+      if (pendingRevokeUrl) URL.revokeObjectURL(pendingRevokeUrl);
+      pendingRevokeUrl = '';
       if (currentUrl) URL.revokeObjectURL(currentUrl);
       currentUrl = '';
       setFrameUrl('');
@@ -229,10 +291,20 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             const blob = await res.blob();
             if (controller.signal.aborted) break;
             const nextSeq = Number(res.headers.get('X-Xopc-Preview-Frame')) || after;
+            const inPageHeader = res.headers.get('X-Xopc-Preview-InPage-Overlay');
+            if (inPageHeader === '0' || inPageHeader === '1') {
+              setFrameInPageOverlay(inPageHeader === '1');
+            }
+            const nextOverlay = decodeOverlayHeader(res.headers.get('X-Xopc-Preview-Overlay'));
+            if (nextOverlay) {
+              setFrameOverlay((prev) => (!prev || nextOverlay.seq >= prev.seq ? nextOverlay : prev));
+            }
             after = nextSeq;
             transientErrors = 0;
             const nextUrl = URL.createObjectURL(blob);
-            if (currentUrl) URL.revokeObjectURL(currentUrl);
+            // Keep the previous blob URL alive until the next frame swap so <img> never flashes while decoding.
+            if (pendingRevokeUrl) URL.revokeObjectURL(pendingRevokeUrl);
+            pendingRevokeUrl = currentUrl;
             currentUrl = nextUrl;
             setFrameUrl(nextUrl);
             setPrivacyPaused(false);
@@ -269,6 +341,8 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     return () => {
       controller.abort();
       setFrameReconnecting(false);
+      setFrameOverlay(null);
+      setFrameInPageOverlay(null);
       clearFrame();
     };
   }, [clientId, conversationId, liveSessionId, showVideo]);
@@ -277,14 +351,15 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   const ownControl = Boolean(status?.ownControl);
   const remoteFocus = media.remoteFocus ?? status?.focus ?? null;
   const activeOverlay = useMemo(() => {
-    const dc = media.overlay;
-    const poll = status?.overlay ?? null;
-    let latest = dc;
-    if (!latest || (poll && poll.seq > latest.seq)) {
-      latest = poll;
+    const candidates = [media.overlay, frameOverlay, status?.overlay ?? null];
+    let latest: ManagedBrowserOverlayTelemetry | null = null;
+    for (const candidate of candidates) {
+      if (candidate && (!latest || candidate.seq > latest.seq)) {
+        latest = candidate;
+      }
     }
     return latest && latest.phase !== 'idle' ? latest : null;
-  }, [media.overlay, status?.overlay]);
+  }, [frameOverlay, media.overlay, status?.overlay]);
   const pendingApproval = !privacyPaused && !ended ? (status?.pendingApproval ?? null) : null;
   const canDirectTakeover = Boolean(
     !ownControl
@@ -297,6 +372,15 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     && !status.takeoverPending,
   );
 
+  useEffect(() => {
+    lastNaturalSizeRef.current = null;
+  }, [liveSessionId]);
+
+  const hasFrame = Boolean(frameUrl);
+  const hasInPageOverlay = !showVideo && frameInPageOverlay !== null
+    ? frameInPageOverlay
+    : (status?.inPageOverlay ?? (status?.driver === 'extension' || status?.driver === 'desktop'));
+
   const measureStageBox = useCallback(() => {
     const stage = stageRef.current;
     const el = showVideo ? media.videoRef.current : imgRef.current;
@@ -304,21 +388,42 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       setStageBox(null);
       return;
     }
+    if (el instanceof HTMLImageElement) {
+      if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+        lastNaturalSizeRef.current = { width: el.naturalWidth, height: el.naturalHeight };
+      } else if (!lastNaturalSizeRef.current && !statusRef.current?.viewport) {
+        return;
+      }
+    } else if (el.videoWidth > 0 && el.videoHeight > 0) {
+      lastNaturalSizeRef.current = { width: el.videoWidth, height: el.videoHeight };
+    }
     const stageRect = stage.getBoundingClientRect();
-    const box = contentBox(el);
+    const fallbackViewport = lastNaturalSizeRef.current ?? statusRef.current?.viewport ?? null;
+    const box = contentBox(el, fallbackViewport);
     if (!box || stageRect.width <= 0 || stageRect.height <= 0) {
       setStageBox(null);
       return;
     }
-    setStageBox({
+    const next: StageContentRect = {
       left: box.left - stageRect.left,
       top: box.top - stageRect.top,
       width: box.drawW,
       height: box.drawH,
       stageWidth: stageRect.width,
       stageHeight: stageRect.height,
-    });
-  }, [media.videoRef, showVideo]);
+    };
+    setStageBox((prev) => (
+      prev
+      && Math.abs(prev.left - next.left) < 0.5
+      && Math.abs(prev.top - next.top) < 0.5
+      && Math.abs(prev.width - next.width) < 0.5
+      && Math.abs(prev.height - next.height) < 0.5
+      && Math.abs(prev.stageWidth - next.stageWidth) < 0.5
+      && Math.abs(prev.stageHeight - next.stageHeight) < 0.5
+        ? prev
+        : next
+    ));
+  }, [media.videoRef, showVideo, statusRef]);
 
   useEffect(() => {
     measureStageBox();
@@ -338,7 +443,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       video?.removeEventListener('loadedmetadata', onResize);
       video?.removeEventListener('resize', onResize);
     };
-  }, [frameUrl, isFullscreen, measureStageBox, media.videoRef, showVideo, status?.viewport?.version]);
+  }, [hasFrame, isFullscreen, measureStageBox, media.videoRef, showVideo, status?.viewport?.version]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -428,9 +533,24 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
 
   useEffect(() => {
     imeComposingRef.current = false;
-    if (ownControl && document.activeElement !== addressInputRef.current) {
-      imeInputRef.current?.focus({ preventScroll: true });
-    }
+    if (!ownControl) return;
+    const focusIfAllowed = () => {
+      if (document.activeElement !== addressInputRef.current) {
+        imeInputRef.current?.focus({ preventScroll: true });
+      }
+    };
+    focusIfAllowed();
+    const raf = window.requestAnimationFrame(focusIfAllowed);
+    const onWindowFocus = () => {
+      if (document.activeElement === document.body || document.activeElement === null) {
+        focusIfAllowed();
+      }
+    };
+    window.addEventListener('focus', onWindowFocus);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('focus', onWindowFocus);
+    };
   }, [ownControl, status?.controlEpoch, status?.browserSessionId, vaultOrigin]);
 
   useEffect(() => {
@@ -519,7 +639,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       return { left: 16, top: 16, width: 1, height: 18 };
     }
     const stageRect = stage.getBoundingClientRect();
-    const box = contentBox(el);
+    const box = contentBox(el, lastNaturalSizeRef.current ?? status?.viewport ?? null);
     if (!box) return { left: 16, top: 16, width: 1, height: 18 };
     const anchorX = remoteFocus?.editable && remoteFocus.rect
       ? box.left - stageRect.left + remoteFocus.rect.x * box.drawW
@@ -539,16 +659,6 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     };
   }, [lastClickPoint, media.videoRef, remoteFocus, showVideo]);
 
-  const imeInputType = remoteFocus?.inputType === 'password'
-    ? 'password'
-    : remoteFocus?.inputType === 'email'
-      ? 'email'
-      : remoteFocus?.inputType === 'tel'
-        ? 'tel'
-        : remoteFocus?.inputType === 'url'
-          ? 'url'
-          : 'text';
-
   const handleAddressSubmit = () => {
     if (!ownControl) return;
     const targetUrl = resolveRemoteAddressUrl(addressDraft);
@@ -566,7 +676,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       }
       return;
     }
-    const coords = normalizedCoords(el, event.clientX, event.clientY);
+    const coords = normalizedCoords(el, event.clientX, event.clientY, lastNaturalSizeRef.current ?? statusRef.current?.viewport ?? null);
     if (!coords) return;
     setLastClickPoint(coords);
     focusStageInput();
@@ -587,13 +697,15 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
 
   const handleSurfacePointerMove = (el: HTMLImageElement | HTMLVideoElement | null, event: React.PointerEvent<HTMLElement>) => {
     if (!ownControl || !el) return;
-    const coords = normalizedCoords(el, event.clientX, event.clientY);
-    if (!coords) return;
     if (!draggingRef.current) {
+      // Over HTTP fallback (e.g. Chrome extension), avoid spamming hover pointermove POSTs that clog clicks/typing.
+      if (!media.isDataChannelOpen?.()) return;
       const now = performance.now();
       if (now - lastHoverSentAtRef.current < 40) return;
       lastHoverSentAtRef.current = now;
     }
+    const coords = normalizedCoords(el, event.clientX, event.clientY, lastNaturalSizeRef.current ?? statusRef.current?.viewport ?? null);
+    if (!coords) return;
     void sendInput({ kind: 'pointer', phase: 'move', ...coords });
   };
 
@@ -612,7 +724,8 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     }
     if (!draggingRef.current) return;
     draggingRef.current = false;
-    const coords = normalizedCoords(el, event.clientX, event.clientY) ?? { x: 0.5, y: 0.5 };
+    focusStageInput();
+    const coords = normalizedCoords(el, event.clientX, event.clientY, lastNaturalSizeRef.current ?? statusRef.current?.viewport ?? null) ?? { x: 0.5, y: 0.5 };
     const button = event.button === 2 ? 'right' : event.button === 1 ? 'middle' : 'left';
     const clickCount = event.detail >= 3 ? 3 : event.detail === 2 ? 2 : 1;
     const mods = extractModifiers(event);
@@ -628,7 +741,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
 
   const handleSurfaceWheel = (el: HTMLImageElement | HTMLVideoElement | null, event: React.WheelEvent<HTMLElement>) => {
     if (!ownControl || !el) return;
-    const coords = normalizedCoords(el, event.clientX, event.clientY);
+    const coords = normalizedCoords(el, event.clientX, event.clientY, lastNaturalSizeRef.current ?? statusRef.current?.viewport ?? null);
     if (!coords) return;
     event.preventDefault();
     void sendInput({ kind: 'wheel', ...coords, deltaX: event.deltaX, deltaY: event.deltaY });
@@ -879,19 +992,27 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       <div
         ref={stageRef}
         data-managed-browser-stage
+        onMouseDown={(event) => {
+          if (!ownControl) return;
+          const target = event.target as HTMLElement | null;
+          if (target?.closest('button, input, textarea, select, a, [role="dialog"]')) return;
+          event.preventDefault();
+          focusStageInput();
+        }}
         className="group/stage relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-surface-base outline-none"
       >
         {ownControl ? (
           <input
             ref={imeInputRef}
-            type={imeInputType}
+            type="text"
             aria-label={zh ? '远程浏览器键盘输入' : 'Remote browser keyboard input'}
-            autoComplete={remoteFocus?.autocomplete ?? 'off'}
+            autoComplete="off"
             autoCorrect="off"
             autoCapitalize="off"
             spellCheck={false}
             style={imeInputStyle}
             className="pointer-events-none absolute z-10 border-0 bg-transparent p-0 text-transparent caret-transparent opacity-0 outline-none"
+            onBlur={() => { imeComposingRef.current = false; }}
             onCompositionStart={() => { imeComposingRef.current = true; }}
             onCompositionEnd={(event) => {
               imeComposingRef.current = false;
@@ -900,7 +1021,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
               if (committed) void sendInput({ kind: 'text', text: committed.slice(0, 1024) });
             }}
             onChange={(event) => {
-              if (imeComposingRef.current) return;
+              if (imeComposingRef.current || (event.nativeEvent as InputEvent | undefined)?.isComposing) return;
               const value = event.currentTarget.value;
               event.currentTarget.value = '';
               if (value) void sendInput({ kind: 'text', text: value.slice(0, 1024) });
@@ -1002,6 +1123,8 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             overlay={activeOverlay}
             statusPhase={status?.status}
             ownControl={ownControl}
+            hasFrame={showVideo || hasFrame}
+            hasInPageOverlay={hasInPageOverlay}
             pendingApproval={pendingApproval}
             zh={zh}
             escArmed={escArmed}

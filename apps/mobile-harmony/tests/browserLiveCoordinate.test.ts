@@ -37,6 +37,29 @@ describe('browserLiveCoordinate', () => {
     expect(parseBrowserLiveStatus({ ...status, privacyPaused: true })?.vaultOrigin).toBeUndefined();
   });
 
+  it('parses assistanceVaultAvailable and assistanceFormHints for chat-first login', () => {
+    const parsed = parseBrowserLiveStatus({
+      available: true,
+      mode: 'extension',
+      status: 'needs_user',
+      assistanceId: 'wait-12306',
+      assistanceCategory: 'login',
+      assistanceVaultAvailable: true,
+      assistanceFormHints: {
+        hasPasswordInput: true,
+        hasOtpInput: false,
+        hasQrLoginCue: true,
+      },
+      url: 'https://kyfw.12306.cn/otn/leftTicket/init',
+    });
+    expect(parsed?.assistanceVaultAvailable).toBe(true);
+    expect(parsed?.assistanceFormHints).toEqual({
+      hasPasswordInput: true,
+      hasOtpInput: false,
+      hasQrLoginCue: true,
+    });
+  });
+
   it('computes contained content rect for portrait mobile viewport inside portrait and landscape containers', () => {
     // Portrait mobile (390x844) inside taller/wider portrait container (400x800) -> pillarboxed left/right
     const portrait = computeContainedContentRect(400, 800, 390, 844);

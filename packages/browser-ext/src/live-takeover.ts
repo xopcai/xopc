@@ -1,10 +1,11 @@
-import type {
-  BrowserActionInput,
-  BrowserControlResult,
-  BrowserLiveActionResult,
-  BrowserLiveInteractiveEvent,
-  BrowserTab,
-  RemoteFocusInfo,
+import {
+  buildAgentOverlayScript,
+  type BrowserActionInput,
+  type BrowserControlResult,
+  type BrowserLiveActionResult,
+  type BrowserLiveInteractiveEvent,
+  type BrowserTab,
+  type RemoteFocusInfo,
 } from '@xopcai/browser-control-contract';
 
 import * as cdp from './cdp';
@@ -97,12 +98,177 @@ const SPECIAL_KEY_MAP: Record<string, CdpKeySpec> = {
   ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 },
 };
 
+const LIVE_OVERLAY_SUPPRESSION_TTL_MS = 5_000;
+const SCREENCAST_IDLE_STOP_MS = 5_000;
 const sessionViewportPresets = new Map<string, 'mobile' | 'desktop'>();
 const inFlightFrames = new Set<string>();
+const suspendedFrameSessions = new Map<string, number>();
+const cachedViewportMetrics = new Map<number, {
+  width: number;
+  height: number;
+  scrollX: number;
+  scrollY: number;
+  dpr: number;
+  at: number;
+}>();
+const VIEWPORT_METRICS_CACHE_TTL_MS = 1_000;
+const suppressedOverlayUntil = new Map<string, number>();
+const overlayClearedTabs = new Set<number>();
+
+interface TabScreencastState {
+  sessionId: string;
+  tabId: number;
+  latestData?: string;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  unsubscribe?: () => void;
+  waiters: Set<(data?: string) => void>;
+}
+
+const activeScreencasts = new Map<number, TabScreencastState>();
+
+function stopTabScreencast(tabId: number): void {
+  const state = activeScreencasts.get(tabId);
+  if (!state) return;
+  activeScreencasts.delete(tabId);
+  if (state.idleTimer) clearTimeout(state.idleTimer);
+  state.unsubscribe?.();
+  for (const waiter of state.waiters) waiter(undefined);
+  state.waiters.clear();
+  void Promise.resolve(cdp.sendCommand(tabId, 'Page.stopScreencast', {})).catch(() => {});
+}
+
+async function downscaleJpegBase64(base64: string, maxWidth: number, quality: number): Promise<string | undefined> {
+  if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap !== 'function') return undefined;
+  try {
+    const raw = atob(base64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+    const blob = new Blob([bytes], { type: 'image/jpeg' });
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const scale = Math.min(1, maxWidth / Math.max(1, bitmap.width));
+      const targetW = Math.max(1, Math.round(bitmap.width * scale));
+      const targetH = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = new OffscreenCanvas(targetW, targetH);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return undefined;
+      ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+      const outBlob = await canvas.convertToBlob({
+        type: 'image/jpeg',
+        quality: Math.max(0.2, Math.min(0.85, quality / 100)),
+      });
+      const outBytes = new Uint8Array(await outBlob.arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < outBytes.length; i += 0x8000) {
+        binary += String.fromCharCode(...outBytes.subarray(i, i + 0x8000));
+      }
+      return btoa(binary);
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+async function acquireScreencastFrame(
+  sessionId: string,
+  tabId: number,
+  quality: number,
+): Promise<string | undefined> {
+  if (!('onTabCdpEvent' in cdp) || typeof cdp.onTabCdpEvent !== 'function') return undefined;
+  for (const [otherTabId, other] of [...activeScreencasts.entries()]) {
+    if (other.sessionId === sessionId && otherTabId !== tabId) {
+      stopTabScreencast(otherTabId);
+    }
+  }
+  let state = activeScreencasts.get(tabId);
+  if (!state) {
+    state = { sessionId, tabId, waiters: new Set() };
+    activeScreencasts.set(tabId, state);
+    const current = state;
+    current.unsubscribe = cdp.onTabCdpEvent(tabId, (method, params) => {
+      if (method !== 'Page.screencastFrame') return;
+      const frame = params as { data?: string; sessionId?: number } | undefined;
+      if (typeof frame?.sessionId === 'number') {
+        void Promise.resolve(
+          cdp.sendCommand(tabId, 'Page.screencastFrameAck', { sessionId: frame.sessionId }),
+        ).catch(() => {});
+      }
+      if (!frame?.data || activeScreencasts.get(tabId) !== current) return;
+      current.latestData = frame.data;
+      if (current.waiters.size > 0) {
+        for (const waiter of [...current.waiters]) waiter(frame.data);
+        current.waiters.clear();
+      }
+    });
+    try {
+      await cdp.sendCommand(tabId, 'Page.startScreencast', {
+        format: 'jpeg',
+        quality,
+        maxWidth: MAX_LIVE_FRAME_WIDTH,
+        maxHeight: MAX_LIVE_FRAME_WIDTH,
+        everyNthFrame: 1,
+      });
+    } catch {
+      stopTabScreencast(tabId);
+      return undefined;
+    }
+  } else {
+    state.sessionId = sessionId;
+  }
+  if (state.idleTimer) clearTimeout(state.idleTimer);
+  state.idleTimer = setTimeout(() => stopTabScreencast(tabId), SCREENCAST_IDLE_STOP_MS);
+  if (state.latestData) return state.latestData;
+  const active = state;
+  return await new Promise<string | undefined>((resolve) => {
+    let settled = false;
+    const finish = (data?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      active.waiters.delete(finish);
+      resolve(data);
+    };
+    const timer = setTimeout(() => finish(active.latestData), 250);
+    active.waiters.add(finish);
+  });
+}
+
+export function isInPageOverlaySuppressed(sessionId: string): boolean {
+  const until = suppressedOverlayUntil.get(sessionId);
+  if (until === undefined) return false;
+  if (Date.now() >= until) {
+    suppressedOverlayUntil.delete(sessionId);
+    return false;
+  }
+  return true;
+}
+
+export function markInPageOverlayDirty(tabId: number): void {
+  overlayClearedTabs.delete(tabId);
+}
+
+export function suspendLiveFrameCapture(sessionId: string): () => void {
+  suspendedFrameSessions.set(sessionId, (suspendedFrameSessions.get(sessionId) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const next = (suspendedFrameSessions.get(sessionId) ?? 0) - 1;
+    if (next <= 0) suspendedFrameSessions.delete(sessionId);
+    else suspendedFrameSessions.set(sessionId, next);
+  };
+}
 
 export function clearLiveTakeoverState(sessionId: string): void {
   sessionViewportPresets.delete(sessionId);
   inFlightFrames.delete(sessionId);
+  suspendedFrameSessions.delete(sessionId);
+  suppressedOverlayUntil.delete(sessionId);
+  for (const [tabId, state] of [...activeScreencasts.entries()]) {
+    if (state.sessionId === sessionId) stopTabScreencast(tabId);
+  }
 }
 
 function modifierMask(modifiers?: string[]): number {
@@ -162,13 +328,19 @@ const MAX_LIVE_FRAME_WIDTH = 1120;
 const MAX_LIVE_FRAME_BASE64_BYTES = 180 * 1024;
 const HARD_LIVE_FRAME_BASE64_BYTES = 200 * 1024;
 
-async function resolveViewportMetrics(tabId: number): Promise<{
+async function resolveViewportMetrics(tabId: number, allowCached = false): Promise<{
   width: number;
   height: number;
   scrollX: number;
   scrollY: number;
   dpr: number;
 }> {
+  if (allowCached) {
+    const cached = cachedViewportMetrics.get(tabId);
+    if (cached && Date.now() - cached.at < VIEWPORT_METRICS_CACHE_TTL_MS) {
+      return cached;
+    }
+  }
   try {
     const metrics = await cdp.sendCommand(tabId, 'Page.getLayoutMetrics', {}) as {
       cssVisualViewport?: { pageX?: number; pageY?: number; clientWidth?: number; clientHeight?: number };
@@ -186,9 +358,23 @@ async function resolveViewportMetrics(tabId: number): Promise<{
     const scrollY = Math.max(0, Math.round(
       metrics.cssVisualViewport?.pageY ?? metrics.cssLayoutViewport?.pageY ?? 0,
     ));
-    return { width, height, scrollX, scrollY, dpr: 1 };
+    const resolved = { width, height, scrollX, scrollY, dpr: 1 };
+    cachedViewportMetrics.set(tabId, { ...resolved, at: Date.now() });
+    return resolved;
   } catch {
+    const cached = cachedViewportMetrics.get(tabId);
+    if (cached) return cached;
     return { width: 1280, height: 720, scrollX: 0, scrollY: 0, dpr: 1 };
+  }
+}
+
+async function tryEnsureFocusEmulation(tabId: number): Promise<void> {
+  try {
+    if ('ensureFocusEmulation' in cdp && typeof cdp.ensureFocusEmulation === 'function') {
+      await cdp.ensureFocusEmulation(tabId);
+    }
+  } catch {
+    // Partial unit-test mock or unsupported Chrome build.
   }
 }
 
@@ -216,7 +402,8 @@ async function dispatchLiveInteractiveEvent(
   event: BrowserLiveInteractiveEvent,
 ): Promise<number> {
   if (event.kind === 'pointer') {
-    const { width, height } = await resolveViewportMetrics(tabId);
+    await tryEnsureFocusEmulation(tabId);
+    const { width, height } = await resolveViewportMetrics(tabId, true);
     const x = Math.max(0, Math.min(width - 1, Math.round(event.x * width)));
     const y = Math.max(0, Math.min(height - 1, Math.round(event.y * height)));
     const button = event.button ?? 'left';
@@ -229,6 +416,7 @@ async function dispatchLiveInteractiveEvent(
       await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mousePressed', x, y, button, buttons, clickCount, modifiers });
       await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseReleased', x, y, button, buttons: 0, clickCount, modifiers });
     } else if (event.phase === 'down') {
+      await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
       await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mousePressed', x, y, button, buttons, clickCount, modifiers });
     } else if (event.phase === 'move') {
       await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', x, y, buttons: event.button ? buttons : 0, modifiers });
@@ -239,7 +427,7 @@ async function dispatchLiveInteractiveEvent(
   }
 
   if (event.kind === 'wheel') {
-    const { width, height } = await resolveViewportMetrics(tabId);
+    const { width, height } = await resolveViewportMetrics(tabId, true);
     const x = Math.max(0, Math.min(width - 1, Math.round(event.x * width)));
     const y = Math.max(0, Math.min(height - 1, Math.round(event.y * height)));
     await cdp.dispatchInput(tabId, 'dispatchMouseEvent', {
@@ -255,12 +443,14 @@ async function dispatchLiveInteractiveEvent(
   if (event.kind === 'text') {
     const text = event.text.slice(0, 1024);
     if (text) {
+      await tryEnsureFocusEmulation(tabId);
       await cdp.dispatchInput(tabId, 'insertText', { text });
     }
     return tabId;
   }
 
   if (event.kind === 'key') {
+    await tryEnsureFocusEmulation(tabId);
     const modifiers = modifierMask(event.modifiers);
     const spec = resolveKeySpec(event.key);
     const hasCommandModifier = (modifiers & (1 | 2 | 4)) !== 0;
@@ -379,46 +569,59 @@ export async function executeLiveTakeoverAction(
   }
 
   if (input.action === 'live_frame') {
-    if (inFlightFrames.has(sessionId)) {
+    const suppressOverlay = input.suppressOverlay === true;
+    if (suppressOverlay) {
+      suppressedOverlayUntil.set(sessionId, Date.now() + LIVE_OVERLAY_SUPPRESSION_TTL_MS);
+    } else {
+      suppressedOverlayUntil.delete(sessionId);
+    }
+    if (inFlightFrames.has(sessionId) || (suspendedFrameSessions.get(sessionId) ?? 0) > 0) {
       return okReceipt('live_frame', startedAt, {
         url: tab.url ?? '',
         title: tab.title ?? '',
         activeTabId: String(tabId),
+        ...(suppressOverlay ? { overlaySuppressed: true } : {}),
       });
     }
     inFlightFrames.add(sessionId);
     try {
+      if (suppressOverlay && !overlayClearedTabs.has(tabId)) {
+        await Promise.resolve(
+          cdp.sendCommand(tabId, 'Runtime.evaluate', {
+            expression: buildAgentOverlayScript({ phase: 'idle' }),
+            returnByValue: true,
+          }),
+        ).catch(() => {});
+        overlayClearedTabs.add(tabId);
+      }
       const [metrics, tabs] = await Promise.all([
         resolveViewportMetrics(tabId),
         listSessionTabs(sessionId),
       ]);
-      const baseScale = Math.min(1, MAX_LIVE_FRAME_WIDTH / Math.max(1, metrics.width));
       const requestedQuality = Math.max(25, Math.min(80, input.quality ?? 55));
-      let frameBase64 = await cdp.captureScreenshot(tabId, {
-        format: 'jpeg',
-        quality: requestedQuality,
-        fromSurface: true,
-        clip: {
-          x: metrics.scrollX,
-          y: metrics.scrollY,
-          width: metrics.width,
-          height: metrics.height,
-          scale: baseScale,
-        },
-      });
-      if (frameBase64.length > MAX_LIVE_FRAME_BASE64_BYTES) {
+      // Prefer GPU compositor Page.startScreencast (zero viewport resize / zero visible Chrome flicker).
+      // Fall back to clip-free Page.captureScreenshot + OffscreenCanvas downscaling; NEVER pass `clip`
+      // on a live tab because Chromium toggles SetDeviceMetricsOverride per call and visibly flashes Chrome.
+      let frameBase64 = await acquireScreencastFrame(sessionId, tabId, requestedQuality);
+      if (!frameBase64) {
         frameBase64 = await cdp.captureScreenshot(tabId, {
           format: 'jpeg',
-          quality: Math.min(35, requestedQuality),
+          quality: requestedQuality,
           fromSurface: true,
-          clip: {
-            x: metrics.scrollX,
-            y: metrics.scrollY,
-            width: metrics.width,
-            height: metrics.height,
-            scale: Math.max(0.4, baseScale * 0.7),
-          },
         });
+      }
+      if (frameBase64.length > MAX_LIVE_FRAME_BASE64_BYTES) {
+        const downscaled = await downscaleJpegBase64(frameBase64, MAX_LIVE_FRAME_WIDTH, Math.min(45, requestedQuality))
+          ?? await downscaleJpegBase64(frameBase64, Math.round(MAX_LIVE_FRAME_WIDTH * 0.7), 35);
+        if (downscaled) {
+          frameBase64 = downscaled;
+        } else {
+          frameBase64 = await cdp.captureScreenshot(tabId, {
+            format: 'jpeg',
+            quality: Math.min(35, requestedQuality),
+            fromSurface: true,
+          });
+        }
       }
       const latestTab = await chrome.tabs.get(tabId).catch(() => tab);
       const preset = sessionViewportPresets.get(sessionId) ?? (metrics.height > metrics.width ? 'mobile' : 'desktop');
@@ -432,6 +635,7 @@ export async function executeLiveTakeoverAction(
         title: latestTab.title ?? '',
         activeTabId: String(tabId),
         tabs,
+        ...(suppressOverlay ? { overlaySuppressed: true } : {}),
       });
     } finally {
       inFlightFrames.delete(sessionId);
@@ -451,22 +655,31 @@ export async function executeLiveTakeoverAction(
 
   if (input.action === 'live_input') {
     const nextTabId = await dispatchLiveInteractiveEvent(sessionId, tabId, input.event);
-    const [latestTab, metrics, tabs] = await Promise.all([
-      chrome.tabs.get(nextTabId).catch(() => tab),
-      resolveViewportMetrics(nextTabId),
-      listSessionTabs(sessionId),
-    ]);
+    if (input.event.kind === 'navigate' || input.event.kind === 'tab') {
+      cachedViewportMetrics.delete(nextTabId);
+      const [latestTab, metrics, tabs] = await Promise.all([
+        chrome.tabs.get(nextTabId).catch(() => tab),
+        resolveViewportMetrics(nextTabId),
+        listSessionTabs(sessionId),
+      ]);
+      return okReceipt('live_input', startedAt, {
+        url: latestTab.url ?? '',
+        title: latestTab.title ?? '',
+        activeTabId: String(nextTabId),
+        width: metrics.width,
+        height: metrics.height,
+        tabs,
+      });
+    }
     return okReceipt('live_input', startedAt, {
-      url: latestTab.url ?? '',
-      title: latestTab.title ?? '',
+      url: tab.url ?? '',
+      title: tab.title ?? '',
       activeTabId: String(nextTabId),
-      width: metrics.width,
-      height: metrics.height,
-      tabs,
     });
   }
 
   if (input.action === 'live_viewport') {
+    cachedViewportMetrics.delete(tabId);
     if (input.preset === 'mobile') {
       await cdp.sendCommand(tabId, 'Emulation.setDeviceMetricsOverride', {
         width: 390,

@@ -6,7 +6,7 @@ import { turnOutcomeKindFromFileName, type BrowserActivityStep, type TurnOutcome
 import { resolveStateDir } from '../../../../config/paths.js';
 import { browserDelegateContext } from '../../../../browser/subagent-registry.js';
 import { requireBrowserAssistance } from '../../../../browser/assistance.js';
-import { inferTakeoverCategory } from '../../../../browser/takeover-detection.js';
+import { detectBrowserLoginFormHints, inferTakeoverCategory } from '../../../../browser/takeover-detection.js';
 import type { BrowserVaultService } from '../../../../browser/vault/browser-vault.js';
 import {
   formatBrowserDomQuery,
@@ -348,6 +348,7 @@ export function createBrowserUseTool(
           url,
           observation: lastObservation,
         });
+        const formHints = detectBrowserLoginFormHints(lastObservation);
         const wait = requireBrowserAssistance(conversationId, runId, toolCallId, {
           resumeId: browserDelegateContext.getStore()?.resumeId,
           browserTarget: extensionTab ? 'chrome' : embeddedTab ? undefined
@@ -357,6 +358,7 @@ export function createBrowserUseTool(
           reason,
           url,
           title,
+          ...(formHints ? { formHints } : {}),
           embeddedTab,
           extensionTab,
         });

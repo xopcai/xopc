@@ -2386,6 +2386,12 @@ export struct XopcChatView {
         },
         onStopTask: (): void => {
           void this.browserLive.stopTask(this.chat.selectedId, this.activeBrowserStatus);
+        },
+        onVaultSignIn: (): void => {
+          this.dismissComposer();
+          if (this.activeBrowserStatus) {
+            this.browserLive.openAssistanceVault(this.chat.selectedId, this.activeBrowserStatus);
+          }
         }
       }).margin({ top: 8 }).onAreaChange((): void => { this.updateBrowserPin(); })
     }

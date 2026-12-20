@@ -4,7 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { browserTabBindingRequestSchema } from '@xopcai/gateway-contract';
+import { browserTabBindingRequestSchema, browserVaultOrigin } from '@xopcai/gateway-contract';
 import { BROWSER_EXTENSION_PROTOCOL_VERSION, BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
 
 import { ManagedBrowserLiveError } from '../../../browser/managed-live-runtime.js';
@@ -302,11 +302,17 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     }
     if (wait?.status === 'open' && wait.checkpoint.extensionTab) {
       const target = wait.checkpoint.extensionTab;
+      const assistanceVaultAvailable = Boolean(
+        browserVaultOrigin(target.origin)
+        && service.endpointTools.registry.getTool?.(target.endpointId, BROWSER_CONTROL_ENDPOINT_TOOL_NAME),
+      );
       return c.json({
         available: true, mode: 'extension' as const, status: 'needs_user' as const,
         runId: wait.originRunId,
         browserSessionId: wait.checkpoint.browserSessionId, assistanceId: wait.id,
         ...(wait.checkpoint.category ? { assistanceCategory: wait.checkpoint.category } : {}),
+        ...(assistanceVaultAvailable ? { assistanceVaultAvailable } : {}),
+        ...(wait.checkpoint.formHints ? { assistanceFormHints: wait.checkpoint.formHints } : {}),
         url: target.origin, reason: wait.checkpoint.reason, sourceDevice: service.endpointTools.registry.get(target.endpointId)?.displayName,
       });
     }
@@ -508,6 +514,19 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     c.header('X-Xopc-Preview-Frame', String(result.frame.seq));
     c.header('X-Xopc-Viewport-Width', String(result.frame.width));
     c.header('X-Xopc-Viewport-Height', String(result.frame.height));
+    if (!thumbnail) {
+      const overlayMeta = service.managedBrowserLive.getFrameOverlayMeta(
+        conversationId,
+        actorKey,
+        getGatewayPrincipal(c).deviceId,
+      );
+      if (typeof overlayMeta.inPageOverlay === 'boolean') {
+        c.header('X-Xopc-Preview-InPage-Overlay', overlayMeta.inPageOverlay ? '1' : '0');
+      }
+      if (overlayMeta.overlay) {
+        c.header('X-Xopc-Preview-Overlay', Buffer.from(JSON.stringify(overlayMeta.overlay), 'utf8').toString('base64'));
+      }
+    }
     return c.body(Uint8Array.from(result.frame.bytes));
   });
 

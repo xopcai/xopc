@@ -238,4 +238,150 @@ describe('ManagedBrowserSurface P0 interactions (overlay, approval pill, click-t
 
     expect(container.querySelector('[data-overlay-cursor]')).toBeNull();
   });
+
+  it('suppresses duplicate client blue ambient border when driver already renders an in-page overlay', async () => {
+    const extControl = makeControl(makeStatus({ driver: 'extension', status: 'running', ownControl: false }));
+    await act(async () => root.render(<ManagedBrowserSurface conversationId="conv-1" control={extControl} />));
+    expect(container.querySelector('[data-overlay-ambient="blue"]')).toBeNull();
+
+    // Still shows human ring when user takes control and amber ring when action is needed.
+    const humanControl = makeControl(makeStatus({ driver: 'extension', status: 'human', ownControl: true }));
+    await act(async () => root.render(<ManagedBrowserSurface conversationId="conv-1" control={humanControl} />));
+    expect(container.querySelector('[data-overlay-ambient="human"]')).not.toBeNull();
+
+    const needsUserControl = makeControl(makeStatus({ driver: 'desktop', status: 'needs_user', ownControl: false }));
+    await act(async () => root.render(<ManagedBrowserSurface conversationId="conv-1" control={needsUserControl} />));
+    expect(container.querySelector('[data-overlay-ambient="amber"]')).not.toBeNull();
+  });
+
+  it('keeps overlay box steady across snapshot frame swaps when naturalWidth briefly resets to 0', async () => {
+    mockPlaying = false;
+    let frameSeq = 0;
+    let releaseNextFrame: (() => void) | null = null;
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:frame-${++frameSeq}`);
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    const fetchMock = vi.fn(async () => {
+      if (frameSeq >= 2) {
+        return await new Promise<Response>(() => {});
+      }
+      if (frameSeq === 1) {
+        await new Promise<void>((resolve) => { releaseNextFrame = resolve; });
+      }
+      return new Response(new Uint8Array([0xff, 0xd8, 1, 0xff, 0xd9]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/jpeg', 'X-Xopc-Preview-Frame': String(frameSeq + 1) },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const control = makeControl(makeStatus({
+      webrtcAvailable: false,
+      driver: 'playwright',
+      viewport: { width: 1276, height: 726, version: 1, preset: 'desktop' },
+    }));
+
+    try {
+      await act(async () => root.render(<ManagedBrowserSurface conversationId="conv-1" control={control} />));
+
+      const stage = container.querySelector<HTMLDivElement>('[data-managed-browser-stage]')!;
+      vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1276, 800));
+
+      // Wait for frame-1 to mount <img>.
+      await vi.waitFor(() => {
+        expect(container.querySelector<HTMLImageElement>('img[data-managed-browser-frame="snapshot"]')?.getAttribute('src')).toBe('blob:frame-1');
+      });
+
+      const img = container.querySelector<HTMLImageElement>('img[data-managed-browser-frame="snapshot"]')!;
+      vi.spyOn(img, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1276, 800));
+
+      // Simulate decoded frame-1 with non-16:9 aspect ratio (1276x726 -> aspect 1.758).
+      let currentNaturalWidth = 1276;
+      let currentNaturalHeight = 726;
+      Object.defineProperty(img, 'naturalWidth', { configurable: true, get: () => currentNaturalWidth });
+      Object.defineProperty(img, 'naturalHeight', { configurable: true, get: () => currentNaturalHeight });
+
+      await act(async () => {
+        img.dispatchEvent(new Event('load'));
+      });
+
+      const overlayFrame = container.querySelector('[data-overlay-ambient="blue"]')?.parentElement as HTMLElement | null;
+      expect(overlayFrame).not.toBeNull();
+      expect(overlayFrame?.style.height).toBe('726px');
+      expect(overlayFrame?.style.top).toBe('37px');
+
+      // Frame-2 arrives while browser transiently reports naturalWidth = 0 before decode completes.
+      currentNaturalWidth = 0;
+      currentNaturalHeight = 0;
+      await act(async () => {
+        releaseNextFrame?.();
+      });
+      await vi.waitFor(() => {
+        expect(img.getAttribute('src')).toBe('blob:frame-2');
+      });
+
+      // Overlay frame must NOT jump to 16:9 (717.75px) during frame swap, and frame-1 URL stays alive until next swap.
+      expect(overlayFrame?.style.height).toBe('726px');
+      expect(overlayFrame?.style.top).toBe('37px');
+      expect(revokeObjectURL).not.toHaveBeenCalledWith('blob:frame-1');
+    } finally {
+      createObjectURL.mockRestore();
+      revokeObjectURL.mockRestore();
+    }
+  });
+
+  it('renders client-side vector overlay from snapshot frame headers when extension confirms overlay suppression', async () => {
+    mockPlaying = false;
+    let frameSeq = 0;
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:ext-frame-${++frameSeq}`);
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    const encodedOverlay = btoa(
+      String.fromCharCode(...new TextEncoder().encode(JSON.stringify({
+        phase: 'acting',
+        label: '正在点击查询',
+        x: 0.78,
+        y: 0.25,
+        targetRect: { x: 0.74, y: 0.22, width: 0.08, height: 0.05 },
+        ripple: true,
+        seq: 9,
+      }))),
+    );
+
+    const fetchMock = vi.fn(async () => {
+      if (frameSeq >= 1) {
+        return await new Promise<Response>(() => {});
+      }
+      return new Response(new Uint8Array([0xff, 0xd8, 1, 0xff, 0xd9]), {
+        status: 200,
+        headers: {
+          'Content-Type': 'image/jpeg',
+          'X-Xopc-Preview-Frame': '1',
+          'X-Xopc-Preview-InPage-Overlay': '0',
+          'X-Xopc-Preview-Overlay': encodedOverlay,
+        },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const control = makeControl(makeStatus({
+      webrtcAvailable: false,
+      driver: 'extension',
+      status: 'running',
+      ownControl: false,
+    }));
+
+    try {
+      await act(async () => root.render(<ManagedBrowserSurface conversationId="conv-ext" control={control} />));
+
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-overlay-ambient="blue"]')).not.toBeNull();
+        expect(container.querySelector('[data-overlay-cursor]')?.textContent).toContain('正在点击查询');
+        expect(container.querySelector('[data-overlay-target-rect]')).not.toBeNull();
+      });
+    } finally {
+      createObjectURL.mockRestore();
+      revokeObjectURL.mockRestore();
+    }
+  });
 });
