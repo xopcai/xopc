@@ -166,6 +166,30 @@ function attachmentNames(message: Message): string {
   return (message.attachments ?? []).map((attachment) => attachment.name ?? '').filter(Boolean).join('\n');
 }
 
+type SideChatFailure = {
+  status?: number;
+  body?: { code?: unknown; reason?: unknown; error?: unknown };
+};
+
+function isConfirmedSideChatExpired(cause: unknown): boolean {
+  const failure = cause as SideChatFailure | null;
+  return failure?.body?.code === 'EXPIRED' || failure?.status === 410;
+}
+
+function isConfirmedSideChatNotFound(cause: unknown): boolean {
+  const failure = cause as SideChatFailure | null;
+  return failure?.body?.code === 'NOT_FOUND';
+}
+
+function isRetryableSideChatFailure(cause: unknown): boolean {
+  const failure = cause as SideChatFailure | null;
+  const status = failure?.status;
+  if (status === undefined || status >= 500 || status === 408 || status === 429) return true;
+  // Reverse proxies such as FRP (frps) return HTTP 404 without a Gateway error code
+  // while the tunnel is momentarily disconnected or reconnecting.
+  return status === 404 && !failure?.body?.code;
+}
+
 function sideChatErrorMessage(cause: unknown, m: SideChatMessages): string {
   const code = (cause as { body?: { code?: unknown } } | null)?.body?.code;
   if (code === 'INVALID_REQUEST') {
@@ -297,8 +321,7 @@ export function SideChatColumn({ parentConversationId, embedded = false, visible
       if (!promoted) await deleteSideChat(id);
       removeClosedTab(id);
     } catch (error) {
-      const status = (error as { status?: number })?.status;
-      if (status === 404 || status === 410) removeClosedTab(id);
+      if (isConfirmedSideChatNotFound(error) || isConfirmedSideChatExpired(error)) removeClosedTab(id);
       else {
         setPendingCloseId(null);
         setCloseFailedId(id);
@@ -525,6 +548,8 @@ export function SideChatConversation({
   const [ended, setEnded] = useState<SideChatTab['ended']>(() => useSideChatStore.getState().tabs.find((tab) => tab.id === sideChatId)?.ended);
   const [loading, setLoading] = useState(!ended);
   const [connectionLost, setConnectionLost] = useState(false);
+  const connectionLostRef = useRef(connectionLost);
+  connectionLostRef.current = connectionLost;
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const connectionUnavailable = connectionLost || connectionError !== null;
   const [extending, setExtending] = useState(false);
@@ -733,13 +758,13 @@ export function SideChatConversation({
   const handleFailure = useCallback((cause: unknown) => {
     if (!isCurrent()) return;
     if (promotingRef.current) return;
-    const failure = cause as { status?: number; body?: { code?: string; reason?: string } };
-    if (failure.body?.code === 'EXPIRED' || failure.status === 410) {
-      finish(failure.body?.reason === 'waiting' ? 'waiting' : 'idle');
-    } else if (failure.status === 404 || failure.body?.code === 'NOT_FOUND') {
+    const failure = cause as SideChatFailure | null;
+    if (isConfirmedSideChatExpired(cause)) {
+      finish(failure?.body?.reason === 'waiting' ? 'waiting' : 'idle');
+    } else if (isConfirmedSideChatNotFound(cause)) {
       finish('unavailable');
     } else {
-      const retryable = failure.status === undefined || failure.status >= 500 || failure.status === 408 || failure.status === 429;
+      const retryable = isRetryableSideChatFailure(cause);
       setConnectionLost(retryable);
       setConnectionError(retryable ? null : sideChatErrorMessage(cause, sideChatMessages));
     }
@@ -788,8 +813,12 @@ export function SideChatConversation({
       polling = true;
       const revision = messageRevisionRef.current;
       try {
-        const sideChat = await heartbeatSideChat(sideChatId);
-        if (sideChat && revision === messageRevisionRef.current) applyView(sideChat);
+        if (connectionLostRef.current) {
+          await reload();
+        } else {
+          const sideChat = await heartbeatSideChat(sideChatId);
+          if (sideChat && revision === messageRevisionRef.current) applyView(sideChat);
+        }
       } catch (cause) { handleFailure(cause); }
       finally { polling = false; }
     };
@@ -797,14 +826,27 @@ export function SideChatConversation({
     const resume = () => { if (document.visibilityState !== 'hidden') void reload(); };
     window.addEventListener('online', resume);
     window.addEventListener('pageshow', resume);
+    window.addEventListener('gateway-realtime-connected', resume);
     document.addEventListener('visibilitychange', resume);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('online', resume);
       window.removeEventListener('pageshow', resume);
+      window.removeEventListener('gateway-realtime-connected', resume);
       document.removeEventListener('visibilitychange', resume);
     };
   }, [ended, reload, applyView, handleFailure, sideChatId]);
+
+  useEffect(() => {
+    if (ended || !connectionLost) return;
+    let retrying = false;
+    const timer = window.setInterval(() => {
+      if (retrying || endedRef.current || document.visibilityState === 'hidden') return;
+      retrying = true;
+      void reload().finally(() => { retrying = false; });
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [connectionLost, ended, reload]);
 
   useEffect(() => {
     if (ended) return;
@@ -844,8 +886,7 @@ export function SideChatConversation({
       setError(null);
       setNotice(sideChatMessages.extended);
     } catch (cause) {
-      const status = (cause as { status?: number }).status;
-      if (status === 404 || status === 410) handleFailure(cause);
+      if (isConfirmedSideChatNotFound(cause) || isConfirmedSideChatExpired(cause)) handleFailure(cause);
       if (!endedRef.current) setError(sideChatMessages.extendFailed);
     } finally { setExtending(false); }
   };
@@ -1059,8 +1100,7 @@ export function SideChatConversation({
         if (!isCurrent()) return;
         setMessages((current) => current.filter((message) => message.renderKey !== optimisticMessage.renderKey));
         if (!isSteer) setRunning(false);
-        const status = (cause as { status?: number }).status;
-        if (status === 404 || status === 410) handleFailure(cause);
+        if (isConfirmedSideChatNotFound(cause) || isConfirmedSideChatExpired(cause)) handleFailure(cause);
         else setError(sideChatErrorMessage(cause, sideChatMessages));
       }).finally(() => { submittingRef.current = false; });
   };
@@ -1074,7 +1114,7 @@ export function SideChatConversation({
       setClarify(null);
       void reload();
     } catch (cause) {
-      if ((cause as { status?: number }).status === 410) handleFailure(cause);
+      if (isConfirmedSideChatExpired(cause)) handleFailure(cause);
       else setClarifyError(sideChatErrorMessage(cause, sideChatMessages));
     } finally {
       setClarifySubmitting(false);
@@ -1092,8 +1132,7 @@ export function SideChatConversation({
       if (!isCurrent()) return;
       stoppingRef.current = false;
       setStopping(false);
-      const status = (cause as { status?: number }).status;
-      if (status === 404 || status === 410) handleFailure(cause);
+      if (isConfirmedSideChatNotFound(cause) || isConfirmedSideChatExpired(cause)) handleFailure(cause);
       else setError(sideChatErrorMessage(cause, sideChatMessages));
     }
   };
@@ -1172,8 +1211,7 @@ export function SideChatConversation({
       if (isCurrent() && !endedRef.current) setView(next);
     } catch (cause) {
       if (!isCurrent()) return;
-      const status = (cause as { status?: number }).status;
-      if (status === 404 || status === 410) handleFailure(cause);
+      if (isConfirmedSideChatNotFound(cause) || isConfirmedSideChatExpired(cause)) handleFailure(cause);
       else setError(sideChatErrorMessage(cause, sideChatMessages));
     } finally {
       if (isCurrent()) setAgentSwitching(false);

@@ -695,11 +695,52 @@ describe('SideChatConversation composer', () => {
     await typeDraft('draft while offline');
     expect(container.textContent).toContain('Reconnecting');
     expect(useSideChatStore.getState().tabs[0].ended).toBeUndefined();
-    vi.mocked(getSideChat).mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }));
+    vi.mocked(getSideChat).mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404, body: { ok: false, code: 'NOT_FOUND', error: 'Side chat not found' } }));
     await act(async () => { window.dispatchEvent(new Event('online')); });
     expect(container.textContent).toContain('This temporary chat is no longer available');
     expect(container.querySelector('textarea')?.value).toBe('draft while offline');
     expect(useSideChatStore.getState().tabs).toHaveLength(1);
+  });
+
+  it('treats a bare proxy 404 (e.g. FRP reconnect) as a temporary disconnect and recovers on realtime reconnect', async () => {
+    vi.useFakeTimers();
+    try {
+      await renderColumn();
+      await typeDraft('keep draft across frp blip');
+      vi.mocked(heartbeatSideChat).mockRejectedValueOnce(Object.assign(new Error('HTTP 404: Not Found'), { status: 404, body: {} }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(container.textContent).toContain('Reconnecting');
+      expect(container.textContent).not.toContain('This temporary chat is no longer available');
+      expect(useSideChatStore.getState().tabs[0].ended).toBeUndefined();
+
+      await act(async () => { window.dispatchEvent(new CustomEvent('gateway-realtime-connected')); });
+      expect(container.textContent).not.toContain('Reconnecting');
+      expect(container.querySelector('[role="textbox"]')?.textContent).toBe('keep draft across frp blip');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('retries recovery automatically after a transient proxy 404 without waiting for the 30s heartbeat', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(getSideChat).mockRejectedValueOnce(Object.assign(new Error('HTTP 404: Not Found'), { status: 404, body: {} }));
+      await renderColumn();
+      expect(container.textContent).toContain('Reconnecting');
+      expect(useSideChatStore.getState().tabs[0].ended).toBeUndefined();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(container.textContent).not.toContain('Reconnecting');
+      expect(useSideChatStore.getState().tabs[0].ended).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not permanently end the side chat when sending hits a bare proxy 404', async () => {
+    sendSideChatInput.mockRejectedValueOnce(Object.assign(new Error('HTTP 404: Not Found'), { status: 404, body: {} }));
+    await renderColumn();
+    const textarea = await typeDraft('retry this message');
+    await act(async () => textarea?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+    expect(container.textContent).not.toContain('This temporary chat is no longer available');
+    expect(useSideChatStore.getState().tabs[0].ended).toBeUndefined();
+    expect(container.querySelector('[role="textbox"]')?.textContent).toBe('retry this message');
   });
 
   it('recovers waiting questions on reload and does not delete when the page is hidden', async () => {
@@ -847,11 +888,14 @@ describe('SideChatConversation composer', () => {
   });
 
 
-  it.each([404, 410])('clears the close error when retry finds the side chat already gone (%s)', async status => {
+  it.each([
+    [404, { ok: false, code: 'NOT_FOUND', error: 'Side chat not found' }],
+    [410, { ok: false, code: 'EXPIRED', error: 'Side chat expired' }],
+  ])('clears the close error when retry finds the side chat already gone (%s)', async (status, body) => {
     useSideChatStore.getState().addTab({ id: 'side-1', parentConversationId: 'parent', title: 'Side chat' });
     localStorage.setItem('xopc:side-chat-close-confirm-disabled:v1', 'true');
     deleteSideChat.mockRejectedValueOnce(new Error('offline'));
-    deleteSideChat.mockRejectedValueOnce(Object.assign(new Error('gone'), { status }));
+    deleteSideChat.mockRejectedValueOnce(Object.assign(new Error('gone'), { status, body }));
     await act(async () => root.render(<MemoryRouter><SideChatColumn parentConversationId="parent" embedded /></MemoryRouter>));
     await act(async () => window.dispatchEvent(new CustomEvent('workspace-close-sidechat', { detail: 'side-1' })));
     const retry = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Retry closing');
@@ -859,6 +903,16 @@ describe('SideChatConversation composer', () => {
     expect(useSideChatStore.getState().tabs).toHaveLength(0);
     expect(container.textContent).not.toContain('offline');
     expect(useRightWorkspaceStore.getState().notices.parent).toBeFalsy();
+  });
+
+  it('keeps the local tab when closing fails with a bare proxy 404', async () => {
+    useSideChatStore.getState().addTab({ id: 'side-1', parentConversationId: 'parent', title: 'Side chat' });
+    localStorage.setItem('xopc:side-chat-close-confirm-disabled:v1', 'true');
+    deleteSideChat.mockRejectedValueOnce(Object.assign(new Error('HTTP 404: Not Found'), { status: 404, body: {} }));
+    await act(async () => root.render(<MemoryRouter><SideChatColumn parentConversationId="parent" embedded /></MemoryRouter>));
+    await act(async () => window.dispatchEvent(new CustomEvent('workspace-close-sidechat', { detail: 'side-1' })));
+    expect(useSideChatStore.getState().tabs).toHaveLength(1);
+    expect(container.textContent).toContain('Retry closing');
   });
 
   it('renders an actionable provider setup banner when a side chat run fails due to missing provider credentials', async () => {
