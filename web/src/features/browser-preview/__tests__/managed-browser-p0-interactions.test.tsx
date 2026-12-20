@@ -102,6 +102,25 @@ describe('ManagedBrowserSurface P0 interactions (overlay, approval pill, click-t
     expect(container.querySelector('[data-overlay-ripple]')).not.toBeNull();
   });
 
+  it('keeps thinking phase calm with ambient blue ring only and no fake cursor or target box', async () => {
+    mockOverlay = {
+      phase: 'thinking',
+      label: 'Thinking...',
+      x: 0.45,
+      y: 0.35,
+      targetRect: { x: 0.35, y: 0.3, width: 0.12, height: 0.08 },
+      ripple: true,
+      seq: 4,
+    };
+    const control = makeControl(makeStatus());
+    await act(async () => root.render(<ManagedBrowserSurface conversationId="conv-1" control={control} />));
+
+    expect(container.querySelector('[data-overlay-ambient="blue"]')).not.toBeNull();
+    expect(container.querySelector('[data-overlay-cursor]')).toBeNull();
+    expect(container.querySelector('[data-overlay-target-rect]')).toBeNull();
+    expect(container.querySelector('[data-overlay-ripple]')).toBeNull();
+  });
+
   it('renders target-anchored approval pill with 350ms arming delay and submits approve decision', async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 202 }));
