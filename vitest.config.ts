@@ -82,7 +82,7 @@ export default defineConfig({
             'electron/__tests__/tray.test.ts',
             'electron/__tests__/understanding-sources-ipc.test.ts',
             'electron/__tests__/window-lifecycle.test.ts',
-            'electron/__tests__/menu.test.ts',
+            'electron/__tests__/permission-guide.test.ts',
           ],
           setupFiles: [setupFile],
           maxWorkers: 2,

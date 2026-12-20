@@ -11,7 +11,7 @@ const copy = {
     fullDisk: 'Full Disk Access',
     why: {
       accessibility: 'Allow xopc to read and interact with controls in the selected app.',
-      screen: 'Allow xopc to see the selected window during a task.',
+      screen: 'Allow xopc to capture and annotate your screen.',
       fullDisk: 'Allow xopc to access protected files when a feature requires them.',
     },
     waiting: 'Waiting for macOS to confirm access.',
@@ -28,11 +28,11 @@ const copy = {
     title: '系统权限',
     close: '关闭权限引导',
     accessibility: '辅助功能',
-    screen: '屏幕与系统音频录制',
+    screen: '录屏与系统录音',
     fullDisk: '完全磁盘访问权限',
     why: {
       accessibility: '允许 xopc 读取并操作所选应用中的控件。',
-      screen: '允许 xopc 在任务期间查看所选窗口。',
+      screen: '允许 xopc 进行框选标注截图和屏幕采集。',
       fullDisk: '允许有此需要的功能访问受保护的文件。',
     },
     waiting: '正在等待 macOS 确认授权。',
@@ -57,45 +57,52 @@ window.addEventListener('DOMContentLoaded', () => {
   let previous = '';
   let pending: PermissionGuideState['permissions'][number] | undefined;
   let running = false;
+  let rerun = false;
 
   const setText = (id: string, value: string) => { document.getElementById(id)!.textContent = value; };
   const refresh = async () => {
-    if (running) return;
+    if (running) {
+      rerun = true;
+      return;
+    }
     running = true;
     try {
-      const state: PermissionGuideState = await ipcRenderer.invoke('permission-guide:status');
-      const key = JSON.stringify(state);
-      if (key === previous) return;
-      previous = key;
-      const t = copy[state.language];
-      document.documentElement.lang = state.language === 'zh' ? 'zh-CN' : 'en';
-      pending = state.permissions.find(item => item.status !== 'granted');
-      const pane = pending?.pane;
-      const opened = pane != null && state.openedPane === pane;
-      const failed = pane != null && state.failedPane === pane;
-      const showApp = opened || failed;
-      setText('title', t.title);
-      close.setAttribute('aria-label', t.close);
-      permissions.replaceChildren(...state.permissions.map(item => {
-        const row = document.createElement('li');
-        row.className = item.status === 'granted' ? 'granted' : '';
-        row.textContent = `${item.status === 'granted' ? '✓' : '○'} ${t[item.pane]}`;
-        return row;
-      }));
-      permissions.hidden = state.permissions.length < 2;
-      setText('heading', pane ? t[pane] : t.done);
-      setText('description', pane ? t.why[pane] : t.doneDetail);
-      setText('app-name', `${state.appName}.app`);
-      app.setAttribute('aria-label', `${t.reveal}: ${state.appName}`);
-      icon.hidden = !state.icon;
-      if (state.icon) icon.src = state.icon;
-      app.hidden = !showApp;
-      app.draggable = showApp && Boolean(state.icon);
-      setText('hint', !showApp ? '' : pane === 'screen' ? `${t.drop} ${t.restart}` : t.drop);
-      setText('status', failed ? t.failed : opened ? t.waiting : '');
-      settings.textContent = opened ? t.reopen : t.settings;
-      settings.hidden = !pane;
-      main.hidden = false;
+      do {
+        rerun = false;
+        const state: PermissionGuideState = await ipcRenderer.invoke('permission-guide:status');
+        const key = JSON.stringify(state);
+        if (key === previous) continue;
+        previous = key;
+        const t = copy[state.language];
+        document.documentElement.lang = state.language === 'zh' ? 'zh-CN' : 'en';
+        pending = state.permissions.find(item => item.status !== 'granted');
+        const pane = pending?.pane;
+        const opened = pane != null && state.openedPane === pane;
+        const failed = pane != null && state.failedPane === pane;
+        const showApp = opened || failed;
+        setText('title', t.title);
+        close.setAttribute('aria-label', t.close);
+        permissions.replaceChildren(...state.permissions.map(item => {
+          const row = document.createElement('li');
+          row.className = item.status === 'granted' ? 'granted' : '';
+          row.textContent = `${item.status === 'granted' ? '✓' : '○'} ${t[item.pane]}`;
+          return row;
+        }));
+        permissions.hidden = state.permissions.length < 2;
+        setText('heading', pane ? t[pane] : t.done);
+        setText('description', pane ? t.why[pane] : t.doneDetail);
+        setText('app-name', `${state.appName}.app`);
+        app.setAttribute('aria-label', `${t.reveal}: ${state.appName}`);
+        icon.hidden = !state.icon;
+        if (state.icon) icon.src = state.icon;
+        app.hidden = !showApp;
+        app.draggable = showApp && Boolean(state.icon);
+        setText('hint', !showApp ? '' : pane === 'screen' ? `${t.drop} ${t.restart}` : t.drop);
+        setText('status', failed ? t.failed : opened ? t.waiting : '');
+        settings.textContent = opened ? t.reopen : t.settings;
+        settings.hidden = !pane;
+        main.hidden = false;
+      } while (rerun);
     } catch {
       // The window may close between scheduling a refresh and reading status.
     } finally { running = false; }

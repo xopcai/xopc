@@ -762,7 +762,7 @@ app.whenReady().then(async () => {
   registerAgentIpc(ipcMain);
   registerBrowserIpc(ipcMain, () => mainWindow, embeddedBrowserService);
   registerTerminalIpc(ipcMain);
-  registerPermissionGuideIpc(ipcMain, () => mainWindow);
+  const permissionGuide = registerPermissionGuideIpc(ipcMain, () => mainWindow);
   registerSystemSettingsIpc(ipcMain, {
     onLanguageChanged: (language) => {
       refreshElectronMenus(language);
@@ -833,6 +833,7 @@ app.whenReady().then(async () => {
     focusOrCreateMainWindow,
     getGatewayTarget: () => gatewayCoordinator.getActiveGateway(),
     assertMainRenderer,
+    openPermissionGuide: permissionGuide.open,
     disableSandbox: win32DisableSandbox,
   });
   screenshotManager.registerIpc();

@@ -118,6 +118,35 @@ struct GatewayModelsTests {
         }
     }
 
+    @Test func localizesPairingCopyAndErrorsAcrossLocales() {
+        let chinese = Locale(identifier: "zh-Hans")
+        let english = Locale(identifier: "en")
+        let keys = [
+            "pair_title", "pair_hint", "pair_scan", "pair_scanner_hint",
+            "pair_manual", "pair_manual_title", "pair_manual_hint", "pair_link_placeholder",
+            "pair_connect", "pair_help", "pair_help_title", "pair_help_steps",
+            "pair_ready", "pair_requirement", "pair_waiting", "pair_approve_hint",
+            "pair_compare", "pair_connecting", "pair_connecting_hint",
+            "pair_error_expired", "pair_error_rejected", "pair_error_identity",
+            "pair_error_link", "pair_error_retry", "pair_error_missing_credentials",
+            "pair_error_auth_denied", "pair_error_keychain"
+        ]
+        for key in keys {
+            let zhValue = AppLocalization.string(key, locale: chinese)
+            let enValue = AppLocalization.string(key, locale: english)
+            #expect(zhValue != key, "Missing zh-Hans localization for \(key)")
+            #expect(enValue != key, "Missing en localization for \(key)")
+            #expect(!zhValue.isEmpty)
+            #expect(!enValue.isEmpty)
+        }
+        #expect(AppLocalization.string("pair_title", locale: chinese) == "连接工作电脑")
+        #expect(AppLocalization.string("pair_scan", locale: chinese) == "扫码连接")
+        #expect(AppLocalization.string("pair_manual", locale: chinese) == "使用配对链接")
+        #expect(AppLocalization.string("pair_help", locale: chinese) == "还没安装？")
+        #expect(AppLocalization.string("pair_error_retry", locale: chinese) == "暂时无法连接，请确认电脑在线后重试。")
+        #expect(AppLocalization.string("pair_error_retry", locale: english) == "Could not connect. Check that your computer is online and try again.")
+    }
+
     @Test func signsTheGatewayContractCanonicalPairingBody() throws {
         let body: [String: Any] = [
             "gatewayId": "gateway", "requestId": "request", "pairingToken": "token",

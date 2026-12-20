@@ -580,134 +580,236 @@ private struct ProbeLabel: View {
 
 struct GatewayProfileEditor: View {
     @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.locale) private var locale
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onPair: (String, @escaping @MainActor (String) -> Void) async throws -> Void
     let canCancel: Bool
-    let onManage: (() -> Void)?
+    let onOpenSettings: (() -> Void)?
 
-    @Environment(\.dismiss) private var dismiss
     @State private var link = ""
     @State private var showingScanner = false
     @State private var showingManualEntry = false
+    @State private var showingHelp = false
     @State private var isPairing = false
     @State private var confirmationCode = ""
     @State private var errorMessage: String?
     @State private var pairingTask: Task<Void, Never>?
+    @FocusState private var linkFocused: Bool
 
     init(
         onPair: @escaping (String, @escaping @MainActor (String) -> Void) async throws -> Void,
         canCancel: Bool = true,
-        onManage: (() -> Void)? = nil
+        onOpenSettings: (() -> Void)? = nil
     ) {
         self.onPair = onPair
         self.canCancel = canCancel
-        self.onManage = onManage
+        self.onOpenSettings = onOpenSettings
+    }
+
+    private var isSecondaryHeader: Bool {
+        showingManualEntry || showingHelp || canCancel
+    }
+
+    private var trimmedLink: String {
+        link.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var headingText: String {
+        if isPairing {
+            return localized(confirmationCode.isEmpty ? "pair_connecting" : "pair_waiting")
+        }
+        if showingHelp {
+            return localized("pair_help_title")
+        }
+        if showingManualEntry {
+            return localized("pair_manual_title")
+        }
+        return localized("pair_title")
+    }
+
+    private var subtitleText: String {
+        if isPairing {
+            return localized(confirmationCode.isEmpty ? "pair_connecting_hint" : "pair_approve_hint")
+        }
+        if showingHelp {
+            return localized("pair_help_steps")
+        }
+        if showingManualEntry {
+            return localized("pair_manual_hint")
+        }
+        return localized("pair_hint")
+    }
+
+    private func localized(_ key: String) -> String {
+        AppLocalization.string(key, locale: locale)
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    Text(isPairing ? "等待电脑确认" : "连接你的 Gateway")
-                        .font(.largeTitle.bold())
-                    Text(isPairing
-                        ? "请在电脑上核对并批准这台 iPhone 的连接请求。"
-                        : "在电脑的 xopc 中打开设备配对，扫描二维码即可连接。")
-                        .foregroundStyle(.secondary)
-
-                    if !confirmationCode.isEmpty {
-                        VStack(spacing: 10) {
-                            Text(confirmationCode)
-                                .font(.largeTitle.weight(.semibold))
-                                .fontDesign(.rounded)
-                                .tracking(5)
-                            Text("确认电脑上显示相同的核对码后批准连接。")
-                                .mobileTextStyle(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(24)
-                        .background(Color.secondary.opacity(0.1), in: .rect(cornerRadius: 18))
+        VStack(spacing: 0) {
+            GatewayPairingHeader(
+                isSecondaryHeader: isSecondaryHeader,
+                canCancel: canCancel,
+                showingSecondaryPage: showingManualEntry || showingHelp,
+                disabled: isPairing || showingScanner,
+                onBack: handleBack,
+                onOpenSettings: onOpenSettings.map { action in { linkFocused = false; action() } }
+            )
+            GeometryReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        pairingIntro
+                        Spacer(minLength: 32)
+                        GatewayPairingActions(
+                            isPairing: isPairing,
+                            hasConfirmationCode: !confirmationCode.isEmpty,
+                            showingHelp: showingHelp,
+                            showingManualEntry: showingManualEntry,
+                            showingScanner: showingScanner,
+                            canSubmitManual: !trimmedLink.isEmpty,
+                            onCancelPairing: cancelPairing,
+                            onReadyFromHelp: closeSecondary,
+                            onSubmitManual: { linkFocused = false; connect() },
+                            onScan: {
+                                errorMessage = nil
+                                linkFocused = false
+                                showingScanner = true
+                            },
+                            onOpenManual: {
+                                MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                                    errorMessage = nil
+                                    showingManualEntry = true
+                                }
+                            },
+                            onOpenHelp: {
+                                MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                                    errorMessage = nil
+                                    showingHelp = true
+                                }
+                            }
+                        )
                     }
-
-                    if let errorMessage {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .mobileTextStyle(.footnote)
-                            .foregroundStyle(.red)
-                            .accessibilityIdentifier("gateway-pairing-error")
-                    }
-
-                    if isPairing {
-                        ProgressView("正在等待批准…")
-                            .frame(maxWidth: .infinity)
-                    } else if showingManualEntry {
-                        TextField("粘贴电脑生成的连接链接", text: $link, axis: .vertical)
-                            .lineLimit(3 ... 5)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .padding(14)
-                            .background(Color.secondary.opacity(0.1), in: .rect(cornerRadius: 14))
-                            .accessibilityIdentifier("gateway-pairing-link")
-                        Button("连接 Gateway") { connect() }
-                            .accessibilityIdentifier("gateway-pairing-submit")
-                            .buttonStyle(.borderedProminent)
-                            .frame(maxWidth: .infinity)
-                            .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        Button("返回扫码") { showingManualEntry = false }
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        Button {
-                            errorMessage = nil
-                            showingScanner = true
-                        } label: {
-                            Label("扫描连接二维码", systemImage: "qrcode.viewfinder")
-                                .foregroundStyle(mobileTheme.onAction)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("gateway-pairing-scan")
-                        Button("粘贴连接链接") { showingManualEntry = true }
-                            .frame(maxWidth: .infinity)
-                            .accessibilityIdentifier("gateway-pairing-manual")
-                    }
+                    .padding(.horizontal, 24)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .top)
                 }
+                .scrollIndicators(.hidden)
+                .scrollDismissesKeyboard(.interactively)
+            }
+        }
+        .background(mobileTheme.canvas.ignoresSafeArea())
+        .interactiveDismissDisabled(isPairing)
+        .onDisappear { pairingTask?.cancel() }
+        .task {
+            if !canCancel, let pending = GatewayPairingService.shared.pendingLink() {
+                link = pending
+                connect()
+            }
+        }
+        .fullScreenCover(isPresented: $showingScanner) {
+            GatewayQRScannerSheet(
+                onScan: { value in
+                    showingScanner = false
+                    link = value
+                    connect()
+                },
+                onCancel: { showingScanner = false }
+            )
+        }
+    }
+
+    private var pairingIntro: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(headingText)
+                .font(.largeTitle.bold())
+                .foregroundStyle(mobileTheme.foreground)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("gateway-pairing-title")
+            Text(subtitleText)
+                .font(.body)
+                .lineSpacing(6)
+                .foregroundStyle(mobileTheme.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if !confirmationCode.isEmpty {
+                VStack(spacing: 12) {
+                    Text(confirmationCode)
+                        .font(.largeTitle.weight(.medium))
+                        .fontDesign(.rounded)
+                        .tracking(6)
+                        .foregroundStyle(mobileTheme.foreground)
+                        .accessibilityIdentifier("gateway-pairing-confirmation-code")
+                    Text(localized("pair_compare"))
+                        .mobileTextStyle(.footnote)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
                 .padding(24)
+                .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(20)))
+                .padding(.top, 16)
             }
-            .navigationTitle(canCancel ? "添加 Gateway" : "连接 Gateway")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if canCancel {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") {
-                            pairingTask?.cancel()
-                            Task { try? await GatewayPairingService.shared.cancelPending() }
-                            dismiss()
+
+            if showingManualEntry, !isPairing {
+                TextField(localized("pair_link_placeholder"), text: $link, axis: .vertical)
+                    .lineLimit(4 ... 6)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($linkFocused)
+                    .padding(16)
+                    .frame(minHeight: 112, alignment: .topLeading)
+                    .background(mobileTheme.input, in: .rect(cornerRadius: mobileTheme.corner(16)))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .contentShape(.rect(cornerRadius: mobileTheme.corner(16)))
+                    .onTapGesture { linkFocused = true }
+                    .accessibilityIdentifier("gateway-pairing-link")
+                    .onChange(of: link) { _, _ in
+                        if errorMessage != nil {
+                            errorMessage = nil
                         }
                     }
-                } else if let onManage {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(action: onManage) { Label("Gateway 管理", systemImage: "link") }
-                    }
-                }
             }
-            .interactiveDismissDisabled(isPairing)
-            .onDisappear { pairingTask?.cancel() }
-            .task {
-                if let pending = GatewayPairingService.shared.pendingLink() {
-                    link = pending
-                    showingManualEntry = true
-                }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .mobileTextStyle(.secondary)
+                    .foregroundStyle(mobileTheme.danger)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
+                    .accessibilityIdentifier("gateway-pairing-error")
             }
-            .sheet(isPresented: $showingScanner) {
-                GatewayQRScannerSheet(
-                    onScan: { value in
-                        showingScanner = false
-                        link = value
-                        connect()
-                    },
-                    onCancel: { showingScanner = false }
-                )
-                .mobileSheetPreset(.large)
-            }
+        }
+        .padding(.top, 40)
+        .padding(.bottom, 32)
+    }
+
+    private func handleBack() {
+        guard !isPairing, !showingScanner else { return }
+        if showingManualEntry || showingHelp {
+            closeSecondary()
+        } else if canCancel {
+            cancelPairing()
+        }
+    }
+
+    private func closeSecondary() {
+        linkFocused = false
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+            showingManualEntry = false
+            showingHelp = false
+            errorMessage = nil
+        }
+    }
+
+    private func cancelPairing() {
+        linkFocused = false
+        pairingTask?.cancel()
+        pairingTask = nil
+        isPairing = false
+        confirmationCode = ""
+        errorMessage = nil
+        Task { try? await GatewayPairingService.shared.cancelPending() }
+        if canCancel {
+            dismiss()
         }
     }
 
@@ -716,22 +818,210 @@ struct GatewayProfileEditor: View {
         isPairing = true
         errorMessage = nil
         confirmationCode = ""
+        let targetLink = link
         pairingTask = Task {
             do {
-                try await onPair(link) { confirmationCode = $0 }
+                try await onPair(targetLink) { confirmationCode = $0 }
                 try Task.checkCancellation()
                 dismiss()
             } catch is CancellationError {
+            } catch let pairingError as GatewayPairingError {
+                errorMessage = pairingError.localizedDescription
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = localized("pair_error_retry")
             }
             isPairing = false
+            confirmationCode = ""
             pairingTask = nil
         }
     }
 }
 
+private struct GatewayPairingHeader: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.locale) private var locale
+    let isSecondaryHeader: Bool
+    let canCancel: Bool
+    let showingSecondaryPage: Bool
+    let disabled: Bool
+    let onBack: () -> Void
+    let onOpenSettings: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if isSecondaryHeader {
+                Button(action: onBack) {
+                    Image(systemName: "chevron.backward")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .frame(width: 44, height: 44)
+                        .background(mobileTheme.panel, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(disabled)
+                .opacity(disabled ? MobileDesignTokens.disabledOpacity : 1)
+                .accessibilityIdentifier("gateway-pairing-back")
+                .accessibilityLabel(AppLocalization.string(showingSecondaryPage ? "返回" : "取消", locale: locale))
+            } else {
+                Image("LaunchLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 32, height: 32)
+                    .accessibilityHidden(true)
+                Text("xopc")
+                    .font(.title2.weight(.medium))
+                    .foregroundStyle(mobileTheme.foreground)
+            }
+            Spacer(minLength: 0)
+            if !canCancel, let onOpenSettings {
+                Button(action: onOpenSettings) {
+                    Image("SettingsSliders")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 22, height: 22)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(disabled)
+                .opacity(disabled ? MobileDesignTokens.disabledOpacity : 1)
+                .accessibilityIdentifier("gateway-pairing-settings")
+                .accessibilityLabel(AppLocalization.string("设置", locale: locale))
+            }
+        }
+        .frame(height: 56)
+        .padding(.leading, 24)
+        .padding(.trailing, 16)
+    }
+}
+
+private struct GatewayPairingActions: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.locale) private var locale
+    let isPairing: Bool
+    let hasConfirmationCode: Bool
+    let showingHelp: Bool
+    let showingManualEntry: Bool
+    let showingScanner: Bool
+    let canSubmitManual: Bool
+    let onCancelPairing: () -> Void
+    let onReadyFromHelp: () -> Void
+    let onSubmitManual: () -> Void
+    let onScan: () -> Void
+    let onOpenManual: () -> Void
+    let onOpenHelp: () -> Void
+
+    private func localized(_ key: String) -> String {
+        AppLocalization.string(key, locale: locale)
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if isPairing {
+                if !hasConfirmationCode {
+                    ProgressView()
+                        .tint(mobileTheme.action)
+                        .padding(.bottom, 8)
+                        .accessibilityIdentifier("gateway-pairing-progress")
+                }
+                Button(action: onCancelPairing) {
+                    Text(localized("取消"))
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(mobileTheme.input, in: .rect(cornerRadius: mobileTheme.corner(16)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("gateway-pairing-cancel")
+            } else if showingHelp {
+                Button(action: onReadyFromHelp) {
+                    Text(localized("pair_ready"))
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(mobileTheme.onAction)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 52)
+                        .background(mobileTheme.action, in: .rect(cornerRadius: mobileTheme.corner(16)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("gateway-pairing-ready")
+            } else if showingManualEntry {
+                Button(action: onSubmitManual) {
+                    Text(localized("pair_connect"))
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(mobileTheme.onAction)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 52)
+                        .background(mobileTheme.action, in: .rect(cornerRadius: mobileTheme.corner(16)))
+                        .opacity(canSubmitManual ? 1 : MobileDesignTokens.disabledOpacity)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSubmitManual)
+                .accessibilityIdentifier("gateway-pairing-submit")
+            } else {
+                Button(action: onScan) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "qrcode.viewfinder")
+                            .font(.title3.weight(.medium))
+                        Text(localized("pair_scan"))
+                            .font(.body.weight(.medium))
+                    }
+                    .foregroundStyle(mobileTheme.onAction)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(mobileTheme.action, in: .rect(cornerRadius: mobileTheme.corner(16)))
+                }
+                .buttonStyle(.plain)
+                .disabled(showingScanner)
+                .accessibilityIdentifier("gateway-pairing-scan")
+
+                Button(action: onOpenManual) {
+                    Text(localized("pair_manual"))
+                        .font(.body)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                }
+                .buttonStyle(.plain)
+                .disabled(showingScanner)
+                .accessibilityIdentifier("gateway-pairing-manual")
+
+                Button(action: onOpenHelp) {
+                    Text(localized("pair_help"))
+                        .mobileTextStyle(.secondary)
+                        .foregroundStyle(mobileTheme.tertiary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                }
+                .buttonStyle(.plain)
+                .disabled(showingScanner)
+                .accessibilityIdentifier("gateway-pairing-help")
+            }
+
+            Text(localized("pair_requirement"))
+                .mobileTextStyle(.caption)
+                .foregroundStyle(mobileTheme.tertiary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 20)
+        }
+        .padding(.bottom, 24)
+    }
+}
+
+private enum GatewayScannerCameraState {
+    case loading
+    case ready
+    case unavailable
+    case denied
+}
+
 private struct GatewayQRScannerSheet: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.locale) private var locale
     let onScan: (String) -> Void
     let onCancel: () -> Void
 
@@ -739,22 +1029,88 @@ private struct GatewayQRScannerSheet: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var isDecodingImage = false
     @State private var imageError: String?
+    @State private var cameraState: GatewayScannerCameraState = .loading
+
+    private func localized(_ key: String) -> String {
+        AppLocalization.string(key, locale: locale)
+    }
 
     var body: some View {
-        NavigationStack {
-            ZStack(alignment: .bottom) {
-                GatewayQRScanner { value in
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            GatewayQRScanner(
+                onScan: { value in
                     guard !isDecodingImage else { return }
                     onScan(value)
+                },
+                onCameraStateChange: { state in
+                    cameraState = state
                 }
-                .ignoresSafeArea(edges: .bottom)
+            )
+            .ignoresSafeArea()
+
+            if cameraState == .ready {
+                RoundedRectangle(cornerRadius: mobileTheme.corner(24))
+                    .stroke(mobileTheme.action, lineWidth: 3)
+                    .frame(width: 260, height: 260)
+                    .allowsHitTesting(false)
+            } else if cameraState == .unavailable || cameraState == .denied {
+                Text(localized(
+                    cameraState == .unavailable
+                        ? "当前设备没有可用相机，可从下方选择本地图片或相册扫描二维码。"
+                        : "请允许相机访问，或从下方选择本地图片或相册扫描二维码。"
+                ))
+                .font(.body)
+                .foregroundStyle(.white.opacity(0.9))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+            }
+
+            VStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 12) {
+                    Button(action: onCancel) {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(.black.opacity(0.48), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("gateway-scanner-close")
+                    .accessibilityLabel(localized("取消"))
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(localized("pair_scan"))
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                        Text(localized("pair_scanner_hint"))
+                            .mobileTextStyle(.footnote)
+                            .foregroundStyle(.white.opacity(0.82))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
+                .background(
+                    LinearGradient(
+                        colors: [.black.opacity(0.64), .black.opacity(0)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .ignoresSafeArea(edges: .top)
+                )
+
+                Spacer()
 
                 VStack(spacing: 12) {
                     if isDecodingImage {
                         HStack(spacing: 10) {
                             ProgressView()
                                 .tint(.white)
-                            Text("正在识别图片中的二维码…")
+                            Text(localized("正在识别图片中的二维码…"))
                                 .font(.footnote)
                                 .foregroundStyle(.white)
                         }
@@ -796,37 +1152,28 @@ private struct GatewayQRScannerSheet: View {
                     .padding(.bottom, 28)
                 }
             }
-            .navigationTitle("扫描连接二维码")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { onCancel() }
-                }
-            }
-            .fileImporter(
-                isPresented: $showingFileImporter,
-                allowedContentTypes: [.image]
-            ) { result in
-                switch result {
-                case let .success(url):
-                    decodeImage {
-                        GatewayQRImageDecoder.decode(
-                            fileURL: url,
-                            prefer: GatewayQRImageDecoder.isValidPairingInvitation
-                        )
-                    }
-                case .failure:
-                    imageError = AppLocalization.string(
-                        "无法读取所选图片，请重新选择或使用相机扫码。",
-                        locale: AppLocalization.selectedLocale
+        }
+        .preferredColorScheme(.dark)
+        .fileImporter(
+            isPresented: $showingFileImporter,
+            allowedContentTypes: [.image]
+        ) { result in
+            switch result {
+            case let .success(url):
+                decodeImage {
+                    GatewayQRImageDecoder.decode(
+                        fileURL: url,
+                        prefer: GatewayQRImageDecoder.isValidPairingInvitation
                     )
                 }
+            case .failure:
+                imageError = localized("无法读取所选图片，请重新选择或使用相机扫码。")
             }
-            .onChange(of: selectedPhotoItem) { _, item in
-                guard let item else { return }
-                selectedPhotoItem = nil
-                decodePhotoItem(item)
-            }
+        }
+        .onChange(of: selectedPhotoItem) { _, item in
+            guard let item else { return }
+            selectedPhotoItem = nil
+            decodePhotoItem(item)
         }
     }
 
@@ -866,10 +1213,7 @@ private struct GatewayQRScannerSheet: View {
 
     private func handleDecoded(_ decoded: String?) {
         guard let decoded, !decoded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            imageError = AppLocalization.string(
-                "未在所选图片中识别到二维码，请重新选择或使用相机扫码。",
-                locale: AppLocalization.selectedLocale
-            )
+            imageError = localized("未在所选图片中识别到二维码，请重新选择或使用相机扫码。")
             return
         }
         onScan(decoded)
@@ -896,10 +1240,12 @@ private struct GatewayScannerCircleAction: View {
 
 private struct GatewayQRScanner: UIViewControllerRepresentable {
     let onScan: (String) -> Void
+    let onCameraStateChange: (GatewayScannerCameraState) -> Void
 
     func makeUIViewController(context _: Context) -> ScannerController {
         let controller = ScannerController()
         controller.onScan = onScan
+        controller.onCameraStateChange = onCameraStateChange
         return controller
     }
 
@@ -907,6 +1253,7 @@ private struct GatewayQRScanner: UIViewControllerRepresentable {
 
     final class ScannerController: UIViewController, @preconcurrency AVCaptureMetadataOutputObjectsDelegate {
         var onScan: ((String) -> Void)?
+        var onCameraStateChange: ((GatewayScannerCameraState) -> Void)?
         private nonisolated(unsafe) let session = AVCaptureSession()
         private var didScan = false
 
@@ -915,33 +1262,23 @@ private struct GatewayQRScanner: UIViewControllerRepresentable {
             view.backgroundColor = .black
             Task { @MainActor in
                 let permission = await AVCaptureDevice.requestAccess(for: .video)
-                guard permission, let camera = AVCaptureDevice.default(for: .video),
+                guard permission else {
+                    onCameraStateChange?(.denied)
+                    return
+                }
+                guard let camera = AVCaptureDevice.default(for: .video),
                       let input = try? AVCaptureDeviceInput(device: camera),
                       session.canAddInput(input)
                 else {
-                    let message = UILabel()
-                    message.text = AppLocalization.string(
-                        permission
-                            ? "当前设备没有可用相机，可从下方选择本地图片或相册扫描二维码。"
-                            : "请允许相机访问，或从下方选择本地图片或相册扫描二维码。",
-                        locale: AppLocalization.selectedLocale
-                    )
-                    message.textColor = .white
-                    message.textAlignment = .center
-                    message.numberOfLines = 0
-                    message.translatesAutoresizingMaskIntoConstraints = false
-                    view.addSubview(message)
-                    NSLayoutConstraint.activate([
-                        message.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                        message.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-                        message.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
-                        message.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -24)
-                    ])
+                    onCameraStateChange?(.unavailable)
                     return
                 }
                 session.addInput(input)
                 let output = AVCaptureMetadataOutput()
-                guard session.canAddOutput(output) else { return }
+                guard session.canAddOutput(output) else {
+                    onCameraStateChange?(.unavailable)
+                    return
+                }
                 session.addOutput(output)
                 output.setMetadataObjectsDelegate(self, queue: .main)
                 output.metadataObjectTypes = [.qr]
@@ -949,6 +1286,7 @@ private struct GatewayQRScanner: UIViewControllerRepresentable {
                 preview.videoGravity = .resizeAspectFill
                 preview.frame = view.bounds
                 view.layer.addSublayer(preview)
+                onCameraStateChange?(.ready)
                 DispatchQueue.global(qos: .userInitiated).async { self.session.startRunning() }
             }
         }

@@ -226,16 +226,28 @@ enum GatewayPairingError: LocalizedError {
     case keychain(OSStatus)
 
     var errorDescription: String? {
+        let locale = AppLocalization.selectedLocale
         switch self {
-        case .invalidInvitation: "二维码或连接链接无效，或已过期。"
-        case .identityMismatch: "Gateway 身份验证失败，请重新扫码。"
-        case .noVerifiedRoute: "无法连接并验证 Gateway，请检查电脑网络。"
-        case .rejected: "电脑端拒绝了连接请求。"
-        case .expired: "连接请求已过期，请在电脑上重新生成二维码。"
-        case .invalidResponse: "Gateway 返回了无效的配对响应。"
-        case .missingCredentials: "设备凭据已丢失，请重新扫码连接。"
-        case .authenticationDenied: "设备连接已被 Gateway 拒绝，请重新扫码连接。"
-        case let .keychain(status): "无法保存设备凭据（钥匙串错误 \(status)）。"
+        case .invalidInvitation:
+            return AppLocalization.string("pair_error_link", locale: locale)
+        case .identityMismatch:
+            return AppLocalization.string("pair_error_identity", locale: locale)
+        case .noVerifiedRoute, .invalidResponse:
+            return AppLocalization.string("pair_error_retry", locale: locale)
+        case .rejected:
+            return AppLocalization.string("pair_error_rejected", locale: locale)
+        case .expired:
+            return AppLocalization.string("pair_error_expired", locale: locale)
+        case .missingCredentials:
+            return AppLocalization.string("pair_error_missing_credentials", locale: locale)
+        case .authenticationDenied:
+            return AppLocalization.string("pair_error_auth_denied", locale: locale)
+        case let .keychain(status):
+            return String(
+                format: AppLocalization.string("pair_error_keychain", locale: locale),
+                locale: locale,
+                Int64(status)
+            )
         }
     }
 }

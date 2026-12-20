@@ -42,10 +42,18 @@ export function applicationBundle(executable: string): string | undefined {
   if (statSync(bundle, { throwIfNoEntry: false })?.isDirectory()) return bundle;
 }
 
-export function registerPermissionGuideIpc(ipc: IpcMain, getMainWindow: () => BrowserWindow | null): void {
+export type PermissionGuideController = {
+  open: (target: PermissionGuideTarget) => Promise<{ ok: boolean }>;
+};
+
+export function registerPermissionGuideIpc(
+  ipc: IpcMain,
+  getMainWindow: () => BrowserWindow | null,
+): PermissionGuideController {
   if (process.platform !== 'darwin') {
-    ipc.handle('permission-guide:open', () => ({ ok: false }));
-    return;
+    const unsupported = async (): Promise<{ ok: boolean }> => ({ ok: false });
+    ipc.handle('permission-guide:open', unsupported);
+    return { open: unsupported };
   }
 
   let guide: GuideWindow | undefined;
@@ -69,14 +77,15 @@ export function registerPermissionGuideIpc(ipc: IpcMain, getMainWindow: () => Br
     current.failedPane = opened ? undefined : pane;
   }
 
-  ipc.handle('permission-guide:open', async (event, target: unknown) => {
+  async function open(target: PermissionGuideTarget): Promise<{ ok: boolean }> {
     const main = getMainWindow();
-    assertMainRenderer(event, main);
-    if (target !== 'accessibility' && target !== 'screen' && target !== 'fullDisk') {
-      return { ok: false };
-    }
-    if (!guide) {
-      const { workArea } = screen.getDisplayMatching(main!.getBounds());
+    if (!guide || guide.window.isDestroyed()) {
+      const display = main && !main.isDestroyed()
+        ? screen.getDisplayMatching(main.getBounds())
+        : typeof screen.getCursorScreenPoint === 'function'
+          ? screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+          : screen.getPrimaryDisplay();
+      const { workArea } = display;
       const width = Math.min(390, workArea.width - 16);
       const height = Math.min(320, workArea.height - 16);
       const window = new BrowserWindow({
@@ -90,6 +99,10 @@ export function registerPermissionGuideIpc(ipc: IpcMain, getMainWindow: () => Br
         },
       });
       window.setAlwaysOnTop(true, 'floating');
+      window.setVisibleOnAllWorkspaces?.(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
       window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       window.webContents.on('will-navigate', event => event.preventDefault());
       window.on('closed', () => { if (guide?.window === window) guide = undefined; });
@@ -109,6 +122,7 @@ export function registerPermissionGuideIpc(ipc: IpcMain, getMainWindow: () => Br
       if (current.window.isDestroyed()) return { ok: false };
       if (current.request !== request) return { ok: true };
       current.window.webContents.send('permission-guide:refresh');
+      if (current.window.isMinimized?.()) current.window.restore();
       if (current.openedPane) current.window.showInactive();
       else current.window.show();
       return { ok: true };
@@ -116,6 +130,15 @@ export function registerPermissionGuideIpc(ipc: IpcMain, getMainWindow: () => Br
       if (current.request === request && !current.window.isDestroyed()) current.window.destroy();
       return { ok: false };
     }
+  }
+
+  ipc.handle('permission-guide:open', async (event, target: unknown) => {
+    const main = getMainWindow();
+    assertMainRenderer(event, main);
+    if (target !== 'accessibility' && target !== 'screen' && target !== 'fullDisk') {
+      return { ok: false };
+    }
+    return open(target);
   });
 
   ipc.handle('permission-guide:status', async (event): Promise<PermissionGuideState> => {
@@ -143,4 +166,6 @@ export function registerPermissionGuideIpc(ipc: IpcMain, getMainWindow: () => Br
       // Invalid senders or a window closing during drag cannot start a native operation.
     }
   });
+
+  return { open };
 }

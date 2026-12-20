@@ -1364,10 +1364,12 @@ final class ParityAcceptanceUITests: XCTestCase {
         capture("26-gateway-management")
         app.buttons["添加"].tap()
         XCTAssertTrue(app.buttons["gateway-pairing-scan"].waitForExistence(timeout: 5))
-        app.buttons["粘贴连接链接"].tap()
+        app.buttons["gateway-pairing-manual"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["gateway-pairing-link"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.textFields["访问令牌"].exists)
-        app.buttons["取消"].tap()
+        app.buttons["gateway-pairing-back"].tap()
+        XCTAssertTrue(app.buttons["gateway-pairing-scan"].waitForExistence(timeout: 5))
+        app.buttons["gateway-pairing-back"].tap()
         let gatewayProfile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "gateway-profile-")).firstMatch
         if gatewayProfile.waitForExistence(timeout: 5) {
             gatewayProfile.tap()
@@ -2337,7 +2339,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["网关管理"].waitForExistence(timeout: 5))
         app.buttons["添加"].tap()
         XCTAssertTrue(app.buttons["gateway-pairing-scan"].waitForExistence(timeout: 5))
-        app.buttons["取消"].tap()
+        app.buttons["gateway-pairing-back"].tap()
         XCTAssertTrue(app.navigationBars["网关管理"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
         XCTAssertTrue(gateway.waitForExistence(timeout: 5))

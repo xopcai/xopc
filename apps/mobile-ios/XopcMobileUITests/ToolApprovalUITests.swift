@@ -22,8 +22,8 @@ import XCTest
         if !app.buttons["chat-header-sidebar"].waitForExistence(timeout: 5) {
             let setup = try await request(lab, "/lab/pair", method: "POST")
             let link = try XCTUnwrap((setup["setup"] as? [String: Any])?["universalLink"] as? String)
-            let paste = app.buttons["粘贴连接链接"]
-            if paste.exists {
+            let paste = app.buttons["gateway-pairing-manual"]
+            if paste.waitForExistence(timeout: 3) {
                 paste.tap()
             }
             let field = app.descendants(matching: .any)["gateway-pairing-link"]
