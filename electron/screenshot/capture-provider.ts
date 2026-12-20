@@ -10,7 +10,6 @@ import { app, desktopCapturer, nativeImage, screen, type BrowserWindow, type Dis
 
 import { createLogger } from '../../src/utils/logger.js';
 
-import { openMacosPrivacyPane } from '../ipc/privacy-deep-links.js';
 import { rawMediaAccessStatus } from '../ipc/shell-permission-gates.js';
 import { resolveVoiceInputHotkeyHelperPath } from '../voice-input-hotkey.js';
 
@@ -361,7 +360,6 @@ export async function captureDesktopFrames(options: {
   if (process.platform === 'darwin') {
     const status = rawMediaAccessStatus('screen');
     if (status === 'denied' || status === 'restricted') {
-      await openMacosPrivacyPane('screen');
       return { status: 'permission_denied', frames: [], windows: [], isWayland: false };
     }
 
@@ -376,7 +374,6 @@ export async function captureDesktopFrames(options: {
       imagesByDisplay = await captureMacFallbackFiles(displays, signal);
     }
     if (imagesByDisplay.size === 0 && rawMediaAccessStatus('screen') !== 'granted') {
-      await openMacosPrivacyPane('screen');
       return { status: 'permission_denied', frames: [], windows: [], isWayland: false };
     }
 

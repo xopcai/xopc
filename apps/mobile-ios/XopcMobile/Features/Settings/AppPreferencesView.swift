@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import SwiftUI
 
 struct AppSettingsView: View {
@@ -122,6 +123,103 @@ struct AppSettingsView: View {
         .mobilePageTitle(Text(verbatim: AppLocalization.string("设置", locale: locale)))
         .onAppear {
             Task { await refreshCacheSummary() }
+        }
+    }
+
+    @MainActor
+    private func refreshCacheSummary() async {
+        guard !scanningCache else { return }
+        scanningCache = true
+        defer { scanningCache = false }
+        let snapshot = await MobileCacheManager.shared.scanUsage()
+        guard !Task.isCancelled else { return }
+        cacheTotalBytes = snapshot.totalBytes
+    }
+}
+
+struct DisconnectedSettingsView: View {
+    let configuration: GatewayConfiguration
+    let onOpenGatewaySettings: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @AppStorage(ChatAppearance.collapseLongMessagesKey) private var collapseLongMessages = ChatAppearance.defaultCollapseLongMessages
+    @State private var cacheTotalBytes: Int64?
+    @State private var scanningCache = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("连接与通知") {
+                    Button {
+                        onOpenGatewaySettings()
+                    } label: {
+                        Label("Gateway 管理", systemImage: "network")
+                    }
+                    .accessibilityLabel("Gateway 管理")
+                    .accessibilityIdentifier("settings-gateways")
+                }
+                Section("数据与分享") {
+                    NavigationLink {
+                        SettingsSectionView(configuration: configuration, section: .storage) { result in
+                            cacheTotalBytes = result.remainingBytes
+                        }
+                    } label: {
+                        LabeledContent {
+                            if let cacheTotalBytes {
+                                Text(MobileCacheFormatter.formatBytes(cacheTotalBytes))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                StorageSkeletonBar(width: 52, height: 14)
+                            }
+                        } label: {
+                            Label(AppLocalization.string("settings_storage_cache", locale: locale), systemImage: "internaldrive")
+                        }
+                    }
+                    .accessibilityIdentifier("settings-storage")
+                }
+                Section("偏好设置") {
+                    NavigationLink {
+                        SettingsSectionView(configuration: configuration, section: .language)
+                    } label: {
+                        Label("语言", systemImage: "globe")
+                    }
+                    NavigationLink {
+                        SettingsSectionView(configuration: configuration, section: .appearance)
+                    } label: {
+                        Label("外观", systemImage: "sun.max")
+                    }
+                    Toggle(isOn: $collapseLongMessages) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("折叠长消息", systemImage: "rectangle.compress.vertical")
+                            Text("历史消息超过一定行数时折叠显示")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("settings-collapse-long-messages")
+                }
+                Section("关于") {
+                    NavigationLink {
+                        SettingsSectionView(configuration: configuration, section: .about)
+                    } label: {
+                        Label("关于 xopc", systemImage: "info.circle")
+                    }
+                    .accessibilityIdentifier("settings-about")
+                }
+            }
+            .listSectionSpacing(16)
+            .mobilePageTitle(Text(verbatim: AppLocalization.string("设置", locale: locale)))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { MobileHeaderTextPill(title: "完成") }
+                        .buttonStyle(.plain)
+                }
+                .mobileTransparentToolbarItem()
+            }
+            .onAppear {
+                Task { await refreshCacheSummary() }
+            }
         }
     }
 

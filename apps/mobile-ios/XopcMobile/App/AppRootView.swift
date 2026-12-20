@@ -27,6 +27,7 @@ struct AppRootView: View {
     @State private var sessionReadTarget: AssistantReadTarget?
     @State private var assistantWorking = false
     @State private var settingsPresented = false
+    @State private var pairingSettingsPresented = false
     @State private var tabEditorRequest: BottomTabEditorRequest?
     @State private var sidebarOpen = false
     @StateObject private var sidebarStore = ChatSidebarStore()
@@ -143,7 +144,7 @@ struct AppRootView: View {
                     GatewayProfileEditor(
                         onPair: appState.pairGateway,
                         canCancel: false,
-                        onManage: appState.gatewayProfiles.isEmpty ? nil : { settingsPresented = true }
+                        onOpenSettings: { pairingSettingsPresented = true }
                     )
                 } else {
                     homeShell
@@ -187,6 +188,16 @@ struct AppRootView: View {
     private var rootPresentationShell: AnyView {
         AnyView(
             rootContentShell
+                .sheet(isPresented: $pairingSettingsPresented) {
+                    DisconnectedSettingsView(
+                        configuration: appState.gatewayConfiguration,
+                        onOpenGatewaySettings: {
+                            pairingSettingsPresented = false
+                            settingsPresented = true
+                        }
+                    )
+                    .mobileSheetPreset(.large)
+                }
                 .sheet(isPresented: $settingsPresented) {
                     GatewayProfilesView(
                         profiles: appState.gatewayProfiles,

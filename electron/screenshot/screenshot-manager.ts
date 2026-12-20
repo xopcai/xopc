@@ -21,7 +21,9 @@ import { writeTextAtomicSync } from '../../src/infra/write-file-atomic.js';
 import { createLogger } from '../../src/utils/logger.js';
 import { captureDesktopScreenshot } from '../desktop-screenshot.js';
 import type { DesktopGatewayTarget } from '../gateway/desktop-transport.js';
+import { openMacosPrivacyPane, openWinPrivacyPane } from '../ipc/privacy-deep-links.js';
 import { getElectronShellLanguage } from '../ipc/system-settings-ipc.js';
+import type { PermissionGuideTarget } from '../ipc/system-settings-types.js';
 import { loadPrivateRendererDocument } from '../private-renderer-document.js';
 
 import {
@@ -165,6 +167,7 @@ export interface ScreenshotManagerDeps {
   focusOrCreateMainWindow: () => void;
   getGatewayTarget: () => DesktopGatewayTarget | undefined;
   assertMainRenderer: (event: IpcMainInvokeEvent) => void;
+  openPermissionGuide?: (target: PermissionGuideTarget) => Promise<{ ok: boolean }>;
   disableSandbox?: boolean;
 }
 
@@ -601,6 +604,12 @@ export class ScreenshotManager {
         if (shouldHideMain && wasMainVisible && mainWin && !mainWin.isDestroyed()) {
           mainWin.show();
         }
+        if (process.platform === 'darwin') {
+          const guided = await this.deps.openPermissionGuide?.('screen').catch(() => ({ ok: false }));
+          if (guided?.ok) {
+            return { ok: false, reason: 'permission_denied' };
+          }
+        }
         const zh = this.language() === 'zh';
         void dialog.showMessageBox({
           type: 'info',
@@ -608,6 +617,19 @@ export class ScreenshotManager {
           detail: zh
             ? '请在系统设置 → 隐私与安全性 → 录屏与系统录音中允许 xopc，授权后即可使用框选标注截图。'
             : 'Enable xopc under System Settings → Privacy & Security → Screen Recording to capture and annotate your screen.',
+          buttons: [
+            zh ? '打开系统设置' : 'Open System Settings',
+            zh ? '取消' : 'Cancel',
+          ],
+          defaultId: 0,
+          cancelId: 1,
+        }).then((result) => {
+          if (result.response !== 0) return;
+          if (process.platform === 'darwin') {
+            void openMacosPrivacyPane('screen');
+          } else if (process.platform === 'win32') {
+            void openWinPrivacyPane('screen');
+          }
         }).catch(() => undefined);
         return { ok: false, reason: 'permission_denied' };
       }
