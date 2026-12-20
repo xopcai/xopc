@@ -330,19 +330,18 @@ describe('buildSystemPrompt messaging and silent replies', () => {
 describe('buildSystemPrompt memory gating', () => {
   it('includes memory section when memory tools are available', () => {
     const prompt = buildSystemPrompt('/ws', {
-      toolNames: ['user_context_search', 'user_context_get', 'knowledge_search', 'knowledge_get'],
+      toolNames: ['memory_write', 'memory_read', 'memory_search'],
     });
     expect(prompt).toContain('## Context and memory');
-    expect(prompt).toContain('user_context_search');
-    expect(prompt).toContain('knowledge_search');
+    expect(prompt).toContain('memory_write');
+    expect(prompt).toContain('memory_search');
   });
 
-  it('routes exact compacted history lookup to session_recall', () => {
+  it('routes exact compacted history lookup to session_search', () => {
     const prompt = buildSystemPrompt('/ws', {
-      toolNames: ['session_recall', 'session_search'],
+      toolNames: ['session_search'],
     });
-    expect(prompt).toContain('session_recall` for exact raw content from the current session');
-    expect(prompt).toContain('session_search` for other conversations');
+    expect(prompt).toContain('session_search` for exact raw turns in the current session (`scope="current"`)');
   });
 
   it('does not instruct agents to invent dated memory markdown files', () => {
@@ -360,7 +359,7 @@ describe('buildSystemPrompt memory gating', () => {
 
   it('suppresses memory section when includeMemorySection is false', () => {
     const prompt = buildSystemPrompt('/ws', {
-      toolNames: ['user_context_search'],
+      toolNames: ['memory_search'],
       includeMemorySection: false,
     });
     expect(prompt).not.toContain('## Context and memory');

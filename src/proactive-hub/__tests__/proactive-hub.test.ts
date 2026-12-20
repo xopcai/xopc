@@ -15,8 +15,6 @@ import { createConversation } from '../../storage/sqlite/conversation-repository
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { LocalEnvironmentSignalProducer } from '../local-signals.js';
-import { reconcileProactivePulseAutomations } from '../pulse-automation.js';
-import { AutomationService } from '../../automations/service/automation-service.js';
 import {
   createProactiveSubscription,
   getProactiveHubMetrics,
@@ -394,25 +392,6 @@ describe('ProactiveHub 4-stage funnel and local signal producers', () => {
     expect(emitted[0]?.payload).toMatchObject({
       folderId: 'proj-folder',
       addedFiles: ['proposal-q4.md'],
-    });
-  });
-
-  it('reconciles morning (08:30) and evening (18:30) Pulse Digest system automations idempotently', async () => {
-    const automations = new AutomationService();
-    await reconcileProactivePulseAutomations(automations, ownerId);
-    await reconcileProactivePulseAutomations(automations, ownerId);
-
-    const morning = await automations.get('system-proactive-pulse-morning');
-    const evening = await automations.get('system-proactive-pulse-evening');
-    expect(morning?.action).toEqual({ kind: 'system', capability: 'proactive.pulse.flush' });
-    expect(evening?.action).toEqual({ kind: 'system', capability: 'proactive.pulse.flush' });
-    expect(morning?.trigger).toEqual({
-      kind: 'schedule',
-      schedule: { kind: 'cron', expr: '30 8 * * *', tz: 'Asia/Shanghai' },
-    });
-    expect(evening?.trigger).toEqual({
-      kind: 'schedule',
-      schedule: { kind: 'cron', expr: '30 18 * * *', tz: 'Asia/Shanghai' },
     });
   });
 

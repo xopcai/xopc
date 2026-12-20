@@ -15,7 +15,6 @@ import { evaluateExecPolicy } from '../sandbox/exec-policy.js';
 import { publishArtifactPaths } from './publish-artifacts.js';
 import { formatSize, truncateTail } from './truncate.js';
 import { runProcess } from '../../process/run-process.js';
-import { classifyVerificationCommand } from '../coding/verification-command.js';
 import { readWorkspaceRevision } from '../coding/workspace-revision.js';
 import { getEmbeddedCommandYieldSignal } from '../embedded/runs.js';
 import { redactSensitiveOutput } from '../../utils/logger/redact.js';
@@ -323,19 +322,16 @@ export function createExecCommandTool(
         resultText += `\n\nCommand is running (jobId: ${details.id}). Use wait_async to wait for completion (you will also be notified when it finishes), or managed_job wait/status/stdin/cancel.`;
       }
       if (details.logPath) resultText += `\n\nLog: ${details.logPath}${details.logTruncated ? ' (truncated)' : ''}`;
+      if (details.status === 'success' && !isolation) {
+        const revision = await readWorkspaceRevision(workspaceCwd);
+        if (revision) successfulChecks.set(checkKey, { revision, toolCallId, details });
+      }
       if (details.status === 'success' && params.outputs?.length) {
         details.artifacts = await publishArtifactPaths({ paths: params.outputs, baseDir: policy.effectiveCwd, workspaceRoot: workspaceCwd, toolCallId });
         const published = details.artifacts.filter(item => item.availability === 'available').length;
         const failed = details.artifacts.length - published;
         resultText += `\n\nArtifacts: ${published} published${failed > 0 ? `, ${failed} failed` : ''}.`;
         resultText += `\n${details.artifacts.map(item => `${JSON.stringify(item.title)}: ${item.availability}`).join('\n')}`;
-      }
-      if (!isolation && details.status === 'success' && details.exitCode === 0 && classifyVerificationCommand(command) === 'check') {
-        const revision = await readWorkspaceRevision(workspaceCwd);
-        const receipt = commandResult as typeof commandResult & { startRevision?: string; endRevision?: string };
-        if (revision && receipt.startRevision === revision && receipt.endRevision === revision) {
-          successfulChecks.set(checkKey, { revision, toolCallId, details });
-        }
       }
       return { content: [{ type: 'text', text: resultText }], details };
     },

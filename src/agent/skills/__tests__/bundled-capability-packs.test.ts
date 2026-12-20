@@ -42,7 +42,7 @@ describe('bundled capability packs', () => {
       'pptx',
       'xlsx',
     ]));
-    expect(byName.get('configure-xopc')?.toolConditions?.requiresTools).toEqual(['xopc_use', 'tool_manual']);
+    expect(byName.get('configure-xopc')?.toolConditions?.requiresTools).toEqual(['xopc_use']);
     expect(byName.get('pdf')?.toolConditions?.requiresTools).toEqual([
       'read_file',
       'write_file',
@@ -50,7 +50,6 @@ describe('bundled capability packs', () => {
     ]);
     expect(byName.get('define-task')?.toolConditions?.requiresTools).toEqual([
       'xopc_use',
-      'tool_manual',
     ]);
     expect(byName.get('xlsx')?.toolConditions?.requiresTools).toEqual([
       'read_file',
@@ -58,7 +57,7 @@ describe('bundled capability packs', () => {
       'exec_command',
     ]);
     expect(byName.get('find-skills')?.toolConditions?.requiresTools).toEqual([
-      'skills_marketplace_search',
+      'skills_list',
     ]);
     expect(byName.get('build-xopc-local-app')?.metadata.xopc?.activatesCapabilities).toEqual([
       'extension-authoring',

@@ -25,12 +25,9 @@ import { registerShareRoutes } from '../shares.js';
 import { registerSideChatRoutes } from '../side-chats.js';
 import { registerSiteShareRoutes } from '../site-shares.js';
 
-it('matches only direct event subscription management', () => {
-  const path = '/api/sessions/s1/event-subscriptions';
-  for (const route of ['/api/event-sources', path, path+'/preview', path+'/cancel', path+'/id', path+'/id/history']) {
-    expect(findAuthenticatedLazyRouteBundle(route)?.id).toBe('event-subscriptions');
-  }
-  expect(findAuthenticatedLazyRouteBundle(path + '/id/other')?.id).not.toBe('event-subscriptions');
+it('routes session schedules without matching retired event-subscriptions paths', () => {
+  expect(findAuthenticatedLazyRouteBundle('/api/event-sources')).toBeUndefined();
+  expect(findAuthenticatedLazyRouteBundle('/api/sessions/s1/event-subscriptions')).toBeUndefined();
   expect(findAuthenticatedLazyRouteBundle('/api/sessions/s1/schedules')?.id).toBe('chat-schedules');
 });
 
@@ -219,15 +216,6 @@ describe('lazy route bundles', () => {
       '/api/local-apps/app-1/records/expenses/rec-1/review',
       '/api/local-apps/app-1/records/sync',
       '/api/local-apps/app-1/records/seed',
-      '/api/local-apps/app-1/feeds',
-      '/api/local-apps/app-1/feeds/flight-watch',
-      '/api/local-apps/app-1/feeds/flight-watch/sync',
-      '/api/local-apps/app-1/recipes',
-      '/api/local-apps/app-1/recipes/draft-price-match',
-      '/api/local-apps/app-1/recipes/draft-price-match/runs',
-      '/api/local-apps/app-1/recipe-runs',
-      '/api/local-apps/app-1/decision-packs',
-      '/api/local-apps/app-1/decision-packs/dpack-1/review',
       '/api/local-apps/app-1/memory-slices',
       '/api/local-apps/app-1/blueprint/export',
       '/api/local-apps/app-1/mobile-refine',
@@ -243,9 +231,9 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/shares')?.id).toBe('shares');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/development-conversation')?.id).toBe('local-app-development');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/records/expenses/rec-1/extra')?.id).not.toBe('local-app-spaces');
-    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/feeds/flight-watch/unknown')?.id).not.toBe('local-app-spaces');
-    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/recipes/r1/extra')?.id).not.toBe('local-app-spaces');
-    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/decision-packs/d1/extra')?.id).not.toBe('local-app-spaces');
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/feeds')?.id).not.toBe('local-app-spaces');
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/recipes')?.id).not.toBe('local-app-spaces');
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/decision-packs')?.id).not.toBe('local-app-spaces');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/shares/sh-1/extra')?.id).not.toBe('local-app-spaces');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/blueprint/extra')?.id).not.toBe('local-app-spaces');
   });
@@ -254,13 +242,6 @@ describe('lazy route bundles', () => {
     for (const path of [
       '/api/proactive/inbox',
       '/api/proactive/inbox/item-1/act',
-      '/api/proactive/digests',
-      '/api/proactive/digests/flush',
-      '/api/proactive/briefings',
-      '/api/proactive/briefings/generate',
-      '/api/proactive/signals/endpoint',
-      '/api/proactive/subscriptions',
-      '/api/proactive/subscriptions/sub-1',
     ]) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('proactive');
     }
@@ -269,8 +250,10 @@ describe('lazy route bundles', () => {
       '/api/proactive-other/inbox',
       '/api/proactive/inbox/item-1',
       '/api/proactive/inbox/item-1/act/extra',
-      '/api/proactive/digests/other',
-      '/api/proactive/subscriptions/sub-1/extra',
+      '/api/proactive/digests',
+      '/api/proactive/briefings',
+      '/api/proactive/signals/endpoint',
+      '/api/proactive/subscriptions',
       '/api/rsi/candidates',
       '/api/rsi/candidates/cand-1/adopt',
     ]) {
@@ -721,13 +704,14 @@ describe('lazy route bundles', () => {
       '/api/memory/reindex',
       '/api/memory/debug-recall',
       '/api/memory/feedback',
+      '/api/memory/settings',
       '/api/memory/export',
     ]) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('memory-v2');
     }
     expect(findAuthenticatedLazyRouteBundle('/api/memory-other')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/memory-learning/status')?.id).toBe('user-model');
-    expect(findAuthenticatedLazyRouteBundle('/api/memory-maintenance/runs')?.id).toBe('user-model');
+    expect(findAuthenticatedLazyRouteBundle('/api/memory-maintenance/runs')).toBeUndefined();
   });
 
   it('maps memory editing and deletion without intercepting neighboring paths', () => {
@@ -890,12 +874,6 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/browserish/preview/session-1')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser/tab-bindings/session-1')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browserish/tab-bindings/session-1')).toBeUndefined();
-    expect(findAuthenticatedLazyRouteBundle('/api/browser/embedded/grants')?.id).toBe('browser');
-    expect(findAuthenticatedLazyRouteBundle('/api/browser/embedded/grants/grant-1')?.id).toBe('browser');
-    expect(findAuthenticatedLazyRouteBundle('/api/browser/embedded/grants/grant-1/lease')?.id).toBe('browser');
-    expect(findAuthenticatedLazyRouteBundle('/api/browser/embedded/assistance/session-1/takeover')?.id).toBe('browser');
-    expect(findAuthenticatedLazyRouteBundle('/api/browser/embedded/assistance/session-1/resume')?.id).toBe('browser');
-    expect(findAuthenticatedLazyRouteBundle('/api/browserish/embedded/grants')).toBeUndefined();
   });
 
   it('routes MCP resources through the MCP bundle without capturing nearby paths', () => {
@@ -1055,7 +1033,6 @@ it('maps personal one-shot follow-up detail and stop routes without neighboring 
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/metrics')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/autonomy-promotions')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/autonomy-promotions/promo-1/accept')?.id).toBe('proactivity');
-  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/attention-sync/consume')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/matters/matter-1')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/matters/matter-1/check')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/attention/thread-1')?.id).toBe('proactivity');

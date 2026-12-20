@@ -1,6 +1,6 @@
 import { getSessionMetadata, isXopcDatabaseOpen } from '../storage/sqlite/index.js';
 import { randomUUID } from 'node:crypto';
-import type { AgentMessage, AgentTool, AgentToolUpdateCallback } from '@earendil-works/pi-agent-core';
+import type { AgentMessage, AgentTool } from '@earendil-works/pi-agent-core';
 import type { Api, Model } from '@earendil-works/pi-ai';
 
 import { monitorChildRun } from './orchestration/child-run-monitor.js';
@@ -20,14 +20,10 @@ import { createAgentTurnPolicy } from './orchestration/agent-turn-policy.js';
 import { createPreEffectGatePolicy, resolveTaskPreEffectGateForSession } from './orchestration/pre-effect-gate-policy.js';
 import { classifyToolSideEffect } from './orchestration/tool-side-effect.js';
 import { createDelegationBudgetPolicy, resolveDelegationBudget, type DelegationBudgetTier, type DelegationStopReason } from './orchestration/delegation-budget.js';
-import type { RunVerification } from './coding/run-verification.js';
 import { buildSubagentSystemPrompt } from './prompt/subagent-context.js';
 import type { BrowserRuntimeProfile } from '../browser/runtime/browser-profile.js';
 import { resolveResponseLanguageForSession } from './prompt/response-language.js';
-import { BrowserProgress } from './tools/browser/tool/browser-progress.js';
-import { BrowserReadBudget } from './tools/browser/tool/read-budget.js';
-import { buildBrowserUseSchema } from './tools/browser/tool/schemas.js';
-import { withDataToolPermissions } from './tools/dataBatch.js';
+import { markCodemodeBrowserTool } from './tools/codemode-permissions.js';
 import { withSearchCache } from './tools/search/cache.js';
 import { createResearchCheckpointTool } from './tools/research-checkpoint-tool.js';
 import type { ResearchCheckpointSink } from './orchestration/research-checkpoint.js';
@@ -131,7 +127,6 @@ export interface DelegateChildRunResult {
   stopReason: DelegationStopReason;
   budget: ReturnType<ReturnType<typeof createDelegationBudgetPolicy>['snapshot']>;
   handoff: { requested: boolean; completed: boolean; summary: string };
-  verification?: Awaited<ReturnType<RunVerification['summary']>>;
   browserAssistance?: DelegateChildBrowserAssistance;
   executionSnapshot?: SubagentExecutionSnapshot;
 }
@@ -210,49 +205,38 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
         isComplete: options.isComplete, authorizeToolCall: async (context, signal) =>
           options.researchCheckpoint && context.toolCall.name === 'research_checkpoint' ? undefined : options.authorizeToolCall?.(context, signal),
       });
+      const limit = budget.snapshot().limits.maxToolCalls;
+      let handoffCompleted = false;
+      let browserAssistance: DelegateChildBrowserAssistance | undefined;
       let tools = options.buildChildTools({ workspace: options.workspace, bus: options.bus,
         model: options.model, agentId: options.agentId, getConfig: options.getConfig,
         toolExecutorConfig: options.toolExecutorConfig,
         conversationId,
       }).filter(tool => allow.has(tool.name)).map(tool => {
-        if (options.mode === 'browser' && tool.name === 'browser_use') {
-          const prunedParameters = buildBrowserUseSchema({
-            profile: options.browserProfile,
-            compact: true,
-            omitBrowserTarget: true,
-          });
-          const reads = new BrowserReadBudget();
-          const progressMonitor = new BrowserProgress();
-          const prunedTool = {
-            ...tool, parameters: prunedParameters,
+        if (options.mode === 'browser' && (tool.name === 'browser' || tool.name === 'browser_use')) {
+          const wrappedTool = markCodemodeBrowserTool({
+            ...tool,
             async execute(...[id, args, signal, onUpdate]: Parameters<typeof tool.execute>) {
-              const planned = reads.plan(args, budget.snapshot());
-              const result = await tool.execute(id, planned, signal, onUpdate);
-              reads.record(result);
-              const { usage, limits } = budget.snapshot();
-              const action = progressMonitor.record(result, usage.totalTokens / limits.maxTotalTokens);
-              if (action === 'handoff') budget.requestHandoff('no_progress');
-              if (action === 'review' || action === 'recover') return { ...result, content: [...result.content, {
-                type: 'text' as const,
-                text: action === 'review'
-                  ? 'Check the requested facts against evidence already collected. If complete, answer now. Otherwise target only the missing fact or required action.'
-                  : 'No new evidence in recent results. Change source, range or method to resolve the missing fact, or finish from verified evidence. Never retry a write to check it.',
-              }] };
+              const result = await tool.execute(id, args, signal, onUpdate);
+              const details = result.details as Record<string, unknown> | undefined;
+              if (details?.kind === 'browser_assistance_required' && typeof details.waitId === 'string') {
+                browserAssistance = {
+                  waitId: details.waitId,
+                  reason: typeof details.reason === 'string' ? details.reason : 'Manual browser takeover required.',
+                  browserSessionId: typeof details.browserSessionId === 'string' ? details.browserSessionId : '',
+                  url: typeof details.url === 'string' ? details.url : '',
+                };
+                budget.stop('needs_user', browserAssistance.reason);
+              }
               return result;
             },
-          };
+          });
           const metadata = getXopcToolMetadata(tool);
           // Browser delegation has no tool_search permission, so expose its already granted tool directly.
           if (metadata) {
-            return setXopcToolMetadata(prunedTool, { ...metadata, exposure: 'direct' });
+            return setXopcToolMetadata(wrappedTool, { ...metadata, exposure: 'direct' });
           }
-          return prunedTool;
-        }
-        if (tool.name === 'data_batch') {
-          return {
-            ...tool, execute: (id: string, args: unknown, signal?: AbortSignal, onUpdate?: AgentToolUpdateCallback) =>
-              withDataToolPermissions(allow, () => tool.execute(id, args, signal, onUpdate)),
-          };
+          return wrappedTool;
         }
         return tool;
       });
@@ -279,9 +263,6 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           },
         });
       }
-      const limit = budget.snapshot().limits.maxToolCalls;
-      let handoffCompleted = false;
-      let browserAssistance: DelegateChildBrowserAssistance | undefined;
       const childRunId = randomUUID();
       const parentPreEffectGate = (options.requesterConversationId
         ? resolveTaskPreEffectGateForSession(options.requesterConversationId, undefined, controller.signal)
@@ -442,7 +423,7 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
                   });
                 }
               }
-              if (event.toolName === 'browser_use') {
+              if (event.toolName === 'browser' || event.toolName === 'browser_use') {
                 const details = event.result.details as Record<string, unknown> | undefined;
                 if (details?.kind === 'browser_assistance_required' && typeof details.waitId === 'string') {
                   browserAssistance = {
@@ -489,14 +470,11 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
               + JSON.stringify(options.researchCheckpoint.read()) },
           });
         }
-        const verification = runtime.openSessionManager(options.workspace).getBranch().findLast(entry => entry.type === 'custom' && entry.customType === 'coding_verification');
-        const proof = verification?.type === 'custom' ? verification.data as Awaited<ReturnType<RunVerification['summary']>> : undefined;
-        const unverified = options.verifyChanges && proof?.changed && (!proof.evidence.some(item => item.kind === 'check' && item.status === 'passed') || proof.evidence.some(item => item.status !== 'passed'));
         const snapshot = budget.snapshot();
         const stopReason: DelegationStopReason = controller.signal.aborted ? resolveAgentAbortReason(controller.signal.reason)
           : isCloudCreditBudgetExhausted(result.errorMessage ?? '') ? 'credit_budget'
           : /timed out|did not settle|deadline expired/i.test(result.errorMessage ?? '') ? 'deadline_exceeded'
-          : (snapshot.stopReason === 'timeout' ? 'deadline_exceeded' : snapshot.stopReason) ?? (!result.ok ? result.terminationReason ?? 'runtime_error' : unverified ? 'verification' : 'completed');
+          : (snapshot.stopReason === 'timeout' ? 'deadline_exceeded' : snapshot.stopReason) ?? (!result.ok ? result.terminationReason ?? 'runtime_error' : 'completed');
         const budgetHandoff = result.stopReason === 'policy_limit'
           && ['tool_calls', 'total_tokens', 'model_turns', 'tool_failures', 'no_progress', 'timeout', 'deadline_exceeded'].includes(stopReason)
           && (!snapshot.handoffRequested || handoffCompleted);
@@ -529,7 +507,6 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
         return { summary, finalAnswer: result.lastAssistantText, stopReason, budget: { ...snapshot, stopReason }, handoff: { requested: snapshot.handoffRequested, completed: handoffCompleted, summary },
           toolIterations: snapshot.usage.toolCalls, messages,
           status,
-          ...(verification?.type === 'custom' ? { verification: verification.data as Awaited<ReturnType<RunVerification['summary']>> } : {}),
           ...(browserAssistance ? { browserAssistance } : {}),
           ...(hasExecutionSnapshot ? { executionSnapshot } : {}),
         };

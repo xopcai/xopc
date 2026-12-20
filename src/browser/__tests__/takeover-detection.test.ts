@@ -8,9 +8,7 @@ import {
   detectBrowserTakeoverBarrier,
   formatTakeoverNotice,
   inferTakeoverCategory,
-  isFillableSensitiveForm,
 } from '../takeover-detection.js';
-import { formatBrowserObservation } from '../observation/format.js';
 
 function makeObs(overrides: Partial<BrowserObservation> = {}): BrowserObservation {
   return {
@@ -44,11 +42,6 @@ describe('browser takeover detection and Muse copy', () => {
     expect(barrier).toBeDefined();
     expect(barrier?.category).toBe('login');
     expect(barrier?.defaultReasonZh).toContain('扫码');
-
-    const formatted = formatBrowserObservation(obs);
-    expect(formatted).toContain('Takeover hint (login)');
-    expect(formatted).toContain('action="request_user"');
-    expect(formatted).toContain('category="login"');
   });
 
   it('detects CAPTCHA, MFA, and payment barriers without false positives on normal pages', () => {
@@ -79,7 +72,6 @@ describe('browser takeover detection and Muse copy', () => {
       textExcerpt: 'Today in engineering news, browser performance improved by 20%.',
     });
     expect(detectBrowserTakeoverBarrier(normal)).toBeUndefined();
-    expect(formatBrowserObservation(normal)).not.toContain('Takeover hint');
   });
 
   it('detects when the assistant prose asks the user to complete login or verification in the browser', () => {
@@ -158,29 +150,19 @@ describe('browser takeover detection and Muse copy', () => {
     });
   });
 
-  it('does not misclassify multi-field forms with password/confirmPassword inputs as login walls and emits a Form hint instead', () => {
+  it('routes sensitive password forms to user takeover (Vault or request_user)', () => {
     const signupObs = makeObs({
       url: 'https://www.marriott.com/loyalty/createAccount/createAccountPage1.mi',
       title: 'Join Marriott Bonvoy',
       nodes: [
         { ref: 'xopc-e13', role: 'textbox', name: 'First Name', states: [] },
-        { ref: 'xopc-e14', role: 'textbox', name: 'Last Name', states: [] },
-        { ref: 'xopc-e15', role: 'combobox', name: 'Country/Region', states: [] },
-        { ref: 'xopc-e16', role: 'textbox', name: 'Zip/Postal Code', states: [] },
         { ref: 'xopc-e19', role: 'textbox', name: 'Email', states: [] },
         { ref: 'xopc-e20', role: 'textbox', name: 'password', states: ['sensitive'] },
-        { ref: 'xopc-e22', role: 'textbox', name: 'confirmPassword', states: ['disabled', 'sensitive'] },
         { ref: 'xopc-e31', role: 'button', name: 'Join Today', states: ['submit'] },
       ],
-      textExcerpt: 'Join Marriott Bonvoy for Free. Already a Member? Activate online account.',
+      textExcerpt: 'Join Marriott Bonvoy for Free.',
     });
 
-    expect(isFillableSensitiveForm(signupObs)).toBe(true);
-    expect(detectBrowserTakeoverBarrier(signupObs)).toBeUndefined();
-
-    const formatted = formatBrowserObservation(signupObs);
-    expect(formatted).not.toContain('Takeover hint (login)');
-    expect(formatted).toContain('Form hint:');
-    expect(formatted).toContain('request_secret(delivery="tool"');
+    expect(detectBrowserTakeoverBarrier(signupObs)?.category).toBe('login');
   });
 });

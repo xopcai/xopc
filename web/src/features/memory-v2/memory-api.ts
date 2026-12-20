@@ -312,7 +312,7 @@ export function submitMemoryItemFeedback(entryKey: string, docId: string, rating
 }
 
 export async function fetchMemoryPrivacySettings(): Promise<MemoryPrivacySettings> {
-  const res = await fetchJson<{ settings?: Partial<MemoryPrivacySettings> }>(apiUrl('/api/user-model?view=about'));
+  const res = await fetchJson<{ settings?: Partial<MemoryPrivacySettings> }>(apiUrl('/api/memory/settings'));
   return {
     memoryEnabled: res.settings?.memoryEnabled ?? true,
     showMemoryReferences: res.settings?.showMemoryReferences ?? true,
@@ -321,7 +321,7 @@ export async function fetchMemoryPrivacySettings(): Promise<MemoryPrivacySetting
 }
 
 export function updateMemoryPrivacySettings(patch: Partial<MemoryPrivacySettings>): Promise<unknown> {
-  return fetchJson(apiUrl('/api/user-model/settings'), {
+  return fetchJson(apiUrl('/api/memory/settings'), {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),

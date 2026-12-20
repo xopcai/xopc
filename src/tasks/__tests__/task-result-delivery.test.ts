@@ -52,7 +52,6 @@ import { assistantAgentId } from '../../assistant/repository.js';
 import { PERSONAL_PERSONA_GUIDANCE } from '../../assistant/persona.js';
 import { AssistantReplyComposer, buildAssistantReplyPrompt, parseAssistantReplyDraft, type AssistantReplyPacket } from '../../assistant/reply-composer.js';
 import * as modelCalls from '../../providers/model-call.js';
-import * as providers from '../../providers/index.js';
 import * as resultReader from '../result-reader/result-reader.js';
 import { assistantPerformanceSnapshot } from '../../assistant/performance.js';
 import { insertSessionInput, claimNextSessionInput, finishSessionInputRun, bumpSessionInputRevision, findSessionInput } from '../../storage/sqlite/session-input-repository.js';
@@ -509,7 +508,7 @@ describe('background task result delivery', () => {
         context: { runId, taskId, conversationId: worker.key, agentId: 'worker', channel: 'webchat',
           origin: 'task', triggerKind: 'user' } })!;
     };
-    appendTranscriptEntry(worker.key, { role: 'toolResult', toolCallId: 'batch', toolName: 'data_batch',
+    appendTranscriptEntry(worker.key, { role: 'toolResult', toolCallId: 'read-fail', toolName: 'read_file',
       content: [{ type: 'text', text: 'Read validation failed' }], timestamp: Date.now(), isError: true });
     coordinator.finalize({ status: 'succeeded', summary: 'Draft ready', assistantText: 'Draft ready.' });
     const firstRepair = resume();

@@ -168,7 +168,7 @@ export function buildExternalWarmContextBrief(params: {
       );
       if (browserEnabled) {
         lines.push(
-          '- Web Browsing (浏览器): prefer `xopc_browser_read` (navigate/observe/extract/query_dom/network/request_user), `xopc_browser_act` (click/fill/select/run_script/request_user), and `xopc_browser_workflow` (0-token cached replay) so the user sees live preview in xopc. For login, QR sign-in, CAPTCHA, MFA, or payment, call `action="request_user"` (with `category` and `reason`) to keep the live browser open for user takeover.',
+          '- Web Browsing (浏览器): prefer `xopc_browser_read` (navigate/observe/extract/query_dom/network/request_user) and `xopc_browser_act` (click/hover/drag/fill/select/press/request_user) so the user sees live preview in xopc. For login, QR sign-in, CAPTCHA, MFA, or payment, call `action="request_user"` (with `category` and `reason`) to keep the live browser open for user takeover.',
         );
       }
       lines.push(

@@ -24,26 +24,6 @@ it('delivers scoped rules before edits and only acknowledges them at the next mo
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-it('loads batch paths and surfaces newly discovered nested search instructions', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'batch-instructions-'));
-  try {
-    await mkdir(join(root, 'notes'));
-    await writeFile(join(root, 'AGENTS.md'), 'root rule');
-    await writeFile(join(root, 'notes/AGENTS.md'), 'Use the documented index before broad searches.');
-    await writeFile(join(root, 'notes/a.md'), 'evidence');
-    const loader = await RepositoryInstructions.open(root, { isWorkspaceTrusted: () => true });
-    expect(await loader.forTool('data_batch', { operations: [{ id: 's', kind: 'file_search', paths: ['.'], patterns: ['evidence'] }] })).toContain('root rule');
-    loader.acknowledge();
-    const result = [{ type: 'text', text: JSON.stringify({ schemaVersion: 1, operations: [], fragments: [{
-      source: { kind: 'file', resource: join(root, 'notes/a.md') }, text: 'evidence', operationIds: ['s'],
-    }] }) }];
-    expect(await loader.forDataResult(result)).toContain('documented index');
-    loader.acknowledge();
-    expect(await loader.forDataResult(result)).toBe('');
-    expect(await loader.forTool('data_batch', { operations: [{ id: 'r', kind: 'file_read', path: 'notes/a.md' }] })).toBe('');
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-
 it('allows explicit reads of oversized instructions and reloads notices when they change', async () => {
   const root = await mkdtemp(join(tmpdir(), 'large-instructions-'));
   try {
@@ -71,7 +51,7 @@ it('allows explicit reads of oversized instructions and reloads notices when the
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-it('requires trust for root, scoped tool, and search-result instruction loading', async () => {
+it('requires trust for root and scoped tool instruction loading', async () => {
   const root = await mkdtemp(join(tmpdir(), 'untrusted-instructions-'));
   try {
     await mkdir(join(root, 'src'));
@@ -79,22 +59,17 @@ it('requires trust for root, scoped tool, and search-result instruction loading'
     await writeFile(join(root, 'src/AGENTS.md'), 'private nested rule');
     const trustStore = new ProjectTrustStore(join(root, 'trust.json'));
     const loader = await RepositoryInstructions.open(root, { trustStore });
-    const result = [{ type: 'text', text: JSON.stringify({ schemaVersion: 1, operations: [], fragments: [{
-      source: { kind: 'file', resource: join(root, 'src/a.ts') }, text: 'evidence', operationIds: ['s'],
-    }] }) }];
     for (const decision of [null, false]) {
       trustStore.set(root, decision);
       expect(await loader.load('.', true)).toBe('');
       expect(await loader.forTool('read_file', { path: 'src/a.ts' })).toBe('');
       expect(await loader.forTool('write_file', { path: 'src/a.ts' })).toBe('');
       expect(await loader.forTool('exec_command', { cwd: 'src' })).toBe('');
-      expect(await loader.forTool('data_batch', { operations: [{ id: 'r', kind: 'file_read', path: 'src/a.ts' }] })).toBe('');
-      expect(await loader.forDataResult(result)).toBe('');
     }
     trustStore.set(root, true);
     expect(await loader.load('.', true)).toContain('private root rule');
     loader.acknowledge();
-    expect(await loader.forDataResult(result)).toContain('private nested rule');
+    expect(await loader.forTool('read_file', { path: 'src/a.ts' })).toContain('private nested rule');
     loader.acknowledge();
     expect(await loader.forTool('read_file', { path: 'src/a.ts' })).toBe('');
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -153,7 +128,7 @@ it('discovers CLAUDE.md alongside AGENTS.md with AGENTS.md precedence, deduplica
     expect(rootOut.indexOf('claude root rule')).toBeLessThan(rootOut.indexOf('agents root rule'));
     loader.acknowledge();
 
-    const pkgAOut = await loader.forTool('code_intelligence', { action: 'symbols', path: 'pkg-a/index.ts' });
+    const pkgAOut = await loader.forTool('read_file', { path: 'pkg-a/index.ts' });
     expect(pkgAOut).toContain('pkg-a claude-only rule');
     loader.acknowledge();
 

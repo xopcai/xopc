@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { Config } from '../config/schema.js';
 import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
 import { canonicalWorkspacePath } from '../projects/workspace-project.js';
-import { retrievalLexicalSimilarity } from '../retrieval/textFeatures.js';
+import { retrievalLexicalSimilarity } from '../utils/text-features.js';
 import { canRecallConversation, canRecallHistoryEntry } from '../session/history-recall-policy.js';
 import { stripRuntimeContextFromUserMessage } from '../session/user-message-display.js';
 import { createContextEvidence } from '../storage/sqlite/context-evidence-repository.js';

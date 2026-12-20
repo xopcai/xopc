@@ -14,8 +14,6 @@ import {
 } from '@/features/proactive/proactive-following';
 import { fetchJson } from '@/lib/fetch';
 
-import { EventSubscriptions } from '../context/event-subscriptions';
-
 type Listener = {
   onEvent: (event: { event: string; data: { runId: string } }) => void;
   onGap: () => void;
@@ -38,7 +36,6 @@ function Panels() {
   useProactiveFocusRules(true);
   usePendingAutonomyPromotions(true);
   return <>
-    <EventSubscriptions conversationId="chat" zh={false} />
     <AutomationDeliveryStatus runId="current" language="en" />
     <AutomationDeliveryStatus runId="current" language="en" />
   </>;
@@ -60,7 +57,7 @@ afterEach(async () => {
 });
 
 it('keeps idle panels quiet and shares updates by run, conversation and resource', async () => {
-  expect(json).toHaveBeenCalledTimes(6);
+  expect(json).toHaveBeenCalledTimes(5);
   json.mockClear();
   const delivery = (runId: string) => {
     for (const listener of listeners) listener.onEvent({ event: 'automation.delivery.changed', data: { runId } });
@@ -68,30 +65,26 @@ it('keeps idle panels quiet and shares updates by run, conversation and resource
   await act(async () => {
     window.dispatchEvent(new Event('focus'));
     delivery('another');
-    dispatchGatewayRealtimeEvent('session.event-subscriptions.changed', { conversationId: 'another' });
     await vi.advanceTimersByTimeAsync(120_000);
   });
   expect(json).not.toHaveBeenCalled();
   await act(async () => {
     delivery('current');
     delivery('current');
-    dispatchGatewayRealtimeEvent('session.event-subscriptions.changed', { conversationId: 'chat' });
-    dispatchGatewayRealtimeEvent('session.event-subscriptions.changed', { conversationId: 'chat' });
     await vi.advanceTimersByTimeAsync(200);
   });
-  expect(json).toHaveBeenCalledTimes(2);
+  expect(json).toHaveBeenCalledTimes(1);
   expect(json).toHaveBeenCalledWith(expect.stringContaining('/automation-deliveries?'));
-  expect(json).toHaveBeenCalledWith(expect.stringContaining('/sessions/chat/event-subscriptions'));
   json.mockClear();
   await act(async () => dispatchGatewayRealtimeEvent('proactivity.follow_up.updated', {}));
   expect(json).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('/proactivity/following'));
 });
 
-it('recovers automation data on a topic gap and all six resources on reconnect', async () => {
+it('recovers automation data on a topic gap and all five resources on reconnect', async () => {
   json.mockClear();
   await act(async () => { for (const listener of listeners) listener.onGap(); });
   expect(json).toHaveBeenCalledTimes(2);
   json.mockClear();
   await act(async () => { window.dispatchEvent(new Event('gateway-realtime-connected')); });
-  expect(json).toHaveBeenCalledTimes(6);
+  expect(json).toHaveBeenCalledTimes(5);
 });

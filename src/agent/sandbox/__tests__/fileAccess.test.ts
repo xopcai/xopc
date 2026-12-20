@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -9,7 +8,6 @@ import { assertWorkspaceTreeReadable, readWorkspaceFile, writeWorkspaceFile } fr
 import { evaluateExecPolicy, evaluateFilePolicy } from '../exec-policy.js';
 import { createListDirTool } from '../../tools/list-dir.js';
 import { createSendMediaTool } from '../../tools/send-media.js';
-import { createReviewWorkspaceTool } from '../../tools/review-workspace.js';
 import { createReadFileTool } from '../../tools/read.js';
 import { createWriteFileTool } from '../../tools/write.js';
 import { createApplyPatchTool } from '../../tools/apply-patch.js';
@@ -122,18 +120,6 @@ describe('workspace file boundary', () => {
     rmSync(join(workspace, 'site/.env'));
     symlinkSync(join(root, 'outside.txt'), join(workspace, 'site/alias'));
     expect(() => assertWorkspaceTreeReadable(workspace, 'site')).toThrow();
-  });
-
-  it('excludes both tracked and untracked credentials from workspace reviews', async () => {
-    execFileSync('git', ['init', '-q'], { cwd: workspace });
-    writeFileSync(join(workspace, '.env.tracked'), 'tracked-secret-value');
-    writeFileSync(join(workspace, '.env.untracked'), 'untracked-secret-value');
-    execFileSync('git', ['add', '.env.tracked', 'inside.txt'], { cwd: workspace });
-    const reviewed = await createReviewWorkspaceTool(workspace).execute('review', {});
-    const text = JSON.stringify(reviewed.content);
-    expect(text).toContain('inside');
-    expect(text).not.toContain('tracked-secret-value');
-    expect(reviewed.details.complete).toBe(false);
   });
 
   it('allows only bare profile names to use the separate profile root', async () => {

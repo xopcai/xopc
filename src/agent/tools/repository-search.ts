@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
-import { dataScheduler } from '../data-acquisition/scheduler.js';
+import { dataScheduler } from './data-scheduler.js';
 import { evaluateFilePolicy } from '../sandbox/exec-policy.js';
 
 import { prepareSafeToolEnv } from '../sandbox/sanitize-env-vars.js';

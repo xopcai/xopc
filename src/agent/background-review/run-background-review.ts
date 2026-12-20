@@ -1,17 +1,15 @@
 import { channel } from 'node:diagnostics_channel';
-import { retrievalLexicalSimilarity } from '../../retrieval/textFeatures.js';
+import { retrievalLexicalSimilarity } from '../../utils/text-features.js';
 import { directPreferenceClauses, observedChoiceClauses } from '../../user-model/capture/evidence-policy.js';
 import { withModelUsageOrigin } from '../../providers/model-usage.js';
 import { Agent, type AgentMessage, type ThinkingLevel } from '@earendil-works/pi-agent-core';
 import type { Api, Model } from '@earendil-works/pi-ai';
 
 import { stripRuntimeContextFromUserMessage } from '../../session/user-message-display.js';
-import { listKnowledgeItems, getKnowledgeItem, canUseKnowledge } from '../../knowledge-memory/index.js';
+import { listKnowledgeItems, canUseKnowledge } from '../../knowledge-memory/index.js';
 import { applyKnowledgeDeletions } from '../../memory-learning/forget-capture.js';
-import { prepareWorkReview, workReviewPrompt, applyWorkReviews, type WorkReviewPlan } from '../../memory-learning/work-review.js';
-import { recallChoiceEvidence, recordChoiceObservations, forgetChoiceObservations } from '../../memory-learning/choice-observations.js';
+import { prepareWorkReview, workReviewPrompt, type WorkReviewPlan } from '../../memory-learning/work-review.js';
 import { workEvidenceIssues, mergeEvidenceRepair, observationCandidateIssue } from '../../memory-learning/evidence-repair.js';
-import { applyWorkCandidates } from '../../memory-learning/work-capture.js';
 import { failLearningJob, finishLearningJob, learningPolicyHash, type LearningJob } from '../../memory-learning/repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
@@ -471,106 +469,27 @@ async function runPersistentLearningJobInner(job: LearningJob, getConfig: () => 
   const mainAgent = new Agent({ initialState: { model }, streamFn: createExtensionAwareStreamFn() });
   const runtime = resolveInterpreterRuntime({ conversationId: job.conversation_id, mainAgent, getConfig });
   if (!runtime) { failLearningJob(job, 'processing_policy', true); return; }
-  const observationContext = { conversationId: job.conversation_id, agentId, workspaceId: job.workspace_id,
-    projectId: getSessionMetadata(job.conversation_id)?.projectId };
-  const carried: EvidenceMessage[] = [];
-  let modelChars = chars;
-  for (const source of recallChoiceEvidence(config, observationContext, evidence)) {
-    if (modelChars + source.text.length > maxChars || carried.length + evidence.length >= config.userContext.userModel.extraction.maxHistoryMessages) continue;
-    carried.push({ ...source, message: { role: 'user', content: source.text, timestamp: source.createdAt } });
-    modelChars += source.text.length;
-  }
-  const modelEvidence = [...carried, ...evidence];
-  const extraction = claimRegisteredExtraction({ extractorId: 'transcript-synthesis',
-    sourceRef: `learning:${job.job_id}:${startSeq}:${through}:${job.lease_token}`,
-    contentForHash: modelEvidence.map(entry => `${entry.ref}:${entry.text}`).join('\n'),
-    processingPolicy: runtime.processingPolicy, destination: runtime.destination });
-  if (!extraction.shouldExecute) throw new Error('Learning extraction is already claimed');
-  const interpretation = await interpret({ conversationId: job.conversation_id, mainAgent, getConfig,
-    evidence: modelEvidence, mode: 'transcript', availableAssertions: listAvailableAssertions(),
-    timeoutMs: config.userContext.userModel.extraction.maxDurationMs, workspaceId: job.workspace_id, model: runtime.model });
-  if (!interpretation) {
-    finishContextExtractionRun({ runId: extraction.run.id, status: 'failed', errorCode: 'model_or_schema_failed' });
-    throw new Error('Memory extraction returned invalid output');
+
+  // Memory 2.0 single-pass Markdown extraction directly into ~/.xopc/memory/.
+  const mdTurns = evidence
+    .filter((e): e is EvidenceMessage & { role: 'user' | 'assistant' } => e.role === 'user' || e.role === 'assistant')
+    .map((e) => ({ role: e.role, text: e.text }));
+  if (mdTurns.length > 0) {
+    await extractMarkdownMemoryFromTranscript({
+      config,
+      agentId,
+      conversationId: job.conversation_id,
+      projectId: getSessionMetadata(job.conversation_id)?.projectId,
+      turns: mdTurns,
+      modelOverride: runtime.model,
+    });
   }
   const current = getConfig();
   if (!current || learningPolicyHash(current) !== job.policy_hash
     || !resolveUserContextSessionAccess(current, job.conversation_id).enabled) {
-    finishContextExtractionRun({ runId: extraction.run.id, status: 'skipped', errorCode: 'policy_changed' });
     failLearningJob(job, 'policy_changed', true); return;
   }
-  const personalRebuild = job.extractor_version?.startsWith('understanding-') === true;
-  let committed = false;
-  try {
-    committed = finishLearningJob(job, () => {
-      const access = resolveUserContextSessionAccess(current, job.conversation_id);
-      const projectId = getSessionMetadata(job.conversation_id)?.projectId;
-      const liveContext = { ...observationContext, projectId };
-      const liveChoices = new Set(recallChoiceEvidence(current, liveContext, evidence).map(source => source.ref));
-      const personalEvidence = modelEvidence.filter(source => !source.observationScope || liveChoices.has(source.ref));
-      const result = access.userModel ? executeUserModelInterpretation({ interpretation: personalRebuild ? {
-        ...interpretation, intent: 'user_assertion', targetAssertionIds: [], goals: [], collaborationRules: [],
-        assertions: interpretation.intent === 'forget' ? [] : interpretation.assertions,
-      } : interpretation, evidence: personalEvidence,
-        extractionRunId: extraction.run.id, extractorId: 'transcript-synthesis',
-        allowRestoreDeleted: !personalRebuild,
-        scopeContext: { conversationId: job.conversation_id, agentId, workspaceId: job.workspace_id, projectId },
-        policy: { write: current.userContext.userModel.writePolicy,
-          sensitiveWrite: current.userContext.userModel.sensitiveWritePolicy, processing: runtime.processingPolicy },
-      }) : emptyUserModelCaptureResult();
-      const deletionContext = { conversationId: job.conversation_id, agentId, workspaceId: job.workspace_id, projectId };
-      const deletions = !personalRebuild && access.knowledge ? applyKnowledgeDeletions({ interpretation, evidence, context: deletionContext,
-        allowedTargetIds: listKnowledgeItems({ recordClass: 'memory', limit: 200 }).filter(item =>
-          canUseKnowledge(item, deletionContext, access.knowledgePolicy)).map(item => item.id) }) : [];
-      const reviews = !personalRebuild && access.knowledge && current.userContext.knowledgeMemory.writePolicy === 'allow'
-        && interpretation.intent !== 'forget' && !interpretation.knowledgeDeletions?.length && interpretation.workReviewPlan
-        ? applyWorkReviews(interpretation.workReviewPlan, interpretation.knowledgeReviews ?? [], evidence, extraction.run.id) : [];
-      const reviewedKeys = new Set(reviews.filter(r => r.outcome !== 'rejected')
-        .map(r => getKnowledgeItem(r.objectId)?.canonicalKey));
-      const work = !personalRebuild && interpretation.intent !== 'forget' && !interpretation.knowledgeDeletions?.length
-        && access.knowledge && current.userContext.knowledgeMemory.writePolicy === 'allow'
-        && access.knowledgePolicy.contentSources.includes('memory') ? applyWorkCandidates({
-          candidates: (interpretation.knowledge ?? []).filter(candidate => access.knowledgePolicy.scopes.includes(candidate.scope)
-            && !reviewedKeys.has(`work:${candidate.topicKey.normalize('NFKC').toLowerCase()}:${candidate.predicate}`)),
-          evidence, conversationId: job.conversation_id, agentId, workspaceId: job.workspace_id, projectId,
-          processingPolicy: runtime.processingPolicy, runId: extraction.run.id,
-        }) : [];
-      if (interpretation.intent === 'forget' || interpretation.knowledgeDeletions?.length) forgetChoiceObservations(liveContext);
-      else recordChoiceObservations(current, liveContext, evidence);
-      finishContextExtractionRun({ runId: extraction.run.id, status: 'completed', outputs: [
-        ...result.outputs.map(output => ({ candidateKey: output.candidateKey,
-          ...(output.assertionId ? { objectType: 'assertion' as const, objectId: output.assertionId } : {}),
-          ...(output.reasonCode ? { reasonCode: output.reasonCode } : {}),
-          outcome: output.outcome === 'rejected' ? 'rejected' as const
-            : output.outcome === 'deduplicated' ? 'deduplicated' as const : 'created' as const })), ...deletions, ...reviews, ...work,
-      ] });
-    }, through);
-  } catch (err) {
-    finishContextExtractionRun({ runId: extraction.run.id, status: 'failed', errorCode: 'apply_failed' });
-    throw err;
-  }
-  if (!committed) {
-    finishContextExtractionRun({ runId: extraction.run.id, status: 'skipped', errorCode: 'lease_lost' });
-    return;
-  }
-  // Memory 2.0: also write lightweight Markdown journal summary & atomic patches into ~/.xopc/memory/
-  try {
-    const mdTurns = evidence
-      .filter((e): e is EvidenceMessage & { role: 'user' | 'assistant' } => e.role === 'user' || e.role === 'assistant')
-      .map((e) => ({ role: e.role, text: e.text }));
-    if (mdTurns.length > 0) {
-      await extractMarkdownMemoryFromTranscript({
-        config: current,
-        agentId,
-        conversationId: job.conversation_id,
-        projectId: getSessionMetadata(job.conversation_id)?.projectId,
-        turns: mdTurns,
-        modelOverride: runtime.model,
-      });
-    }
-  } catch (err) {
-    log.warn({ err, conversationId: job.conversation_id }, 'Markdown memory background extraction failed');
-  }
+  finishLearningJob(job, () => {}, through);
 }
 
 async function executeReview(params: Parameters<typeof executeReviewInner>[0]) {

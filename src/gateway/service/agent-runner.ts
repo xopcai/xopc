@@ -98,11 +98,6 @@ export interface GatewayAgentRunnerOptions {
     summary?: string;
     error?: string;
   }) => void;
-  bindEmbeddedBrowserGrant?: (params: {
-    conversationId: string;
-    clientMessageId: string;
-    runId: string;
-  }) => void;
   validateConnectionResume?: (input: import('../../storage/sqlite/session-input-repository.js').SessionInput) => Promise<boolean>;
   continueConnection?: (wait: import('@xopcai/gateway-contract').ConnectionWait, idempotencyKey: string) => Promise<void>;
   cancelConnection?: (wait: import('@xopcai/gateway-contract').ConnectionWait) => void;
@@ -226,11 +221,6 @@ export class GatewayAgentRunner {
       },
       sessionExists: async (conversationId) => Boolean(await opts.sessionIndex.getSessionMetadata(conversationId)),
       execute: async (input) => {
-        opts.bindEmbeddedBrowserGrant?.({
-          conversationId: input.conversationId,
-          clientMessageId: input.inputIdentity.clientMessageId,
-          runId: input.runId,
-        });
         const generator = this.runAgent(
           input.content,
           'webchat',

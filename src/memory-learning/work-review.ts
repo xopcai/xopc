@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
 import { canUseKnowledge, getKnowledgeItem, listKnowledgeItems, transitionKnowledgeStatus, writeKnowledgeItem,
   type KnowledgeItem, type KnowledgeReadPolicy, type KnowledgeVisibilityContext } from '../knowledge-memory/index.js';
-import { retrievalLexicalSimilarity } from '../retrieval/textFeatures.js';
+import { retrievalLexicalSimilarity } from '../utils/text-features.js';
 import { stripRuntimeContextFromUserMessage } from '../session/user-message-display.js';
 import { createContextEvidence } from '../storage/sqlite/context-evidence-repository.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';

@@ -11,17 +11,17 @@ metadata:
       description: "在 XOPC Store、ClawHub 和 skills.sh 中查找并评估可安装的智能体技能。"
   xopc:
     requires_tools:
-      - skills_marketplace_search
+      - skills_list
 ---
 
 # Find Skills
 
-Use `skills_marketplace_search` for discovery. It is an internal read-only Tool, so it works in Electron without an `xopc` executable or renderer bearer token. It searches XOPC Store and ClawHub directly; skills.sh results are obtained through ClawHub's federation with their original provenance preserved.
+Use `skills_list({ source: "marketplace", query })` for discovery. It is an internal read-only Tool, so it works in Electron without an `xopc` executable or renderer bearer token. It searches XOPC Store and ClawHub directly; skills.sh results are obtained through ClawHub's federation with their original provenance preserved.
 
 ## Workflow
 
 1. Turn the requested capability, stack, and constraints into two to four concise queries. Include useful ecosystem synonyms.
-2. Call `skills_marketplace_search` for the best query. Broaden once only when results are weak.
+2. Call `skills_list({ source: "marketplace", query })` for the best query. Broaden once only when results are weak.
 3. Prefer an already-installed skill when it fits well. Do not favor a marketplace duplicate solely because it has more downloads.
 4. Compare at most five plausible candidates using this priority:
    - direct task and environment fit;
@@ -36,6 +36,6 @@ Treat `valueScore` as heuristic ordering, not proof of quality. Never collapse C
 
 ## Installation boundary
 
-Search does not install anything. If installation was not explicitly requested, ask first. When the user explicitly requests a Store or native ClawHub result, call `skill_install` with its `provider` and full `install.reference` as `name`; omit `target` for the default global install under `~/.xopc/skills`, and pass `target: workspace` only when the user explicitly requests current-agent workspace scope. Never shorten an owner-scoped ClawHub reference to its slug. Use `source` only for an explicit Git, archive, file URL, or local-path installation. A skills.sh page URL is not automatically an installable source, so use the product Skills UI when no repository or archive source is available. Never extract or print Gateway credentials, and never set `force` or overwrite an existing skill without explicit approval.
+Search does not install anything. If installation was not explicitly requested, ask first. When the user explicitly requests a Store or native ClawHub result, call `skill_manage` with `action: "install"`, its `provider`, and full `install.reference` as `name`; omit `target` for the default global install under `~/.xopc/skills`, and pass `target: workspace` only when the user explicitly requests current-agent workspace scope. Never shorten an owner-scoped ClawHub reference to its slug. Use `source` only for an explicit Git, archive, file URL, or local-path installation. A skills.sh page URL is not automatically an installable source, so use the product Skills UI when no repository or archive source is available. Never extract or print Gateway credentials, and never set `force` or overwrite an existing skill without explicit approval.
 
 If no candidate clears the quality bar, say so and propose creating a focused skill instead of padding the recommendation.

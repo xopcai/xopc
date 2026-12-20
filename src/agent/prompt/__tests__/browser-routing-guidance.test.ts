@@ -28,7 +28,7 @@ describe('browser subagent routing guidance', () => {
       toolNames: ['read_file', 'web_search', 'browser_use'],
     });
     expect(section).toContain('Live web & browser UI tasks');
-    expect(section).toContain('use `browser_use` directly');
+    expect(section).toContain('use `browser({ code })`');
     expect(section).not.toContain('delegate_subagent(mode="browser"');
   });
 
@@ -38,7 +38,7 @@ describe('browser subagent routing guidance', () => {
       toolNames: ['tool_search', 'browser_use', 'delegate_subagent'],
     });
     expect(proactive).toContain('per Tooling');
-    expect(proactive).toContain('browser_use(action="request_user")');
+    expect(proactive).toContain('user.takeover');
 
     const configGuide = getConversationalConfigurationGuide(['xopc_use', 'browser_use', 'delegate_subagent']);
     expect(configGuide).toContain('browser route in Tooling');

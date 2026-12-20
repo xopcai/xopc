@@ -476,7 +476,7 @@ it('builds warm context brief respecting privacy tiers and injects both brief an
   });
   expect(longBrief).toContain('xopc MCP Tools (read/write)');
   expect(longBrief).toContain('xopc_automations_create');
-  expect(longBrief).toContain('xopc_browser_workflow');
+  expect(longBrief).toContain('xopc_browser_act');
 
   // userContextMode = 'off' suppresses user profile while keeping project brief
   updateSessionConfig(conv.key, { userContextMode: 'off' }, root);

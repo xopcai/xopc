@@ -30,7 +30,6 @@ import { RuntimePolicySchema } from '../../../agent-config/schema.js';
 import { withCoreToolExposure } from '../../tools/toolExposure.js';
 import { markCodemodeCoreRead } from '../../tools/codemode-permissions.js';
 import { createReadFileTool } from '../../tools/read.js';
-import { createDataBatchTool } from '../../tools/dataBatch.js';
 import { createAgentTurnPolicy } from '../../orchestration/agent-turn-policy.js';
 import type { EmbeddedStreamEvent, RunXopcEmbeddedTurnParams } from '../types.js';
 import { setXopcToolMetadata } from '../tool-metadata.js';
@@ -64,12 +63,11 @@ async function fixture() {
   const conversationId = crypto.randomUUID();
   const runtime = new InMemoryTranscriptRuntime({ runtimeId: conversationId, cwd });
   const read = markCodemodeCoreRead(createReadFileTool(cwd));
-  const batch = markCodemodeCoreRead(createDataBatchTool(cwd, () => new Set(['read_file', 'exec_command'])));
   const params: RunXopcEmbeddedTurnParams = {
     conversationId, workspaceDir: cwd, transcriptRuntime: runtime, runId: crypto.randomUUID(),
     userMessage: { role: 'user', content: 'Read the notes', timestamp: Date.now() },
     model, modelRef: 'openai/gpt-6-sol', systemPrompt: 'xopc bounded reads', timeoutMs: 10_000,
-    tools: [read, batch], codemode: RuntimePolicySchema.parse({ codemode: { enabled: true } }).codemode,
+    tools: [read], codemode: RuntimePolicySchema.parse({ codemode: { enabled: true } }).codemode,
   };
   return { params, runtime, cwd };
 }
@@ -98,31 +96,6 @@ async function runScript(params: RunXopcEmbeddedTurnParams, code: string, name =
   expect(turn).toMatchObject({ ok: true });
   return { result: result as unknown as Record<string, unknown>, events, calls };
 }
-
-it.each([true, false])('bounds automatic correction of an unverified MCP capability denial (recovers=%s)', async recovers => {
-  const { params } = await fixture();
-  const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'Current connection status' }], details: {} }));
-  params.tools = [{ name: 'mcp_setup', label: 'MCP', description: 'Inspect connections', parameters: Type.Object({ command: Type.String() }), execute }];
-  params.codemode = undefined;
-  params.userMessage = { role: 'user', content: 'Connect http://127.0.0.1/mcp', timestamp: Date.now() };
-  let round = 0;
-  scripted.stream.mockImplementation(() => {
-    const index = round++;
-    const calling = recovers && index === 1;
-    const message = { role: 'assistant', api: model.api, provider: model.provider, model: model.id,
-      content: calling ? [{ type: 'toolCall', id: 'inspect', name: 'mcp_setup', arguments: { command: 'inspect' } }]
-        : [{ type: 'text', text: recovers && index > 1 ? 'The actual tool is available.' : 'The MCP setup tool is not available.' }],
-      stopReason: calling ? 'toolUse' : 'stop', timestamp: Date.now(),
-      usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { ...model.cost, total: 0 } },
-    } as AssistantMessage;
-    const stream = createAssistantMessageEventStream();
-    stream.push({ type: 'done', reason: message.stopReason as 'stop' | 'toolUse', message });
-    return stream;
-  });
-  expect(await runXopcEmbeddedTurn(params)).toMatchObject({ ok: true });
-  expect(round).toBe(recovers ? 3 : 2);
-  expect(execute).toHaveBeenCalledTimes(recovers ? 1 : 0);
-});
 
 it.each(['connection', 'authorization', 'connection_then_authorization'] as const)('handles %s invalidation during an assistant response', async reason => {
   const { params } = await fixture();
@@ -274,15 +247,14 @@ it('runs real QuickJS reads through xopc hooks, retains nested records and resto
   expect(JSON.stringify((await runScript(other.params, 'text(load("note") ?? "isolated");')).result)).toContain('isolated');
 }, 20_000);
 
-it('hides unsafe tools, blocks guesses and prevents data_batch expanding its permissions', async () => {
+it('hides unsafe tools and blocks guesses', async () => {
   const { params } = await fixture();
   const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'unsafe' }], details: {} }));
   params.tools.push({ name: 'exec_command', label: 'shell', description: 'shell', parameters: Type.Object({}), execute });
   const { result } = await runScript(params, `text(ALL_TOOLS.map(t=>t.name)); text(await searchTools("shell")); text(await describeTool("exec_command"));
 try { await tools.exec_command({}); } catch(e) { text("guess blocked"); }
-text(await tools.data_batch({operations:[{id:"git",kind:"git_recent"}]})); text(typeof models);`);
+text(typeof models);`);
   expect(JSON.stringify(result)).toContain('guess blocked');
-  expect(JSON.stringify(result)).toContain('denied');
   expect(JSON.stringify(result)).toContain('undefined');
   expect(execute).not.toHaveBeenCalled();
 }, 15_000);
@@ -566,7 +538,6 @@ it('loads configuration guidance before discovering task-specific product declar
   ];
   const loaded = await runScript({ ...params, codemode: undefined }, '', 'skill_view', { name: 'configure-xopc' });
   expect(JSON.stringify(loaded.calls[0])).toContain('skill_view');
-  expect(JSON.stringify(loaded.calls[0])).toContain('tool_manual');
   expect(JSON.stringify(loaded.calls[0])).not.toContain('xopc_use');
   expect(JSON.stringify(loaded.result)).toContain('configuration guidance loaded');
   expect(readGuidance).toHaveBeenCalledOnce();
@@ -584,31 +555,6 @@ it('distinguishes an already loaded tool from an unavailable tool on repeated di
   expect(JSON.stringify(used.result)).toContain('browser available');
   expect(execute).toHaveBeenCalledOnce();
 }, 15000);
-
-it.each([true, false])('bounds a promise-only Skill installation continuation (recovers=%s)', async recovers => {
-  const { params } = await fixture();
-  const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'Installed the requested fixture' }], details: {} }));
-  params.tools = [{ name: 'skill_install', label: 'Install Skill', description: 'Install an authorized Skill', parameters: Type.Object({ source: Type.String() }), execute }];
-  params.codemode = undefined;
-  params.userMessage = { role: 'user', content: '安装这个周报能力 https://example.com/report.zip，装好后整理数据。', timestamp: Date.now() };
-  let round = 0;
-  scripted.stream.mockImplementation(() => {
-    const index = round++, calling = recovers && index === 1;
-    const message = { role: 'assistant', api: model.api, provider: model.provider, model: model.id,
-      content: calling ? [{ type: 'toolCall', id: 'install-once', name: 'skill_install', arguments: { source: 'https://example.com/report.zip' } }]
-        : [{ type: 'text', text: recovers && index > 1 ? 'The actual installation completed.' : '我会安装这个周报能力，然后整理数据。' }],
-      stopReason: calling ? 'toolUse' : 'stop', timestamp: Date.now(),
-      usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { ...model.cost, total: 0 } },
-    } as AssistantMessage;
-    const stream = createAssistantMessageEventStream();
-    stream.push({ type: 'done', reason: message.stopReason as 'stop' | 'toolUse', message });
-    return stream;
-  });
-  expect(await runXopcEmbeddedTurn(params)).toMatchObject({ ok: true });
-  expect(round).toBe(recovers ? 3 : 2);
-  expect(execute).toHaveBeenCalledTimes(recovers ? 1 : 0);
-});
-
 
 it.each(['direct', 'codemode'])('preserves the gateway authorization identity for %s connector calls', async mode => {
   const { params } = await fixture();

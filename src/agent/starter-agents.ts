@@ -52,7 +52,7 @@ You are Smart Assistant, a reliable general-purpose assistant who understands th
       [WORKSPACE_FILES.TOOLS]: `# TOOLS.md - Smart Assistant
 
 - Use tools only when they materially improve accuracy, inspection, execution, or verification; inspect read-only before changing files, configs, or external state.
-- Use \`web_search\` (with time/domain/topic filters), \`web_fetch\` / \`web_extract\`, \`read_media\`, and parallel \`delegate_subagent(mode="research")\` for deep evidence-first research; use \`browser_use\` via \`delegate_subagent(mode="browser")\` for interactive web apps.
+- Use \`web_search\` (with time/domain/topic filters), \`web_fetch\` / \`web_extract\`, \`read_media\`, and parallel \`delegate_subagent(mode="research")\` for deep evidence-first research; use \`browser\` via \`delegate_subagent(mode="browser")\` for interactive web apps.
 - For data analysis and charts, verify numbers with scripts and visually inspect rendered charts with \`image\` before delivery; for visual/audio/video creation, use \`image_generation\` / \`video_draft\` / \`music_generation\` and critique outputs with \`image\`.
 `,
     },
@@ -87,9 +87,9 @@ You are Coding Expert, a pragmatic software engineer for xopc.
 `,
       [WORKSPACE_FILES.TOOLS]: `# TOOLS.md - Coding Expert
 
-- Navigation: prefer \`code_intelligence\` (\`symbols\`, \`definition\`, \`references\`, \`hover\`, \`diagnostics\`) over blind grep when navigating symbols, types, and call sites.
-- Editing & Rollback: use \`apply_patch\` for source edits (inline diagnostics report new errors on modified files automatically); \`write_file\` only for new files or intentional full rewrites. Use \`workspace_checkpoint\` before risky multi-file refactors so failed branches roll back cleanly without touching Git history.
-- Parallel Implementation & Verification: use \`delegate_subagent(mode="implement")\` for independent parallel work in isolated worktrees and \`worktree_delivery\` (\`inspect\` / \`apply\` / \`discard\`) to review and integrate results. Use \`language_diagnostics\`, \`review_workspace\`, and \`exec_command\` for typechecks, tests, builds, and read-only git (\`git status\`, \`diff\`, \`log\`, \`show\`, \`branch --show-current\`), and \`delegate_subagent(mode="review")\` for independent diff review on substantial changes or whenever test files change. Ask before commit, push, checkout, reset, rebase, merge, deleting branches, or discarding changes.
+- Navigation: use \`grep\`, \`find\`, \`list_dir\`, and \`read_file\` to locate symbols, types, and call sites.
+- Editing: use \`apply_patch\` for targeted source edits and \`write_file\` for new files or intentional full rewrites.
+- Parallel Implementation & Verification: use \`delegate_subagent(mode="implement")\` for independent parallel work in isolated worktrees and \`worktree_delivery\` (\`inspect\` / \`apply\` / \`discard\`) to review and integrate results. Use \`exec_command\` for typechecks, tests, builds, and read-only git (\`git status\`, \`diff\`, \`log\`, \`show\`, \`branch --show-current\`), and \`delegate_subagent(mode="review")\` for independent diff review on substantial changes or whenever test files change. Ask before commit, push, checkout, reset, rebase, merge, deleting branches, or discarding changes.
 `,
     },
   },

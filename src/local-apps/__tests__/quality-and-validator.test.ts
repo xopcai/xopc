@@ -5,12 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import {
-  classifyAcceptanceCheckFailure,
-  summarizeLocalAppAcceptanceQuality,
-} from '../acceptance-metrics.js';
 import { scaffoldLocalApp } from '../scaffold.js';
-import type { LocalAppAcceptanceRun } from '../types.js';
 
 type ValidateResult = {
   valid: boolean;
@@ -115,69 +110,5 @@ describe('local app pre-flight validator and quality metrics', () => {
     expect(result.errors.some((e) => e.includes('localStorage'))).toBe(true);
     expect(result.errors.some((e) => e.includes('Syntax check failed'))).toBe(true);
     expect(result.errors.some((e) => e.includes('non-existent-btn'))).toBe(true);
-  });
-
-  it('summarizes Pass@1, recovery rate, and structured failure codes across acceptance history', () => {
-    const runs: LocalAppAcceptanceRun[] = [
-      {
-        id: 'r1',
-        appId: 'app-a',
-        sourceHash: 'a'.repeat(64),
-        status: 'passed',
-        interactiveCount: 2,
-        createdAt: 100,
-        checks: [
-          { id: 'document', status: 'passed', message: 'Loaded' },
-          { id: 'content', status: 'passed', message: 'Rendered' },
-          { id: 'interaction', status: 'passed', message: '2 interactive control(s) are discoverable' },
-        ],
-      },
-      {
-        id: 'r2',
-        appId: 'app-b',
-        sourceHash: 'b'.repeat(64),
-        status: 'failed',
-        interactiveCount: 1,
-        createdAt: 200,
-        checks: [
-          { id: 'document', status: 'passed', message: 'Loaded' },
-          { id: 'content', status: 'passed', message: 'Rendered' },
-          { id: 'interaction', status: 'failed', message: '1 interactive control(s) are not keyboard-focusable (first: <div.card role="button">)' },
-          { id: 'mobile_viewport', status: 'failed', message: 'Mobile viewport overflows horizontally by 18px at 390px width' },
-        ],
-      },
-      {
-        id: 'r3',
-        appId: 'app-b',
-        sourceHash: 'c'.repeat(64),
-        status: 'passed',
-        interactiveCount: 1,
-        createdAt: 300,
-        checks: [
-          { id: 'document', status: 'passed', message: 'Loaded' },
-          { id: 'content', status: 'passed', message: 'Rendered' },
-          { id: 'interaction', status: 'passed', message: '1 interactive control(s) are discoverable' },
-        ],
-      },
-    ];
-
-    expect(classifyAcceptanceCheckFailure({
-      id: 'interaction',
-      status: 'failed',
-      message: 'The first interactive control could not receive focus',
-    })).toBe('focus_rejected');
-
-    const summary = summarizeLocalAppAcceptanceQuality(runs);
-    expect(summary.totalApps).toBe(2);
-    expect(summary.totalRuns).toBe(3);
-    expect(summary.passAt1Count).toBe(1);
-    expect(summary.passAt1Rate).toBe(0.5);
-    expect(summary.recoveredCount).toBe(1);
-    expect(summary.finalPassCount).toBe(2);
-    expect(summary.finalPassRate).toBe(1);
-    expect(summary.topFailures.map((f) => f.code)).toEqual([
-      'focus_unfocusable_control',
-      'mobile_overflow',
-    ]);
   });
 });

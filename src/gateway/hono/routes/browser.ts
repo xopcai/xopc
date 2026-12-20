@@ -9,8 +9,10 @@ import { BROWSER_EXTENSION_PROTOCOL_VERSION, BROWSER_CONTROL_ENDPOINT_TOOL_NAME 
 
 import { ManagedBrowserLiveError } from '../../../browser/managed-live-runtime.js';
 import { getBrowserOutcomeThumbnail, latestBrowserOutcome } from '../../../browser/browser-outcome.js';
-import { createBrowserDriver } from '../../../browser/drivers/create-driver.js';
-import { findDesktopManagedBrowserEndpoint } from '../../../browser/drivers/desktop-managed-driver.js';
+import {
+  findDesktopManagedBrowserEndpoint,
+  launchUnifiedPlaywrightSession,
+} from '../../../browser/cdp-relay/session-launcher.js';
 import { checkBrowserReadiness } from '../../../browser/readiness.js';
 import { BrowserProfileBusy, clearBrowserProfileSite, defaultBrowserProfilePath, parseProfileOrigin, resolveBrowserProfilePath } from '../../../browser/profile-storage.js';
 import { isLoopbackClientIp } from '../../security/loopback.js';
@@ -26,7 +28,6 @@ import {
   getBrowserTabBinding,
   setBrowserTabBinding,
 } from '../../../storage/sqlite/browser-tab-binding-repository.js';
-import { registerEmbeddedBrowserRoutes } from './browser-embedded.js';
 import { registerBrowserVaultRoutes } from './browser-vault.js';
 
 interface ExtensionStatusPayload {
@@ -259,7 +260,6 @@ function managedErrorResponse(c: Context, error: unknown) {
 
 export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { service, strictRateLimitMiddleware } = deps;
-  registerEmbeddedBrowserRoutes(authenticated, deps);
   registerBrowserVaultRoutes(authenticated, deps);
 
   authenticated.post('/api/browser/profile/clear-site', strictRateLimitMiddleware, bodyLimit({ maxSize: 4096 }), async (c) => {
@@ -288,18 +288,6 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     const managed = service.managedBrowserLive?.status(conversationId, actorKey, principal.deviceId);
     if (managed?.available) return c.json(managed);
     const wait = browserAssistance(conversationId);
-    if (wait?.status === 'open' && wait.checkpoint.embeddedTab) {
-      const target = wait.checkpoint.embeddedTab;
-      const grant = target.grantId ? service.embeddedBrowserGrants.get(target.grantId) : undefined;
-      return c.json({
-        available: true, mode: 'extension' as const, status: 'needs_user' as const, handoffBrowser: 'embedded' as const,
-        runId: wait.originRunId,
-        browserSessionId: wait.checkpoint.browserSessionId, browserTabId: target.tabId, assistanceId: wait.id,
-        ...(wait.checkpoint.category ? { assistanceCategory: wait.checkpoint.category } : {}),
-        url: target.origin, reason: wait.checkpoint.reason,
-        sourceDevice: grant ? service.endpointTools.registry.get(grant.endpointId)?.displayName : undefined,
-      });
-    }
     if (wait?.status === 'open' && wait.checkpoint.extensionTab) {
       const target = wait.checkpoint.extensionTab;
       const assistanceVaultAvailable = Boolean(
@@ -807,10 +795,14 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
       return c.json({ ok: false, error: 'Browser Control is disabled.' }, 400);
     }
     const startedAt = Date.now();
-    let driver: Awaited<ReturnType<typeof createBrowserDriver>> | undefined;
+    let testSession: Awaited<ReturnType<typeof launchUnifiedPlaywrightSession>> | undefined;
     try {
-      driver = await createBrowserDriver(service.currentConfig.browser, service.endpointTools);
-      await driver.connect();
+      testSession = await launchUnifiedPlaywrightSession({
+        sessionId: `probe-${startedAt}`,
+        conversationId: `probe-${startedAt}`,
+        config: service.currentConfig.browser,
+        endpointTools: service.endpointTools,
+      });
       return c.json({
         ok: true,
         payload: { driverKind: service.currentConfig.browser.driver.kind, durationMs: Date.now() - startedAt },
@@ -818,7 +810,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     } catch (error) {
       return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);
     } finally {
-      await driver?.disconnect().catch(() => {});
+      await testSession?.close().catch(() => {});
     }
   });
 

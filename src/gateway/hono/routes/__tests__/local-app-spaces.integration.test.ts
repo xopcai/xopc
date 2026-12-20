@@ -8,13 +8,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigSchema } from '../../../../config/schema.js';
 import { SpaceBlueprintService } from '../../../../local-apps/blueprint-service.js';
-import { SpaceFeedIngestionService } from '../../../../local-apps/feed-ingestion-service.js';
-import { SpaceFeedStore } from '../../../../local-apps/feed-store.js';
 import { SpacesLayoutStore } from '../../../../local-apps/layout-store.js';
 import { MobileAppBuildCoordinator } from '../../../../local-apps/mobile-build-coordinator.js';
 import { SpacePromotionService } from '../../../../local-apps/promotion-service.js';
-import { SpaceRecipeExecutor } from '../../../../local-apps/recipe-executor.js';
-import { SpaceRecipeStore } from '../../../../local-apps/recipe-store.js';
 import { SpaceRecordsStore } from '../../../../local-apps/records-store.js';
 import type { LocalAppService } from '../../../../local-apps/service.js';
 import type { LocalApp } from '../../../../local-apps/types.js';
@@ -280,14 +276,12 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
     }
   });
 
-  it('routes Living Spaces M1 endpoints (promote, capture, inbox review, feeds) through authenticated lazy bundles', async () => {
+  it('routes Living Spaces endpoints (promote, capture, inbox review, memory slices, blueprint) through authenticated lazy bundles', async () => {
     openXopcDatabase({ path: ':memory:' });
     const auth = { mode: 'token' as const, token: 'living-spaces-m1-token' };
     const tempDir = mkdtempSync(join(tmpdir(), 'xopc-living-http-'));
     const records = new SpaceRecordsStore();
     const layout = new SpacesLayoutStore();
-    const feeds = new SpaceFeedStore();
-    const recipes = new SpaceRecipeStore();
     const emit = vi.fn();
     const apps: LocalApp[] = [];
 
@@ -340,16 +334,12 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
       return created;
     };
 
-    const feedIngestion = new SpaceFeedIngestionService({ feeds, records, emit });
-    const recipeExecutor = new SpaceRecipeExecutor({ recipes, records, emit });
     const blueprints = new SpaceBlueprintService({
       localApps: {
         create: createAppRow,
         install: async () => {},
         records,
         layout,
-        feeds,
-        recipes,
       },
       emit,
     });
@@ -362,7 +352,6 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
         install: async () => {},
         records,
         layout,
-        feeds,
       },
       emit,
     });
@@ -378,10 +367,6 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
         findByExtensionId: (extId: string) => apps.find((a) => a.extensionId === extId) ?? null,
         records,
         layout,
-        feeds,
-        feedIngestion,
-        recipes,
-        recipeExecutor,
         blueprints,
         promotion,
       },
@@ -422,7 +407,7 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
       expect(promoRes.status).toBe(201);
       const promoted = (await promoRes.json()) as { appId: string; extensionId: string; seededRecordCount: number; configuredFeedCount: number };
       expect(promoted.seededRecordCount).toBe(2);
-      expect(promoted.configuredFeedCount).toBe(2);
+      expect(promoted.configuredFeedCount).toBe(0);
 
       // 2. POST /api/local-apps/capture (quick capture -> pending inbox)
       const capRes = await fetch(`${base}/api/local-apps/capture`, {
@@ -462,78 +447,6 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
       );
       expect(reviewRes.status).toBe(200);
       expect(((await reviewRes.json()) as { pendingInboxCount: number }).pendingInboxCount).toBe(0);
-
-      // 6. GET / PATCH / POST sync on /api/local-apps/:appId/feeds
-      const feedsRes = await fetch(`${base}/api/local-apps/${promoted.appId}/feeds`, { headers });
-      expect(feedsRes.status).toBe(200);
-      const feedsBody = (await feedsRes.json()) as { feeds: Array<{ feedId: string }> };
-      expect(feedsBody.feeds.length).toBeGreaterThanOrEqual(2);
-
-      const patchFeedRes = await fetch(`${base}/api/local-apps/${promoted.appId}/feeds/quick-clip`, {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({ enabled: true, autoAccept: true }),
-      });
-      expect(patchFeedRes.status).toBe(200);
-      expect(((await patchFeedRes.json()) as { feed: { autoAccept: boolean } }).feed.autoAccept).toBe(true);
-
-      const syncFeedRes = await fetch(`${base}/api/local-apps/${promoted.appId}/feeds/quick-clip/sync`, {
-        method: 'POST',
-        headers,
-      });
-      expect(syncFeedRes.status).toBe(200);
-
-      // 7. M2 routes: declare & enable a decision_pack_draft recipe, run it, review pack, query memory-slices
-      recipes.ensureFromDeclaration(promoted.appId, promoted.extensionId, {
-        id: 'draft-trip-email',
-        title: '起草行程确认邮件',
-        kind: 'decision_pack_draft',
-        targetCollection: captured.collection,
-        triggers: ['manual'],
-        allowedWriteActions: ['cli:gmail.send_draft'],
-        maxCostMicroUsd: 200_000,
-      });
-
-      const listRecipesRes = await fetch(`${base}/api/local-apps/${promoted.appId}/recipes`, { headers });
-      expect(listRecipesRes.status).toBe(200);
-      expect(((await listRecipesRes.json()) as { recipes: unknown[] }).recipes).toHaveLength(1);
-
-      const patchRecipeRes = await fetch(`${base}/api/local-apps/${promoted.appId}/recipes/draft-trip-email`, {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({ enabled: true }),
-      });
-      expect(patchRecipeRes.status).toBe(200);
-
-      const runRecipeRes = await fetch(`${base}/api/local-apps/${promoted.appId}/recipes/draft-trip-email/runs`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ input: { note: 'confirm hotel' } }),
-      });
-      expect(runRecipeRes.status).toBe(200);
-      const runBody = (await runRecipeRes.json()) as { run: { status: string; decisionPackId: string } };
-      expect(runBody.run.status).toBe('succeeded');
-      expect(runBody.run.decisionPackId).toBeTruthy();
-
-      const runsRes = await fetch(`${base}/api/local-apps/${promoted.appId}/recipe-runs`, { headers });
-      expect(runsRes.status).toBe(200);
-      expect(((await runsRes.json()) as { runs: unknown[] }).runs).toHaveLength(1);
-
-      const packsRes = await fetch(`${base}/api/local-apps/${promoted.appId}/decision-packs?status=pending`, { headers });
-      expect(packsRes.status).toBe(200);
-      const packsBody = (await packsRes.json()) as { packs: Array<{ id: string; digest: string }>; pendingCount: number };
-      expect(packsBody.pendingCount).toBe(1);
-
-      const reviewPackRes = await fetch(
-        `${base}/api/local-apps/${promoted.appId}/decision-packs/${packsBody.packs[0]!.id}/review`,
-        {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ decision: 'approve', digest: packsBody.packs[0]!.digest }),
-        },
-      );
-      expect(reviewPackRes.status).toBe(200);
-      expect(((await reviewPackRes.json()) as { pendingCount: number }).pendingCount).toBe(0);
 
       const memRes = await fetch(
         `${base}/api/local-apps/${promoted.appId}/memory-slices?slices=preferences.diet,finance.currency`,

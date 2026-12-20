@@ -1,4 +1,3 @@
-import { EventSubscriptions } from './event-subscriptions';
 import * as Popover from '@radix-ui/react-popover';
 import { AppWindow, Bot, Check, Copy, Database, ExternalLink, FileText, Folder, FolderKanban, GitBranch, Info, MessagesSquare, Paperclip, RefreshCw, Target } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
@@ -220,9 +219,6 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
                   />
                 </section>
               ) : null}
-
-              {open && conversationId && data?.eventSubscriptionsEnabled &&
-                <EventSubscriptions key={conversationId} conversationId={conversationId} zh={language === 'zh'} />}
 
               {sources.length || sourcesUnavailable ? <section className="border-t border-edge-subtle pt-3">
                 <div className="mb-1 flex items-center justify-between px-2">

@@ -71,18 +71,12 @@ interface SidePanelAppProps {
 export function SidePanelApp({ initialLocale, initialTheme }: SidePanelAppProps) {
   const [controlPaused, setControlPaused] = useState(false);
   const [activeTab, setActiveTab] = useState<{ id: number; paused: boolean }>();
-  const [preview, setPreview] = useState<{
-    origin: string;
-    sharing: boolean;
-    viewers?: Array<{ requestId: string; viewer: string; active: boolean }>;
-  }>();
   useEffect(() => {
     const refresh = () => {
       void chrome.tabs.query({ active: true, currentWindow: true }).then(async ([tab]) => {
         const status = await chrome.runtime.sendMessage({ type: 'browser/get-status', tabId: tab?.id });
         setControlPaused(status?.controlPaused === true);
         setActiveTab(tab?.id == null ? undefined : { id: tab.id, paused: status?.tabControlPaused === true });
-        setPreview(status?.preview);
       }).catch(() => {});
     };
     refresh();
@@ -344,39 +338,6 @@ export function SidePanelApp({ initialLocale, initialTheme }: SidePanelAppProps)
           ) : null}
         </div>
       </header>
-      {preview ? (
-        <section className="notice-banner" aria-label={locale === 'zh-CN' ? '浏览器共享' : 'Browser sharing'}>
-          <div className="notice-banner-body">
-            <strong>{preview.origin}</strong>
-            {preview.viewers?.length ? (
-              <p className="muted">
-                {preview.sharing
-                  ? (locale === 'zh-CN'
-                    ? `正在观看 (${preview.viewers.length})：${preview.viewers.map(item => item.viewer).join('、')}`
-                    : `Viewing (${preview.viewers.length}): ${preview.viewers.map(item => item.viewer).join(', ')}`)
-                  : (locale === 'zh-CN'
-                    ? `请求观看：${preview.viewers.map(item => item.viewer).join('、')}`
-                    : `Requested by: ${preview.viewers.map(item => item.viewer).join(', ')}`)}
-              </p>
-            ) : null}
-            {!preview.sharing ? (
-              <p className="muted">
-                {locale === 'zh-CN' ? '正在连接当前任务的 Chrome 标签页。' : 'Connecting to the Chrome tab for this task.'}
-              </p>
-            ) : null}
-          </div>
-          <div className="notice-banner-actions">
-            <button className="secondary" onClick={() => { void chrome.runtime.sendMessage({ type: 'browser/preview-stop' }); }}>
-              {preview.sharing ? (locale === 'zh-CN' ? '停止共享' : 'Stop sharing') : (locale === 'zh-CN' ? '取消' : 'Cancel')}
-            </button>
-            {preview.sharing && preview.viewers && preview.viewers.length > 1 ? preview.viewers.map(item => (
-              <button key={item.requestId} className="secondary" onClick={() => { void chrome.runtime.sendMessage({ type: 'browser/preview-stop', requestId: item.requestId }); }}>
-                {locale === 'zh-CN' ? `断开 ${item.viewer}` : `Disconnect ${item.viewer}`}
-              </button>
-            )) : null}
-          </div>
-        </section>
-      ) : null}
       {controlPaused ? (
         <section className="notice-banner warning" role="alert">
           <div className="notice-banner-body">

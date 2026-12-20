@@ -67,7 +67,7 @@ const RESERVE_BLOCKED_EXPLORE_TOOLS = new Set([
   'fetch_text',
   'browser_use',
   'delegate_subagent',
-  'image_generate',
+  'image_generation',
   'clarify',
 ]);
 

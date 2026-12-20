@@ -11,9 +11,6 @@ import type { EndpointToolRuntime } from '../../../endpoint-tools/index.js';
 import { BrowserSetupService, browserConfigRevision, type BrowserSetupDeps } from '../service.js';
 import { readBrowserSetup, saveBrowserSetup } from '../repository.js';
 import { createXopcUseTool } from '../../../agent/tools/xopc-use-tool.js';
-import { createBrowserUseTool } from '../../../agent/tools/browser/tool/browser-use-tool.js';
-import { BrowserRuntime } from '../../runtime/browser-runtime.js';
-import type { BrowserDriver } from '../../drivers/browser-driver.js';
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'xopc-browser-setup-')); openXopcDatabase({ path: join(dir, 'test.db') }); });
@@ -121,46 +118,6 @@ describe('Browser setup', () => {
     expect(() => f.service.beforeAction('conversation-one', 'main', { action: 'observe' })).toThrow('VERIFICATION_STOPPED');
     await f.service.release(readBrowserSetup(cancelled.id)!);
     expect(readBrowserSetup(test.id)).toMatchObject({ state: 'cancelled', attempt: { released: true } });
-  });
-
-  it('records real browser_use results through normal runtime and requires verified release to complete', async () => {
-    const f = fixture(); const ready = await f.ready();
-    const testing = f.service.begin(ready, 'chrome-one', 'http://localhost:18790', ready.revision);
-    let a = testing.attempt!;
-    let revision = 0; let clicked = false; let filled = false; let releaseFails = true;
-    const result = (sessionId: string, action: BrowserActionInput['action'] = 'observe') => { const value = observed(a.fixtureUrl, sessionId, [`Read check: ${a.marker}`, 'Test click', 'Test input', ...(clicked ? [`Click passed: ${a.marker}`] : []), ...(filled ? [`Input passed: ${a.sample}`] : [])], ++revision); if (value.ok) value.receipt.action = action; return value; };
-    const driver: BrowserDriver = {
-      kind: 'extension', connect: vi.fn(), disconnect: vi.fn(), createSession: vi.fn(),
-      navigate: async id => result(id, 'navigate'), observe: async id => (result(id) as { ok: true; receipt: { observation: BrowserObservation } }).receipt.observation,
-      perform: async (id, input) => { if (input.action === 'click') clicked = true; if (input.action === 'fill') filled = true; return result(id, input.action); }, tabs: vi.fn(),
-      closeSession: vi.fn(async () => { if (releaseFails) throw new Error('release unconfirmed'); }),
-    };
-    const runtime = new BrowserRuntime({ getConfig: () => f.config().browser, createDriver: async () => driver,
-      canRestoreSetupSession: (key, id) => f.service.canRestoreSession(key, id),
-      isTrustedSetupUrl: (key, url) => f.service.allowsVerificationUrl(key, url) });
-    const tool = createBrowserUseTool({ getRuntime: () => runtime, getTaskId: () => f.context.conversationId, getAgentId: () => 'main', getSetupService: () => f.service });
-    const call = (input: BrowserActionInput) => tool.execute('test', input, undefined as never, undefined as never);
-    await call({ action: 'navigate', url: a.fixtureUrl });
-    expect(readBrowserSetup(testing.id)?.attempt?.read).toBe(true);
-    await call({ action: 'click', revision: 1, ref: 'ref-1' });
-    await call({ action: 'fill', revision: 2, ref: 'ref-2', value: a.sample });
-    expect(readBrowserSetup(testing.id)?.attempt).toMatchObject({ read: true, clicked: true, filled: true, released: false });
-    await call({ action: 'close' });
-    expect(readBrowserSetup(testing.id)).toMatchObject({ state: 'needs_attention', attempt: { released: false } });
-    releaseFails = false;
-    await call({ action: 'close' });
-    expect(readBrowserSetup(testing.id)).toMatchObject({ state: 'needs_attention', attempt: { released: true } });
-    const checked = await f.service.recheck(readBrowserSetup(testing.id)!);
-    const repeat = f.service.begin(checked, 'chrome-one', 'http://localhost:18790', checked.revision);
-    expect(repeat.attempt!.id).not.toBe(a.id);
-    a = repeat.attempt!; revision = 0; clicked = false; filled = false;
-    await call({ action: 'navigate', url: a.fixtureUrl });
-    await call({ action: 'click', revision: 1, ref: 'ref-1' });
-    await call({ action: 'fill', revision: 2, ref: 'ref-2', value: a.sample });
-    await call({ action: 'close' });
-    expect(readBrowserSetup(testing.id)).toMatchObject({ state: 'completed', attempt: { read: true, clicked: true, filled: true, released: true } });
-    expect(driver.closeSession).toHaveBeenLastCalledWith(a.sessionId, { kind: 'endpoint', endpointId: 'chrome-one' });
-    await runtime.shutdown();
   });
 
   it('limits actions, survives service restart, and refuses completed evidence for changed configuration', async () => {

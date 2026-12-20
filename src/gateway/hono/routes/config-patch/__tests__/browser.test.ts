@@ -26,28 +26,6 @@ describe('applyMiscPatch browser', () => {
     });
   });
 
-  it('preserves a stored remote API key when the UI submits its mask', async () => {
-    const config = {
-      browser: {
-        enabled: true,
-        driver: { kind: 'remote', provider: 'browserbase', apiKey: 'stored-secret' },
-      },
-      gateway: { port: 18790, corsOrigins: [] },
-      agents: { default: 'main', list: [] },
-      channels: {},
-    } as unknown as Config;
-
-    const result = await applyMiscPatch(config, {
-      browser: {
-        enabled: true,
-        driver: { kind: 'remote', provider: 'browserbase', apiKey: '••••••••••••' },
-      },
-    });
-
-    expect(result.ok).toBe(true);
-    expect(config.browser.driver).toMatchObject({ apiKey: 'stored-secret' });
-  });
-
   it('rejects removed browser configuration fields', async () => {
     const config = {
       browser: { enabled: true, driver: { kind: 'extension' } },

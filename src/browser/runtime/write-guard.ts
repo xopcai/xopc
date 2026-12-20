@@ -26,8 +26,7 @@ export function currentBrowserWriteGuard() {
 
 function fingerprint(input: BrowserActionInput, before: BrowserObservation, target?: BrowserNode) {
   let intent: unknown;
-  if (input.action === 'webmcp_call') intent = [input.toolName, input.args];
-  else if (input.action === 'upload') intent = input.paths;
+  if (input.action === 'upload') intent = input.paths;
   else if (input.action === 'fill' && input.submit) intent = input.value;
   else if (input.action === 'click_at') intent = [input.x, input.y];
   else if (input.action === 'click' || (input.action === 'press' && input.key === 'Enter')) {

@@ -16,7 +16,7 @@ function normalizedToolId(name: string): string {
 
 function friendlyToolTitle(name: string): string | undefined {
   const id = normalizedToolId(name);
-  if (id === 'browser_use') return t('toolLabelBrowser');
+  if (id === 'browser' || id === 'browser_use') return t('toolLabelBrowser');
   if (id === 'web_search') return t('toolLabelWebSearch');
   if (id === 'web_fetch' || id === 'fetch_url') return t('toolLabelWebFetch');
   if (id === 'read_file' || id === 'read') return t('toolLabelReadFile');

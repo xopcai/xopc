@@ -15,7 +15,6 @@ export {
   type ToolLockMode,
 } from './concurrency.js';
 export { createReadFileTool, type CreateReadFileToolOptions } from './read.js';
-export { createDataBatchTool } from './dataBatch.js';
 export { createWriteFileTool, writeFileTool } from './write.js';
 export { createListDirTool, listDirTool } from './list-dir.js';
 export {
@@ -40,20 +39,7 @@ export {
   createMemorySearchTool,
   type MemoryV2ToolOptions,
 } from './memory-v2-tools.js';
-export {
-  createUserContextSearchTool,
-  createUserContextGetTool,
-  createUserContextUpdateTool,
-  type UserContextToolOptions,
-} from './user-context-tool.js';
-export {
-  createKnowledgeSearchTool,
-  createKnowledgeGetTool,
-  createKnowledgeWriteTool,
-  type KnowledgeToolOptions,
-} from './knowledge-memory-tool.js';
 export { createSessionSearchTool } from './session-search-tool.js';
-export { createSessionRecallTool, type SessionRecallToolDeps } from './session-recall-tool.js';
 
 // Grep and Find tools
 export {
@@ -91,7 +77,6 @@ export {
   type CreateShareToolDeps,
 } from './create-share-tool.js';
 
-export { createTodoTool, TodoStore, type TodoItem, type TodoStatus } from './todo-tool.js';
 export {
   createUpdatePlanTool,
   type TurnPlanDetails,
@@ -113,7 +98,7 @@ export {
 } from './request-secret-tool.js';
 
 
-export { BrowserRuntime, assertBrowserUrlAllowed } from '../../browser/index.js';
+export { BrowserSessionManager, assertBrowserUrlAllowed } from '../../browser/index.js';
 
 export {
   createDelegateTool,
@@ -132,20 +117,14 @@ export {
 } from './ui-surface-tool.js';
 
 export { createSkillsListTool, createSkillViewTool, type SkillsToolsDeps } from './skills-tools.js';
-export { createSkillManageTool, type SkillManageToolDeps } from './skill-manage-tool.js';
 export {
-  createSkillsMarketplaceSearchTool,
-  type SkillsMarketplaceSearchToolDeps,
-} from './skills-marketplace-search-tool.js';
-export {
-  createSkillInstallTool,
-  type SkillInstallToolDeps,
+  createSkillManageTool,
+  type SkillManageToolDeps,
   type SkillInstallToolOptions,
   type SkillInstallToolResult,
   type MarketplaceSkillInstallToolOptions,
   type MarketplaceSkillInstallToolResult,
-} from './skill-install-tool.js';
-export { createToolManualTool } from './tool-manual-tool.js';
+} from './skill-manage-tool.js';
 export { createManagedJobTool } from './managed-job-tool.js';
 export { createWaitAsyncTool, type CreateWaitAsyncToolOptions, type WaitAsyncInput } from './wait-async-tool.js';
 

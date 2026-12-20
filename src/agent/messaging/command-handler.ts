@@ -23,7 +23,7 @@ import { getAllProviders, getModelsByProvider, getProviderDisplayName } from '..
 import type {
   SkillInstallToolOptions,
   SkillInstallToolResult,
-} from '../tools/skill-install-tool.js';
+} from '../tools/skill-manage-tool.js';
 
 const log = createLogger('CommandHandler');
 

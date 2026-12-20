@@ -6,7 +6,6 @@ import {
   discardWorktreeDelivery,
   inspectWorktreeDelivery,
 } from '../coding/worktree-delivery.js';
-import { collectPostEditFeedback } from './post-edit-diagnostics.js';
 
 const WorktreeDeliverySchema = Type.Object({
   action: Type.Union([
@@ -22,13 +21,13 @@ const WorktreeDeliverySchema = Type.Object({
 
 export function createWorktreeDeliveryTool(
   workspace: string,
-  options?: { isWorkspaceTrusted?: (path: string) => boolean | null | undefined },
+  _options?: { isWorkspaceTrusted?: (path: string) => boolean | null | undefined },
 ): AgentTool {
   return {
     name: 'worktree_delivery',
     label: '🌿 Worktree Delivery',
     description:
-      'Review, safely integrate, or discard changes from an isolated worktree created by delegate_subagent(mode="implement"). Automatically checks patch conflicts, creates a rollback checkpoint before applying, checks test integrity, and cleans up the worktree.',
+      'Review, safely integrate, or discard changes from an isolated worktree created by delegate_subagent(mode="implement"). Automatically checks patch conflicts and cleans up the worktree.',
     parameters: WorktreeDeliverySchema,
     supportsParallel: false,
     idempotent: false,
@@ -41,7 +40,6 @@ export function createWorktreeDeliveryTool(
     ): Promise<AgentToolResult<Record<string, unknown>>> {
       if (params.action === 'inspect') {
         const res = await inspectWorktreeDelivery(workspace, params.environmentId);
-        const integrity = res.testIntegrity.suspicious ? `\n\n${res.testIntegrity.summary}` : '';
         const text = res.changedFiles.length === 0
           ? `Worktree ${res.environmentId} has no changes against base ${res.baseSha.slice(0, 12)}.`
           : [
@@ -50,7 +48,7 @@ export function createWorktreeDeliveryTool(
               '',
               res.diff,
               res.truncated ? '[diff truncated]' : '',
-            ].filter(Boolean).join('\n') + integrity;
+            ].filter(Boolean).join('\n');
         return {
           content: [{ type: 'text', text }],
           details: { status: 'success', action: 'inspect', ...res },
@@ -87,16 +85,11 @@ export function createWorktreeDeliveryTool(
         };
       }
 
-      const postEdit = await collectPostEditFeedback(workspace, res.changedFiles, {
-        trust: { isWorkspaceTrusted: options?.isWorkspaceTrusted },
-      });
-      const integrity = res.testIntegrity.suspicious ? `\n\n${res.testIntegrity.summary}` : '';
       const text = [
         `Applied ${res.changedFiles.length} file(s) from worktree ${res.environmentId}: ${res.changedFiles.join(', ')}.`,
-        res.safetyCheckpoint ? `Safety checkpoint saved as ${res.safetyCheckpoint.id} (use workspace_checkpoint restore to undo).` : '',
         res.cleanedUp ? 'Temporary worktree removed.' : 'Temporary worktree retained.',
         'Run verification in the parent workspace before claiming completion.',
-      ].filter(Boolean).join(' ') + postEdit.text + integrity;
+      ].filter(Boolean).join(' ');
 
       return {
         content: [{ type: 'text', text }],
@@ -104,7 +97,6 @@ export function createWorktreeDeliveryTool(
           status: 'success',
           action: 'apply',
           ...res,
-          ...(postEdit.diagnostics.length > 0 ? { postEditDiagnostics: postEdit.diagnostics } : {}),
         },
       };
     },

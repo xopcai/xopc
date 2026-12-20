@@ -123,22 +123,3 @@ describe('research child deadlines and checkpoint tool', () => {
     expect(embedded.run).toHaveBeenCalledTimes(1);
   });
 });
-
-it('confines an inherited batch executor to the child tool subset even when called directly', async () => {
-  const { createDataBatchTool } = await import('../tools/dataBatch.js');
-  const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'must remain inaccessible' }], details: {} }));
-  const parentSearch = { name: 'web_search', label: 'Search', description: 'Search', parameters: Type.Object({}), execute };
-  const inheritedBatch = createDataBatchTool('/tmp', () => new Set(['web_search']), { getTools: () => [parentSearch] });
-  const { options } = setup();
-  embedded.run.mockImplementationOnce(async params => {
-    const batch = params.tools.find((tool: any) => tool.name === 'data_batch');
-    const result = await batch.execute('read', { operations: [{ id: 'web', kind: 'web_search', query: 'Forbidden to this child' }] });
-    expect(result.details).toMatchObject({ status: 'failed', sourceRequests: 0 });
-    expect(JSON.parse(result.content[0].text).operations[0].status).toBe('denied');
-    return { ok: true, lastAssistantText: 'Denied as expected' };
-  });
-  await createDelegateChildHandle({ ...options, researchCheckpoint: undefined, allowedToolNames: ['data_batch', 'read_file'],
-    buildChildTools: () => [inheritedBatch, parentSearch] }).run();
-  expect(execute).not.toHaveBeenCalled();
-  embedded.run.mockReset();
-});

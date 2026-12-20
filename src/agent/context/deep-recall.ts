@@ -8,7 +8,7 @@ import type { Config } from '../../config/schema.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import { forgottenHistoryEntries, projectUnadmittedForgottenFields } from '../../memory-learning/forgotten-history.js';
-import { retrievalLexicalSimilarity } from '../../retrieval/textFeatures.js';
+import { retrievalLexicalSimilarity } from '../../utils/text-features.js';
 import { canRecallConversation, canRecallHistoryEntry } from '../../session/history-recall-policy.js';
 import type { UserModelScope } from '../../user-model/domain.js';
 import type { SessionStore } from '../../session/store.js';

@@ -124,40 +124,6 @@ import { browserPageContextToAgentContext } from '../../source-context/browser-p
 import { HISTORICAL_SOURCE_CONTEXT_TTL_MS } from '../../source-context/source-context-projection.js';
 
 describe('runXopcEmbeddedTurn image input', () => {
-  it.each(['auto', 'off'] as const)('shares complete reads at the provider boundary with caching %s', async mode => {
-    const model = { id: 'test', provider: 'test', contextWindow: 128_000 } as any;
-    await runXopcEmbeddedTurn({
-      conversationId: '259a62b5-df35-4b40-88ae-275ddf5f1ba0', runId: 'read-context',
-      promptCachePolicy: { mode, lifetime: 'short' },
-      userMessage: { role: 'user', content: 'hello', timestamp: 1 }, model, modelRef: 'test/test',
-      tools: [], systemPrompt: 'system', workspaceDir: '/tmp/workspace', sessionStore: {} as any, timeoutMs: 60_000,
-    });
-    mocks.baseStreamFn.mockClear();
-    const body = 'Repeated complete file contents\n'.repeat(200);
-    const messages = ['first-read', 'second-read'].flatMap(id => [
-      { role: 'assistant', content: [{ type: 'toolCall', id, name: 'read_file', arguments: { path: '/work/a' } }],
-        model: 'test', provider: 'test', api: 'openai-completions', timestamp: 1 },
-      { role: 'toolResult', toolCallId: id, toolName: 'read_file', isError: false, timestamp: 2,
-        content: [{ type: 'text', text: body }], details: { path: '/work/a', offset: 1, totalLines: 200, truncated: false } },
-    ]);
-    const original = structuredClone(messages);
-    mocks.session.agent.streamFunction(model, { systemPrompt: 'system', messages: messages.slice(0, 2), tools: [] }, {});
-    const prefix = structuredClone(mocks.baseStreamFn.mock.calls[0]?.[1].messages);
-    mocks.baseStreamFn.mockClear();
-    mocks.session.agent.streamFunction(model, { systemPrompt: 'system', messages, tools: [] }, {});
-    const outgoing = mocks.baseStreamFn.mock.calls[0]?.[1].messages;
-    expect(JSON.stringify(outgoing).match(/Repeated complete file contents/g)).toHaveLength(200);
-    expect(JSON.stringify(outgoing)).toContain('same request and response');
-    expect(outgoing.filter((message: any) => message.role === 'toolResult')).toHaveLength(2);
-    const reads = outgoing.filter((message: any) => message.role === 'toolResult');
-    if (mode === 'auto') expect(outgoing.slice(0, prefix.length)).toEqual(prefix);
-    const [anchor, receipt] = mode === 'auto' ? reads : reads.toReversed();
-    expect(anchor.content[0].text).toBe(body);
-    expect(receipt.content[0].text).toContain(JSON.stringify(anchor.toolCallId));
-    expect(reads.every((message: any) => Object.getOwnPropertySymbols(message).length === 0)).toBe(true);
-    expect(messages).toEqual(original);
-  });
-
   it('deduplicates page captures and expires historical bodies at the provider boundary', async () => {
     const model = { id: 'test', provider: 'test', contextWindow: 128_000 } as any;
     await runXopcEmbeddedTurn({
@@ -316,40 +282,6 @@ describe('runXopcEmbeddedTurn image input', () => {
     expect(mocks.customMessage).toHaveBeenCalledWith(expect.objectContaining({
       customType: 'visible_reply_required', display: false,
     }), { triggerTurn: true });
-  });
-
-  it.each([true, false])('bounds historical citation repair and reports its actual outcome: repaired=%s', async repaired => {
-    mocks.waitForIdle.mockImplementationOnce(async () => { mocks.lastText = '错误引用[H9]。'; })
-      .mockImplementationOnce(async () => { mocks.lastText = repaired ? '新的保护规则覆盖stable[H1]。' : '错误引用[H9]。'; });
-    const result = await runXopcEmbeddedTurn({
-      conversationId: '259a62b5-df35-4b40-88ae-275ddf5f1ba0', runId: 'run-recall-grounding',
-      userMessage: { role: 'user', content: '之前为什么改分支？', timestamp: 1 } as AgentMessage,
-      model: { id: 'gpt-4o', provider: 'openai' } as any,
-      modelRef: 'openai/gpt-4o', tools: [],
-      systemPrompt: 'On-demand recall: completed\n[H1] recordedAt=2026-11-08 conversationId=id entryId=entry seq=1 owner said: "新的保护规则覆盖stable"',
-      workspaceDir: '/tmp/workspace', sessionStore: {} as any, timeoutMs: 60_000,
-    });
-    expect(result.ok).toBe(repaired);
-    if (!repaired) expect(result.errorMessage).toContain('citations could not be verified');
-    expect(mocks.customMessage).toHaveBeenCalledOnce();
-    expect(mocks.customMessage).toHaveBeenCalledWith(expect.objectContaining({ customType: 'recall_grounding_correction', display: false }), { triggerTurn: true });
-  });
-
-  it.each([true, false])('bounds correction of implicit-learning save claims: repaired=%s', async repaired => {
-    const falseClaim = '已把这条偏好写进用户偏好里了。';
-    mocks.waitForIdle.mockImplementationOnce(async () => { mocks.lastText = falseClaim; })
-      .mockImplementationOnce(async () => { mocks.lastText = repaired ? '收到。' : falseClaim; });
-    const result = await runXopcEmbeddedTurn({
-      conversationId: '259a62b5-df35-4b40-88ae-275ddf5f1ba0', runId: 'run-memory-claim',
-      userMessage: { role: 'user', content: '我长期偏好先结论再证据。请只回复收到。', timestamp: 1 } as AgentMessage,
-      model: { id: 'gpt-4o', provider: 'openai' } as any,
-      modelRef: 'openai/gpt-4o', tools: [], systemPrompt: 'system',
-      workspaceDir: '/tmp/workspace', sessionStore: {} as any, timeoutMs: 60_000,
-    });
-    expect(result.ok).toBe(repaired);
-    if (!repaired) expect(result.errorMessage).toContain('no verified receipt');
-    expect(mocks.customMessage).toHaveBeenCalledOnce();
-    expect(mocks.customMessage).toHaveBeenCalledWith(expect.objectContaining({ customType: 'memory_claim_correction', display: false }), { triggerTurn: true });
   });
 
   it('reports an error if the bounded retry is still silent', async () => {

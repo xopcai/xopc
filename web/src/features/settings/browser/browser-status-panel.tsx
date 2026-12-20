@@ -32,7 +32,6 @@ const driverNames: Record<BrowserDriverKind, string> = {
   playwright: 'Built-in browser (Playwright)',
   extension: 'Chrome extension',
   cdp: 'CDP',
-  remote: 'Remote browser',
 };
 
 export function BrowserStatusPanel(props: {
@@ -147,11 +146,6 @@ export function BrowserStatusPanel(props: {
       {enabled && driverKind === 'cdp' ? (
         <p className="mt-4 rounded-lg bg-surface-inset px-3 py-2 text-xs leading-5 text-fg-muted">
           {zh ? '连接测试会验证已保存的 CDP 地址，并复用浏览器中现有的标签页和登录状态。' : 'The connection test verifies the saved CDP endpoint and reuses that browser’s existing tabs and signed-in state.'}
-        </p>
-      ) : null}
-      {enabled && driverKind === 'remote' ? (
-        <p className="mt-4 rounded-lg bg-surface-inset px-3 py-2 text-xs leading-5 text-fg-muted">
-          {zh ? '连接测试会在服务商侧创建一个临时浏览器会话，并在测试结束后立即关闭。' : 'The connection test creates a temporary provider session and closes it immediately after the test.'}
         </p>
       ) : null}
       </BrowserSettingsDisclosure>}

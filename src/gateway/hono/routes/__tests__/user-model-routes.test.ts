@@ -15,7 +15,6 @@ import {
 import { upsertUnderstandingSourceGrant } from '../../../../user-context/sources/repository.js';
 import { linkAssertionEvidence, reconcileAssertion } from '../../../../user-model/index.js';
 import { writeKnowledgeItem } from '../../../../knowledge-memory/index.js';
-import { runMemoryMaintenance } from '../../../../memory-maintenance/index.js';
 import { registerUserModelRoutes } from '../user-model.js';
 
 describe('user model routes', () => {
@@ -227,9 +226,6 @@ describe('user model routes', () => {
       priority: { id: priority.priority.id, validTo: revisedValidTo, status: 'active' },
     });
 
-    runMemoryMaintenance({
-      jobType: 'temporal_sweep', idempotencyKey: 'route-test:sweep', now,
-    });
     writeKnowledgeItem({
       kind: 'workspace_fact', scope: { type: 'workspace', id: '/workspace' },
       canonicalKey: 'source-item:gmail:message-1', content: '{"subject":"Build failed"}',
@@ -247,9 +243,6 @@ describe('user model routes', () => {
       counts: { activeAssertions: 1, activeGoals: 1, activePriorities: 1 },
       goals: [{ title: 'Ship a better user model' }],
       knowledge: [],
-      maintenance: {
-        lastRun: { jobType: 'temporal_sweep', status: 'completed', startedAt: now, finishedAt: now },
-      },
     });
   });
 

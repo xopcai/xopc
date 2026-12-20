@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { compactGuide } from '../../../../scripts/conversational-setup-evaluation/compact-guidance.js';
 import { splitPromptCacheBoundary } from '../cache-boundary.js';
 import { conversationalConfigurationGuide } from '../conversational-configuration-guide.js';
 import { SystemPromptBuilder } from '../service-prompt-builder.js';
@@ -12,8 +11,9 @@ const builder = () => new SystemPromptBuilder({
 });
 
 describe('Tool-gated conversational configuration guidance', () => {
-  it('ships the exact evaluated content', () => {
-    expect(conversationalConfigurationGuide).toBe(compactGuide);
+  it('ships core safeguards without referring to tool_manual', () => {
+    expect(conversationalConfigurationGuide).toContain('agent patch_profile');
+    expect(conversationalConfigurationGuide).not.toContain('tool_manual');
   });
 
   it.each(['main', 'coder', 'researcher'])('includes guidance for %s with the available product tool and preserves caller context', agentId => {
@@ -39,8 +39,7 @@ describe('Tool-gated conversational configuration guidance', () => {
     const prompt = builder().build([], { agentId: 'coder', registeredToolNames: ['xopc_use'] });
     expect(prompt).toContain('agent patch_profile');
     expect(prompt).toContain('Never bypass a denial');
-    expect(prompt).toContain('No tool_manual is registered');
-    expect(prompt).not.toContain('tool_manual({tool:"xopc_use"');
+    expect(prompt).not.toContain('tool_manual');
   });
 
   it('places static conversational configuration guidance in the cacheable stable prefix without a Group Chat Context wrapper', () => {

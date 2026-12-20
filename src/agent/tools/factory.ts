@@ -1,9 +1,8 @@
 import { join } from 'node:path';
-import { subscriptionTools } from '../../event-center/tools.js';
 import { createFollowUpTool } from './follow-up-tool.js';
 import { createInboxTool } from './inbox-tool.js';
 import { withCoreToolExposure } from './toolExposure.js';
-import { markCodemodeCoreRead } from './codemode-permissions.js';
+import { markCodemodeBrowserTool, markCodemodeCoreRead } from './codemode-permissions.js';
 import { ASSISTANT_ONLY_TOOL_IDS, filterExecutionTools, resolveExecutionToolPolicy, TASK_EXECUTION_TOOL_IDS } from '../embedded/execution-tool-policy.js';
 import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
 /**
@@ -34,7 +33,6 @@ import {
 import type { MessageBus } from '../../infra/bus/index.js';
 import {
   createReadFileTool,
-  createDataBatchTool,
   createWriteFileTool,
   createApplyPatchTool,
   createListDirTool,
@@ -56,19 +54,10 @@ import {
   createMemoryWriteTool,
   createMemoryReadTool,
   createMemorySearchTool,
-  createUserContextSearchTool,
-  createUserContextGetTool,
-  createUserContextUpdateTool,
-  createKnowledgeSearchTool,
-  createKnowledgeGetTool,
-  createKnowledgeWriteTool,
-  createSessionRecallTool,
-  createTodoTool,
   createUpdatePlanTool,
   createSessionStatusTool,
   createClarifyTool,
   createRequestSecretTool,
-  createToolManualTool,
   createAutomationTool,
   createChatScheduleTool,
   createXopcUseTool,
@@ -77,8 +66,6 @@ import {
   createEmitA2uiSurfaceTool,
   createUpdateA2uiSurfaceTool,
   createMcpSetupTool,
-  createSkillInstallTool,
-  createSkillsMarketplaceSearchTool,
   type SkillInstallToolOptions,
   type SkillInstallToolResult,
   type MarketplaceSkillInstallToolOptions,
@@ -87,49 +74,36 @@ import {
 import { canSearchConversation, canSearchHistoryEntry } from '../../session/history-recall-policy.js';
 import { createProductSearchTool } from './product-search-tool.js';
 import { createSessionSearchTool } from './session-search-tool.js';
-import { createReadTaskResultTool } from './read-task-result-tool.js';
 import { createDelegateTaskTool, type DelegateTaskToolDeps } from './delegate-task-tool.js';
 import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
 import { withTaskEvidenceIdentity } from './task-evidence.js';
 import { withAssistantPerformance } from './assistant-performance.js';
 import { createTaskResultTool } from './task-result-tool.js';
 import { createTaskCollaborationTool } from './task-collaboration-tool.js';
-import { getPendingTranscriptUserText, getActiveTranscriptUserText } from '../inbound/attachment-pipeline.js';
+import { getActiveTranscriptUserText } from '../inbound/attachment-pipeline.js';
 import { resolveModelRouteForRole } from '../../config/agent-model-intents.js';
 import { resolveModel } from '../../providers/index.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import type { SessionStore } from '../../session/store.js';
 import type { GatewayClarifyRequestFn } from './clarify-tool.js';
 import type { GatewaySecretRequestFn } from './request-secret-tool.js';
-import { createCapabilityCatalogTool } from './capability-catalog-tool.js';
 import { createImageTool } from './image-tool.js';
 import { createMusicGenerationTool } from './music-generation-tool.js';
 import { createImageGenerationTool } from './image-generation-tool.js';
 import { createVideoDraftTool } from './video-draft-tool.js';
 import { createImageGenerateTool } from './image-generate-tool.js';
 import { isAsyncMediaChatChannel, isAsyncMediaChatSession } from '../../media/async-chat-session.js';
-import { BrowserNotReadyError, BrowserUploadStaging, checkBrowserReadiness } from '../../browser/index.js';
-import { createBrowserDriver } from '../../browser/drivers/create-driver.js';
-import { findDesktopManagedBrowserEndpoint } from '../../browser/drivers/desktop-managed-driver.js';
-import { RemoteDeviceBrowserDriver } from '../../browser/remote/device-driver.js';
-import { RemoteDeviceBrowserRuntime } from '../../browser/remote/device-runtime.js';
-import { remoteBrowserEndpoint } from '../../browser/remote/device-target.js';
-import { isElectronEmbeddedGateway } from '../../browser/readiness.js';
-import { formatBrowserRuntimeContext, resolveBrowserRuntimeProfile } from '../../browser/runtime/browser-profile.js';
-import { BrowserRuntime } from '../../browser/runtime/browser-runtime.js';
-import type { EmbeddedBrowserGrantRegistry } from '../../browser/embedded/grant-registry.js';
-import { EmbeddedTabBrowserRuntime } from '../../browser/embedded/runtime.js';
+import {
+  BrowserNotReadyError,
+  BrowserSessionManager,
+  checkBrowserReadiness,
+  findDesktopManagedBrowserEndpoint,
+  type BrowserPreferredTarget,
+} from '../../browser/index.js';
 import { getBrowserTabBinding } from '../../storage/sqlite/browser-tab-binding-repository.js';
-import { createBrowserUseTool } from './browser/tool/browser-use-tool.js';
-import type { BrowserPreferredTarget } from './browser/tool/schemas.js';
+import { createBrowserTool } from './browser/tool/browser-tool.js';
 import { createBrowserActionApproval, createBrowserNavigationApproval } from './browser/tool/navigation-approval.js';
-import { defaultBrowserProfilePath } from '../../browser/profile-storage.js';
-import { activeBrowserApproval } from '../../browser/browser-approval.js';
 import { createDeviceUseTool } from './device-use-tool.js';
-import { createReviewWorkspaceTool } from './review-workspace.js';
-import { createLanguageDiagnosticsTool } from './language-diagnostics.js';
-import { createCodeIntelligenceTool } from './code-intelligence-tool.js';
-import { createWorkspaceCheckpointTool } from './workspace-checkpoint-tool.js';
 import { createWorktreeDeliveryTool } from './worktree-delivery-tool.js';
 import { createDelegateTool, DELEGATE_SUBAGENT_TOOL_ID } from './delegate-tool.js';
 import { createNoninteractiveToolPolicy } from './noninteractive-tool-policy.js';
@@ -151,10 +125,7 @@ import { getAgentCapabilityToolNames } from '../capabilities/index.js';
 import { sortToolsForPromptCache } from './cache-stability.js';
 import {
   getSessionMetadata,
-  patchSessionMetadata,
-  getSessionTaskPlan,
   isXopcDatabaseOpen,
-  setSessionTaskPlan,
 } from '../../storage/sqlite/index.js';
 import { getSessionInteractionPolicy } from '../session/interaction-policy.js';
 import { getExecutionEnvironmentForSession } from '../../execution-environments/subject.js';
@@ -215,13 +186,10 @@ export interface ToolFactoryDeps {
   getSetupSceneService?: () => import('../../self-config/setup-engine.js').UnifiedSetupSceneService | undefined;
   getCapabilityChannelState?: () => import('../../capabilities/capability-catalog.js').CapabilityChannelState;
   emitBrowserEvent?: (type: string, payload: unknown) => void;
-  embeddedBrowserGrants?: EmbeddedBrowserGrantRegistry;
   /** Shared parent BrowserRuntime for delegated browser subagents (preserves live preview, host facts, and takeover). */
-  sharedBrowserRuntime?: {
-    getRuntime: (preferredTarget?: BrowserPreferredTarget, close?: { sessionId?: string }) => BrowserRuntime;
+  sharedBrowserSessionManager?: {
+    sessionManager: BrowserSessionManager;
     taskKey: string;
-    hasEmbeddedGrant?: () => boolean;
-    preferredTarget?: () => BrowserPreferredTarget;
   };
   /** Gateway: enables the `xopc_use` product-object tool. */
   getNotesService?: () => NotesService | undefined;
@@ -337,11 +305,7 @@ export class AgentToolsFactory {
       detail: registration.candidate.tools[name]?.mode === 'ask' ? 'Runtime approval is still required' : 'Registration checked; execution environment is checked by the tool' };
   }
 
-  private browserRuntime: BrowserRuntime | null = null;
-  private builtinRuntime: BrowserRuntime | null = null;
-  private attachedExtensionRuntime: BrowserRuntime | null = null;
-  private readonly deviceBrowserRuntimes = new Map<string, { owner: string; runtime: RemoteDeviceBrowserRuntime; driver?: RemoteDeviceBrowserDriver; releaseTarget?: () => void }>();
-  private readonly embeddedTabRuntimes = new Map<string, { conversationId: string; runtime: EmbeddedTabBrowserRuntime }>();
+  private browserSessionManager: BrowserSessionManager | null = null;
   /** Cached readiness probe keyed by the active driver configuration. */
   private browserReadinessCache: {
     key: string;
@@ -437,8 +401,7 @@ export class AgentToolsFactory {
   invalidateBrowserReadinessCache(): void {
     this.browserReadinessCache = null;
     this.candidateRegistrationCache.clear();
-    void this.browserRuntime?.reloadDriverIfIdle();
-    void this.builtinRuntime?.reloadDriverIfIdle();
+    void this.browserSessionManager?.reloadDriverIfIdle();
   }
 
   private hasExplicitExtensionBinding(conversationId: string | undefined): boolean {
@@ -454,66 +417,82 @@ export class AgentToolsFactory {
     return endpoint?.kind === 'browser';
   }
 
-  private resolveBrowserEndpointTarget(conversationId: string): { kind: 'attached_tab'; bindingId: string } | { kind: 'endpoint'; endpointId: string } | undefined {
-    const binding = getBrowserTabBinding(conversationId);
-    if (binding) return { kind: 'attached_tab', bindingId: binding.id };
-    const endpointBinding = this.deps.endpointTools?.targets.get(conversationId);
-    if (!endpointBinding || endpointBinding.capabilityTool) return undefined;
-    const endpoint = this.deps.endpointTools?.registry.get(endpointBinding.endpointId);
-    if (endpoint && endpoint.kind !== 'browser') return undefined;
-    return { kind: 'endpoint', endpointId: endpointBinding.endpointId };
+  getBrowserRuntime(): BrowserSessionManager {
+    return this.ensureBrowserSessionManager();
   }
 
-  private ensureAttachedExtensionRuntime(): BrowserRuntime {
-    if (!this.attachedExtensionRuntime) {
-      const runtime: BrowserRuntime = new BrowserRuntime({
+  private ensureBrowserSessionManager(): BrowserSessionManager {
+    if (this.deps.sharedBrowserSessionManager) {
+      return this.deps.sharedBrowserSessionManager.sessionManager;
+    }
+    if (!this.browserSessionManager) {
+      const actionApprovalFn = this.deps.gatewayClarify
+        ? createBrowserActionApproval(this.deps.gatewayClarify.requestClarification)
+        : undefined;
+      const navApprovalFn = this.deps.gatewayClarify
+        ? createBrowserNavigationApproval(this.deps.gatewayClarify.requestClarification)
+        : undefined;
+      const manager: BrowserSessionManager = new BrowserSessionManager({
         getConfig: () => {
           const config = this.deps.getConfig?.();
           if (!config) throw new Error('Browser configuration is unavailable');
-          return { ...config.browser, driver: { kind: 'extension' } };
+          return config.browser;
         },
-        getAppConfig: () => this.deps.getConfig?.(),
-        isSessionPinned: taskKey => Boolean(activeBrowserApproval(taskKey)),
-        createDriver: async () => {
-          const config = this.deps.getConfig?.();
-          if (!config) throw new Error('Browser configuration is unavailable');
-          if (!this.deps.endpointTools) {
-            throw new Error('Browser extension driver requires endpoint tools runtime');
-          }
-          return createBrowserDriver({ ...config.browser, driver: { kind: 'extension' } }, this.deps.endpointTools, {
-            downloadsDir: join(resolveStateDir(), 'runtime', 'browser-staging', 'downloads'),
-          });
+        endpointTools: this.deps.endpointTools,
+        getVault: () => this.deps.getBrowserVault?.(),
+        allowedUploadRoots: () => [this.deps.workspace],
+        liveSink: {
+          setSource: (conversationId, source) => {
+            this.deps.emitBrowserEvent?.('browser.managed.live', {
+              conversationId,
+              source,
+              runtime: manager,
+            });
+          },
+          clearSource: (conversationId) => {
+            this.deps.emitBrowserEvent?.('browser.managed.live', {
+              conversationId,
+              source: undefined,
+            });
+          },
+          notifyNeedsUser: (conversationId) => {
+            this.deps.emitBrowserEvent?.('browser.assistance.required', { conversationId });
+          },
         },
-        allowedUploadRoots: [this.deps.workspace],
-        uploadStaging: new BrowserUploadStaging(join(resolveStateDir(), 'runtime', 'browser-staging')),
-        canRestoreSetupSession: (taskKey, sessionId) => this.deps.getBrowserSetupService?.()?.canRestoreSession(taskKey, sessionId) === true,
-        isTrustedSetupUrl: (taskKey, url) => this.deps.getBrowserSetupService?.()?.allowsVerificationUrl(taskKey, url) === true,
-        emit: this.deps.emitBrowserEvent,
-        publishPreview: (conversationId, source) => {
-          const runId = getEmbeddedExecutionSession() === conversationId ? getEmbeddedExecutionRunId() : undefined;
-          this.deps.emitBrowserEvent?.('browser.preview.target', { conversationId, runId, source });
-        },
-        publishManagedLive: (conversationId, source) => {
-          this.deps.emitBrowserEvent?.('browser.managed.live', {
-            conversationId,
-            source,
-            runtime,
-          });
-        },
-        resolveTarget: (conversationId) => this.resolveBrowserEndpointTarget(conversationId),
-        attachedMode: id => getBrowserTabBinding(id)?.mode,
+        requestApproval: actionApprovalFn
+          ? async (conversationId, approval) => {
+              const res = await actionApprovalFn(conversationId, {
+                sessionId: manager.getSessionId(conversationId) ?? 'active',
+                tabId: 'active',
+                documentId: approval.destination,
+                revision: 1,
+                url: approval.destination,
+                title: '',
+                nodes: [],
+                changes: { added: [], changed: [], removed: [] },
+              }, approval);
+              return res === 'approved';
+            }
+          : undefined,
+        requestCrossDomainApproval: navApprovalFn
+          ? async (conversationId, fromOrigin, toUrl) => {
+              const res = await navApprovalFn(conversationId, {
+                sessionId: manager.getSessionId(conversationId) ?? 'active',
+                tabId: 'active',
+                documentId: fromOrigin,
+                revision: 1,
+                url: fromOrigin,
+                title: '',
+                nodes: [],
+                changes: { added: [], changed: [], removed: [] },
+              }, toUrl);
+              return res === 'approved';
+            }
+          : undefined,
       });
-      this.attachedExtensionRuntime = runtime;
+      this.browserSessionManager = manager;
     }
-    return this.attachedExtensionRuntime;
-  }
-
-  getBrowserRuntime(): BrowserRuntime {
-    return this.ensureBrowserRuntime();
-  }
-
-  private ensureBrowserRuntime(): BrowserRuntime {
-    return this.browserRuntime ??= this.createManagedRuntime(false);
+    return this.browserSessionManager;
   }
 
   private builtinConfig(config: Config): Config['browser'] {
@@ -521,287 +500,32 @@ export class AgentToolsFactory {
       : { ...config.browser, driver: { kind: 'playwright', headless: true } };
   }
 
-  private createManagedRuntime(builtin: boolean): BrowserRuntime {
-    const runtime: BrowserRuntime = new BrowserRuntime({
-      getConfig: () => {
-        const config = this.deps.getConfig?.();
-        if (!config) throw new Error('Browser configuration is unavailable');
-        return builtin ? this.builtinConfig(config) : config.browser;
-      },
-      getAppConfig: () => this.deps.getConfig?.(),
-      requestNavigationApproval: this.deps.gatewayClarify
-        ? createBrowserNavigationApproval(this.deps.gatewayClarify.requestClarification)
-        : undefined,
-      requestActionApproval: this.deps.gatewayClarify
-        ? createBrowserActionApproval(this.deps.gatewayClarify.requestClarification)
-        : undefined,
-      isSessionPinned: taskKey => Boolean(activeBrowserApproval(taskKey)),
-      getDriverKey: () => JSON.stringify({
-        driver: this.deps.getConfig?.()?.browser.driver ?? null,
-        profile: this.deps.getConfig?.()?.browser.profile ?? null,
-        extensionConnected: !builtin && this.hasBrowserEndpoint(),
-        desktopManagedEndpointId: this.desktopManagedBrowserEndpointId() ?? null,
-      }),
-      createDriver: async () => {
-        const config = this.deps.getConfig?.();
-        if (!config) throw new Error('Browser configuration is unavailable');
-        const browser = builtin ? this.builtinConfig(config) : config.browser;
-        if (browser.driver.kind === 'extension' && !this.deps.endpointTools) {
-          throw new Error('Browser extension driver requires endpoint tools runtime');
-        }
-        return createBrowserDriver(browser, this.deps.endpointTools!, {
-          downloadsDir: join(resolveStateDir(), 'runtime', 'browser-staging', 'downloads'),
-          storageStatePath: defaultBrowserProfilePath(),
-          getConversationId: (sessionId) => runtime.getTaskKeyForSession(sessionId),
-          allowElectronFallback: true,
-          preferConnectedExtension: !builtin,
-          extensionConnected: !builtin && this.hasBrowserEndpoint(),
-        });
-      },
-      allowedUploadRoots: [this.deps.workspace],
-      uploadStaging: new BrowserUploadStaging(join(resolveStateDir(), 'runtime', 'browser-staging')),
-      canRestoreSetupSession: (taskKey, sessionId) => this.deps.getBrowserSetupService?.()?.canRestoreSession(taskKey, sessionId) === true,
-      isTrustedSetupUrl: (taskKey, url) => this.deps.getBrowserSetupService?.()?.allowsVerificationUrl(taskKey, url) === true,
-      emit: this.deps.emitBrowserEvent,
-      publishPreview: (conversationId, source) => {
-        const runId = getEmbeddedExecutionSession() === conversationId ? getEmbeddedExecutionRunId() : undefined;
-        this.deps.emitBrowserEvent?.('browser.preview.target', { conversationId, runId, source });
-      },
-      resolveTarget: builtin ? undefined : id => this.resolveBrowserEndpointTarget(id),
-      attachedMode: id => getBrowserTabBinding(id)?.mode,
-      publishManagedLive: (conversationId, source) => {
-        this.deps.emitBrowserEvent?.('browser.managed.live', {
-          conversationId,
-          source,
-          runtime,
-        });
-      },
-      resolvePreferredViewport: () => {
-        const origin = this.deps.getCurrentContext()?.origin;
-        if (origin?.type === 'endpoint') {
-          const endpoint = this.deps.endpointTools?.registry.get(origin.endpointId);
-          if (endpoint?.kind === 'mobile') return 'mobile';
-        }
-        return 'desktop';
-      },
-      preferExtension: () => !builtin && this.hasBrowserEndpoint(),
-      isElectronManaged: () => (builtin || !this.hasBrowserEndpoint())
-        && isElectronEmbeddedGateway()
-        && Boolean(this.desktopManagedBrowserEndpointId()),
-    });
-    return runtime;
-  }
-
-  private deviceBrowserTarget(owner: string | undefined): string | undefined {
-    const context = this.deps.getCurrentContext(), endpoints = this.deps.endpointTools;
-    if (!owner || !endpoints) return undefined;
-    if (!context || context.conversationId !== owner) {
-      if ([...this.deviceBrowserRuntimes.values()].some(entry => entry.owner === owner)) throw new Error('BROWSER_REMOTE_CONTEXT_CHANGED');
-      return undefined;
-    }
-    const selected = remoteBrowserEndpoint(endpoints, owner, context.origin);
-    if ([...this.deviceBrowserRuntimes].some(([key, entry]) => entry.owner === owner && entry.runtime.hasSessions()
-      && key !== JSON.stringify([owner, selected]))) throw new Error('BROWSER_REMOTE_PREVIOUS_SESSION_UNRELEASED');
-    return selected;
-  }
-  private embeddedBrowserGrantForCurrentRun(conversationId: string | undefined) {
-    if (!conversationId || !this.deps.embeddedBrowserGrants) return undefined;
-    const runId = getEmbeddedExecutionRunId();
-    if (!runId) return undefined;
-    return this.deps.embeddedBrowserGrants.getActiveForRun(conversationId, runId);
-  }
-
-  private embeddedTabRuntimeForCurrentRun(conversationId: string | undefined): EmbeddedTabBrowserRuntime | undefined {
-    const grant = this.embeddedBrowserGrantForCurrentRun(conversationId);
-    const runId = getEmbeddedExecutionRunId();
-    if (!conversationId || !runId || !this.deps.embeddedBrowserGrants) return undefined;
-    if (!grant) {
-      if ([...this.embeddedTabRuntimes.keys()].some(key => key.startsWith(`${conversationId}:${runId}:`))) {
-        throw new Error('The Electron tab grant expired. Request access to the original tab before continuing.');
-      }
-      return undefined;
-    }
-    if (!this.deps.endpointTools) throw new Error('The granted Electron tab is unavailable.');
-    const key = `${conversationId}:${runId}:${grant.grantId}`;
-    const existing = this.embeddedTabRuntimes.get(key);
-    if (existing) return existing.runtime;
-    const runtime = new EmbeddedTabBrowserRuntime({
-      endpoints: this.deps.endpointTools,
-      grants: this.deps.embeddedBrowserGrants,
-      grantId: grant.grantId,
-      conversationId,
-      runId,
-      origin: grant.origin,
-      getConfig: () => {
-        const config = this.deps.getConfig?.();
-        if (!config) throw new Error('Browser configuration is unavailable');
-        return config.browser;
-      },
-      emitSafeEvent: (type, payload) => this.deps.emitBrowserEvent?.(type, payload),
-    });
-    this.embeddedTabRuntimes.set(key, { conversationId, runtime });
-    return runtime;
-  }
-
-  private async closeEmbeddedTabRuntimes(conversationId?: string): Promise<void> {
-    const entries = [...this.embeddedTabRuntimes].filter(([, entry]) => conversationId === undefined || entry.conversationId === conversationId);
-    await Promise.allSettled(entries.map(([, entry]) => entry.runtime.shutdown()));
-    for (const [key] of entries) this.embeddedTabRuntimes.delete(key);
-  }
-
-  private preferredBrowser(owner?: string, requested?: BrowserPreferredTarget): BrowserPreferredTarget {
-    if (requested && requested !== 'auto') return requested;
-    if (owner && this.attachedExtensionRuntime?.getSessionId(owner)) return 'chrome';
-    if (owner && this.builtinRuntime?.getSessionId(owner)) return 'builtin';
-    return 'auto';
-  }
-
   /** Describe existing targets without creating sessions or acquiring device leases. */
   getBrowserRuntimeContext(owner: string): string | undefined {
     const config = this.deps.getConfig?.();
     if (!config?.browser.enabled) return undefined;
-    const grant = this.embeddedBrowserGrantForCurrentRun(owner);
-    if (grant) return formatBrowserRuntimeContext(resolveBrowserRuntimeProfile({
-      embeddedMode: grant.mode, embeddedOrigin: grant.origin,
-    }));
-    const preferred = this.preferredBrowser(owner);
-    if (preferred === 'builtin') return formatBrowserRuntimeContext(this.builtinRuntime!.describeProfile(owner));
-    if (preferred === 'chrome' || this.hasExplicitExtensionBinding(owner)) {
-      const target = this.resolveBrowserEndpointTarget(owner);
-      return formatBrowserRuntimeContext(resolveBrowserRuntimeProfile({
-        driverKind: 'extension', target, attachedMode: target?.kind === 'attached_tab' ? getBrowserTabBinding(owner)?.mode : undefined,
-      }));
-    }
-    const remote = [...this.deviceBrowserRuntimes.values()].find(entry => entry.owner === owner);
-    if (remote) return formatBrowserRuntimeContext(remote.runtime.describeProfile());
-    if (this.browserRuntime?.getSessionId(owner)) return formatBrowserRuntimeContext(this.browserRuntime.describeProfile(owner));
-    return undefined;
-  }
-
-  private browserRuntimeForTurn(owner: string | undefined, requested?: BrowserPreferredTarget, close?: { sessionId?: string }): BrowserRuntime {
-    // A newer binding must not redirect a close or make the prior session unreachable.
-    if (owner && close) {
-      const devices = [...this.deviceBrowserRuntimes.values()].filter(entry => entry.owner === owner);
-      const owned = [this.browserRuntime, this.builtinRuntime, this.attachedExtensionRuntime, ...devices.map(entry => entry.runtime)]
-        .filter((runtime): runtime is BrowserRuntime => Boolean(runtime?.getSessionId(owner)));
-      if (close.sessionId) {
-        const exact = owned.find(runtime => runtime.getSessionId(owner) === close.sessionId);
-        if (exact) return exact;
-      } else if (owned.length && !this.embeddedBrowserGrantForCurrentRun(owner)) {
-        const matches = owned.filter(runtime => {
-          if (!requested || requested === 'auto') return true;
-          const driver = runtime.getActivityDriver();
-          return requested === 'chrome' ? driver === 'extension' : driver === 'desktop' || driver === 'playwright';
-        });
-        if (matches.length === 1) return matches[0]!;
-        throw new Error('Specify the sessionId of the open browser session to close.');
-      }
-    }
-    const preferredTarget = this.preferredBrowser(owner, requested);
-    const embeddedRuntime = this.embeddedTabRuntimeForCurrentRun(owner);
-    if (embeddedRuntime) {
-      if (requested === 'chrome') throw new Error('This run is bound to an Electron tab. Release the grant before switching to Chrome.');
-      return embeddedRuntime;
-    }
-    const bound = this.hasExplicitExtensionBinding(owner);
-    const defaultSession = owner && this.browserRuntime?.getSessionId(owner) ? this.browserRuntime : undefined;
-    const defaultDriver = defaultSession?.getActivityDriver();
-    const defaultBuiltinActive = defaultDriver === 'desktop' || defaultDriver === 'playwright';
-    const defaultChromeActive = defaultDriver === 'extension';
-    if (preferredTarget !== 'auto' || bound) {
-      if (defaultSession && !defaultBuiltinActive && !defaultChromeActive) {
-        throw new Error('Close the current remote or CDP browser session before changing browser targets.');
-      }
-      if (owner && [...this.deviceBrowserRuntimes.values()].some(entry => entry.owner === owner && entry.runtime.hasSessions())) {
-        throw new Error('BROWSER_REMOTE_PREVIOUS_SESSION_UNRELEASED');
-      }
-      if (preferredTarget === 'builtin') {
-        if (bound || defaultChromeActive || (owner && this.attachedExtensionRuntime?.getSessionId(owner))) {
-          throw new Error('Release the active Chrome binding or session before switching to the built-in browser.');
-        }
-        if (defaultBuiltinActive && defaultSession) return defaultSession;
-        return this.builtinRuntime ??= this.createManagedRuntime(true);
-      }
-      if (defaultBuiltinActive || (owner && this.builtinRuntime?.getSessionId(owner))) {
-        throw new Error('Close the built-in session before switching to Chrome.');
-      }
-      if (defaultChromeActive && defaultSession) {
-        if (bound) throw new Error('Close the current Chrome session before using the new binding.');
-        return defaultSession;
-      }
-      if (!bound && (!this.deps.endpointTools || !this.hasBrowserEndpoint())) {
-        throw new Error('Chrome extension is not connected. Reconnect Chrome before continuing this task.');
-      }
-      return this.ensureAttachedExtensionRuntime();
-    }
-    const endpointId = this.deviceBrowserTarget(owner);
-    if (!endpointId || !owner) {
-      return this.ensureBrowserRuntime();
-    }
-    const key = JSON.stringify([owner, endpointId]), existing = this.deviceBrowserRuntimes.get(key);
-    if (existing) return existing.runtime;
-    if (this.deviceBrowserRuntimes.size >= 20) throw new Error('BROWSER_REMOTE_SESSION_LIMIT');
-    const targets = this.deps.endpointTools!.targets;
-    if (!targets.get(owner)) targets.select(owner, endpointId);
-    const releaseTarget = targets.hold(owner, `browser:${key}`);
-    const entry: { owner: string; runtime: RemoteDeviceBrowserRuntime; driver?: RemoteDeviceBrowserDriver; releaseTarget?: () => void } = { owner, runtime: undefined! };
-    const runtime = new RemoteDeviceBrowserRuntime({
-      getConfig: () => { const config = this.deps.getConfig?.(); if (!config) throw new Error('Browser configuration is unavailable'); return config.browser; },
-      createDriver: async () => { entry.driver = new RemoteDeviceBrowserDriver(this.deps.endpointTools!, endpointId, owner); return entry.driver; },
-      resolveTarget: () => ({ kind: 'endpoint', endpointId }),
-      allowedUploadRoots: [], emit: this.deps.emitBrowserEvent,
-    }, () => { if (this.deviceBrowserRuntimes.get(key)?.runtime === runtime) { this.deviceBrowserRuntimes.delete(key); releaseTarget(); } });
-    entry.runtime = runtime; entry.releaseTarget = releaseTarget; this.deviceBrowserRuntimes.set(key, entry);
-    return runtime;
-  }
-  private async reconcileStoppedDeviceBrowsers(owner: string | undefined): Promise<void> {
-    if (!owner) return;
-    for (const [key, entry] of this.deviceBrowserRuntimes) {
-      if (entry.owner !== owner || entry.runtime.hasPendingCalls() || !entry.driver?.verifiedStopped()) continue;
-      await entry.runtime.shutdown(); this.deviceBrowserRuntimes.delete(key); entry.releaseTarget?.();
-    }
-  }
-  private async closeDeviceBrowserRuntimes(owner?: string): Promise<void> {
-    const entries = [...this.deviceBrowserRuntimes].filter(([, entry]) => owner === undefined || entry.owner === owner);
-    const results = await Promise.allSettled(entries.map(([, entry]) => entry.runtime.shutdown()));
-    results.forEach((result, index) => { if (result.status === 'fulfilled') { this.deviceBrowserRuntimes.delete(entries[index]![0]); entries[index]![1].releaseTarget?.(); } });
-    if (results.some(result => result.status === 'rejected')) throw new Error('BROWSER_REMOTE_RELEASE_UNCONFIRMED');
+    return this.browserSessionManager?.getRuntimeContext(owner)
+      ?? (this.hasExplicitExtensionBinding(owner)
+        ? this.ensureBrowserSessionManager().getRuntimeContext(owner)
+        : undefined);
   }
 
   hasBrowserSessions(): boolean {
-    return Boolean(
-      this.browserRuntime?.hasSessions() || this.builtinRuntime?.hasSessions()
-      || this.attachedExtensionRuntime?.hasSessions()
-      || [...this.deviceBrowserRuntimes.values()].some(entry => entry.runtime.hasSessions())
-      || [...this.embeddedTabRuntimes.values()].some(entry => entry.runtime.hasSessions()),
-    );
+    return Boolean(this.browserSessionManager?.hasSessions());
   }
 
-  private async closeBrowserResources(resources: Array<() => Promise<unknown>>): Promise<void> {
-    const failures: unknown[] = [];
-    for (const close of resources) { try { await close(); } catch (error) { failures.push(error); } }
-    if (failures.length) throw new AggregateError(failures, 'Browser resources did not confirm release');
-  }
-  /** Close every independent resource even when one device cannot confirm stop. Failed runtimes remain quarantined. */
+  /** Close every independent resource even when one cannot confirm stop. */
   async shutdownBrowser(): Promise<void> {
-    await this.closeBrowserResources([
-      ...(this.embeddedTabRuntimes.size ? [() => this.closeEmbeddedTabRuntimes()] : []),
-      ...(this.deviceBrowserRuntimes.size ? [() => this.closeDeviceBrowserRuntimes()] : []),
-      async () => { await this.attachedExtensionRuntime?.shutdown(); this.attachedExtensionRuntime = null; },
-      async () => { await this.builtinRuntime?.shutdown(); this.builtinRuntime = null; },
-      async () => { this.browserReadinessCache = null; await this.browserRuntime?.shutdown(); this.browserRuntime = null; },
-    ]);
+    this.browserReadinessCache = null;
+    if (this.browserSessionManager) {
+      await this.browserSessionManager.shutdown();
+      this.browserSessionManager = null;
+    }
   }
 
   /** Drop the tab for a session when its agent instance is removed. */
   async closeBrowserPageForSession(conversationId: string): Promise<void> {
-    await this.closeBrowserResources([
-      ...(this.embeddedTabRuntimes.size ? [() => this.closeEmbeddedTabRuntimes(conversationId)] : []),
-      ...(this.deviceBrowserRuntimes.size ? [() => this.closeDeviceBrowserRuntimes(conversationId)] : []),
-      async () => { await this.attachedExtensionRuntime?.closeTaskSession(conversationId); },
-      async () => { await this.builtinRuntime?.closeTaskSession(conversationId); },
-      async () => { await this.browserRuntime?.closeTaskSession(conversationId); },
-    ]);
+    await this.browserSessionManager?.closeTaskSession(conversationId);
   }
 
   createCoreTools(options?: CreateCoreToolsOptions): AgentTool<any, any>[] {
@@ -862,7 +586,6 @@ export class AgentToolsFactory {
     };
     const currentAccess = () => resolveUserContextSessionAccess(this.deps.getConfig?.(),
       getEmbeddedExecutionSession() ?? currentConversationId());
-    const knowledgeWritePolicy = () => this.deps.getConfig?.()?.userContext.knowledgeMemory.writePolicy ?? 'deny';
     const currentProjectId = () => {
       const key = currentConversationId();
       return key && isXopcDatabaseOpen() ? getSessionMetadata(key)?.projectId : undefined;
@@ -894,25 +617,12 @@ export class AgentToolsFactory {
       toolExecutorConfig: this.executorConfigFor(options?.conversationId),
       requestClarification: this.deps.gatewayClarify?.requestClarification,
     });
-    const isWebMediaSession = (id: string | undefined): string | undefined => {
-      if (!id) return undefined;
-      const sessionMeta = isXopcDatabaseOpen() ? getSessionMetadata(id) : null;
-      return sessionMeta?.sourceChannel === 'webchat' && sessionMeta.sessionType === 'chat' && !sessionMeta.customData?.automationSetup
-        ? id : undefined;
-    };
-    const webMediaConversation = () => {
-      const id = currentConversationId();
-      const current = this.deps.getCurrentContext();
-      if (!id || (current && (current.conversationId !== id || current.channel !== 'webchat'))) return undefined;
-      return isWebMediaSession(id);
-    };
     const asyncMediaConversation = () => {
       const id = currentConversationId();
       const current = this.deps.getCurrentContext();
       if (!id || (current && (current.conversationId !== id || !isAsyncMediaChatChannel(current.channel)))) return undefined;
       return isAsyncMediaSession(id);
     };
-    const registerWebMediaTools = Boolean(isWebMediaSession(executionConversationId));
     const asyncMediaTools = registerAsyncMediaTools
       ? [
           createVideoDraftTool(asyncMediaConversation),
@@ -994,18 +704,6 @@ export class AgentToolsFactory {
     };
     const core: AgentTool<any, any>[] = [
       createSessionStatusTool(),
-      createToolManualTool(),
-      createCapabilityCatalogTool(() => {
-        const config = this.deps.getConfig?.();
-        const origin = this.deps.getCurrentContext()?.origin;
-        if (!config || !(origin?.type === 'endpoint' || origin?.type === 'system' && origin.source === 'cli')) return undefined;
-        const manager = getSkillMgr?.();
-        const enabled = new Set(manager?.getEnabledSkills().map(skill => skill.filePath));
-        return { ...this.deps.getCapabilityChannelState?.(), config, skills: (manager?.getSkills() ?? []).map(skill => ({
-          directoryId: skill.baseDir.split(/[\\/]/).at(-1) ?? skill.name, name: skill.name, description: skill.description,
-          localizations: skill.localizations, enabled: enabled.has(skill.filePath),
-        })) };
-      }),
       createClarifyTool({
         resolveAskUser: (toolCallId) => {
           const req = this.deps.gatewayClarify?.requestClarification;
@@ -1051,49 +749,40 @@ export class AgentToolsFactory {
             }
           : {}),
       }),
-      createTodoTool({
-        getConversationId: () => this.deps.getCurrentContext()?.conversationId,
-        repository: {
-          isAvailable: isXopcDatabaseOpen,
-          read: (conversationId) => getSessionTaskPlan(conversationId)?.items ?? [],
-          write: (conversationId, items) => {
-            setSessionTaskPlan({ conversationId, items });
-          },
-        },
-      }),
       createUpdatePlanTool(),
       ...externalTools,
-      ...(getSkillMgr
+      ...(getSkillMgr || this.deps.getConfig
         ? [
             createSkillsListTool({
-              getSkillManager: getSkillMgr,
+              getSkillManager: () => getSkillMgr?.(),
+              getConfig: () => this.deps.getConfig?.(),
               getProjectId: currentProjectId,
               getSkillIndexingContext: this.deps.getSkillIndexingContext,
             }),
+          ]
+        : []),
+      ...(getSkillMgr
+        ? [
             createSkillViewTool({
               getSkillManager: getSkillMgr,
               getProjectId: currentProjectId,
               getSkillIndexingContext: this.deps.getSkillIndexingContext,
               registerSkillEnvPassthrough: this.deps.registerSkillEnvPassthrough,
             }),
+          ]
+        : []),
+      ...(getSkillMgr || this.deps.installSkillFromSource || this.deps.installSkillFromMarketplace
+        ? [
             createSkillManageTool({
-              getSkillManager: getSkillMgr,
+              getSkillManager: () => getSkillMgr?.(),
               getWorkspace: () => workspace,
               onSkillsFilesystemMutate: this.deps.onSkillsFilesystemMutate,
               getSkillIndexingContext: this.deps.getSkillIndexingContext,
+              installSkillFromSource: this.deps.installSkillFromSource,
+              installSkillFromMarketplace: this.deps.installSkillFromMarketplace,
+              getConversationId: () => this.deps.getCurrentContext()?.conversationId,
             }),
           ]
-        : []),
-      createSkillsMarketplaceSearchTool({
-        getConfig: () => this.deps.getConfig?.(),
-        getSkillManager: getSkillMgr,
-      }),
-      ...(this.deps.installSkillFromSource || this.deps.installSkillFromMarketplace
-        ? [createSkillInstallTool({
-            installSkillFromSource: this.deps.installSkillFromSource,
-            installSkillFromMarketplace: this.deps.installSkillFromMarketplace,
-            getConversationId: () => this.deps.getCurrentContext()?.conversationId,
-          })]
         : []),
       readTool,
       writeTool,
@@ -1108,11 +797,7 @@ export class AgentToolsFactory {
         getSkillPassthroughEnvVarNames: this.deps.getSkillPassthroughEnvVarNames,
         prepareEnv: this.prepareRuntimeEnv,
       }),
-      createReviewWorkspaceTool(workspace),
-      createCodeIntelligenceTool(workspace),
-      createWorkspaceCheckpointTool(workspace),
       createWorktreeDeliveryTool(workspace, { isWorkspaceTrusted: this.deps.isWorkspaceTrusted }),
-      createLanguageDiagnosticsTool(workspace, { getCommandIsolation, getConversationId: () => this.deps.getCurrentContext()?.conversationId, prepareEnv: this.prepareRuntimeEnv }),
       createManagedJobTool(
         workspace,
         currentConversationId,
@@ -1186,76 +871,6 @@ export class AgentToolsFactory {
         canRead: () => currentAccess().userModel || currentAccess().knowledge,
         canWrite: () => currentAccess().userModel || currentAccess().knowledge,
       }),
-      createUserContextSearchTool({
-        getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-        agentId: resolvedAgentId,
-        workspaceId: workspace,
-        getSessionId: currentConversationId,
-        getProjectId: currentProjectId,
-        canRead: () => currentAccess().userModel,
-      }),
-      createUserContextGetTool({
-        getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-        agentId: resolvedAgentId,
-        workspaceId: workspace,
-        getSessionId: currentConversationId,
-        getProjectId: currentProjectId,
-        canRead: () => currentAccess().userModel,
-      }),
-      createUserContextUpdateTool({
-        agentId: resolvedAgentId,
-        workspaceId: workspace,
-        getSessionId: currentConversationId,
-        getProjectId: currentProjectId,
-        canRead: () => currentAccess().userModel,
-        canWrite: () => currentAccess().userModel,
-        getCurrentUserText: () => {
-          const conversationId = currentConversationId();
-          return conversationId ? getPendingTranscriptUserText(conversationId) : undefined;
-        },
-      }),
-      createKnowledgeSearchTool({
-        getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-        agentId: resolvedAgentId,
-        workspaceId: workspace,
-        getSessionId: currentConversationId,
-        getProjectId: currentProjectId,
-        canRead: () => currentAccess().knowledge,
-        canWrite: () => currentAccess().knowledge,
-        getWritePolicy: knowledgeWritePolicy,
-        getReadPolicy: () => currentAccess().knowledgePolicy,
-      }),
-      createKnowledgeGetTool({
-        getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-        agentId: resolvedAgentId,
-        workspaceId: workspace,
-        getSessionId: currentConversationId,
-        getProjectId: currentProjectId,
-        canRead: () => currentAccess().knowledge,
-        canWrite: () => currentAccess().knowledge,
-        getWritePolicy: knowledgeWritePolicy,
-        getReadPolicy: () => currentAccess().knowledgePolicy,
-      }),
-      createKnowledgeWriteTool({
-        agentId: resolvedAgentId,
-        workspaceId: workspace,
-        getSessionId: currentConversationId,
-        getProjectId: currentProjectId,
-        canRead: () => currentAccess().knowledge,
-        canWrite: () => currentAccess().knowledge,
-        getWritePolicy: knowledgeWritePolicy,
-        getReadPolicy: () => currentAccess().knowledgePolicy,
-      }),
-      ...(this.deps.getSessionStore
-        ? [
-            createSessionRecallTool({
-              getSessionStore: this.deps.getSessionStore,
-              getCurrentConversationId: currentConversationId,
-              getHistoryContext: () => ({ agentId: resolvedAgentId, workspaceId: workspace, conversationId: currentConversationId() ?? '', projectId: currentProjectId() }),
-              getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-            }),
-          ]
-        : []),
       ...(this.deps.getSessionStore && (this.deps.getProjectService || this.deps.getNotesService)
         ? [createProductSearchTool(productToolDeps,
           () => ({ agentId: resolvedAgentId, workspaceId: workspace, conversationId: currentConversationId() ?? '', projectId: currentProjectId() }),
@@ -1301,7 +916,6 @@ export class AgentToolsFactory {
             }),
           ]
         : []),
-      ...subscriptionTools(currentConversationId),
       ...(this.deps.getChatScheduleService
         ? [
             createChatScheduleTool({
@@ -1325,26 +939,31 @@ export class AgentToolsFactory {
             createXopcUseTool(productToolDeps),
             ...(this.deps.getSelfConfigService ? [createXopcSettingsTool(productToolDeps)] : []),
             createXopcAgentTool(productToolDeps),
-            createEmitA2uiSurfaceTool({
-              getConversationId: currentConversationId,
-              emitStreamEvent: emitEmbeddedUiSurfaceUpdate,
-              getTranscriptId: () => {
-                const cid = currentConversationId();
-                return cid && isXopcDatabaseOpen() ? getSessionMetadata(cid)?.transcriptId : undefined;
-              },
-            }),
-            createUpdateA2uiSurfaceTool({
-              getConversationId: currentConversationId,
-              emitStreamEvent: emitEmbeddedUiSurfaceUpdate,
-              getTranscriptId: () => {
-                const cid = currentConversationId();
-                return cid && isXopcDatabaseOpen() ? getSessionMetadata(cid)?.transcriptId : undefined;
-              },
-            }),
+            ...((options?.toolAllowlist?.includes('emit_a2ui_surface')
+              || options?.toolAllowlist?.includes('update_a2ui_surface')
+              || process.env.XOPC_ENABLE_A2UI === '1')
+              ? [
+                  createEmitA2uiSurfaceTool({
+                    getConversationId: currentConversationId,
+                    emitStreamEvent: emitEmbeddedUiSurfaceUpdate,
+                    getTranscriptId: () => {
+                      const cid = currentConversationId();
+                      return cid && isXopcDatabaseOpen() ? getSessionMetadata(cid)?.transcriptId : undefined;
+                    },
+                  }),
+                  createUpdateA2uiSurfaceTool({
+                    getConversationId: currentConversationId,
+                    emitStreamEvent: emitEmbeddedUiSurfaceUpdate,
+                    getTranscriptId: () => {
+                      const cid = currentConversationId();
+                      return cid && isXopcDatabaseOpen() ? getSessionMetadata(cid)?.transcriptId : undefined;
+                    },
+                  }),
+                ]
+              : []),
             ...(this.deps.getMcpSetupService ? [createMcpSetupTool(productToolDeps)] : []),
             ...(executionToolPolicy.assistantConversation ? [
               createDelegateTaskTool(productToolDeps),
-              createReadTaskResultTool(currentConversationId),
               createFollowUpTool({
                 getConversationId: () => this.deps.getCurrentContext()?.conversationId,
                 getConfig: () => this.deps.getConfig?.(),
@@ -1382,67 +1001,27 @@ export class AgentToolsFactory {
         : []),
       ...((browserEnabled || this.deps.getBrowserSetupService)
         ? [
-            createBrowserUseTool({
-              getRuntime: (preferredTarget, close) => this.deps.sharedBrowserRuntime
-                ? this.deps.sharedBrowserRuntime.getRuntime(preferredTarget, close)
-                : this.browserRuntimeForTurn(currentConversationId(), preferredTarget, close),
-              getSetupService: () => (
-                this.deps.sharedBrowserRuntime
-                || this.embeddedBrowserGrantForCurrentRun(currentConversationId())
-                || this.deviceBrowserTarget(currentConversationId())
-              )
-                ? undefined
-                : this.deps.getBrowserSetupService?.(),
-              getAgentId: () => resolvedAgentId,
-              getVault: () => this.deps.getBrowserVault?.(),
-              getTaskId: () => this.deps.sharedBrowserRuntime?.taskKey
+            createBrowserTool({
+              sessionManager: this.ensureBrowserSessionManager(),
+              getTaskId: () => this.deps.sharedBrowserSessionManager?.taskKey
                 ?? options?.conversationId
                 ?? this.deps.getCurrentContext()?.conversationId
                 ?? 'default',
-              getModelSupportsVision: () => {
-                const gp = options?.getPrimaryModel ?? this.deps.getPrimaryModel;
-                const activeModel = gp?.();
-                return Boolean(activeModel?.input?.includes('image'));
-              },
-              schemaOptions: (() => {
-                const convId = options?.conversationId;
-                if (!convId) return undefined;
-                const isLockedTarget = Boolean(
-                  this.deps.sharedBrowserRuntime?.hasEmbeddedGrant?.()
-                  || this.embeddedBrowserGrantForCurrentRun(convId)
-                  || this.hasExplicitExtensionBinding(this.deps.sharedBrowserRuntime?.taskKey ?? convId)
-                  || this.deviceBrowserTarget(convId),
-                );
-                if (!isLockedTarget) return undefined;
-                try {
-                  const runtime = this.deps.sharedBrowserRuntime
-                    ? this.deps.sharedBrowserRuntime.getRuntime()
-                    : this.browserRuntimeForTurn(convId);
-                  return { profile: runtime.describeProfile(convId), omitBrowserTarget: true };
-                } catch {
-                  return undefined;
-                }
-              })(),
               getReadiness: async (preferredTarget) => {
-                if (this.deps.sharedBrowserRuntime?.hasEmbeddedGrant?.()) return null;
-                if (this.embeddedBrowserGrantForCurrentRun(currentConversationId())) return null;
-                const chosen = preferredTarget && preferredTarget !== 'auto' ? preferredTarget
-                  : this.deps.sharedBrowserRuntime?.preferredTarget?.() ?? this.preferredBrowser(currentConversationId());
+                const chosen = preferredTarget && preferredTarget !== 'auto' ? preferredTarget : 'auto';
                 if (chosen === 'builtin') {
                   const cfg = this.deps.getConfig?.();
                   return checkBrowserReadiness(cfg ? { ...cfg, browser: this.builtinConfig(cfg) } : cfg, {
                     desktopManagedConnected: Boolean(this.desktopManagedBrowserEndpointId()), checkExtensionInstall: false,
                   });
                 }
-                if (chosen === 'chrome' || this.hasExplicitExtensionBinding(this.deps.sharedBrowserRuntime?.taskKey ?? currentConversationId())) {
+                if (chosen === 'chrome' || this.hasExplicitExtensionBinding(this.deps.sharedBrowserSessionManager?.taskKey ?? currentConversationId())) {
                   const cfg = this.deps.getConfig?.();
                   return checkBrowserReadiness(
                     cfg ? { ...cfg, browser: { ...cfg.browser, driver: { kind: 'extension' } } } : cfg,
                     { extensionConnected: this.hasBrowserEndpoint(), checkExtensionInstall: false },
                   );
                 }
-                await this.reconcileStoppedDeviceBrowsers(currentConversationId());
-                if (this.deviceBrowserTarget(currentConversationId())) return null;
                 return this.checkBrowserReadinessCached();
               },
             }),
@@ -1489,30 +1068,30 @@ export class AgentToolsFactory {
                 }
                 return m;
               },
-              beginBrowserHostAudit: (conversationId, preferredTarget) => {
+              beginBrowserHostAudit: (conversationId) => {
                 try {
-                  this.browserRuntimeForTurn(conversationId, preferredTarget).beginHostAudit(conversationId);
+                  this.ensureBrowserSessionManager().beginHostAudit(conversationId);
                 } catch {
                   // Ignore if browser config is unavailable when starting audit.
                 }
               },
-              getBrowserHostFacts: (conversationId, preferredTarget) => {
+              getBrowserHostFacts: (conversationId) => {
                 try {
-                  return this.browserRuntimeForTurn(conversationId, preferredTarget).getHostFacts(conversationId);
+                  return this.browserSessionManager?.getHostFacts(conversationId);
                 } catch {
                   return undefined;
                 }
               },
-              getBrowserProfile: (conversationId, preferredTarget) => {
+              getBrowserProfile: (conversationId) => {
                 try {
-                  return this.browserRuntimeForTurn(conversationId, preferredTarget).describeProfile(conversationId);
+                  return this.ensureBrowserSessionManager().describeProfile(conversationId);
                 } catch {
                   return undefined;
                 }
               },
-              setBrowserOverlayStatus: async (conversationId, status, preferredTarget) => {
+              setBrowserOverlayStatus: async (conversationId, status) => {
                 try {
-                  await this.browserRuntimeForTurn(conversationId, preferredTarget).setOverlayStatus(conversationId, status);
+                  await this.browserSessionManager?.setOverlayStatus(conversationId, status);
                 } catch {
                   // Overlay updates are strictly best-effort.
                 }
@@ -1540,14 +1119,11 @@ export class AgentToolsFactory {
                   getPrimaryModel: () => childOpts.model,
                   endpointTools: childOpts.endpointTools ?? this.deps.endpointTools,
                   emitBrowserEvent: this.deps.emitBrowserEvent,
-                  embeddedBrowserGrants: this.deps.embeddedBrowserGrants,
                   ...(parentConversationId
                     ? {
-                        sharedBrowserRuntime: {
-                          getRuntime: (preferredTarget, close) => this.browserRuntimeForTurn(parentConversationId, preferredTarget, close),
+                        sharedBrowserSessionManager: {
+                          sessionManager: this.ensureBrowserSessionManager(),
                           taskKey: parentConversationId,
-                          preferredTarget: () => this.preferredBrowser(parentConversationId),
-                          hasEmbeddedGrant: () => Boolean(this.embeddedBrowserGrantForCurrentRun(parentConversationId)),
                         },
                       }
                     : {}),
@@ -1571,22 +1147,7 @@ export class AgentToolsFactory {
       ...optionalTools,
     ];
 
-    if (['read_file', 'grep', 'exec_command', 'knowledge_search', 'knowledge_get', 'web_search', 'web_fetch', 'xopc_tool_execute'].some(name => !disabled?.has(name))) {
-      const dataTools = () => {
-        const config = this.deps.getConfig?.();
-        const policies = config ? resolveEffectiveAgentConfigForAgent(resolvedAgentId).config.tools : undefined;
-        if (policies?.data_batch?.mode === 'deny') return [];
-        return filterToolsByDisabledSet(core, disabled)
-          .filter(tool => (!allowed || allowed.has(tool.name)) && policies?.[tool.name]?.mode !== 'deny');
-      };
-      core.push(createDataBatchTool(workspace, () => new Set(dataTools().map(tool => tool.name)), {
-        getTools: dataTools,
-        canExecute: name => dataTools().some(tool => tool.name === name),
-        allowHostGit: () => getCommandIsolation()?.mode !== 'docker',
-        allowOutsideWorkspace,
-      }));
-    }
-    const selected = filterToolsByDisabledSet(core.map(markCodemodeCoreRead), disabled)
+    const selected = filterToolsByDisabledSet(core.map((tool) => markCodemodeBrowserTool(markCodemodeCoreRead(tool))), disabled)
       .filter(tool => tool.name !== 'xopc_tool_search')
       .filter(tool => !allowed || allowed.has(tool.name));
     return filterExecutionTools(executionToolPolicy, selected)

@@ -8,8 +8,7 @@ export function buildMemorySection(params: {
 }): string {
   if (params.includeMemorySection === false) return '';
   const names = params.availableTools;
-  const hasRecall = ['memory_write', 'memory_read', 'memory_search', 'user_context_search', 'user_context_get', 'knowledge_search', 'knowledge_get',
-    'session_recall', 'session_search'].some((name) => names.has(name));
+  const hasRecall = ['memory_write', 'memory_read', 'memory_search', 'session_search'].some((name) => names.has(name));
   if (!hasRecall && !params.hasProfileMemory) return '';
 
   const hasMarkdownMemory = ['memory_write', 'memory_read', 'memory_search'].some((name) => names.has(name));
@@ -30,15 +29,7 @@ export function buildMemorySection(params: {
   if (names.has('memory_search')) {
     lines.push('- `memory_search`: full-text BM25 + recency search across `~/.xopc/memory/` Markdown notes.');
   }
-  if (!hasMarkdownMemory && (names.has('user_context_search') || names.has('knowledge_search'))) {
-    const parts = [
-      names.has('user_context_search') ? '`user_context_search` (user facts, preferences, routines)' : '',
-      names.has('knowledge_search') ? '`knowledge_search` (project and workspace knowledge)' : '',
-    ].filter(Boolean);
-    lines.push(`- Use ${parts.join(' and ')} to retrieve stored context.`);
-  }
-  if (names.has('session_recall')) lines.push('- `session_recall` for exact raw content from the current session.');
-  if (names.has('session_search')) lines.push('- `session_search` for other conversations across agents and projects (`since`/`until`/`agentId`/`projectId`, keyword, or `conversationId`).');
+  if (names.has('session_search')) lines.push('- `session_search` for exact raw turns in the current session (`scope="current"`) or other conversations across agents and projects (`since`/`until`/`agentId`/`projectId`, keyword, or `conversationId`).');
   if (hasMarkdownMemory || params.hasProfileMemory) {
     lines.push('User facts and project notes belong in Markdown memory; reusable multi-step procedures belong in skills.');
   }

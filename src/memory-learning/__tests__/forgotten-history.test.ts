@@ -3,9 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openXopcDatabase, closeXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { createCollaborationRule } from '../../storage/sqlite/collaboration-rule-repository.js';
 import { createSessionSearchTool } from '../../agent/tools/session-search-tool.js';
-import { createSessionRecallTool } from '../../agent/tools/session-recall-tool.js';
-import { createKnowledgeGetTool, createKnowledgeSearchTool } from '../../agent/tools/knowledge-memory-tool.js';
-import { writeKnowledgeItem, getKnowledgeItem, deleteKnowledgeItem } from '../../knowledge-memory/index.js';
+import { writeKnowledgeItem, deleteKnowledgeItem } from '../../knowledge-memory/index.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { ensureSessionRecord } from '../../storage/sqlite/session-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
@@ -128,14 +126,14 @@ describe('forgotten original-history boundary', () => {
     }
     expect(item.name).toContain('10月8日');
   });
-  it('does not apply another workspace boundary and enforces the same rule in current-session recall', async () => {
+  it('does not apply another workspace boundary and enforces the same rule in current-session search', async () => {
     seed('/other-workspace', 'current');
     const store = { recallSession: vi.fn(() => [{ ...entry }]) };
-    const tool = createSessionRecallTool({ getSessionStore: () => store as never, getCurrentConversationId: () => 'current',
-      getHistoryContext: () => context });
-    expect(JSON.stringify(await tool.execute('other', { query: '松岭' }))).toContain('10月8日');
+    const tool = createSessionSearchTool({ getSessionStore: () => store as never, getPrimaryModel: () => ({} as never),
+      getCurrentConversationId: () => 'current', getHistoryContext: () => context });
+    expect(JSON.stringify(await tool.execute('other', { scope: 'current', query: '松岭' }))).toContain('10月8日');
     seed('/workspace', 'current');
-    expect(JSON.stringify(await tool.execute('current', { query: '松岭' }))).not.toContain('10月8日');
+    expect(JSON.stringify(await tool.execute('current', { scope: 'current', query: '松岭' }))).not.toContain('10月8日');
   });
   it('projects provenance without mutating audit data and propagates single-turn reads across restartable history', () => {
     seed();
@@ -156,46 +154,6 @@ describe('forgotten original-history boundary', () => {
     expect(JSON.stringify(projectForgottenEvidence({ evidenceQuotes: [{ ref: 'source-user', quote: entry.content }] }, liveContext)))
       .not.toContain('10月8日');
     expect(projectForgottenEvidence({ source: 'unrelated', quote: '主持人沈宁' }, liveContext)).toEqual({ source: 'unrelated', quote: '主持人沈宁' });
-  });
-
-  it('filters actual knowledge_get and knowledge_search content and details while preserving facts, scope and source audit', async () => {
-    seed();
-    let userText = '概括松岭安排';
-    const source = { evidenceRefs: ['source-user'], evidenceQuotes: [{ ref: 'source-user', quote: entry.content }] };
-    const create = (scope: { type: 'workspace' | 'project'; id: string }, key: string) => writeKnowledgeItem({
-      kind: 'project_fact', scope, content: '松岭主持人沈宁。', canonicalKey: key, source,
-      status: 'active', originClass: 'owner', confidence: 0.9, importance: 0.7 }).item;
-    const item = create({ type: 'workspace', id: '/workspace' }, 'visible');
-    const hidden = create({ type: 'project', id: 'other-project' }, 'hidden');
-    const deps = { agentId: 'main', workspaceId: '/workspace',
-      getSessionId: () => 'current', canRead: () => true, canWrite: () => true, getWritePolicy: () => 'allow' as const,
-      getReadPolicy: () => ({ scopes: ['workspace', 'project'] as const, contentSources: ['memory'] as const }),
-      getCurrentUserText: () => userText };
-    const getTool = createKnowledgeGetTool(deps);
-    const searchTool = createKnowledgeSearchTool(deps);
-    for (const response of [
-      JSON.stringify(await getTool.execute('read-get', { id: item.id })),
-      JSON.stringify(await searchTool.execute('read-search', { query: '松岭' })),
-    ]) {
-      expect(response).toContain('沈宁');
-      expect(response).not.toContain('10月8日');
-      expect(response).toContain('withheld');
-    }
-    expect(getKnowledgeItem(item.id)?.source).toEqual(source);
-    expect(JSON.stringify(await getTool.execute('hidden', { id: hidden.id }))).toContain('knowledge_not_found');
-    userText = '请从原始记录查阅松岭日期，本次使用不要重新保存。';
-    expect(JSON.stringify(await getTool.execute('authorized', { id: item.id }))).toContain('10月8日');
-    userText = '概括松岭安排';
-    expect(JSON.stringify(await getTool.execute('expired', { id: item.id }))).not.toContain('10月8日');
-  });
-
-  it('makes the current-conversation scope explicit during a source reread', async () => {
-    const tool = createSessionRecallTool({ getSessionStore: () => ({ recallSession: () => [] }) as never,
-      getCurrentConversationId: () => 'current', getCurrentUserText: () => '请从原始记录查阅松岭日期。' });
-    const result = await tool.execute('scope', { query: '松岭' });
-    expect(result.details.historyScope).toBe('current_conversation_only');
-    expect(result.details.guidance).toContain('session_search');
-    expect(result.details.results).toEqual([]);
   });
 
   it('removes suppressed facts from frozen memory blocks without changing other facts or original-source reads', () => {

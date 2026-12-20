@@ -38,36 +38,23 @@ describe('AgentToolsFactory', () => {
   it('keeps core execution eager and preserves specialized capabilities through native discovery', () => {
     const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null });
     const tools = factory.createAllTools();
-    for (const name of ['read_file', 'write_file', 'exec_command', 'review_workspace', 'tool_manual', 'web_search', 'web_fetch', 'web_extract', 'read_media', 'clarify']) {
+    for (const name of ['read_file', 'write_file', 'exec_command', 'web_search', 'web_fetch', 'web_extract', 'read_media', 'clarify', 'memory_search']) {
       expect(getXopcToolMetadata(tools.find(tool => tool.name === name)!)?.exposure).not.toBe('deferred');
     }
-    for (const name of ['browser_use', 'send_message', 'knowledge_write', 'data_batch', 'update_plan', 'session_status']) {
+    for (const name of ['browser', 'send_message', 'memory_write', 'memory_read', 'update_plan', 'session_status']) {
       expect(getXopcToolMetadata(tools.find(tool => tool.name === name)!)?.exposure).toBe('deferred');
     }
     const coderTools = factory.createAllTools({ agentId: 'coder' });
-    expect(getXopcToolMetadata(coderTools.find(tool => tool.name === 'language_diagnostics')!)?.exposure).not.toBe('deferred');
-    expect(getXopcToolMetadata(coderTools.find(tool => tool.name === 'code_intelligence')!)?.exposure).not.toBe('deferred');
-    expect(getXopcToolMetadata(coderTools.find(tool => tool.name === 'workspace_checkpoint')!)?.exposure).not.toBe('deferred');
     expect(getXopcToolMetadata(coderTools.find(tool => tool.name === 'worktree_delivery')!)?.exposure).not.toBe('deferred');
-    expect(getXopcToolMetadata(tools.find(tool => tool.name === 'code_intelligence')!)?.exposure).toBe('deferred');
-    expect(getXopcToolMetadata(tools.find(tool => tool.name === 'workspace_checkpoint')!)?.exposure).toBe('deferred');
     expect(getXopcToolMetadata(tools.find(tool => tool.name === 'worktree_delivery')!)?.exposure).toBe('deferred');
     const all = tools.reduce((sum, tool) => sum + JSON.stringify(tool.parameters).length, 0);
     const eager = tools.filter(tool => getXopcToolMetadata(tool)?.exposure !== 'deferred')
       .reduce((sum, tool) => sum + JSON.stringify(tool.parameters).length, 0);
-    expect(eager).toBeLessThan(all * 0.35);
+    // Eager schemas stay a bounded fraction of total tool schemas (compact `browser` schema reduced deferred total).
+    expect(eager).toBeLessThan(all * 0.55);
     expect(factory.createCoreTools({ disabledTools: new Set(['web_search']) }).some(tool => tool.name === 'web_search')).toBe(false);
   });
 
-  it('offers batching to ordinary agents while preserving individual tool denials', async () => {
-    const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null });
-    expect(factory.createCoreTools().map(tool => tool.name)).toContain('data_batch');
-    expect(factory.createCoreTools({ disabledTools: new Set(['data_batch']) }).map(tool => tool.name)).not.toContain('data_batch');
-    expect(factory.createCoreTools({ disabledTools: new Set(['read_file', 'grep', 'exec_command', 'knowledge_search', 'knowledge_get', 'web_search', 'web_fetch', 'xopc_tool_execute']) }).map(tool => tool.name)).not.toContain('data_batch');
-    const batch = factory.createCoreTools({ disabledTools: new Set(['read_file']) }).find(tool => tool.name === 'data_batch')!;
-    const result = await batch.execute('denied', { operations: [{ id: 'r', kind: 'file_read', path: 'x' }] });
-    expect(result.details).toMatchObject({ sourceRequests: 0, status: 'failed' });
-  });
   it('uses the workspace as a default while allowing host paths in interactive local chats', async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'xopc-chat-directories-')));
     try {
@@ -112,10 +99,6 @@ describe('AgentToolsFactory', () => {
       const finished = await invoke('managed_job', { action: 'wait', jobId: started.details.id });
       expect(finished.details).toMatchObject({ status: 'success', cwd: command.details.cwd });
 
-      const batch = await invoke('data_batch', { operations: [{ id: 'outside', kind: 'file_read', path }] });
-      expect(batch.details).toMatchObject({ status: 'completed', partialCount: 0 });
-      expect(JSON.stringify(batch.content)).toContain('updated');
-
       const inherited = await withDelegationScope({ tools, restrictToWorkspace: true },
         () => invoke('read_file', { path }));
       expect(inherited.details).toMatchObject({ status: 'failed' });
@@ -156,12 +139,11 @@ describe('AgentToolsFactory', () => {
       workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null,
       dispatchTaskRuns: () => {},
     });
-    const toolAllowlist = ['xopc_use', 'tool_manual'];
+    const toolAllowlist = ['xopc_use', 'clarify'];
     const names = factory.createCoreTools({ toolAllowlist }).map((tool) => tool.name);
     expect(names).toContain('xopc_use');
-    expect(names).toContain('tool_manual');
+    expect(names).toContain('clarify');
     expect(names).not.toContain('exec_command');
-    expect(names).not.toContain('data_batch');
     expect(names).toHaveLength(2);
     expect(factory.createCapabilityTools(['extension-authoring'], { toolAllowlist })).toEqual([]);
   });
@@ -234,9 +216,8 @@ describe('AgentToolsFactory', () => {
     expect(names).toEqual(expect.arrayContaining([
       'read_file', 'write_file', 'apply_patch', 'exec_command', 'list_dir', 'find', 'grep',
       'read_media', 'web_search', 'web_fetch', 'xopc_use', 'clarify',
-      'session_search', 'user_context_search', 'user_context_get', 'user_context_update',
-      'knowledge_search', 'knowledge_get', 'knowledge_write',
-      'delegate_task', 'read_task_result', 'follow_up', 'inbox',
+      'session_search', 'memory_write', 'memory_read', 'memory_search',
+      'delegate_task', 'follow_up', 'inbox',
     ]));
     expect(names).not.toEqual(expect.arrayContaining([
       'personal_read', 'personal_note', 'personal_calendar', 'personal_schedule',
@@ -244,7 +225,7 @@ describe('AgentToolsFactory', () => {
       'user_context_read', 'knowledge_read',
     ]));
     expect(getXopcToolMetadata(tools.find(tool => tool.name === 'delegate_task')!)?.exposure).not.toBe('deferred');
-    for (const deferredName of ['read_task_result', 'follow_up', 'inbox']) {
+    for (const deferredName of ['follow_up', 'inbox']) {
       expect(getXopcToolMetadata(tools.find(tool => tool.name === deferredName)!)?.exposure).toBe('deferred');
     }
   });
@@ -259,10 +240,10 @@ describe('AgentToolsFactory', () => {
     const names = factory.createCoreTools({ agentId: 'coder', toolAllowlist,
       getSkillManager: () => ({}) as never }).map(tool => tool.name);
     expect(names).toEqual(expect.arrayContaining([
-      'xopc_use', 'tool_manual',
-      'knowledge_search', 'knowledge_get', 'user_context_search', 'user_context_get',
+      'xopc_use',
+      'memory_search', 'memory_read', 'memory_write',
       'find', 'grep', 'read_file', 'write_file', 'apply_patch', 'exec_command',
-      'knowledge_write', 'skills_list', 'skill_view', 'skill_manage',
+      'skills_list', 'skill_view', 'skill_manage',
     ]));
   });
   it('routes heartbeat notifications through final-result delivery even with explicit destinations', async () => {
@@ -331,7 +312,7 @@ describe('AgentToolsFactory', () => {
       getConfig: () => ConfigSchema.parse(undefined),
     });
 
-    expect(factory.createCoreTools().map((tool) => tool.name)).toContain('skills_marketplace_search');
+    expect(factory.createCoreTools().map((tool) => tool.name)).toContain('skills_list');
     expect(factory.createCoreTools().map((tool) => tool.name)).toContain('publish_artifacts');
   });
 
@@ -359,7 +340,7 @@ describe('AgentToolsFactory', () => {
     expect(names.some((name) => name.startsWith('composio_'))).toBe(false);
   });
 
-  it('registers skill_install as a core tool when the runtime provides installation', () => {
+  it('registers skill_manage as a core tool when the runtime provides installation', () => {
     const factory = new AgentToolsFactory({
       workspace: '/tmp/xopc-tools-factory-test',
       bus: {} as MessageBus,
@@ -373,8 +354,8 @@ describe('AgentToolsFactory', () => {
       }),
     });
 
-    expect(factory.createCoreTools().map((tool) => tool.name)).toContain('skill_install');
-    expect(factory.getLazyCapabilityToolNames()).not.toContain('skill_install');
+    expect(factory.createCoreTools().map((tool) => tool.name)).toContain('skill_manage');
+    expect(factory.getLazyCapabilityToolNames()).not.toContain('skill_manage');
   });
 
   it('resolves declared capability tool names from the registry', () => {

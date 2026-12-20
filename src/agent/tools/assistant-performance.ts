@@ -6,14 +6,15 @@ import { ASSISTANT_ONLY_TOOL_IDS } from '../embedded/execution-tool-policy.js';
 export function withAssistantPerformance<T extends AgentTool>(tool: T, conversationId?: string, taskId?: string, runId?: string, assignmentEpoch?: number): T {
   return { ...tool, execute: async (...args: Parameters<T['execute']>) => {
     const started = performance.now();
-    const raw = args[1] as { command?: unknown };
+    const raw = args[1] as { command?: unknown; resultAction?: unknown };
     const command = typeof raw?.command === 'string' && /^[a-z_]{1,32}$/.test(raw.command) ? raw.command : undefined;
+    const resultAction = typeof raw?.resultAction === 'string' && /^[a-z_]{1,32}$/.test(raw.resultAction) ? raw.resultAction : undefined;
     const identity = { conversationId, taskId, runId, assignmentEpoch, tool: tool.name, toolCallId: args[0], command };
     try {
       const result = await tool.execute(args[0], args[1], args[2], args[3]);
       const details = result.details as { status?: string; failureHint?: string } | undefined;
       let payload: { status?: string; ok?: boolean } | undefined;
-      if (ASSISTANT_ONLY_TOOL_IDS.has(tool.name)) {
+      if (ASSISTANT_ONLY_TOOL_IDS.has(tool.name) || tool.name === 'read_task_result') {
         const text = result.content.find(item => item.type === 'text');
         if (text?.type === 'text') { try { payload = JSON.parse(text.text); } catch { /* Non-JSON tool responses remain observable. */ } }
       }
@@ -27,7 +28,9 @@ export function withAssistantPerformance<T extends AgentTool>(tool: T, conversat
       if (tool.name === 'delegate_task' && ['submit', 'revise'].includes(command ?? '')) {
         recordAssistantPerformance({ ...identity, phase: 'local_write', durationMs, status });
       }
-      if (tool.name === 'read_task_result' && ['read', 'search'].includes(command ?? '') && status !== 'pending') {
+      const isHotResultRead = (tool.name === 'read_task_result' && ['read', 'search'].includes(command ?? ''))
+        || (tool.name === 'delegate_task' && command === 'read_result' && ['read', 'search'].includes(resultAction ?? ''));
+      if (isHotResultRead && status !== 'pending') {
         recordAssistantPerformance({ ...identity, phase: 'hot_read', durationMs, status });
       }
       return result;

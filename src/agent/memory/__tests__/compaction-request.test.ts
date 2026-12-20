@@ -1,7 +1,7 @@
 import { completeSimple, type Api, type Model } from '@earendil-works/pi-ai/compat';
 import { describe, expect, it, vi } from 'vitest';
 
-import { compactionPayloadGuard, initialCompactionOutputLimit } from '../compaction-request.js';
+import { compactionPayloadGuard, initialCompactionOutputLimit } from '../compaction.js';
 
 const model: Model<Api> = {
   provider: 'xopc-cloud', id: 'auto', name: 'auto', api: 'openai-completions',

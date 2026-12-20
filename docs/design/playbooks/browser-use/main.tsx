@@ -46,9 +46,7 @@ import {
   Trash2,
   Upload,
   WifiOff,
-  Wrench,
   X,
-  Zap,
   ZoomIn,
 } from 'lucide-react';
 
@@ -85,7 +83,6 @@ const activePhases: Phase[] = [
   'vault_ask',
   'mobile_slider',
   'payment_wait',
-  'floating_bar',
   'upload_confirm',
   'schedule_expired',
   'ag_thinking',
@@ -93,10 +90,6 @@ const activePhases: Phase[] = [
   'ag_waiting',
   'chat_vault_login',
   'chat_vault_otp',
-  'secret_collect',
-  'secret_filling',
-  'wf_replay',
-  'wf_heal',
 ];
 const terminalPhases: Phase[] = ['completed', 'partial', 'stopped', 'denied', 'upload_done'];
 
@@ -136,13 +129,6 @@ type Demo = {
   feedback: string;
   chatVaultDirectOpen: boolean;
   chatVaultOtpInput: string;
-  secretSpaceName: string;
-  secretAdminEmail: string;
-  secretPassword: string;
-  secretConfirm: string;
-  secretRefHandle: string;
-  workflowVersion: number;
-  workflowHealed: boolean;
   csvImportBanner: string;
 };
 
@@ -159,7 +145,7 @@ function createDemo(
 ): Demo {
   const viewer = options.viewer ?? 'owner';
   const vaultView = options.vaultView ?? scenario.initialVaultView ?? 'list';
-  const isVaultScenario = scenario.id === '07' || scenario.id === '17';
+  const isVaultScenario = scenario.id === '05' || scenario.id === '12';
   const isTotpStep = vaultView === 'totp';
   const delivered = phase === 'partial'
     ? 1
@@ -177,16 +163,12 @@ function createDemo(
       || phase === 'ag_thinking'
       || phase === 'ag_acting'
       || phase === 'ag_waiting'
-      || phase === 'secret_filling'
-      || phase === 'wf_replay'
-      || phase === 'wf_heal'
       ? 'browser'
       : phase === 'mobile_push'
         || phase === 'waiting'
         || phase === 'completed'
         || phase === 'chat_vault_login'
         || phase === 'chat_vault_otp'
-        || phase === 'secret_collect'
         ? 'chat'
         : scenario.initialSurface ?? 'chat');
 
@@ -200,22 +182,16 @@ function createDemo(
     accountFilled: isTotpStep || phase === 'chat_vault_otp',
     siteReady: phase === 'running'
       || phase === 'snapshot'
-      || phase === 'grant'
       || phase === 'vault_manage'
-      || phase === 'floating_bar'
       || phase === 'profile_manage'
       || phase === 'ag_thinking'
       || phase === 'ag_acting'
       || phase === 'ag_waiting'
-      || phase === 'secret_filling'
-      || phase === 'wf_replay'
-      || phase === 'wf_heal'
-      || scenario.id === '23'
-      || scenario.id === '24'
+      || scenario.id === '02'
       || terminalPhases.includes(phase)
       || phase === 'resuming',
     delivered,
-    paneOpen: phase !== 'floating_bar',
+    paneOpen: true,
     surface: defaultSurface,
     viewer,
     vaultOpen: isVaultScenario && phase === 'human' && (vaultView === 'list' || vaultView === 'add'),
@@ -234,13 +210,6 @@ function createDemo(
     feedback: '',
     chatVaultDirectOpen: false,
     chatVaultOtpInput: '',
-    secretSpaceName: '2026 审计协作空间',
-    secretAdminEmail: 'audit-lead@beichen.cn',
-    secretPassword: '',
-    secretConfirm: '',
-    secretRefHandle: phase === 'secret_filling' || (scenario.id === '26' && (phase === 'approval' || phase === 'completed')) ? 'secret-ref:8f3a9d1c…c91e' : '',
-    workflowVersion: phase === 'wf_heal' ? 1 : scenario.id === '27' && phase === 'completed' ? 2 : 1,
-    workflowHealed: scenario.id === '27' && phase === 'completed',
     csvImportBanner: '',
   };
 }
@@ -264,11 +233,8 @@ function stageTone(phase: Phase): 'active' | 'warning' | 'success' | 'danger' | 
     || phase === 'ag_waiting'
     || phase === 'chat_vault_login'
     || phase === 'chat_vault_otp'
-    || phase === 'secret_collect'
-    || phase === 'wf_heal'
   ) return 'warning';
   if (phase === 'completed' || phase === 'upload_done') return 'success';
-  if (phase === 'login_error') return 'danger';
   if (phase === 'stopped' || phase === 'denied' || phase === 'mobile_bg') return 'neutral';
   return 'active';
 }
@@ -286,10 +252,6 @@ function StatusDot({ phase, muted = false }: { phase: Phase; muted?: boolean }) 
     || phase === 'ag_waiting'
     || phase === 'chat_vault_login'
     || phase === 'chat_vault_otp'
-    || phase === 'secret_collect'
-    || phase === 'secret_filling'
-    || phase === 'wf_replay'
-    || phase === 'wf_heal'
   );
   return <span className={`status-dot${pulse ? ' pulse' : ''}`} data-tone={tone} aria-hidden="true" />;
 }
@@ -335,7 +297,7 @@ function MiniLivePreview({
   onOpen: () => void;
 }) {
   const { phase, siteReady } = demo;
-  const isForm = scenario.id === '03';
+  const isForm = false;
   const isLive = phase === 'running' || phase === 'snapshot' || phase === 'resuming' || phase === 'ag_thinking' || phase === 'ag_acting';
   const isWaitingGlow = phase === 'waiting' || phase === 'approval' || phase === 'vault_ask' || phase === 'ag_waiting';
   const showLogin = (phase === 'waiting' || phase === 'vault_ask') && !siteReady;
@@ -470,10 +432,6 @@ type Actions = {
   chatVaultToggleDirect: () => void;
   chatVaultSubmitTotp: (account: VaultAccount) => void;
   chatVaultSubmitOtpCode: (code: string) => void;
-  submitSecretCollect: (data: { spaceName: string; adminEmail: string; password: string; confirm: string }) => void;
-  advanceSecretApproval: () => void;
-  triggerWorkflowHeal: () => void;
-  completeWorkflowReplay: (healed?: boolean) => void;
   importVaultCsv: () => void;
 };
 
@@ -509,16 +467,12 @@ function BrowserCard({
   const [saveToVault, setSaveToVault] = useState(true);
   const [directPolicy, setDirectPolicy] = useState<VaultPolicy>('ask');
   const [otpDraft, setOtpDraft] = useState('');
-  const [spaceName, setSpaceName] = useState(demo.secretSpaceName);
-  const [adminEmail, setAdminEmail] = useState(demo.secretAdminEmail);
-  const [spacePass, setSpacePass] = useState('');
-  const [spaceConfirm, setSpaceConfirm] = useState('');
   const { phase, paneOpen, delivered } = demo;
   const siteAccounts = accounts.filter(acc => acc.host === siteHost);
   const totpAccounts = siteAccounts.filter(acc => acc.hasTotp);
   const readOnly = scenario.result === 'read';
   const isChrome = scenario.source === 'Chrome' || demo.sourceOverride === 'Chrome';
-  const isForm = scenario.id === '03';
+  const isForm = false;
   const canStop = activePhases.includes(phase) && !privacy;
 
   const siteMeta = isChrome ? `电脑上的 Chrome · ${siteName}` : siteName;
@@ -543,15 +497,7 @@ function BrowserCard({
   let subtitle = siteMeta;
   let cardTone: 'default' | 'warning' | 'danger' = 'default';
 
-  if (phase === 'setup') {
-    icon = <Download size={16} aria-hidden="true" />;
-    title = '首次需要准备浏览器组件';
-    subtitle = '安装完成后会自动打开北辰云盘继续导出';
-  } else if (phase === 'grant') {
-    icon = <Globe size={16} aria-hidden="true" />;
-    title = '确认交给助手的网页';
-    subtitle = '在右侧选择「仅查看」或「允许操作」';
-  } else if (phase === 'running') {
+  if (phase === 'running') {
     title = readOnly ? `正在查看${siteName}账单` : `正在导出${siteName}账单`;
     subtitle = siteMeta;
   } else if (phase === 'snapshot') {
@@ -629,21 +575,12 @@ function BrowserCard({
     badgeTone = 'neutral';
     title = '已取消这次操作';
     subtitle = `未对${siteName}做任何改动`;
-  } else if (phase === 'login_error') {
-    cardTone = 'danger';
-    badgeTone = 'danger';
-    icon = <CircleAlert size={16} aria-hidden="true" />;
-    title = '登录跳转未成功';
-    subtitle = `${siteName}拒绝了本次第三方登录，可返回原页面重试`;
   } else if (phase === 'payment_wait') {
     cardTone = 'warning';
     badgeTone = 'warning';
     icon = <CreditCard size={16} aria-hidden="true" />;
     title = '到达支付页，请你亲自核对';
     subtitle = `北辰企业版续费 ¥1,280.00 · 助手绝不代付`;
-  } else if (phase === 'floating_bar') {
-    title = `正在导出${siteName}账单`;
-    subtitle = siteMeta;
   } else if (phase === 'upload_confirm') {
     cardTone = 'warning';
     badgeTone = 'warning';
@@ -694,39 +631,13 @@ function BrowserCard({
     icon = <ShieldCheck size={16} aria-hidden="true" />;
     title = '需要 2FA 动态码或短信验证码';
     subtitle = '在下方安全卡片一键填入后自动继续导出';
-  } else if (phase === 'secret_collect') {
-    cardTone = 'warning';
-    badgeTone = 'warning';
-    icon = <LockKeyhole size={16} aria-hidden="true" />;
-    title = '请补充新建空间信息（含密码）';
-    subtitle = `仅限 ${siteHost} · 敏感项转为一次性 secret-ref 句柄`;
-  } else if (phase === 'secret_filling') {
-    icon = <Sparkles size={16} aria-hidden="true" />;
-    badgeTone = 'active';
-    title = '正在按安全句柄自动填表';
-    subtitle = `${demo.secretRefHandle || 'secret-ref:8f3a…c91e'} · 精确域名校验通过`;
-  } else if (phase === 'wf_replay') {
-    icon = <Zap size={16} aria-hidden="true" />;
-    badgeTone = 'active';
-    title = `工作流 v${demo.workflowVersion} 确定性回放中`;
-    subtitle = '0 LLM Token · 沙箱 run_script · Site Playbook 已命中';
-  } else if (phase === 'wf_heal') {
-    cardTone = 'warning';
-    badgeTone = 'warning';
-    icon = <Wrench size={16} aria-hidden="true" />;
-    title = '检测到网站改版，正在自动自愈';
-    subtitle = '重新定位选择器并升级脚本 v1 → v2（安全/支付绝不自愈）';
   }
 
   const showLiveDot = phase === 'running'
     || phase === 'snapshot'
     || phase === 'resuming'
-    || phase === 'floating_bar'
     || phase === 'ag_thinking'
-    || phase === 'ag_acting'
-    || phase === 'secret_filling'
-    || phase === 'wf_replay'
-    || phase === 'wf_heal';
+    || phase === 'ag_acting';
   const showPreview = (
     phase === 'running'
     || phase === 'snapshot'
@@ -737,9 +648,9 @@ function BrowserCard({
     || phase === 'ag_thinking'
     || phase === 'ag_acting'
     || phase === 'ag_waiting'
-    || (phase === 'completed' && readOnly && scenario.id !== '26')
+    || (phase === 'completed' && readOnly)
   );
-  const showOpenInline = !paneOpen && !showPreview && ['setup', 'grant', 'completed', 'partial'].includes(phase);
+  const showOpenInline = !paneOpen && !showPreview && ['completed', 'partial'].includes(phase);
   const showPeekLink = paneOpen && !showPreview && (phase === 'completed' || phase === 'partial');
 
   return (
@@ -854,19 +765,6 @@ function BrowserCard({
           <button type="button" className="btn btn-soft" onClick={() => actions.approve(false)}>
             取消
           </button>
-        </div>
-      ) : null}
-
-      {phase === 'login_error' ? (
-        <div className="bcard-actions">
-          <button type="button" className="btn btn-primary" onClick={actions.restartLogin}>
-            重新登录
-          </button>
-          {!paneOpen ? (
-            <button type="button" className="btn btn-soft" onClick={actions.show}>
-              查看页面
-            </button>
-          ) : null}
         </div>
       ) : null}
 
@@ -1057,90 +955,6 @@ function BrowserCard({
         </div>
       ) : null}
 
-      {phase === 'secret_collect' ? (
-        <form
-          className="assist-vault-box secret-collect-form"
-          onSubmit={event => {
-            event.preventDefault();
-            const pwd = spacePass || 'Audit#2026!Safe';
-            const conf = spaceConfirm || pwd;
-            actions.submitSecretCollect({
-              spaceName: spaceName.trim() || '2026 审计协作空间',
-              adminEmail: adminEmail.trim() || 'audit-lead@beichen.cn',
-              password: pwd,
-              confirm: conf,
-            });
-            setSpacePass('');
-            setSpaceConfirm('');
-          }}
-        >
-          <div className="secret-origin-pill">
-            <LockKeyhole size={12} aria-hidden="true" />
-            <span>绑定目标：https://{siteHost}/spaces/new</span>
-          </div>
-          <label className="secret-field">
-            <span>空间名称 <small>普通字段</small></span>
-            <input value={spaceName} onChange={e => setSpaceName(e.target.value)} required />
-          </label>
-          <label className="secret-field">
-            <span>管理员邮箱 <small>普通字段</small></span>
-            <input value={adminEmail} onChange={e => setAdminEmail(e.target.value)} required />
-          </label>
-          <div className="secret-field-row">
-            <label className="secret-field is-sensitive">
-              <span>初始访问密码 <small>敏感 · 一次性句柄</small></span>
-              <input
-                type="password"
-                value={spacePass}
-                onChange={e => setSpacePass(e.target.value)}
-                placeholder="默认填充演示强密码"
-              />
-            </label>
-            <label className="secret-field is-sensitive">
-              <span>确认密码 <small>敏感 · 复用同句柄</small></span>
-              <input
-                type="password"
-                value={spaceConfirm}
-                onChange={e => setSpaceConfirm(e.target.value)}
-                placeholder="留空则与左框一致"
-              />
-            </label>
-          </div>
-          <div className="secret-collect-foot">
-            <button type="submit" className="btn btn-primary btn-xs btn-full">
-              安全提交（生成 secret-ref 自动填表）
-            </button>
-          </div>
-        </form>
-      ) : null}
-
-      {phase === 'secret_filling' ? (
-        <div className="bcard-actions">
-          <button type="button" className="btn btn-primary" onClick={actions.advanceSecretApproval}>
-            填表完成，进入提交前核对
-          </button>
-        </div>
-      ) : null}
-
-      {phase === 'wf_replay' ? (
-        <div className="bcard-actions">
-          <button type="button" className="btn btn-primary" onClick={() => actions.completeWorkflowReplay(false)}>
-            0-Token 直接交付结果
-          </button>
-          <button type="button" className="btn btn-soft" onClick={actions.triggerWorkflowHeal}>
-            模拟页面改版（触发自愈）
-          </button>
-        </div>
-      ) : null}
-
-      {phase === 'wf_heal' ? (
-        <div className="bcard-actions">
-          <button type="button" className="btn btn-primary" onClick={() => actions.completeWorkflowReplay(true)}>
-            保存 v2 脚本并交付
-          </button>
-        </div>
-      ) : null}
-
       {delivered > 0 ? (
         <div className="bcard-files">
           {sampleFiles.slice(0, delivered).map((file, index) => (
@@ -1184,11 +998,7 @@ function Chat({
   let followup: string | null = null;
   if (!privacy) {
     if (phase === 'resuming') followup = '好的，我来继续帮你处理剩下的步骤。';
-    else if (phase === 'completed' && scenario.id === '19') followup = '已核实页面回执：北辰企业版已成功续费 1 年（订单号 #BC-20261219），有效期至 2027-12-19。';
-    else if (phase === 'completed' && scenario.id === '26') followup = `已创建「${demo.secretSpaceName}」（管理员 ${demo.secretAdminEmail}）。初始密码通过一次性句柄在浏览器边界注入后即销毁，未进入对话上下文或日志。`;
-    else if (phase === 'completed' && scenario.id === '27') followup = demo.workflowHealed
-      ? `已完成自愈并将工作流升级为 v${demo.workflowVersion}（新选择器 [data-testid="billing-item"] 已验证入库），下次运行将恢复 0-Token 秒级回放。`
-      : `已通过工作流 v${demo.workflowVersion} 完成 0-Token 确定性回放（耗时 1.2s），两份账单已整理好。`;
+    else if (phase === 'completed' && scenario.id === '08') followup = '已核实页面回执：北辰企业版已成功续费 1 年（订单号 #BC-20261219），有效期至 2027-12-19。';
     else if (phase === 'completed' && readOnly) followup = '帮你查好了：11 月账单 ¥348，12 月账单 ¥420，两月合计 ¥768。';
     else if (phase === 'completed' && !readOnly) followup = '两份账单都已经导出好了，可以直接点击卡片里的文件下载。';
     else if (phase === 'upload_done') followup = '已将《2026年Q4财务对账单.pdf》上传到北辰云盘的「财务归档」目录。';
@@ -1206,38 +1016,7 @@ function Chat({
         </div>
       </div>
 
-      {phase === 'floating_bar' ? (
-        <div className="floating-chat-stage">
-          <div className="floating-browser-bar">
-            <button type="button" className="floating-bar-main" onClick={actions.show}>
-              <span className="floating-bar-dot" aria-hidden="true" />
-              <span className="floating-bar-copy">
-                <strong>正在导出北辰云盘账单</strong>
-                <small>点击展开实时画面</small>
-              </span>
-              <ArrowUpRight size={14} aria-hidden="true" />
-            </button>
-            <button type="button" className="btn btn-ghost-danger btn-xs" onClick={actions.stop}>
-              <Square size={9} fill="currentColor" aria-hidden="true" />
-              <span>停止</span>
-            </button>
-          </div>
-          <div className="chat-thread floating-history">
-            <div className="history-divider">正在翻看上方历史对话</div>
-            <div className="user-message">上周对账时 10 月账单的差额原因找到了吗？</div>
-            <p className="agent-followup">找到了，是 10 月中旬临时扩容了一台测试服务器产生的 ¥62 费用，已备注在财务表里。</p>
-            <div className="user-message">好的，等 11、12 月账单导出完我们一起核对。</div>
-          </div>
-          <div className="floating-composer">
-            <input
-              value={demo.draftText}
-              onChange={e => actions.setDraftText(e.target.value)}
-              aria-label="继续输入草稿"
-            />
-            <span className="composer-hint">草稿保留中</span>
-          </div>
-        </div>
-      ) : phase === 'mobile_push' ? (
+      {phase === 'mobile_push' ? (
         <div className="push-stage">
           <button type="button" className="push-card" onClick={actions.openFromPush}>
             <span className="push-icon"><Bell size={16} aria-hidden="true" /></span>
@@ -1924,12 +1703,10 @@ function SiteContent({
   isMobileView: boolean;
   actions: Actions;
 }) {
-  const [installing, setInstalling] = useState(false);
-  const [access, setAccess] = useState<'read' | 'act'>('act');
   const { phase, siteReady, note, password, otpCode, otpExpiresAt, loginStage } = demo;
-  const fillForm = scenario.id === '03';
-  const vaultFocus = scenario.id === '07' || scenario.id === '17';
-  const supportsQr = scenario.id === '04' || scenario.id === '15';
+  const fillForm = false;
+  const vaultFocus = scenario.id === '05' || scenario.id === '12';
+  const supportsQr = scenario.id === '07' || scenario.id === '11';
   const editable = phase === 'human';
   const showForm = (
     phase === 'waiting'
@@ -1941,52 +1718,7 @@ function SiteContent({
   ) && !siteReady;
   const firstAccount = accounts.find(acc => acc.host === siteHost);
 
-  useEffect(() => {
-    if (!installing) return;
-    const timer = window.setTimeout(() => {
-      setInstalling(false);
-      actions.start('浏览器组件已就绪，正在打开北辰云盘');
-    }, 950);
-    return () => window.clearTimeout(timer);
-  }, [installing, actions]);
-
-  if (phase === 'setup') {
-    return (
-      <div className="fixture-center">
-        <span className="fixture-icon"><Download size={20} aria-hidden="true" /></span>
-        <h3>{installing ? '正在准备浏览器组件…' : '首次使用需安装浏览器组件'}</h3>
-        <p>
-          {installing
-            ? '正在下载并初始化内置浏览器，完成后会自动继续当前任务。'
-            : '桌面端默认开箱即用；当前环境尚未安装内置浏览器，一键安装后即可自动继续导出账单。'}
-        </p>
-        {installing ? (
-          <div className="install-progress" role="progressbar" aria-valuetext="正在安装">
-            <span />
-          </div>
-        ) : (
-          <button type="button" className="btn btn-primary" onClick={() => setInstalling(true)}>
-            立即安装并继续
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  if (phase === 'login_error') {
-    return (
-      <div className="fixture-center">
-        <span className="fixture-icon error-icon"><CircleAlert size={22} aria-hidden="true" /></span>
-        <h3>登录跳转未成功</h3>
-        <p>第三方登录页面返回了异常，你可以回到{siteName}重新登录。</p>
-        <button type="button" className="btn btn-primary" onClick={actions.restartLogin}>
-          回到{siteName}重新登录
-        </button>
-      </div>
-    );
-  }
-
-  if (phase === 'payment_wait' || (scenario.id === '19' && phase === 'human')) {
+  if (phase === 'payment_wait' || (scenario.id === '08' && phase === 'human')) {
     const canPay = phase === 'human';
     return (
       <div className="drive">
@@ -2164,131 +1896,6 @@ function SiteContent({
     );
   }
 
-  if (phase === 'secret_collect' || phase === 'secret_filling' || (scenario.id === '26' && (phase === 'approval' || phase === 'completed'))) {
-    const filled = phase !== 'secret_collect';
-    return (
-      <div className="drive">
-        <div className="drive-brand">
-          <span><Folder size={15} aria-hidden="true" /></span>
-          <strong>{siteName} · 新建协作空间</strong>
-          <small>多字段敏感表单</small>
-        </div>
-        <div className="login-area">
-          <div className="login-form">
-            <div className="login-head">
-              <span className="login-icon"><LockKeyhole size={18} aria-hidden="true" /></span>
-              <div>
-                <h3>创建加密协作空间</h3>
-                <p>
-                  {phase === 'secret_collect'
-                    ? '助手已识别表单必填项，正在聊天内安全采集后再自动填写。'
-                    : phase === 'completed'
-                      ? '空间已开通，初始密码句柄已在注入后自动销毁。'
-                      : '已通过 sequence + secret-ref 句柄完成边界预填，提交单独核对。'}
-                </p>
-              </div>
-            </div>
-
-            {filled && demo.secretRefHandle ? (
-              <div className="secret-injected-badge">
-                <ShieldCheck size={13} aria-hidden="true" />
-                <span>{demo.secretRefHandle} · 同源校验通过并已一次性消费</span>
-              </div>
-            ) : null}
-
-            <label>
-              <span>空间名称</span>
-              <input value={filled ? demo.secretSpaceName : ''} readOnly placeholder="等待采集…" />
-            </label>
-            <label>
-              <span>管理员邮箱</span>
-              <input value={filled ? demo.secretAdminEmail : ''} readOnly placeholder="等待采集…" />
-            </label>
-            <label>
-              <span>初始访问密码 / 确认密码</span>
-              <input type="password" value={filled ? '••••••••••••' : ''} readOnly placeholder="敏感项将由句柄边界注入" />
-            </label>
-            <button
-              type="button"
-              data-ag-target="secret-submit"
-              className="btn btn-primary btn-full"
-              disabled={phase !== 'secret_filling'}
-              onClick={actions.advanceSecretApproval}
-            >
-              {phase === 'completed' ? '✓ 空间已创建' : phase === 'approval' ? '等待你确认提交' : '确认创建空间'}
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (phase === 'wf_replay' || phase === 'wf_heal') {
-    const isHeal = phase === 'wf_heal';
-    return (
-      <div className="drive">
-        <div className="drive-brand">
-          <span>{isHeal ? <Wrench size={15} aria-hidden="true" /> : <Zap size={15} aria-hidden="true" />}</span>
-          <strong>工作流 · 北辰月度账单汇总</strong>
-          <small>{isHeal ? 'LLM 自愈中' : '0 LLM Token'}</small>
-        </div>
-        <div className="wf-stage">
-          <div className="wf-meta-row">
-            <span className="wf-chip is-accent">wf_beichen_bills · v{demo.workflowVersion}</span>
-            <span className={`wf-chip${isHeal ? ' is-warn' : ' is-success'}`}>
-              {isHeal ? 'SELECTOR DRIFT · 自动自愈' : 'CACHE HIT · 0 LLM Token · 1.2s'}
-            </span>
-            <span className="wf-chip">Site Playbook 命中</span>
-          </div>
-
-          {isHeal ? (
-            <div className="wf-heal-panel">
-              <div className="wf-err-banner">
-                <CircleAlert size={14} aria-hidden="true" />
-                <span>[VALIDATION_FAILED] 列表选择器 <code>.bill-row</code> 返回 0 项（网页 DOM 已改版）</span>
-              </div>
-              <div className="wf-diff-box">
-                <div className="wf-diff-line is-del">- const rows = await browser.queryDom('.bill-row', fields);</div>
-                <div className="wf-diff-line is-add">+ const rows = await browser.queryDom('[data-testid="billing-item"]', fields);</div>
-              </div>
-              <div className="wf-guard-box">
-                <ShieldCheck size={14} aria-hidden="true" />
-                <span>安全铁律：遇到登录墙、CAPTCHA、支付拦截或策略阻断时绝不触发自愈，直接交还用户处理。</span>
-              </div>
-              <button type="button" className="btn btn-primary btn-full" onClick={() => actions.completeWorkflowReplay(true)}>
-                验证通过，保存 v2 并交付结果
-              </button>
-            </div>
-          ) : (
-            <div className="wf-replay-panel">
-              <ol className="wf-steps">
-                <li><strong>1. browser.navigate</strong><span>https://{siteHost}/billing (受控 node:vm 沙箱)</span></li>
-                <li><strong>2. browser.queryDom</strong><span>读取 2026-11 / 2026-12 结构化账单行</span></li>
-                <li><strong>3. validate(expectKeys)</strong><span>校验 month / total / files 非空通过</span></li>
-              </ol>
-              <pre className="wf-json">{`{
-  "workflow": "wf_beichen_bills@v${demo.workflowVersion}",
-  "llmTokensUsed": 0,
-  "bills": [
-    { "month": "2026-11", "total": "¥348.00" },
-    { "month": "2026-12", "total": "¥420.00" }
-  ]
-}`}</pre>
-              <div className="wf-actions">
-                <button type="button" className="btn btn-primary" onClick={() => actions.completeWorkflowReplay(false)}>
-                  交付结果
-                </button>
-                <button type="button" className="btn btn-soft" onClick={actions.triggerWorkflowHeal}>
-                  模拟页面改版
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className={`drive${demo.zoomed ? ' is-zoomed' : ''}`}>
       <div className="drive-brand">
@@ -2438,39 +2045,6 @@ function SiteContent({
           compact={isMobileView}
         />
       )}
-
-      {phase === 'grant' ? (
-        <div className="grant-bar">
-          <div className="grant-bar-left">
-            <span className="grant-label">允许助手</span>
-            <div className="segmented" role="group" aria-label="协助权限">
-              <button
-                type="button"
-                className="segment"
-                aria-pressed={access === 'read'}
-                onClick={() => setAccess('read')}
-              >
-                仅查看
-              </button>
-              <button
-                type="button"
-                className="segment"
-                aria-pressed={access === 'act'}
-                onClick={() => setAccess('act')}
-              >
-                允许操作
-              </button>
-            </div>
-          </div>
-          <button
-            className="btn btn-primary"
-            type="button"
-            onClick={() => actions.start(access === 'read' ? '已允许助手查看当前网页' : '已允许助手操作当前网页')}
-          >
-            开始协助
-          </button>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -2571,11 +2145,11 @@ function BrowserPane({
   const { phase } = demo;
   const viewportRef = useRef<HTMLDivElement>(null);
   const isChrome = scenario.source === 'Chrome' || demo.sourceOverride === 'Chrome';
-  const isMotionShowcase = scenario.id === '23' || scenario.id === '24';
+  const isMotionShowcase = scenario.id === '02';
   const sourceLabel = isChrome ? `电脑 Chrome · ${siteName}` : siteName;
   const managed = activePhases.includes(phase);
-  const showAddress = !privacy && phase !== 'setup' && phase !== 'vault_manage' && phase !== 'mobile_bg' && phase !== 'profile_manage';
-  const showVaultTrigger = !privacy && phase === 'human' && !demo.siteReady && scenario.id !== '03' && !isMotionShowcase;
+  const showAddress = !privacy && phase !== 'vault_manage' && phase !== 'mobile_bg' && phase !== 'profile_manage';
+  const showVaultTrigger = !privacy && phase === 'human' && !demo.siteReady && !isMotionShowcase;
   const siteAccounts = accounts.filter(acc => acc.host === siteHost);
   const firstAccount = siteAccounts[0];
 
@@ -2602,19 +2176,14 @@ function BrowserPane({
 
   const overlayMode: OverlayMode = privacy
     || phase === 'human'
-    || phase === 'setup'
     || phase === 'vault_manage'
     || phase === 'profile_manage'
     || phase === 'mobile_bg'
-    || phase === 'login_error'
-    || phase === 'grant'
-    || phase === 'wf_replay'
-    || phase === 'wf_heal'
     || terminalPhases.includes(phase)
     ? 'off'
     : phase === 'ag_thinking'
       ? 'thinking'
-      : phase === 'ag_acting' || phase === 'running' || phase === 'resuming' || phase === 'secret_filling'
+      : phase === 'ag_acting' || phase === 'running' || phase === 'resuming'
         ? 'acting'
         : phase === 'ag_waiting'
           || phase === 'waiting'
@@ -2626,7 +2195,6 @@ function BrowserPane({
           || phase === 'schedule_expired'
           || phase === 'chat_vault_login'
           || phase === 'chat_vault_otp'
-          || phase === 'secret_collect'
           ? 'waiting'
           : 'off';
 
@@ -2805,7 +2373,7 @@ function BrowserPane({
   // Clear target box when not acting (except approval on motion showcase, which anchors onto the real Export button)
   useEffect(() => {
     if (phase === 'approval') {
-      const targetKey = scenario.id === '26' ? 'secret-submit' : isMotionShowcase ? 'export' : 'row-2';
+      const targetKey = isMotionShowcase ? 'export' : 'row-2';
       const sync = () => {
         const m = measureTarget(targetKey);
         if (m) setTargetRect(m.rect);
@@ -3035,7 +2603,7 @@ function BrowserPane({
               <RotateCcw size={12} aria-hidden="true" />
               <span>
                 <LockKeyhole size={12} aria-hidden="true" />
-                {siteHost}{phase === 'login_error' ? '/login/callback' : scenario.id === '26' ? '/spaces/new' : '/billing'}
+                {siteHost}/billing
               </span>
               {!isMobileView ? (
                 <button
@@ -3148,18 +2716,14 @@ function BrowserPane({
 
             {phase === 'approval' || phase === 'upload_confirm' ? (
               <AnchoredApprovalPill
-                operation={phase === 'upload_confirm' ? '上传文件' : scenario.id === '26' ? '创建协作空间' : '提交表单'}
-                destination={`${siteHost}/${phase === 'upload_confirm' ? 'archive/upload' : scenario.id === '26' ? 'spaces/new' : 'billing/export'}`}
+                operation={phase === 'upload_confirm' ? '上传文件' : '提交表单'}
+                destination={`${siteHost}/${phase === 'upload_confirm' ? 'archive/upload' : 'billing/export'}`}
                 question={phase === 'upload_confirm'
                   ? '允许将《2026年Q4财务对账单.pdf》上传到北辰云盘吗？'
-                  : scenario.id === '26'
-                    ? `允许提交创建「${demo.secretSpaceName}」吗？（初始密码已通过一次性句柄填入）`
-                    : '允许在北辰云盘提交批量导出请求吗？'}
+                  : '允许在北辰云盘提交批量导出请求吗？'}
                 impact={phase === 'upload_confirm'
                   ? '2026年Q4财务对账单.pdf (1.4 MB)'
-                  : scenario.id === '26'
-                    ? `space: ${demo.secretSpaceName}\nadmin: ${demo.secretAdminEmail}\npassword: [secret-ref 已隐藏]`
-                    : 'months: 2026-11, 2026-12\nformat: csv'}
+                  : 'months: 2026-11, 2026-12\nformat: csv'}
                 targetRect={targetRect}
                 viewportHeight={viewportRef.current?.clientHeight}
                 onApprove={() => (phase === 'upload_confirm' ? actions.approveUpload(true) : actions.approve(true))}
@@ -3309,7 +2873,7 @@ function App() {
       setDemo(current => {
         if (current.phase !== 'resuming') return current;
         if (!current.siteReady) return withPhase(current, 'waiting', '页面尚未完成登录，请完成后再继续');
-        if (scenario.id === '21') {
+        if (scenario.id === '09') {
           return { ...withPhase(current, 'upload_done', '文件已上传到北辰云盘财务归档'), surface: 'chat' };
         }
         const nextPhase: Phase = scenario.result === 'partial' ? 'partial' : 'completed';
@@ -3598,43 +3162,6 @@ function App() {
         siteReady: true,
       }));
     },
-    submitSecretCollect: data => {
-      setDemo(current => ({
-        ...withPhase(current, 'secret_filling', '已生成一次性 secret-ref 句柄，正在浏览器同源边界自动填表'),
-        secretSpaceName: data.spaceName,
-        secretAdminEmail: data.adminEmail,
-        secretPassword: '',
-        secretConfirm: '',
-        secretRefHandle: 'secret-ref:8f3a9d1c…c91e',
-        siteReady: true,
-        surface: 'browser',
-      }));
-    },
-    advanceSecretApproval: () => setDemo(current => ({
-      ...withPhase(current, 'approval', '表单已预填完成（密码句柄已消费），请在目标按钮旁核对最终提交'),
-      siteReady: true,
-      surface: 'browser',
-    })),
-    triggerWorkflowHeal: () => setDemo(current => ({
-      ...withPhase(current, 'wf_heal', '页面选择器漂移（非安全拦截），已自动唤醒 LLM 修复工作流脚本'),
-      workflowVersion: 1,
-      workflowHealed: false,
-      surface: 'browser',
-    })),
-    completeWorkflowReplay: (healed = false) => setDemo(current => ({
-      ...withPhase(
-        current,
-        'completed',
-        healed
-          ? '自愈完成并已保存工作流 v2，下次执行将恢复 0-Token 秒级回放'
-          : '工作流 v1 已完成 0-Token 确定性回放并交付账单',
-      ),
-      workflowVersion: healed ? 2 : current.workflowVersion,
-      workflowHealed: healed,
-      delivered: 2,
-      siteReady: true,
-      surface: 'chat',
-    })),
     importVaultCsv: () => {
       const hasImported = accounts.some(acc => acc.id === 'acc-csv-crm');
       if (hasImported) {

@@ -14,10 +14,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { initializeTestAgentCatalog } from '../../agent-catalog/test-support.js';
-import { resolveEffectiveAgentConfig } from '../../agent-config/index.js';
 import { AgentToolsFactory } from '../../agent/tools/factory.js';
 import type { MessageBus } from '../../infra/bus/index.js';
-import { writeKnowledgeItem } from '../../knowledge-memory/index.js';
 import { assistantAgentId } from '../../assistant/repository.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { TaskRunCoordinator } from '../task-run-coordinator.js';
@@ -97,16 +95,14 @@ function addSecondAnalyst() {
 const dispatcher = () => new TaskAllocationDispatcher({ context, wake: vi.fn() });
 
 describe('background task allocation', () => {
-  it('routes an evidence-based weekly report with registered history and knowledge tools', async () => {
+  it('routes an evidence-based weekly report with registered history and memory tools', async () => {
     catalog.create({ id: 'researcher', specialistProfile: { ...profile, domains: ['research'], taskTypes: ['research'] } }, { ready: true });
     const general = catalog.get('general')!;
-    catalog.update(general.id, general.revision, { id: general.id, tools: { knowledge_get: { mode: 'deny' } } });
+    catalog.update(general.id, general.revision, { id: general.id, tools: { memory_search: { mode: 'deny' } } });
     const project = new ProjectStore().create({ name: 'Atlas', workspaceRoot: stateDirectory });
     const source = createConversation({ agentId: 'analyst', sourceChannel: 'webchat', projectId: project.id }, stateDirectory);
     appendTranscriptEntry(source.key, { role: 'user', content: 'Atlas completed the migration.', timestamp: Date.now() });
     const decisionText = 'Atlas rollout is scheduled for Friday.';
-    const decision = writeKnowledgeItem({ kind: 'decision', scope: { type: 'project', id: project.id }, content: decisionText,
-      canonicalKey: 'atlas-rollout', confidence: 1, importance: 0.8, originClass: 'owner', status: 'active' }).item;
     const config = ConfigSchema.parse({});
     const store = new SessionStore({ config });
     let executionConversationId = conversationId;
@@ -142,18 +138,19 @@ describe('background task allocation', () => {
       appendTranscriptEntry(worker.key, { role: 'toolResult', toolCallId, toolName: name, ...result, isError: false, timestamp: Date.now() });
       return result;
     };
+    await workerTools.find(tool => tool.name === 'memory_write')!.execute('seed-memory', {
+      target: 'project', action: 'add', content: decisionText,
+    });
     await read('session_search', { limit: 5 }, 'list-sessions');
     const history = await read('session_search', { conversationId: source.key });
     expect(history.content[0]).toMatchObject({ text: expect.stringContaining('Atlas completed the migration.') });
-    const search = await read('knowledge_search', { query: 'Atlas rollout' });
-    expect(search.details).toMatchObject({ results: [expect.objectContaining({ id: decision.id })] });
-    const decisionRead = await read('knowledge_get', { id: decision.id });
-    expect(decisionRead.details).toMatchObject({ item: { content: decisionText } });
+    const search = await read('memory_search', { query: 'Atlas rollout' });
+    expect(JSON.stringify(search.content)).toContain(decisionText);
     const evidence = taskResearchEvidence(worker.key).tools;
-    expect(evidence.map(tool => tool.toolCallId)).toEqual(['session_search', 'knowledge_search', 'knowledge_get']);
+    expect(evidence.map(tool => tool.toolCallId)).toEqual(['session_search', 'memory_search']);
     expect(bindResearchSources({ claims: [], sources: [
       { id: 'history', toolCallId: 'session_search', excerpt: 'Atlas completed the migration.' },
-      { id: 'decision', toolCallId: 'knowledge_get', excerpt: decisionText },
+      { id: 'decision', toolCallId: 'memory_search', excerpt: decisionText },
     ] }, evidence)).toHaveLength(2);
   });
 
@@ -259,11 +256,11 @@ describe('background task allocation', () => {
     expect(parseTaskHandoffReferences([{ kind: 'file' }])).toBeNull();
   });
 
-  it('advertises streamlined 5-command surface without foreground executor-selection or version-lock clutter', () => {
+  it('advertises streamlined 6-command surface without foreground executor-selection or version-lock clutter', () => {
     const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId,
       getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     expect(tool.parameters.properties.command.enum).toEqual([
-      'submit', 'follow_up', 'get', 'list', 'cancel',
+      'submit', 'follow_up', 'get', 'list', 'cancel', 'read_result',
     ]);
     expect(tool.parameters.properties).not.toHaveProperty('agentId');
     expect(tool.parameters.properties).not.toHaveProperty('matchId');

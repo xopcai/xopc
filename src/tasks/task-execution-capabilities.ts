@@ -12,7 +12,7 @@ export const EXECUTION_CAPABILITIES = {
   publish_files: ['publish_artifacts'],
   web_research: ['web_fetch', 'browser_use'],
   browser: ['browser_use'],
-  generate_image: ['image_generate'],
+  generate_image: ['image_generation'],
 } as const;
 export type ExecutionCapability = keyof typeof EXECUTION_CAPABILITIES;
 export interface ExecutionRequirement { capability: ExecutionCapability; source: 'structured_input' | 'background_inference'; reason: string }

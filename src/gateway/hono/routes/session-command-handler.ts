@@ -15,7 +15,6 @@ import {
 } from '../../../agent/external/index.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { externalAgentAccessError } from '../../security/external-agent-access.js';
-import { hasGatewayScope } from '../../security/gateway-scopes.js';
 import { receiveSessionCommand, sessionCommandSnapshot } from '../../service/session-command-service.js';
 import { getSessionInputReceipt, isConversationDeleted, SessionCommandError, retrySessionPreparation } from '../../../storage/sqlite/session-creation-repository.js';
 import { z } from 'zod';
@@ -26,7 +25,6 @@ import { createLogger } from '../../../utils/logger.js';
 import { getSessionInputById } from '../../../storage/sqlite/session-input-repository.js';
 import { supersedeOptInAgentTurnSurfacesForTranscript } from '../../../storage/sqlite/ui-surface-repository.js';
 import { buildUiSurfaceStateSnapshot } from '../../../ui-surface/surface-service.js';
-import { EmbeddedBrowserGrantError } from '../../../browser/embedded/grant-registry.js';
 
 const log = createLogger('Gateway:SessionCommand');
 
@@ -93,31 +91,6 @@ export async function handleSessionCommand(c: Context, deps: AuthenticatedRouteD
     }
     if (!command.input.content.trim() && !command.input.attachments?.length && !command.input.contextRefs?.length && !command.input.browserContexts?.length && !command.input.appContext) {
       return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Input is empty' } }, 400);
-    }
-    if (command.input.browserGrantId) {
-      if (command.kind === 'append' && command.delivery === 'steer') {
-        return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Embedded browser authorization cannot be attached to a steer input.' } }, 400);
-      }
-      if (!origin?.success) {
-        return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Embedded browser authorization requires an active desktop endpoint.' } }, 403);
-      }
-      if (deps.service.agentRunner.hasActiveRun(id.data)) {
-        return c.json({ ok: false, error: { code: 'SESSION_BUSY', message: 'Wait for the current run to finish before starting an embedded browser task.' } }, 409);
-      }
-      try {
-        deps.service.embeddedBrowserGrants.reserveForClientMessage({
-          grantId: command.input.browserGrantId,
-          conversationId: id.data,
-          transcriptId: command.kind === 'append' ? command.expectedTranscriptId : undefined,
-          endpointId: origin.data.endpointId,
-          clientMessageId: command.clientMessageId,
-        });
-      } catch (error) {
-        if (error instanceof EmbeddedBrowserGrantError) {
-          return c.json({ ok: false, error: { code: error.code, message: error.message } }, error.status);
-        }
-        throw error;
-      }
     }
   }
   try {

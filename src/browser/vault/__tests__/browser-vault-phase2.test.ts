@@ -1,253 +1,200 @@
+import { createServer, type Server } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BrowserObservation } from '@xopcai/browser-control-contract';
+import { chromium, type Browser } from 'playwright-core';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ConfigSchema } from '../../../config/schema.js';
-import { createBrowserUseTool } from '../../../agent/tools/browser/tool/browser-use-tool.js';
-import type { BrowserDriver, ManagedBrowserLiveHandle } from '../../drivers/browser-driver.js';
-import { BrowserRuntime } from '../../runtime/browser-runtime.js';
+import { BrowserCodeEngine } from '../../engine/browser-engine.js';
+import { GuardedPageController, type ApprovalRequest } from '../../engine/guarded-page.js';
+import { PlaywrightLiveHandle } from '../../engine/playwright-live-handle.js';
 import { BrowserVaultService } from '../browser-vault.js';
 
 const tempDirs: string[] = [];
+let browser: Browser;
+let server: Server;
+let baseUrl = '';
 
-afterEach(() => {
-  while (tempDirs.length) {
-    rmSync(tempDirs.pop()!, { recursive: true, force: true });
-  }
+beforeAll(async () => {
+  server = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    if (req.url === '/other') {
+      res.end('<!doctype html><html><head><title>Other</title></head><body><h1>Other</h1></body></html>');
+      return;
+    }
+    res.end(`<!doctype html><html><head><title>Login</title></head><body>
+      <form id="login">
+        <label for="user">Username</label><input id="user" name="username" type="text" autocomplete="username" />
+        <label for="pass">Password</label><input id="pass" name="password" type="password" autocomplete="current-password" />
+        <button type="submit">Sign In</button>
+      </form>
+    </body></html>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address() as { port: number };
+  baseUrl = `http://127.0.0.1:${addr.port}`;
+  browser = await chromium.launch({ headless: true });
+}, 30_000);
+
+afterAll(async () => {
+  await browser?.close().catch(() => {});
+  await new Promise<void>((resolve) => server?.close(() => resolve()));
 });
 
-function createLoginFixture(initialUrl = 'https://kyfw.12306.cn/otn/resources/login.html') {
-  const dir = mkdtempSync(join(tmpdir(), 'xopc-vault-phase2-'));
+afterEach(() => {
+  while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
+
+async function createVaultEngine(requestApproval?: (req: ApprovalRequest) => Promise<boolean>) {
+  const dir = mkdtempSync(join(tmpdir(), 'xopc-vault-p2-'));
   tempDirs.push(dir);
   const vault = new BrowserVaultService({ credentialsDir: dir });
-  let currentUrl = initialUrl;
-  let revision = 0;
-
-  const makeObservation = (sessionId: string): BrowserObservation => ({
-    sessionId,
-    tabId: 'tab-1',
-    documentId: 'doc-login',
-    revision: ++revision,
-    url: currentUrl,
-    title: '中国铁路12306网站',
-    nodes: [
-      { ref: 'xopc-e1', role: 'textbox', name: '用户名/邮箱/手机号', states: [] },
-      { ref: 'xopc-e2', role: 'textbox', name: '密码', states: ['sensitive'] },
-      { ref: 'xopc-e3', role: 'button', name: '立即登录', states: ['submit'] },
-    ],
-    changes: { added: [], changed: [], removed: [] },
-    textExcerpt: '账号登录 扫码登录 立即登录',
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const liveHandle = new PlaywrightLiveHandle('sess-vault', {
+    getPage: () => page,
+    getTabs: () => [],
+    getActiveTabId: () => undefined,
   });
-
-  const fillCredentials = vi.fn(async () => ({ filledUsername: true, filledPassword: true }));
-  const invalidateRefs = vi.fn();
-  const emitted: Array<{ type: string; payload: unknown }> = [];
-  let approvalDecision: 'approved' | 'waiting' | 'denied' = 'waiting';
-  const requestActionApproval = vi.fn(async () => approvalDecision);
-
-  let sessionIdRef = '';
-  const liveHandle: ManagedBrowserLiveHandle = {
-    get sessionId() { return sessionIdRef; },
-    getViewport: () => ({ width: 1280, height: 720, version: 1 }),
-    getUrl: () => currentUrl,
-    getTitle: async () => '中国铁路12306网站',
-    startScreencast: async () => async () => {},
-    dispatchInput: async () => {},
-    fillCredentials,
-    invalidateRefs,
-  };
-
-  const driver: BrowserDriver = {
-    kind: 'playwright',
-    connect: async () => {},
-    disconnect: async () => {},
-    createSession: async (sessionId) => { sessionIdRef = sessionId; },
-    closeSession: async () => {},
-    getLiveHandle: (sessionId) => (sessionId === sessionIdRef ? liveHandle : undefined),
-    observe: async (sessionId) => makeObservation(sessionId),
-    navigate: async (sessionId, input) => {
-      currentUrl = input.url;
-      return {
-        ok: true,
-        receipt: { action: 'navigate', risk: 'read', durationMs: 5, verified: true, observation: makeObservation(sessionId) },
-      };
+  const cfg = ConfigSchema.parse({
+    browser: {
+      enabled: true,
+      security: { allowedPrivateHosts: ['127.0.0.1'], consequentialActions: 'allow' },
     },
-    perform: async (sessionId, input) => ({
-      ok: true,
-      receipt: { action: input.action, risk: 'draft', durationMs: 5, verified: true, observation: makeObservation(sessionId) },
-    }),
-    tabs: async () => ({ ok: true, receipt: { action: 'tabs', risk: 'read', durationMs: 1, verified: true, tabs: [] } }),
-  };
-
-  const runtime = new BrowserRuntime({
-    getConfig: () => ConfigSchema.parse({ browser: { enabled: true } }).browser,
-    createDriver: async () => driver,
-    requestActionApproval,
-    emit: (type, payload) => { emitted.push({ type, payload }); },
+  }).browser;
+  const controller = new GuardedPageController({
+    taskKey: 'conv-vault-p2',
+    sessionId: 'sess-vault',
+    driverKind: 'playwright',
+    context,
+    initialPage: page,
+    liveHandle,
+    config: cfg,
+    vault,
+    requestApproval,
   });
-
-  const tool = createBrowserUseTool({
-    getRuntime: () => runtime,
-    getTaskId: () => 'conv-vault-p2',
-    getVault: () => vault,
-  });
-
+  await controller.installRouteGuard();
+  const engine = new BrowserCodeEngine();
   return {
     vault,
-    runtime,
-    tool,
-    fillCredentials,
-    invalidateRefs,
-    requestActionApproval,
-    emitted,
-    setUrl: (next: string) => { currentUrl = next; },
-    setApprovalDecision: (next: 'approved' | 'waiting' | 'denied') => { approvalDecision = next; },
+    context,
+    page,
+    run: (code: string) => engine.run(controller, { code }),
+    close: () => context.close(),
   };
 }
 
 describe('Browser Vault Phase 2 — Agent-blind autofill & Sentinel approval', () => {
-  it('stops when the saved account or policy changes during approval', async () => {
-    const f = createLoginFixture();
-    const origin = 'https://kyfw.12306.cn';
-    const entry = f.vault.create({ origin, username: 'first', password: 'sample', policy: 'ask' });
-    await f.tool.execute('nav', { action: 'navigate', url: origin + '/login' });
-    f.requestActionApproval.mockImplementationOnce(async () => {
-      f.vault.update(entry.id, { username: 'second', policy: 'manual_only' });
-      return 'approved' as const;
-    });
-    const result = await f.tool.execute('fill', { action: 'fill_credential', credentialId: entry.id });
-    expect(result.details).toMatchObject({ ok: false, error: { code: 'STALE_OBSERVATION' } });
-    expect(f.fillCredentials).not.toHaveBeenCalled();
-  });
-
-  it('surfaces redacted Vault handles on login pages and enforces manual_only / ask / auto policies with zero password leakage', async () => {
-    const f = createLoginFixture();
+  it('blocks TOCTOU credential mutation during approval, enforces manual_only/ask/auto policies, and never leaks passwords', async () => {
+    const origin = new URL(baseUrl).origin;
     const secret = 'UltraSecret12306Pass!';
-    const askEntry = f.vault.create({
-      origin: 'https://kyfw.12306.cn',
-      label: '12306 主账号',
-      username: '13812348888',
-      password: secret,
-      policy: 'ask',
-    });
-    const manualEntry = f.vault.create({
-      origin: 'https://kyfw.12306.cn',
-      label: '12306 仅人工账号',
-      username: '13900001111',
-      password: 'ManualOnlyPassword!',
-      policy: 'manual_only',
-    });
-    const autoEntry = f.vault.create({
-      origin: 'https://kyfw.12306.cn',
-      label: '12306 自动填充账号',
-      username: '13799998888',
-      password: 'AutoFillSecretPassword!',
-      policy: 'auto',
-    });
+    const autoSecret = 'AutoFillSecretPassword!';
 
-    // 1. Navigate to login page -> observation exposes safe Vault handles only (never passwords).
-    const navRes = await f.tool.execute('tc-nav', {
-      action: 'navigate',
-      url: 'https://kyfw.12306.cn/otn/resources/login.html',
-    });
-    const navText = navRes.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
-    expect(navText).toContain('Saved Vault logins for https://kyfw.12306.cn');
-    expect(navText).toContain(askEntry.id);
-    expect(navText).toContain('138****8888');
-    expect(navText).toContain('action="fill_credential"');
-    expect(navText).not.toContain(secret);
-    expect(navText).not.toContain('ManualOnlyPassword!');
-    expect(navText).not.toContain('AutoFillSecretPassword!');
+    let approvalHandler: (req: ApprovalRequest) => Promise<boolean> = async () => false;
+    const requestApproval = vi.fn((req: ApprovalRequest) => approvalHandler(req));
+    const f = await createVaultEngine(requestApproval);
 
-    // 2. manual_only entry is refused with POLICY_REQUIRES_USER and never injects.
-    const manualRes = await f.tool.execute('tc-manual', {
-      action: 'fill_credential',
-      credentialId: manualEntry.id,
-    });
-    expect(manualRes.details).toMatchObject({ ok: false, error: { code: 'POLICY_REQUIRES_USER' } });
-    expect(f.fillCredentials).not.toHaveBeenCalled();
+    try {
+      const askEntry = f.vault.create({
+        origin,
+        label: 'Main Login',
+        username: '13812348888',
+        password: secret,
+        policy: 'ask',
+      });
+      const manualEntry = f.vault.create({
+        origin,
+        label: 'Manual Login',
+        username: '13900001111',
+        password: 'ManualOnlyPassword!',
+        policy: 'manual_only',
+      });
+      const autoEntry = f.vault.create({
+        origin,
+        label: 'Auto Login',
+        username: '13799998888',
+        password: autoSecret,
+        policy: 'auto',
+      });
 
-    // 3. ask entry triggers Sentinel approval: waiting -> denied -> approved.
-    f.setApprovalDecision('waiting');
-    const waitingRes = await f.tool.execute('tc-ask-wait', {
-      action: 'fill_credential',
-      credentialId: askEntry.id,
-    });
-    expect(waitingRes.details).toMatchObject({ ok: false, error: { code: 'POLICY_REQUIRES_USER' } });
-    expect(f.requestActionApproval).toHaveBeenCalledWith(
-      'conv-vault-p2',
-      expect.objectContaining({ url: 'https://kyfw.12306.cn/otn/resources/login.html' }),
-      expect.objectContaining({
-        operation: 'Fill saved login',
-        destination: 'https://kyfw.12306.cn',
-        fingerprint: `${askEntry.id}:${askEntry.updatedAt}`,
-      }),
-    );
-    expect(f.fillCredentials).not.toHaveBeenCalled();
+      // 1. Navigate & vault.list() returns masked metadata only — zero passwords.
+      const listRes = await f.run(`
+        await page.goto(${JSON.stringify(baseUrl + '/login')});
+        return await vault.list();
+      `);
+      expect(listRes.ok).toBe(true);
+      expect(listRes.text).toContain(askEntry.id);
+      expect(listRes.text).not.toContain(secret);
+      expect(listRes.text).not.toContain(autoSecret);
+      expect(listRes.text).not.toContain('ManualOnlyPassword!');
 
-    f.setApprovalDecision('denied');
-    const deniedRes = await f.tool.execute('tc-ask-deny', {
-      action: 'fill_credential',
-      credentialId: askEntry.id,
-    });
-    expect(deniedRes.details).toMatchObject({ ok: false, error: { code: 'POLICY_REQUIRES_USER' } });
-    expect(f.fillCredentials).not.toHaveBeenCalled();
+      // 2. manual_only triggers uncatchable takeover interrupt and never fills.
+      const manualRes = await f.run(`
+        try {
+          await vault.fill(${JSON.stringify(manualEntry.id)});
+        } catch {
+          return 'swallowed';
+        }
+      `);
+      expect(manualRes.ok).toBe(false);
+      expect(manualRes.takeover?.category).toBe('login');
+      expect(await f.page.locator('#pass').inputValue()).toBe('');
 
-    f.setApprovalDecision('approved');
-    const approvedRes = await f.tool.execute('tc-ask-approve', {
-      action: 'fill_credential',
-      credentialId: askEntry.id,
-    });
-    expect(approvedRes.details).toMatchObject({
-      ok: true,
-      browserActivity: { site: 'kyfw.12306.cn', verified: true },
-      browserSteps: [{ action: 'interact', site: 'kyfw.12306.cn', result: 'completed' }],
-    });
-    expect(f.fillCredentials).toHaveBeenCalledWith('https://kyfw.12306.cn', {
-      username: '13812348888',
-      password: secret,
-    });
-    expect(f.invalidateRefs).toHaveBeenCalled();
-    // Password must NEVER leak in tool text, details, or audit events.
-    expect(JSON.stringify(approvedRes)).not.toContain(secret);
-    const auditEvent = f.emitted.find((e) => e.type === 'browser.vault.filled');
-    expect(auditEvent?.payload).toMatchObject({
-      conversationId: 'conv-vault-p2',
-      credentialId: askEntry.id,
-      origin: 'https://kyfw.12306.cn',
-      policy: 'ask',
-      filledUsername: true,
-      filledPassword: true,
-    });
-    expect(JSON.stringify(auditEvent)).not.toContain(secret);
+      // 3. ask entry: denied refuses fill.
+      approvalHandler = async () => false;
+      const deniedRes = await f.run(`return await vault.fill(${JSON.stringify(askEntry.id)});`);
+      expect(deniedRes.ok).toBe(false);
+      expect(deniedRes.text).toContain('declined');
+      expect(await f.page.locator('#pass').inputValue()).toBe('');
 
-    // 4. auto entry fills directly without invoking requestActionApproval.
-    f.requestActionApproval.mockClear();
-    f.fillCredentials.mockClear();
-    const autoRes = await f.tool.execute('tc-auto', {
-      action: 'fill_credential',
-      credentialId: autoEntry.id,
-    });
-    expect(autoRes.details).toMatchObject({ ok: true });
-    expect(f.requestActionApproval).not.toHaveBeenCalled();
-    expect(f.fillCredentials).toHaveBeenCalledWith('https://kyfw.12306.cn', {
-      username: '13799998888',
-      password: 'AutoFillSecretPassword!',
-    });
-    expect(JSON.stringify(autoRes)).not.toContain('AutoFillSecretPassword!');
+      // 4. ask entry: TOCTOU mutation during approval aborts fill.
+      approvalHandler = async () => {
+        f.vault.update(askEntry.id, { username: 'mutated', policy: 'manual_only' });
+        return true;
+      };
+      const toctouRes = await f.run(`return await vault.fill(${JSON.stringify(askEntry.id)});`);
+      expect(toctouRes.ok).toBe(false);
+      expect(toctouRes.text).toContain('changed while waiting for approval');
+      expect(await f.page.locator('#pass').inputValue()).toBe('');
 
-    // 5. Cross-origin page blocks fill_credential with BLOCKED_URL.
-    f.fillCredentials.mockClear();
-    f.setUrl('https://evil-phishing.example.com/login');
-    const crossRes = await f.tool.execute('tc-cross', {
-      action: 'fill_credential',
-      credentialId: autoEntry.id,
-    });
-    expect(crossRes.details).toMatchObject({ ok: false, error: { code: 'BLOCKED_URL' } });
-    expect(f.fillCredentials).not.toHaveBeenCalled();
+      // 5. ask entry (fresh): approved fills username+password and never leaks secret.
+      const freshAsk = f.vault.create({
+        origin,
+        label: 'Fresh Ask',
+        username: 'alice@example.com',
+        password: secret,
+        policy: 'ask',
+      });
+      approvalHandler = async () => true;
+      const approvedRes = await f.run(`return await vault.fill(${JSON.stringify(freshAsk.id)});`);
+      expect(approvedRes.ok).toBe(true);
+      expect(JSON.stringify(approvedRes)).not.toContain(secret);
+      expect(await f.page.locator('#user').inputValue()).toBe('alice@example.com');
+      expect(await f.page.locator('#pass').inputValue()).toBe(secret);
 
-    await f.runtime.shutdown();
-  });
+      // 6. auto entry fills directly without invoking requestApproval.
+      requestApproval.mockClear();
+      const autoRes = await f.run(`return await vault.fill(${JSON.stringify(autoEntry.id)});`);
+      expect(autoRes.ok).toBe(true);
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(JSON.stringify(autoRes)).not.toContain(autoSecret);
+      expect(await f.page.locator('#user').inputValue()).toBe('13799998888');
+      expect(await f.page.locator('#pass').inputValue()).toBe(autoSecret);
+
+      // 7. Cross-origin credential is refused.
+      const otherOriginEntry = f.vault.create({
+        origin: 'https://other.example.com',
+        label: 'Other Site',
+        username: 'bob',
+        password: 'OtherSecretPassword!',
+        policy: 'auto',
+      });
+      const crossRes = await f.run(`return await vault.fill(${JSON.stringify(otherOriginEntry.id)});`);
+      expect(crossRes.ok).toBe(false);
+      expect(JSON.stringify(crossRes)).not.toContain('OtherSecretPassword!');
+    } finally {
+      await f.close();
+    }
+  }, 30_000);
 });

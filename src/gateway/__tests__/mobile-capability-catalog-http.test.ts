@@ -11,7 +11,6 @@ import { expect, it, vi } from 'vitest';
 
 import { initializeTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { getMcpAuthorization, probeMcpConnection, startMcpAuthorization } from '../../agent/mcp/connection-setup.js';
-import { createCapabilityCatalogTool } from '../../agent/tools/capability-catalog-tool.js';
 import { CredentialResolver } from '../../auth/credentials.js';
 import { buildChannelCatalogForConfig, getChannelSetupStatus } from '../../channels/catalog/channel-catalog-service.js';
 import { ConfigSchema } from '../../config/schema.js';
@@ -320,13 +319,6 @@ it('serves only category metadata to a signed mobile device through the authenti
     expect(connectionBody.payload.items).toContainEqual({ id: 'mcp:calendar', targetId: 'calendar', name: 'calendar', group: 'configured', status: 'account_missing' });
     expect(connectionBody.payload.items).toContainEqual({ id: 'mcp:server:setup', targetId: 'setup', name: 'setup', group: 'disabled', status: 'disabled' });
     expect(JSON.stringify(connectionBody)).not.toMatch(/private-secret|calendar\.example/);
-    const tool = createCapabilityCatalogTool(() => ({ config, skills: [] }));
-    const result = await tool.execute('inspect', { category: 'connections', id: 'mcp:calendar' });
-    expect(result.content).toEqual([{ type: 'text', text: JSON.stringify({
-      items: [{ id: 'mcp:calendar', targetId: 'calendar', name: 'calendar', group: 'configured', status: 'account_missing' }], matches: 1, incomplete: false,
-    }) }]);
-    const brandedResult = await tool.execute('inspect', { category: 'connections', id: 'sample-service' });
-    expect(JSON.stringify(brandedResult.content)).not.toContain('iconUrl');
     const channels = await signed(path + '?category=channels');
     expect(channels.status).toBe(200);
     expect((await channels.json()).payload.items).toEqual(expect.arrayContaining([

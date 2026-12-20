@@ -102,8 +102,8 @@ export function formatChannelAmbientToolStatus(toolName: string, _args?: unknown
   if (id === 'tool_search' || id === 'tool_manual' || id === 'skill_view') {
     return null;
   }
-  if (id === 'browser_use') return 'Browsing the web…';
-  if (id === 'image_generate') return 'Creating an image…';
+  if (id === 'browser' || id === 'browser_use') return 'Browsing the web…';
+  if (id === 'image_generation' || id === 'image_generate') return 'Creating an image…';
   if (id === 'delegate_task' || id === 'delegate_subagent') return 'Setting up the task…';
 
   const activity = resolveToolActivity(toolName, 'running');
@@ -126,7 +126,7 @@ function formatDuration(durationMs?: number): string {
 
 function cliActionVerb(toolName: string, state: 'start' | 'done' | 'error'): { icon: string; verb: string } {
   const id = toolActivityId(toolName);
-  if (id === 'browser_use') {
+  if (id === 'browser' || id === 'browser_use') {
     return { icon: '🌐', verb: state === 'start' ? 'Browsing' : state === 'done' ? 'Browsed' : 'Browser failed' };
   }
   if (id === 'update_plan') {

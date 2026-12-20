@@ -1,5 +1,4 @@
 import { listAgentEntries, resolveDefaultAgentId } from '../../agent/agent-scope.js';
-import { inferMemorySensitivity } from '../../agent/memory/sensitivity.js';
 import { weixinPrivateIdentity } from '../../agent/mcp/weixin-setup-scope.js';
 import type { AgentService } from '../../agent/service.js';
 import type { AutomationAction } from '../../automations/domain/types.js';
@@ -11,7 +10,6 @@ import {
   type AutomationService,
 } from '../../automations/index.js';
 import type { ChannelManager } from '../../channels/manager.js';
-import { getDefaultBrowserWorkflowStore, runBrowserWorkflow } from '../../browser/workflow/index.js';
 import type { Config } from '../../config/schema.js';
 import { ManagedComposioEventPoller } from '../../connectors/composio-managed-events.js';
 import { synthesizeConnectedSources } from '../../connectors/cross-source-synthesis.js';
@@ -24,7 +22,6 @@ import {
   startConnectedKnowledgeCoordinator,
   type ConnectedKnowledgeCoordinator,
 } from '../../knowledge/index.js';
-import { runMemoryMaintenance } from '../../memory-maintenance/index.js';
 import { runDreamingConsolidation } from '../../memory-store/index.js';
 import { synthesizeNextTurnTendencies } from '../next-turn-suggestions/tendency-learner.js';
 import type { NotificationService } from '../../notifications/service.js';
@@ -35,17 +32,13 @@ import {
   CalendarTemporalSignalProducer,
   collectReadOnlyInvestigationContext,
   collectSignalReadOnlyContext,
-  generateDailyBriefing,
-  listBufferedDigestCandidates,
   LocalEnvironmentSignalProducer,
   MatterInvestigatorService,
   ProactiveHubService,
-  reconcileProactivePulseAutomations,
   WebWatchSignalProducer,
   type ProactiveItem,
   type WatchedFolderDescriptor,
 } from '../../proactive-hub/index.js';
-import { getProactivitySettings } from '../../proactive-hub/proactivity/settings.js';
 import type { ProjectService } from '../../projects/index.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
 import { resolveAgentMainConversationId } from '../../routing/agent-session-key.js';
@@ -59,7 +52,6 @@ import { createLogger } from '../../utils/logger.js';
 import type { VoiceRealtimeRuntime } from '../../voice/realtime/runtime.js';
 import { prepareAutomationAgentSession } from '../automation-agent-session.js';
 import { deliverAutomationCompletion } from '../automation-completion-delivery.js';
-import { reconcileMemoryMaintenanceAutomations } from '../memory-maintenance-automation-reconciler.js';
 import type { GatewayStartupTrace } from '../startup-trace.js';
 import type { GatewayAgentRunner } from './agent-runner.js';
 
@@ -330,36 +322,6 @@ export class GatewayProactiveAutomationCoordinator {
         if (result.ok === false) return { ok: false, reason: result.reason };
         return { ok: true, ...(result.runId ? { runId: result.runId } : {}) };
       },
-      executeBrowserWorkflow: async ({ action, run, signal, selfHeal }) => {
-        const runtime = agentService.getBrowserRuntime();
-        const store = getDefaultBrowserWorkflowStore();
-        const outcome = await runBrowserWorkflow({
-          workflowId: action.workflowId,
-          store,
-          runtime,
-          taskKey: `automation:${run.automationId}:${run.id}`,
-          params: action.params,
-          closeSessionOnFinish: true,
-          signal,
-          ...(selfHeal ? {
-            selfHeal: async (ctx) => selfHeal(ctx.healPrompt),
-          } : {}),
-        });
-        if (outcome.ok) {
-          return {
-            status: 'succeeded',
-            summary: outcome.summary,
-            ...(outcome.conversationId ? { conversationId: outcome.conversationId } : {}),
-            model: outcome.mode === 'cache_hit'
-              ? 'deterministic:browser-workflow'
-              : (outcome.model ?? 'self-healed:browser-workflow'),
-          };
-        }
-        return {
-          status: outcome.errorCode === 'ABORTED' ? 'cancelled' : outcome.errorCode === 'TIMEOUT' ? 'timeout' : 'failed',
-          error: outcome.errorMessage || outcome.summary,
-        };
-      },
       executeSystemAction: (input) => this.executeSystemAutomationAction(input),
       onWeixinRunCompleted: (conversationId, principalId, run) => this.deliverWeixinAutomation(conversationId, principalId, run),
       onRunCompleted: (run, context) => this.handleAutomationRunCompleted(run, context),
@@ -392,11 +354,8 @@ export class GatewayProactiveAutomationCoordinator {
     this.proactiveHub.start();
     await trace.measure('personalProactivity.reconcile', () =>
       reconcileProactivityAutomation(this.deps.automationService));
-    await trace.measure('proactivePulse.reconcile', () =>
-      reconcileProactivePulseAutomations(this.deps.automationService));
     this.personalProactivity.tick();
     this.proactiveHub.tick();
-    await trace.measure('memoryMaintenance.reconcile', () => this.reconcileMemoryMaintenanceAutomations());
   }
 
   startConnectors(): void {
@@ -459,10 +418,7 @@ export class GatewayProactiveAutomationCoordinator {
   }
 
   async reconcileMemoryMaintenanceAutomations(): Promise<void> {
-    await reconcileMemoryMaintenanceAutomations({
-      config: this.deps.getConfig(),
-      automationService: this.deps.automationService,
-    });
+    // Legacy SQLite memory-maintenance cron jobs are retired in favor of Memory 2.0 Dreaming 2.0.
   }
 
   executeSystemAutomationAction(input: {
@@ -483,59 +439,17 @@ export class GatewayProactiveAutomationCoordinator {
       return { summary: 'Personal attention and proactive hub checks queued' };
     }
     if (input.capability === 'proactive.pulse.flush') {
-      const ownerId = resolveAssistantOwnerId();
-      // Snapshot buffered digest signals BEFORE flushDigest() drains them so the daily briefing includes them.
-      const bufferedDigestItems = listBufferedDigestCandidates(ownerId);
       const digest = this.proactiveHub.flushDigest();
-      const settings = getProactivitySettings(ownerId);
-      const locale = resolveProactiveLocale(this.deps.getConfig());
-      let localHour = new Date().getUTCHours();
-      try {
-        localHour = Number(new Intl.DateTimeFormat('en-GB', {
-          timeZone: settings.timezone,
-          hour: '2-digit',
-          hourCycle: 'h23',
-        }).format(Date.now()));
-      } catch {
-        // Fall back to UTC hour if settings.timezone is an invalid IANA string.
-      }
-      const window = localHour < 14 ? 'morning' : 'evening';
-      const briefing = generateDailyBriefing({
-        ownerId,
-        window,
-        locale,
-        timezone: settings.timezone,
-        bufferedDigestItems,
-      });
-      if (briefing) {
-        this.deps.emit('proactive.briefing.ready', {
-          briefingId: briefing.id,
-          window: briefing.window,
-          headline: briefing.headline,
-          itemCount: briefing.itemCount,
-        });
-      }
       return {
-        summary: briefing
-          ? `Daily briefing (${briefing.window}) ready: ${briefing.id}${digest ? ` + pulse digest ${digest.id}` : ''}`
-          : digest
-            ? `Pulse digest created: ${digest.id}`
-            : 'Daily briefing and pulse digest buffer were empty',
+        summary: digest ? `Pulse digest created: ${digest.id}` : 'Pulse digest buffer was empty',
       };
     }
     const config = this.deps.getConfig();
-    const maintenance = config.userContext.userModel.maintenance;
-    if (!config.userContext.enabled || !config.userContext.userModel.enabled || !maintenance.enabled) {
-      return { summary: 'Memory maintenance is disabled' };
+    if (!config.userContext.enabled || !config.userContext.userModel.enabled) {
+      return { summary: 'Memory consolidation is disabled' };
     }
     const jobType = input.capability.slice('memory.'.length) as 'temporal_sweep' | 'daily_reconciliation' | 'weekly_knowledge';
-    const result = runMemoryMaintenance({
-      jobType,
-      limit: maintenance.limit,
-      staleRetentionDays: maintenance.staleRetentionDays,
-      evidenceThreshold: maintenance.evidenceThreshold,
-    });
-    if ((jobType === 'daily_reconciliation' || jobType === 'weekly_knowledge') && !result.skipped) {
+    if (jobType === 'daily_reconciliation' || jobType === 'weekly_knowledge') {
       void runDreamingConsolidation({
         config,
         agentId: resolveDefaultAgentId(),
@@ -563,7 +477,7 @@ export class GatewayProactiveAutomationCoordinator {
         log.warn({ err, jobType }, `Scheduled next-turn tendency synthesis failed: ${message}`);
       });
     }
-    return { summary: `Memory maintenance completed: ${JSON.stringify(result.metrics)}` };
+    return { summary: `Memory consolidation triggered (${jobType})` };
   }
 
   ingestAutomationEvent(event: AutomationEvent, options?: { targetAutomationIds?: string[] }) {

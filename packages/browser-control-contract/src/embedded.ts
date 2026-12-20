@@ -27,12 +27,9 @@ export type EmbeddedBrowserInput = DistributedOmit<
     {
       action:
         | 'upload'
-        | 'sequence'
         | 'tabs'
         | 'query_dom'
-        | 'run_script'
         | 'network'
-        | 'webmcp_call'
         | 'set_status'
         | 'live_frame'
         | 'live_input'
@@ -422,12 +419,6 @@ export type DesktopManagedBrowserRequest =
     }
   | {
       version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
-      op: 'captureRegion';
-      sessionId: string;
-      region: { x: number; y: number; width: number; height: number };
-    }
-  | {
-      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
       op: 'vaultFill';
       sessionId: string;
       sealed: string;
@@ -479,6 +470,11 @@ export type DesktopManagedBrowserRequest =
     }
   | {
       version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'getCdpEndpoint';
+      sessionId: string;
+    }
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
       op: 'stopScreencast';
       sessionId: string;
       streamId: string;
@@ -491,6 +487,7 @@ export interface DesktopManagedBrowserReply {
   vault?: { filledUsername: boolean; filledPassword: boolean } | { filled: boolean };
   tabs?: ManagedBrowserTabSummary[];
   screencastStarted?: boolean;
+  cdpEndpoint?: string;
   frame?: {
     data: string;
     mimeType: 'image/jpeg' | 'image/png';
@@ -524,7 +521,6 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
           'closeSession',
           'action',
           'captureFrame',
-          'captureRegion',
           'dispatchInput',
           'vaultFill',
           'setStatus',
@@ -533,6 +529,7 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
           'closePublisherPage',
           'startScreencast',
           'stopScreencast',
+          'getCdpEndpoint',
         ],
       },
       sessionId: { type: 'string', minLength: 1, maxLength: 128 },

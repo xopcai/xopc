@@ -94,29 +94,10 @@ export class ExecutionContextCoordinator {
       this.queriesBySession.set(conversationId, [...recent, query.slice(0, 1000)].slice(-2));
     }
     const maxKnowledge = Math.min(config.userContext.contextPlanning.maxKnowledge, task.allocation.maxResults);
-    let context = buildExecutionContext({
-      query: task.retrievalQuery,
-      agentId,
-      workspaceId,
-      projectId,
-      conversationId,
-      maxAssertions: Math.min(config.userContext.contextPlanning.maxAssertions, task.allocation.maxResults),
-      maxKnowledge,
-      includeUserModel: access.userModel,
-      includeKnowledge: access.knowledge,
-      knowledgePolicy: access.knowledgePolicy,
-    });
-    if (!disableDeepRecall && this.options.getSessionStore && this.options.planRecallQueries) {
-      context = await deepenExecutionContext({ config, context, request: {
-        query, agentId, workspaceId, projectId, conversationId,
-        maxAssertions: Math.min(config.userContext.contextPlanning.maxAssertions, task.allocation.maxResults),
-        maxKnowledge, knowledgePolicy: access.knowledgePolicy,
-      }, recent, store: this.options.getSessionStore(), planQueries: (q, history, signal) => this.options.planRecallQueries!(conversationId)(q, history, signal) });
-    }
-    this.currentBySession.set(conversationId, context);
     const maxChars = Math.min(config.userContext.contextPlanning.maxChars, task.allocation.maxChars);
 
-    // Memory 2.0 Markdown-first Tier 0 (stable KV-cache prefix) + Tier 1 (dynamic FTS5 + project/journal recall)
+    // Memory 2.0 Markdown-first Tier 0 (stable KV-cache prefix) + Tier 1 (dynamic FTS5 + project/journal recall).
+    // Run this BEFORE legacy SQLite context so routine turns avoid wasted legacy assertion/knowledge queries.
     let stableSystemContext: string | undefined;
     let markdownRecallItems: Tier1RecallItem[] = [];
     let markdownDynamic = '';
@@ -141,6 +122,27 @@ export class ExecutionContextCoordinator {
     } catch {
       // Fall back cleanly if memory dir is unavailable in isolated unit tests
     }
+
+    let context = buildExecutionContext({
+      query: task.retrievalQuery,
+      agentId,
+      workspaceId,
+      projectId,
+      conversationId,
+      maxAssertions: Math.min(config.userContext.contextPlanning.maxAssertions, task.allocation.maxResults),
+      maxKnowledge,
+      includeUserModel: access.userModel && !stableSystemContext,
+      includeKnowledge: access.knowledge && !markdownSucceeded,
+      knowledgePolicy: access.knowledgePolicy,
+    });
+    if (!disableDeepRecall && this.options.getSessionStore && this.options.planRecallQueries) {
+      context = await deepenExecutionContext({ config, context, request: {
+        query, agentId, workspaceId, projectId, conversationId,
+        maxAssertions: Math.min(config.userContext.contextPlanning.maxAssertions, task.allocation.maxResults),
+        maxKnowledge, knowledgePolicy: access.knowledgePolicy,
+      }, recent, store: this.options.getSessionStore(), planQueries: (q, history, signal) => this.options.planRecallQueries!(conversationId)(q, history, signal) });
+    }
+    this.currentBySession.set(conversationId, context);
 
     // Retain tool_gate rules and deep recall evidence from legacy execution context when present
     const legacyFiltered: ExecutionContext = {

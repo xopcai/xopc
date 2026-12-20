@@ -309,7 +309,7 @@ export class SessionInputCoordinator {
   snapshot(conversationId: string): SessionInputState {
     return getSessionInputState(conversationId);
   }
-  resumeBrowser(conversationId: string, waitId: string, options?: { embeddedBrowserGrantId?: string; resumeNote?: string }): void {
+  resumeBrowser(conversationId: string, waitId: string, options?: { resumeNote?: string }): void {
     const wait = queueBrowserAssistance(conversationId, waitId, options);
     this.publish(conversationId);
     const activeRunId = this.snapshot(conversationId).activeRunId;

@@ -10,8 +10,7 @@ export type BrowserNotReadyReason =
   | 'extension_not_installed'
   | 'extension_not_connected'
   | 'chromium_missing'
-  | 'cdp_unreachable'
-  | 'remote_api_key_missing';
+  | 'cdp_unreachable';
 
 export interface BrowserSetupHint {
   driver: BrowserDriverKind;
@@ -101,14 +100,6 @@ export async function checkBrowserReadiness(
       if (!response.ok) {
         reason = 'cdp_unreachable';
         detail = `CDP endpoint returned HTTP ${response.status}.`;
-      }
-    } else {
-      const envKey = driver.provider === 'browserbase'
-        ? process.env.BROWSERBASE_API_KEY
-        : process.env.BROWSER_USE_API_KEY;
-      if (!driver.apiKey?.trim() && !envKey?.trim()) {
-        reason = 'remote_api_key_missing';
-        detail = `No API key is configured for ${driver.provider}.`;
       }
     }
   } catch (error) {

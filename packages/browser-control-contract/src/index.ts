@@ -4,7 +4,6 @@ export * from './expectation.js';
 export * from './query-dom.js';
 export * from './network.js';
 export * from './ax-tree.js';
-export * from './webmcp.js';
 export * from './managed-live.js';
 export * from './agent-overlay.js';
 export * from './cdp-engine.js';
@@ -201,21 +200,6 @@ export interface BrowserTabsInput extends BrowserInputBase {
   url?: string;
 }
 
-export type BrowserSequenceStep =
-  | Omit<BrowserClickInput, 'sessionId' | 'revision'>
-  | Omit<BrowserHoverInput, 'sessionId' | 'revision'>
-  | Omit<BrowserFillInput, 'sessionId' | 'revision'>
-  | Omit<BrowserSelectInput, 'sessionId' | 'revision'>
-  | Omit<BrowserPressInput, 'sessionId' | 'revision'>
-  | Omit<BrowserScrollInput, 'sessionId' | 'revision'>;
-
-export interface BrowserSequenceInput extends BrowserInputBase {
-  action: 'sequence';
-  revision: number;
-  steps: BrowserSequenceStep[];
-  expect?: BrowserExpectation;
-}
-
 export interface BrowserExtractInput extends BrowserInputBase {
   action: 'extract';
   ref?: string;
@@ -232,12 +216,6 @@ export interface BrowserQueryDomInput extends BrowserInputBase {
   limit?: number;
 }
 
-export interface BrowserRunScriptInput extends BrowserInputBase {
-  action: 'run_script';
-  code: string;
-  timeoutMs?: number;
-}
-
 export interface BrowserNetworkInput extends BrowserInputBase {
   action: 'network';
   urlIncludes?: string;
@@ -247,12 +225,6 @@ export interface BrowserNetworkInput extends BrowserInputBase {
   limit?: number;
   includeBody?: boolean;
   maxBodyChars?: number;
-}
-
-export interface BrowserWebMcpCallInput extends BrowserInputBase {
-  action: 'webmcp_call';
-  toolName: string;
-  args?: Record<string, unknown>;
 }
 
 export interface BrowserSetStatusInput extends BrowserInputBase {
@@ -314,6 +286,16 @@ export interface BrowserLiveFocusTabInput extends BrowserInputBase {
   tabId?: number;
 }
 
+export interface BrowserCdpRelayInput extends BrowserInputBase {
+  action: 'cdp_relay';
+  op: 'list_tabs' | 'create_tab' | 'activate_tab' | 'close_tab' | 'send_command' | 'poll_events' | 'detach_all';
+  tabId?: string;
+  url?: string;
+  method?: string;
+  params?: Record<string, unknown>;
+  waitMs?: number;
+}
+
 export interface BrowserCloseInput extends BrowserInputBase {
   action: 'close';
 }
@@ -336,12 +318,9 @@ export type BrowserActionInput =
   | BrowserWaitInput
   | BrowserUploadInput
   | BrowserTabsInput
-  | BrowserSequenceInput
   | BrowserExtractInput
   | BrowserQueryDomInput
-  | BrowserRunScriptInput
   | BrowserNetworkInput
-  | BrowserWebMcpCallInput
   | BrowserSetStatusInput
   | BrowserLiveFrameInput
   | BrowserLiveInputInput
@@ -349,6 +328,7 @@ export type BrowserActionInput =
   | BrowserLiveVaultFillInput
   | BrowserLiveViewportInput
   | BrowserLiveFocusTabInput
+  | BrowserCdpRelayInput
   | BrowserCloseInput;
 
 export interface BrowserNode {
@@ -415,10 +395,6 @@ export interface BrowserObservation {
   diagnostics?: BrowserObservationDiagnostics;
   dialogs?: string[];
   downloads?: BrowserObservationDownload[];
-  /** Site-declared W3C / Chrome WebMCP tools discovered on this page (only present when non-empty). */
-  webMcpTools?: import('./webmcp.js').BrowserWebMcpTool[];
-  /** Hint emitted when the page has sparse text with large image/SVG/canvas visuals suited for visual_read. */
-  visualHint?: string;
   /** Indicates transport-level degradation applied to keep an observation deliverable. */
   truncation?: {
     omittedNodeCount: number;
@@ -469,14 +445,6 @@ export interface BrowserDomQueryResult {
   items: Array<Record<string, string>>;
 }
 
-export interface BrowserScriptResult {
-  value?: unknown;
-  logs: string[];
-  stepsExecuted: number;
-  durationMs: number;
-  stateKeys: string[];
-}
-
 export interface BrowserLiveActionResult {
   frameBase64?: string;
   width?: number;
@@ -507,8 +475,6 @@ export interface BrowserActionReceipt {
   extracted?: BrowserExtractedText;
   domQuery?: BrowserDomQueryResult;
   network?: import('./network.js').BrowserNetworkResult;
-  webMcpResult?: import('./webmcp.js').BrowserWebMcpCallResult;
-  scriptResult?: BrowserScriptResult;
   screenshotPath?: string;
   tabs?: BrowserTab[];
   live?: BrowserLiveActionResult;

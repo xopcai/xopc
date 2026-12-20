@@ -155,10 +155,10 @@ describe('personal research benchmark v1', () => {
   it('reuses persisted image generation and visual observations for acceptance without regenerating', async () => {
     const { worker } = execution(['The image shows a complete kitten on a beach']);
     for (const [toolCallId, toolName, text, details] of [
-      ['generated', 'image_generate', 'Generated and published 1 image.', {}],
+      ['generated', 'image_generation', 'Generated and published 1 image.', {}],
       ['inspected', 'image', 'A complete kitten dances on a beach, centered with all paws visible.', { image: '/worker/kitten.jpg' }],
       ['failed-vision', 'image', 'Image inspection failed.', { error: 'vision_failed' }],
-      ['failed-generation', 'image_generate', 'Image generation failed.', { error: 'generation_failed' }],
+      ['failed-generation', 'image_generation', 'Image generation failed.', { error: 'generation_failed' }],
     ] as const) appendTranscriptEntry(worker.key, { role: 'toolResult', toolCallId, toolName,
       content: [{ type: 'text', text }], details, isError: false, timestamp: Date.now() });
     const tool = createTaskCollaborationTool({ getCurrentConversationId: () => worker.key, getCurrentAgentId: () => 'worker' });

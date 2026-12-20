@@ -1,7 +1,7 @@
 import { apiFetch, fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
-export type BrowserDriverKind = 'extension' | 'playwright' | 'cdp' | 'remote';
+export type BrowserDriverKind = 'extension' | 'playwright' | 'cdp';
 
 export type BrowserExtensionArtifacts = {
   installed: boolean;

@@ -46,10 +46,9 @@ describe('prompt tool capability boundaries', () => {
   });
 
   it('chooses proportionate verification without requiring scripts for prose', () => {
-    const prompt = buildSystemPrompt('/ws', { toolNames: ['read_file', 'write_file', 'exec_command', 'review_workspace'] });
+    const prompt = buildSystemPrompt('/ws', { toolNames: ['read_file', 'write_file', 'exec_command'] });
     expect(prompt).toContain('tests for executable behavior, content or layout inspection for documents');
     expect(prompt).toContain('do not create assertion scripts for simple prose edits');
-    expect(prompt).toContain('After code changes, use `review_workspace`');
     expect(prompt).not.toContain('verify.test.cjs');
     expect(prompt).not.toContain('run the smallest meaningful assertion test');
   });

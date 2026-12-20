@@ -11,7 +11,6 @@ import { LocalWorktreeManager } from '../../../execution-environments/local-work
 import { ExecutionEnvironmentStore } from '../../../execution-environments/store.js';
 import { ProjectStore } from '../../../projects/project-store.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../storage/sqlite/index.js';
-import { clearWorkspaceCheckpoints, restoreWorkspaceCheckpoint } from '../workspace-checkpoint.js';
 import {
   applyWorktreeDelivery,
   discardWorktreeDelivery,
@@ -43,7 +42,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await clearWorkspaceCheckpoints();
   closeXopcDatabase();
   while (tempDirs.length > 0) {
     await rm(tempDirs.pop()!, { recursive: true, force: true });
@@ -51,7 +49,7 @@ afterEach(async () => {
 });
 
 describe('worktree_delivery end-to-end loop', () => {
-  it('branches from dirty base, inspects diff + test integrity, applies with auto-checkpoint, and cleans up', async () => {
+  it('branches from dirty base, inspects diff, applies, and cleans up', async () => {
     const repo = await makeTempDir('xopc-wt-repo-');
     const stateDir = await makeTempDir('xopc-wt-state-');
     await initGitRepo(repo);
@@ -76,25 +74,17 @@ describe('worktree_delivery end-to-end loop', () => {
     const inspected = await inspectWorktreeDelivery(repo, env.id, { store, stateDir });
     expect(inspected.changedFiles).toEqual(expect.arrayContaining(['a.ts', 'feature.ts']));
     expect(inspected.diff).toContain('export const a = 100;');
-    expect(inspected.testIntegrity.suspicious).toBe(false);
 
     // Apply worktree changes back to parent workspace
     const applied = await applyWorktreeDelivery(repo, env.id, { store, stateDir, cleanup: true });
     expect(applied.applied).toBe(true);
     expect(applied.cleanedUp).toBe(true);
-    expect(applied.safetyCheckpoint).toBeTruthy();
 
     // Parent gets worktree changes while preserving unrelated dirty edit in b.ts
     expect(await readFile(join(repo, 'a.ts'), 'utf8')).toBe('export const a = 100;\n');
     expect(await readFile(join(repo, 'feature.ts'), 'utf8')).toBe('export const feature = true;\n');
     expect(await readFile(join(repo, 'b.ts'), 'utf8')).toBe('export const b = 42;\n');
     expect(existsSync(env.rootPath)).toBe(false);
-
-    // Auto-created safety checkpoint can cleanly undo the apply!
-    await restoreWorkspaceCheckpoint(repo, applied.safetyCheckpoint!.id);
-    expect(await readFile(join(repo, 'a.ts'), 'utf8')).toBe('export const a = 1;\n');
-    expect(existsSync(join(repo, 'feature.ts'))).toBe(false);
-    expect(await readFile(join(repo, 'b.ts'), 'utf8')).toBe('export const b = 42;\n');
   });
 
   it('reports conflicts without mutating parent and supports discard', async () => {

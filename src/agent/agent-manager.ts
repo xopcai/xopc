@@ -56,7 +56,7 @@ import type {
   SkillInstallToolResult,
   MarketplaceSkillInstallToolOptions,
   MarketplaceSkillInstallToolResult,
-} from './tools/skill-install-tool.js';
+} from './tools/skill-manage-tool.js';
 import {
   createAgentCapabilitySessionState,
   resolveAgentCapabilityCatalog,
@@ -247,7 +247,6 @@ export interface AgentManagerConfig {
   getSetupSceneService?: () => import('../self-config/setup-engine.js').UnifiedSetupSceneService | undefined;
   getCapabilityChannelState?: () => import('../capabilities/capability-catalog.js').CapabilityChannelState;
   emitBrowserEvent?: (type: string, payload: unknown) => void;
-  embeddedBrowserGrants?: import('../browser/embedded/grant-registry.js').EmbeddedBrowserGrantRegistry;
   /** Gateway: exposes first-class xopc product objects for the `xopc_use` tool. */
   getNotesService?: () => NotesService | undefined;
   getProjectService?: () => ProjectService | undefined;
@@ -575,7 +574,6 @@ export class AgentManager implements AgentInstanceGateway {
       canConfigureEndpoint: this.config.canConfigureEndpoint,
       deliverOutbound: this.config.deliverOutbound,
       emitBrowserEvent: this.config.emitBrowserEvent,
-      embeddedBrowserGrants: this.config.embeddedBrowserGrants,
       getNotesService: this.config.getNotesService,
       getProjectService: this.config.getProjectService,
       getLocalAppService: this.config.getLocalAppService,
@@ -807,7 +805,7 @@ export class AgentManager implements AgentInstanceGateway {
       agentProfile: instance.effectiveProfile.config.profile,
       skillAllowlist: instance.effectiveProfile.skillsAllowlist,
       registeredToolNames: effectiveToolNames,
-      browserRuntimeContext: effectiveToolNames.includes('browser_use') ? this.toolsFactory.getBrowserRuntimeContext(instance.conversationId) : undefined,
+      browserRuntimeContext: (effectiveToolNames.includes('browser') || effectiveToolNames.includes('browser_use')) ? this.toolsFactory.getBrowserRuntimeContext(instance.conversationId) : undefined,
       conversationId: instance.conversationId,
       modelRef,
       agentId: instance.effectiveProfile.agentId,
@@ -1566,7 +1564,7 @@ export class AgentManager implements AgentInstanceGateway {
           agentProfile: profile.config.profile,
           skillAllowlist: profile.skillsAllowlist,
           registeredToolNames: effectiveToolNames,
-          browserRuntimeContext: effectiveToolNames.includes('browser_use') ? this.toolsFactory.getBrowserRuntimeContext(conversationId) : undefined,
+          browserRuntimeContext: (effectiveToolNames.includes('browser') || effectiveToolNames.includes('browser_use')) ? this.toolsFactory.getBrowserRuntimeContext(conversationId) : undefined,
           conversationId,
           modelRef,
           agentId: profile.agentId,

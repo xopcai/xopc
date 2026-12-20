@@ -26,16 +26,6 @@ describe('buildSafeBrowserConfigForWeb', () => {
       security: { privateNetworks: 'deny' },
     });
   });
-
-  it('masks remote driver credentials', () => {
-    const safe = buildSafeBrowserConfigForWeb({
-      enabled: true,
-      driver: { kind: 'remote', provider: 'browserbase', apiKey: 'secret-key', projectId: 'project-1' },
-    });
-
-    expect(safe.driver).toMatchObject({ kind: 'remote', provider: 'browserbase', projectId: 'project-1' });
-    expect((safe.driver as Record<string, unknown>).apiKey).not.toBe('secret-key');
-  });
 });
 
 describe('buildSafeWebConfigPayload', () => {

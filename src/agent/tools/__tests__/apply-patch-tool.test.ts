@@ -151,7 +151,7 @@ describe('apply_patch tool', () => {
         }),
       ).rejects.toThrow(/Closest current lines[\s\S]*2:   return a \+ b;/);
 
-      // 2. Valid patch introducing a type error surfaces inline post-edit diagnostics.
+      // 2. Valid patch applies cleanly without running slow inline TS diagnostics.
       const res = await tool.execute('tc7', {
         patch: [
           '*** Begin Patch',
@@ -164,10 +164,7 @@ describe('apply_patch tool', () => {
           '*** End Patch',
         ].join('\n'),
       });
-      const text = (res.content[0] as { text: string }).text;
-      expect(text).toContain('[Post-edit diagnostics (typescript');
-      expect(text).toContain('TS2322');
-      expect((res.details as { postEditDiagnostics?: unknown[] }).postEditDiagnostics?.length).toBeGreaterThan(0);
+      expect((res.details as { files?: unknown[] }).files?.length).toBe(1);
     } finally {
       await rm(workspace, { recursive: true, force: true });
     }

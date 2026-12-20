@@ -43,7 +43,7 @@ function describeToolAction(toolName: string, activity: ToolActivity | undefined
   if (toolName === 'publish_artifacts') {
     return zh ? '正在整理并发布交付物' : 'Publishing deliverables';
   }
-  if (toolName === 'image_generate') {
+  if (toolName === 'image_generation' || toolName === 'image_generate') {
     return zh ? '正在生成图像' : 'Generating image';
   }
   if (toolName === 'read_file' || toolName === 'read_media' || activity?.category === 'file') {

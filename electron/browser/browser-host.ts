@@ -37,8 +37,8 @@ import { resolveStateDir } from '../../src/config/paths.js';
 import { getShellWindowBackground } from '../generated/shell-tokens.js';
 import { getElectronShellColorScheme } from '../ipc/system-settings-ipc.js';
 import { assertTrustedRenderer } from '../ipc/trusted-renderer.js';
+import { ElectronManagedCdpBridge } from './managed-cdp-host.js';
 import { ElectronManagedBrowserExecutor } from './managed-executor.js';
-import { EmbeddedBrowserNativeExecutor } from './native-executor.js';
 import {
   buildCompatibleBrowserUserAgent,
   EmbeddedBrowserProfileStore,
@@ -178,8 +178,8 @@ export class EmbeddedBrowserHost {
   private screenLocked = false;
   private downloadHandlers = new Map<Electron.Session, (event: Electron.Event, item: Electron.DownloadItem, source: Electron.WebContents) => void>();
   private headerSanitizedSessions = new Set<Electron.Session>();
-  private readonly executor = new EmbeddedBrowserNativeExecutor();
   private readonly managedExecutor = new ElectronManagedBrowserExecutor();
+  private readonly managedCdpBridge = new ElectronManagedCdpBridge();
   private readonly vaultReceiver = new DesktopFillReceiver();
   private readonly managedSessions = new Map<string, {
     sessionId: string;
@@ -644,7 +644,6 @@ export class EmbeddedBrowserHost {
       tab.navigating = false;
       view.setVisible(false);
       this.revokeGrantForTab(tab.state.id, 'render_process_gone');
-      this.executor.clearTab(tab.state.id);
       this.managedExecutor.clearTab(tab.state.id);
       void this.managedExecutor.detachSession(tab.contents);
       this.update(tab, { crashed: true, loading: false, error: 'This page stopped responding. Reload to recover.' });
@@ -670,7 +669,6 @@ export class EmbeddedBrowserHost {
       clearTimeout(tab.hideDebounceTimer);
       this.revokeGrantForTab(tab.state.id, 'tab_closed');
       this.handoff.cancel(tab.state.id, 'tab_closed');
-      this.executor.clearTab(tab.state.id);
       this.managedExecutor.clearTab(tab.state.id);
       void this.managedExecutor.detachSession(tab.contents);
       if (this.active === tab.state.id) this.hideActive();
@@ -968,100 +966,6 @@ export class EmbeddedBrowserHost {
     }
   }
 
-  async executeEmbeddedCommand(command: EmbeddedBrowserCommand, signal?: AbortSignal): Promise<EmbeddedBrowserReply> {
-    const grant = this.grantsById.get(command.grantId);
-    if (!grant) {
-      return {
-        version: 1,
-        dispatch: 'notStarted',
-        epoch: command.epoch,
-        documentGeneration: 0,
-        result: { ok: false, error: { code: 'SESSION_NOT_FOUND', message: 'Embedded browser grant was not found or was revoked.' } },
-      };
-    }
-    const tab = this.tabs.get(grant.tabId);
-    if (!tab || tab.contents.isDestroyed()) {
-      this.revokeGrantForTab(grant.tabId, 'tab_unavailable');
-      return {
-        version: 1,
-        dispatch: 'notStarted',
-        epoch: grant.epoch,
-        documentGeneration: 0,
-        result: { ok: false, error: { code: 'SESSION_NOT_FOUND', message: 'Embedded browser tab is no longer available.' } },
-      };
-    }
-
-    if (command.input.action === 'close') {
-      const reply = await this.executor.execute(
-        {
-          tabId: tab.state.id,
-          contents: tab.contents,
-          documentGeneration: () => tab.documentGeneration,
-          isNavigating: () => tab.navigating,
-          isGrantValid: () => ({ ok: true, epoch: grant.epoch, origin: grant.origin, mode: grant.mode }),
-          markProgrammaticNavigation: () => {},
-        },
-        command,
-        signal,
-      );
-      this.revokeGrantForTab(tab.state.id, 'run_closed');
-      return reply;
-    }
-
-    // Activate pending grant on first verified command for this run.
-    if (grant.status === 'pending') {
-      this.activateGrant(grant.grantId);
-    }
-
-    return this.executor.execute(
-      {
-        tabId: tab.state.id,
-        contents: tab.contents,
-        documentGeneration: () => tab.documentGeneration,
-        isNavigating: () => tab.navigating,
-        markProgrammaticNavigation: (url) => {
-          tab.programmaticNavUrl = url;
-        },
-        isGrantValid: () => {
-          const live = this.grantsById.get(command.grantId);
-          if (!live || live.tabId !== tab.state.id) {
-            return { ok: false, code: 'DRIVER_UNAVAILABLE', message: 'Embedded browser grant was revoked.' };
-          }
-          if (live.conversationId !== command.conversationId) {
-            return { ok: false, code: 'DRIVER_UNAVAILABLE', message: 'Embedded browser grant belongs to another conversation.' };
-          }
-          if (live.status !== 'active') {
-            return { ok: false, code: 'DRIVER_UNAVAILABLE', message: `Embedded browser control is ${live.status}${live.reason ? ` (${live.reason})` : ''}.` };
-          }
-          const now = Date.now();
-          if (now > live.expiresAt || now > live.maxExpiresAt) {
-            this.revokeGrantForTab(tab.state.id, 'grant_expired');
-            return { ok: false, code: 'DRIVER_UNAVAILABLE', message: 'Embedded browser grant expired. Re-authorize to continue.' };
-          }
-          if (this.screenLocked || this.win.isDestroyed() || this.win.isMinimized() || !this.win.isVisible()) {
-            return { ok: false, code: 'DRIVER_UNAVAILABLE', message: 'Embedded browser window is hidden, minimized, or locked.' };
-          }
-          if (this.active !== tab.state.id) {
-            return { ok: false, code: 'DRIVER_UNAVAILABLE', message: 'The authorized embedded browser tab is not currently visible.' };
-          }
-          let currentOrigin = '';
-          try {
-            currentOrigin = new URL(tab.contents.getURL() || tab.requested || '').origin;
-          } catch {
-            currentOrigin = '';
-          }
-          if (currentOrigin !== live.origin) {
-            this.revokeGrantForTab(tab.state.id, 'origin_mismatch');
-            return { ok: false, code: 'DRIVER_UNAVAILABLE', message: 'The embedded browser tab navigated away from the authorized site.' };
-          }
-          return { ok: true, epoch: live.epoch, origin: live.origin, mode: live.mode };
-        },
-      },
-      command,
-      signal,
-    );
-  }
-
   // ── Existing browser navigation & layout APIs ────────────────────────────
 
   navigate(id: string, url: string) {
@@ -1285,7 +1189,53 @@ export class EmbeddedBrowserHost {
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, tabs: this.buildManagedTabList(session) };
       }
 
+      if (request.op === 'getCdpEndpoint') {
+        const { session } = this.ensureManagedSessionTab(request.sessionId);
+        const cdpEndpoint = await this.managedCdpBridge.getOrCreateEndpoint(request.sessionId, {
+          listTabs: () => session.tabIds
+            .map((id) => this.tabs.get(id))
+            .filter((entry): entry is Entry => Boolean(entry && !entry.contents.isDestroyed()))
+            .map((entry) => ({ tabId: entry.state.id, contents: entry.contents })),
+          createTab: async (rawUrl?: string) => {
+            const newWorkspaceTabId = `managed-browser:${session.conversationId}:${randomUUID().slice(0, 6)}`;
+            const identity = this.identity || this.options.resolveVerifiedGatewayId?.() || 'managed-desktop';
+            const created = this.ensure({ workspaceTabId: newWorkspaceTabId, scope: session.conversationId, identity });
+            const newTab = this.entry(created.id);
+            session.tabIds.push(newTab.state.id);
+            session.activeTabId = newTab.state.id;
+            newTab.state.managed = { sessionId: session.sessionId, conversationId: session.conversationId, status: session.status };
+            this.emit({ kind: 'open-managed-tab', workspaceTabId: newWorkspaceTabId, scope: session.conversationId, title: 'Browser', url: rawUrl });
+            if (rawUrl && rawUrl !== 'about:blank') {
+              const safeUrl = browserHttpUrl(rawUrl);
+              if (safeUrl) await newTab.contents.loadURL(safeUrl).catch(() => {});
+            }
+            return { tabId: newTab.state.id, contents: newTab.contents };
+          },
+          activateTab: async (tabId: string) => {
+            if (session.tabIds.includes(tabId) && this.tabs.has(tabId)) {
+              session.activeTabId = tabId;
+              const switched = this.tabs.get(tabId);
+              if (switched) {
+                this.emit({
+                  kind: 'open-managed-tab',
+                  workspaceTabId: switched.state.workspaceTabId,
+                  scope: session.conversationId,
+                  title: switched.state.title,
+                  url: switched.state.url,
+                });
+              }
+            }
+          },
+          closeTab: async (tabId: string) => {
+            session.tabIds = session.tabIds.filter((id) => id !== tabId);
+            if (this.tabs.has(tabId)) this.close(tabId);
+          },
+        });
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, cdpEndpoint, tabs: this.buildManagedTabList(session) };
+      }
+
       if (request.op === 'closeSession') {
+        await this.managedCdpBridge.closeSession(request.sessionId);
         this.closePublisherWindowsForSession(request.sessionId);
         await this.stopScreencastStreamsForSession(request.sessionId);
         const session = this.managedSessions.get(request.sessionId);
@@ -1439,11 +1389,6 @@ export class EmbeddedBrowserHost {
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, frame, tabs: this.buildManagedTabList(session) };
       }
 
-      if (request.op === 'captureRegion') {
-        const frame = await this.managedExecutor.captureRegion(tab.contents, request.region);
-        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, frame };
-      }
-
       if (request.op === 'setViewportPreset') {
         const viewport = await this.managedExecutor.setViewportPreset(tab.contents, request.preset);
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, viewport };
@@ -1504,148 +1449,6 @@ export class EmbeddedBrowserHost {
           tab.programmaticInputDepth = Math.max(0, tab.programmaticInputDepth - 1);
         }
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, tabs: this.buildManagedTabList(session) };
-      }
-
-      if (request.op === 'action') {
-        const input = request.input;
-        if (input.action === 'tabs') {
-          if (input.operation === 'create') {
-            const newWorkspaceTabId = `managed-browser:${session.conversationId}:${randomUUID().slice(0, 6)}`;
-            const identity = this.identity || this.options.resolveVerifiedGatewayId?.() || 'managed-desktop';
-            const created = this.ensure({ workspaceTabId: newWorkspaceTabId, scope: session.conversationId, identity });
-            const newTab = this.entry(created.id);
-            session.tabIds.push(newTab.state.id);
-            session.activeTabId = newTab.state.id;
-            newTab.state.managed = { sessionId: session.sessionId, conversationId: session.conversationId, status: 'running' };
-            this.emit({ kind: 'open-managed-tab', workspaceTabId: newWorkspaceTabId, scope: session.conversationId, title: 'Browser', url: input.url });
-            if (input.url) {
-              const navRes = await this.managedExecutor.execute(
-                {
-                  tabId: newTab.state.id,
-                  contents: newTab.contents,
-                  documentGeneration: () => newTab.documentGeneration,
-                  markProgrammaticNavigation: (u) => { newTab.programmaticNavUrl = u; newTab.requested = u; },
-                  setActionLabel: (label) => {
-                    session.actionLabel = label;
-                    newTab.state.managed = { sessionId: session.sessionId, conversationId: session.conversationId, status: 'running', ...(label ? { actionLabel: label } : {}) };
-                    this.update(newTab);
-                  },
-                },
-                session.sessionId,
-                { action: 'navigate', url: input.url },
-                request.policy,
-                signal,
-              );
-              return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, result: navRes };
-            }
-          } else if (input.operation === 'activate' && input.tabId) {
-            if (session.tabIds.includes(input.tabId) && this.tabs.has(input.tabId)) {
-              session.activeTabId = input.tabId;
-              const switched = this.tabs.get(input.tabId)!;
-              this.emit({ kind: 'open-managed-tab', workspaceTabId: switched.state.workspaceTabId, scope: session.conversationId, title: switched.state.title, url: switched.state.url });
-            }
-          } else if (input.operation === 'close' && input.tabId) {
-            const targetTab = this.tabs.get(input.tabId);
-            if (targetTab && !targetTab.contents.isDestroyed()) targetTab.contents.close();
-            session.tabIds = session.tabIds.filter((id) => id !== input.tabId);
-            if (session.activeTabId === input.tabId && session.tabIds.length > 0) {
-              session.activeTabId = session.tabIds[0]!;
-            }
-          }
-          const tabList = session.tabIds
-            .map((id) => this.tabs.get(id))
-            .filter((entry): entry is Entry => Boolean(entry && !entry.contents.isDestroyed()))
-            .map((entry) => ({
-              id: entry.state.id,
-              url: entry.contents.getURL() || entry.state.url || 'about:blank',
-              title: entry.contents.getTitle() || entry.state.title || 'Browser',
-              active: entry.state.id === session.activeTabId,
-            }));
-          const activeEntry = this.tabs.get(session.activeTabId);
-          const obsRes = activeEntry && !activeEntry.contents.isDestroyed()
-            ? await this.managedExecutor.execute(
-                {
-                  tabId: activeEntry.state.id,
-                  contents: activeEntry.contents,
-                  documentGeneration: () => activeEntry.documentGeneration,
-                  markProgrammaticNavigation: () => {},
-                  setActionLabel: () => {},
-                },
-                session.sessionId,
-                { action: 'observe', visual: 'never' },
-                request.policy,
-                signal,
-              )
-            : undefined;
-          return {
-            version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
-            ok: true,
-            result: {
-              ok: true,
-              receipt: {
-                action: 'tabs',
-                risk: 'read',
-                durationMs: 1,
-                verified: true,
-                tabs: tabList,
-                ...(obsRes && obsRes.ok && obsRes.receipt.observation ? { observation: obsRes.receipt.observation } : {}),
-              },
-            },
-          };
-        }
-
-        if (tab.managedDownloads?.sessionId !== session.sessionId) {
-          tab.managedDownloads = { sessionId: session.sessionId, accepting: false, pending: new Set(), files: [] };
-        }
-        const downloads = tab.managedDownloads;
-        downloads.accepting = true;
-        tab.programmaticInputDepth += 1;
-        const result = await this.managedExecutor.execute(
-          {
-            tabId: tab.state.id,
-            contents: tab.contents,
-            documentGeneration: () => tab.documentGeneration,
-            markProgrammaticNavigation: (u) => {
-              tab.programmaticNavUrl = u;
-              tab.requested = u;
-              this.update(tab, { error: undefined, notice: undefined, crashed: false, url: u });
-            },
-            setActionLabel: (label) => {
-              session.status = 'running';
-              session.actionLabel = label;
-              tab.state.managed = {
-                sessionId: session.sessionId,
-                conversationId: session.conversationId,
-                status: 'running',
-                ...(label ? { actionLabel: label } : {}),
-              };
-              this.update(tab);
-            },
-          },
-          session.sessionId,
-          input,
-          request.policy,
-          signal,
-        ).finally(() => {
-          downloads.accepting = false;
-          tab.programmaticInputDepth = Math.max(0, tab.programmaticInputDepth - 1);
-        });
-        if (downloads.pending.size) {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          try {
-            await Promise.race([
-              Promise.all(downloads.pending),
-              new Promise<void>(resolve => { timer = setTimeout(resolve, 2000); }),
-            ]);
-          } finally {
-            clearTimeout(timer);
-          }
-        }
-        const observation = result.ok ? result.receipt.observation : result.error.observation;
-        if (observation && downloads.files.length) {
-          observation.downloads = [...downloads.files];
-        }
-        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, result, tabs: this.buildManagedTabList(session) };
       }
 
       return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: false, error: { code: 'INVALID_INPUT', message: 'Unsupported managed browser operation' } };
@@ -2012,6 +1815,7 @@ export class EmbeddedBrowserHost {
     for (const streamId of [...this.screencastStreams.keys()]) {
       void this.stopScreencastStream(streamId);
     }
+    void this.managedCdpBridge.closeAll();
     this.managedSessions.clear();
     this.revokeAllGrants('host_disposed');
     this.handoff.dispose();
@@ -2020,7 +1824,6 @@ export class EmbeddedBrowserHost {
       clearTimeout(tab.hideDebounceTimer);
       tab.closing?.(true);
       tab.closing = undefined;
-      this.executor.clearTab(tab.state.id);
       this.managedExecutor.clearTab(tab.state.id);
       void this.managedExecutor.detachSession(tab.contents);
       if (!tab.contents.isDestroyed()) tab.contents.close();

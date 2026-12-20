@@ -22,15 +22,12 @@ import type { AgentService } from '../agent/service.js';
 import { AutomationService, type AutomationEvent } from '../automations/index.js';
 import { installEventPreflight } from '../connectors/eventAccess.js';
 import { preflightConnectorRequirements } from '../connectors/requirements-preflight.js';
-import { installFollowups } from '../event-center/followups.js';
-import { EventCenter } from '../event-center/delivery.js';
 import { CalendarService } from '../calendar/index.js';
 import { bootstrapApplicationStateSync } from '../bootstrap/application-state.js';
 import { requireBrowserAssistance } from '../browser/assistance.js';
 import { ManagedBrowserLiveRuntime } from '../browser/managed-live-runtime.js';
 import { BrowserVaultService } from '../browser/vault/browser-vault.js';
-import type { BrowserRuntime } from '../browser/runtime/browser-runtime.js';
-import { EmbeddedBrowserGrantRegistry } from '../browser/embedded/grant-registry.js';
+import type { BrowserSessionManager } from '../browser/engine/browser-session-manager.js';
 import type { BrowserSetupService } from '../browser/setup/service.js';
 import { ChannelManager } from '../channels/manager.js';
 import { setPairingBroadcastSink } from '../channels/pairing/pairing-events.js';
@@ -196,9 +193,7 @@ export class GatewayService {
   private sessionIndex: SessionIndex;
   private running = false;
   private stopping = false;
-  private readonly eventCenter: EventCenter;
   private stopEventPreflight?: () => void;
-  private stopFollowups?: () => void;
   private startTime = Date.now();
   private workspacePath: string;
   private readonly configCoordinator: GatewayConfigCoordinator;
@@ -237,8 +232,7 @@ export class GatewayService {
     if (!principalId.startsWith('browser:')) return true;
     try { return isBrowserSessionActive(principalId.slice('browser:'.length), this.auth); } catch { return false; }
   };
-  private readonly managedBrowserRuntimes = new Map<string, BrowserRuntime>();
-  readonly embeddedBrowserGrants = new EmbeddedBrowserGrantRegistry();
+  private readonly managedBrowserRuntimes = new Map<string, BrowserSessionManager>();
   readonly browserPreviews = new BrowserPreviewRuntime(
     (conversationId) => this.agentRunner?.getActiveRunId(conversationId),
     (conversationId, target, available) => {
@@ -516,11 +510,7 @@ export class GatewayService {
             : '连接已保存，但后续读取未完成。请在原微信私聊查看状态或重试；尚未验证业务结果。',
         ),
       onSessionInputSettled: (settled) => {
-        this.embeddedBrowserGrants.releaseForRun(settled.agentRunId, 'run_settled');
         this.chatSchedules.onAgentRunSettled(settled);
-      },
-      bindEmbeddedBrowserGrant: (params) => {
-        this.embeddedBrowserGrants.bindToRun(params);
       },
       continueConnection: (wait, idempotencyKey) => this.connectionRecovery.continueObjective(wait, idempotencyKey),
       cancelConnection: (wait) => this.connectionRecovery.cancelObjective(wait),
@@ -620,17 +610,6 @@ export class GatewayService {
       }
       return getChatQueueBlockReason(conversationId);
     };
-
-    this.eventCenter = new EventCenter({
-      changed: conversationId => {
-        if (!this.stopping) this.realtime.broker.publish('sessions', 'session.event-subscriptions.changed',
-          { conversationId }, undefined, { principalId: 'gateway-owner', scope: 'gateway.admin' });
-      },
-      config: () => this.currentConfig,
-      busy: key => this.stopping || this.agentRunner.inputs.isAcceptingInput(key) || getChatBusySkipReason(key) !== null,
-      run: input => this.agentService.runEventTurn(input),
-      notify: (key, entryId) => this.emit('session.transcript_updated', { key, entryId }),
-    });
 
     this.chatSchedules.setDeps({
       getSession: (conversationId) => {
@@ -809,7 +788,6 @@ export class GatewayService {
       managedBrowserLive: this.managedBrowserLive,
       browserVault: this.browserVault,
       managedBrowserRuntimes: this.managedBrowserRuntimes,
-      embeddedBrowserGrants: this.embeddedBrowserGrants,
       automationService: this.automationService,
       calendarService: this.calendarService,
       chatSchedules: this.chatSchedules,
@@ -919,9 +897,6 @@ export class GatewayService {
   }
   resumeBrowserAssistance(conversationId: string, waitId: string, options?: { resumeNote?: string }): void {
     this.agentRunner.inputs.resumeBrowser(conversationId, waitId, options);
-  }
-  resumeEmbeddedBrowserAssistance(conversationId: string, waitId: string, grantId: string): void {
-    this.agentRunner.inputs.resumeBrowser(conversationId, waitId, { embeddedBrowserGrantId: grantId });
   }
   withSessionInputSubmission<T>(conversationId: string, operation: () => Promise<T>): Promise<T> {
     return this.agentRunner.inputs.withSubmission(conversationId, operation);
@@ -1153,8 +1128,6 @@ export class GatewayService {
         requirements: [{ connectorId, accountIds: [accountId], scope: 'read' }],
       }).ok,
     );
-    this.stopFollowups = installFollowups();
-    this.eventCenter.start();
 
     this.proactiveAutomationCoordinator.startConnectors();
 
@@ -1313,11 +1286,8 @@ export class GatewayService {
     const restartReason = options?.reason ?? 'graceful_restart';
     const isUpdateRestart = isRestart && restartReason === 'update';
     this.stopping = true;
-    await this.eventCenter.stop();
     this.stopEventPreflight?.();
     this.stopEventPreflight = undefined;
-    this.stopFollowups?.();
-    this.stopFollowups = undefined;
     if (isRestart) {
       if (isUpdateRestart) {
         this.agentRunner.inputs.beginRestartShutdown();

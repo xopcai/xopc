@@ -6,7 +6,6 @@ import {
   type ProjectOperatingView,
 } from '@xopcai/gateway-contract';
 
-import type { DailyBriefingRecord } from '../proactive-hub/daily-briefing.js';
 import type { AutonomyPromotionProposal } from '../proactive-hub/graduated-autonomy.js';
 import type { FollowUpMatter } from '../proactive-hub/matters.js';
 import type { ProactiveItem } from '../proactive-hub/types.js';
@@ -40,7 +39,6 @@ export interface BuildMobileChatStartersInput {
   };
   proactiveItems?: readonly ProactiveItem[];
   pulseDigests?: readonly ProactiveItem[];
-  latestBriefing?: DailyBriefingRecord;
   pendingPromotions?: readonly AutonomyPromotionProposal[];
   consumedKeys?: ReadonlySet<string>;
   matters?: readonly FollowUpMatter[];
@@ -552,37 +550,15 @@ export function buildMobileChatStarters(input: BuildMobileChatStartersInput): Mo
     }
   }
 
-  if (input.latestBriefing && input.latestBriefing.expiresAt > input.now) {
-    const briefing = input.latestBriefing;
-    pushUnique({
-      id: `briefing:${briefing.id}`,
-      source: 'pulse_digest',
-      iconKind: 'digest',
-      title: trimTo(briefing.headline, 180),
-      teaser: trimTo(briefing.summary, 240),
-      summary: trimTo(briefing.summary, 800),
-      citations: briefing.sections.slice(0, 3).map((sec) => ({
-        anchorText: trimTo(sec.heading, 40),
-        sourceType: sec.kind === 'schedule' ? 'calendar' : sec.kind === 'attention' ? 'task' : 'user_model',
-        sourceLabel: sec.heading,
-        excerpt: trimTo(sec.items.map((item) => `${item.title}：${item.detail}`).join('；'), 560),
-        observedAt: briefing.createdAt,
-      })),
-      ctaLabel: briefing.ctaLabel,
-      prefillPrompt: briefing.prefillPrompt,
-      expiresAt: briefing.expiresAt,
-    });
-  } else {
-    const latestDigest = (input.pulseDigests ?? [])
-      .filter((digest) => digest.state !== 'acted'
-        && digest.state !== 'muted'
-        && digest.state !== 'expired'
-        && digest.validUntil > input.now
-        && input.now - digest.createdAt <= PULSE_DIGEST_WINDOW_MS)
-      .sort((left, right) => right.createdAt - left.createdAt)[0];
-    if (latestDigest) {
-      pushUnique(cardFromProactiveItem(latestDigest, input.locale, input.projectNameLookup));
-    }
+  const latestDigest = (input.pulseDigests ?? [])
+    .filter((digest) => digest.state !== 'acted'
+      && digest.state !== 'muted'
+      && digest.state !== 'expired'
+      && digest.validUntil > input.now
+      && input.now - digest.createdAt <= PULSE_DIGEST_WINDOW_MS)
+    .sort((left, right) => right.createdAt - left.createdAt)[0];
+  if (latestDigest) {
+    pushUnique(cardFromProactiveItem(latestDigest, input.locale, input.projectNameLookup));
   }
 
   const pendingPromotion = (input.pendingPromotions ?? []).find((promo) => promo.status === 'pending');

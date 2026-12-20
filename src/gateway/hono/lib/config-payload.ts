@@ -81,9 +81,6 @@ export function buildSafeBrowserConfigForWeb(browser: unknown) {
     ? raw.driver as Record<string, unknown>
     : undefined;
   const driver = rawDriver ? { ...rawDriver } : undefined;
-  if (driver?.kind === 'remote' && typeof driver.apiKey === 'string' && driver.apiKey.trim()) {
-    driver.apiKey = maskSecretLength(driver.apiKey);
-  }
   return {
     enabled: raw.enabled === true,
     ...(driver ? { driver } : {}),

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 
-import { routeFact } from '../../event-center/routing.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import type {
   Automation,
@@ -176,9 +175,6 @@ export function ingestAutomationEvent(
       return { event: existing, created: false, deliveryCount: count };
     }
 
-    if (!options.targetAutomationIds && options.subscriptionPartition !== undefined) {
-      routeFact(db, event, options.subscriptionPartition);
-    }
     const manualTarget = event.type === 'automation.manual.requested' || event.type === 'automation.rerun.requested';
     const automations = options.subscriptionOnly ? [] : options.targetAutomationIds
       ? options.targetAutomationIds.map(getAutomation)

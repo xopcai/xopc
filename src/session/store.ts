@@ -9,9 +9,6 @@ import { resolveStateDir } from '../config/paths-state.js';
 import { resolveEffectiveAgentProfile } from '../config/agent-profile.js';
 import { readPostCompactionContext } from '../agent/reply/post-compaction-context.js';
 import { resolveCompactionPolicy } from '../agent/memory/compaction-policy.js';
-import { promoteCompactionLedger } from '../agent/memory/compaction-promotion.js';
-import { resolveUserContextSessionAccess } from '../user-context/access-policy.js';
-import { resolveAgentIdFromConversationId } from '../routing/agent-session-key.js';
 import { deleteMusicArtifact } from '../music-generation/artifact.js';
 import { listMusicJobIds } from '../music-generation/repository.js';
 import { deleteVideoArtifact } from '../video-generation/artifact.js';
@@ -1088,37 +1085,6 @@ export class SessionStore {
       });
       if (!appended) {
         throw new Error(`Session changed while compaction was running: ${key}`);
-      }
-      try {
-        const metadata = getSessionMetadata(key);
-        const access = resolveUserContextSessionAccess(this.options.config, key);
-        const promoted = promoteCompactionLedger({
-          conversationId: key,
-          transcriptId: expectedSnapshot.transcriptId,
-          sourceAgentId: resolveAgentIdFromConversationId(key),
-          workspaceId: this.resolveWorkspaceCwd(key),
-          projectId: metadata?.projectId,
-          handover,
-          audit,
-          sourceEntries: expectedSnapshot.entries,
-          readPolicy: access.knowledgePolicy,
-          writePolicy: access.knowledge
-            && access.knowledgePolicy.scopes.includes('session')
-            && access.knowledgePolicy.contentSources.includes('memory')
-            ? this.options.config.userContext.knowledgeMemory.writePolicy
-            : 'deny',
-        });
-        log.info(
-          {
-            conversationId: key,
-            episodicCount: promoted.episodicRecordIds.length,
-            durableCount: promoted.durableRecordIds.length,
-            rejectedCount: promoted.rejectedRecordIds.length,
-          },
-          'Compaction ledger memory promotion completed',
-        );
-      } catch (err) {
-        log.warn({ err, conversationId: key }, 'Compaction ledger memory promotion failed');
       }
       log.info(
         { key, tokensBefore: result.tokensBefore, tokensAfter: result.tokensAfter, keptMessages: compacted.length },

@@ -5,7 +5,7 @@ import {
   listKnowledgeItems,
   canUseKnowledge,
 } from '../../knowledge-memory/index.js';
-import { retrievalLexicalSimilarity } from '../../retrieval/textFeatures.js';
+import { retrievalLexicalSimilarity } from '../../utils/text-features.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { listCollaborationRules } from '../../storage/sqlite/collaboration-rule-repository.js';
 import { calculateExecutionValue } from '../../user-model/importance.js';

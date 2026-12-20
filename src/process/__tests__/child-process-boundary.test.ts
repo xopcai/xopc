@@ -11,7 +11,6 @@ const allowed = new Set([
   'src/agent/context/workspace-seed.ts',
   'src/agent/skills/hub-pull.ts',
   'src/agent/tools/repository-search.ts',
-  'src/agent/tools/review-workspace.ts',
   'src/browser/providers/browser-ext-install.ts',
   'src/browser/providers/playwright-install.ts',
   'src/cli/commands/extension-marketplace.ts',

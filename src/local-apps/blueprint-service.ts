@@ -15,10 +15,8 @@ import {
 
 import { CapabilityError } from '../capabilities/runtime/errors.js';
 import { createLogger } from '../utils/logger.js';
-import { readDeclaredFeedsFromWorkspace, type SpaceFeedStore } from './feed-store.js';
 import type { SpacesLayoutStore } from './layout-store.js';
 import { readCollectionsFromWorkspace, type SpaceRecordsStore } from './records-store.js';
-import { readDeclaredRecipesFromWorkspace, type SpaceRecipeStore } from './recipe-store.js';
 import type { LocalApp } from './types.js';
 
 const log = createLogger('LocalApps:BlueprintService');
@@ -41,8 +39,6 @@ export interface SpaceBlueprintLocalAppAdapter {
   install(appId: string): Promise<unknown>;
   records: SpaceRecordsStore;
   layout: SpacesLayoutStore;
-  feeds: SpaceFeedStore;
-  recipes: SpaceRecipeStore;
 }
 
 export interface SpaceBlueprintServiceDeps {
@@ -113,12 +109,6 @@ export class SpaceBlueprintService {
    */
   exportBlueprint(app: Pick<LocalApp, 'id' | 'extensionId' | 'name' | 'description' | 'icon' | 'workspaceRoot'>): SpaceBlueprintExport {
     const collections = readCollectionsFromWorkspace(app.workspaceRoot);
-    const feeds = readDeclaredFeedsFromWorkspace(app.workspaceRoot).map((feed) => ({
-      ...feed,
-      // Strip any concrete private defaultUrl that might carry user query params.
-      ...(feed.defaultUrl ? { defaultUrl: stripQueryAndHash(feed.defaultUrl) } : {}),
-    }));
-    const recipes = readDeclaredRecipesFromWorkspace(app.workspaceRoot);
 
     const uiFiles: SpaceBlueprintUiFile[] = [];
     for (const relPath of UI_FILE_PATHS) {
@@ -148,8 +138,8 @@ export class SpaceBlueprintService {
       description: (app.description ?? '').slice(0, 500),
       ...(app.icon ? { icon: app.icon } : {}),
       collections,
-      feeds,
-      recipes,
+      feeds: [],
+      recipes: [],
       uiFiles,
       sampleRecords,
       exportedAtMs: Date.now(),
@@ -190,31 +180,14 @@ export class SpaceBlueprintService {
         ...(manifest.ui ?? {}),
         permissions: ['theme', 'storage'],
         collections: parsedCollections,
-        feeds: bp.feeds,
-        recipes: bp.recipes,
       };
       writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
     }
 
     await this.deps.localApps.install(created.id);
 
-    // Register feeds and recipes strictly DISABLED by default so imported blueprints never auto-run external I/O.
-    let registeredFeedCount = 0;
-    for (const feed of bp.feeds) {
-      this.deps.localApps.feeds.ensureFromDeclaration(created.id, created.extensionId, feed, {
-        enabled: false,
-        autoAccept: false,
-      });
-      registeredFeedCount += 1;
-    }
-
-    let registeredRecipeCount = 0;
-    for (const recipe of bp.recipes) {
-      this.deps.localApps.recipes.ensureFromDeclaration(created.id, created.extensionId, recipe, {
-        enabled: false,
-      });
-      registeredRecipeCount += 1;
-    }
+    const registeredFeedCount = 0;
+    const registeredRecipeCount = 0;
 
     let seededSampleCount = 0;
     if (request.seedSampleRecords) {
@@ -257,16 +230,5 @@ export class SpaceBlueprintService {
       registeredRecipeCount,
       openRoute: `/extensions/${encodeURIComponent(created.extensionId)}`,
     };
-  }
-}
-
-function stripQueryAndHash(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl);
-    parsed.search = '';
-    parsed.hash = '';
-    return parsed.href;
-  } catch {
-    return rawUrl;
   }
 }

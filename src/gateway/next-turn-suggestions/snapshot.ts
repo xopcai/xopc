@@ -4,7 +4,7 @@ import { PROACTIVE_MESSAGE_TYPE, TASK_RESULT_DELIVERY_TYPE, type SuggestionInten
 
 import type { Config } from '../../config/schema.js';
 import { mediaGenerationPhase } from '../../media/generation-changes.js';
-import { retrievalLexicalSimilarity } from '../../retrieval/textFeatures.js';
+import { retrievalLexicalSimilarity } from '../../utils/text-features.js';
 import { getSessionMetadata, getCurrentTranscriptId } from '../../storage/sqlite/session-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { getSessionInputState } from '../../storage/sqlite/session-input-repository.js';

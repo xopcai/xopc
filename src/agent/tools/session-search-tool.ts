@@ -163,8 +163,13 @@ const RoleFilterSchema = Type.Unsafe<(typeof ROLE_FILTERS)[number]>(
 const TimeBoundSchema = Type.Union([Type.String(), Type.Number()]);
 
 const SessionSearchSchema = Type.Object({
+  scope: Type.Optional(
+    Type.Union([Type.Literal('all'), Type.Literal('current')], {
+      description: 'Search scope: "current" recalls exact turns in this conversation; "all" (default) searches/lists across owner chats.',
+    }),
+  ),
   query: Type.Optional(
-    Type.String({ description: 'Keywords to search across chats (or inside conversationId). Omit to list recent chats.' }),
+    Type.String({ description: 'Keywords to search across chats (or inside conversationId / current conversation). Omit to list recent chats.' }),
   ),
   conversationId: Type.Optional(
     Type.String({ description: 'Read or summarize a specific conversation ID.' }),
@@ -196,6 +201,7 @@ export interface SessionSearchToolDeps {
 }
 
 type SessionSearchParams = {
+  scope?: 'all' | 'current';
   query?: string;
   conversationId?: string;
   agentId?: string;
@@ -285,8 +291,8 @@ export function createSessionSearchTool(deps: SessionSearchToolDeps): AgentTool 
     name: 'session_search',
     label: 'Session search',
     description: deps.localOnly
-      ? 'List, search, or read owner chats across agents, projects, and workspaces. Omit query to list recent chats (filterable by since/until/agentId/projectId); pass query for short matching excerpts; pass conversationId to read bounded turns from a specific chat. No model or network calls.'
-      : 'List, search, read, or summarize owner chats across agents, projects, and workspaces. Omit query to list recent sessions (filterable by since/until/agentId/projectId, or set summarize=true to summarize matched sessions); pass query for keyword search with summaries; pass conversationId to read turns or summarize a specific chat. For citable Task evidence, read original turns with conversationId and summarize=false.',
+      ? 'List, search, or read owner chats across agents, projects, and workspaces, or recall exact turns from the current chat with scope="current". Omit query to list recent chats; pass query for matching excerpts; pass conversationId or scope="current" to read bounded turns. No model or network calls.'
+      : 'List, search, read, or summarize owner chats across agents, projects, and workspaces, or recall exact raw turns from the current conversation with scope="current". Omit query to list recent sessions (filterable by since/until/agentId/projectId, or set summarize=true); pass query for keyword search; pass conversationId or scope="current" to read turns or summarize a specific chat. For citable Task evidence, read original turns with summarize=false.',
     parameters: deps.localOnly
       ? Type.Object({
           ...SessionSearchSchema.properties,
@@ -301,15 +307,26 @@ export function createSessionSearchTool(deps: SessionSearchToolDeps): AgentTool 
       params: any,
       signal?: AbortSignal,
     ): Promise<AgentToolResult<{}>> {
-      if (deps.canAccess && !deps.canAccess()) {
+      const p = params as SessionSearchParams;
+      const currentConversationId = deps.getCurrentConversationId?.()?.trim() ?? '';
+      const isCurrentScope = p.scope === 'current';
+      const targetConversationId = isCurrentScope
+        ? currentConversationId
+        : (p.conversationId?.trim() ?? '');
+      const isReadingCurrentOnly = isCurrentScope || (Boolean(currentConversationId) && targetConversationId === currentConversationId);
+      if (isCurrentScope && !targetConversationId) {
+        return {
+          content: [{ type: 'text', text: 'Current conversation ID is unavailable for scope="current".' }],
+          details: { error: 'current_conversation_unavailable' },
+        };
+      }
+      if (!isReadingCurrentOnly && deps.canAccess && !deps.canAccess()) {
         return {
           content: [{ type: 'text', text: 'Cross-session history is disabled for this session.' }],
           details: { error: 'cross_session_history_disabled' },
         };
       }
-      const p = params as SessionSearchParams;
       const query = p.query?.trim() ?? '';
-      const targetConversationId = p.conversationId?.trim() ?? '';
       const filterAgentId = p.agentId?.trim() || undefined;
       const filterProjectId = p.projectId?.trim() || undefined;
       const sinceMs = parseTimeBound(p.since, 'start');
@@ -355,7 +372,7 @@ export function createSessionSearchTool(deps: SessionSearchToolDeps): AgentTool 
 
         // Mode A: Read, search within, or summarize a specific conversation by ID.
         if (targetConversationId) {
-          if (deps.canRecallConversation && !deps.canRecallConversation(targetConversationId)) {
+          if (!isReadingCurrentOnly && deps.canRecallConversation && !deps.canRecallConversation(targetConversationId)) {
             return {
               content: [{ type: 'text', text: 'This session is not accessible.' }],
               details: { error: 'session_access_denied', conversationId: targetConversationId },

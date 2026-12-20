@@ -42,12 +42,12 @@ export interface DebugMessageRef {
 export interface DebugInterventions {
   prunedToolResults: number;
   prunedImages: number;
-  sharedEvidenceChars: number;
-  sharedReviews: number;
-  sharedReads: number;
+  sharedEvidenceChars?: number;
+  sharedReviews?: number;
+  sharedReads?: number;
   loopWarningInjected: boolean;
   transcriptRepaired: boolean;
-  hasExecutionGuidance: boolean;
+  hasExecutionGuidance?: boolean;
   hasReadAuthorization: boolean;
   contextProjectionReason?: ContextProjectionReason;
 }

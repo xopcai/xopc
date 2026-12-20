@@ -19,7 +19,6 @@ import { getConnectionResumeInput, isConnectionSuspended } from '../../storage/s
 import {
   getActiveClarification,
   getClarificationResumeInput,
-  getClarification,
   isClarificationSuspended,
 } from '../../storage/sqlite/clarification-wait-repository.js';
 import {
@@ -49,10 +48,8 @@ import { acquireEmbeddedRunLease, EmbeddedRunConflictError, restoreEmbeddedSteer
 import { ensureEmbeddedAsyncHandleWakeup } from '../async-handles/wakeup.js';
 import { projectSourceContextsForLlm } from '../source-context/source-context-projection.js';
 import { projectTurnContextForLlm } from '../turn-context/index.js';
-import { projectRepeatedReadResults, projectUnchangedBrowserReads, retainReadProjectionDetails } from '../memory/repeated-read-projection.js';
+import { projectUnchangedBrowserReads } from '../memory/repeated-read-projection.js';
 import { subscribeEmbeddedSessionEvents, lastAssistantPlainText } from './subscribe-session.js';
-import { recallAnswerCorrection } from '../context/recall-grounding.js';
-import { implicitMemoryClaimCorrection } from '../context/memory-claim-grounding.js';
 import type { RunXopcEmbeddedTurnParams, RunXopcEmbeddedTurnResult } from './types.js';
 import {
   classifyLlmFailure,
@@ -77,7 +74,6 @@ import { acquireEmbeddedSessionRunner, evictEmbeddedSessionRunner } from './sess
 import { externalPolicyContext, getXopcToolMetadata } from './tool-metadata.js';
 import { allowsExecutionTool, filterExecutionTools, resolveExecutionToolPolicy } from './execution-tool-policy.js';
 import { getExecutionAuthority } from '../../infra/execution-authority.js';
-import { configurationCapabilityCorrection } from './configuration-capability-correction.js';
 import { createSqliteTranscriptRuntime } from './transcript-runtime.js';
 import { projectContextForModel } from '../memory/context-budget.js';
 import { assessContext, recoverContext as recoverContextUntraced } from '../memory/context-recovery.js';
@@ -98,8 +94,6 @@ import {
 import { resolvePromptCachePolicy } from '../../providers/prompt-cache-plan.js';
 import { RepositoryInstructions } from '../coding/repository-instructions.js';
 import { appendStablePromptSection } from '../prompt/cache-boundary.js';
-import { RunVerification } from '../coding/run-verification.js';
-import { projectWorkEvidence } from '../coding/projectEvidence.js';
 import { withDelegationScope } from '../orchestration/delegation-scope.js';
 import { runWithEmbeddedExecutionSession } from './execution-context.js';
 import type { CompactionDiscardedAttempt } from '../memory/compaction.js';
@@ -471,7 +465,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
   let runLease: ReturnType<typeof acquireEmbeddedRunLease> | undefined;
   let restorePrepareNextTurn: (() => void) | undefined;
   let restorePrepareRequest: (() => void) | undefined;
-  let restoreTransformContext: (() => void) | undefined;
   let restoreToolHooks: (() => void) | undefined;
 
   try {
@@ -528,7 +521,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     }
     const transcriptStartedAt = performance.now();
     session.agent.state.messages = stripTrailingErrorAssistantMessages(await transcriptRuntime.loadMessages());
-    const configurationTurnStart = session.agent.state.messages.length;
     const previousAssistant = lastAssistantMessage(session.agent.state.messages);
     preparationTimings.transcriptLoadMs = performance.now() - transcriptStartedAt;
     runner.piSm.setActiveTurnId?.(runId);
@@ -620,17 +612,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     };
 
     const providerStreamFn = session.agent.streamFunction;
-    let evidenceProjection: ReturnType<typeof projectWorkEvidence> | undefined;
-    const baseTransformContext = session.agent.transformContext;
-    const transformWorkEvidence: NonNullable<typeof session.agent.transformContext> = async (messages, signal) => {
-      const transformed = await baseTransformContext?.(messages, signal) ?? messages;
-      evidenceProjection = params.verifyChanges ? projectWorkEvidence(transformed) : undefined;
-      return evidenceProjection?.messages ?? transformed;
-    };
-    session.agent.transformContext = transformWorkEvidence;
-    restoreTransformContext = () => {
-      if (session.agent.transformContext === transformWorkEvidence) session.agent.transformContext = baseTransformContext;
-    };
     const turnContextBlock = params.turnContextBlock;
     const loggingStreamFn: typeof session.agent.streamFunction = (streamModel, context, options) => {
       const payloadStartedAt = firstModelRequestAt === undefined ? performance.now() : undefined;
@@ -650,9 +631,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       const preservePrefix = promptCachePolicy.mode !== 'off';
       // Project using host tool-call ids before provider hygiene rewrites them.
       const projectedMessages = foldOlderBrowserObservations(
-        retainReadProjectionDetails(
-          projectTurnContextForLlm(projectSourceContextsForLlm(sourceMessages), turnContextBlock),
-        ),
+        projectTurnContextForLlm(projectSourceContextsForLlm(sourceMessages), turnContextBlock),
         1, 3, preservePrefix,
       );
       const hygienicMessages = tryApplySessionTranscriptHygiene(projectedMessages, streamModel) as typeof sourceMessages;
@@ -675,9 +654,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         effectiveContext = { ...effectiveContext, messages: [...effectiveContext.messages,
           { role: 'user' as const, content: loopGuard.injection, timestamp: Date.now() }] };
       }
-      const executionGuidance = verification.modelGuidance();
-      if (executionGuidance) effectiveContext = { ...effectiveContext, messages: [...effectiveContext.messages,
-        { role: 'system' as const, content: '', sections: { 'xopc.execution-focus': executionGuidance }, timestamp: 0 }] };
 
       let effectiveSystemPrompt = getCurrentSystemPrompt(effectiveContext.messages);
       let effectiveTools = getCurrentTools(effectiveContext.messages);
@@ -722,7 +698,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         reserveTokens: compactionPolicy.reserveTokens,
         minToolResultKeepChars: compactionPolicy.minToolResultKeepChars,
       }, compactionPolicy.maxActiveTranscriptBytes, messages =>
-        projectUnchangedBrowserReads(projectRepeatedReadResults(messages, preservePrefix), preservePrefix));
+        projectUnchangedBrowserReads(messages, preservePrefix));
       if (!assessed.fits) {
         const errorMessage = `Context budget exceeded before provider request (${assessed.evaluation.estimatedTokens}/${assessed.evaluation.hardLimitTokens} tokens)`;
         log.error({ conversationId, runId, phase: 'provider_preflight',
@@ -755,9 +731,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           systemPromptLength: effectiveSystemPrompt.length,
           messageCount: effectiveContext.messages.filter(message => message.role !== 'system').length,
           transcriptRepaired: hygienicMessages !== sourceMessages,
-          sharedEvidenceChars: evidenceProjection?.savedChars ?? 0,
-          sharedReviews: evidenceProjection?.sharedReviews ?? 0,
-          sharedReads: evidenceProjection?.sharedReads ?? 0,
           toolCount: effectiveTools.length,
           toolSchemaChars: JSON.stringify(effectiveTools).length,
           estimatedContextTokens: assessed.evaluation.estimatedTokens,
@@ -790,7 +763,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         recordTraceLatency({ embeddedPreparationMs: firstModelRequestAt - preparationStartedAt, ...gatewayTiming, ...preparationTimings });
         log.info({ conversationId, runId, modelRef: latencyModelRef, thinking: latencyReasoning ?? 'off',
           phase: 'first_model_request', ...gatewayTiming, preparationMs: firstModelRequestAt - preparationStartedAt,
-          preparationTimings, runnerReused: reused, workspaceVerificationDeferred: !verification.workspaceSnapshotStarted,
+          preparationTimings, runnerReused: reused,
           messageCount: effectiveContext.messages.length, systemPromptLength: effectiveSystemPrompt.length,
           toolCount: effectiveTools.length, toolSchemaChars: JSON.stringify(effectiveTools).length,
           estimatedContextTokens: assessed.evaluation.estimatedTokens }, 'Embedded first model request ready');
@@ -808,12 +781,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         interventions: {
           prunedToolResults: projection.prunedToolResults,
           prunedImages: projection.prunedImages,
-          sharedEvidenceChars: evidenceProjection?.savedChars ?? 0,
-          sharedReviews: evidenceProjection?.sharedReviews ?? 0,
-          sharedReads: evidenceProjection?.sharedReads ?? 0,
           loopWarningInjected: Boolean(loopGuard.injection),
           transcriptRepaired: hygienicMessages !== sourceMessages,
-          hasExecutionGuidance: Boolean(executionGuidance),
           hasReadAuthorization: Boolean(readAuthorization),
           contextProjectionReason,
         },
@@ -828,8 +797,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       return stream;
     };
     session.agent.streamFunction = loggingStreamFn;
-    const verificationStartedAt = performance.now();
-    const checkpoints = runner.piSm.getBranch?.() ?? [];
     const turnStartedAtMs = Date.now();
     const activeSessionInput = isXopcDatabaseOpen() ? findSessionInputByRunId(conversationId, runId) : undefined;
     const restartContinuation = activeSessionInput?.restartContinuation;
@@ -843,30 +810,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       return undefined;
     })();
     const turnJournalSinceMs = activeSessionInput?.createdAtMs ?? lastPersistedUserTimestamp ?? turnStartedAtMs;
-    const recoveryTurn = params.resumeLastUserMessage === true || Boolean(params.recoveryMessage) || Boolean(restartContinuation);
-    const lastStart = checkpoints.findLastIndex(entry => entry.type === 'custom' && entry.customType === 'coding_run_started');
-    const lastSummary = checkpoints.findLastIndex(entry => entry.type === 'custom' && entry.customType === 'coding_verification');
-    const checkpoint = checkpoints[recoveryTurn && lastSummary >= lastStart ? lastSummary : lastStart];
-    // Older checkpoints always attempted to capture a revision.
-    const restoreBaseline = checkpoint?.type === 'custom' && (recoveryTurn || lastStart > lastSummary)
-      && (checkpoint.data as { workspaceSnapshotStarted?: boolean } | undefined)?.workspaceSnapshotStarted !== false;
-    const trackWorkspace = true;
-    const verification = await RunVerification.open(workspaceDir, {
-      required: params.verifyChanges === true, toolNames: tools.map(tool => tool.name),
-      trackWorkspace,
-      deferWorkspaceSnapshot: (trackWorkspace || params.verifyChanges === true) && !restoreBaseline,
-      isWorkspaceTrusted: params.isWorkspaceTrusted,
-    });
-    if (restoreBaseline) {
-      verification.restore(checkpoint.data, recoveryTurn && lastSummary >= lastStart);
-    }
-    const recordVerificationStart = (snapshot: ReturnType<RunVerification['capturedSummary']>, workspaceSnapshotStarted: boolean) => {
-      piSm.appendCustomEntry('coding_run_started', {
-        runId, workspace: workspaceDir, required: params.verifyChanges ?? false, workspaceSnapshotStarted, ...snapshot,
-      });
-    };
-    recordVerificationStart(verification.capturedSummary(), verification.workspaceSnapshotStarted);
-    preparationTimings.workspaceVerificationMs = performance.now() - verificationStartedAt;
     let policyStopped = false;
     let policyCompleted = false;
     let recoveringModel = params.resumeLastUserMessage === true || Boolean(params.recoveryMessage) || Boolean(restartContinuation);
@@ -1019,9 +962,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         const scoped = await instructions.forTool(context.toolCall.name, context.args);
         if (scoped) return { block: true, reason: `${scoped}\n\nApply these instructions, then retry the operation.` };
       }
-      await verification.beforeTool(context.toolCall.id, context.toolCall.name, snapshot => {
-        recordVerificationStart(snapshot, true);
-      });
       if (!decision?.block && isXopcDatabaseOpen() && transcriptRuntime.persistent) {
         const preWorkspaceRev = sideEffectLevel === 'reconcilable' || sideEffectLevel === 'irreversible'
           ? await readWorkspaceRevision(workspaceDir).catch(() => undefined)
@@ -1045,25 +985,28 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     };
     const hostAfterTool: NonNullable<typeof nativeAfterTool> = async (context, signal) => {
       browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
-      if (browserStopped && context.toolCall.name === 'browser_use') {
+      const isBrowserTool = context.toolCall.name === 'browser' || context.toolCall.name === 'browser_use';
+      if (browserStopped && isBrowserTool) {
         const details = context.result.details as { reason?: string } | undefined;
         if (typeof details?.reason === 'string') browserNotice = details.reason.slice(0, 500);
       }
-      if (context.toolCall.name === 'browser_use') {
+      if (isBrowserTool) {
         const args = context.args as { action?: unknown; browserTarget?: unknown } | undefined;
         const action = typeof args?.action === 'string' ? args.action : undefined;
-        if (action === 'close' && !context.isError) {
+        const details = context.result.details as {
+          closed?: boolean;
+          receipt?: { observation?: BrowserObservation };
+          error?: { observation?: BrowserObservation };
+        } | undefined;
+        const isClosed = (action === 'close' || details?.closed === true) && !context.isError;
+        if (isClosed) {
           browserClosedInTurn = true;
-        } else if (action !== 'close') {
+        } else {
           browserUsedInTurn = true;
           browserClosedInTurn = false;
           if (args?.browserTarget === 'builtin' || args?.browserTarget === 'chrome') {
             lastBrowserTarget = args.browserTarget;
           }
-          const details = context.result.details as {
-            receipt?: { observation?: BrowserObservation };
-            error?: { observation?: BrowserObservation };
-          } | undefined;
           const obs = details?.receipt?.observation ?? details?.error?.observation;
           if (obs) {
             lastBrowserObservation = obs;
@@ -1091,12 +1034,17 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       const effectiveSignal = signal?.aborted ? signal : runAbortSignal;
       const scoped = effectiveSignal.aborted
         ? ''
-        : context.toolCall.name === 'read_file' ? await instructions.forTool(context.toolCall.name, context.args)
-          : context.toolCall.name === 'data_batch' ? await instructions.forDataResult(context.result.content) : '';
-      const checked = await verification.afterTool(context, effectiveSignal);
-      if (scoped && context.toolCall.name === 'data_batch') {
-        checked.result = { content: [{ type: 'text', text: `${scoped}\n\nNew directory instructions were discovered. Apply them before retrying the affected data queries; this result is not evidence of a complete search.` }], details: { status: 'retry_required' } };
-      } else if (scoped) checked.result.content.unshift({ type: 'text', text: scoped });
+        : context.toolCall.name === 'read_file' ? await instructions.forTool(context.toolCall.name, context.args) : '';
+      const detailsObj = context.result.details as { status?: unknown; ok?: unknown; exitCode?: unknown } | undefined;
+      const normalizedError = context.isError
+        || detailsObj?.ok === false
+        || (typeof detailsObj?.exitCode === 'number' && detailsObj.exitCode !== 0)
+        || ['failed', 'timed_out', 'blocked', 'error'].includes(String(detailsObj?.status ?? ''));
+      const checked = {
+        result: { ...context.result, content: [...context.result.content] },
+        isError: normalizedError,
+      };
+      if (scoped) checked.result.content.unshift({ type: 'text', text: scoped });
       const afterPolicyResult = await params.turnPolicy?.afterToolCall({
         ...externalPolicyContext(context, liveTools),
         result: checked.result,
@@ -1145,8 +1093,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       if (session.agent.beforeToolCall === beforeTool) session.agent.beforeToolCall = nativeBeforeTool;
       if (session.agent.afterToolCall === afterTool) session.agent.afterToolCall = nativeAfterTool;
     };
-    let recallGroundingFailed = false;
-    let memoryClaimFailed = false;
     const baseFinishTurn = session.agent.finishTurn;
     session.agent.finishTurn = async (context, signal): Promise<AgentTurnDecision | undefined> => {
       browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
@@ -1444,16 +1390,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             });
           };
           await recoverSettledTurn();
-          const capabilityCorrection = configurationCapabilityCorrection(
-            session.getAllTools().filter(tool => tool.exposure !== 'hidden').map(tool => tool.name),
-            userMessageToPromptText(userMessage), lastAssistantPlainText(session),
-            session.agent.state.messages.slice(configurationTurnStart));
-          if (capabilityCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped
-            && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)) {
-            await session.sendCustomMessage({ customType: 'configuration_capability_current', content: capabilityCorrection, display: false }, { triggerTurn: true });
-            await session.agent.waitForIdle();
-            await recoverSettledTurn();
-          }
           const hasEmptyVisibleReply = !sentVisibleMessage && !connectionStopped && !clarificationStopped
             && !secretStopped && !browserStopped && !taskWaitStopped
             && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)
@@ -1497,39 +1433,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             await session.agent.waitForIdle();
             await recoverSettledTurn();
           }
-          const recallCorrection = recallAnswerCorrection(systemPrompt, lastAssistantPlainText(session));
-          if (recallCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped
-            && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)) {
-            await session.sendCustomMessage({ customType: 'recall_grounding_correction', content: recallCorrection, display: false }, { triggerTurn: true });
-            await session.agent.waitForIdle();
-            await recoverSettledTurn();
-            recallGroundingFailed = Boolean(recallAnswerCorrection(systemPrompt, lastAssistantPlainText(session)));
-            piSm.appendCustomEntry('memory.recall-grounding', { runId, status: recallGroundingFailed ? 'failed' : 'corrected' });
-          }
-          const memoryCorrection = implicitMemoryClaimCorrection(userMessageToPromptText(userMessage), lastAssistantPlainText(session),
-            session.agent.state.messages.slice(configurationTurnStart));
-          if (memoryCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped
-            && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)) {
-            await session.sendCustomMessage({ customType: 'memory_claim_correction', content: memoryCorrection, display: false }, { triggerTurn: true });
-            await session.agent.waitForIdle();
-            await recoverSettledTurn();
-            memoryClaimFailed = Boolean(implicitMemoryClaimCorrection(userMessageToPromptText(userMessage), lastAssistantPlainText(session),
-              session.agent.state.messages.slice(configurationTurnStart)));
-            piSm.appendCustomEntry('memory.claim-grounding', { runId, status: memoryClaimFailed ? 'failed' : 'corrected' });
-          }
-          // One bounded continuation closes accidental early completion without
-          // forcing impossible checks or bypassing user cancellation and budgets.
-          if ((params.verifyChanges ?? false) && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped && !runAbortSignal.aborted
-            && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)) {
-            const pending = await verification.pendingContext();
-            if (pending && !runAbortSignal.aborted) {
-              await session.sendCustomMessage({
-                customType: 'coding_verification', content: pending, display: false,
-              }, { triggerTurn: true });
-              await session.agent.waitForIdle();
-              await recoverSettledTurn();
-            }
-          }
         }),
         timeoutMs,
         {
@@ -1557,7 +1460,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         const assistantAskedForTakeover = detectAssistantTakeoverIntent(assistantText);
         const blockedByBarrier = Boolean(barrier) && detectAssistantBarrierBlocker(assistantText);
         if (assistantAskedForTakeover || blockedByBarrier) {
-          const browserTool = liveTools.get('browser_use');
+          const browserTool = liveTools.get('browser') ?? liveTools.get('browser_use');
           if (browserTool) {
             const preferZh = assistantText ? /[\u4e00-\u9fff]/.test(assistantText) : true;
             const category = barrier?.category ?? inferTakeoverCategory({
@@ -1571,16 +1474,22 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
                 ? '请在浏览器中完成当前操作，完成后点击「完成并交还」继续任务。'
                 : 'Complete the required step in the browser, then click "Done, hand back" to resume.');
             try {
-              await runWithEmbeddedExecutionSession(
-                conversationId,
-                () => browserTool.execute(
-                  `auto-takeover:${runId}`,
-                  {
+              const autoTakeoverArgs = browserTool.name === 'browser'
+                ? {
+                    code: `await user.takeover(${JSON.stringify({ category, reason })});`,
+                    ...(lastBrowserTarget ? { browserTarget: lastBrowserTarget } : {}),
+                  }
+                : {
                     action: 'request_user',
                     category,
                     reason,
                     ...(lastBrowserTarget ? { browserTarget: lastBrowserTarget } : {}),
-                  },
+                  };
+              await runWithEmbeddedExecutionSession(
+                conversationId,
+                () => browserTool.execute(
+                  `auto-takeover:${runId}`,
+                  autoTakeoverArgs,
                   runAbortSignal,
                 ),
                 runId,
@@ -1636,11 +1545,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       if (connectionStopped) runner.piSm.appendCustomEntry('connection_required', { runId, conversationId });
       if (clarificationStopped) runner.piSm.appendCustomEntry('clarification_required', { runId, conversationId });
       if (secretStopped) runner.piSm.appendCustomEntry('secret_request_required', { runId, conversationId });
-      runner.piSm.appendCustomEntry('coding_verification', {
-        runId, workspace: workspaceDir, required: params.verifyChanges ?? false,
-        workspaceSnapshotStarted: verification.workspaceSnapshotStarted,
-        ...(runAbortSignal.aborted ? verification.capturedSummary() : await verification.summary()),
-      });
 
       const canFallbackAfterTurnFailure = () => {
         const trimmed = stripTrailingErrorAssistantMessages(session.agent.state.messages);
@@ -1686,9 +1590,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         };
       }
 
-      if (recallGroundingFailed) return { ok: false, retryable: false, errorMessage: 'Historical source citations could not be verified', lastAssistantText: lastAssistantPlainText(session) };
-      if (memoryClaimFailed) return { ok: false, retryable: false, errorMessage: 'Memory save claim has no verified receipt', lastAssistantText: lastAssistantPlainText(session) };
-
       if (needsVisibleReply()) {
         return { ok: false, retryable: false, errorMessage: 'Assistant did not produce a visible reply' };
       }
@@ -1717,8 +1618,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       restorePrepareNextTurn = undefined;
       restorePrepareRequest();
       restorePrepareRequest = undefined;
-      restoreTransformContext();
-      restoreTransformContext = undefined;
       runAbortSignal.removeEventListener('abort', abortListener);
     }
   } catch (err) {
@@ -1744,7 +1643,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
   } finally {
     restorePrepareNextTurn?.();
     restorePrepareRequest?.();
-    restoreTransformContext?.();
     restoreToolHooks?.();
     runLease?.release();
     unsubscribe?.();

@@ -12,8 +12,6 @@ import { normalizeConfiguredMcpServers } from '../../../config/mcp-config-normal
 import type { Config } from '../../../config/schema.js';
 import { listConnectorInstances } from '../../../connectors/instances.js';
 import {
-  getLatestDailyBriefing,
-  listActiveConsumedAttentionKeys,
   listAutonomyPromotions,
   listProactiveInboxItems,
   listPulseDigests,
@@ -242,15 +240,6 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       }
     })();
 
-    const latestBriefing = (() => {
-      if (rawProjectId) return undefined;
-      try {
-        return getLatestDailyBriefing(ownerId, now);
-      } catch {
-        return undefined;
-      }
-    })();
-
     const pendingPromotions = (() => {
       if (rawProjectId) return [];
       try {
@@ -259,8 +248,6 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
         return [];
       }
     })();
-
-    const consumedKeys = listActiveConsumedAttentionKeys(ownerId, now);
 
     const preliminary = buildMobileChatStarters({
       locale,
@@ -272,9 +259,7 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       greeting,
       proactiveItems,
       pulseDigests,
-      latestBriefing,
       pendingPromotions,
-      consumedKeys,
       matters,
       projectNameLookup,
     });
@@ -291,9 +276,7 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       greeting,
       proactiveItems,
       pulseDigests,
-      latestBriefing,
       pendingPromotions,
-      consumedKeys,
       matters,
       readiness,
       projectNameLookup,

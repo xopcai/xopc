@@ -69,15 +69,6 @@ export const AutomationActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('assistant_task'), conversationId: nonEmptyString.max(200), agentId: nonEmptyString.max(64),
     instruction: nonEmptyString.max(50000), locale: z.enum(['zh', 'en']) }).strict(),
   z.object({
-    kind: z.literal('browser_workflow'),
-    workflowId: nonEmptyString.max(80),
-    params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
-    selfHeal: z.boolean().optional(),
-    agentId: optionalTrimmedString(64),
-    model: optionalTrimmedString(100),
-    timeoutSeconds: z.number().int().min(1).max(3600).optional(),
-  }).strict(),
-  z.object({
     kind: z.literal('agent'),
     agentId: optionalTrimmedString(64),
     instruction: nonEmptyString.max(50000),

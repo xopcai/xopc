@@ -51,10 +51,6 @@ import {
   listAutonomyPromotions,
   rollbackAutonomyPromotion,
 } from '../graduated-autonomy.js';
-import {
-  ConsumeAttentionInputSchema,
-  recordAttentionConsumption,
-} from '../attention-sync.js';
 import { getProactivityObservabilitySnapshot } from '../metrics.js';
 
 const AttentionPatch = z.object({ revision: z.number().int().positive(), status: z.enum(['active', 'paused', 'completed']).optional(),
@@ -290,16 +286,6 @@ export function registerProactivityRoutes(app: Hono, deps: AuthenticatedRouteDep
     } catch (error) {
       return c.json({ ok: false, error: error instanceof Error ? error.message : 'Promotion not found' }, 404);
     }
-  });
-
-  app.post('/api/proactivity/attention-sync/consume', deps.strictRateLimitMiddleware, async c => {
-    const ownerId = owner(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    const parsed = ConsumeAttentionInputSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ ok: false, error: 'Invalid attention sync payload' }, 400);
-    const receipt = recordAttentionConsumption(ownerId, parsed.data);
-    deps.service.emit?.('proactive.attention.synced', receipt);
-    return c.json({ ok: true, payload: receipt });
   });
 
   app.get('/api/proactivity/settings', c => {

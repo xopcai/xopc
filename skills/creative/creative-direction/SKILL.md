@@ -26,7 +26,7 @@ Before generating paid assets or giving critique, lock the essentials:
 ## 2. Tool Selection Across Modalities
 
 Use `tool_search` if deferred, then pick the right first-class tool:
-- **Images**: `image_generation` (interactive chat — supports `parentId` revisions and `imageUri` reference editing) or `image_generate` (background/non-interactive runs).
+- **Images**: `image_generation` (supports `parentId` revisions and `imageUri` reference editing in interactive chat, and synchronous generation in background/non-interactive runs).
 - **Video**: `video_draft` (prepare/revise scene summary, prompt, ratio, resolution, reference image, and guide user confirmation).
 - **Audio / Music**: `music_generation` (song with lyrics or instrumental; inspect defaults and pass duration in whole seconds).
 - **Critique / Inspection**: `image` (vision inspection of uploaded references or newly generated assets).

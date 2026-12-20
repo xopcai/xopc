@@ -18,8 +18,6 @@ import {
 
 import { mcpBrowserTools, registerBrowserTools } from './browser-tools.js';
 import { mcpCalendarTools, registerCalendarTools } from './calendar-tools.js';
-import { eventCenterEnabled } from '../event-center/registry.js';
-import { mcpEventTools, registerEventTools } from './event-subscription-tools.js';
 import { mcpChatScheduleTools, registerChatScheduleTools } from './chat-schedule-tools.js';
 import { mcpDelegationTools, registerMcpDelegation, type McpDelegationDeps } from './delegation.js';
 import { mcpSessionTools, registerSessionTools } from './session-tools.js';
@@ -98,7 +96,6 @@ const productTools = {
   ...mcpBrowserTools,
   ...mcpCalendarTools,
   ...mcpChatScheduleTools,
-  ...(eventCenterEnabled() ? mcpEventTools : {}),
   ...mcpDelegationTools,
   ...mcpFileTools,
   ...mcpSessionTools,
@@ -512,10 +509,10 @@ export const MCP_TOOLSETS: readonly McpToolsetDefinition[] = [
   {
     id: 'browser',
     label: 'Built-in Browser Control',
-    description: 'Operate xopc’s built-in browser (read-only browsing, interactive/scripted REPL actions, and deterministic workflow cache) with host SSRF/payment protections.',
+    description: 'Operate xopc’s built-in browser (read-only browsing and interactive atomic actions) with host SSRF/payment protections.',
     includesWrite: true,
     capabilityIds: [
-      'xopc.browser.read', 'xopc.browser.act', 'xopc.browser.workflow',
+      'xopc.browser.read', 'xopc.browser.act',
     ],
   },
   {
@@ -548,11 +545,9 @@ export function registerMcpProductTools(dispatcher: CapabilityDispatcher, delega
     getConfig: delegation.getConfig,
     getBrowserRuntime: delegation.getBrowserRuntime,
     getActiveRunId: delegation.getActiveRunId,
-    getWorkflowStore: delegation.getWorkflowStore,
   });
   registerCalendarTools(dispatcher, delegation.getCalendar);
   registerChatScheduleTools(dispatcher, delegation.getChatSchedules);
-  if ('xopc.events.inspect' in productTools) registerEventTools(dispatcher);
   registerMcpDelegation(dispatcher, delegation);
   registerWorkspaceFiles(dispatcher, delegation.getFiles);
   registerSessionTools(dispatcher, {

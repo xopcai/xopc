@@ -56,55 +56,42 @@ describe('buildSubagentSystemPrompt', () => {
       },
     });
     expect(prompt).toContain('read-only');
-    expect(prompt).toContain('query_dom');
-    expect(prompt).not.toMatch(/navigate|read_pages|click_at|request_user|sequence/);
+    expect(prompt).toContain('ariaSnapshot');
+    expect(prompt).not.toMatch(/read_pages|click_at|request_user/);
   });
 
-  it('does not suggest selectors on extraction-only drivers', () => {
-    const prompt = buildSubagentSystemPrompt({
-      goal: 'Compare schedules', mode: 'browser',
-      browserProfile: { driver: 'playwright', label: 'Limited', capabilities: ['dom', 'extract'], constraints: [] },
-    });
-    expect(prompt).toContain('`read_pages`');
-    expect(prompt).not.toMatch(/query_dom|a\[href\]|run_script/);
-  });
-
-  it('adapts browser subagent prompt to active browser runtime capabilities', () => {
-    const embeddedPrompt = buildSubagentSystemPrompt({
-      goal: 'Check the active side tab',
+  it('adapts browser subagent prompt to active browser runtime profile', () => {
+    const attachedPrompt = buildSubagentSystemPrompt({
+      goal: 'Check the attached Chrome tab',
       mode: 'browser',
       browserProfile: {
-        driver: 'electron_embedded_tab',
-        label: 'Electron built-in side tab (granted)',
-        capabilities: ['dom', 'takeover'],
-        constraints: ['same_origin_only', 'no_screenshots', 'no_uploads', 'no_tabs', 'consequential_denied'],
+        driver: 'chrome_attached_tab',
+        label: 'Chrome extension (attached user tab)',
+        capabilities: ['dom', 'extract', 'query_dom', 'visual', 'takeover'],
+        constraints: ['same_origin_only', 'no_tabs', 'no_uploads'],
         origin: 'https://example.com',
       },
     });
-    expect(embeddedPrompt).toContain('## Active Browser Runtime');
-    expect(embeddedPrompt).toContain('electron_embedded_tab');
-    expect(embeddedPrompt).toContain('constraints=[same_origin_only');
-    expect(embeddedPrompt).not.toContain('action="webmcp_call"');
-    expect(embeddedPrompt).not.toContain('click(target=');
-    expect(embeddedPrompt).not.toContain('`run_script`');
-    expect(embeddedPrompt).not.toContain('`read_pages`');
+    expect(attachedPrompt).toContain('## Active Browser Runtime');
+    expect(attachedPrompt).toContain('chrome_attached_tab');
+    expect(attachedPrompt).toContain('constraints=[same_origin_only');
 
     const managedPrompt = buildSubagentSystemPrompt({
       goal: 'Compare flight prices',
       mode: 'browser',
+      toolNames: ['browser'],
+      modelSupportsVision: true,
       browserProfile: {
         driver: 'electron_managed',
         label: 'Electron built-in browser',
-        capabilities: ['dom', 'extract', 'query_dom', 'history', 'script', 'network', 'visual', 'visual_grounding', 'tabs', 'upload', 'webmcp', 'takeover'],
+        capabilities: ['dom', 'extract', 'query_dom', 'history', 'network', 'visual', 'tabs', 'upload', 'takeover'],
         constraints: [],
       },
     });
     expect(managedPrompt).toContain('electron_managed');
-    expect(managedPrompt).toContain('2–12 observed same-origin paths');
-    expect(managedPrompt).toContain('Never repeat a write');
-    expect(managedPrompt).toContain('`query_dom');
-    expect(managedPrompt).toContain('`network');
-    expect(managedPrompt).toContain('click(target=..., zoom=true)');
-    expect(managedPrompt).toContain('action="webmcp_call"');
+    expect(managedPrompt).toContain('browser({ code })');
+    expect(managedPrompt).toContain('ariaSnapshot');
+    expect(managedPrompt).toContain('vault.list()');
+    expect(managedPrompt).toContain('user.takeover');
   });
 });

@@ -15,8 +15,7 @@ import {
   CapabilityError, defineAtomicCapability, defineReadCapability,
   type CapabilityContext, type CapabilityDispatcher,
 } from '../capabilities/runtime/dispatcher.js';
-import type { BrowserRuntime } from '../browser/runtime/browser-runtime.js';
-import type { BrowserWorkflowStore } from '../browser/workflow/index.js';
+import type { BrowserSessionManager } from '../browser/engine/browser-session-manager.js';
 import type { CalendarService } from '../calendar/index.js';
 import type { Config } from '../config/schema.js';
 import type { ChatScheduleService } from '../chat-schedules/index.js';
@@ -57,9 +56,8 @@ export interface McpDelegationDeps {
   getChatPreviews?: () => ChatPreviewService | undefined;
   getMcpAppBridge?: () => McpAppRuntimeBridge | undefined;
   onUiSurfaceEvent?: (payload: import('@xopcai/gateway-contract').AgentStreamUiSurfacePayload, conversationId: string) => void;
-  getBrowserRuntime?: () => BrowserRuntime | undefined;
+  getBrowserRuntime?: () => BrowserSessionManager | undefined;
   getActiveRunId?: (conversationId: string) => string | undefined;
-  getWorkflowStore?: () => BrowserWorkflowStore | undefined;
   wake: () => void;
   stop: (runId: string) => void;
   deliverSteer: (conversationId: string, inputId: string) => Promise<void>;

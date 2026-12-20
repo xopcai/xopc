@@ -1,7 +1,7 @@
 const TASK_EVIDENCE_TOOLS = new Set([
-  'read_file', 'read_media', 'image', 'image_generate', 'web_fetch', 'web_search', 'web_extract',
+  'read_file', 'read_media', 'image', 'image_generation', 'web_fetch', 'web_search', 'web_extract',
   'exec_command', 'managed_job', 'xopc_tool_execute', 'publish_artifacts', 'session_status', 'task_collaboration',
-  'session_search', 'knowledge_search', 'knowledge_get',
+  'session_search', 'memory_search', 'memory_read',
 ]);
 
 /** Keep evidence receipts, transcript discovery and source binding on the same tool set. */

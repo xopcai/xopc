@@ -16,7 +16,6 @@ import {
   resolvePathUnderWorkspace,
 } from './tool-paths.js';
 import { writeWorkspaceFile } from '../sandbox/fileAccess.js';
-import { collectPostEditFeedback } from './post-edit-diagnostics.js';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
@@ -78,9 +77,6 @@ export function createWriteFileTool(
           : resolvePathUnderWorkspace(p.path, workspace);
         writeWorkspaceFile(workspaceRoot, target, p.content, !writesProfileFile && options?.allowOutsideWorkspace);
         let delivery: ProductDeliveryEnvelope | undefined;
-        let postEditText = '';
-        let postEditDiagnosticsCount = 0;
-        let postEditDiagnostics: Awaited<ReturnType<typeof collectPostEditFeedback>>['diagnostics'] | undefined;
         if (!writesProfileFile) {
           const [root, canonicalTarget] = await Promise.all([realpath(workspace).catch(() => null), realpath(target)]);
           const relativePath = root ? relative(root, canonicalTarget) : canonicalTarget;
@@ -96,14 +92,6 @@ export function createWriteFileTool(
                 capabilities: ['preview', 'share'],
               },
             };
-            const feedback = await collectPostEditFeedback(root, [relativePath], {
-              trust: { isWorkspaceTrusted: options?.isWorkspaceTrusted },
-            });
-            if (feedback.diagnostics.length > 0) {
-              postEditText = feedback.text;
-              postEditDiagnosticsCount = feedback.diagnostics.length;
-              postEditDiagnostics = feedback.diagnostics;
-            }
           }
         }
         const baseText = delivery
@@ -112,13 +100,12 @@ export function createWriteFileTool(
         return {
           content: [{
             type: 'text',
-            text: `${baseText}${postEditText}`,
+            text: baseText,
           }],
           details: {
             size: contentBytes,
             path: target,
             ...(delivery ? { delivery } : {}),
-            ...(postEditDiagnosticsCount > 0 ? { postEditDiagnostics } : {}),
           },
         };
       } catch (error) {

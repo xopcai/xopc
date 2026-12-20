@@ -6,18 +6,16 @@ export type DelegationMode = 'inspect' | 'read' | 'research' | 'review' | 'imple
 
 /** Host-owned classifications. New tools fail closed until classified. */
 export const DELEGATION_TOOL_CAPABILITIES: Readonly<Record<string, DelegationCapability>> = {
-  data_batch: 'local_read', read_file: 'local_read', grep: 'local_read', find: 'local_read', list_dir: 'local_read', review_workspace: 'local_read', code_intelligence: 'local_read',
-  read_media: 'local_read', image: 'local_read', tool_manual: 'local_read',
+  read_file: 'local_read', grep: 'local_read', find: 'local_read', list_dir: 'local_read',
+  read_media: 'local_read', image: 'local_read',
   web_search: 'web_read', web_fetch: 'web_read', web_extract: 'web_read',
-  knowledge_search: 'knowledge_read', knowledge_get: 'knowledge_read', session_search: 'knowledge_read',
-  session_recall: 'knowledge_read', user_context_search: 'knowledge_read', user_context_get: 'knowledge_read',
-  skills_list: 'skills_read', skill_view: 'skills_read', skills_marketplace_search: 'skills_read',
+  memory_search: 'knowledge_read', memory_read: 'knowledge_read', session_search: 'knowledge_read',
+  skills_list: 'skills_read', skill_view: 'skills_read',
   tool_search: 'external_read', xopc_tool_search: 'external_read', xopc_tool_describe: 'external_read', xopc_tool_execute: 'external_read',
-  write_file: 'local_write', apply_patch: 'local_write', workspace_checkpoint: 'local_write', exec_command: 'command', language_diagnostics: 'command',
+  write_file: 'local_write', apply_patch: 'local_write', exec_command: 'command',
+  browser: 'browser',
   browser_use: 'browser',
 };
-
-const BATCH_SOURCES = new Set(['read_file', 'grep', 'exec_command', 'knowledge_search', 'knowledge_get', 'web_search', 'web_fetch', 'xopc_tool_execute']);
 
 const RESEARCH: DelegationCapability[] = ['local_read', 'web_read', 'knowledge_read', 'skills_read', 'external_read'];
 
@@ -38,9 +36,7 @@ export function resolveDelegationTools(parentNames: readonly string[], mode: Del
   const rejected: Array<{ tool: string; reason: string }> = [];
   for (const tool of new Set((requested ?? parentNames).map(name => name.trim()).filter(Boolean))) {
     const capability = DELEGATION_TOOL_CAPABILITIES[tool];
-    const capabilityAllowed = tool === 'data_batch'
-      ? parentNames.some(name => BATCH_SOURCES.has(name) && allowed.has(DELEGATION_TOOL_CAPABILITIES[name]!))
-      : capability !== undefined && allowed.has(capability);
+    const capabilityAllowed = capability !== undefined && allowed.has(capability);
     const reason = !parent.has(tool) ? 'Unavailable to the parent agent'
       : !capability ? 'Tool has no delegable capability'
         : !capabilityAllowed ? `Capability ${capability} is outside this delegation` : undefined;

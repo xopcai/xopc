@@ -61,7 +61,6 @@ describe('Harness zero-LLM & context budget guardrails', () => {
     expect(EXTERNAL_TOOL_SOURCES).not.toContain('memory');
     expect([...ASSISTANT_ONLY_TOOL_IDS]).toEqual([
       'delegate_task',
-      'read_task_result',
       'follow_up',
       'inbox',
     ]);
@@ -72,6 +71,7 @@ describe('Harness zero-LLM & context budget guardrails', () => {
       'get',
       'list',
       'cancel',
+      'read_result',
     ]);
     expect(personalTask.parameters.properties.command.enum).toEqual([...DELEGATE_TASK_COMMANDS]);
 
