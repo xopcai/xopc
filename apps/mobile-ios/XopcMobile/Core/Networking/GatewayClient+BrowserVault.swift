@@ -327,8 +327,7 @@ extension GatewayClient {
     func browserAssistanceVaultLoginDirect(
         conversationID: String,
         assistanceID: String,
-        username: String,
-        password: String,
+        credentials: (username: String, password: String),
         saveToVault: Bool,
         policy: BrowserVaultPolicy
     ) async throws -> AssistanceVaultLoginResult {
@@ -348,8 +347,8 @@ extension GatewayClient {
             method: "POST",
             body: encoder.encode(RequestBody(
                 assistanceId: assistanceID,
-                username: username.trimmingCharacters(in: .whitespacesAndNewlines),
-                password: password,
+                username: credentials.username.trimmingCharacters(in: .whitespacesAndNewlines),
+                password: credentials.password,
                 saveToVault: saveToVault,
                 policy: saveToVault ? policy : nil
             )),

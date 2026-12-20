@@ -859,9 +859,18 @@ struct BrowserAssistanceVaultSheet: View {
     @State private var busyKey: String?
     @State private var errorMessage: String?
 
-    private var isBusy: Bool { busyKey != nil }
-    private var entries: [BrowserVaultLogin] { context?.entries ?? [] }
-    private var totpEntries: [BrowserVaultLogin] { entries.filter(\.hasTotp) }
+    private var isBusy: Bool {
+        busyKey != nil
+    }
+
+    private var entries: [BrowserVaultLogin] {
+        context?.entries ?? []
+    }
+
+    private var totpEntries: [BrowserVaultLogin] {
+        entries.filter(\.hasTotp)
+    }
+
     private var hostLabel: String {
         if let origin = context?.origin, let host = URL(string: origin)?.host, !host.isEmpty {
             return host
@@ -951,8 +960,10 @@ struct BrowserAssistanceVaultSheet: View {
             otpCode = ""
         }
     }
+}
 
-    private var headerBanner: some View {
+private extension BrowserAssistanceVaultSheet {
+    var headerBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: target.category == .mfa ? "checkmark.shield.fill" : "lock.fill")
                 .font(.subheadline)
@@ -966,7 +977,7 @@ struct BrowserAssistanceVaultSheet: View {
     }
 
     @ViewBuilder
-    private var loginSection: some View {
+    var loginSection: some View {
         if isQrOnlyCollapsed {
             VStack(alignment: .leading, spacing: 10) {
                 Text("当前网页为扫码登录，可直接扫码后在聊天中点击继续，或切换为账号密码登录。")
@@ -1084,8 +1095,7 @@ struct BrowserAssistanceVaultSheet: View {
         }
     }
 
-    @ViewBuilder
-    private var otpSection: some View {
+    var otpSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !totpEntries.isEmpty {
                 ForEach(totpEntries) { entry in
@@ -1137,8 +1147,10 @@ struct BrowserAssistanceVaultSheet: View {
             .disabled(isBusy || otpCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
+}
 
-    private func loadContext() async {
+private extension BrowserAssistanceVaultSheet {
+    func loadContext() async {
         isLoading = true
         loadError = nil
         errorMessage = nil
@@ -1160,14 +1172,16 @@ struct BrowserAssistanceVaultSheet: View {
         }
     }
 
-    private func performSavedLogin(_ entry: BrowserVaultLogin) async {
+    func performSavedLogin(_ entry: BrowserVaultLogin) async {
         guard !isBusy else { return }
         busyKey = "saved:\(entry.id)"
         errorMessage = nil
         defer { busyKey = nil }
         let auth = await BiometricAuth.authenticate(reason: "验证身份以使用密码本登录 \(hostLabel)")
         guard case .authenticated = auth else {
-            if case let .failed(msg) = auth { errorMessage = msg }
+            if case let .failed(msg) = auth {
+                errorMessage = msg
+            }
             return
         }
         do {
@@ -1187,7 +1201,7 @@ struct BrowserAssistanceVaultSheet: View {
         }
     }
 
-    private func performDirectLogin() async {
+    func performDirectLogin() async {
         let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let rawPass = password
         guard !isBusy, !trimmedUser.isEmpty, !rawPass.isEmpty else { return }
@@ -1200,8 +1214,7 @@ struct BrowserAssistanceVaultSheet: View {
             let result = try await GatewayClient(configuration: configuration).browserAssistanceVaultLoginDirect(
                 conversationID: target.conversationID,
                 assistanceID: target.assistanceID,
-                username: trimmedUser,
-                password: rawPass,
+                credentials: (username: trimmedUser, password: rawPass),
                 saveToVault: saveToVault,
                 policy: effectivePolicy
             )
@@ -1219,14 +1232,16 @@ struct BrowserAssistanceVaultSheet: View {
         }
     }
 
-    private func performSavedTotp(_ entry: BrowserVaultLogin) async {
+    func performSavedTotp(_ entry: BrowserVaultLogin) async {
         guard !isBusy else { return }
         busyKey = "totp:\(entry.id)"
         errorMessage = nil
         defer { busyKey = nil }
         let auth = await BiometricAuth.authenticate(reason: "验证身份以填入 \(hostLabel) 2FA 动态码")
         guard case .authenticated = auth else {
-            if case let .failed(msg) = auth { errorMessage = msg }
+            if case let .failed(msg) = auth {
+                errorMessage = msg
+            }
             return
         }
         do {
@@ -1246,7 +1261,7 @@ struct BrowserAssistanceVaultSheet: View {
         }
     }
 
-    private func performDirectOtp() async {
+    func performDirectOtp() async {
         let trimmed = otpCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isBusy, !trimmed.isEmpty else { return }
         busyKey = "otp-code"
