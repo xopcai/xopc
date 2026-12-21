@@ -17,6 +17,7 @@ import {
 import { agentListDisplayName, agentListDisplayDescription } from '@/features/settings/agents/agent-display-names';
 import { ModelRouteEditor } from '@/features/settings/agents/agent-model-route-editor';
 import { updateGatewayAgent, uploadGatewayAgentAvatar } from '@/features/settings/agents-admin-api';
+import { compareToolIds, groupToolIds, toolGroupLabel } from '@/features/settings/agent-defaults/tool-presentation';
 import { CREATURE_PRESETS } from '@/features/settings/agents/agent-profile-markdown';
 import {
   ExternalRuntimeConfigForm,
@@ -162,9 +163,10 @@ export function AgentEditor({
     () => [...new Set([
       ...toolIds, ...Object.keys(agent.effective.tools), ...Object.keys(draft.tools ?? {}),
       ...(draft.toolAllowlist ?? []),
-    ])].sort(),
+    ])].sort(compareToolIds),
     [agent.effective.tools, draft.toolAllowlist, draft.tools, toolIds],
   );
+  const groupedTools = useMemo(() => groupToolIds(allTools), [allTools]);
   const overrideLabels = [
     draft.models ? (zh ? '模型' : 'Models') : null,
     draft.skills ? (zh ? '技能' : 'Skills') : null,
@@ -790,15 +792,23 @@ export function AgentEditor({
               <section>
                 <div className="mb-3 flex items-center justify-between"><h4 className="text-sm font-semibold text-fg">{zh ? '工具权限' : 'Tool permissions'}</h4>{draft.tools ? <Button variant="ghost" onClick={() => setDraft({ ...draft, tools: undefined })}><RotateCcw className="size-4" />{zh ? '全部继承' : 'Inherit all'}</Button> : null}</div>
                 {toolAllowlist ? <p className="mb-3 text-xs text-fg-muted">{zh ? '此智能体使用限定的工具范围。可在下方启用或移除工具，保存后从下一轮对话生效。' : 'This agent uses a limited tool set. Add or remove tools below; changes apply from the next conversation turn.'}</p> : null}
-                <div className="divide-y divide-edge overflow-hidden rounded-2xl border border-edge bg-surface-base">
-                  {allTools.map((id) => {
-                    if (toolAllowlist && !toolAllowlist.includes(id)) {
-                      return <div key={id} className="flex items-center justify-between gap-3 px-4 py-3"><div><code className="text-xs text-fg-muted">{id}</code><p className="mt-1 text-[11px] text-fg-muted">{zh ? '未开放' : 'Unavailable'}</p></div><Button variant="secondary" className="px-3 py-1.5 text-xs" onClick={() => setToolAvailable(id, true)}>{zh ? '启用' : 'Enable'}</Button></div>;
-                    }
-                    const local = draft.tools?.[id]?.mode;
-                    const effective = agent.effective.tools[id]?.mode ?? 'allow';
-                    return <div key={id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"><div><code className="text-xs text-fg">{id}</code><p className="mt-1 text-[11px] text-fg-muted">{local ? (zh ? '单独设置' : 'Agent override') : `${zh ? '继承' : 'Inherits'} ${toolModeLabels[effective]}`}</p></div><div className="flex flex-wrap items-center gap-2"><SlidingTabList className="flex rounded-xl bg-surface-hover p-1" role="group" aria-label={id} indicatorClassName="rounded-lg bg-surface-panel shadow-surface">{(['inherit', 'allow', 'ask', 'deny'] as const).map((mode) => <button aria-pressed={mode === 'inherit' ? !local : local === mode} key={mode} type="button" onClick={() => setTool(id, mode)} className={cn('rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors', (mode === 'inherit' ? !local : local === mode) ? 'bg-surface-panel text-fg shadow-surface' : 'text-fg-muted hover:text-fg')}>{toolModeLabels[mode]}</button>)}</SlidingTabList>{toolAllowlist ? <Button variant="ghost" className="px-2 py-1.5 text-xs" onClick={() => setToolAvailable(id, false)}>{zh ? '移除' : 'Remove'}</Button> : null}</div></div>;
-                  })}
+                <div className="divide-y divide-edge overflow-clip rounded-2xl border border-edge bg-surface-base">
+                  {groupedTools.map(({ group, ids }) => (
+                    <div key={group} className="divide-y divide-edge">
+                      <div className="sticky top-0 z-10 flex items-center justify-between bg-surface-panel/95 px-4 py-2 text-xs font-semibold text-fg-muted backdrop-blur-sm">
+                        <span>{toolGroupLabel(group, zh)}</span>
+                        <span className="font-normal">{ids.length}</span>
+                      </div>
+                      {ids.map((id) => {
+                        if (toolAllowlist && !toolAllowlist.includes(id)) {
+                          return <div key={id} className="flex items-center justify-between gap-3 px-4 py-3"><div><code className="text-xs text-fg-muted">{id}</code><p className="mt-1 text-[11px] text-fg-muted">{zh ? '未开放' : 'Unavailable'}</p></div><Button variant="secondary" className="px-3 py-1.5 text-xs" onClick={() => setToolAvailable(id, true)}>{zh ? '启用' : 'Enable'}</Button></div>;
+                        }
+                        const local = draft.tools?.[id]?.mode;
+                        const effective = agent.effective.tools[id]?.mode ?? 'allow';
+                        return <div key={id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"><div><code className="text-xs text-fg">{id}</code><p className="mt-1 text-[11px] text-fg-muted">{local ? (zh ? '单独设置' : 'Agent override') : `${zh ? '继承' : 'Inherits'} ${toolModeLabels[effective]}`}</p></div><div className="flex flex-wrap items-center gap-2"><SlidingTabList className="flex rounded-xl bg-surface-hover p-1" role="group" aria-label={id} indicatorClassName="rounded-lg bg-surface-panel shadow-surface">{(['inherit', 'allow', 'ask', 'deny'] as const).map((mode) => <button aria-pressed={mode === 'inherit' ? !local : local === mode} key={mode} type="button" onClick={() => setTool(id, mode)} className={cn('rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors', (mode === 'inherit' ? !local : local === mode) ? 'bg-surface-panel text-fg shadow-surface' : 'text-fg-muted hover:text-fg')}>{toolModeLabels[mode]}</button>)}</SlidingTabList>{toolAllowlist ? <Button variant="ghost" className="px-2 py-1.5 text-xs" onClick={() => setToolAvailable(id, false)}>{zh ? '移除' : 'Remove'}</Button> : null}</div></div>;
+                      })}
+                    </div>
+                  ))}
                 </div>
               </section>
             </div>
