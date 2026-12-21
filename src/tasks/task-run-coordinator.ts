@@ -34,14 +34,19 @@ export class TaskRunCoordinator {
   readonly #application = new TaskApplicationService();
   readonly #runs = new TaskRunRepository();
   #hasDeliverables = false;
+  #incompleteOutcome = false;
+  readonly #failedChecks = new Set<string>();
   #capturedFinalText?: string;
 
+  readonly #turnInstructionSequence: number;
   readonly #taskId: string;
   readonly #zh: boolean;
 
   private constructor(readonly runId: string) {
     const run = this.#runs.require(runId);
     this.#taskId = run.taskId;
+    // Resumed turns receive the current board. Later directions still require review.
+    this.#turnInstructionSequence = taskInstructionSequence(run.taskId);
     this.#zh = resolveTaskLocale(new TaskRepository().require(run.taskId)) === 'zh';
   }
 
@@ -137,8 +142,9 @@ export class TaskRunCoordinator {
   }
 
   addEvidence(evidence: TaskEvidence): void {
-    if (this.#evidence.some((item) => item.kind === evidence.kind && item.title === evidence.title)) return;
-    this.#evidence.push(evidence);
+    const index = this.#evidence.findIndex(item => item.kind === evidence.kind && item.title === evidence.title);
+    if (index < 0) this.#evidence.push(evidence);
+    else this.#evidence[index] = evidence;
   }
 
   capturePlan(items: Array<{ title: string; status: string }>): void {
@@ -157,11 +163,14 @@ export class TaskRunCoordinator {
 
   captureOutcome(outcome: TurnOutcome): void {
     new TaskResultDeliveryRepository().capture(this.runId, outcome);
-    this.#hasDeliverables ||= outcome.deliverables.some((item) => item.availability === 'available');
+    this.#incompleteOutcome = outcome.status !== 'succeeded';
+    this.#hasDeliverables ||= outcome.status !== 'failed' && outcome.deliverables.some((item) => item.availability === 'available');
     const finalText = outcome.research?.finalText?.trim();
-    if (finalText) this.#capturedFinalText = finalText;
+    if (outcome.status !== 'failed' && finalText) this.#capturedFinalText = finalText;
     for (const item of outcome.evidence) {
       if (item.kind !== 'check') continue;
+      if (item.status === 'passed') this.#failedChecks.delete(item.label);
+      else this.#failedChecks.add(item.label);
       this.addEvidence({
         kind: 'test',
         title: item.label,
@@ -199,10 +208,8 @@ export class TaskRunCoordinator {
     const hasBoardResult = collaborationBoard.recent(run.taskId, undefined, 20)
       .some((entry) => entry.taskRunId === run.id && entry.kind === 'result');
     const task = new TaskRepository().require(run.taskId);
-    const instructionSequence = taskInstructionSequence(task.id);
-    const instructionsChanged = instructionSequence !== (run.instructionSequenceAtStart ?? 0);
-    const emptySuccess = input.status === 'succeeded' && !hasAssistantResult && !hasBoardResult
-      && !this.#hasDeliverables && this.#evidence.length === 0;
+    const delivered = hasAssistantResult || hasBoardResult || this.#hasDeliverables;
+    const emptySuccess = input.status === 'succeeded' && !delivered;
     const zh = resolveTaskLocale(task) === 'zh';
     const status = emptySuccess ? 'failed' : input.status;
 
@@ -237,54 +244,43 @@ export class TaskRunCoordinator {
       ? effectiveAssistantText!.trim()
       : input.summary;
     const summary = emptySuccess
-      ? (zh ? '助手执行未返回结果或证据' : 'Agent run returned no result or evidence')
+      ? (zh ? '助手执行未返回结果' : 'Agent run returned no result')
       : zh ? (systemSummaries[resultSummary] ?? resultSummary) : resultSummary;
 
-    const achieved = status === 'succeeded' && !unconfirmedEffects;
-    const deliveryEvidence: TaskEvidence[] = achieved && (task.contract?.acceptanceCriteria.length ?? 0) > 0
-      ? [{
-          kind: 'test',
-          title: 'Task delivery',
-          summary: zh ? '任务已完成执行与结果交付。' : 'Completed via direct task execution.',
-          verifies: [...(task.contract?.acceptanceCriteria ?? [])],
-          provenance: 'tool',
-          strength: 'verified',
-          observedAt: Date.now(),
-        }]
-      : [];
-    const checks = (task.contract?.acceptanceCriteria ?? []).map((criterion, criterionIndex) => ({
-      criterion,
-      status: achieved ? 'passed' as const : 'unverified' as const,
-      checkId: taskCheckId(task.id, run.contractVersion, criterionIndex),
-      evidenceTitles: achieved
-        ? ['Task delivery', ...this.#evidence.slice(0, 2).map((item) => item.title)]
-        : this.#evidence.slice(0, 3).map((item) => item.title),
-      method: achieved ? 'tool_verified' as const : 'unverified' as const,
-      note: achieved
-        ? (zh ? '任务已完成执行与结果交付。' : 'Completed via direct task execution.')
-        : (zh ? '任务尚未完成。' : 'Task did not complete.'),
-    }));
+    const achieved = status === 'succeeded' && !this.#incompleteOutcome && !this.#failedChecks.size;
+    const criteria = task.contract?.acceptanceCriteria ?? [];
+    const checks: TaskRunReceipt['verification']['checks'] = criteria.map((criterion, index) => {
+      const checkId = taskCheckId(task.id, run.contractVersion, index);
+      const evidence = this.#evidence.filter(item => item.strength === 'verified' && (item.verifies?.includes(checkId)
+        || (criteria.indexOf(criterion) === criteria.lastIndexOf(criterion)
+          && (item.verifies?.includes(criterion) || (item.kind === 'test' && item.title === criterion)))));
+      return { criterion, checkId, evidenceTitles: evidence.map(item => item.title),
+        status: this.#failedChecks.has(criterion) ? 'failed' : evidence.length ? 'passed' : 'unverified',
+        method: evidence.length ? 'tool_verified' : 'unverified' };
+    });
 
     this.#application.completeRun({
       runId: run.id,
       expectedRunVersion: run.version,
-      resultText: effectiveAssistantText,
-      ...(achieved && instructionsChanged ? { reviewedInstructionSequence: instructionSequence } : {}),
+      resultText: hasAssistantResult ? effectiveAssistantText : undefined,
+      delivered,
+      reviewedInstructionSequence: this.#turnInstructionSequence,
       ...(unconfirmedEffects ? { unconfirmedEffect: unconfirmedEffects } : {}),
       receipt: {
         status,
         summary,
         changes: this.#evidence.filter((item) => item.kind === 'state'),
-        evidence: [...this.#evidence, ...deliveryEvidence],
+        evidence: this.#evidence,
         verification: {
-          status: achieved ? 'passed' : 'unverified',
+          status: this.#failedChecks.size ? 'failed'
+            : achieved && checks.length && checks.every(check => check.status === 'passed') ? 'passed' : 'unverified',
           checks,
         },
         remainingWork: emptySuccess
           ? [task.contract?.objective ?? (zh ? '完成任务' : 'Complete the task')]
           : [],
         needsUser: Boolean(unconfirmedEffects),
-        completionVerdict: achieved ? 'achieved' : 'not_achieved',
+        completionVerdict: achieved ? 'achieved' : status === 'succeeded' ? 'partial' : 'not_achieved',
         ...(status === 'failed' ? {
           failure: {
             code: unconfirmedEffects ? 'tool_outcome_unconfirmed' : emptySuccess ? 'empty_agent_run' : 'agent_run_failed',

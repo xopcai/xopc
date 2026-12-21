@@ -23,6 +23,8 @@ import { TaskReadModelProjector } from '../task-read-model-projector.js';
 import { TaskRepository } from '../task-repository.js';
 import { TaskApplicationService } from '../task-application-service.js';
 import { TaskConversationRepository } from '../task-conversation-repository.js';
+import * as workspace from '../task-workspace-verification.js';
+import { defineTaskContract } from '../task-contract-definition.js';
 import { TaskRunCoordinator } from '../task-run-coordinator.js';
 import { TaskRunRepository } from '../task-run-repository.js';
 import { TaskResultDeliveryService } from '../task-result-delivery-service.js';
@@ -102,25 +104,64 @@ describe('background task result delivery', () => {
       .run(agentId, conversationId);
   }
 
-  it('continues incomplete automatic verification on the same task and closes after evidence is present', () => {
+  it('keeps subjective checks in review without replaying the task or inventing evidence', () => {
     const criterion = 'Image matches the brief';
-    const { main, taskId, runId } = task([criterion], 'verified_auto');
+    const { main, taskId, runId, coordinator } = task([criterion], 'verified_auto');
     markPersonal(main.key);
+    coordinator.capturePlan([{ title: criterion, status: 'completed' }]);
+    coordinator.finalize({ status: 'succeeded', summary: 'Generated', assistantText: 'Ready' });
     const runs = new TaskRunRepository();
-    const app = new TaskApplicationService();
-    const receipt = { status: 'succeeded' as const, summary: 'Generated', changes: [], evidence: [], needsUser: false,
-      verification: { status: 'unverified' as const, checks: [] }, completionVerdict: 'partial' as const, remainingWork: [criterion] };
-    app.completeRun({ runId, expectedRunVersion: runs.require(runId).version, receipt });
+    expect(runs.getReceipt(runId)).toMatchObject({ status: 'succeeded', completionVerdict: 'partial',
+      remainingWork: [criterion], verification: { status: 'unverified', checks: [{ evidenceTitles: [] }] } });
+    expect(runs.require(runId).policySnapshot.continuation).toBeUndefined();
+    expect(new TaskRepository().require(taskId).phase).toBe('review');
+  });
+
+  it.each(['passed', 'failed'] as const)('uses the actual matching workspace check (%s)', async status => {
+    const { taskId, runId, coordinator } = task(['image dimensions'], 'verified_auto');
+    coordinator.captureOutcome({ ...await image(runId), evidence: [
+      { kind: 'check', evidenceId: 'one', label: 'image dimensions', status }] });
+    coordinator.finalize({ status: 'succeeded', summary: 'Generated' });
+    expect(new TaskRunRepository().getReceipt(runId)?.verification).toMatchObject({ status, checks: [{ status }] });
+    expect(new TaskRepository().require(taskId).phase).toBe(status === 'passed' ? 'closed' : 'review');
+  });
+
+  it.each(['verified_auto', 'manual'] as const)('delivers plain answers without certifying default criteria under %s', policy => {
+    const { taskId, runId, coordinator } = task(defineTaskContract('Draw sunset').acceptanceCriteria, policy, ['Draw sunset']);
+    coordinator.finalize({ status: 'succeeded', summary: 'Generated', assistantText: 'A drawing of the sunset' });
+    expect(new TaskRunRepository().getReceipt(runId)).toMatchObject({ evidence: [],
+      completionVerdict: 'achieved', verification: { status: 'unverified' } });
+    expect(new TaskRepository().require(taskId).phase).toBe(policy === 'verified_auto' ? 'closed' : 'review');
+  });
+
+  it('does not acknowledge new instructions or count progress as a deliverable', () => {
+    const { taskId, runId, coordinator } = task([], 'verified_auto', []);
+    new TaskCollaborationRepository().append({ taskId, taskRunId: runId, authorKind: 'user', authorId: 'owner',
+      kind: 'instruction', body: 'Change the color', idempotencyKey: 'late' });
+    coordinator.finalize({ status: 'succeeded', summary: 'Generated', assistantText: 'Original answer' });
+    expect(new TaskRunRepository().getReceipt(runId)?.completionVerdict).toBe('partial');
+    expect(new TaskRepository().require(taskId).phase).toBe('review');
+    const empty = task([], 'verified_auto', []);
+    empty.coordinator.capturePatch(2, 1);
+    empty.coordinator.finalize({ status: 'succeeded', summary: 'Done', assistantText: 'NO_REPLY' });
+    expect(new TaskRunRepository().getReceipt(empty.runId)?.failure?.code).toBe('empty_agent_run');
+  });
+
+  it('repairs only a missing workspace target once even if the gap changes', () => {
+    const { main, taskId, runId, coordinator } = task(['Image exists'], 'verified_auto');
+    markPersonal(main.key);
+    const verify = vi.spyOn(workspace, 'verifyTaskWorkspace');
+    const missing = { workspaceId: 'agent:worker', status: 'missing' as const, verified: false, relativePath: 'one.png' };
+    verify.mockReturnValue([missing]);
+    coordinator.finalize({ status: 'succeeded', summary: 'Generated', assistantText: 'Ready' });
+    const runs = new TaskRunRepository();
     const waiting = runs.require(runId);
     expect(waiting).toMatchObject({ status: 'waiting', policySnapshot: { continuation: { reason: 'acceptance_repair' } } });
-    expect(runs.getReceipt(runId)).toBeUndefined();
     runs.setStatus({ runId, expectedVersion: waiting.version, from: ['waiting'], to: 'running' });
-    expect(app.completeRun({ runId, expectedRunVersion: runs.require(runId).version, receipt: { ...receipt,
-      evidence: [{ kind: 'test', title: 'Image check', summary: 'Image checked', provenance: 'tool', strength: 'verified', observedAt: 1 }],
-      verification: { status: 'passed', checks: [{ criterion, status: 'passed', evidenceTitles: ['Image check'] }] },
-      completionVerdict: 'achieved', remainingWork: [],
-    } })).toMatchObject({ ok: true, model: { task: { phase: 'closed', resolution: 'done' } } });
-    expect(runs.listByTask(taskId)).toHaveLength(1);
+    verify.mockReturnValue([{ ...missing, relativePath: 'two.png' }]);
+    coordinator.finalize({ status: 'succeeded', summary: 'Generated', assistantText: 'Ready' });
+    expect(runs.getReceipt(runId)?.completionVerdict).toBe('partial');
+    expect(new TaskRepository().require(taskId).phase).toBe('review');
   });
 
   it('lets Personal Agent handle a worker question before it appears as user work', () => {

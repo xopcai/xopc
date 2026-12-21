@@ -38,6 +38,8 @@ export function isLightweightDefaultContract(contract: {
   expectedOutputs: readonly string[];
   acceptanceCriteria: readonly string[];
   approvalRequired?: readonly string[];
+  constraints?: readonly string[];
+  outputDestinations?: readonly unknown[];
   risks?: readonly string[];
   delegationPolicy?: TaskDelegationPolicy;
 } | undefined): boolean {
@@ -45,9 +47,11 @@ export function isLightweightDefaultContract(contract: {
   if (contract.delegationPolicy?.executionMode === 'overnight') return false;
   if (contract.delegationPolicy?.budget || (contract.delegationPolicy?.forbidden?.length ?? 0) > 0) return false;
   if ((contract.approvalRequired?.length ?? 0) > 0 || (contract.risks?.length ?? 0) > 0) return false;
-  if (contract.acceptanceCriteria.length === 0) return true;
+  if (contract.constraints?.length || contract.outputDestinations?.length) return false;
   const baseObjective = contract.objective.split(/\n(?:Current revision|Follow-up):/)[0]?.trim() ?? contract.objective.trim();
-  if (!baseObjective) return false;
+  if (!baseObjective || contract.expectedOutputs.length > 1) return false;
+  if (contract.expectedOutputs.length && ![contract.objective.trim(), baseObjective].includes(contract.expectedOutputs[0]!)) return false;
+  if (contract.acceptanceCriteria.length === 0) return true;
   for (const locale of ['zh', 'en'] as const) {
     for (const candidate of [contract.objective.trim(), baseObjective]) {
       const def = defineTaskContract(candidate, locale);

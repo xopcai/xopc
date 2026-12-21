@@ -235,7 +235,7 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
       agentId: assignedExecutorId,
       conversationId: warmWorker.key,
     });
-    const coord1 = TaskRunCoordinator.start({
+    const startWorkerTurn = () => TaskRunCoordinator.start({
       runId: run1Claimed.id,
       context: {
         runId: run1Claimed.id,
@@ -248,6 +248,7 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
       },
       fallbackObjective: '日志统计与异常汇总',
     })!;
+    startWorkerTurn();
     const run1 = runRepo.require(run1Claimed.id);
 
     // 2. Running state: steers active worker
@@ -316,7 +317,7 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
       to: 'running',
     });
     expect(await new TaskCollaborationDelivery().drain(async () => true)).toBeGreaterThanOrEqual(0);
-    coord1.finalize({
+    startWorkerTurn().finalize({
       status: 'succeeded',
       summary: '已完成当天活跃日志统计：共 3 类 500 错误。',
       assistantText: '已完成当天活跃日志统计：共 3 类 500 错误。',

@@ -38,6 +38,7 @@ import { TaskCriterionReviewRepository } from './task-criterion-review-repositor
 import { TaskResultDeliveryRepository } from './task-result-delivery-repository.js';
 import { taskInstructionSequence } from './task-instruction-sequence.js';
 import { isReadOnlyRetryDecision, isReadOnlyTaskRetry } from './task-retry-policy.js';
+import { isLightweightDefaultContract } from './task-contract-definition.js';
 import { verifyTaskWorkspace } from './task-workspace-verification.js';
 import { resolveTaskLocale } from './task-language.js';
 import { promoteEphemeralTaskToDurable } from './task-visibility.js';
@@ -985,6 +986,7 @@ export class TaskApplicationService {
     terminalMessage?: string;
     suppressAttention?: boolean;
     resultText?: string;
+    delivered?: boolean;
     hostArtifact?: { id: string; sha256?: string };
     reviewedInstructionSequence?: number;
     unconfirmedEffect?: UnconfirmedToolEffect;
@@ -1022,41 +1024,38 @@ export class TaskApplicationService {
       const criteria = task.contract?.acceptanceCriteria ?? [];
       const allCriteriaVerified = (verified: Set<string>) => criteria.length > 0
         && criteria.every((_, index) => verified.has(taskCheckId(task.id, run.contractVersion, index)));
-      if (personal && current && phaseUnchanged && task.phase !== 'closed' && !alreadyWaiting
-        && task.contract?.acceptancePolicy === 'verified_auto' && receipt.status === 'succeeded' && !receipt.needsUser) {
-        const verification = bindTaskVerification(run, receipt.verification, criteria);
-        const verifiedChecks = verifiedTaskCheckIds({ ...receipt, verification });
-        if (receipt.verification.status !== 'passed' || receipt.completionVerdict !== 'achieved'
-          || receipt.remainingWork.length || !allCriteriaVerified(verifiedChecks)) {
-          const gaps = [...new Set([...receipt.remainingWork,
-            ...criteria.filter((_, index) => !verifiedChecks.has(taskCheckId(task.id, run.contractVersion, index)))])];
-          if (!gaps.length) gaps.push(zh ? '确认交付是否满足当前任务要求。' : 'Verify that the result meets the current task requirements.');
-          if (!input.hostArtifact && run.conversationId) {
-            unconfirmedEffect ??= findUnconfirmedToolEffect(loadTranscriptRowsForSession(run.conversationId), {
-              allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS, allowMissingReadTools: RECOVERY_READ_TOOLS,
-            });
-            if (!unconfirmedEffect && this.#runs.scheduleContinuation({ runId: run.id, expectedVersion: run.version,
-              reason: 'acceptance_repair', repairFingerprint: requestHash({ gaps, latestInstructionSequence }),
-              message: ['Complete and verify only the outstanding requirements using the current task and recorded work.',
-                'Use authorized source reads, corrections to the explicitly requested workspace outputs, and artifact publication. Preserve already verified results.',
-                'Do not repeat an external operation. If a specific fact or permission is required, ask for it.',
-                'Outstanding checks:', JSON.stringify(gaps).slice(0, 16_000)].join('\n') })) {
-              return { ok: true, model: this.#projector.project(task) };
-            }
+      const lightweightDelivery = isLightweightDefaultContract(task.contract)
+        && Boolean(input.delivered || input.hostArtifact || (input.resultText?.trim() && input.resultText.trim() !== 'NO_REPLY'));
+      if (current && phaseUnchanged && task.phase !== 'closed' && !alreadyWaiting
+        && receipt.status === 'succeeded' && !receipt.needsUser) {
+        if (run.conversationId) {
+          unconfirmedEffect ??= findUnconfirmedToolEffect(loadTranscriptRowsForSession(run.conversationId), {
+            allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS, allowMissingReadTools: RECOVERY_READ_TOOLS,
+            allowSupersededAbortedTurns: true,
+          });
+        }
+        if (unconfirmedEffect) {
+          const nextAction = zh ? '请先确认上一次操作是否已生效。' : 'Confirm whether the previous operation took effect.';
+          receipt = { ...receipt, status: 'failed', completionVerdict: 'partial', needsUser: true, nextAction,
+            verification: { ...receipt.verification, status: 'unverified' },
+            failure: { code: 'tool_outcome_unconfirmed', phase: 'execution', recoveryAction: nextAction } };
+        } else if (personal && currentInstructions && task.contract?.acceptancePolicy === 'verified_auto'
+          && !input.hostArtifact && !run.policySnapshot?.repairFingerprint && missingWorkspaceFiles.length
+          && missingWorkspaceFiles.every(file => file.status === 'missing')
+          && this.#runs.scheduleContinuation({ runId: run.id, expectedVersion: run.version,
+            reason: 'acceptance_repair', repairFingerprint: requestHash({ workspaceGaps }),
+            message: ['Restore only these missing requested workspace files from recorded work.',
+              'Do not repeat external operations.', ...workspaceGaps].join('\n') })) {
+          return { ok: true, model: this.#projector.project(task) };
+        } else if (!lightweightDelivery && currentInstructions && (criteria.length || task.contract?.acceptancePolicy === 'verified_auto')) {
+          const verification = bindTaskVerification(run, receipt.verification, criteria);
+          const verified = verifiedTaskCheckIds({ ...receipt, verification });
+          if (verification.status !== 'passed' || !allCriteriaVerified(verified)) {
+            const gaps = criteria.filter((_, index) => !verified.has(taskCheckId(task.id, run.contractVersion, index)));
+            receipt = { ...receipt, completionVerdict: 'partial',
+              verification: { ...verification, status: verification.status === 'failed' ? 'failed' : 'unverified' },
+              remainingWork: [...new Set([...receipt.remainingWork, ...gaps])] };
           }
-          const nextAction = unconfirmedEffect
-            ? (zh ? '请先确认上一次操作是否已生效。' : 'Confirm whether the previous operation took effect.') : undefined;
-          receipt = { ...receipt,
-            status: 'failed',
-            verification: { ...receipt.verification, status: verification.status === 'failed' ? 'failed' : 'unverified' },
-            remainingWork: gaps, completionVerdict: 'partial',
-            needsUser: Boolean(nextAction),
-            nextAction,
-            failure: nextAction
-              ? { code: 'tool_outcome_unconfirmed', phase: 'execution', recoveryAction: nextAction }
-              : { code: 'acceptance_incomplete', phase: 'verification',
-                recoveryAction: zh ? '可查看已保留的成果和未核验项。' : 'The retained results and verification gaps are available in the task record.' },
-          };
         }
       }
       if (personal && current && receipt.status === 'failed' && receipt.needsUser && unconfirmedEffect) {
@@ -1114,7 +1113,7 @@ export class TaskApplicationService {
       });
       if (currentInstructions && (receipt.status === 'succeeded' || receipt.status === 'failed')) {
         new TaskResultDeliveryRepository().enqueue(run.id, receipt.summary, receipt.status, input.resultText, input.hostArtifact,
-          missingWorkspaceFiles.length > 0);
+          missingWorkspaceFiles.length > 0 || receipt.completionVerdict === 'partial');
       }
       if (!phaseUnchanged || task.phase === 'closed') {
         enqueueTaskChangedEvent(db, { taskId: task.id, projectId: task.projectId, version: task.version,
@@ -1148,7 +1147,9 @@ export class TaskApplicationService {
       const humanReviewBlocksCompletion = new TaskCriterionReviewRepository().list(task.id, task.latestContractVersion)
         .some(review => review.status !== 'passed');
       const hasWaits = this.#runs.listActiveWaits(task.id).length > 0;
-      const verified = !humanReviewBlocksCompletion && !hasWaits && criteriaVerified && receipt.verification.status === 'passed'
+      const verified = !humanReviewBlocksCompletion && !hasWaits && currentInstructions && !unconfirmedEffect
+        && ((criteriaVerified && receipt.verification.status === 'passed')
+          || (lightweightDelivery && receipt.verification.status !== 'failed'))
         && receipt.completionVerdict === 'achieved'
         && receipt.remainingWork.length === 0
         && !receipt.needsUser;
