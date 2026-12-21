@@ -89,9 +89,12 @@ describe('Device Bridge', () => {
       insertSessionInput({ id: 'sensor-input', conversationId, clientMessageId: 'read-sensor', requestedDelivery: 'next',
         effectiveDelivery: 'next', status: 'queued', content: 'Read temperature', origin: { type: 'system', source: 'cli' } });
       claimNextSessionInput(conversationId, 'sensor-run');
-      const tool = (await provider.search('sensor')).find(item => item.toolRef.includes('read_sensor'));
-      expect(tool).toBeDefined();
-      const result = await provider.execute(tool!.toolRef, { resourceId: 'sim.room.temperature' }, undefined, { toolCallId: 'sensor-test', signal: new AbortController().signal });
+      const tool = await vi.waitFor(async () => {
+        const match = (await provider.search('sensor')).find(item => item.toolRef.includes('read_sensor'));
+        if (!match) throw new Error('Waiting for the connected sensor provider to report readiness');
+        return match;
+      });
+      const result = await provider.execute(tool.toolRef, { resourceId: 'sim.room.temperature' }, undefined, { toolCallId: 'sensor-test', signal: new AbortController().signal });
       expect(JSON.parse((result.content[0] as { text: string }).text)).toMatchObject({ resourceId: 'sim.room.temperature', value: 23.5, simulated: true, unit: 'celsius' });
       bridge.close();
       await new Promise(resolve => setTimeout(resolve, 20));
