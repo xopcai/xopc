@@ -38,13 +38,6 @@ const METHOD_PERMISSION_MAP: Record<string, string | null> = {
   'records.upsert': 'storage',
   'records.delete': 'storage',
   'records.review': 'storage',
-  'feeds.list': 'storage',
-  'feeds.syncNow': 'storage',
-  'recipes.list': 'storage',
-  'recipes.run': 'storage',
-  'recipes.listRuns': 'storage',
-  'decisions.list': 'storage',
-  'decisions.openReview': null,
   'context.getMemorySlice': 'storage',
   'connectivity.getState': null,
   'device.haptics': null,
@@ -667,7 +660,9 @@ export class ExtensionMessageRouter {
     if (!handler) {
       this.postResponse(iframe, event, requestId, undefined, {
         code: ExtensionErrorCode.MethodNotFound,
-        message: `Unknown method: ${method}`,
+        message: /^(feeds|recipes|decisions)\./.test(method)
+          ? `Local App capability no longer available: ${method}`
+          : `Unknown method: ${method}`,
       });
       return;
     }
@@ -1019,81 +1014,6 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
         }),
       },
     );
-  });
-
-  router.registerMethod('feeds.list', async (extensionId) => {
-    if (router.isPreview(extensionId)) {
-      return { appId: extensionId, extensionId, feeds: [], declaredOnly: [] };
-    }
-    return fetchJson(apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/feeds`));
-  });
-
-  router.registerMethod('feeds.syncNow', async (extensionId, params) => {
-    const raw = (params && typeof params === 'object' ? params : {}) as { feedId?: string };
-    const feedId = String(raw.feedId ?? '');
-    if (!feedId) throw new Error('feedId is required');
-    if (router.isPreview(extensionId)) {
-      throw new Error('Feed sync is unavailable in preview mode');
-    }
-    return fetchJson(
-      apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/feeds/${encodeURIComponent(feedId)}/sync`),
-      { method: 'POST' },
-    );
-  });
-
-  router.registerMethod('recipes.list', async (extensionId) => {
-    if (router.isPreview(extensionId)) {
-      return { appId: extensionId, extensionId, recipes: [], declaredOnly: [] };
-    }
-    return fetchJson(apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/recipes`));
-  });
-
-  router.registerMethod('recipes.run', async (extensionId, params) => {
-    const raw = (params && typeof params === 'object' ? params : {}) as {
-      recipeId?: string;
-      input?: Record<string, unknown>;
-      triggerKind?: string;
-      idempotencyKey?: string;
-    };
-    const recipeId = String(raw.recipeId ?? '');
-    if (!recipeId) throw new Error('recipeId is required');
-    if (router.isPreview(extensionId)) {
-      throw new Error('Recipe execution is unavailable in preview mode');
-    }
-    return fetchJson(
-      apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/recipes/${encodeURIComponent(recipeId)}/runs`),
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          input: raw.input ?? {},
-          triggerKind: raw.triggerKind ?? 'manual',
-          idempotencyKey: raw.idempotencyKey,
-        }),
-      },
-    );
-  });
-
-  router.registerMethod('recipes.listRuns', async (extensionId, params) => {
-    if (router.isPreview(extensionId)) return { runs: [] };
-    const raw = (params && typeof params === 'object' ? params : {}) as { limit?: number };
-    const qs = raw.limit !== undefined ? `?limit=${encodeURIComponent(String(raw.limit))}` : '';
-    return fetchJson(apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/recipe-runs${qs}`));
-  });
-
-  router.registerMethod('decisions.list', async (extensionId, params) => {
-    if (router.isPreview(extensionId)) {
-      return { appId: extensionId, extensionId, packs: [], pendingCount: 0 };
-    }
-    const raw = (params && typeof params === 'object' ? params : {}) as { status?: string };
-    const qs = raw.status ? `?status=${encodeURIComponent(raw.status)}` : '';
-    return fetchJson(apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/decision-packs${qs}`));
-  });
-
-  router.registerMethod('decisions.openReview', async (extensionId, params) => {
-    const raw = (params && typeof params === 'object' ? params : {}) as { packId?: string };
-    const packId = String(raw.packId ?? '');
-    if (!packId) throw new Error('packId is required');
-    window.dispatchEvent(new CustomEvent('xopc-space-decision-review', { detail: { extensionId, packId } }));
   });
 
   router.registerMethod('context.getMemorySlice', async (extensionId, params) => {

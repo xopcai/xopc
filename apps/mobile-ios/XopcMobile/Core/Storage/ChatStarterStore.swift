@@ -197,14 +197,10 @@ final class ChatStarterDeckController {
     func markSent(card: MobileChatStarterCard, configuration: GatewayConfiguration) {
         removeCardOptimistically(card)
         resetPresentationState()
-        let target = card.feedbackTarget
-        if target?.kind == "readiness_idea" {
-            persistReadinessDismissal(card)
-        }
         guard configuration.isUsableForNetwork else { return }
         Task {
             let client = GatewayClient(configuration: configuration)
-            try? await client.consumeChatStarterAttention(itemKey: card.id, action: .discussed)
+            try? await client.submitChatStarterFeedback(card: card, action: .discussed)
         }
     }
 
@@ -216,16 +212,13 @@ final class ChatStarterDeckController {
         removeCardOptimistically(card)
         reconcileModeAfterCardUpdate()
         let target = card.feedbackTarget
-        if target?.kind == "readiness_idea" {
+        if target?.kind == "readiness_idea", action == .alreadyDone || action == .lessLikeThis {
             persistReadinessDismissal(card)
         }
         guard configuration.isUsableForNetwork else { return }
         Task {
             let client = GatewayClient(configuration: configuration)
-            if let target, target.kind != "readiness_idea" {
-                try? await client.submitChatStarterFeedback(target: target, action: action)
-            }
-            try? await client.consumeChatStarterAttention(itemKey: card.id, action: action)
+            try? await client.submitChatStarterFeedback(card: card, action: action)
         }
     }
 

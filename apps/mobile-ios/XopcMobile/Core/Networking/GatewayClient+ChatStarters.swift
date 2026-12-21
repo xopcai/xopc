@@ -3,20 +3,12 @@ import Foundation
 private struct StarterProactiveActRequest: Encodable {
     let action: String
     let idempotencyKey: String
-    let untilMs: Int64?
-    let mode: String?
 }
 
-private struct StarterMatterPatchRequest: Encodable {
-    let expectedRevision: Int?
-    let status: String
-}
-
-private struct StarterAttentionSyncRequest: Encodable {
-    let itemKey: String
-    let surface: String
+private struct StarterFeedbackRequest: Encodable {
+    let cardId: String
     let action: String
-    let untilMs: Int64?
+    let expectedRevision: Int?
 }
 
 extension GatewayClient {
@@ -51,60 +43,13 @@ extension GatewayClient {
         return payload
     }
 
-    func submitChatStarterFeedback(
-        target: MobileChatStarterFeedbackTarget,
-        action: ChatStarterFeedbackAction,
-        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
-    ) async throws {
-        let segment = try pathSegment(target.targetId)
-        switch target.kind {
-        case "proactive_item":
-            try await submitProactiveItemFeedback(segment: segment, action: action, nowMs: nowMs)
-        case "follow_up_matter":
-            try await submitFollowUpMatterFeedback(segment: segment, expectedRevision: target.expectedRevision, action: action)
-        default:
-            return
-        }
-    }
-
-    private func submitProactiveItemFeedback(
-        segment: String,
-        action: ChatStarterFeedbackAction,
-        nowMs: Int64
-    ) async throws {
-        guard action != .discussed else { return }
-        let idempotencyKey = UUID().uuidString.lowercased()
-        let payload = switch action {
-        case .snoozed:
-            StarterProactiveActRequest(action: "snooze", idempotencyKey: idempotencyKey, untilMs: nowMs + 86_400_000, mode: nil)
-        case .alreadyDone:
-            StarterProactiveActRequest(action: "snooze", idempotencyKey: idempotencyKey, untilMs: nowMs + 7 * 86_400_000, mode: nil)
-        case .lessLikeThis:
-            StarterProactiveActRequest(action: "mute_rule", idempotencyKey: idempotencyKey, untilMs: nil, mode: "digest_only")
-        case .discussed:
-            StarterProactiveActRequest(action: "snooze", idempotencyKey: idempotencyKey, untilMs: nil, mode: nil)
-        }
-        let body = try encoder.encode(payload)
-        let _: IgnoredResponse = try await request(
-            path: "/api/proactive/inbox/\(segment)/act",
-            method: "POST",
-            body: body
-        )
-    }
-
-    private func submitFollowUpMatterFeedback(
-        segment: String,
-        expectedRevision: Int?,
-        action: ChatStarterFeedbackAction
-    ) async throws {
-        guard action != .discussed else { return }
-        let status = action == .alreadyDone ? "resolved" : "paused"
-        let body = try encoder.encode(StarterMatterPatchRequest(expectedRevision: expectedRevision, status: status))
-        let _: IgnoredResponse = try await request(
-            path: "/api/proactivity/matters/\(segment)",
-            method: "PATCH",
-            body: body
-        )
+    func submitChatStarterFeedback(card: MobileChatStarterCard, action: ChatStarterFeedbackAction) async throws {
+        let body = try encoder.encode(StarterFeedbackRequest(
+            cardId: card.id,
+            action: action.rawValue,
+            expectedRevision: card.feedbackTarget?.expectedRevision
+        ))
+        let _: IgnoredResponse = try await request(path: "/api/chat/starters/feedback", method: "POST", body: body)
     }
 
     func performChatStarterBackgroundAction(_ action: MobileChatStarterBackgroundAction) async throws {
@@ -114,9 +59,7 @@ extension GatewayClient {
         case "approve_proactive_item":
             let body = try encoder.encode(StarterProactiveActRequest(
                 action: "approve",
-                idempotencyKey: idempotencyKey,
-                untilMs: nil,
-                mode: nil
+                idempotencyKey: idempotencyKey
             ))
             let _: IgnoredResponse = try await request(
                 path: "/api/proactive/inbox/\(segment)/act",
@@ -126,30 +69,5 @@ extension GatewayClient {
         default:
             return
         }
-    }
-
-    func consumeChatStarterAttention(
-        itemKey: String,
-        action: ChatStarterFeedbackAction,
-        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
-    ) async throws {
-        let syncAction = switch action {
-        case .discussed: "consumed"
-        case .alreadyDone: "done"
-        case .snoozed: "snoozed"
-        case .lessLikeThis: "muted"
-        }
-        let untilMs: Int64? = action == .snoozed ? nowMs + 86_400_000 : nil
-        let body = try encoder.encode(StarterAttentionSyncRequest(
-            itemKey: itemKey,
-            surface: "mobile_starter",
-            action: syncAction,
-            untilMs: untilMs
-        ))
-        let _: IgnoredResponse = try await request(
-            path: "/api/proactivity/attention-sync/consume",
-            method: "POST",
-            body: body
-        )
     }
 }

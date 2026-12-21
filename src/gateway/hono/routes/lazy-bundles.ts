@@ -1083,8 +1083,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'chat-starters',
-    samplePaths: ['/api/chat/welcome-readiness', '/api/chat/starters'],
-    match: exactPaths('/api/chat/welcome-readiness', '/api/chat/starters'),
+    samplePaths: ['/api/chat/welcome-readiness', '/api/chat/starters', '/api/chat/starters/feedback'],
+    match: exactPaths('/api/chat/welcome-readiness', '/api/chat/starters', '/api/chat/starters/feedback'),
     load: async () => {
       const { registerChatStarterRoutes } = await import('./chat-starters.js');
       return { register: registerChatStarterRoutes };

@@ -125,51 +125,6 @@ export function createExtensionClient(options?: CreateExtensionClientOptions): E
       },
     },
 
-    feeds: {
-      async list() {
-        return transport.request('feeds.list');
-      },
-      async syncNow(feedId) {
-        return transport.request('feeds.syncNow', { feedId });
-      },
-      onStatus(handler) {
-        return transport.on('feeds.status', (data) => {
-          if (data && typeof data === 'object') handler(data as Record<string, unknown>);
-        });
-      },
-    },
-
-    recipes: {
-      async list() {
-        return transport.request('recipes.list');
-      },
-      async run(recipeId, request) {
-        return transport.request('recipes.run', { recipeId, ...(request ?? {}) });
-      },
-      async listRuns(limit) {
-        return transport.request('recipes.listRuns', limit !== undefined ? { limit } : {});
-      },
-      onRunUpdate(handler) {
-        return transport.on('recipes.run', (data) => {
-          if (data && typeof data === 'object') handler(data as Record<string, unknown>);
-        });
-      },
-    },
-
-    decisions: {
-      async list(status) {
-        return transport.request('decisions.list', status ? { status } : {});
-      },
-      async openReview(packId) {
-        await transport.request('decisions.openReview', { packId });
-      },
-      onUpdate(handler) {
-        return transport.on('decisions.updated', (data) => {
-          if (data && typeof data === 'object') handler(data as Record<string, unknown>);
-        });
-      },
-    },
-
     context: {
       async getMemorySlice(slices) {
         return transport.request('context.getMemorySlice', { slices });

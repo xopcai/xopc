@@ -161,7 +161,7 @@ export const ProactiveItemResolutionSchema = z.discriminatedUnion('action', [
     note: z.string().trim().max(2000).optional(),
   }).strict(),
   z.object({
-    action: z.literal('move_to_digest'),
+    action: z.enum(['move_to_digest', 'already_done']),
     idempotencyKey: z.string().trim().min(1).max(200),
   }).strict(),
   z.object({

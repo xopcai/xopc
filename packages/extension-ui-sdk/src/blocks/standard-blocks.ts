@@ -1,4 +1,4 @@
-import type { SpaceDecisionPack, SpaceRecord } from '@xopcai/gateway-contract';
+import type { SpaceRecord } from '@xopcai/gateway-contract';
 import type { ExtensionClient } from '../types.js';
 import { registerInboxBannerElement } from './inbox-banner.js';
 
@@ -240,63 +240,10 @@ function registerKanbanElement(client: ExtensionClient): void {
   customElements.define(tag, XopcKanban);
 }
 
-function registerDecisionCardElement(client: ExtensionClient): void {
-  const tag = 'xopc-decision-card';
-  if (typeof customElements === 'undefined' || customElements.get(tag)) return;
-
-  class XopcDecisionCard extends HTMLElement {
-    private packs: SpaceDecisionPack[] = [];
-    private unsub: (() => void) | null = null;
-    connectedCallback(): void {
-      this.unsub = client.decisions.onUpdate(() => void this.refresh());
-      void this.refresh();
-    }
-    disconnectedCallback(): void {
-      this.unsub?.();
-      this.unsub = null;
-    }
-    async refresh(): Promise<void> {
-      try {
-        const res = await client.decisions.list('pending');
-        this.packs = res.packs;
-        this.render();
-      } catch {
-        // Keep last state.
-      }
-    }
-    private render(): void {
-      if (this.packs.length === 0) {
-        this.innerHTML = '';
-        return;
-      }
-      this.innerHTML = this.packs
-        .map((pack) => `
-          <section style="border:1px solid var(--xopc-accent,#2563eb);border-radius:14px;padding:12px 14px;margin-bottom:12px;background:var(--xopc-accent-soft,rgba(37,99,235,0.08));">
-            <div style="font-size:14px;font-weight:600;">${esc(pack.title)}</div>
-            <div style="font-size:13px;opacity:0.85;margin-top:4px;">${esc(pack.summary)}</div>
-            <div style="margin-top:10px;">
-              <button type="button" data-review="${esc(pack.id)}" style="min-height:44px;padding:0 14px;border:none;border-radius:10px;background:var(--xopc-accent,#2563eb);color:#fff;font-size:13px;font-weight:500;cursor:pointer;">查看并审批 (${pack.proposedActions.length} 项操作)</button>
-            </div>
-          </section>
-        `)
-        .join('');
-
-      for (const btn of this.querySelectorAll<HTMLButtonElement>('[data-review]')) {
-        btn.addEventListener('click', () => {
-          const packId = btn.dataset.review;
-          if (packId) void client.decisions.openReview(packId);
-        });
-      }
-    }
-  }
-  customElements.define(tag, XopcDecisionCard);
-}
-
 /** Registers the full zero-dependency Standard Data Blocks suite for a Living Space. */
 export function registerStandardSpaceBlocks(client: ExtensionClient): void {
   registerInboxBannerElement(client);
   registerKpiStripElement(client);
   registerDataTableElement(client);
   registerKanbanElement(client);
-  registerDecisionCardElement(client);
 }

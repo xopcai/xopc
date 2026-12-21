@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ExtensionMessageRouter } from '../extension-message-router';
+import { ExtensionMessageRouter, registerBuiltinMethods } from '../extension-message-router';
 import { useGatewayStore } from '@/stores/gateway-store';
 
 const cleanups: Array<() => void> = [];
@@ -20,6 +20,20 @@ function setup() {
   return { router, iframe, handler, reply, send };
 }
 describe('extension iframe identity', () => {
+  it.each(['feeds.list', 'feeds.syncNow', 'recipes.list', 'recipes.run', 'recipes.listRuns', 'decisions.list', 'decisions.openReview'])(
+    'reports retired %s locally without sending an API request', async method => {
+      const { router, iframe, reply } = setup();
+      registerBuiltinMethods(router);
+      const request = vi.spyOn(globalThis, 'fetch');
+      window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: {
+        source: 'xopc-extension', extensionId: 'trusted', type: 'request', requestId: 'old', method,
+      } }));
+      await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({
+        error: expect.objectContaining({ message: expect.stringContaining('no longer available') }),
+      }), '*'));
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
   it('rejects null and unregistered message sources', async () => {
     const { handler, send } = setup();
     send(null);

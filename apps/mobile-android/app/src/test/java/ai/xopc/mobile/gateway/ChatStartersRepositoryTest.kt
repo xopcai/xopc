@@ -6,7 +6,6 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -204,38 +203,21 @@ class ChatStartersRepositoryTest {
 
   @Test
   fun buildsFeedbackAndBackgroundActionPayloadsMatchingContract() {
-    val now = 1_700_000_000_000L
-
-    val inboxMute = buildStarterFeedbackRequest(
-      target = ChatStarterFeedbackTarget("proactive_item", "item-9"),
-      action = StarterFeedbackAction.LESS_LIKE_THIS,
-      idempotencyKey = "idem-2",
-      nowMs = now,
-    )!!
-    assertEquals("/api/proactive/inbox/item-9/act", inboxMute.path)
-    val inboxBody = JSONObject(inboxMute.body)
-    assertEquals("mute_rule", inboxBody.getString("action"))
-    assertEquals("digest_only", inboxBody.getString("mode"))
-
-    val matterResolve = buildStarterFeedbackRequest(
-      target = ChatStarterFeedbackTarget("follow_up_matter", "m-7", expectedRevision = 2),
-      action = StarterFeedbackAction.ALREADY_DONE,
-      idempotencyKey = "idem-3",
-      nowMs = now,
-    )!!
-    assertEquals("/api/proactivity/matters/m-7", matterResolve.path)
-    assertEquals("PATCH", matterResolve.method)
-    val matterBody = JSONObject(matterResolve.body)
-    assertEquals("resolved", matterBody.getString("status"))
-    assertEquals(2, matterBody.getInt("expectedRevision"))
-
-    // readiness_idea is local-only
-    assertNull(
-      buildStarterFeedbackRequest(
-        target = ChatStarterFeedbackTarget("readiness_idea", "idea-1"),
-        action = StarterFeedbackAction.ALREADY_DONE,
-      ),
+    val actions = mapOf(
+      StarterFeedbackAction.DISCUSSED to "discussed",
+      StarterFeedbackAction.LESS_LIKE_THIS to "less_like_this",
+      StarterFeedbackAction.ALREADY_DONE to "already_done",
+      StarterFeedbackAction.SNOOZED to "snoozed",
     )
+    for ((action, wireAction) in actions) {
+      val request = buildStarterFeedbackRequest("matter:m-7", action, expectedRevision = 2)
+      assertEquals("/api/chat/starters/feedback", request.path)
+      assertEquals("POST", request.method)
+      val body = JSONObject(request.body)
+      assertEquals("matter:m-7", body.getString("cardId"))
+      assertEquals(wireAction, body.getString("action"))
+      assertEquals(2, body.getInt("expectedRevision"))
+    }
 
     val approveItem = buildStarterBackgroundActionRequest(
       action = ChatStarterBackgroundAction("approve_proactive_item", "item-2", label = "Approve"),

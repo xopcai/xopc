@@ -164,7 +164,7 @@ export class SpaceBlueprintService {
       description: bp.description || undefined,
     });
 
-    // Write sanitized UI files and update manifest collections/feeds/recipes (preserving host-owned main entry).
+    // Write sanitized UI files and update manifest collections (preserving host-owned main entry).
     for (const file of bp.uiFiles) {
       const target = join(created.workspaceRoot, file.path);
       mkdirSync(dirname(target), { recursive: true });
