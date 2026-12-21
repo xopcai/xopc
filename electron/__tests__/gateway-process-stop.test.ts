@@ -3,18 +3,38 @@ import type { ChildProcess } from 'node:child_process';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({
-  spawn: vi.fn(),
-  spawnSync: vi.fn(),
-}));
+const mocks = vi.hoisted(() => {
+  const listeners = new Map<string, Set<() => void>>();
+  return {
+    spawn: vi.fn(),
+    spawnSync: vi.fn(),
+    powerMonitor: {
+      on(event: string, listener: () => void) {
+        const set = listeners.get(event) ?? new Set<() => void>();
+        set.add(listener);
+        listeners.set(event, set);
+      },
+      removeListener(event: string, listener: () => void) {
+        listeners.get(event)?.delete(listener);
+      },
+      emit(event: string) {
+        for (const listener of [...(listeners.get(event) ?? [])]) listener();
+      },
+      removeAllListeners() {
+        listeners.clear();
+      },
+    },
+  };
+});
 
-vi.mock('node:child_process', () => mocks);
+vi.mock('node:child_process', () => ({ spawn: mocks.spawn, spawnSync: mocks.spawnSync }));
 
 vi.mock('electron', () => ({
   app: {
     getAppPath: () => process.cwd(),
     isPackaged: false,
   },
+  powerMonitor: mocks.powerMonitor,
   safeStorage: { isEncryptionAvailable: () => false },
 }));
 
@@ -61,6 +81,7 @@ describe('embedded gateway shutdown', () => {
   });
   afterEach(() => {
     registerGatewayConnection({ port: 18790, token: 'test' });
+    mocks.powerMonitor.removeAllListeners();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -192,5 +213,85 @@ describe('embedded gateway shutdown', () => {
       }),
     );
     expect(mocks.spawnSync).not.toHaveBeenCalled();
+  });
+
+  it('pauses health-check kills during system suspend and post-resume grace period', async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess(true);
+    spawnFakeGateway(child);
+    const fetchMock = vi.fn(async () => { throw new Error('timeout'); });
+    vi.stubGlobal('fetch', fetchMock);
+    registerEmbeddedGatewayRuntime({
+      port: 18790,
+      authToken: 'test-token',
+      bind: 'loopback',
+      configPath: '/tmp/xopc-test/xopc.json',
+      workspacePath: '/tmp/xopc-test/workspace',
+    });
+
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    mocks.powerMonitor.emit('suspend');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(child.killSignals).toEqual([]);
+
+    mocks.powerMonitor.emit('resume');
+    // Failures inside the 30s resume grace window must not kill the Gateway.
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(child.killSignals).toEqual([]);
+
+    // Once /health responds again, supervision stays healthy without restarting.
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ status: 'ok' }), { status: 200 }));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(child.killSignals).toEqual([]);
+    expect(mocks.spawn).toHaveBeenCalledOnce();
+  });
+
+  it('rescues a busy gateway when the final confirmation probe succeeds after 5 failed probes', async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess(true);
+    spawnFakeGateway(child);
+    let attempts = 0;
+    const fetchMock = vi.fn(async () => {
+      attempts += 1;
+      if (attempts <= 5) throw new Error('busy');
+      return new Response(JSON.stringify({ status: 'ok' }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    registerEmbeddedGatewayRuntime({
+      port: 18790,
+      authToken: 'test-token',
+      bind: 'loopback',
+      configPath: '/tmp/xopc-test/xopc.json',
+      workspacePath: '/tmp/xopc-test/workspace',
+    });
+
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(attempts).toBe(6);
+    expect(child.killSignals).toEqual([]);
+    expect(mocks.spawn).toHaveBeenCalledOnce();
+  });
+
+  it('stops and recovers the gateway only after 5 failed probes and a failed confirmation probe', async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess(true);
+    spawnFakeGateway(child);
+    const fetchMock = vi.fn(async () => { throw new Error('unresponsive'); });
+    vi.stubGlobal('fetch', fetchMock);
+    registerEmbeddedGatewayRuntime({
+      port: 18790,
+      authToken: 'test-token',
+      bind: 'loopback',
+      configPath: '/tmp/xopc-test/xopc.json',
+      workspacePath: '/tmp/xopc-test/workspace',
+    });
+
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(child.killSignals).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(child.killSignals).toEqual(['SIGTERM']);
   });
 });

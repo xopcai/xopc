@@ -702,6 +702,24 @@ describe('SideChatConversation composer', () => {
     expect(useSideChatStore.getState().tabs).toHaveLength(1);
   });
 
+  it('shows unavailable description rather than inactivity expiry when an active chat with messages returns NOT_FOUND', async () => {
+    vi.mocked(getSideChatMessages).mockResolvedValueOnce([
+      { role: 'user', content: [{ type: 'text', text: 'earlier question' }], timestamp: 1 },
+      { role: 'assistant', content: [{ type: 'text', text: 'earlier answer' }], timestamp: 2 },
+    ]);
+    await renderColumn();
+    expect(container.textContent).toContain('earlier answer');
+
+    vi.mocked(getSideChat).mockRejectedValueOnce(
+      Object.assign(new Error('gone'), { status: 404, body: { ok: false, code: 'NOT_FOUND', error: 'Side chat not found' } }),
+    );
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+
+    expect(container.textContent).toContain('This temporary chat is no longer available');
+    expect(container.textContent).toContain('You can start a new side chat using the parent task.');
+    expect(container.textContent).not.toContain('after a period of inactivity');
+  });
+
   it('treats a bare proxy 404 (e.g. FRP reconnect) as a temporary disconnect and recovers on realtime reconnect', async () => {
     vi.useFakeTimers();
     try {
