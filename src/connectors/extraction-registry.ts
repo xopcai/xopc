@@ -4,8 +4,16 @@ import {
   claimContextExtractionRun,
   finishContextExtractionRun,
   type ContextExtractionRun,
-} from '../../storage/sqlite/index.js';
-import type { UnderstandingKind } from '../domain.js';
+} from '../storage/sqlite/index.js';
+import type { UnderstandingKind } from '../user-context/domain.js';
+import type { UnderstandingSourceProcessingPolicy } from '../user-context/sources/types.js';
+
+export function allowsRemoteSourceProcessing(
+  policies: Iterable<UnderstandingSourceProcessingPolicy>,
+): boolean {
+  for (const policy of policies) if (policy !== 'remote_allowed') return false;
+  return true;
+}
 
 export type ExtractorId = 'connector-semantic' | 'connector-cross-source';
 

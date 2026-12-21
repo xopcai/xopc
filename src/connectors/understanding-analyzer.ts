@@ -2,14 +2,15 @@ import { randomUUID } from 'node:crypto';
 
 import type { UserMessage } from '@earendil-works/pi-ai/compat';
 
-import { resolveModelRouteForRole } from '../../config/agent-model-intents.js';
-import { getAgentDefaultModelRef, type Config } from '../../config/schema.js';
-import { completeWithResolvedCredentials } from '../../providers/model-call.js';
-import { resolveModel } from '../../providers/index.js';
-import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
-import { PERSONAL_DOMAINS, type PersonalDomain } from '../../user-model/domain.js';
-import { USER_FACING_UNDERSTANDING_WRITING_GUIDANCE } from '../understanding-writing.js';
-import type { UnderstandingSourceItem } from './types.js';
+import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
+import { getAgentDefaultModelRef, type Config } from '../config/schema.js';
+import { completeWithResolvedCredentials } from '../providers/model-call.js';
+import { resolveModel } from '../providers/index.js';
+import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
+import { PERSONAL_DOMAINS, type PersonalDomain } from '../user-model/domain.js';
+import type { UnderstandingSourceItem } from '../user-context/sources/types.js';
+
+const USER_FACING_UNDERSTANDING_WRITING_GUIDANCE = `Write each understanding as concise, neutral profile copy that can be shown directly to the person described, not as an internal note about "the user". Prefer a subject-omitted predicate or noun phrase. For example, write “倾向使用 pnpm 作为包管理器” or “xopc 项目的核心开发者”, not “用户倾向于使用 pnpm” or “用户是 xopc 项目的开发者”; write “Prefers pnpm as the package manager” or “Core maintainer of xopc”, not “The user prefers pnpm” or “The user is a maintainer of xopc”. Do not begin with generic subject labels or pronouns such as “用户”, “该用户”, “此用户”, “你”, “我”, “the user”, “user”, “you”, or “I”.`;
 
 export type WorkUnderstandingThreadStatus = 'active' | 'paused' | 'blocked' | 'completed' | 'uncertain';
 export type WorkUnderstandingThreadHorizon = 'current' | 'ongoing' | 'long_term';

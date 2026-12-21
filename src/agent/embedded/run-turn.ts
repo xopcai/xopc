@@ -1,34 +1,12 @@
 import { getSessionInteractionPolicy, PLAN_MODE_INSTRUCTIONS } from '../session/interaction-policy.js';
 import { captureTurnCheckpoint } from '../external/checkpoint.js';
 import { countCanonicalUserRounds, recordTurnCheckpointIndex } from '../../tui/rewind-service.js';
-import { getMcpSetupResumeInput } from '../mcp/continuation-input.js';
-import type { BrowserObservation } from '@xopcai/browser-control-contract';
 import { withBrowserWriteGuard } from '../../browser/runtime/write-guard.js';
-import { browserAssistance, getBrowserResumeInput, isBrowserAssistanceSuspended } from '../../browser/assistance.js';
-import {
-  detectAssistantBarrierBlocker,
-  detectAssistantTakeoverIntent,
-  detectBrowserTakeoverBarrier,
-  formatTakeoverNotice,
-  inferTakeoverCategory,
-} from '../../browser/takeover-detection.js';
-import { foldOlderBrowserObservations } from '../../browser/observation/fold-history.js';
-import { isNestedCodemodePolicy } from './codemode-extension.js';
+import { isBrowserAssistanceSuspended } from '../../browser/assistance.js';
 import { ProviderUsageScopeError } from '../../providers/model-usage.js';
 import { traceRun, traceTools, traceOperation, setTraceIdentity, recordTraceLatency } from '../../observability/runtime.js';
-import { buildGenerationDebugAttributes } from '../../observability/workbench-capture.js';
-import { getConnectionResumeInput, isConnectionSuspended } from '../../storage/sqlite/connection-wait-repository.js';
-import {
-  getActiveClarification,
-  getClarificationResumeInput,
-  isClarificationSuspended,
-} from '../../storage/sqlite/clarification-wait-repository.js';
-import {
-  getSecretResumeInput,
-  isSecretRequestSuspended,
-} from '../../storage/sqlite/secret-request-repository.js';
-import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
-import { TaskRunRepository } from '../../tasks/task-run-repository.js';
+import { isClarificationSuspended } from '../../storage/sqlite/clarification-wait-repository.js';
+import { isSecretRequestSuspended } from '../../storage/sqlite/secret-request-repository.js';
 import type {
   Agent,
   AgentMessage,
@@ -36,9 +14,6 @@ import type {
   AgentTurnDecision,
 } from '@earendil-works/pi-agent-core';
 import {
-  createAssistantMessageEventStream,
-  getCurrentSystemPrompt,
-  getCurrentTools,
   isRecoverableLength,
   type AssistantMessage,
   type Model,
@@ -48,9 +23,6 @@ import {
 import { createLogger } from '../../utils/logger.js';
 import { acquireEmbeddedRunLease, EmbeddedRunConflictError, restoreEmbeddedSteeringImages } from './runs.js';
 import { ensureEmbeddedAsyncHandleWakeup } from '../async-handles/wakeup.js';
-import { projectSourceContextsForLlm } from '../source-context/source-context-projection.js';
-import { projectTurnContextForLlm } from '../turn-context/index.js';
-import { projectUnchangedBrowserReads } from '../memory/repeated-read-projection.js';
 import { subscribeEmbeddedSessionEvents, lastAssistantPlainText } from './subscribe-session.js';
 import type { RunXopcEmbeddedTurnParams, RunXopcEmbeddedTurnResult } from './types.js';
 import {
@@ -69,145 +41,61 @@ import {
   resolveAgentTurnTimeoutMs,
 } from '../orchestration/run-agent-turn-with-timeout.js';
 import { resolveAgentAbortReason } from '../orchestration/run-termination.js';
-import { detectToolLoops, type RecentToolCall } from '../orchestration/loop-guard.js';
-import { tryApplySessionTranscriptHygiene } from '../transcript/transcript-hygiene.js';
 import { restoreCurrentTurnImages } from './current-turn-images.js';
 import { acquireEmbeddedSessionRunner, evictEmbeddedSessionRunner } from './session-runner.js';
-import { externalPolicyContext, getXopcToolMetadata } from './tool-metadata.js';
-import { allowsExecutionTool, filterExecutionTools, resolveExecutionToolPolicy } from './execution-tool-policy.js';
-import { getExecutionAuthority } from '../../infra/execution-authority.js';
+import { externalPolicyContext } from './tool-metadata.js';
+import { filterExecutionTools, resolveExecutionToolPolicy } from './execution-tool-policy.js';
 import { createSqliteTranscriptRuntime } from './transcript-runtime.js';
-import { projectContextForModel } from '../memory/context-budget.js';
-import { assessContext, recoverContext as recoverContextUntraced } from '../memory/context-recovery.js';
+import { recoverContext as recoverContextUntraced } from '../memory/context-recovery.js';
 import {
   resolveCompactionModelSelection,
   resolveCompactionPolicy,
   type ResolvedCompactionPolicy,
 } from '../memory/compaction-policy.js';
 import { isContextOverflowError } from '../orchestration/context-overflow.js';
-import {
-  buildPromptCacheSnapshot,
-  observePromptCacheSnapshot,
-} from '../../providers/prompt-cache-observability.js';
-import {
-  isPromptCacheExpired,
-  recordPromptCacheTouch,
-} from '../../providers/prompt-cache-lifecycle.js';
+import { recordPromptCacheTouch } from '../../providers/prompt-cache-lifecycle.js';
 import { resolvePromptCachePolicy } from '../../providers/prompt-cache-plan.js';
 import { RepositoryInstructions } from '../coding/repository-instructions.js';
 import { appendStablePromptSection } from '../prompt/cache-boundary.js';
 import { withDelegationScope } from '../orchestration/delegation-scope.js';
 import { runWithEmbeddedExecutionSession } from './execution-context.js';
 import type { CompactionDiscardedAttempt } from '../memory/compaction.js';
-import { continuesAfterTool, trackAiUsageStream } from '../../usage/recorder.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/index.js';
 import { getSessionMetadata } from '../../storage/sqlite/session-repository.js';
 import { findSessionInputByRunId } from '../../storage/sqlite/session-input-repository.js';
-import { isNaturalVoiceDelegation, VOICE_AGENT_INSTRUCTION_TYPE } from '../../session/voice-transcript.js';
-import { projectForgottenHistoryMessages, projectSuppressedMemoryBlocks, originalReadAuthorizationNotice } from '../../memory-learning/forgotten-history.js';
-import { getActiveTranscriptUserText } from '../inbound/attachment-pipeline.js';
 import { resolveEffectiveAgentConfigForSession } from '../../config/agent-profile.js';
 import { getLocalModelThinkingValue, getModelThinking } from '../../providers/model-thinking.js';
 import { NO_REPLY } from '../messaging/no-reply.js';
-import { ACCEPTANCE_REPAIR_READ_TOOLS, canResumeAfterModelFailure, RECOVERY_READ_TOOLS as RESUMABLE_MISSING_READ_TOOLS } from '../orchestration/turn-recovery.js';
-import { classifyToolSideEffect } from '../orchestration/tool-side-effect.js';
-import {
-  beginToolExecutionJournal,
-  findCompletedToolJournalEntry,
-  settleToolExecutionJournal,
-} from '../../storage/sqlite/tool-execution-journal-repository.js';
-import { readWorkspaceRevision } from '../coding/workspace-revision.js';
+import { ACCEPTANCE_REPAIR_READ_TOOLS, canResumeAfterModelFailure } from '../orchestration/turn-recovery.js';
+import { settleToolExecutionJournal } from '../../storage/sqlite/tool-execution-journal-repository.js';
 import { withCloudCreditBudget, reportCloudCreditError, isCloudCreditBudgetExhausted, cloudCreditBudgetStopMessage } from '../../providers/xopc-cloud-credit-budget.js';
+import {
+  createTurnStreamPreflight,
+  type TurnLatencyTracker,
+} from './turn-stream-preflight.js';
+import {
+  createTurnExecutionState,
+  hasTurnStopOrSuspension,
+  hasTurnSuspension,
+  installTurnToolHooks,
+  type TurnExecutionState,
+} from './turn-tool-hooks.js';
+import {
+  finalizeBrowserAssistanceNotice,
+  maybeAutoTriggerBrowserTakeover,
+} from './turn-browser-takeover.js';
+import {
+  createTurnInitialDispatcher,
+  userMessageToPromptText,
+} from './turn-initial-dispatch.js';
 
 const log = createLogger('EmbeddedRun');
-const LOG_PREVIEW_MAX_CHARS = 300;
-
-function truncateForLog(value: string, maxChars = LOG_PREVIEW_MAX_CHARS): string {
-  return value.length > maxChars ? `${value.slice(0, maxChars)}…` : value;
-}
-
-function extractTextFromContent(content: unknown): string {
-  if (typeof content === 'string') {
-    return content;
-  }
-  if (!Array.isArray(content)) {
-    return '';
-  }
-  return content
-    .filter((block): block is { type: string; text: string } => {
-      return !!block && typeof block === 'object' && (block as { type?: string }).type === 'text';
-    })
-    .map((block) => block.text)
-    .join('');
-}
-
-function extractRecentToolCalls(messages: readonly { role?: string; content?: unknown }[]): RecentToolCall[] {
-  const lastUser = messages.findLastIndex(message => message.role === 'user');
-  messages = messages.slice(Math.max(0, lastUser));
-  const resultByToolCallId = new Map<string, string>();
-  const revisionByToolCallId = new Map<string, string>();
-  for (const message of messages) {
-    if (message.role !== 'toolResult') continue;
-    const toolCallId = (message as { toolCallId?: unknown }).toolCallId;
-    if (typeof toolCallId !== 'string' || !toolCallId) continue;
-    resultByToolCallId.set(toolCallId, extractTextFromContent(message.content));
-    const revision = (message as { details?: { workspaceRevision?: unknown } }).details?.workspaceRevision;
-    if (typeof revision === 'string') revisionByToolCallId.set(toolCallId, revision);
-  }
-
-  const calls: RecentToolCall[] = [];
-  for (const message of messages) {
-    if (message.role !== 'assistant' || !Array.isArray(message.content)) continue;
-    for (const block of message.content) {
-      if (block && typeof block === 'object' && (block as { type?: string }).type === 'toolCall') {
-        const toolCall = block as { id?: string; name: string; arguments: unknown };
-        calls.push({
-          name: toolCall.name,
-          params: toolCall.arguments,
-          ...(toolCall.id && revisionByToolCallId.has(toolCall.id) ? { revision: revisionByToolCallId.get(toolCall.id) } : {}),
-          ...(toolCall.id && resultByToolCallId.has(toolCall.id)
-            ? { resultPreview: resultByToolCallId.get(toolCall.id) }
-            : {}),
-        });
-      }
-    }
-  }
-  return calls.slice(-12);
-}
-
-function getLastUserMessagePreview(messages: readonly { role?: string; content?: unknown }[]): string | undefined {
-  for (let messageIndex = messages.length - 1; messageIndex >= 0; messageIndex--) {
-    const message = messages[messageIndex];
-    if (message?.role !== 'user') {
-      continue;
-    }
-    const text = extractTextFromContent(message.content).trim();
-    return text ? truncateForLog(text) : undefined;
-  }
-  return undefined;
-}
 
 function requireEmbeddedModel(model: Model<Api> | undefined, modelRef: string): Model<Api> {
   if (!model?.id || !model?.provider) {
     throw new Error(`Invalid model for embedded run: ${modelRef}`);
   }
   return model;
-}
-
-function userMessageToPromptText(message: AgentMessage): string {
-  const content = (message as { content?: unknown }).content;
-  if (typeof content === 'string') {
-    return content;
-  }
-  if (Array.isArray(content)) {
-    return content
-      .filter((block): block is { type: 'text'; text: string } => {
-        return !!block && typeof block === 'object' && (block as { type?: string }).type === 'text';
-      })
-      .map((block) => block.text)
-      .join('');
-  }
-  return '';
 }
 
 function lastAssistantMessage(messages: readonly AgentMessage[]): AssistantMessage | undefined {
@@ -241,31 +129,6 @@ function withRecoveredMessages(
     ...current.filter(message => message.role === 'system'),
     ...recovered.filter(message => message.role !== 'system'),
   ];
-}
-
-function createContextErrorStream(model: Model<Api>, errorMessage: string) {
-  const stream = createAssistantMessageEventStream();
-  const error: AssistantMessage = {
-    role: 'assistant',
-    content: [],
-    api: model.api,
-    provider: model.provider,
-    model: model.id,
-    usage: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 0,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    },
-    stopReason: 'error',
-    errorMessage,
-    timestamp: Date.now(),
-  };
-  stream.push({ type: 'error', reason: 'error', error });
-  stream.end(error);
-  return stream;
 }
 
 async function recoverRunContext(params: {
@@ -414,15 +277,13 @@ export async function runXopcEmbeddedTurn(params: RunXopcEmbeddedTurnParams): Pr
 }
 
 async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Promise<RunXopcEmbeddedTurnResult> {
-  const preparationStartedAt = performance.now();
-  const preparationTimings: Record<string, number> = { ...params.preparationTimings };
-  let firstModelRequestAt: number | undefined;
-  let currentModelRequestAt: number | undefined;
-  let modelRequestNumber = 0;
+  const latency: TurnLatencyTracker = {
+    preparationStartedAt: performance.now(),
+    preparationTimings: { ...params.preparationTimings },
+    modelRequestNumber: 0,
+  };
   let firstModelTextSeen = false;
   let firstModelDeltaSeen = false;
-  let latencyModelRef: string | undefined;
-  let latencyReasoning: string | undefined;
   const {
     conversationId,
     runId,
@@ -465,6 +326,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
   let runner: Awaited<ReturnType<typeof acquireEmbeddedSessionRunner>> | undefined;
   let unsubscribe: (() => void) | undefined;
   let quarantineReason: string | undefined;
+  let turnState: TurnExecutionState | undefined;
   let runLease: ReturnType<typeof acquireEmbeddedRunLease> | undefined;
   let restorePrepareNextTurn: (() => void) | undefined;
   let restorePrepareRequest: (() => void) | undefined;
@@ -485,7 +347,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     const instructionsStartedAt = performance.now();
     const instructions = await RepositoryInstructions.open(workspaceDir, { isWorkspaceTrusted: params.isWorkspaceTrusted });
     const rootInstructions = await instructions.load('.', true);
-    preparationTimings.workspaceInstructionsMs = performance.now() - instructionsStartedAt;
+    latency.preparationTimings.workspaceInstructionsMs = performance.now() - instructionsStartedAt;
     const stableTurnAddendum = [
       rootInstructions,
       getSessionInteractionPolicy(toolPolicyConversationId).mode === 'plan' ? PLAN_MODE_INSTRUCTIONS : '',
@@ -510,7 +372,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       promptCachePolicy,
     });
 
-    preparationTimings.runnerAcquireMs = performance.now() - runnerStartedAt;
+    latency.preparationTimings.runnerAcquireMs = performance.now() - runnerStartedAt;
     const { session, reused, piSm } = runner;
     const liveTools = runner.liveTools ?? new Map(tools.map(tool => [tool.name, tool]));
     await runLease.attach(session, async () => session.abort());
@@ -527,7 +389,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     const transcriptStartedAt = performance.now();
     session.agent.state.messages = stripTrailingErrorAssistantMessages(await transcriptRuntime.loadMessages());
     const previousAssistant = lastAssistantMessage(session.agent.state.messages);
-    preparationTimings.transcriptLoadMs = performance.now() - transcriptStartedAt;
+    latency.preparationTimings.transcriptLoadMs = performance.now() - transcriptStartedAt;
     runner.piSm.setActiveTurnId?.(runId);
     const recoveryState = { interruptedAttempts: 0 };
     const requestRetryBudget = { continues: 0 };
@@ -616,192 +478,24 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       }
     };
 
-    const providerStreamFn = session.agent.streamFunction;
-    const turnContextBlock = params.turnContextBlock;
-    const loggingStreamFn: typeof session.agent.streamFunction = (streamModel, context, options) => {
-      const payloadStartedAt = firstModelRequestAt === undefined ? performance.now() : undefined;
-      instructions.acknowledge();
-      const memoryMetadata = isXopcDatabaseOpen() ? getSessionMetadata(conversationId) : undefined;
-      const historyContext = {
-        conversationId, agentId: memoryMetadata?.agentId ?? '', workspaceId: workspaceDir,
-        projectId: memoryMetadata?.projectId,
-      };
-      const sourceMessages = projectForgottenHistoryMessages([...context.messages], historyContext,
-        getActiveTranscriptUserText(conversationId) ?? (typeof userMessage === 'string' ? userMessage : ''))
-        .map(message => message.role !== 'system' ? message : { ...message,
-          ...(typeof message.content === 'string' ? { content: projectSuppressedMemoryBlocks(message.content, historyContext) } : {}),
-          ...(message.sections ? { sections: Object.fromEntries(Object.entries(message.sections).map(([key, value]) =>
-            [key, value === null ? null : projectSuppressedMemoryBlocks(value, historyContext)])) } : {}),
-        });
-      const preservePrefix = promptCachePolicy.mode !== 'off';
-      // Project using host tool-call ids before provider hygiene rewrites them.
-      const projectedMessages = foldOlderBrowserObservations(
-        projectTurnContextForLlm(projectSourceContextsForLlm(sourceMessages), turnContextBlock),
-        1, 3, preservePrefix,
-      );
-      const hygienicMessages = tryApplySessionTranscriptHygiene(projectedMessages, streamModel) as typeof sourceMessages;
-      const recentToolCalls = extractRecentToolCalls(session.agent.state.messages);
-      const loopGuard = detectToolLoops(recentToolCalls);
-      if (loopGuard.stalledStreak >= 2 && loopGuard.toolName) {
-        params.turnPolicy?.onToolLoopDetected?.({
-          toolName: loopGuard.toolName,
-          streak: loopGuard.stalledStreak,
-          alternating: loopGuard.alternating,
-        });
-      }
-
-      let effectiveContext: typeof context = { ...context, messages: hygienicMessages };
-      const readAuthorization = originalReadAuthorizationNotice(historyContext,
-        getActiveTranscriptUserText(conversationId) ?? (typeof userMessage === 'string' ? userMessage : ''));
-      if (readAuthorization) effectiveContext = { ...effectiveContext, messages: [...effectiveContext.messages,
-        { role: 'system' as const, content: '', sections: { 'xopc.original-read-authorization': readAuthorization }, timestamp: 0 }] };
-      if (loopGuard.injection) {
-        effectiveContext = { ...effectiveContext, messages: [...effectiveContext.messages,
-          { role: 'user' as const, content: loopGuard.injection, timestamp: Date.now() }] };
-      }
-
-      let effectiveSystemPrompt = getCurrentSystemPrompt(effectiveContext.messages);
-      let effectiveTools = getCurrentTools(effectiveContext.messages);
-
-      const contextProjectionReason = isPromptCacheExpired(conversationId, streamModel, promptCachePolicy)
-        ? 'cache_expired' as const
-        : 'normal' as const;
-      const projection = projectContextForModel({
-        messages: effectiveContext.messages as AgentMessage[],
-        contextWindow: streamModel.contextWindow ?? 128_000,
-        systemPrompt: effectiveSystemPrompt,
-        tools: effectiveTools,
-        reserveTokens: compactionPolicy.reserveTokens,
-        minToolResultKeepChars: compactionPolicy.minToolResultKeepChars,
-        canCompact: false,
-        reason: contextProjectionReason,
-      });
-      if (projection.prunedToolResults > 0 || projection.prunedImages > 0) {
-        effectiveContext = {
-          ...effectiveContext,
-          messages: projection.messages as typeof effectiveContext.messages,
-        };
-        effectiveSystemPrompt = getCurrentSystemPrompt(effectiveContext.messages);
-        effectiveTools = getCurrentTools(effectiveContext.messages);
-        log.warn(
-          {
-            conversationId,
-            runId,
-            prunedToolResults: projection.prunedToolResults,
-            prunedImages: projection.prunedImages,
-            estimatedTokens: projection.evaluation.estimatedTokens,
-            hardLimitTokens: projection.evaluation.hardLimitTokens,
-          },
-          'Projected a smaller provider context',
-        );
-      }
-
-      const assessed = assessContext({
-        messages: effectiveContext.messages as AgentMessage[],
-        contextWindow: streamModel.contextWindow ?? 128_000,
-        systemPrompt: effectiveSystemPrompt, tools: effectiveTools,
-        reserveTokens: compactionPolicy.reserveTokens,
-        minToolResultKeepChars: compactionPolicy.minToolResultKeepChars,
-      }, compactionPolicy.maxActiveTranscriptBytes, messages =>
-        projectUnchangedBrowserReads(messages, preservePrefix));
-      if (!assessed.fits) {
-        const errorMessage = `Context budget exceeded before provider request (${assessed.evaluation.estimatedTokens}/${assessed.evaluation.hardLimitTokens} tokens)`;
-        log.error({ conversationId, runId, phase: 'provider_preflight',
-          estimatedTokens: assessed.evaluation.estimatedTokens,
-          hardLimitTokens: assessed.evaluation.hardLimitTokens }, errorMessage);
-        return createContextErrorStream(streamModel, errorMessage);
-      }
-      effectiveContext = { ...effectiveContext, messages: assessed.messages as typeof effectiveContext.messages };
-      effectiveSystemPrompt = getCurrentSystemPrompt(effectiveContext.messages);
-      effectiveTools = getCurrentTools(effectiveContext.messages);
-
-      const modelRequestStop = params.turnPolicy?.beforeModelRequest?.(options?.signal ?? runAbortSignal);
-      if (modelRequestStop) return createContextErrorStream(streamModel, modelRequestStop);
-
-      const promptCacheSnapshot = buildPromptCacheSnapshot({
-        model: streamModel,
-        systemPrompt: effectiveSystemPrompt,
-        tools: effectiveTools,
-        reasoning: options?.reasoning,
-      });
-      const promptCacheChanges = observePromptCacheSnapshot(conversationId, promptCacheSnapshot);
-
-      const recordedContext = effectiveContext;
-      log.debug(
-        {
-          conversationId,
-          runId,
-          reusedRunner: reused,
-          modelRef: `${streamModel.provider}/${streamModel.id}`,
-          systemPromptLength: effectiveSystemPrompt.length,
-          messageCount: effectiveContext.messages.filter(message => message.role !== 'system').length,
-          transcriptRepaired: hygienicMessages !== sourceMessages,
-          toolCount: effectiveTools.length,
-          toolSchemaChars: JSON.stringify(effectiveTools).length,
-          estimatedContextTokens: assessed.evaluation.estimatedTokens,
-          lastUserMessagePreview: getLastUserMessagePreview(effectiveContext.messages),
-          loopWarningInjected: !!loopGuard.injection,
-          promptCache: promptCacheSnapshot,
-          promptCacheChanges,
-          ...(process.env.XOPC_LOG_LLM_PAYLOAD === 'true'
-            ? {
-                effectiveContext: {
-                  systemPrompt: effectiveSystemPrompt,
-                  messages: recordedContext.messages.filter(message => message.role !== 'system'),
-                  tools: effectiveTools,
-                },
-              }
-            : {}),
-        },
-        'Sending messages to AI',
-      );
-      currentModelRequestAt = performance.now();
-      modelRequestNumber += 1;
-      latencyModelRef = `${streamModel.provider}/${streamModel.id}`;
-      latencyReasoning = options?.reasoning;
-      if (firstModelRequestAt === undefined) {
-        firstModelRequestAt = currentModelRequestAt;
-        const gatewayTiming: Record<string, number> = params.gatewayRunStartedMonotonic === undefined ? {} : {
-          gatewayRunToFirstModelRequestMs: firstModelRequestAt - params.gatewayRunStartedMonotonic,
-        };
-        if (payloadStartedAt !== undefined) preparationTimings.modelPayloadPreparationMs = firstModelRequestAt - payloadStartedAt;
-        recordTraceLatency({ embeddedPreparationMs: firstModelRequestAt - preparationStartedAt, ...gatewayTiming, ...preparationTimings });
-        log.info({ conversationId, runId, modelRef: latencyModelRef, thinking: latencyReasoning ?? 'off',
-          phase: 'first_model_request', ...gatewayTiming, preparationMs: firstModelRequestAt - preparationStartedAt,
-          preparationTimings, runnerReused: reused,
-          messageCount: effectiveContext.messages.length, systemPromptLength: effectiveSystemPrompt.length,
-          toolCount: effectiveTools.length, toolSchemaChars: JSON.stringify(effectiveTools).length,
-          estimatedContextTokens: assessed.evaluation.estimatedTokens }, 'Embedded first model request ready');
-      }
-      const debugAttributes = buildGenerationDebugAttributes({
-        stepIndex: modelRequestNumber,
-        modelRef: `${streamModel.provider}/${streamModel.id}`,
-        reasoning: options?.reasoning,
-        systemPrompt: effectiveSystemPrompt,
-        tools: effectiveTools,
-        messages: recordedContext.messages as unknown as Record<string, unknown>[],
-        contextBudget: assessed.evaluation,
-        promptCacheSnapshot,
-        promptCacheChanges,
-        interventions: {
-          prunedToolResults: projection.prunedToolResults,
-          prunedImages: projection.prunedImages,
-          loopWarningInjected: Boolean(loopGuard.injection),
-          transcriptRepaired: hygienicMessages !== sourceMessages,
-          hasReadAuthorization: Boolean(readAuthorization),
-          contextProjectionReason,
-        },
-      });
-      const stream = trackAiUsageStream(streamModel, {
-        operation: continuesAfterTool(effectiveContext.messages) ? 'agent.continue_after_tool' : 'agent.answer',
-        conversationId,
-        runId,
-        traceId: runId,
-        debugAttributes,
-      }, () => providerStreamFn(streamModel, effectiveContext, { ...options }), { context: recordedContext, reasoning: options?.reasoning });
-      return stream;
-    };
-    session.agent.streamFunction = loggingStreamFn;
+    session.agent.streamFunction = createTurnStreamPreflight({
+      agent: session.agent,
+      providerStreamFn: session.agent.streamFunction,
+      conversationId,
+      runId,
+      workspaceDir,
+      userMessage,
+      reused,
+      instructions,
+      promptCachePolicy,
+      compactionPolicy,
+      turnContextBlock: params.turnContextBlock,
+      turnPolicy: params.turnPolicy,
+      gatewayRunStartedMonotonic: params.gatewayRunStartedMonotonic,
+      runAbortSignal,
+      latency,
+      log,
+    });
     const turnStartedAtMs = Date.now();
     const activeSessionInput = isXopcDatabaseOpen() ? findSessionInputByRunId(conversationId, runId) : undefined;
     const restartContinuation = activeSessionInput?.restartContinuation;
@@ -815,293 +509,38 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       return undefined;
     })();
     const turnJournalSinceMs = activeSessionInput?.createdAtMs ?? lastPersistedUserTimestamp ?? turnStartedAtMs;
-    let policyStopped = false;
-    let policyCompleted = false;
-    let recoveringModel = params.resumeLastUserMessage === true || Boolean(params.recoveryMessage) || Boolean(restartContinuation);
-    const settledJournalToolCallIds = new Set<string>();
-    let policyStopReason: string | undefined;
-    let lengthRecoveryExhausted = false;
-    let browserStopped = false;
-    let browserNotice: string | undefined;
-    let autoTakeoverTriggered = false;
-    let browserUsedInTurn = false;
-    let browserClosedInTurn = false;
-    let lastBrowserTarget: 'builtin' | 'chrome' | undefined;
-    let lastBrowserObservation: BrowserObservation | undefined;
-    let lastBrowserUrl: string | undefined;
-    let connectionStopped = false;
-    let clarificationStopped = false;
-    let secretStopped = false;
-    let taskWaitStopped = false;
-    const isTaskCollaborationWaitSuspended = (): boolean => {
-      if (!isXopcDatabaseOpen()) return false;
-      const active = new TaskConversationRepository().resolveActiveExecutionSession(conversationId);
-      if (!active?.runId) return false;
-      const runs = new TaskRunRepository();
-      if (runs.get(active.runId)?.status !== 'waiting') return false;
-      return runs.listActiveWaits(active.taskId).some(
-        (wait) => wait.taskRunId === active.runId
-          && wait.kind === 'external_event'
-          && typeof (wait.condition as { collaborationEntryId?: unknown } | undefined)?.collaborationEntryId === 'string',
-      );
-    };
-    const pendingClarificationTools = new Map<string, { waitId?: string; kind?: string; reason: string }>();
-    const pendingSecretTools = new Set<string>();
-    const pauseForClarification = (toolCallId: string) => {
-      const wait = getActiveClarification(conversationId);
-      const reason = wait?.kind === 'approval' ? 'Approval required. This operation has not executed.' : 'User input required. This operation has not executed.';
-      pendingClarificationTools.set(toolCallId, { waitId: wait?.id, kind: wait?.kind, reason });
-      clarificationStopped = true;
-      return { block: true as const, terminate: true, reason };
-    };
-    const pauseForSecret = (toolCallId: string) => {
-      const reason = 'Secret input required. This operation has not executed.';
-      pendingSecretTools.add(toolCallId);
-      secretStopped = true;
-      return { block: true as const, terminate: true, reason };
-    };
-    let sentVisibleMessage = false;
+    const state = createTurnExecutionState(
+      params.resumeLastUserMessage === true || Boolean(params.recoveryMessage) || Boolean(restartContinuation),
+    );
+    turnState = state;
     const needsVisibleReply = () => {
-      if (!params.requireVisibleReply || sentVisibleMessage || connectionStopped || clarificationStopped || secretStopped || browserStopped || taskWaitStopped) return false;
+      if (!params.requireVisibleReply || state.sentVisibleMessage || hasTurnSuspension(state)) return false;
       const reply = lastAssistantPlainText(session)?.trim();
       return lastAssistantMessage(session.agent.state.messages) === previousAssistant || !reply || reply === NO_REPLY;
     };
     params.turnPolicy?.reset();
-    const nativeBeforeTool = session.agent.beforeToolCall;
-    const nativeAfterTool = session.agent.afterToolCall;
-    const hostBeforeTool: NonNullable<typeof nativeBeforeTool> = async (context, signal) => {
-      const policyContext = externalPolicyContext(context, liveTools);
-      getExecutionAuthority()?.assertTool?.(policyContext.toolCall.name, policyContext.args);
-      if (!allowsExecutionTool(executionToolPolicy, policyContext.toolCall.name)) {
-        return { block: true, reason: 'Tool is outside this execution scope.' };
-      }
-      const currentToolPolicy = resolveExecutionToolPolicy(toolPolicyConversationId);
-      if (currentToolPolicy.revision !== executionToolPolicy.revision
-        || currentToolPolicy.readOnly !== executionToolPolicy.readOnly
-        || currentToolPolicy.assistantConversation !== executionToolPolicy.assistantConversation
-        || currentToolPolicy.taskExecution !== executionToolPolicy.taskExecution) {
-        policyStopped = true;
-        policyStopReason = 'Execution identity changed during the run';
-        quarantineReason = 'execution_identity_changed';
-        return { block: true, terminate: true, reason: 'Execution identity changed. Start a new turn with the current tool policy.' };
-      }
-      browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
-      if (browserStopped) return { block: true, reason: 'Waiting for the user to finish operating the browser.', terminate: true };
-      if (connectionStopped) return { block: true, reason: 'Waiting for the user to connect an app.', terminate: true };
-      if (clarificationStopped) return pauseForClarification(context.toolCall.id);
-      if (secretStopped) return pauseForSecret(context.toolCall.id);
-      if (taskWaitStopped) return { block: true, reason: 'Waiting for owner response on task question.', terminate: true };
-      const assistantContent = Array.isArray(context.assistantMessage?.content)
-        ? context.assistantMessage.content
-        : [];
-      const currentToolCallIndex = assistantContent.findIndex(
-        (block) => block.type === 'toolCall' && block.id === context.toolCall.id,
-      );
-      if (tools.some((t) => t.name === 'request_secret') && allowsExecutionTool(executionToolPolicy, 'request_secret')) {
-        const firstPausingSecretIndex = assistantContent.findIndex(
-          (block) =>
-            block.type === 'toolCall'
-            && block.name === 'request_secret'
-            && (block.arguments as Record<string, unknown> | undefined)?.value === undefined,
-        );
-        if (firstPausingSecretIndex !== -1) {
-          const firstPausingSecret = assistantContent[firstPausingSecretIndex] as { type: 'toolCall'; id: string };
-          if (context.toolCall.id !== firstPausingSecret.id) {
-            if (currentToolCallIndex > firstPausingSecretIndex) {
-              return pauseForSecret(context.toolCall.id);
-            }
-            return {
-              block: true,
-              reason: 'Complete the secret request before executing other tools in this turn.',
-            };
-          }
-        }
-      }
-      if (tools.some((t) => t.name === 'clarify') && allowsExecutionTool(executionToolPolicy, 'clarify')) {
-        const firstClarifyIndex = assistantContent.findIndex(
-          (block) => block.type === 'toolCall' && block.name === 'clarify',
-        );
-        if (firstClarifyIndex !== -1) {
-          const firstClarify = assistantContent[firstClarifyIndex] as { type: 'toolCall'; id: string };
-          if (context.toolCall.id !== firstClarify.id) {
-            if (currentToolCallIndex > firstClarifyIndex) {
-              return pauseForClarification(context.toolCall.id);
-            }
-            return {
-              block: true,
-              reason: 'Complete the clarification request before executing other tools in this turn.',
-            };
-          }
-        }
-      }
-      const decision = await params.turnPolicy?.beforeToolCall(policyContext, signal);
-      if (decision?.block) {
-        if (isClarificationSuspended(conversationId, runId)) return pauseForClarification(context.toolCall.id);
-        if (isSecretRequestSuspended(conversationId, runId)) return pauseForSecret(context.toolCall.id);
-        policyStopped ||= decision.terminate === true;
-        if (decision.terminate) policyStopReason = decision.reason;
-        return decision;
-      }
-      const tool = liveTools.get(context.toolCall.name);
-      const metadata = tool && getXopcToolMetadata(tool);
-      const sideEffectLevel = classifyToolSideEffect(context.toolCall.name, context.args, metadata);
-      const readOnly = sideEffectLevel === 'read_only';
-      const repairPublication = ['acceptance_repair', 'model_failure'].includes(params.recoveryReason ?? '')
-        && context.toolCall.name === 'publish_artifacts';
-      if (recoveringModel && !readOnly && !repairPublication && isXopcDatabaseOpen() && transcriptRuntime.persistent) {
-        const recorded = findCompletedToolJournalEntry({
-          conversationId,
-          transcriptId: transcriptRuntime.transcriptId,
-          toolName: context.toolCall.name,
-          args: context.args,
-          sinceMs: turnJournalSinceMs,
-        });
-        if (recorded) {
-          return {
-            block: true,
-            reason: `This operation already completed before recovery. Do not execute it again. Use its recorded result and continue the remaining work:\n${JSON.stringify(recorded.result ?? {}).slice(0, 8000)}`,
-          };
-        }
-      }
-      if (context.toolCall.name !== 'read_file') {
-        const scoped = await instructions.forTool(context.toolCall.name, context.args);
-        if (scoped) return { block: true, reason: `${scoped}\n\nApply these instructions, then retry the operation.` };
-      }
-      if (!decision?.block && isXopcDatabaseOpen() && transcriptRuntime.persistent) {
-        const preWorkspaceRev = sideEffectLevel === 'reconcilable' || sideEffectLevel === 'irreversible'
-          ? await readWorkspaceRevision(workspaceDir).catch(() => undefined)
-          : undefined;
-        try {
-          beginToolExecutionJournal({
-            conversationId,
-            transcriptId: transcriptRuntime.transcriptId,
-            runId,
-            toolCallId: context.toolCall.id,
-            toolName: context.toolCall.name,
-            args: context.args,
-            sideEffectLevel,
-            preWorkspaceRev,
-          });
-        } catch (err) {
-          log.warn({ err, conversationId, runId, toolCallId: context.toolCall.id }, 'Failed to write tool execution journal start entry');
-        }
-      }
-      return decision;
-    };
-    const hostAfterTool: NonNullable<typeof nativeAfterTool> = async (context, signal) => {
-      browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
-      const isBrowserTool = context.toolCall.name === 'browser';
-      if (browserStopped && isBrowserTool) {
-        const details = context.result.details as { reason?: string } | undefined;
-        if (typeof details?.reason === 'string') browserNotice = details.reason.slice(0, 500);
-      }
-      if (isBrowserTool) {
-        const args = context.args as { action?: unknown; browserTarget?: unknown } | undefined;
-        const action = typeof args?.action === 'string' ? args.action : undefined;
-        const details = context.result.details as {
-          closed?: boolean;
-          receipt?: { observation?: BrowserObservation };
-          error?: { observation?: BrowserObservation };
-        } | undefined;
-        const isClosed = (action === 'close' || details?.closed === true) && !context.isError;
-        if (isClosed) {
-          browserClosedInTurn = true;
-        } else {
-          browserUsedInTurn = true;
-          browserClosedInTurn = false;
-          if (args?.browserTarget === 'builtin' || args?.browserTarget === 'chrome') {
-            lastBrowserTarget = args.browserTarget;
-          }
-          const obs = details?.receipt?.observation ?? details?.error?.observation;
-          if (obs) {
-            lastBrowserObservation = obs;
-            if (obs.url) lastBrowserUrl = obs.url;
-          }
-        }
-      } else if (context.toolCall.name === 'delegate_subagent') {
-        const args = context.args as { mode?: unknown; browserTarget?: unknown } | undefined;
-        if (args?.mode === 'browser') {
-          browserUsedInTurn = true;
-          browserClosedInTurn = false;
-          if (args.browserTarget === 'builtin' || args.browserTarget === 'chrome') {
-            lastBrowserTarget = args.browserTarget;
-          }
-          const details = context.result.details as { hostFacts?: { finalUrl?: string } } | undefined;
-          if (details?.hostFacts?.finalUrl) lastBrowserUrl = details.hostFacts.finalUrl;
-        }
-      }
-      connectionStopped ||= isConnectionSuspended(conversationId, runId);
-      clarificationStopped ||= isClarificationSuspended(conversationId, runId);
-      secretStopped ||= isSecretRequestSuspended(conversationId, runId);
-      if (!context.isError && (context.toolCall.name === 'task_collaboration' || context.toolCall.name === 'xopc_use')) {
-        taskWaitStopped ||= isTaskCollaborationWaitSuspended();
-      }
-      const effectiveSignal = signal?.aborted ? signal : runAbortSignal;
-      const scoped = effectiveSignal.aborted
-        ? ''
-        : context.toolCall.name === 'read_file' ? await instructions.forTool(context.toolCall.name, context.args) : '';
-      const detailsObj = context.result.details as { status?: unknown; ok?: unknown; exitCode?: unknown } | undefined;
-      const normalizedError = context.isError
-        || detailsObj?.ok === false
-        || (typeof detailsObj?.exitCode === 'number' && detailsObj.exitCode !== 0)
-        || ['failed', 'timed_out', 'blocked', 'error'].includes(String(detailsObj?.status ?? ''));
-      const checked = {
-        result: { ...context.result, content: [...context.result.content] },
-        isError: normalizedError,
-      };
-      if (scoped) checked.result.content.unshift({ type: 'text', text: scoped });
-      const afterPolicyResult = await params.turnPolicy?.afterToolCall({
-        ...externalPolicyContext(context, liveTools),
-        result: checked.result,
-        isError: checked.isError,
-      });
-      if (afterPolicyResult && typeof afterPolicyResult === 'object' && afterPolicyResult.appendText?.trim()) {
-        checked.result = {
-          ...checked.result,
-          content: [...checked.result.content, { type: 'text', text: afterPolicyResult.appendText.trim() }],
-        };
-      }
-      if (isXopcDatabaseOpen() && transcriptRuntime.persistent) {
-        settledJournalToolCallIds.add(context.toolCall.id);
-        try {
-          settleToolExecutionJournal({
-            conversationId,
-            transcriptId: transcriptRuntime.transcriptId,
-            toolCallId: context.toolCall.id,
-            status: checked.isError ? 'failed' : 'completed',
-            result: checked.isError ? undefined : checked.result.content,
-            error: checked.isError ? JSON.stringify(checked.result.content).slice(0, 2000) : undefined,
-          });
-        } catch (err) {
-          log.warn({ err, conversationId, runId, toolCallId: context.toolCall.id }, 'Failed to settle tool execution journal entry');
-        }
-      }
-      return { ...checked.result, isError: checked.isError };
-    };
-    // Keep pi's MCP readiness and result hooks alongside the per-turn host policy.
-    const beforeTool: NonNullable<typeof nativeBeforeTool> = async (context, signal) => {
-      const decision = await hostBeforeTool(context, signal);
-      if (decision?.block || isNestedCodemodePolicy(context)) return decision;
-      return await nativeBeforeTool?.(context, signal) ?? decision;
-    };
-    const afterTool: NonNullable<typeof nativeAfterTool> = async (context, signal) => {
-      const checked = await hostAfterTool(context, signal);
-      if (isNestedCodemodePolicy(context)) return checked;
-      const native = await nativeAfterTool?.({ ...context,
-        result: { ...context.result, ...checked }, isError: checked?.isError ?? context.isError,
-      }, signal);
-      return native ? { ...checked, ...native } : checked;
-    };
-    session.agent.beforeToolCall = beforeTool;
-    session.agent.afterToolCall = afterTool;
-    restoreToolHooks = () => {
-      if (session.agent.beforeToolCall === beforeTool) session.agent.beforeToolCall = nativeBeforeTool;
-      if (session.agent.afterToolCall === afterTool) session.agent.afterToolCall = nativeAfterTool;
-    };
+    restoreToolHooks = installTurnToolHooks({
+      agent: session.agent,
+      conversationId,
+      toolPolicyConversationId,
+      runId,
+      workspaceDir,
+      tools,
+      liveTools,
+      executionToolPolicy,
+      transcriptRuntime,
+      turnPolicy: params.turnPolicy,
+      recoveryReason: params.recoveryReason,
+      instructions,
+      turnJournalSinceMs,
+      runAbortSignal,
+      state,
+      log,
+    });
     const baseFinishTurn = session.agent.finishTurn;
     session.agent.finishTurn = async (context, signal): Promise<AgentTurnDecision | undefined> => {
-      browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
-      if (browserStopped) {
+      state.browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
+      if (state.browserStopped) {
         runLease?.setAcceptingSteers(false);
         return { action: 'end' };
       }
@@ -1113,14 +552,16 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       if (context.message && isRecoverableLengthForModel(context.message, resolvedModel)
         && recoveryState.interruptedAttempts >= 1) {
         log.warn({ conversationId, runId }, 'Stopping after the bounded truncated-response recovery attempt');
-        lengthRecoveryExhausted = true;
+        state.lengthRecoveryExhausted = true;
         runLease?.setAcceptingSteers(false);
         return { action: 'end' };
       }
-      if (!clarificationStopped && !secretStopped && !taskWaitStopped) policyStopped ||= params.turnPolicy?.shouldStopAfterTurn(context) ?? false;
-      policyCompleted ||= policyStopped && params.turnPolicy?.stopReason?.() === 'completed';
-      if (policyStopped) policyStopReason ??= 'Agent execution policy stopped before completion';
-      if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || taskWaitStopped) {
+      if (!state.clarificationStopped && !state.secretStopped && !state.taskWaitStopped) {
+        state.policyStopped ||= params.turnPolicy?.shouldStopAfterTurn(context) ?? false;
+      }
+      state.policyCompleted ||= state.policyStopped && params.turnPolicy?.stopReason?.() === 'completed';
+      if (state.policyStopped) state.policyStopReason ??= 'Agent execution policy stopped before completion';
+      if (hasTurnStopOrSuspension(state)) {
         runLease?.setAcceptingSteers(false);
         return { action: 'end' };
       }
@@ -1133,47 +574,46 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       return undefined;
     };
 
-    const executedToolCallIds = new Set<string>();
     const retryRecoveryOptions = {
       maxProviderAbortContinues: 3,
       allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS,
       allowAcknowledgedFailedTools: true,
       allowSupersededAbortedTurns: true,
-      wasToolExecuted: (toolCallId: string) => executedToolCallIds.has(toolCallId),
+      wasToolExecuted: (toolCallId: string) => state.executedToolCallIds.has(toolCallId),
     };
     unsubscribe = subscribeEmbeddedSessionEvents(session, (event) => {
       if (event.type === 'agent_start') runLease?.setAcceptingSteers(true);
       if (event.type === 'agent_end') runLease?.setAcceptingSteers(false);
       const delta = event.type === 'message_update' ? event.assistantMessageEvent : undefined;
-      if (!firstModelDeltaSeen && currentModelRequestAt !== undefined && firstModelRequestAt !== undefined
+      if (!firstModelDeltaSeen && latency.currentModelRequestAt !== undefined && latency.firstModelRequestAt !== undefined
         && (delta?.type === 'text_delta' || delta?.type === 'thinking_delta' || delta?.type === 'toolcall_delta')
         && delta.delta.length > 0) {
         firstModelDeltaSeen = true;
         const now = performance.now();
-        const latency = {
-          modelFirstDeltaMs: now - currentModelRequestAt,
-          firstRequestToDeltaMs: now - firstModelRequestAt,
+        const deltaLatency = {
+          modelFirstDeltaMs: now - latency.currentModelRequestAt,
+          firstRequestToDeltaMs: now - latency.firstModelRequestAt,
         };
-        recordTraceLatency(latency);
-        log.info({ conversationId, runId, phase: 'first_model_delta', ...latency,
-          modelRequestNumber, deltaType: delta.type }, 'Embedded first model content delta received');
+        recordTraceLatency(deltaLatency);
+        log.info({ conversationId, runId, phase: 'first_model_delta', ...deltaLatency,
+          modelRequestNumber: latency.modelRequestNumber, deltaType: delta.type }, 'Embedded first model content delta received');
       }
-      if (!firstModelTextSeen && firstModelRequestAt !== undefined && currentModelRequestAt !== undefined && event.type === 'message_update'
+      if (!firstModelTextSeen && latency.firstModelRequestAt !== undefined && latency.currentModelRequestAt !== undefined && event.type === 'message_update'
         && event.assistantMessageEvent?.type === 'text_delta' && event.assistantMessageEvent.delta.trim()) {
         firstModelTextSeen = true;
         const textSeenAt = performance.now();
-        recordTraceLatency({ modelFirstTextMs: textSeenAt - currentModelRequestAt,
-          firstRequestToTextMs: textSeenAt - firstModelRequestAt, modelRequestNumber });
-        log.info({ conversationId, runId, modelRef: latencyModelRef, thinking: latencyReasoning ?? 'off',
-          phase: 'first_model_text', modelFirstTextMs: textSeenAt - currentModelRequestAt,
-          firstRequestToTextMs: textSeenAt - firstModelRequestAt, modelRequestNumber },
+        recordTraceLatency({ modelFirstTextMs: textSeenAt - latency.currentModelRequestAt,
+          firstRequestToTextMs: textSeenAt - latency.firstModelRequestAt, modelRequestNumber: latency.modelRequestNumber });
+        log.info({ conversationId, runId, modelRef: latency.latencyModelRef, thinking: latency.latencyReasoning ?? 'off',
+          phase: 'first_model_text', modelFirstTextMs: textSeenAt - latency.currentModelRequestAt,
+          firstRequestToTextMs: textSeenAt - latency.firstModelRequestAt, modelRequestNumber: latency.modelRequestNumber },
         'Embedded first response text ready');
       }
       if (event.type === 'message_end' && event.message.role === 'assistant') {
         recordLlmRetryOutcome(requestRetryBudget, event.message.stopReason);
         recordPromptCacheTouch(conversationId, resolvedModel, event.message.usage);
         if (event.message.stopReason === 'error' || event.message.stopReason === 'aborted') {
-          log.warn({ conversationId, runId, modelRef: latencyModelRef, modelRequestNumber,
+          log.warn({ conversationId, runId, modelRef: latency.latencyModelRef, modelRequestNumber: latency.modelRequestNumber,
             phase: 'model_request_end', stopReason: event.message.stopReason,
             errorMessage: event.message.errorMessage, hostSignalAborted: runAbortSignal.aborted,
             ...(runAbortSignal.aborted ? { terminationReason: resolveAgentAbortReason(runAbortSignal.reason) } : {}),
@@ -1181,17 +621,17 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         }
       }
       if (event.type === 'tool_execution_start' && event.toolCallId) {
-        executedToolCallIds.add(event.toolCallId);
+        state.executedToolCallIds.add(event.toolCallId);
       }
       if (event.type === 'tool_execution_end') {
-        if (event.toolName === 'send_message' && !event.isError) sentVisibleMessage = true;
+        if (event.toolName === 'send_message' && !event.isError) state.sentVisibleMessage = true;
         if (
           event.toolCallId
-          && !settledJournalToolCallIds.has(event.toolCallId)
+          && !state.settledJournalToolCallIds.has(event.toolCallId)
           && isXopcDatabaseOpen()
           && transcriptRuntime.persistent
         ) {
-          settledJournalToolCallIds.add(event.toolCallId);
+          state.settledJournalToolCallIds.add(event.toolCallId);
           try {
             settleToolExecutionJournal({
               conversationId,
@@ -1211,18 +651,18 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       // pi skips afterToolCall for blocked calls. Normalize their public result and
       // shared message before AgentSession appends it to the transcript.
       if (event.type === 'tool_execution_end') {
-        const pending = pendingClarificationTools.get(event.toolCallId);
+        const pending = state.pendingClarificationTools.get(event.toolCallId);
         if (pending) {
           event.isError = false;
           event.result.content = [{ type: 'text', text: pending.reason }];
           event.result.details = { status: 'waiting', kind: pending.kind, waitId: pending.waitId };
-        } else if (pendingSecretTools.has(event.toolCallId)) {
+        } else if (state.pendingSecretTools.has(event.toolCallId)) {
           event.isError = false;
           event.result.content = [{ type: 'text', text: 'Secret input required. This operation has not executed.' }];
           event.result.details = { status: 'waiting' };
         }
       } else if ((event.type === 'message_start' || event.type === 'message_end') && event.message.role === 'toolResult') {
-        const pending = pendingClarificationTools.get(event.message.toolCallId);
+        const pending = state.pendingClarificationTools.get(event.message.toolCallId);
         if (pending) {
           event.message.isError = false;
           event.message.content = [{ type: 'text', text: pending.reason }];
@@ -1231,12 +671,12 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             ...(pending.kind !== undefined ? { kind: pending.kind } : {}),
             ...(pending.waitId !== undefined ? { waitId: pending.waitId } : {}),
           };
-          if (event.type === 'message_end') pendingClarificationTools.delete(event.message.toolCallId);
-        } else if (pendingSecretTools.has(event.message.toolCallId)) {
+          if (event.type === 'message_end') state.pendingClarificationTools.delete(event.message.toolCallId);
+        } else if (state.pendingSecretTools.has(event.message.toolCallId)) {
           event.message.isError = false;
           event.message.content = [{ type: 'text', text: 'Secret input required. This operation has not executed.' }];
           event.message.details = { status: 'waiting' };
-          if (event.type === 'message_end') pendingSecretTools.delete(event.message.toolCallId);
+          if (event.type === 'message_end') state.pendingSecretTools.delete(event.message.toolCallId);
         }
       }
       params.onAgentEvent?.(event);
@@ -1270,60 +710,19 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         }, async () => {
           // The timeout wrapper defers this callback to a microtask.
           if (runAbortSignal.aborted) return;
-          const connectionResume = getConnectionResumeInput(conversationId, runId) ?? getMcpSetupResumeInput(conversationId, runId);
-          const clarificationResume = getClarificationResumeInput(conversationId, runId);
-          const secretResume = getSecretResumeInput(conversationId, runId);
-          const browserResume = getBrowserResumeInput(conversationId, runId);
           const onRetryScheduled = (attempt: number, maxAttempts: number) => onEvent?.({
             type: 'progress', runId, stage: 'model_retry', message: 'Reconnecting to the AI service',
             completed: attempt, total: maxAttempts,
           });
           const messagesBeforeRequest = new Set(session.agent.state.messages);
-          const initialRequest = async () => {
-            if (connectionResume) {
-              await session.sendCustomMessage({ customType: 'connection_resume', content: connectionResume.content, display: false }, { triggerTurn: true });
-            } else if (clarificationResume) {
-              await session.sendCustomMessage({ customType: 'clarification_resume', content: clarificationResume.content, display: false }, { triggerTurn: true });
-            } else if (secretResume) {
-              await session.sendCustomMessage({ customType: 'secret_resume', content: secretResume.content, display: false }, { triggerTurn: true });
-            } else if (browserResume) {
-              await session.sendCustomMessage({ customType: 'browser_resume', content: browserResume.content, display: false }, { triggerTurn: true });
-            } else if (params.recoveryMessage && !params.resumeLastUserMessage) {
-              const repair = ['acceptance_repair', 'model_failure'].includes(params.recoveryReason ?? '');
-              if (!canResumeAfterModelFailure(session.agent.state.messages, {
-                ...(repair ? { allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS } : {}),
-                ...(repair || params.recoveryReason === 'process_restart' ? { allowMissingReadTools: RESUMABLE_MISSING_READ_TOOLS } : {}),
-              })) throw new Error('Cannot resume because a tool outcome is unconfirmed');
-              await session.sendCustomMessage({ customType: 'task_continuation', content: params.recoveryMessage, display: false }, { triggerTurn: true });
-            } else if (restartContinuation) {
-              const promptText = userMessageToPromptText(userMessage).trim();
-              const lastUser = session.agent.state.messages.findLast((item) => item.role === 'user');
-              const alreadyPersisted = Boolean(lastUser && userMessageToPromptText(lastUser).trim() === promptText);
-              if (alreadyPersisted) {
-                const continuationText = restartContinuation.recoveryNote
-                  ?? 'The Gateway restarted cleanly while this turn was in progress. Continue from confirmed tool results without repeating completed operations.';
-                await session.sendCustomMessage(
-                  { customType: 'restart_continuation', content: continuationText, display: false },
-                  { triggerTurn: true },
-                );
-              } else {
-                const images = params.images ?? [];
-                await session.prompt(userMessageToPromptText(userMessage), images.length > 0 ? { images } : undefined);
-              }
-            } else if (params.resumeLastUserMessage) {
-              await session.agent.continue();
-            } else {
-              const text = userMessageToPromptText(userMessage);
-              const images = params.images ?? [];
-              const input = isXopcDatabaseOpen()
-                ? findSessionInputByRunId(conversationId, runId) : undefined;
-              if (isNaturalVoiceDelegation(input)) {
-                await session.sendCustomMessage({ customType: VOICE_AGENT_INSTRUCTION_TYPE, content: text, display: false }, { triggerTurn: true });
-              } else {
-                await session.prompt(text, images.length > 0 ? { images } : undefined);
-              }
-            }
-          };
+          const initialDispatcher = createTurnInitialDispatcher({
+            session,
+            conversationId,
+            runId,
+            userMessage,
+            params,
+            restartContinuation,
+          });
           const shouldCaptureWorkspaceCheckpoint = Boolean(
             workspaceDir
             && !transcriptRuntime.runtimeId.includes(':side-chat:')
@@ -1345,7 +744,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             beforeCheckpointCaptured = Boolean(before);
           }
           try {
-            await initialRequest();
+            await initialDispatcher.dispatch();
             await session.agent.waitForIdle();
           } catch (error) {
             runAbortSignal.throwIfAborted();
@@ -1354,36 +753,35 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               conversationId, log, signal: runAbortSignal, budget: requestRetryBudget,
               initialError: error, onRetryScheduled,
               retryRequest: async () => {
-                const submitted = params.resumeLastUserMessage || params.recoveryMessage || restartContinuation || connectionResume || clarificationResume || secretResume || browserResume
+                const submitted = initialDispatcher.hasResumeInput
                   || session.agent.state.messages.some(message => message.role === 'user' && !messagesBeforeRequest.has(message));
                 // An OAuth preflight may fail before prompt() appends the input.
                 if (submitted) await session.agent.continue();
-                else await initialRequest();
+                else await initialDispatcher.dispatch();
               },
-              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped,
-              onRetry: () => { recoveringModel = true; },
+              shouldRetry: () => !hasTurnStopOrSuspension(state),
+              onRetry: () => { state.recoveringModel = true; },
             });
           }
-          clarificationStopped ||= isClarificationSuspended(conversationId, runId);
-          secretStopped ||= isSecretRequestSuspended(conversationId, runId);
-          browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
+          state.clarificationStopped ||= isClarificationSuspended(conversationId, runId);
+          state.secretStopped ||= isSecretRequestSuspended(conversationId, runId);
+          state.browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
           while (
             !runAbortSignal.aborted
-            && !policyStopped && !connectionStopped && !clarificationStopped
-            && !secretStopped && !browserStopped && !taskWaitStopped
+            && !hasTurnStopOrSuspension(state)
             && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)
             && (session.getSteeringMessages?.().length ?? 0) > 0
           ) {
             await session.agent.continue();
             await session.agent.waitForIdle();
-            clarificationStopped ||= isClarificationSuspended(conversationId, runId);
-            secretStopped ||= isSecretRequestSuspended(conversationId, runId);
-            browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
+            state.clarificationStopped ||= isClarificationSuspended(conversationId, runId);
+            state.secretStopped ||= isSecretRequestSuspended(conversationId, runId);
+            state.browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
           }
           runLease?.setAcceptingSteers(false);
-          if (connectionStopped || clarificationStopped || secretStopped || browserStopped || taskWaitStopped) return;
+          if (hasTurnSuspension(state)) return;
           const recoverSettledTurn = async () => {
-            if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || taskWaitStopped) return;
+            if (hasTurnStopOrSuspension(state)) return;
             await maybeRetryTurnAfterTransientLlmFailure(session.agent, {
               ...retryRecoveryOptions,
               conversationId,
@@ -1391,34 +789,33 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               signal: runAbortSignal,
               budget: requestRetryBudget,
               onRetryScheduled,
-              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped,
-              onRetry: () => { recoveringModel = true; },
+              shouldRetry: () => !hasTurnStopOrSuspension(state),
+              onRetry: () => { state.recoveringModel = true; },
             });
-            if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || taskWaitStopped) return;
+            if (hasTurnStopOrSuspension(state)) return;
             const recovered = await maybeRecoverInterruptedContext({
               agent: session.agent,
               model: resolvedModel,
               conversationId,
               transcriptRuntime,
               policy: compactionPolicy,
-              systemPrompt: [systemPrompt, rootInstructions, getSessionInteractionPolicy(toolPolicyConversationId).mode === 'plan' ? PLAN_MODE_INSTRUCTIONS : ''].filter(Boolean).join('\n\n'),
+              systemPrompt: effectiveTurnSystemPrompt,
               abortSignal: runAbortSignal,
               onEvent,
               recoveryState,
-              onContextRecovered: () => { useAuthoritativeProjection = true; recoveringModel = true; },
+              onContextRecovered: () => { useAuthoritativeProjection = true; state.recoveringModel = true; },
             });
             if (recovered) await maybeRetryTurnAfterTransientLlmFailure(session.agent, {
               ...retryRecoveryOptions,
               conversationId, log, signal: runAbortSignal,
               budget: requestRetryBudget,
               onRetryScheduled,
-              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped,
-              onRetry: () => { recoveringModel = true; },
+              shouldRetry: () => !hasTurnStopOrSuspension(state),
+              onRetry: () => { state.recoveringModel = true; },
             });
           };
           await recoverSettledTurn();
-          const hasEmptyVisibleReply = !sentVisibleMessage && !connectionStopped && !clarificationStopped
-            && !secretStopped && !browserStopped && !taskWaitStopped
+          const hasEmptyVisibleReply = !state.sentVisibleMessage && !hasTurnSuspension(state)
             && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)
             && (lastAssistantMessage(session.agent.state.messages) === previousAssistant
               || !lastAssistantPlainText(session)?.trim()
@@ -1449,7 +846,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               onEvent?.({ type: 'message_end', runId, message: synthesized });
             }
           }
-          if (needsVisibleReply() && !policyStopped
+          if (needsVisibleReply() && !state.policyStopped
             && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent)
             && !isAssistantTurnAborted(session.agent)) {
             await session.sendCustomMessage({
@@ -1469,109 +866,34 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         },
       );
 
-      if (
-        !browserStopped
-        && browserUsedInTurn
-        && !browserClosedInTurn
-        && !connectionStopped
-        && !clarificationStopped
-        && !secretStopped
-        && !taskWaitStopped
-        && !policyStopped
-        && !runAbortSignal.aborted
-        && !isAssistantTurnFailed(session.agent)
-        && !isAssistantTurnAborted(session.agent)
-      ) {
-        const assistantText = lastAssistantPlainText(session)?.trim() ?? '';
-        const barrier = detectBrowserTakeoverBarrier(lastBrowserObservation);
-        const assistantAskedForTakeover = detectAssistantTakeoverIntent(assistantText);
-        const blockedByBarrier = Boolean(barrier) && detectAssistantBarrierBlocker(assistantText);
-        if (assistantAskedForTakeover || blockedByBarrier) {
-          const browserTool = liveTools.get('browser');
-          if (browserTool) {
-            const preferZh = assistantText ? /[\u4e00-\u9fff]/.test(assistantText) : true;
-            const category = barrier?.category ?? inferTakeoverCategory({
-              reason: assistantText,
-              url: lastBrowserObservation?.url ?? lastBrowserUrl,
-              observation: lastBrowserObservation,
-            });
-            const reason = barrier
-              ? (preferZh ? barrier.defaultReasonZh : barrier.defaultReasonEn)
-              : (preferZh
-                ? '请在浏览器中完成当前操作，完成后点击「完成并交还」继续任务。'
-                : 'Complete the required step in the browser, then click "Done, hand back" to resume.');
-            try {
-              const autoTakeoverArgs = {
-                code: `await user.takeover(${JSON.stringify({ category, reason })});`,
-                ...(lastBrowserTarget ? { browserTarget: lastBrowserTarget } : {}),
-              };
-              await runWithEmbeddedExecutionSession(
-                conversationId,
-                () => browserTool.execute(
-                  `auto-takeover:${runId}`,
-                  autoTakeoverArgs,
-                  runAbortSignal,
-                ),
-                runId,
-              );
-              if (isBrowserAssistanceSuspended(conversationId, runId)) {
-                browserStopped = true;
-                autoTakeoverTriggered = true;
-                browserNotice = reason;
-                log.info(
-                  { conversationId, runId, category, assistantAskedForTakeover, barrierDetected: Boolean(barrier) },
-                  'Auto-triggered browser takeover to keep live session open',
-                );
-              }
-            } catch (err) {
-              log.warn({ err, conversationId, runId }, 'Auto-triggered browser takeover failed');
-            }
-          }
-        }
-      }
-
-      if (browserStopped) {
-        const wait = browserAssistance(conversationId);
-        browserNotice ??= wait?.checkpoint.reason.slice(0, 500);
-        const existingReply = lastAssistantPlainText(session)?.trim();
-        const manualTakeover = Boolean(
-          wait?.toolCallId.startsWith('managed-takeover:') || wait?.toolCallId.startsWith('embedded-takeover:'),
-        );
-        if (!manualTakeover && (!autoTakeoverTriggered || !existingReply)) {
-          const preferZh = existingReply
-            ? /[\u4e00-\u9fff]/.test(existingReply)
-            : !browserNotice || /[\u4e00-\u9fff]/.test(browserNotice);
-          const text = formatTakeoverNotice({
-            category: wait?.checkpoint.category,
-            reason: browserNotice,
-            url: wait?.checkpoint.url,
-            language: preferZh ? 'zh' : 'en',
-          });
-          const notice: AssistantMessage = { role: 'assistant', content: [{ type: 'text', text }],
-            api: resolvedModel.api, provider: resolvedModel.provider, model: resolvedModel.id,
-            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-            stopReason: 'stop', timestamp: Date.now() };
-          runner.piSm.appendMessage(notice);
-          session.agent.state.messages = [...session.agent.state.messages, notice];
-          onEvent?.({ type: 'message_start', runId, message: notice });
-          onEvent?.({ type: 'message_end', runId, message: notice });
-        }
-        runner.piSm.appendCustomEntry('browser_assistance_required', {
-          runId,
-          waitId: wait?.id,
-          ...(autoTakeoverTriggered ? { autoTriggered: true } : {}),
-        });
-      }
-      if (connectionStopped) runner.piSm.appendCustomEntry('connection_required', { runId, conversationId });
-      if (clarificationStopped) runner.piSm.appendCustomEntry('clarification_required', { runId, conversationId });
-      if (secretStopped) runner.piSm.appendCustomEntry('secret_request_required', { runId, conversationId });
+      await maybeAutoTriggerBrowserTakeover({
+        session,
+        liveTools,
+        conversationId,
+        runId,
+        runAbortSignal,
+        state,
+        log,
+      });
+      finalizeBrowserAssistanceNotice({
+        session,
+        piSm: runner.piSm,
+        resolvedModel,
+        conversationId,
+        runId,
+        state,
+        onEvent,
+      });
+      if (state.connectionStopped) runner.piSm.appendCustomEntry('connection_required', { runId, conversationId });
+      if (state.clarificationStopped) runner.piSm.appendCustomEntry('clarification_required', { runId, conversationId });
+      if (state.secretStopped) runner.piSm.appendCustomEntry('secret_request_required', { runId, conversationId });
 
       const canFallbackAfterTurnFailure = () => {
         const trimmed = stripTrailingErrorAssistantMessages(session.agent.state.messages);
         const failedMessages = session.agent.state.messages.slice(trimmed.length);
         const hasExecutedFailedCall = failedMessages.some(message => message.role === 'assistant'
           && Array.isArray(message.content) && message.content.some(block =>
-            block.type === 'toolCall' && (!block.id || executedToolCallIds.has(block.id))));
+            block.type === 'toolCall' && (!block.id || state.executedToolCallIds.has(block.id))));
         return !hasExecutedFailedCall && canResumeAfterModelFailure(trimmed, {
           allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS,
           allowAcknowledgedFailedTools: true,
@@ -1593,9 +915,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           lastAssistantText: lastAssistantPlainText(session),
         };
       }
-      if ((policyStopped && !policyCompleted) || lengthRecoveryExhausted || lastAssistantMessage(session.agent.state.messages)?.stopReason === 'length') {
-        return { ok: false, retryable: false, errorMessage: policyStopReason ?? 'Assistant response was truncated before completion',
-          stopReason: policyStopped ? 'policy_limit' : 'response_truncated',
+      if ((state.policyStopped && !state.policyCompleted) || state.lengthRecoveryExhausted || lastAssistantMessage(session.agent.state.messages)?.stopReason === 'length') {
+        return { ok: false, retryable: false, errorMessage: state.policyStopReason ?? 'Assistant response was truncated before completion',
+          stopReason: state.policyStopped ? 'policy_limit' : 'response_truncated',
           lastAssistantText: lastAssistantPlainText(session) };
       }
       if (isAssistantTurnFailed(session.agent)) {
@@ -1640,12 +962,12 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       params.onTurnMessagesSynced?.([...session.agent.state.messages]);
       return {
         ok: true,
-        ...(browserStopped ? { stopReason: 'browser_assistance_required' as const }
-          : connectionStopped
+        ...(state.browserStopped ? { stopReason: 'browser_assistance_required' as const }
+          : state.connectionStopped
             ? { stopReason: 'connection_required' as const }
-            : clarificationStopped
+            : state.clarificationStopped
               ? { stopReason: 'clarification_required' as const }
-              : secretStopped
+              : state.secretStopped
                 ? { stopReason: 'secret_request_required' as const }
                 : {}),
         lastAssistantText: lastAssistantPlainText(session),
@@ -1691,8 +1013,11 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     }
     runner?.piSm.setActiveTurnId?.(null);
     runner?.piSm.setInterruptedByRestart?.(false);
-    if (quarantineReason) {
-      evictEmbeddedSessionRunner(transcriptRuntime.runtimeId, quarantineReason);
+    const effectiveQuarantineReason = quarantineReason === 'unsettled_after_timeout'
+      ? quarantineReason
+      : (turnState?.quarantineReason ?? quarantineReason);
+    if (effectiveQuarantineReason) {
+      evictEmbeddedSessionRunner(transcriptRuntime.runtimeId, effectiveQuarantineReason);
     }
     runner?.release();
   }

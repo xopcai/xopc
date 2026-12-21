@@ -1,6 +1,6 @@
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/index.js';
-import { memorySearchQuery, memorySearchText } from '../knowledge-memory/search-text.js';
+import { memorySearchQuery, memorySearchText } from './search-text.js';
 import type {
   IndexedMemoryDoc,
   MemoryDocKind,
@@ -202,6 +202,108 @@ export function getIndexedDoc(docId: string): IndexedMemoryDoc | undefined {
   return listIndexedDocs({ includeArchive: true }).find((doc) => doc.docId === docId);
 }
 
+export interface IndexedMemoryEntryRecord {
+  entryKey: string;
+  docId: string;
+  docKind: MemoryDocKind;
+  docTitle: string;
+  relPath: string;
+  scopeType: MemoryScopeType;
+  scopeId: string;
+  projectId?: string;
+  sectionTitle: string;
+  cleanText: string;
+  pinned: boolean;
+  isHardRule: boolean;
+  updatedAt: number;
+}
+
+export function listIndexedMemoryEntries(options?: {
+  agentId?: string;
+  projectId?: string;
+  onlyMatchingProject?: boolean;
+  kinds?: readonly MemoryDocKind[];
+  pinnedOrHardRuleOnly?: boolean;
+  includeArchive?: boolean;
+  limit?: number;
+}): IndexedMemoryEntryRecord[] {
+  if (!isXopcDatabaseOpen()) return [];
+  const db = getSqliteDatabase();
+  const limit = Math.max(1, Math.min(options?.limit ?? 30, 100));
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+
+  if (!options?.includeArchive) {
+    where.push("d.kind != 'archive'");
+  }
+  if (options?.kinds?.length) {
+    where.push(`d.kind IN (${options.kinds.map(() => '?').join(', ')})`);
+    params.push(...options.kinds);
+  }
+  if (options?.pinnedOrHardRuleOnly) {
+    where.push('(e.pinned = 1 OR e.is_hard_rule = 1)');
+  }
+  if (options?.agentId) {
+    where.push("(d.scope_type != 'agent' OR d.scope_id = ?)");
+    params.push(options.agentId);
+  }
+  if (options?.projectId) {
+    if (options.onlyMatchingProject) {
+      where.push("(d.scope_type = 'project' AND (d.project_id = ? OR d.scope_id = ?))");
+    } else {
+      where.push("(d.scope_type != 'project' OR d.project_id = ? OR d.scope_id = ?)");
+    }
+    params.push(options.projectId, options.projectId);
+  }
+  params.push(limit);
+
+  const sql = `
+    SELECT
+      e.entry_key,
+      e.doc_id,
+      e.section_title,
+      e.clean_text,
+      e.pinned,
+      e.is_hard_rule,
+      e.updated_at,
+      d.kind AS doc_kind,
+      d.title AS doc_title,
+      d.rel_path,
+      d.scope_type,
+      d.scope_id,
+      d.project_id
+    FROM memory_entries e
+    JOIN memory_docs d ON d.doc_id = e.doc_id
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY e.is_hard_rule DESC, e.pinned DESC, e.updated_at DESC
+    LIMIT ?
+  `;
+  const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    entryKey: String(row.entry_key),
+    docId: String(row.doc_id),
+    docKind: row.doc_kind as MemoryDocKind,
+    docTitle: String(row.doc_title ?? ''),
+    relPath: String(row.rel_path ?? ''),
+    scopeType: row.scope_type as MemoryScopeType,
+    scopeId: String(row.scope_id ?? ''),
+    ...(row.project_id ? { projectId: String(row.project_id) } : {}),
+    sectionTitle: String(row.section_title ?? ''),
+    cleanText: String(row.clean_text ?? ''),
+    pinned: Number(row.pinned ?? 0) === 1,
+    isHardRule: Number(row.is_hard_rule ?? 0) === 1,
+    updatedAt: Number(row.updated_at ?? 0),
+  }));
+}
+
+export function getIndexedMemoryEntryUpdatedAt(entryKey: string): number | undefined {
+  if (!isXopcDatabaseOpen()) return undefined;
+  const row = getSqliteDatabase()
+    .prepare('SELECT updated_at FROM memory_entries WHERE entry_key = ?')
+    .get(entryKey) as { updated_at?: number } | undefined;
+  return typeof row?.updated_at === 'number' ? row.updated_at : undefined;
+}
+
 export function searchMemoryEntries(
   query: string,
   options?: {
@@ -319,6 +421,7 @@ export function searchMemoryEntries(
       relPath: String(row.rel_path),
       scopeType: row.scope_type as MemoryScopeType,
       scopeId: String(row.scope_id ?? ''),
+      ...(row.project_id ? { projectId: String(row.project_id) } : {}),
       sectionTitle: String(row.section_title),
       entryDate,
       pinned,
@@ -327,6 +430,7 @@ export function searchMemoryEntries(
       sourceRef: row.source_ref ? String(row.source_ref) : undefined,
       cleanText: String(row.clean_text),
       rawText: String(row.raw_text),
+      updatedAt,
       bm25Score: Number(bm25Score.toFixed(4)),
       recencyScore: Number(recencyScore.toFixed(4)),
       frequencyScore: Number(frequencyScore.toFixed(4)),

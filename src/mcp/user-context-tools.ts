@@ -13,6 +13,11 @@ import {
   writeKnowledgeItem,
   type KnowledgeItem,
 } from '../knowledge-memory/index.js';
+import {
+  listIndexedMemoryEntries,
+  searchMemoryEntries,
+  type IndexedMemoryEntryRecord,
+} from '../memory-store/index-store.js';
 import { listCollaborationRules } from '../storage/sqlite/collaboration-rule-repository.js';
 import { getUserProfileSnapshot, listPriorityWindows, listUserGoals } from '../user-model/index.js';
 
@@ -31,6 +36,8 @@ const knowledgeSummarySchema = z.object({
   importance: z.number(),
   updatedAt: z.number(),
 });
+
+type KnowledgeSummary = z.infer<typeof knowledgeSummarySchema>;
 
 export const McpUserProfileOutput = z.object({
   profile: z.object({
@@ -107,7 +114,7 @@ function isAllowedByMcpProjects(item: KnowledgeItem, mcpProjectIds?: readonly st
   return item.scope.type === 'project' && Boolean(item.scope.id && mcpProjectIds.includes(item.scope.id));
 }
 
-function summarizeKnowledge(item: KnowledgeItem) {
+function summarizeKnowledge(item: KnowledgeItem): KnowledgeSummary {
   return {
     id: item.id,
     kind: item.kind,
@@ -117,6 +124,58 @@ function summarizeKnowledge(item: KnowledgeItem) {
     confidence: item.confidence,
     importance: item.importance,
     updatedAt: item.updatedAt,
+  };
+}
+
+function summarizeMemoryV2Entry(
+  entry: Pick<IndexedMemoryEntryRecord, 'entryKey' | 'docKind' | 'scopeType' | 'scopeId' | 'projectId' | 'cleanText' | 'sectionTitle' | 'pinned' | 'updatedAt'>,
+  mcpProjectIds?: readonly string[],
+): KnowledgeSummary | undefined {
+  if (['secret', 'regulated'].includes(inferMemorySensitivity(entry.cleanText))) return undefined;
+  const scopeType = entry.scopeType === 'project' ? 'project' : entry.scopeType === 'agent' ? 'agent' : 'global';
+  const scopeId = scopeType === 'project' ? (entry.projectId || entry.scopeId || undefined) : (entry.scopeId || undefined);
+  if (mcpProjectIds?.length) {
+    if (scopeType === 'project' && (!scopeId || !mcpProjectIds.includes(scopeId))) return undefined;
+    if (scopeType === 'agent') return undefined;
+  }
+  const kindMap: Record<IndexedMemoryEntryRecord['docKind'], string> = {
+    profile: 'workspace_fact',
+    project: 'project_fact',
+    topic: 'work_thread',
+    agent: 'task_lesson',
+    journal: 'episode',
+    archive: 'note',
+  };
+  return {
+    id: `v2:${entry.entryKey}`,
+    kind: kindMap[entry.docKind] ?? 'note',
+    scope: { type: scopeType as 'global' | 'agent' | 'workspace' | 'project' | 'session', ...(scopeId ? { id: scopeId } : {}) },
+    content: entry.cleanText.slice(0, 2000),
+    ...(entry.sectionTitle ? { snippet: `${entry.sectionTitle}: ${entry.cleanText}`.slice(0, 400) } : {}),
+    confidence: entry.pinned ? 0.95 : 0.85,
+    importance: entry.pinned ? 0.9 : 0.7,
+    updatedAt: entry.updatedAt,
+  };
+}
+
+function mergeMemorySummaries(
+  v2Items: KnowledgeSummary[],
+  v1Items: KnowledgeSummary[],
+  limit: number,
+) {
+  const merged: KnowledgeSummary[] = [];
+  const seen = new Set<string>();
+  for (const item of [...v2Items, ...v1Items]) {
+    const key = item.content.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+  }
+  const hasMore = merged.length > limit;
+  return {
+    items: merged.slice(0, limit),
+    hasMore,
+    ...(hasMore ? { truncated: true } : {}),
   };
 }
 
@@ -188,18 +247,22 @@ export function registerUserContextTools(dispatcher: CapabilityDispatcher): void
     output: McpKnowledgeListOutput,
     execute({ projectId, limit }, context) {
       context.assertCurrent?.();
+      const v2 = listIndexedMemoryEntries({
+        projectId,
+        onlyMatchingProject: Boolean(projectId),
+        limit: Math.min(100, limit * 3),
+      })
+        .map(entry => summarizeMemoryV2Entry(entry, context.mcpProjectIds))
+        .filter((item): item is KnowledgeSummary => Boolean(item));
       const raw = listKnowledgeItems({
         statuses: ['active'],
         scope: projectId ? { type: 'project', id: projectId } : undefined,
         limit: limit * 2,
       });
-      const safe = raw.filter(item => isSafeForExternalMcp(item) && isAllowedByMcpProjects(item, context.mcpProjectIds));
-      const hasMore = safe.length > limit;
-      return {
-        items: safe.slice(0, limit).map(summarizeKnowledge),
-        hasMore,
-        ...(hasMore ? { truncated: true } : {}),
-      };
+      const v1 = raw
+        .filter(item => isSafeForExternalMcp(item) && isAllowedByMcpProjects(item, context.mcpProjectIds))
+        .map(summarizeKnowledge);
+      return mergeMemorySummaries(v2, v1, limit);
     },
   }));
 
@@ -215,6 +278,10 @@ export function registerUserContextTools(dispatcher: CapabilityDispatcher): void
     output: McpKnowledgeSearchOutput,
     execute({ query, projectId, limit }, context) {
       context.assertCurrent?.();
+      const v2 = searchMemoryEntries(query, { projectId, limit: Math.min(60, limit * 3) })
+        .filter(hit => !projectId || hit.scopeType !== 'agent')
+        .map(hit => summarizeMemoryV2Entry(hit, context.mcpProjectIds))
+        .filter((item): item is KnowledgeSummary => Boolean(item));
       const raw = searchKnowledgeItems({
         query,
         context: {
@@ -230,13 +297,12 @@ export function registerUserContextTools(dispatcher: CapabilityDispatcher): void
         },
         limit: limit * 2,
       });
-      const safe = raw.filter(item => isSafeForExternalMcp(item) && isAllowedByMcpProjects(item, context.mcpProjectIds));
-      const hasMore = safe.length > limit;
+      const v1 = raw
+        .filter(item => isSafeForExternalMcp(item) && isAllowedByMcpProjects(item, context.mcpProjectIds))
+        .map(summarizeKnowledge);
       return {
         query,
-        items: safe.slice(0, limit).map(summarizeKnowledge),
-        hasMore,
-        ...(hasMore ? { truncated: true } : {}),
+        ...mergeMemorySummaries(v2, v1, limit),
       };
     },
   }));

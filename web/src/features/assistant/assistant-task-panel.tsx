@@ -9,7 +9,7 @@ import { TASK_DETAIL_MODAL_PARAM, taskDetailModalHref } from '@/features/tasks/t
 import { messages } from '@/i18n/messages';
 import { formatMediumDateTime } from '@/lib/date-formatters';
 import { cn } from '@/lib/cn';
-import { preloadTaskDetailPage } from '@/lib/route-preload';
+import { preloadTaskDetailView } from '@/lib/route-preload';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import {
   completePendingAssistantAvatarFlight,
@@ -107,7 +107,7 @@ function WorkRow({ item, zh, scope, personalHref, dateInHeading, onNavigate }: {
   return <div className="flex min-w-0 items-center gap-1">
     <Link to={taskDetailModalHref(personalHref, item.id)}
       state={{ taskPreview: { id: item.id, title: item.title }, focusTaskResults: result ? item.id : undefined }}
-      onPointerEnter={preloadTaskDetailPage} onFocus={preloadTaskDetailPage} onClick={onNavigate}
+      onPointerEnter={preloadTaskDetailView} onFocus={preloadTaskDetailView} onClick={onNavigate}
       className={cn(className, 'flex-1 active:bg-surface-hover')}>{body}</Link>
     {artifact ? <button type="button" title={artifact.title} aria-label={`${zh ? '打开' : 'Open'} ${artifact.title}`}
       className="grid size-8 shrink-0 place-items-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"

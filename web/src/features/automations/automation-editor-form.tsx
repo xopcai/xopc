@@ -1,10 +1,8 @@
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useMemo, type Dispatch, type SetStateAction } from 'react';
 
-import { DateTimePicker } from '@/components/ui/date-time-picker';
 import { FormField as Field } from '@/components/ui/form-field';
 import { Select, SelectOption } from '@/components/ui/popover-select';
-import { TimePicker } from '@/components/ui/time-picker';
 import { AiTextAssistButton } from '@/features/ai-assist/ai-text-assist-button';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
 import { ModelSelector } from '@/features/chat/model/model-selector';
@@ -15,20 +13,12 @@ import type { StoredLanguage } from '@/lib/storage';
 import type { AutomationSafetyMode, AutomationTaskOption } from './automation-api';
 import { AutomationAssigneeSelect } from './automation-assignee-select';
 import {
-  automationIntervalMs,
-  convertAutomationIntervalValue,
-  formatAutomationDuration,
-  formatAutomationInterval,
-  formatAutomationRelativeDateTime,
-  type AutomationIntervalUnit,
-} from './automation-display';
-import {
-  INTERVAL_PRESETS,
   payloadMatchIsValid,
   type ActionMode,
   type FormState,
   type TriggerMode,
 } from './automation-form';
+import { AutomationScheduleFields } from './automation-schedule-fields';
 import { actionModeLabel, inputClass, Section } from './automation-workspace-helpers';
 import type { AutomationsMessages } from './automation-workspace.types';
 import { SchedulePreview } from './schedule-preview';
@@ -37,10 +27,12 @@ export function ManagedScheduleForm({
   form,
   setForm,
   labels,
+  language,
 }: {
   form: FormState;
   setForm: Dispatch<SetStateAction<FormState>>;
   labels: AutomationsMessages;
+  language: StoredLanguage;
 }) {
   const update = (patch: Partial<FormState>) => setForm((previous) => ({ ...previous, ...patch }));
   return (
@@ -52,42 +44,14 @@ export function ManagedScheduleForm({
         <SelectOption value="interval">{labels.trigger.interval}</SelectOption>
         <SelectOption value="cron">{labels.trigger.customCron}</SelectOption>
       </Select>
-      {form.triggerMode === 'daily' || form.triggerMode === 'weekly' ? (
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <Field label={labels.form.time}><TimePicker value={form.time} onChange={(time) => update({ time })} ariaLabel={labels.form.time} /></Field>
-          {form.triggerMode === 'weekly' ? (
-            <Field label={labels.form.day}>
-              <Select className={inputClass} value={form.weekday} onChange={(event) => update({ weekday: event.target.value })}>
-                <SelectOption value="1">{labels.weekdays.monday}</SelectOption>
-                <SelectOption value="2">{labels.weekdays.tuesday}</SelectOption>
-                <SelectOption value="3">{labels.weekdays.wednesday}</SelectOption>
-                <SelectOption value="4">{labels.weekdays.thursday}</SelectOption>
-                <SelectOption value="5">{labels.weekdays.friday}</SelectOption>
-                <SelectOption value="6">{labels.weekdays.saturday}</SelectOption>
-                <SelectOption value="0">{labels.weekdays.sunday}</SelectOption>
-              </Select>
-            </Field>
-          ) : null}
-        </div>
-      ) : null}
-      {form.triggerMode === 'interval' ? (
-        <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
-          <Field label={labels.form.intervalEvery}>
-            <input className={inputClass} type="number" min="1" value={form.intervalValue} onChange={(event) => update({ intervalValue: event.target.value })} />
-          </Field>
-          <Field label={labels.form.intervalUnits.minute}>
-            <Select className={inputClass} value={form.intervalUnit} onChange={(event) => update({ intervalUnit: event.target.value as AutomationIntervalUnit })}>
-              <SelectOption value="minute">{labels.form.intervalUnits.minute}</SelectOption>
-              <SelectOption value="hour">{labels.form.intervalUnits.hour}</SelectOption>
-              <SelectOption value="day">{labels.form.intervalUnits.day}</SelectOption>
-              <SelectOption value="week">{labels.form.intervalUnits.week}</SelectOption>
-            </Select>
-          </Field>
-        </div>
-      ) : null}
-      {form.triggerMode === 'cron' ? (
-        <div className="mt-4"><Field label={labels.form.expression}><input className={inputClass} value={form.cronExpr} onChange={(event) => update({ cronExpr: event.target.value })} /></Field></div>
-      ) : null}
+      <AutomationScheduleFields
+        mode={form.triggerMode}
+        value={form}
+        onChange={update}
+        labels={labels}
+        language={language}
+        className="mt-4"
+      />
     </div>
   );
 }
@@ -118,11 +82,6 @@ export function AutomationForm({
   projectLocked?: boolean;
 }) {
   const update = (patch: Partial<FormState>) => setForm((prev) => ({ ...prev, ...patch }));
-  const intervalMs = automationIntervalMs(form.intervalValue, form.intervalUnit);
-  const intervalPreviewNow = Date.now();
-  const intervalPreviewTimes = [1, 2, 3].map((step) => (
-    formatAutomationRelativeDateTime(intervalPreviewNow + intervalMs * step, language, intervalPreviewNow)
-  ));
   const availableTaskOptions = useMemo(
     () => taskOptions.filter((task) => task.id === form.taskId || (
       task.phase !== 'closed' && (!form.projectId || task.projectId === form.projectId)
@@ -183,99 +142,14 @@ export function AutomationForm({
             <SelectOption value="sessionUpdated">{labels.trigger.sessionUpdated}</SelectOption>
             <SelectOption value="event">{labels.trigger.customEvent}</SelectOption>
           </Select>
-          {form.triggerMode === 'once' ? (
-            <DateTimePicker label={labels.form.onceAt} value={form.onceAt} defaultTime={form.time} onChange={(onceAt) => update({ onceAt })} />
-          ) : null}
-          {form.triggerMode === 'daily' || form.triggerMode === 'weekly' ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label={labels.form.time}><TimePicker value={form.time} onChange={(time) => update({ time })} ariaLabel={labels.form.time} /></Field>
-              {form.triggerMode === 'weekly' ? (
-                <Field label={labels.form.day}>
-                  <Select className={inputClass} value={form.weekday} onChange={(e) => update({ weekday: e.target.value })}>
-                    <SelectOption value="1">{labels.weekdays.monday}</SelectOption>
-                    <SelectOption value="2">{labels.weekdays.tuesday}</SelectOption>
-                    <SelectOption value="3">{labels.weekdays.wednesday}</SelectOption>
-                    <SelectOption value="4">{labels.weekdays.thursday}</SelectOption>
-                    <SelectOption value="5">{labels.weekdays.friday}</SelectOption>
-                    <SelectOption value="6">{labels.weekdays.saturday}</SelectOption>
-                    <SelectOption value="0">{labels.weekdays.sunday}</SelectOption>
-                  </Select>
-                </Field>
-              ) : null}
-            </div>
-          ) : null}
-          {form.triggerMode === 'interval' ? (
-            <div className="grid gap-3 rounded-lg border border-edge-subtle bg-surface-base p-3">
-              <Field label={labels.form.intervalEvery}>
-                <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_10rem]">
-                  <input
-                    className={inputClass}
-                    type="number"
-                    min={60_000 / automationIntervalMs(1, form.intervalUnit)}
-                    step="any"
-                    inputMode="decimal"
-                    aria-label={labels.form.intervalEvery}
-                    value={form.intervalValue}
-                    onChange={(event) => update({ intervalValue: event.target.value })}
-                  />
-                  <Select
-                    className={inputClass}
-                    aria-label={language === 'zh' ? '间隔单位' : 'Interval unit'}
-                    value={form.intervalUnit}
-                    onChange={(event) => {
-                      const intervalUnit = event.target.value as AutomationIntervalUnit;
-                      update({
-                        intervalValue: convertAutomationIntervalValue(form.intervalValue, form.intervalUnit, intervalUnit),
-                        intervalUnit,
-                      });
-                    }}
-                  >
-                    <SelectOption value="minute">{labels.form.intervalUnits.minute}</SelectOption>
-                    <SelectOption value="hour">{labels.form.intervalUnits.hour}</SelectOption>
-                    <SelectOption value="day">{labels.form.intervalUnits.day}</SelectOption>
-                    <SelectOption value="week">{labels.form.intervalUnits.week}</SelectOption>
-                  </Select>
-                </div>
-              </Field>
-              <div>
-                <div className="text-xs font-medium text-fg-muted">{labels.form.commonIntervals}</div>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {INTERVAL_PRESETS.map((preset) => {
-                    const presetMs = automationIntervalMs(preset.value, preset.unit);
-                    const selected = presetMs === intervalMs;
-                    return (
-                      <button
-                        key={`${preset.value}:${preset.unit}`}
-                        type="button"
-                        aria-pressed={selected}
-                        className={cn(
-                          'rounded-full border px-2.5 py-1 text-xs transition-colors',
-                          selected
-                            ? 'border-accent bg-accent/10 text-accent'
-                            : 'border-edge-subtle text-fg-muted hover:border-edge hover:bg-surface-hover hover:text-fg',
-                        )}
-                        onClick={() => update({ intervalValue: preset.value, intervalUnit: preset.unit })}
-                      >
-                        {formatAutomationDuration(presetMs, language)}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <div className="rounded-lg bg-surface-panel px-3 py-2.5">
-                <div className="text-sm font-medium text-fg">{formatAutomationInterval(intervalMs, language)}</div>
-                <div className="mt-1 text-xs leading-5 text-fg-muted">
-                  {labels.form.nextThreeRuns}：{intervalPreviewTimes.join(language === 'zh' ? '、' : ', ')}
-                </div>
-                <div className="mt-1 text-xs leading-5 text-fg-subtle">{labels.form.fixedIntervalHint}</div>
-              </div>
-            </div>
-          ) : null}
-          {form.triggerMode === 'cron' ? (
-            <Field label={labels.form.expression}>
-              <input className={inputClass} value={form.cronExpr} onChange={(e) => update({ cronExpr: e.target.value })} />
-            </Field>
-          ) : null}
+          <AutomationScheduleFields
+            mode={form.triggerMode}
+            value={form}
+            onChange={update}
+            labels={labels}
+            language={language}
+            showIntervalPresets
+          />
           {form.triggerMode === 'webhook' ? (
             <Field label={labels.form.secretId}>
               <input className={inputClass} value={form.webhookSecretId} onChange={(e) => update({ webhookSecretId: e.target.value })} />

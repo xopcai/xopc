@@ -11,6 +11,8 @@ import { createProductDispatcher } from '../../capabilities/runtime/product.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { FileSpaceService } from '../../files/file-service.js';
 import { LocalAppService } from '../../local-apps/service.js';
+import { upsertDocIndex } from '../../memory-store/index-store.js';
+import { parseMemoryDocument } from '../../memory-store/markdown-parser.js';
 import { NotesService } from '../../notes/service.js';
 import { ProjectService } from '../../projects/project-service.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/connection.js';
@@ -256,6 +258,68 @@ describe('full xopc MCP product capabilities parity', () => {
       scope: 'workspace',
       content: 'Use sk-live-1234567890abcdef1234567890abcdef as API key',
     }, 'kw-secret')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    // Memory V2 indexed entries are surfaced first in xopc.knowledge.list and xopc.knowledge.search
+    // while filtering out sensitive secrets
+    upsertDocIndex(
+      parseMemoryDocument(
+        'topics/release-rules.md',
+        [
+          '---',
+          'id: topic:release-rules',
+          'title: Release Rules',
+          'kind: topic',
+          'scope: global',
+          'summary: Deployment conventions',
+          '---',
+          '',
+          '## Rules',
+          '- Always run pnpm build before tagging a release.',
+          '- Secret token sk-live-1234567890abcdef1234567890abcdef must never be exposed.',
+        ].join('\n'),
+        1_700_000_010_000,
+      ),
+      1_700_000_010_000,
+    );
+
+    const kList = await h.dispatcher.call('xopc.knowledge.list', { limit: 10 }, h.readCtx) as {
+      items: Array<{ id: string; content: string }>;
+    };
+    expect(kList.items.some((item) => item.id.startsWith('v2:') && item.content.includes('pnpm build before tagging a release'))).toBe(true);
+    expect(kList.items.some((item) => item.content.includes('sk-live-'))).toBe(false);
+
+    const kSearch = await h.dispatcher.call('xopc.knowledge.search', { query: 'pnpm build', limit: 10 }, h.readCtx) as {
+      items: Array<{ id: string; content: string }>;
+    };
+    expect(kSearch.items.some((item) => item.id.startsWith('v2:') && item.content.includes('pnpm build before tagging a release'))).toBe(true);
+    expect(kSearch.items.some((item) => item.content.includes('sk-live-'))).toBe(false);
+
+    // Project-scoped listing strictly filters to that project's Memory V2 entries
+    upsertDocIndex(
+      parseMemoryDocument(
+        'projects/alpha.md',
+        [
+          '---',
+          'id: project:alpha',
+          'title: Alpha',
+          'kind: project',
+          'scope: project:proj-alpha',
+          'projectId: proj-alpha',
+          'summary: Alpha facts',
+          '---',
+          '',
+          '## Decisions',
+          '- Alpha deploys on Fridays.',
+        ].join('\n'),
+        1_700_000_020_000,
+      ),
+      1_700_000_020_000,
+    );
+    const projList = await h.dispatcher.call('xopc.knowledge.list', { projectId: 'proj-alpha', limit: 10 }, h.readCtx) as {
+      items: Array<{ id: string; content: string }>;
+    };
+    expect(projList.items.some((item) => item.id.startsWith('v2:') && item.content.includes('Alpha deploys on Fridays'))).toBe(true);
+    expect(projList.items.some((item) => item.content.includes('pnpm build before tagging a release'))).toBe(false);
 
     // Agent list + create
     const agentList = await h.dispatcher.call('xopc.agents.list', {}, h.readCtx) as {

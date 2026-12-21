@@ -23,7 +23,7 @@ import { useSideChatStore } from '@/stores/side-chat-store';
 import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
 
 vi.mock('@/features/tasks/home-api', () => ({ fetchTask: vi.fn(), ensureTaskConversation: vi.fn() }));
-vi.mock('@/pages/task-detail-page', () => ({
+vi.mock('@/features/tasks/task-detail-view', () => ({
   TaskDetailView: function TaskDetail({ taskId }: { taskId: string }) {
     const owner = useWorkspaceOwner();
     return <div data-task-workspace-owner={owner}>

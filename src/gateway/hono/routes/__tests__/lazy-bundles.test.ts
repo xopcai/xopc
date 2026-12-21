@@ -1205,4 +1205,136 @@ describe('declarative matcher builders, samplePaths anti-shadowing, and defineGa
       expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('browser');
     }
   });
+
+  it('reflects every Hono route registered by every authenticated and app lazy bundle back to its own bundle ID', async () => {
+    const noopMiddleware = async (_c: unknown, next: () => Promise<void>) => {
+      await next();
+    };
+    const makeRegistrationProxy = (): unknown => {
+      const fn = () => makeRegistrationProxy();
+      return new Proxy(fn, {
+        get(_target, prop) {
+          if (prop === 'then') return undefined;
+          if (prop === 'currentConfig') return { gateway: {} };
+          return makeRegistrationProxy();
+        },
+      });
+    };
+    const stubDeps = {
+      service: makeRegistrationProxy(),
+      gatewayListener: { host: '127.0.0.1', port: 0 },
+      strictRateLimitMiddleware: noopMiddleware,
+      chatRateLimitMiddleware: noopMiddleware,
+      mediaRateLimitMiddleware: noopMiddleware,
+      taskRateLimitMiddleware: noopMiddleware,
+      xopcCloudPollRateLimitMiddleware: noopMiddleware,
+      channelRateLimitMiddleware: noopMiddleware,
+    } as unknown as AuthenticatedRouteDeps;
+
+    const HEX_JOB_ID_BUNDLES = new Set(['music-generation', 'image-generation-jobs']);
+
+    const toConcretePaths = (bundleId: string, honoPath: string): string[] => {
+      if (honoPath === '/api/tui/capabilities/:kind') {
+        return ['/api/tui/capabilities/skills', '/api/tui/capabilities/mcp', '/api/tui/capabilities/plugins'];
+      }
+      const expandWildcard = (path: string): string[] => {
+        if (path.endsWith('/*')) {
+          const base = path.slice(0, -2);
+          return [`${base}/sample-1`, `${base}/sample-1/nested`];
+        }
+        return [path.replace(/\/\*\/?/g, '/sample-1/')];
+      };
+      const variants: string[] = [honoPath];
+      // If the route has optional trailing parameter(s) like `/:param?`, test both omitted and populated forms.
+      if (/\/:[a-zA-Z0-9_]+(?:\{[^}]+\})?\?/.test(honoPath)) {
+        variants.push(honoPath.replace(/\/:[a-zA-Z0-9_]+(?:\{[^}]+\})?\?/g, ''));
+      }
+      const concrete = new Set<string>();
+      for (const variant of variants) {
+        const replaced = variant.replace(/:([a-zA-Z0-9_]+)(?:\{[^}]+\})?\??/g, (_m, name: string) => {
+          if (name === 'sha256') return 'a'.repeat(64);
+          if (name === 'jobId' && HEX_JOB_ID_BUNDLES.has(bundleId)) return 'a'.repeat(64);
+          if (name === 'index') return '0';
+          return 'sample-1';
+        });
+        for (const path of expandWildcard(replaced)) {
+          concrete.add(path || '/');
+        }
+      }
+      return [...concrete];
+    };
+
+    const createInstrumentedApp = () => {
+      const sub = new Hono();
+      const allHandlerPaths = new Set<string>();
+      const origAll = sub.all.bind(sub);
+      sub.all = ((pathOrHandler: unknown, ...rest: unknown[]) => {
+        if (typeof pathOrHandler === 'string') {
+          allHandlerPaths.add(pathOrHandler);
+        }
+        return (origAll as (...args: unknown[]) => Hono)(pathOrHandler, ...rest);
+      }) as typeof sub.all;
+      return { sub, allHandlerPaths };
+    };
+
+    const httpMethods = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
+    const mismatches: string[] = [];
+    let inspectedRoutes = 0;
+
+    for (const bundle of AUTHENTICATED_LAZY_ROUTE_BUNDLES) {
+      const mod = await bundle.load();
+      const { sub, allHandlerPaths } = createInstrumentedApp();
+      mod.register(sub, stubDeps);
+
+      const seenPaths = new Set<string>();
+      for (const route of sub.routes) {
+        const isExplicitAll = route.method === 'ALL' && allHandlerPaths.has(route.path);
+        if (!httpMethods.has(route.method) && !isExplicitAll) continue;
+        if (seenPaths.has(route.path)) continue;
+        seenPaths.add(route.path);
+        inspectedRoutes += 1;
+
+        for (const concretePath of toConcretePaths(bundle.id, route.path)) {
+          const matched = findAuthenticatedLazyRouteBundle(concretePath);
+          if (matched?.id !== bundle.id) {
+            mismatches.push(
+              `auth bundle "${bundle.id}" registered ${route.method} ${route.path} (sample: ${concretePath}), but router matched "${matched?.id ?? 'NONE'}"`,
+            );
+          }
+        }
+      }
+    }
+
+    let inspectedAppRoutes = 0;
+    for (const bundle of APP_LAZY_ROUTE_BUNDLES) {
+      const mod = await bundle.load();
+      const { sub, allHandlerPaths } = createInstrumentedApp();
+      mod.registerOnApp(sub, stubDeps.service);
+
+      const seenPaths = new Set<string>();
+      for (const route of sub.routes) {
+        const isExplicitAll = route.method === 'ALL' && allHandlerPaths.has(route.path);
+        if (!httpMethods.has(route.method) && !isExplicitAll) continue;
+        if (seenPaths.has(route.path)) continue;
+        seenPaths.add(route.path);
+        inspectedAppRoutes += 1;
+
+        for (const concretePath of toConcretePaths(bundle.id, route.path)) {
+          const matched = findAppLazyRouteBundle(concretePath);
+          const underPrefix = bundle.prefixes.some(
+            (prefix) => concretePath === prefix || concretePath.startsWith(`${prefix}/`),
+          );
+          if (matched?.id !== bundle.id || !underPrefix) {
+            mismatches.push(
+              `app bundle "${bundle.id}" registered ${route.method} ${route.path} (sample: ${concretePath}), matched="${matched?.id ?? 'NONE'}", underPrefix=${String(underPrefix)}`,
+            );
+          }
+        }
+      }
+    }
+
+    expect(inspectedRoutes).toBeGreaterThan(200);
+    expect(inspectedAppRoutes).toBeGreaterThan(5);
+    expect(mismatches).toEqual([]);
+  }, 30_000);
 });

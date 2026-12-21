@@ -3,6 +3,7 @@ export const loadAutomationsPage = () => import('@/pages/automations-page');
 export const loadCalendarPage = () => import('@/pages/calendar-page');
 export const loadTasksPage = () => import('@/pages/tasks-page');
 export const loadTaskDetailPage = () => import('@/pages/task-detail-page');
+export const loadTaskDetailView = () => import('@/features/tasks/task-detail-view');
 export const loadProjectsPage = () => import('@/pages/projects-page');
 export const loadProjectDetailPage = () => import('@/pages/project-detail-page');
 export const loadSpacePage = () => import('@/features/space/space-page');
@@ -50,6 +51,10 @@ function preload(loader: RouteLoader) {
 
 export function preloadTaskDetailPage() {
   preload(loadTaskDetailPage);
+}
+
+export function preloadTaskDetailView() {
+  preload(loadTaskDetailView);
 }
 
 function pathWithoutSearch(to: string): string {

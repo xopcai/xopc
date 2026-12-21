@@ -7,7 +7,7 @@ import useSWRInfinite from 'swr/infinite';
 import { Skeleton } from '@/components/ui/skeleton';
 import { DeliverablePreview } from '@/features/tasks/deliverable-preview';
 import { taskDetailModalHref } from '@/features/tasks/task-detail-route';
-import { preloadTaskDetailPage } from '@/lib/route-preload';
+import { preloadTaskDetailView } from '@/lib/route-preload';
 import { FileIcon } from '@/features/file-tree/file-icon';
 import { formatMediumDateTime } from '@/lib/date-formatters';
 import { fetchJson } from '@/lib/fetch';
@@ -43,7 +43,7 @@ function DeliverableRow({ item, scope, zh, sourceHref, onSource }: {
       backgroundPath={sourceHref} zh={zh} className={previewClass}>{body}</DeliverablePreview>
     <Link to={task ? taskDetailModalHref(sourceHref, task.id) : sourceHref}
       state={task ? { focusTaskResults: task.id, taskPreview: { id: task.id, title: task.title } } : { personalSourceTurnId: item.turnId }}
-      onPointerEnter={task ? preloadTaskDetailPage : undefined} onFocus={task ? preloadTaskDetailPage : undefined} onClick={onSource}
+      onPointerEnter={task ? preloadTaskDetailView : undefined} onFocus={task ? preloadTaskDetailView : undefined} onClick={onSource}
       aria-label={zh ? `回到来源 · ${title}` : `Go to source · ${title}`}
       className="mt-1 shrink-0 rounded-lg px-2 py-2 text-xs text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
       {zh ? '回到来源' : 'Go to source'}

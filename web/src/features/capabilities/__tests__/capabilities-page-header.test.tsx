@@ -13,7 +13,7 @@ vi.mock('@/features/capabilities/capability-header-actions', () => ({
 }));
 vi.mock('@/features/skills/skills-page', () => ({ SkillsPage: () => null }));
 vi.mock('@/features/connectors/connectors-page', () => ({ ConnectorsPage: () => null }));
-vi.mock('@/pages/apps-page', () => ({ ExtensionsPage: () => null }));
+vi.mock('@/features/extensions/extensions-page', () => ({ ExtensionsPage: () => null }));
 vi.mock('@/features/settings/agents', () => ({ AgentsSettingsPanel: () => null }));
 vi.mock('@/features/settings/channels', () => ({ ChannelsSettingsPanel: () => null }));
 
