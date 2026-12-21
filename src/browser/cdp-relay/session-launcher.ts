@@ -1,5 +1,4 @@
 import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
 
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import {
@@ -14,12 +13,10 @@ import {
 
 import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
-import { findSystemChromiumExecutable } from '../providers/playwright-doctor.js';
+import { findSystemChromiumExecutable, loadPlaywrightCoreModule } from '../providers/playwright-doctor.js';
 import { sealDesktopFill } from '../vault/desktop-fill.js';
 import { ExtensionCdpBackend } from './extension-cdp-backend.js';
 import { VirtualCdpServer, type CdpAttachedTabConstraint } from './virtual-cdp-server.js';
-
-const { chromium } = createRequire(import.meta.url)('playwright-core') as typeof import('playwright-core');
 
 export type UnifiedBrowserBackendKind =
   | 'playwright'
@@ -107,6 +104,7 @@ export async function launchUnifiedPlaywrightSession(
   options: LaunchUnifiedSessionOptions,
 ): Promise<UnifiedPlaywrightSession> {
   const { sessionId, conversationId, config, endpointTools } = options;
+  const { chromium } = await loadPlaywrightCoreModule();
 
   // 1. Attached Chrome Tab or explicit Chrome target
   const wantChrome = Boolean(options.attachedTab)
