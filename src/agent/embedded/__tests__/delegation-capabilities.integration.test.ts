@@ -90,8 +90,8 @@ it('can navigate on the first browser subagent turn when the parent browser tool
   const conversationId = crypto.randomUUID();
   const url = 'https://example.test/signup';
   const navigate = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'Registration form visible' }], details: {} }));
-  const browserTool = withCoreToolExposure({ name: 'browser_use', label: 'Browser', description: 'Navigate in a browser',
-    parameters: Type.Object({ action: Type.Literal('navigate'), url: Type.String() }), execute: navigate });
+  const browserTool = withCoreToolExposure({ name: 'browser', label: 'Browser', description: 'Navigate in a browser',
+    parameters: Type.Object({ code: Type.String() }), execute: navigate });
   const delegate = createDelegateTool({ workspace: root, bus: {} as MessageBus, getConfig: () => undefined,
     getSubagentModel: () => model, getParentTools: () => { throw new Error('Must use current run tools'); },
     buildChildTools: () => [],
@@ -102,14 +102,14 @@ it('can navigate on the first browser subagent turn when the parent browser tool
     const isChild = getCurrentSystemPrompt(context.messages).includes('You are an isolated **Browser Subagent**');
     const declaredTools = getCurrentTools(context.messages).map(tool => tool.name);
     if (isChild) {
-      expect(declaredTools).toContain('browser_use');
+      expect(declaredTools).toContain('browser');
     } else {
       expect(declaredTools).toContain('tool_search');
-      expect(declaredTools).not.toContain('browser_use');
+      expect(declaredTools).not.toContain('browser');
     }
     const hasResult = context.messages.some((message: { role: string }) => message.role === 'toolResult');
     const content: AssistantMessage['content'] = hasResult ? [{ type: 'text', text: 'Registration form visible.' }]
-      : isChild ? [{ type: 'toolCall', id: 'navigate', name: 'browser_use', arguments: { action: 'navigate', url } }]
+      : isChild ? [{ type: 'toolCall', id: 'navigate', name: 'browser', arguments: { code: `await page.goto(${JSON.stringify(url)})` } }]
       : [{ type: 'toolCall', id: 'delegate', name: 'delegate_subagent', arguments: { mode: 'browser', goal: 'Open the registration form' } }];
     const stopReason = hasResult ? 'stop' : 'toolUse';
     const message: AssistantMessage = { role: 'assistant', api: 'openai-completions', provider: 'openai', model: model.id,
@@ -126,8 +126,8 @@ it('can navigate on the first browser subagent turn when the parent browser tool
       userMessage: { role: 'user', content: 'Open the registration form', timestamp: Date.now() },
       transcriptRuntime, timeoutMs: 15000 });
     const delegation = (await transcriptRuntime.loadMessages()).find(message => message.role === 'toolResult');
-    expect(delegation).toMatchObject({ toolName: 'delegate_subagent', details: { status: 'success', grantedTools: ['browser_use'], iterations: 1 } });
-    expect(navigate).toHaveBeenCalledExactlyOnceWith('navigate', { action: 'navigate', url }, expect.anything(), expect.anything());
+    expect(delegation).toMatchObject({ toolName: 'delegate_subagent', details: { status: 'success', grantedTools: ['browser'], iterations: 1 } });
+    expect(navigate).toHaveBeenCalledExactlyOnceWith('navigate', { code: `await page.goto(${JSON.stringify(url)})` }, expect.anything(), expect.anything());
   } finally { evictEmbeddedSessionRunner(conversationId); await rm(root, { recursive: true, force: true }); }
 }, 20000);
 

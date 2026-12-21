@@ -1148,7 +1148,7 @@ export class LiveStatusProjector {
 
     // 5. Web fetch / Browser navigation
     if (
-      id === 'browser_use'
+      id === 'browser' || id === 'browser_use'
       || tool.activity.category === 'web'
       || tool.activity.category === 'navigation'
       || ['web_fetch', 'web_extract', 'open_url', 'fetch_url'].includes(id)

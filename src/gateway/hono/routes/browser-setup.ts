@@ -47,7 +47,7 @@ export function registerBrowserSetupRoutes(app: Hono, deps: AuthenticatedRouteDe
       }
       if (body.action === 'begin_verification') {
         if (!body.endpointId || !body.expectedRevision) throw new Error('Select an endpoint and provide expectedRevision');
-        return c.json({ ok: true, payload: service.view(service.begin(setup, body.endpointId, new URL(c.req.url).origin, body.expectedRevision)) });
+        return c.json({ ok: true, payload: service.view(await service.verify(setup, body.endpointId, body.expectedRevision)) });
       }
       return c.json({ ok: false, error: 'Unsupported action' }, 400);
     } catch (error) { return c.json({ ok: false, error: error instanceof Error ? error.message : 'Browser setup failed' }, 409); }

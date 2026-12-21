@@ -170,9 +170,10 @@ function isExternalAgentBrowserAllowed(agentId: string | undefined, cfg: Config 
   if (!agentId) return true;
   try {
     const effective = resolveEffectiveAgentConfigForAgent(agentId);
-    return effective.config.tools.browser_use?.mode !== 'deny';
+    return effective.config.tools.browser?.mode !== 'deny'
+      && (!effective.config.toolAllowlist || effective.config.toolAllowlist.includes('browser'));
   } catch {
-    return true;
+    return false;
   }
 }
 

@@ -461,7 +461,7 @@ function browserToolCallIds(messages: AgentMessage[]): Set<string> {
     if (!Array.isArray(content)) continue;
     for (const block of content) {
       const record = asRecord(block);
-      if (!record || stringValue(record.name) !== 'browser_use') continue;
+      if (!record || (record.name !== 'browser' && record.name !== 'browser_use')) continue;
       const id = toolCallIdFromBlock(record);
       if (id) ids.add(id);
     }

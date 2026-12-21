@@ -93,7 +93,7 @@ export function buildDeterministicRecallQueries(query: string, recent: readonly 
 
 /**
  * Zero-LLM deterministic query planner so pre-turn context preparation never blocks TTFT on an extra model call.
- * Deeper multi-hop historical lookup remains available on-demand via session_recall / session_search tools.
+ * Deeper multi-hop historical lookup remains available on-demand via session_search.
  */
 export function createRecallQueryPlanner(_model?: Model<Api>, _config?: Config): RecallQueryPlanner {
   const planner: RecallQueryPlanner & { deterministic?: boolean } = async (query, recent, signal) => {

@@ -46,6 +46,7 @@ const AGENT_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 const SENSITIVE_TOOLS = new Set([
   'exec_command',
+  'browser',
   'browser_use',
   'send_message',
   'send_media',

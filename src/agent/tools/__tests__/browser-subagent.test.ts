@@ -17,12 +17,12 @@ describe('browser subagent isolation and model intent', () => {
     mockCreateDelegateChildHandle.mockReset();
   });
 
-  it('restricts browser mode strictly to browser_use with zero shell or workspace access', () => {
+  it('restricts browser mode strictly to browser with zero shell or workspace access', () => {
     expect([...delegationCapabilities('browser')]).toEqual(['browser']);
     expect([...delegationCapabilities('browser', ['browser', 'command', 'local_read', 'local_write'])]).toEqual(['browser']);
 
     const parentTools = [
-      'browser_use',
+      'browser',
       'exec_command',
       'read_file',
       'write_file',
@@ -32,16 +32,16 @@ describe('browser subagent isolation and model intent', () => {
       'send_message',
     ];
     const resolved = resolveDelegationTools(parentTools, 'browser');
-    expect(resolved.granted).toEqual(['browser_use']);
+    expect(resolved.granted).toEqual(['browser']);
 
-    const explicit = resolveDelegationTools(parentTools, 'browser', ['browser_use', 'exec_command', 'read_file']);
-    expect(explicit.granted).toEqual(['browser_use']);
+    const explicit = resolveDelegationTools(parentTools, 'browser', ['browser', 'exec_command', 'read_file']);
+    expect(explicit.granted).toEqual(['browser']);
     expect(explicit.rejected).toEqual([
       { tool: 'exec_command', reason: 'Capability command is outside this delegation' },
       { tool: 'read_file', reason: 'Capability local_read is outside this delegation' },
     ]);
 
-    expect(delegateToolNames('browser')).toEqual(['browser', 'browser_use']);
+    expect(delegateToolNames('browser')).toEqual(['browser']);
   });
 
   it('includes browser isolation and anti-prompt-injection rules in browser subagent prompt', () => {
@@ -88,7 +88,7 @@ describe('browser subagent isolation and model intent', () => {
     });
 
     const fakeBrowserTool = {
-      name: 'browser_use',
+      name: 'browser',
       label: 'Browser Use',
       description: 'browser',
       parameters: {},

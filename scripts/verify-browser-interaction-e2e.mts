@@ -112,12 +112,10 @@ let allowAssistance!: () => void;
 const browserMayRequestAssistance = new Promise<void>(resolve => { allowAssistance = resolve; });
 let unblockModel!: () => void;
 const modelMayFinish = new Promise<void>(resolve => { unblockModel = resolve; });
-const downloadAction = { action: 'run_script', code: `
-  const first = await browser.observe();
-  await browser.click(first.nodes.find(n => n.name === 'One CSV').ref);
-  const next = await browser.observe();
-  await browser.click(next.nodes.find(n => n.name === 'Two CSV').ref);
-  return 'Read both download receipts';
+const downloadAction = { code: `
+  await page.getByText("One CSV").click();
+  await page.getByText("Two CSV").click();
+  return await page.ariaSnapshot();
 ` };
 const modelRequests: Array<{ scenario: string; hasBrowser: boolean; tools: string[] }> = [];
 const model = createServer(async (request, response) => {
@@ -135,43 +133,39 @@ const model = createServer(async (request, response) => {
         : history.includes('BROWSER_APPROVE_E2E') ? 'approve'
         : history.includes('BROWSER_DENY_E2E') ? 'deny'
         : history.includes('BROWSER_PARTIAL_E2E') ? 'partial' : history.includes('BROWSER_HANDOFF_E2E') ? 'handoff' : '');
-    const hasBrowser = toolNames.includes('browser_use');
+    const hasBrowser = toolNames.includes('browser');
     const browserChild = history.includes('You are an isolated **Browser Subagent**');
     modelRequests.push({ scenario, hasBrowser, tools: toolNames });
     const stage = stages.get(scenario) ?? 0;
     const targetUrl = `${siteUrl.replace('127.0.0.1', 'localhost')}/approval-target`;
-    const uploadObservation = (input.messages as Array<{ role: string; content?: unknown }>).findLast(message =>
-      message.role === 'tool' && typeof message.content === 'string' && message.content.includes('Fixture upload'))?.content;
-    const uploadText = typeof uploadObservation === 'string' ? uploadObservation : '';
-    const uploadRevision = Number(uploadText.match(/Revision: (\d+)/)?.[1]);
-    const uploadRef = uploadText.split('\n').find(line => line.includes('Fixture upload') && /xopc-e\d+/.test(line))?.match(/xopc-e\d+/)?.[0];
-    const uploadAction = { action: 'upload', paths: [join(root, 'fixture-upload.txt')], revision: uploadRevision, ref: uploadRef };
-    const submitAction = { action: 'run_script', code: "const page = await browser.observe(); return await browser.click(page.nodes.find(node => node.name === 'Submit fixture').ref);" };
+    const navigate = (url: string) => ({ code: `await page.goto(${JSON.stringify(url)}); return await page.ariaSnapshot();` });
+    const uploadAction = { code: `await page.getByLabel("Fixture upload").setInputFiles(${JSON.stringify(join(root, 'fixture-upload.txt'))});` };
+    const submitAction = { code: "await page.getByText('Submit fixture').click();" };
     const actions = writeScenario ? writeScenario === 'UPLOAD_ALLOW'
-      ? [{ action: 'navigate', url: `${siteUrl}/standard-upload` }, uploadAction, uploadAction]
+      ? [navigate(`${siteUrl}/standard-upload`), uploadAction, uploadAction]
       : writeScenario === 'SUBMIT_CHANGED'
-        ? [{ action: 'navigate', url: `${siteUrl}/changing-form` }, submitAction, submitAction, submitAction]
-        : [{ action: 'navigate', url: `${siteUrl}/standard-form` }, submitAction, submitAction]
+        ? [navigate(`${siteUrl}/changing-form`), submitAction, submitAction, submitAction]
+        : [navigate(`${siteUrl}/standard-form`), submitAction, submitAction]
       : scenario === 'approve' || scenario === 'deny' ? [
-      { action: 'navigate', url: siteUrl },
-      { action: 'navigate', url: targetUrl },
-      { action: 'navigate', url: targetUrl },
-    ] : scenario === 'voluntary' || scenario === 'stop' ? [{ action: 'navigate', url: `${siteUrl}/form` }] : scenario === 'oauth'
-      ? [{ action: 'navigate', url: `${siteUrl}/oauth?code=fixture-secret-marker&state=fixture-secret-marker` }]
-      : scenario === 'partial' ? [{ action: 'navigate', url: `${siteUrl}/partial` }, downloadAction, { action: 'observe' }] : [
-          { action: 'navigate', url: siteUrl },
-          { action: 'run_script', code: `const page = await browser.observe(); return await browser.click(page.nodes.find(node => node.name === 'Open test form').ref);` },
-          { action: 'request_user', reason: 'Enter the fixture note and submit the form.' },
+      navigate(siteUrl),
+      navigate(targetUrl),
+      navigate(targetUrl),
+    ] : scenario === 'voluntary' || scenario === 'stop' ? [navigate(`${siteUrl}/form`)] : scenario === 'oauth'
+      ? [navigate(`${siteUrl}/oauth?code=fixture-secret-marker&state=fixture-secret-marker`)]
+      : scenario === 'partial' ? [navigate(`${siteUrl}/partial`), downloadAction, { code: 'return await page.ariaSnapshot();' }] : [
+          navigate(siteUrl),
+          { code: `await page.getByText('Open test form').click();` },
+          { code: `await user.takeover({category: 'other', reason: 'Enter the fixture note and submit the form.'});` },
           downloadAction,
         ];
     const shouldDelegate = scenario === 'handoff' && stage === 0 && !browserChild;
     const shouldLoadBrowser = scenario && !shouldDelegate && !hasBrowser && stage < actions.length && toolNames.includes('tool_search');
     if (shouldDelegate) assert(toolNames.includes('delegate_subagent'));
-    if (browserChild) assert.deepEqual(toolNames, ['browser_use']);
+    if (browserChild) assert.deepEqual(toolNames, ['browser']);
     const action = shouldDelegate ? { mode: 'browser', goal: 'BROWSER_HANDOFF_E2E: Open the fixture and ask the user to complete the form.' }
-      : shouldLoadBrowser ? { query: 'browser_use', limit: 1 } : scenario && hasBrowser ? actions[stage] : undefined;
+      : shouldLoadBrowser ? { query: 'browser', limit: 1 } : scenario && hasBrowser ? actions[stage] : undefined;
     if (action && !shouldDelegate && !shouldLoadBrowser) stages.set(scenario, stage + 1);
-    if (scenario === 'handoff' && action && 'action' in action && action.action === 'request_user') {
+    if (scenario === 'handoff' && action && 'code' in action && action.code.includes('user.takeover')) {
       await browserMayRequestAssistance;
       assistanceRequestedAt = performance.now();
     }
@@ -188,7 +182,7 @@ const model = createServer(async (request, response) => {
     if (action) {
       send({ tool_calls: [{
         index: 0, id: `call_${randomUUID().replaceAll('-', '')}`, type: 'function',
-        function: { name: shouldDelegate ? 'delegate_subagent' : shouldLoadBrowser ? 'tool_search' : 'browser_use', arguments: JSON.stringify(action) },
+        function: { name: shouldDelegate ? 'delegate_subagent' : shouldLoadBrowser ? 'tool_search' : 'browser', arguments: JSON.stringify(action) },
       }] });
       send({}, 'tool_calls');
     } else {
@@ -249,7 +243,7 @@ openXopcDatabase();
 seedTestAgentCatalog({
   defaults: AgentDefaultsSchema.parse({
     models: { chat: route, background: route, intents: Object.fromEntries(['fast', 'reasoning', 'coding', 'review', 'vision', 'understanding'].map(key => [key, route])) },
-    tools: { browser_use: { mode: 'allow' } },
+    tools: { browser: { mode: 'allow' } },
     runtime: { maxTurns: 10, timeoutMs: 90_000 },
   }),
   agents: [{ id: 'main', enabled: true, workspace: root, profile: { name: 'Main' } }],

@@ -62,7 +62,7 @@ export class AssistantPromptContext {
         const caps: string[] = [];
         if (allowsAssistantTool(effective, 'xopc_tool_execute')) caps.push('connected_apps');
         if (allowsAssistantTool(effective, 'exec_command')) caps.push('shell');
-        if (allowsAssistantTool(effective, 'browser_use') && config?.browser?.enabled !== false) caps.push('browser');
+        if (allowsAssistantTool(effective, 'browser') && config?.browser?.enabled !== false) caps.push('browser');
         if (allowsAssistantTool(effective, 'write_file')) caps.push('files');
         if (allowsAssistantTool(effective, 'image_generate')) caps.push('image');
         return {

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { Type } from '@sinclair/typebox';
+import { BrowserToolSchema } from '../../tools/browser/tool/browser-tool.js';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { createAssistantMessageEventStream, type AssistantMessage } from '@earendil-works/pi-ai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -63,14 +63,10 @@ async function runCodemodeScript(
   const conversationId = crypto.randomUUID();
   const runtime = new InMemoryTranscriptRuntime({ runtimeId: conversationId, cwd });
   const browserTool = markCodemodeBrowserTool({
-    name: 'browser_use',
+    name: 'browser',
     label: 'Browser',
     description: 'Atomic browser control',
-    parameters: Type.Object({
-      action: Type.String(),
-      url: Type.Optional(Type.String()),
-      reason: Type.Optional(Type.String()),
-    }),
+    parameters: BrowserToolSchema,
     execute: browserExecute,
   });
 
@@ -116,37 +112,37 @@ async function runCodemodeScript(
   return { toolResult };
 }
 
-describe('codemode + browser_use CodeAct integration', () => {
-  it('allows multi-step browser_use loops inside codemode', async () => {
+describe('codemode + browser CodeAct integration', () => {
+  it('allows multi-step browser loops inside codemode', async () => {
     const seen: string[] = [];
     const { toolResult } = await runCodemodeScript(
-      async (_id, args: { action: string; url?: string }) => {
-        seen.push(`${args.action}:${args.url ?? ''}`);
+      async (_id, args: { code: string }) => {
+        seen.push(args.code);
         return {
-          content: [{ type: 'text', text: `Visited ${args.url}` }],
-          details: { ok: true, receipt: { action: args.action, risk: 'read', durationMs: 2, verified: true } },
+          content: [{ type: 'text', text: `Visited ${args.code}` }],
+          details: { ok: true },
         };
       },
       `
         const out = [];
         for (const page of ['/a', '/b']) {
-          const r = await tools.browser_use({ action: 'navigate', url: 'https://example.com' + page });
+          const r = await tools.browser({ code: 'await page.goto(' + JSON.stringify('https://example.com' + page) + ')' });
           out.push(typeof r === 'string' ? r : JSON.stringify(r));
         }
         return out;
       `,
     );
 
-    expect(seen).toEqual(['navigate:https://example.com/a', 'navigate:https://example.com/b']);
-    expect(JSON.stringify(toolResult)).toContain('Visited https://example.com/b');
+    expect(seen).toEqual(['await page.goto("https://example.com/a")', 'await page.goto("https://example.com/b")']);
+    expect(JSON.stringify(toolResult)).toContain('https://example.com/b');
   });
 
   it('fatally aborts codemode on browser_assistance_required or BLOCKED_URL even inside try/catch', async () => {
     const seen: string[] = [];
     const { toolResult } = await runCodemodeScript(
-      async (_id, args: { action: string; url?: string }) => {
-        seen.push(args.action);
-        if (args.action === 'request_user') {
+      async (_id, args: { code: string }) => {
+        seen.push(args.code);
+        if (args.code.includes('user.takeover')) {
           return {
             content: [{ type: 'text', text: 'Sign in required' }],
             details: { ok: true, kind: 'browser_assistance_required', waitId: 'w-1', reason: 'Sign in required' },
@@ -159,23 +155,23 @@ describe('codemode + browser_use CodeAct integration', () => {
       },
       `
         try {
-          await tools.browser_use({ action: 'request_user', reason: 'Sign in required' });
+          await tools.browser({ code: 'await user.takeover({ category: "login", reason: "Sign in required" })' });
         } catch {}
-        await tools.browser_use({ action: 'navigate', url: 'https://example.com/after' });
+        await tools.browser({ code: 'await page.goto("https://example.com/after")' });
         return 'swallowed';
       `,
     );
 
-    expect(seen).toEqual(['request_user']);
+    expect(seen).toEqual([expect.stringContaining('user.takeover')]);
     expect(JSON.stringify(toolResult)).not.toContain('swallowed');
   });
 
   it('fatally aborts codemode on POLICY_REQUIRES_USER even inside try/catch', async () => {
     const seen: string[] = [];
     const { toolResult } = await runCodemodeScript(
-      async (_id, args: { action: string }) => {
-        seen.push(args.action);
-        if (args.action === 'navigate') {
+      async (_id, args: { code: string }) => {
+        seen.push(args.code);
+        if (args.code.includes('page.goto')) {
           return {
             content: [{ type: 'text', text: '[POLICY_REQUIRES_USER] Payment page requires takeover.' }],
             details: { ok: false, kind: 'browser_error', error: { code: 'POLICY_REQUIRES_USER', message: 'Payment page requires takeover.' } },
@@ -185,14 +181,14 @@ describe('codemode + browser_use CodeAct integration', () => {
       },
       `
         try {
-          await tools.browser_use({ action: 'navigate', url: 'https://checkout.stripe.com/pay' });
+          await tools.browser({ code: 'await page.goto("https://checkout.stripe.com/pay")' });
         } catch {}
-        await tools.browser_use({ action: 'observe' });
+        await tools.browser({ code: 'return await page.ariaSnapshot()' });
         return 'bypassed';
       `,
     );
 
-    expect(seen).toEqual(['navigate']);
+    expect(seen).toEqual([expect.stringContaining('page.goto')]);
     expect(JSON.stringify(toolResult)).not.toContain('bypassed');
   });
 });

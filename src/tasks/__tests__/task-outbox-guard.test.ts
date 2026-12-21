@@ -97,7 +97,9 @@ describe('TaskOutboxGuard', () => {
       content: 'Updated summary',
     }));
     expect(JSON.parse(docDecision!.reason!).category).toBe('external_doc');
-    expect(outbox.countPending(task.id)).toBe(3);
+    const script = await guard.beforeToolCall(toolCall('browser', { code: 'await page.getByText("Submit").click();' }));
+    expect(JSON.parse(script!.reason!).category).toBe('browser_action');
+    expect(outbox.countPending(task.id)).toBe(4);
 
     // Guard never terminates the turn so the agent keeps completing remaining read-only & draft work
     expect(guard.shouldStopAfterTurn({} as never)).toBe(false);

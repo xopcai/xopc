@@ -24,6 +24,7 @@ import {
 import { BrowserUploadStaging } from '../upload-staging.js';
 import type { BrowserVaultService } from '../vault/browser-vault.js';
 import { BrowserCodeEngine, type BrowserScriptOutcome } from './browser-engine.js';
+import { createChromiumWebRtcPublisher } from '../media/chromium-webrtc-publisher.js';
 import { GuardedPageController } from './guarded-page.js';
 import { PlaywrightLiveHandle } from './playwright-live-handle.js';
 
@@ -52,6 +53,7 @@ export interface BrowserSessionManagerOptions {
   getVault?: () => BrowserVaultService | undefined;
   liveSink?: BrowserLiveSink;
   allowedUploadRoots?: () => string[];
+  navigationOrigin?: string;
   desktopFillSecret?: string;
   requestApproval?: (conversationId: string, approval: BrowserActionApproval) => Promise<boolean>;
   requestCrossDomainApproval?: (conversationId: string, fromOrigin: string, toUrl: string) => Promise<boolean>;
@@ -342,6 +344,9 @@ export class BrowserSessionManager {
       switchTab: (tabId) => controller.switchTabById(tabId),
       closeTab: (tabId) => controller.closeTabById(tabId),
       createTab: async (url) => { await controller.createNewTab(url); },
+      createWebRtcPublisher: unified.backendKind === 'playwright'
+        ? (ice, callbacks) => createChromiumWebRtcPublisher(unified.browser, ice, callbacks)
+        : undefined,
       fillCredentials: unified.fillCredentials,
       fillTotpCode: unified.fillTotpCode,
     });
@@ -358,6 +363,7 @@ export class BrowserSessionManager {
       vault: this.options.getVault?.(),
       uploadStaging: this.uploadStaging,
       allowedUploadRoots: this.options.allowedUploadRoots?.(),
+      navigationOrigin: this.options.navigationOrigin,
       getControlEpoch: () => this.sessions.get(conversationId)?.controlEpoch ?? this.options.liveSink?.getControlEpoch?.(conversationId) ?? 0,
       requestApproval: this.options.requestApproval
         ? (approval) => this.options.requestApproval!(conversationId, approval)

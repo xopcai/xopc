@@ -103,13 +103,14 @@ function operationDetails(block: PublicTool): Record<string, unknown> | null {
 export function isPublicToolFailure(block: PublicTool & { status: string }): boolean {
   if (block.status === 'error' || block.activity?.status === 'failed') return true;
   const id = normalizedToolId(block.name);
-  if (block.status !== 'done' || id !== 'browser_use') return false;
+  if (block.status !== 'done' || (id !== 'browser' && id !== 'browser_use')) return false;
   const details = operationDetails(block);
   return details?.ok === false;
 }
 
 const BUILTIN_SEMANTICS: Readonly<Record<string, keyof ToolExecutionLabels['builtins']>> = {
   automation: 'automation',
+  browser: 'browser',
   browser_use: 'browser',
   clarify: 'clarification',
   codemode: 'codeExecution',
@@ -177,7 +178,7 @@ export function getPublicToolExecutionTitle(
     const operations = labels.operations[group];
     if (typeof operation === 'string' && Object.hasOwn(operations, operation)) return operations[operation][state];
   }
-  if (id === 'browser_use') {
+  if (id === 'browser' || id === 'browser_use') {
     const input = asRecord(block.input);
     const operations = labels.operations.browser;
     const operation = input?.action;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
-import { AgentDefaultsSchema, AgentModelsOverrideSchema, RuntimePolicySchema, type AgentDefaults, type AgentEntry } from '../schema.js';
+import { AgentDefaultsSchema, AgentEntrySchema, EffectiveAgentConfigSchema, AgentModelsOverrideSchema, RuntimePolicySchema, type AgentDefaults, type AgentEntry } from '../schema.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { resolveEffectiveAgentConfig } from '../resolver.js';
 
@@ -19,6 +20,29 @@ const defaults: AgentDefaults = {
   },
   runtime: { timeoutMs: 60_000, maxTurns: 20 },
 };
+
+it('exports the tool policies and allowlist in Agent configuration JSON schemas', () => {
+  for (const schema of [AgentDefaultsSchema, AgentEntrySchema, EffectiveAgentConfigSchema]) {
+    const json = z.toJSONSchema(schema);
+    expect(json.properties?.tools).toMatchObject({ type: 'object' });
+    if (schema !== AgentDefaultsSchema) expect(json.properties?.toolAllowlist).toMatchObject({ type: 'array' });
+  }
+});
+
+it('normalizes installed browser restrictions before resolving per-agent permissions', () => {
+  const { config } = resolveEffectiveAgentConfig({
+    defaults: { ...defaults, tools: { browser_use: { mode: 'deny' }, web_extract: { mode: 'ask' } } },
+    agent: agent({ toolAllowlist: ['browser_use', 'browser'], tools: {
+      browser_use: { mode: 'ask', maxCallsPerTurn: 1 }, browser: { mode: 'allow', timeoutMs: 1000 },
+    } }),
+  });
+  expect(config.toolAllowlist).toEqual(['browser']);
+  expect(config.tools).toEqual({ browser: { mode: 'ask', maxCallsPerTurn: 1, timeoutMs: 1000 }, web_fetch: { mode: 'ask' } });
+  const inherited = resolveEffectiveAgentConfig({ defaults: { ...defaults, tools: {
+    browser_use: { mode: 'deny' }, browser: { mode: 'allow' }, managed_job: { mode: 'deny' },
+  } }, agent: agent({}) });
+  expect(inherited.config.tools).toEqual({ browser: { mode: 'deny' }, exec_command: { mode: 'deny' } });
+});
 
 function agent(patch: Partial<AgentEntry> = {}): AgentEntry {
   return { id: 'coder', enabled: true, ...patch };

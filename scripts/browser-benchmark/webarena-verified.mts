@@ -35,12 +35,11 @@ await mkdir(directory, { recursive: true, mode: 0o700 });
 
 const sourcePaths = ['scripts/browser-benchmark/webarena-verified.mts', 'scripts/browser-benchmark/webarena-trace.ts',
   ...(options.surface === 'xopc' ? ['scripts/evaluate-browser-e2e-llm.mts', 'src/agent/child-agent-factory.ts', 'src/agent/tools/delegate-tool.ts',
-    'src/agent/memory/repeated-read-projection.ts', 'src/agent/tools/browser/tool/read-budget.ts', 'src/agent/tools/browser/tool/browser-progress.ts',
-    'src/agent/orchestration/delegation-budget.ts', 'src/agent/embedded/run-turn.ts',
-    'src/agent/prompt/subagent-context.ts', 'src/agent/tool-manuals/browser.ts', 'src/agent/tools/browser/tool/browser-use-tool.ts',
-    'src/agent/tools/browser/tool/page-read-buffer.ts', 'src/agent/tools/browser/tool/schemas.ts', 'src/browser/drivers/create-driver.ts',
-    'src/browser/drivers/playwright-driver.ts', 'src/browser/drivers/page-condition.ts', 'src/browser/observation/fold-history.ts', 'src/browser/observation/format.ts',
-    'src/browser/runtime/browser-runtime.ts', 'src/browser/runtime/write-guard.ts', 'scripts/browser-benchmark/request-prefix.ts', 'scripts/browser-benchmark/cache-metrics.ts', 'packages/browser-control-contract/src/index.ts', 'packages/browser-control-contract/src/expectation.ts'] : []),
+    'src/agent/orchestration/delegation-budget.ts', 'src/agent/embedded/run-turn.ts', 'src/agent/prompt/browser-routing.ts',
+    'src/agent/tools/browser/tool/browser-tool.ts', 'src/browser/engine/browser-session-manager.ts',
+    'src/browser/engine/guarded-page.ts', 'src/browser/engine/sandbox-prelude.ts', 'src/browser/engine/browser-engine.ts',
+    'src/browser/cdp-relay/session-launcher.ts', 'scripts/browser-benchmark/request-prefix.ts', 'scripts/browser-benchmark/cache-metrics.ts',
+    'packages/browser-control-contract/src/index.ts'] : []),
 ];
 const sourceHashes = Object.fromEntries(await Promise.all(sourcePaths.map(async path =>
   [path, createHash('sha256').update(await readFile(join(repository, path))).digest('hex')] as const)));

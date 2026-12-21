@@ -591,7 +591,7 @@
     "cloudAutomaticHint": "Enabled automatically when XOPC Cloud is connected and publishes search capability. No separate search API key is needed.",
     "cloudOverriddenHint": "The usable manual providers below currently take priority. Remove, disable, or clear them to return to automatic XOPC Cloud search.",
     "sectionBlocklist": "Domain blocklist",
-    "sectionBlocklistHint": "When enabled, web_search and web_extract skip URLs whose host matches these domains (exact or suffix match).",
+    "sectionBlocklistHint": "When enabled, web_search and web_fetch skip URLs whose host matches these domains (exact or suffix match).",
     "blocklistEnabled": "Enable domain blocklist",
     "blocklistEnabledDesc": "Blocks matching hosts before fetch; useful for privacy or compliance.",
     "blocklistDomains": "Blocked domains",

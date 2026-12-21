@@ -33,7 +33,7 @@ export function buildAssistantPromptSection(toolNames: readonly string[]): strin
     );
   }
   const extraTools = [
-    tools.has('read_task_result') ? '`read_task_result` (read/search completed task artifacts)' : '',
+    tools.has('delegate_task') ? '`delegate_task(command="read_result")` (read or search completed task artifacts)' : '',
     tools.has('follow_up') ? '`follow_up` (ongoing matters/conditional reminders/proactivity; use `automation`/`chat_schedule` for fixed schedules)' : '',
     tools.has('inbox') ? '`inbox` (Proactive Inbox items/digests/drafts)' : '',
   ].filter(Boolean);

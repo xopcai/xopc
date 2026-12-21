@@ -527,10 +527,10 @@ describe('runXopcEmbeddedTurn request_secret parallel blocking & secret-ref cons
     if (answered.status !== 'saved' || !answered.refs) throw new Error('expected saved refs');
 
     const observed: Array<{ email: string; password: string; confirm: string }> = [];
-    const childBrowserTool = {
-      name: 'browser_use',
-      label: 'Browser Use',
-      description: 'Mock browser tool',
+    const childFormTool = {
+      name: 'fixture_form',
+      label: 'Fixture form',
+      description: 'Mock form tool',
       parameters: Type.Object({
         steps: Type.Array(Type.Object({ action: Type.String(), value: Type.String() })),
       }),
@@ -557,7 +557,7 @@ describe('runXopcEmbeddedTurn request_secret parallel blocking & secret-ref cons
               {
                 type: 'toolCall',
                 id: 'tc-child-fill',
-                name: 'browser_use',
+                name: 'fixture_form',
                 arguments: {
                   steps: [
                     { action: 'fill', value: answered.refs!.email! },
@@ -574,7 +574,7 @@ describe('runXopcEmbeddedTurn request_secret parallel blocking & secret-ref cons
       return doneStream(makeAssistantMessage([{ type: 'text', text: 'Form filled.' }], 'stop'));
     });
 
-    const wrappedChildTools = wrapToolsWithProtection([childBrowserTool], {
+    const wrappedChildTools = wrapToolsWithProtection([childFormTool], {
       consumeSecretRef: ({ ref, conversationId: cid }) =>
         secretRequests.consumeWithMetadata({ ref, conversationId: cid }),
       enableRetry: false,

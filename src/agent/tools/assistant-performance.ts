@@ -14,7 +14,7 @@ export function withAssistantPerformance<T extends AgentTool>(tool: T, conversat
       const result = await tool.execute(args[0], args[1], args[2], args[3]);
       const details = result.details as { status?: string; failureHint?: string } | undefined;
       let payload: { status?: string; ok?: boolean } | undefined;
-      if (ASSISTANT_ONLY_TOOL_IDS.has(tool.name) || tool.name === 'read_task_result') {
+      if (ASSISTANT_ONLY_TOOL_IDS.has(tool.name)) {
         const text = result.content.find(item => item.type === 'text');
         if (text?.type === 'text') { try { payload = JSON.parse(text.text); } catch { /* Non-JSON tool responses remain observable. */ } }
       }
@@ -28,8 +28,7 @@ export function withAssistantPerformance<T extends AgentTool>(tool: T, conversat
       if (tool.name === 'delegate_task' && ['submit', 'revise'].includes(command ?? '')) {
         recordAssistantPerformance({ ...identity, phase: 'local_write', durationMs, status });
       }
-      const isHotResultRead = (tool.name === 'read_task_result' && ['read', 'search'].includes(command ?? ''))
-        || (tool.name === 'delegate_task' && command === 'read_result' && ['read', 'search'].includes(resultAction ?? ''));
+      const isHotResultRead = tool.name === 'delegate_task' && command === 'read_result' && ['read', 'search'].includes(resultAction ?? '');
       if (isHotResultRead && status !== 'pending') {
         recordAssistantPerformance({ ...identity, phase: 'hot_read', durationMs, status });
       }

@@ -46,7 +46,7 @@ const RequestSecretSchema = Type.Object(
     placeholder: Type.Optional(Type.String({ maxLength: 200 })),
     delivery: Type.Optional(
       Type.Union([Type.Literal('tool'), Type.Literal('file')], {
-        description: "Use 'tool' for one-use secret-ref handles (single value or multi-field 'fields', e.g. for browser_use), or 'file' for 24h private 0600 file paths (e.g. for CLI/shell commands). Defaults to 'tool' for single values and 'file' for multi-field requests when omitted.",
+        description: "Use 'tool' for one-use secret-ref handles (single value or multi-field 'fields'), or 'file' for 24h private 0600 file paths (e.g. for CLI/shell commands). Defaults to 'tool' for single values and 'file' for multi-field requests when omitted.",
       }),
     ),
     fields: Type.Optional(
@@ -128,7 +128,7 @@ export function createRequestSecretTool(deps: RequestSecretToolDeps): AgentTool 
       'SECURITY RULES:\n' +
       '- Never ask the user to paste secrets or passwords into normal chat messages.\n' +
       '- Never echo or persist secret values in tool arguments, summaries, or responses.\n' +
-      "- Use delivery='tool' to receive one-use secret-ref handle(s) for tool arguments (including browser_use fill/sequence and delegated browser subagents; supports both single values and multi-field 'fields'), or delivery='file' to deliver to 24-hour owner-only (0600) private file(s) for CLI/shell commands.\n" +
+      "- Use delivery='tool' to receive one-use secret-ref handle(s) for tool arguments (supports both single values and multi-field 'fields'), or delivery='file' to deliver to 24-hour owner-only (0600) private file(s) for CLI/shell commands.\n" +
       "- For website credentials/forms, pass the page's http(s) url so browser injection is bound to that origin, and set secret=false on non-sensitive companion fields (e.g. name, email, phone) inside the same multi-field card.\n" +
       '- After calling request_secret, keep your chat reply to 1–2 short sentences inviting the user to submit in the card; do not repeat card fields or make unverified storage guarantees.',
     parameters: RequestSecretSchema,

@@ -171,13 +171,14 @@ it('refreshes Browser tool discovery in the same chat after shared configuration
   const shutdownBrowser = vi.spyOn(AgentToolsFactory.prototype, 'shutdownBrowser');
   try {
     const before = manager.getOrCreateAgent(conversationId);
-    expect(before.state.tools.some(tool => tool.name === 'browser_use')).toBe(false);
+    expect(before.state.tools.some(tool => tool.name === 'browser')).toBe(false);
     manager.updateRuntimeConfiguration(ConfigSchema.parse({ ...config, browser: { ...config.browser, enabled: true } }));
     const after = manager.getOrCreateAgent(conversationId);
     expect(after).not.toBe(before);
-    expect(after.state.tools.some(tool => tool.name === 'browser_use')).toBe(true);
-    expect(after.state.systemPrompt).toMatch(/Deferred tools .*tool_search.*browser_use/);
-    expect(after.state.systemPrompt).not.toMatch(/Active tools .*browser_use/);
+    expect(after.state.tools.find(tool => tool.name === 'browser')?.parameters).toMatchObject({ required: ['code'] });
+    expect(after.state.tools.some(tool => tool.name === 'browser_use')).toBe(false);
+    expect(after.state.systemPrompt).toMatch(/Deferred tools .*tool_search.*browser/);
+    expect(after.state.systemPrompt).not.toMatch(/Active tools .*browser/);
     expect(shutdownBrowser).toHaveBeenCalledTimes(1);
     manager.updateRuntimeConfiguration(ConfigSchema.parse({ ...config, browser: { ...config.browser, enabled: true },
       userContext: { ...config.userContext, enabled: true } }));
@@ -185,7 +186,7 @@ it('refreshes Browser tool discovery in the same chat after shared configuration
     expect(manager.getOrCreateAgent(conversationId)).toBe(after);
     manager.updateRuntimeConfiguration(config);
     expect(shutdownBrowser).toHaveBeenCalledTimes(2);
-    expect(manager.getOrCreateAgent(conversationId).state.tools.some(tool => tool.name === 'browser_use')).toBe(false);
+    expect(manager.getOrCreateAgent(conversationId).state.tools.some(tool => tool.name === 'browser')).toBe(false);
   } finally {
     shutdownBrowser.mockRestore();
     manager.dispose();

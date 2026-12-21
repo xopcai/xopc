@@ -8,17 +8,16 @@ describe('unified personal assistant prompt section', () => {
     const bare = buildAssistantPromptSection(['read_file', 'exec_command']);
     expect(bare).toContain('## Personal Assistant');
     expect(bare).toContain('Handle requests directly by default using your full standard capabilities');
-    for (const tool of ['delegate_task', 'read_task_result', 'follow_up', 'inbox']) {
+    for (const tool of ['delegate_task', 'read_result', 'follow_up', 'inbox']) {
       expect(bare).not.toContain(tool);
     }
 
     const withAll = buildAssistantPromptSection([
       'delegate_task',
-      'read_task_result',
       'follow_up',
       'inbox',
     ]);
-    for (const tool of ['delegate_task', 'read_task_result', 'follow_up', 'inbox']) {
+    for (const tool of ['delegate_task', 'read_result', 'follow_up', 'inbox']) {
       expect(withAll).toContain(tool);
     }
     for (const retired of [

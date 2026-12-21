@@ -266,18 +266,19 @@ describe('AgentToolsFactory', () => {
     expect(publishOutbound).not.toHaveBeenCalled();
   });
 
-  it('does not register browser_use when browser runtime is disabled', () => {
+  it('does not register browser when browser runtime is disabled', () => {
     const factory = new AgentToolsFactory({
       workspace: '/tmp/xopc-tools-factory-test',
       bus: {} as MessageBus,
       getCurrentContext: () => null,
+      getBrowserSetupService: () => undefined,
       getConfig: () =>
         ConfigSchema.parse({
           browser: { enabled: false, driver: { kind: 'extension' } },
         }),
     });
 
-    expect(factory.createCoreTools().map((tool) => tool.name)).not.toContain('browser_use');
+    expect(factory.createCoreTools().map((tool) => tool.name)).not.toContain('browser');
   });
 
   it('exposes provider-compatible object schemas for every core tool', () => {

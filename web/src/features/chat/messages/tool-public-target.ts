@@ -150,7 +150,7 @@ export function getPublicToolTarget(block: Pick<ToolUseContent, 'name' | 'input'
     return '';
   }
 
-  if (id === 'browser_use') {
+  if (id === 'browser' || id === 'browser_use') {
     const url = extractNestedUrl(block.input);
     if (url) return compactUrlTarget(url);
     return '';

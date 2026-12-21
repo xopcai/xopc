@@ -35,7 +35,7 @@ export const GATEWAY_BUILTIN_TOOLS = [
   { id: 'delegate_task', description: { en: 'Create and manage persistent delegated tasks.', zh: '创建和管理持久委派任务。' } },
   { id: 'execute_code', description: { en: 'Run code in a managed execution environment.', zh: '在托管的运行环境中执行代码。' } },
   { id: 'image_generation', description: { en: 'Generate or edit images from instructions.', zh: '根据指令生成或编辑图片。' } },
-  { id: 'browser_use', description: { en: 'Navigate and interact with websites in a browser.', zh: '在浏览器中访问并操作网站。' } },
+  { id: 'browser', description: { en: 'Navigate and interact with websites in a browser.', zh: '在浏览器中访问并操作网站。' } },
   { id: EXTERNAL_TOOL_NAMES.search, description: { en: 'Search connected apps, MCP servers, and extension tools.', zh: '搜索连接器、MCP 服务和扩展提供的工具。' } },
   { id: EXTERNAL_TOOL_NAMES.describe, description: { en: 'Load the exact contract for an external tool.', zh: '读取外部工具的完整调用约定。' } },
   { id: EXTERNAL_TOOL_NAMES.execute, description: { en: 'Execute a selected external tool with validated input.', zh: '使用已验证的参数执行选定的外部工具。' } },

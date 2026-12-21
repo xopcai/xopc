@@ -1,5 +1,7 @@
 import { existsSync } from 'node:fs';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
+import { createRequire } from 'node:module';
+
+import type { Browser, BrowserContext, Page } from 'playwright-core';
 import {
   BROWSER_CONTROL_ENDPOINT_TOOL_NAME,
 } from '@xopcai/browser-control-contract';
@@ -16,6 +18,8 @@ import { findSystemChromiumExecutable } from '../providers/playwright-doctor.js'
 import { sealDesktopFill } from '../vault/desktop-fill.js';
 import { ExtensionCdpBackend } from './extension-cdp-backend.js';
 import { VirtualCdpServer, type CdpAttachedTabConstraint } from './virtual-cdp-server.js';
+
+const { chromium } = createRequire(import.meta.url)('playwright-core') as typeof import('playwright-core');
 
 export type UnifiedBrowserBackendKind =
   | 'playwright'

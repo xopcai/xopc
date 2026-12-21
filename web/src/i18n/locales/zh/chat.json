@@ -495,6 +495,7 @@
       "noActionsExecuted": "未触发界面操作",
       "actionsExecuted": "执行了 {{count}} 次界面操作",
       "manualSubjects": {
+        "browser": "浏览器操作",
         "browser_use": "浏览器操作",
         "xopc_use": "工作区操作",
         "web_search": "网页搜索"

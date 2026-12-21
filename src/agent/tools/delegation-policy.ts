@@ -13,7 +13,6 @@ export const DELEGATION_TOOL_CAPABILITIES: Readonly<Record<string, DelegationCap
   tool_search: 'external_read', xopc_tool_search: 'external_read', xopc_tool_describe: 'external_read', xopc_tool_execute: 'external_read',
   write_file: 'local_write', apply_patch: 'local_write', exec_command: 'command',
   browser: 'browser',
-  browser_use: 'browser',
 };
 
 const RESEARCH: DelegationCapability[] = ['local_read', 'web_read', 'knowledge_read', 'skills_read', 'external_read'];

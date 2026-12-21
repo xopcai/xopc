@@ -4,10 +4,10 @@ import { loadLlmMessagesForSession } from '../storage/sqlite/transcript-reposito
 import type { TaskAggregate } from './task-repository.js';
 
 const READ_TOOLS = new Set([
-  'read_file', 'list_dir', 'list_directory', 'find', 'grep', 'read_media',
-  'web_search', 'web_fetch', 'web_extract', 'memory_search', 'knowledge_search', 'knowledge_get',
-  'session_status', 'session_search', 'session_recall', 'user_context_search', 'user_context_get',
-  'skills_list', 'skill_view', 'tool_manual', 'tool_search',
+  'read_file', 'list_dir', 'list_directory', 'find', 'grep',
+  'web_search', 'web_fetch', 'memory_search', 'knowledge_search', 'knowledge_get',
+  'session_status', 'session_search', 'user_context_search', 'user_context_get',
+  'skills_list', 'skill_view', 'tool_search',
 ]);
 
 export function allowsReadOnlyRetryTool(name: string): boolean {

@@ -3,7 +3,7 @@ import type { Config } from '../config/schema.js';
 import { isProviderConfiguredSync, resolveModel } from '../providers/index.js';
 
 const DISCOVERY_TOOLS = [
-  'web_search', 'web_fetch', 'browser_use', 'read_file', 'write_file', 'exec_command',
+  'web_search', 'web_fetch', 'browser', 'read_file', 'write_file', 'exec_command',
   'apply_patch', 'list_dir', 'grep', 'find', 'publish_artifacts', 'skill_view',
   'session_search', 'memory_search',
   'image_generation', 'automation', 'xopc_use',
@@ -17,7 +17,7 @@ export function allowsAssistantTool(config: EffectiveAgentConfig, name: string):
 
 export function getAvailableAssistantTools(config: EffectiveAgentConfig, deps: { getConfig?: () => Config | undefined }): string[] {
   const names = config.toolAllowlist ? [...new Set([...DISCOVERY_TOOLS, ...config.toolAllowlist])] : DISCOVERY_TOOLS;
-  return names.filter(name => (name !== 'browser_use' || deps.getConfig?.()?.browser?.enabled !== false)
+  return names.filter(name => (name !== 'browser' || deps.getConfig?.()?.browser?.enabled !== false)
     && allowsAssistantTool(config, name));
 }
 

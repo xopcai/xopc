@@ -168,7 +168,7 @@ export function buildExternalWarmContextBrief(params: {
       );
       if (browserEnabled) {
         lines.push(
-          '- Web Browsing (浏览器): prefer `xopc_browser_read` (navigate/observe/extract/query_dom/network/request_user) and `xopc_browser_act` (click/hover/drag/fill/select/press/request_user) so the user sees live preview in xopc. For login, QR sign-in, CAPTCHA, MFA, or payment, call `action="request_user"` (with `category` and `reason`) to keep the live browser open for user takeover.',
+          '- Web Browsing (浏览器): use `xopc_browser_read({})` for a snapshot of the current tab and `xopc_browser_act({code})` for Playwright scripts. For login, CAPTCHA, MFA or payment, request user takeover with `await user.takeover({category, reason})`. Never bypass these checks.',
         );
       }
       lines.push(
@@ -185,7 +185,7 @@ export function buildExternalWarmContextBrief(params: {
       );
       if (browserEnabled) {
         lines.push(
-          'For live read-only web inspection, prefer `xopc_browser_read` (navigate/observe/extract/query_dom/network/request_user) backed by xopc’s built-in browser. If login or verification is required, call `xopc_browser_read(action="request_user", category="...", reason="...")` so the browser stays open for user takeover.',
+          'For read-only web inspection, use `xopc_browser_read({})` to inspect an existing browser session. Navigation requires write access.',
         );
       }
       lines.push(

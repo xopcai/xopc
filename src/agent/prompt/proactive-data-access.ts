@@ -27,7 +27,7 @@ export function buildProactiveDataAccessGuide(params: ProactiveDataAccessParams)
   const hasToolSearch = tools.has('tool_search');
   const hasRequireConnection = tools.has('xopc_require_connection');
   const hasMcpSetup = tools.has('mcp_setup');
-  const hasBrowser = tools.has('browser') || tools.has('browser_use');
+  const hasBrowser = tools.has('browser');
 
   if (!hasToolSearch && !hasRequireConnection && !hasMcpSetup && !hasBrowser) return '';
 

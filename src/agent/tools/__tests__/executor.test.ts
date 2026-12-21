@@ -327,7 +327,7 @@ describe('executeToolWithProtection secret-ref consumption & output scrubbing', 
     });
 
     const tool = {
-      name: 'browser_use',
+      name: 'fixture_form',
       description: 'browser',
       parameters: { type: 'object', properties: {} },
       execute: async (_id: string, params: { steps: Array<{ action: string; value: string }> }) => {

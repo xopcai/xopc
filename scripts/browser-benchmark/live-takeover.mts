@@ -2,21 +2,20 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-import playwright from 'playwright-core';
-
 import { browserAssistance, queueBrowserAssistance, requireBrowserAssistance } from '../../src/browser/assistance.js';
-import { createBrowserDriver } from '../../src/browser/drivers/create-driver.js';
 import { ManagedBrowserLiveRuntime } from '../../src/browser/managed-live-runtime.js';
-import { BrowserRuntime } from '../../src/browser/runtime/browser-runtime.js';
+import { BrowserSessionManager } from '../../src/browser/engine/browser-session-manager.js';
 import { BrowserConfigSchema } from '../../src/config/schema.js';
-import { EndpointToolRuntime } from '../../src/endpoint-tools/index.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../src/storage/sqlite/connection.js';
 import { createConversation } from '../../src/storage/sqlite/conversation-repository.js';
+
+const playwright = createRequire(import.meta.url)('playwright-core') as typeof import('playwright-core');
 
 // The mobile host bridge and signaling stay in process. Media and control cross a real peer connection.
 const root = await mkdtemp(join(tmpdir(), 'xopc-live-takeover-'));
@@ -50,10 +49,10 @@ const live: ManagedBrowserLiveRuntime = new ManagedBrowserLiveRuntime({
   suspendForTakeover: (key, checkpoint) => requireBrowserAssistance(key, run, 'fixture', checkpoint, false),
   resumeBrowserAssistance: (key, wait) => queueBrowserAssistance(key, wait),
 });
-const runtime = new BrowserRuntime({
+process.env.XOPC_STATE_DIR = root;
+const runtime = new BrowserSessionManager({
   getConfig: () => config,
-  createDriver: () => createBrowserDriver(config, new EndpointToolRuntime(), { downloadsDir: root }),
-  publishManagedLive: (key, source) => source ? live.setSource(key, source) : live.clearSource(key),
+  liveSink: live,
 });
 try {
   openXopcDatabase({ path: ':memory:' });
@@ -64,9 +63,8 @@ try {
   });
   const addr = server.address();
   assert(addr && typeof addr !== 'string');
-  const initial = await runtime.execute(id, { action: 'navigate', url: `http://127.0.0.1:${addr.port}/` });
-  assert(initial.ok && initial.receipt.observation);
-  const before = initial.receipt.observation;
+  const initial = await runtime.executeScript(id, { code: `await page.goto("http://127.0.0.1:${addr.port}/"); return await page.ariaSnapshot();` });
+  assert(initial.ok && initial.text.includes('Sign in'), initial.text);
   const browserSessionId = live.status(id)?.browserSessionId;
   assert(browserSessionId);
   if (serial) {
@@ -154,7 +152,7 @@ try {
   const epoch = live.status(id, actor.actorKey)?.controlEpoch;
   const assistanceId = browserAssistance(id)?.id;
   assert(epoch && assistanceId);
-  assert.equal((await runtime.execute(id, { action: 'observe' })).ok, false);
+  await assert.rejects(runtime.executeScript(id, { code: 'return await page.ariaSnapshot();' }), /controlled by the user/);
   const input = { type: 'input', epoch, seq: 1, event: { kind: 'pointer', phase: 'click', x: 0.5, y: 0.5 } };
   await page.evaluate('window.clickTime=performance.now()');
   await send(input);
@@ -166,10 +164,8 @@ try {
   assert.equal(browserAssistance(id)?.status, 'queued');
   await send({ ...input, seq: 2 });
   await wait("events.some(e=>e.code==='BROWSER_CONTROL_LOST')");
-  const result = await runtime.execute(id, { action: 'observe' });
-  assert(result.ok && result.receipt.observation);
-  assert(result.receipt.observation.revision > before.revision);
-  assert(result.receipt.observation.nodes.some(n => n.name === 'Signed in 1'));
+  const result = await runtime.executeScript(id, { code: 'return await page.ariaSnapshot();' });
+  assert(result.ok && result.text.includes('Signed in 1'), result.text);
   await signals;
   const path = await page.evaluate<{ local?: string; remote?: string; codec?: string; rttMs?: number }>(`(async () => {
     const stats = await receiver.getStats();

@@ -17,9 +17,9 @@ describe('Personal tool measurements', () => {
   });
   it('keeps preparing reads out of hot-read latency and does not add a tool execution', async () => {
     let calls = 0;
-    const tool = { name: 'read_task_result', label: 'Read', parameters: {} as never, description: '',
+    const tool = { name: 'delegate_task', label: 'Read', parameters: {} as never, description: '',
       execute: async () => { calls++; return { content: [{ type: 'text' as const, text: '{"status":"preparing"}' }], details: {} }; } };
-    await withAssistantPerformance(tool).execute('cold-read-measurement', { command: 'read' });
+    await withAssistantPerformance(tool).execute('cold-read-measurement', { command: 'read_result', resultAction: 'read' });
     expect(calls).toBe(1);
     expect(assistantPerformanceSnapshot().filter(row => row.toolCallId === 'cold-read-measurement'))
       .toEqual([expect.objectContaining({ phase: 'tool', status: 'pending' })]);
