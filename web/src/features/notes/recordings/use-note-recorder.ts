@@ -32,6 +32,9 @@ export function useNoteRecorder({ noteId, noteTitle, language, onFinished }: Use
   const storeHint = useNoteRecorderStore((s) => s.audioSourceHint);
   const storeHintCode = useNoteRecorderStore((s) => s.audioSourceHintCode);
   const dockMode = useNoteRecorderStore((s) => s.dockMode);
+  const storeHasPendingFinishRetry = useNoteRecorderStore((s) => s.hasPendingFinishRetry);
+  const storeHasPendingAudioBackup = useNoteRecorderStore((s) => s.hasPendingAudioBackup);
+  const storeRetryingFinish = useNoteRecorderStore((s) => s.retryingFinish);
   const lastFinished = useNoteRecorderStore((s) => s.lastFinished);
 
   const startStore = useNoteRecorderStore((s) => s.start);
@@ -39,6 +42,8 @@ export function useNoteRecorder({ noteId, noteTitle, language, onFinished }: Use
   const pauseStore = useNoteRecorderStore((s) => s.pause);
   const resumeStore = useNoteRecorderStore((s) => s.resume);
   const finishStore = useNoteRecorderStore((s) => s.finish);
+  const retryFinishStore = useNoteRecorderStore((s) => s.retryFinish);
+  const downloadPendingAudioStore = useNoteRecorderStore((s) => s.downloadPendingAudio);
   const setNoteTitleStore = useNoteRecorderStore((s) => s.setNoteTitle);
   const setDockModeStore = useNoteRecorderStore((s) => s.setDockMode);
   const clearErrorStore = useNoteRecorderStore((s) => s.clearError);
@@ -135,6 +140,9 @@ export function useNoteRecorder({ noteId, noteTitle, language, onFinished }: Use
     streamingAvailable: isForThisNote ? streamingAvailable : true,
     error: errorMatchesNote ? storeError : null,
     errorCode: errorMatchesNote ? storeErrorCode : null,
+    hasPendingFinishRetry: errorMatchesNote && storeHasPendingFinishRetry,
+    hasPendingAudioBackup: errorMatchesNote && storeHasPendingAudioBackup,
+    retryingFinish: errorMatchesNote && storeRetryingFinish,
     audioSourceHint: isForThisNote ? storeHint : null,
     audioSourceHintCode: isForThisNote ? storeHintCode : null,
     clearError: clearErrorStore,
@@ -144,6 +152,8 @@ export function useNoteRecorder({ noteId, noteTitle, language, onFinished }: Use
     pause,
     resume,
     finish,
+    retryFinish: retryFinishStore,
+    downloadPendingAudio: downloadPendingAudioStore,
     popOutFloating,
   };
 }

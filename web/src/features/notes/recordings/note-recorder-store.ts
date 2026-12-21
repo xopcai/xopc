@@ -51,6 +51,9 @@ export interface NoteRecorderStoreState {
   audioSourceHintCode: NoteRecorderErrorCode;
   dockMode: NoteRecorderDockMode;
   compact: boolean;
+  hasPendingFinishRetry: boolean;
+  hasPendingAudioBackup: boolean;
+  retryingFinish: boolean;
   lastFinished: FinishedNoteRecordingEvent | null;
 
   start: (options: StartNoteRecordingOptions) => Promise<boolean>;
@@ -58,6 +61,8 @@ export interface NoteRecorderStoreState {
   pause: () => void;
   resume: () => void;
   finish: () => Promise<NoteRecording | null>;
+  retryFinish: () => Promise<NoteRecording | null>;
+  downloadPendingAudio: () => boolean;
   setNoteTitle: (noteId: string, title: string | null) => void;
   setDockMode: (dockMode: NoteRecorderDockMode) => void;
   setCompact: (compact: boolean) => void;
@@ -67,10 +72,28 @@ export interface NoteRecorderStoreState {
   reset: () => void;
 }
 
+/**
+ * Speech-optimized target bitrate (48 kbps). Keeps mixed meeting audio (mic + system) clear
+ * for playback and STT while keeping 1-hour meetings around ~21 MB and 2-hour meetings ~43 MB.
+ */
+export const NOTE_RECORDING_AUDIO_BITS_PER_SECOND = 48_000;
+
 function pickRecorderMimeType(): string {
   if (typeof MediaRecorder === 'undefined') return 'audio/webm';
   const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
   return candidates.find((mime) => MediaRecorder.isTypeSupported(mime)) ?? '';
+}
+
+function createMediaRecorder(stream: MediaStream, mimeType: string): MediaRecorder {
+  const options: MediaRecorderOptions = {
+    ...(mimeType ? { mimeType } : {}),
+    audioBitsPerSecond: NOTE_RECORDING_AUDIO_BITS_PER_SECOND,
+  };
+  try {
+    return new MediaRecorder(stream, options);
+  } catch {
+    return mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+  }
 }
 
 function extensionForMime(mimeType: string): string {
@@ -121,6 +144,17 @@ export function formatInterimText(interimByTrack: Record<string, LiveInterimEven
     .join(' ');
 }
 
+interface PendingFinishPayload {
+  noteId: string;
+  recordingId: string;
+  audioBlob: Blob | null;
+  fileName: string;
+  durationMs: number;
+  segments: NoteRecordingSegment[];
+  liveInterrupted: boolean;
+  language?: string;
+}
+
 // Module-level media runtime so recording survives route/note unmounts across AppShell.
 let activeSession: NoteAudioCaptureSession | null = null;
 let activeRecorder: MediaRecorder | null = null;
@@ -132,6 +166,7 @@ let elapsedMsRef = 0;
 let liveSegmentsRef: NoteRecordingSegment[] = [];
 let languageRef: string | undefined;
 let liveInterrupted = false;
+let pendingFinish: PendingFinishPayload | null = null;
 let runToken = 0;
 
 function stopElapsedTimer(): void {
@@ -270,6 +305,9 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
   audioSourceHintCode: null,
   dockMode: 'docked',
   compact: false,
+  hasPendingFinishRetry: false,
+  hasPendingAudioBackup: false,
+  retryingFinish: false,
   lastFinished: null,
 
   start: async ({ noteId, noteTitle, mode = 'microphone', language, dockMode = 'docked' }) => {
@@ -296,6 +334,7 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
     recordedChunks = [];
     languageRef = language;
     liveInterrupted = false;
+    pendingFinish = null;
 
     set({
       noteId,
@@ -315,6 +354,9 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
       audioSourceHintCode: null,
       dockMode,
       compact: false,
+      hasPendingFinishRetry: false,
+      hasPendingAudioBackup: false,
+      retryingFinish: false,
     });
 
     try {
@@ -393,9 +435,7 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
       }
 
       const mimeType = pickRecorderMimeType();
-      const recorder = mimeType
-        ? new MediaRecorder(session.stream, { mimeType })
-        : new MediaRecorder(session.stream);
+      const recorder = createMediaRecorder(session.stream, mimeType);
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) {
           recordedChunks.push(event.data);
@@ -569,6 +609,7 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
       audioSourceHintCode: null,
     });
 
+    let capturedPayload: PendingFinishPayload | null = null;
     try {
       const recorder = activeRecorder;
       let mimeType = recorder?.mimeType || 'audio/webm';
@@ -606,17 +647,29 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
       if (audioBlob?.type) mimeType = audioBlob.type;
 
       const finalDurationMs = Math.max(1_000, elapsedMsRef);
-      const finished = await finishNoteRecording(noteId, rec.id, {
+      capturedPayload = {
+        noteId,
+        recordingId: rec.id,
         audioBlob,
         fileName: `note-recording-${rec.clipIndex}.${extensionForMime(mimeType)}`,
         durationMs: finalDurationMs,
-        segments: liveSegmentsRef,
+        segments: [...liveSegmentsRef],
         liveInterrupted,
         ...(languageRef ? { language: languageRef } : {}),
+      };
+
+      const finished = await finishNoteRecording(capturedPayload.noteId, capturedPayload.recordingId, {
+        audioBlob: capturedPayload.audioBlob,
+        fileName: capturedPayload.fileName,
+        durationMs: capturedPayload.durationMs,
+        segments: capturedPayload.segments,
+        liveInterrupted: capturedPayload.liveInterrupted,
+        ...(capturedPayload.language ? { language: capturedPayload.language } : {}),
       });
 
       if (runToken !== finishToken) return finished;
 
+      pendingFinish = null;
       elapsedMsRef = 0;
       liveSegmentsRef = [];
       languageRef = undefined;
@@ -632,6 +685,9 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
         interimByTrack: {},
         compact: false,
         dockMode: 'docked',
+        hasPendingFinishRetry: false,
+        hasPendingAudioBackup: false,
+        retryingFinish: false,
         lastFinished: { noteId, recording: finished, finishedAt: Date.now() },
       });
 
@@ -643,6 +699,9 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
       elapsedMsRef = 0;
       liveSegmentsRef = [];
       languageRef = undefined;
+      // Preserve captured audio/segments so a failed finish upload never discards meeting audio.
+      pendingFinish = capturedPayload;
+      const canRecover = Boolean(capturedPayload && (capturedPayload.audioBlob || capturedPayload.segments.length > 0));
       set({
         noteId: null,
         noteTitle: null,
@@ -652,12 +711,74 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
         elapsedMs: 0,
         liveSegments: [],
         interimByTrack: {},
+        hasPendingFinishRetry: canRecover,
+        hasPendingAudioBackup: Boolean(capturedPayload?.audioBlob),
+        retryingFinish: false,
         error: err instanceof Error ? err.message : String(err),
         errorCode: null,
         errorNoteId: noteId,
       });
       return null;
     }
+  },
+
+  retryFinish: async () => {
+    const payload = pendingFinish;
+    const state = get();
+    if (!payload || state.retryingFinish || state.phase !== 'idle') return null;
+    const retryToken = ++runToken;
+    set({ retryingFinish: true, error: null, errorCode: null });
+    try {
+      const finished = await finishNoteRecording(payload.noteId, payload.recordingId, {
+        audioBlob: payload.audioBlob,
+        fileName: payload.fileName,
+        durationMs: payload.durationMs,
+        segments: payload.segments,
+        liveInterrupted: payload.liveInterrupted,
+        ...(payload.language ? { language: payload.language } : {}),
+      });
+      if (pendingFinish === payload) pendingFinish = null;
+      if (runToken !== retryToken) return finished;
+      set({
+        retryingFinish: false,
+        hasPendingFinishRetry: false,
+        hasPendingAudioBackup: false,
+        error: null,
+        errorCode: null,
+        errorNoteId: null,
+        lastFinished: { noteId: payload.noteId, recording: finished, finishedAt: Date.now() },
+      });
+      window.dispatchEvent(new CustomEvent('note-updated', { detail: { noteId: payload.noteId } }));
+      return finished;
+    } catch (err) {
+      if (runToken !== retryToken) return null;
+      set({
+        retryingFinish: false,
+        hasPendingFinishRetry: true,
+        hasPendingAudioBackup: Boolean(payload.audioBlob),
+        error: err instanceof Error ? err.message : String(err),
+        errorCode: null,
+        errorNoteId: payload.noteId,
+      });
+      return null;
+    }
+  },
+
+  downloadPendingAudio: () => {
+    const payload = pendingFinish;
+    if (!payload?.audioBlob || typeof URL === 'undefined' || typeof document === 'undefined') {
+      return false;
+    }
+    const url = URL.createObjectURL(payload.audioBlob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = payload.fileName;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    return true;
   },
 
   setNoteTitle: (noteId, title) => {
@@ -668,7 +789,17 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
 
   setDockMode: (dockMode) => set({ dockMode }),
   setCompact: (compact) => set({ compact }),
-  clearError: () => set({ error: null, errorCode: null, errorNoteId: null }),
+  clearError: () => {
+    pendingFinish = null;
+    set({
+      error: null,
+      errorCode: null,
+      errorNoteId: null,
+      hasPendingFinishRetry: false,
+      hasPendingAudioBackup: false,
+      retryingFinish: false,
+    });
+  },
   clearAudioSourceHint: () => set({ audioSourceHint: null, audioSourceHintCode: null }),
   clearLastFinished: (recordingId) => {
     const cur = get().lastFinished;
@@ -686,6 +817,7 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
     elapsedMsRef = 0;
     liveSegmentsRef = [];
     languageRef = undefined;
+    pendingFinish = null;
     set({
       noteId: null,
       noteTitle: null,
@@ -704,6 +836,9 @@ export const useNoteRecorderStore = create<NoteRecorderStoreState>((set, get) =>
       audioSourceHintCode: null,
       dockMode: 'docked',
       compact: false,
+      hasPendingFinishRetry: false,
+      hasPendingAudioBackup: false,
+      retryingFinish: false,
       lastFinished: null,
     });
   },

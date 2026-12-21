@@ -1,4 +1,5 @@
 import {
+  Download,
   FileText,
   GripVertical,
   Loader2,
@@ -9,6 +10,7 @@ import {
   PanelBottom,
   Pause,
   Play,
+  RotateCcw,
   Settings,
   Square,
   X,
@@ -68,11 +70,16 @@ export function GlobalNoteRecorderHost() {
   const audioSourceHintCode = useNoteRecorderStore((s) => s.audioSourceHintCode);
   const dockMode = useNoteRecorderStore((s) => s.dockMode);
   const compact = useNoteRecorderStore((s) => s.compact);
+  const hasPendingFinishRetry = useNoteRecorderStore((s) => s.hasPendingFinishRetry);
+  const hasPendingAudioBackup = useNoteRecorderStore((s) => s.hasPendingAudioBackup);
+  const retryingFinish = useNoteRecorderStore((s) => s.retryingFinish);
 
   const switchAudioMode = useNoteRecorderStore((s) => s.switchAudioMode);
   const pause = useNoteRecorderStore((s) => s.pause);
   const resume = useNoteRecorderStore((s) => s.resume);
   const finish = useNoteRecorderStore((s) => s.finish);
+  const retryFinish = useNoteRecorderStore((s) => s.retryFinish);
+  const downloadPendingAudio = useNoteRecorderStore((s) => s.downloadPendingAudio);
   const setDockMode = useNoteRecorderStore((s) => s.setDockMode);
   const setCompact = useNoteRecorderStore((s) => s.setCompact);
   const clearError = useNoteRecorderStore((s) => s.clearError);
@@ -80,16 +87,16 @@ export function GlobalNoteRecorderHost() {
 
   const isActive = phase !== 'idle';
 
-  // Warn before closing/reloading the browser or Electron window while a recording is active.
+  // Warn before closing/reloading while recording is active or unsaved audio awaits retry.
   useEffect(() => {
-    if (!isActive) return undefined;
+    if (!isActive && !hasPendingFinishRetry) return undefined;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [isActive]);
+  }, [hasPendingFinishRetry, isActive]);
 
   const routeNoteMatch = matchPath('/notes/:noteId', pathname);
   const routeNoteId = routeNoteMatch?.params.noteId
@@ -168,6 +175,33 @@ export function GlobalNoteRecorderHost() {
             <X className="size-3.5" aria-hidden />
           </button>
         </div>
+        {hasPendingFinishRetry ? (
+          <div className="flex flex-wrap justify-end gap-1.5">
+            <button
+              type="button"
+              disabled={retryingFinish}
+              onClick={() => void retryFinish()}
+              className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-2.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50"
+            >
+              {retryingFinish ? (
+                <Loader2 className="size-3.5 animate-spin text-fg-muted" aria-hidden />
+              ) : (
+                <RotateCcw className="size-3.5 text-fg-muted" aria-hidden />
+              )}
+              <span>{zh ? '重试保存' : 'Retry save'}</span>
+            </button>
+            {hasPendingAudioBackup ? (
+              <button
+                type="button"
+                onClick={() => downloadPendingAudio()}
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-2.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover"
+              >
+                <Download className="size-3.5 text-fg-muted" aria-hidden />
+                <span>{zh ? '下载备份' : 'Download backup'}</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {errorCode === 'screen_permission_required' && desktopApp ? (
           <div className="flex justify-end">
             <button

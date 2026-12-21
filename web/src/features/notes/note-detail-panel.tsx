@@ -11,6 +11,7 @@ import {
   Eye,
   FileText,
   History,
+  Loader2,
   Maximize2,
   Mic,
   MonitorSpeaker,
@@ -1320,6 +1321,28 @@ function NoteDetailPanelInner({
             <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
               <span className="min-w-0 flex-1 break-words">{actionError || recorder.error}</span>
               <div className="flex shrink-0 items-center gap-1.5">
+                {!actionError && recorder.hasPendingFinishRetry ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={recorder.retryingFinish}
+                      onClick={() => void recorder.retryFinish()}
+                      className="inline-flex h-6 items-center gap-1 rounded-md border border-danger/30 bg-surface-panel px-2 text-[11px] font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50"
+                    >
+                      {recorder.retryingFinish ? <Loader2 className="size-3 animate-spin" aria-hidden /> : null}
+                      <span>{zh ? '重试保存' : 'Retry save'}</span>
+                    </button>
+                    {recorder.hasPendingAudioBackup ? (
+                      <button
+                        type="button"
+                        onClick={() => recorder.downloadPendingAudio()}
+                        className="inline-flex h-6 items-center rounded-md border border-danger/30 bg-surface-panel px-2 text-[11px] font-medium text-fg transition-colors hover:bg-surface-hover"
+                      >
+                        {zh ? '下载备份' : 'Download backup'}
+                      </button>
+                    ) : null}
+                  </>
+                ) : null}
                 {!actionError && recorder.errorCode === 'screen_permission_required' && isElectron() ? (
                   <button
                     type="button"

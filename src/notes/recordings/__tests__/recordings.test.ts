@@ -226,4 +226,22 @@ describe('NoteRecordingsService (multi-clip AI-Native recordings)', () => {
     const remaining = await service.list('note-1');
     expect(remaining.map((r) => r.clipIndex)).toEqual([2]);
   });
+
+  it('accepts disk-backed audio file paths when finishing a recording', async () => {
+    const clip = await service.start({ noteId: 'note-1', source: 'web' });
+    const tempAudioPath = join(stateDir, 'spooled-meeting.webm');
+    writeFileSync(tempAudioPath, Buffer.from('spooled-audio-bytes'));
+
+    const finished = await service.finish({
+      noteId: 'note-1',
+      recordingId: clip.id,
+      durationMs: 3_600_000,
+      transcriptText: 'Meeting discussion',
+      audio: { filePath: tempAudioPath, mimeType: 'audio/webm', fileName: 'meeting.webm' },
+    });
+
+    expect(finished.status).toBe('ready');
+    expect(finished.audioAttachmentId).toBe('att-meeting.webm');
+    expect(finished.transcriptText).toBe('Meeting discussion');
+  });
 });

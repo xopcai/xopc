@@ -23,6 +23,7 @@ import { loadTunnelState } from '../../tunnel/tunnel-state.js';
 import {
   MAX_FILE_SPACE_UPLOAD_BYTES,
   MAX_NOTE_MEDIA_FILE_BYTES,
+  MAX_NOTE_RECORDING_AUDIO_BYTES,
   maxSessionInputRequestBodyBytes,
 } from '../chat-limits.js';
 import { HTML_PREVIEW_PATH } from '../html-preview-shell.js';
@@ -321,6 +322,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   const DEFAULT_API_BODY_MAX = 1 * 1024 * 1024;
   const SKILL_UPLOAD_BODY_MAX = 10 * 1024 * 1024;
   const NOTE_MEDIA_BODY_MAX = MAX_NOTE_MEDIA_FILE_BYTES + 1024 * 1024;
+  const NOTE_RECORDING_BODY_MAX = MAX_NOTE_RECORDING_AUDIO_BYTES + 2 * 1024 * 1024;
   const FILE_UPLOAD_BODY_MAX = MAX_FILE_SPACE_UPLOAD_BYTES + 1024 * 1024;
   const MEDIA_UPLOAD_BODY_MAX = 33 * 1024 * 1024;
   const VOICE_TRANSCRIBE_BODY_MAX = 26 * 1024 * 1024;
@@ -399,9 +401,10 @@ export function createHonoApp(config: HonoAppConfig): Hono {
           ? VOICE_TRANSCRIBE_BODY_MAX
           : c.req.path === '/api/media' && c.req.method === 'POST'
             ? MEDIA_UPLOAD_BODY_MAX
-          : isNoteMediaUploadRequest(c.req.path, c.req.method, contentType)
-            || isNoteRecordingFinishUploadRequest(c.req.path, c.req.method, contentType)
-            ? NOTE_MEDIA_BODY_MAX
+          : isNoteRecordingFinishUploadRequest(c.req.path, c.req.method, contentType)
+            ? NOTE_RECORDING_BODY_MAX
+            : isNoteMediaUploadRequest(c.req.path, c.req.method, contentType)
+              ? NOTE_MEDIA_BODY_MAX
             : isFileUploadRequest(c.req.path, c.req.method, contentType)
               ? FILE_UPLOAD_BODY_MAX
               : DEFAULT_API_BODY_MAX;

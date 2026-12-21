@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { access, stat } from 'node:fs/promises';
+import { access, mkdtemp, open, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import {
   NoteDeleteOutputSchema,
@@ -29,7 +31,7 @@ import { z } from 'zod';
 
 import { capabilityHttpContext, capabilityHttpError } from '../../../capabilities/adapters/http.js';
 import { CapabilityError } from '../../../capabilities/runtime/dispatcher.js';
-import { MAX_NOTE_MEDIA_FILE_BYTES } from '../../chat-limits.js';
+import { MAX_NOTE_MEDIA_FILE_BYTES, MAX_NOTE_RECORDING_AUDIO_BYTES } from '../../chat-limits.js';
 import { createProductDispatcher } from '../../../capabilities/runtime/product.js';
 import { resolveGatewayEffectiveHost } from '../../../config/gateway-bind.js';
 import { NoteRecordingError } from '../../../notes/recordings/index.js';
@@ -49,6 +51,73 @@ import { defineGatewayRoute } from './define-route.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 const BUNDLE_ID = 'notes';
+const MAX_NOTE_RECORDING_AUDIO_MB = Math.round(MAX_NOTE_RECORDING_AUDIO_BYTES / (1024 * 1024));
+const NOTE_RECORDING_AUDIO_TOO_LARGE_ERROR = `Uploaded audio exceeds ${MAX_NOTE_RECORDING_AUDIO_MB} MB limit`;
+
+async function spoolBoundedRecordingAudio(
+  blob: Blob,
+  maxBytes: number,
+): Promise<
+  | { ok: false; reason: 'too_large' }
+  | { ok: true; empty: true }
+  | { ok: true; empty: false; dir: string; filePath: string }
+> {
+  if (blob.size > maxBytes) {
+    return { ok: false, reason: 'too_large' };
+  }
+  if (blob.size === 0) {
+    return { ok: true, empty: true };
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'xopc-rec-upload-'));
+  const filePath = join(dir, 'audio.bin');
+  try {
+    if (typeof blob.stream === 'function') {
+      const reader = blob.stream().getReader();
+      const fh = await open(filePath, 'w');
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          total += value.byteLength;
+          if (total > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            await fh.close();
+            await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+            return { ok: false, reason: 'too_large' };
+          }
+          await fh.write(value);
+        }
+      } catch (err) {
+        await reader.cancel().catch(() => undefined);
+        throw err;
+      } finally {
+        await fh.close().catch(() => undefined);
+      }
+      if (total === 0) {
+        await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+        return { ok: true, empty: true };
+      }
+      return { ok: true, empty: false, dir, filePath };
+    }
+
+    const buffer = Buffer.from(await blob.arrayBuffer());
+    if (buffer.byteLength > maxBytes) {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      return { ok: false, reason: 'too_large' };
+    }
+    if (buffer.byteLength === 0) {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      return { ok: true, empty: true };
+    }
+    await writeFile(filePath, buffer);
+    return { ok: true, empty: false, dir, filePath };
+  } catch (err) {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    throw err;
+  }
+}
 
 const VALID_KINDS = new Set<NoteKind>(['thought', 'todo', 'voice', 'media', 'bookmark', 'mixed', 'task']);
 const VALID_CHANNELS = new Set<CaptureChannel>(['app', 'web', 'electron', 'tui', 'telegram', 'wechat', 'feishu']);
@@ -1091,77 +1160,70 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
             return c.json({ error: 'Invalid multipart body' }, 400);
           }
           const rawFile = Array.isArray(body.file) ? body.file[0] : body.file;
-          let audio: { buffer: Buffer; mimeType: string; fileName?: string } | undefined;
-          if (rawFile instanceof File) {
-            if (rawFile.size > MAX_NOTE_MEDIA_FILE_BYTES) {
-              return c.json({ error: 'Uploaded audio exceeds 32 MB limit' }, 413);
+          let audio: { filePath: string; mimeType: string; fileName?: string } | undefined;
+          let tempUploadDir: string | undefined;
+          try {
+            if (rawFile instanceof File || (rawFile && typeof (rawFile as Blob).arrayBuffer === 'function')) {
+              const blob = rawFile as Blob;
+              if (blob.size > MAX_NOTE_RECORDING_AUDIO_BYTES) {
+                return c.json({ error: NOTE_RECORDING_AUDIO_TOO_LARGE_ERROR }, 413);
+              }
+              const resolvedMime = (blob.type || 'audio/webm').trim();
+              if (!isAllowedRecordingAudioMime(resolvedMime)) {
+                return c.json({ error: 'Uploaded file must be an audio MIME type' }, 400);
+              }
+              const spooled = await spoolBoundedRecordingAudio(blob, MAX_NOTE_RECORDING_AUDIO_BYTES);
+              if (!spooled.ok) {
+                return c.json({ error: NOTE_RECORDING_AUDIO_TOO_LARGE_ERROR }, 413);
+              }
+              if (!spooled.empty) {
+                tempUploadDir = spooled.dir;
+                audio = {
+                  filePath: spooled.filePath,
+                  mimeType: resolvedMime,
+                  ...(rawFile instanceof File && rawFile.name ? { fileName: rawFile.name } : {}),
+                };
+              }
             }
-            const resolvedMime = (rawFile.type || 'audio/webm').trim();
-            if (!isAllowedRecordingAudioMime(resolvedMime)) {
-              return c.json({ error: 'Uploaded file must be an audio MIME type' }, 400);
+            const durationRaw = typeof body.durationMs === 'string' ? Number(body.durationMs) : undefined;
+            const durationMs = durationRaw !== undefined && Number.isFinite(durationRaw) && durationRaw >= 0
+              ? Math.round(durationRaw)
+              : undefined;
+            const transcriptText = typeof body.transcriptText === 'string' ? body.transcriptText : undefined;
+            const language = typeof body.language === 'string' && body.language.trim() ? body.language.trim() : undefined;
+            if (language && language.length > 32) {
+              return c.json({ error: 'Language code exceeds 32 characters' }, 400);
             }
-            const buffer = Buffer.from(await rawFile.arrayBuffer());
-            if (buffer.byteLength > MAX_NOTE_MEDIA_FILE_BYTES) {
-              return c.json({ error: 'Uploaded audio exceeds 32 MB limit' }, 413);
+            let segments: z.infer<typeof NoteRecordingSegmentSchema>[] | undefined;
+            if (typeof body.segmentsJson === 'string' && body.segmentsJson.trim()) {
+              let parsedRaw: unknown;
+              try {
+                parsedRaw = JSON.parse(body.segmentsJson);
+              } catch {
+                return c.json({ error: 'Invalid segmentsJson payload' }, 400);
+              }
+              const parsedSegs = z.array(NoteRecordingSegmentSchema).safeParse(parsedRaw);
+              if (!parsedSegs.success) {
+                return c.json({ error: 'Invalid segmentsJson schema' }, 400);
+              }
+              segments = parsedSegs.data;
             }
-            if (buffer.byteLength > 0) {
-              audio = {
-                buffer,
-                mimeType: resolvedMime,
-                fileName: rawFile.name || undefined,
-              };
-            }
-          } else if (rawFile && typeof (rawFile as Blob).arrayBuffer === 'function') {
-            const blob = rawFile as Blob;
-            if (blob.size > MAX_NOTE_MEDIA_FILE_BYTES) {
-              return c.json({ error: 'Uploaded audio exceeds 32 MB limit' }, 413);
-            }
-            const resolvedMime = (blob.type || 'audio/webm').trim();
-            if (!isAllowedRecordingAudioMime(resolvedMime)) {
-              return c.json({ error: 'Uploaded file must be an audio MIME type' }, 400);
-            }
-            const buffer = Buffer.from(await blob.arrayBuffer());
-            if (buffer.byteLength > MAX_NOTE_MEDIA_FILE_BYTES) {
-              return c.json({ error: 'Uploaded audio exceeds 32 MB limit' }, 413);
-            }
-            if (buffer.byteLength > 0) {
-              audio = { buffer, mimeType: resolvedMime };
+            const updated = await service.noteRecordings.finish({
+              noteId,
+              recordingId,
+              durationMs,
+              transcriptText,
+              language,
+              segments,
+              liveInterrupted: body.liveInterrupted === 'true',
+              audio,
+            });
+            return c.json(updated);
+          } finally {
+            if (tempUploadDir) {
+              await rm(tempUploadDir, { recursive: true, force: true }).catch(() => undefined);
             }
           }
-          const durationRaw = typeof body.durationMs === 'string' ? Number(body.durationMs) : undefined;
-          const durationMs = durationRaw !== undefined && Number.isFinite(durationRaw) && durationRaw >= 0
-            ? Math.round(durationRaw)
-            : undefined;
-          const transcriptText = typeof body.transcriptText === 'string' ? body.transcriptText : undefined;
-          const language = typeof body.language === 'string' && body.language.trim() ? body.language.trim() : undefined;
-          if (language && language.length > 32) {
-            return c.json({ error: 'Language code exceeds 32 characters' }, 400);
-          }
-          let segments: z.infer<typeof NoteRecordingSegmentSchema>[] | undefined;
-          if (typeof body.segmentsJson === 'string' && body.segmentsJson.trim()) {
-            let parsedRaw: unknown;
-            try {
-              parsedRaw = JSON.parse(body.segmentsJson);
-            } catch {
-              return c.json({ error: 'Invalid segmentsJson payload' }, 400);
-            }
-            const parsedSegs = z.array(NoteRecordingSegmentSchema).safeParse(parsedRaw);
-            if (!parsedSegs.success) {
-              return c.json({ error: 'Invalid segmentsJson schema' }, 400);
-            }
-            segments = parsedSegs.data;
-          }
-          const updated = await service.noteRecordings.finish({
-            noteId,
-            recordingId,
-            durationMs,
-            transcriptText,
-            language,
-            segments,
-            liveInterrupted: body.liveInterrupted === 'true',
-            audio,
-          });
-          return c.json(updated);
         }
 
         const rawJson = await c.req.json().catch(() => ({}));

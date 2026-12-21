@@ -493,6 +493,42 @@ describe('Gateway Security Fixes', () => {
       expect(json.maxSize).toBe('33MB');
     });
 
+    it('should allow long meeting recording finish uploads above the 32MB note media limit', async () => {
+      const service = createMockService();
+      const app = createHonoApp({ service, token: 'test' });
+
+      const res = await app.request('/api/notes/note-1/recordings/rec-1/finish', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'multipart/form-data; boundary=xopc',
+          Authorization: 'Bearer test',
+          'Content-Length': String(64 * 1024 * 1024),
+        },
+        body: 'x',
+      });
+
+      expect(res.status).not.toBe(413);
+    });
+
+    it('should reject note recording finish uploads exceeding the 258MB body limit', async () => {
+      const service = createMockService();
+      const app = createHonoApp({ service, token: 'test' });
+
+      const res = await app.request('/api/notes/note-1/recordings/rec-1/finish', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'multipart/form-data; boundary=xopc',
+          Authorization: 'Bearer test',
+          'Content-Length': String(260 * 1024 * 1024),
+        },
+        body: 'x',
+      });
+
+      expect(res.status).toBe(413);
+      const json = await res.json();
+      expect(json.maxSize).toBe('258MB');
+    });
+
     it('should allow large side-chat attachment payloads through the API body limit', async () => {
       const service = createMockService();
       const app = createHonoApp({ service, token: 'test' });
