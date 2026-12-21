@@ -194,6 +194,7 @@ export function buildTaskExecutionDirective(
       `Required workspace destination: ${JSON.stringify({ workspaceId: target.workspaceId, relativePath: target.relativePath })}. A published preview does not verify this destination; use authorized workspace operations.`),
     `Remaining acceptance criteria: ${remainingCriteria.join('; ')}`,
     'Execute directly with minimal tools, verify outputs, publish user-facing files with publish_artifacts, and return a concise verified answer.',
+    contract.resultPolicy === 'selected' ? 'Publish all final files together in the last publish_artifacts call. Exclude drafts and debug files.' : '',
     `Acceptance policy: ${contract.acceptancePolicy}. Automatic tasks close after verified completion; request user input only for a real missing decision or authorization.`,
     contract.constraints.length ? `Constraints: ${contract.constraints.join('; ')}` : '',
     contract.assumptions.length ? `Assumptions: ${contract.assumptions.join('; ')}` : '',

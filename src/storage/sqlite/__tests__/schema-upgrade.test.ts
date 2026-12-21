@@ -935,3 +935,19 @@ it('upgrades v327 to v328 adding temporal schedule columns to next-turn suggesti
     expect(outcomeCols).toEqual(expect.arrayContaining(['phase_index', 'phase_reason']));
   } finally { db.close(); }
 });
+
+it.each(['pending', 'selecting', 'blocked'])('retires a %s allocation into one visible decision without executing it', status => {
+  const db = historicalDatabase(328, ':memory:', true);
+  try {
+    db.prepare(`INSERT INTO task_allocations(id,task_id,origin_conversation_id,requirements_json,task_version,status,
+      lease_token,lease_expires_at,next_attempt_at,updated_at) VALUES ('a','task-1','conversation-1','{}',1,?,'lease',1,1,1)`).run(status);
+    db.exec(`INSERT INTO task_result_read_waits VALUES ('legacy-task-input','conversation-1','transcript-1','[]','pending')`);
+    ensureXopcDatabaseSchema(db);
+    expectPreserved(db);
+    db.exec(readSqliteAsset('upgrades/329_retire_background_queues.sql'));
+    expect(db.prepare('SELECT status, lease_token FROM task_allocations').get()).toEqual({ status: 'cancelled', lease_token: null });
+    expect(db.prepare('SELECT kind, status FROM task_waits').all()).toEqual([{ kind: 'user_input', status: 'active' }]);
+    expect(db.prepare('SELECT * FROM task_runs').get()).toBeUndefined();
+    expect(db.prepare('SELECT status FROM task_result_read_waits').get()?.status).toBe('stale');
+  } finally { db.close(); }
+});

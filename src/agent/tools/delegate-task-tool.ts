@@ -55,6 +55,7 @@ const DelegateTaskSchema = Type.Object({
     taskType: Type.Optional(Type.String()),
     inputKinds: Type.Optional(Type.Array(Type.String())),
     outputKinds: Type.Optional(Type.Array(Type.String())),
+    requiredTools: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
     requestedAgentId: Type.Optional(Type.String({ minLength: 1, description: 'Best-fit specialist ID from the Specialists snapshot.' })),
   }, { additionalProperties: false })),
   offset: Type.Optional(Type.Integer({ minimum: 0 })),
@@ -188,8 +189,8 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
     // Do not reuse a shared dispatcher without the selected-result task policy override.
     getDispatcher: undefined,
     createTask: (input, actor) => deps.createTask
-      ? deps.createTask(input, actor, { resultPolicy: 'selected' })
-      : new TaskApplicationService().create(input, actor, { resultPolicy: 'selected' }),
+      ? deps.createTask(input, actor, { resultPolicy: 'selected', workerCapabilities: deps })
+      : new TaskApplicationService().create(input, actor, { resultPolicy: 'selected', workerCapabilities: deps }),
   });
   return {
     name: 'delegate_task',

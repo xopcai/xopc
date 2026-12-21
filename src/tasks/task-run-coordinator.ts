@@ -16,6 +16,8 @@ import {
 } from './task-live-activity.js';
 import { TaskRepository } from './task-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
+import { hasTaskResultFileLinks } from './result-reader/result-file-links.js';
+import { TaskConversationRepository } from './task-conversation-repository.js';
 import { TaskResultDeliveryRepository } from './task-result-delivery-repository.js';
 import { taskInstructionSequence } from './task-instruction-sequence.js';
 import { isAssistantDelegatedTask } from '../assistant/repository.js';
@@ -33,10 +35,8 @@ export class TaskRunCoordinator {
   readonly #evidence: TaskEvidence[] = [];
   readonly #application = new TaskApplicationService();
   readonly #runs = new TaskRunRepository();
-  #hasDeliverables = false;
   #incompleteOutcome = false;
   readonly #failedChecks = new Set<string>();
-  #capturedFinalText?: string;
 
   readonly #turnInstructionSequence: number;
   readonly #taskId: string;
@@ -164,9 +164,6 @@ export class TaskRunCoordinator {
   captureOutcome(outcome: TurnOutcome): void {
     new TaskResultDeliveryRepository().capture(this.runId, outcome);
     this.#incompleteOutcome = outcome.status !== 'succeeded';
-    this.#hasDeliverables ||= outcome.status !== 'failed' && outcome.deliverables.some((item) => item.availability === 'available');
-    const finalText = outcome.research?.finalText?.trim();
-    if (outcome.status !== 'failed' && finalText) this.#capturedFinalText = finalText;
     for (const item of outcome.evidence) {
       if (item.kind !== 'check') continue;
       if (item.status === 'passed') this.#failedChecks.delete(item.label);
@@ -202,13 +199,19 @@ export class TaskRunCoordinator {
     if (run.status === 'waiting' && run.policySnapshot?.continuation) return;
     if (run.status === 'waiting' && this.#runs.listActiveWaits(run.taskId).length > 0) return;
 
-    const effectiveAssistantText = this.#capturedFinalText || input.assistantText;
+    const task = new TaskRepository().require(run.taskId);
+    const state = new TaskConversationRepository().getState(run.taskId);
+    const selection = state && new TaskResultDeliveryRepository().selection(run.id, state.assignmentEpoch,
+      task.contract?.resultPolicy === 'selected');
+    const effectiveAssistantText = selection?.finalText || input.assistantText;
     const hasAssistantResult = Boolean(effectiveAssistantText?.trim() && effectiveAssistantText.trim() !== 'NO_REPLY');
     const collaborationBoard = new TaskCollaborationRepository();
     const hasBoardResult = collaborationBoard.recent(run.taskId, undefined, 20)
       .some((entry) => entry.taskRunId === run.id && entry.kind === 'result');
-    const task = new TaskRepository().require(run.taskId);
-    const delivered = hasAssistantResult || hasBoardResult || this.#hasDeliverables;
+    const hasFiles = selection?.deliverables.some(item => item.availability === 'available'
+      && (item.location === 'artifact_store' || item.location === 'external_host'));
+    const unpublished = !hasFiles && hasAssistantResult && hasTaskResultFileLinks(effectiveAssistantText!);
+    const delivered = hasAssistantResult || hasBoardResult || Boolean(hasFiles);
     const emptySuccess = input.status === 'succeeded' && !delivered;
     const zh = resolveTaskLocale(task) === 'zh';
     const status = emptySuccess ? 'failed' : input.status;
@@ -219,7 +222,7 @@ export class TaskRunCoordinator {
       : undefined;
 
     const safelyRetryable = isTransientProviderErrorMessage(input.summary)
-      || (emptySuccess && task.contract?.acceptancePolicy === 'verified_auto' && isAssistantDelegatedTask(task.id));
+      || (emptySuccess && !selection?.incomplete && !this.#incompleteOutcome && task.contract?.acceptancePolicy === 'verified_auto' && isAssistantDelegatedTask(task.id));
     if (status === 'failed' && safelyRetryable && !unconfirmedEffects
       && this.#runs.scheduleContinuation({
         runId: run.id,
@@ -247,7 +250,7 @@ export class TaskRunCoordinator {
       ? (zh ? '助手执行未返回结果' : 'Agent run returned no result')
       : zh ? (systemSummaries[resultSummary] ?? resultSummary) : resultSummary;
 
-    const achieved = status === 'succeeded' && !this.#incompleteOutcome && !this.#failedChecks.size;
+    const achieved = status === 'succeeded' && !unpublished && !selection?.incomplete && !this.#incompleteOutcome && !this.#failedChecks.size;
     const criteria = task.contract?.acceptanceCriteria ?? [];
     const checks: TaskRunReceipt['verification']['checks'] = criteria.map((criterion, index) => {
       const checkId = taskCheckId(task.id, run.contractVersion, index);

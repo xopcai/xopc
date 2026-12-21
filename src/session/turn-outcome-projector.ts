@@ -105,9 +105,11 @@ export function projectTurnOutcome(params: {
   rows: readonly TranscriptStoredRow[];
   turnId: string;
   runStatus?: 'success' | 'cancelled' | 'error';
+  preferPublished?: boolean;
   summary?: string;
 }): TurnOutcome {
   const deliverables = new Map<string, TurnOutcomeDeliverable>();
+  let published: TurnOutcomeDeliverable[] | undefined;
   const files = new Map<string, TurnOutcomeChangedFile>();
   const evidence = new Map<string, TurnOutcomeEvidence>();
   const diffs: string[] = [];
@@ -134,6 +136,9 @@ export function projectTurnOutcome(params: {
           return parsed.success ? [parsed.data] : [];
         })
       : [];
+    if (params.preferPublished && row.toolName === 'publish_artifacts' && explicit.length) {
+      published = explicit;
+    }
     for (const item of explicit) deliverables.set(item.artifactId, item);
 
     const delivery = parseProductDeliveryEnvelope(details.delivery);
@@ -198,7 +203,7 @@ export function projectTurnOutcome(params: {
   }
 
   const evidenceItems = [...evidence.values()];
-  const collectedArtifacts = [...deliverables.values()];
+  const collectedArtifacts = published ?? [...deliverables.values()];
   const artifactItems = mergeTurnOutcomeDeliverables(collectedArtifacts);
   const partial = evidenceItems.some((item) => item.status !== 'passed')
     || (verificationSummary?.required === true && verificationSummary.changed === true && !evidenceItems.some((item) => item.status === 'passed'))

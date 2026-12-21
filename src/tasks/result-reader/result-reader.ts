@@ -73,7 +73,9 @@ export function resolveTaskResultReference(conversationId: string, resultId: str
 
 /** Resolve an exact result, or the sole delivered result for an owned Task in this transcript. */
 export function resolveTaskHandoffResult(conversationId: string, reference: string): TaskResultDelivery {
-  if (findDeliveryRow(reference, conversationId)) {
+  const exact = findDeliveryRow(reference, conversationId);
+  if (exact) {
+    if (exact.status === 'stale') throw new Error('Selected result is stale');
     return resolveTaskResultReference(conversationId, reference);
   }
   const activeTranscriptId = getCurrentAssistantTranscriptId(conversationId) ?? '';

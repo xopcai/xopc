@@ -3,7 +3,7 @@ import { Type, type Static } from '@sinclair/typebox';
 
 import { parseResultReferenceId } from '@xopcai/gateway-contract';
 
-import { getTaskHandoff, readTaskConversationExcerpts, readTaskHandoffSource, materializeTaskHandoffFile, assertTaskHandoffExecutorAccess } from '../../tasks/task-handoff.js';
+import { resolveTaskHandoffReferences, readTaskConversationExcerpts, readTaskHandoffSource, materializeTaskHandoffFile, assertTaskHandoffExecutorAccess } from '../../tasks/task-handoff.js';
 import { getEmbeddedExecutionSession } from '../embedded/execution-context.js';
 import { TaskCollaborationRepository } from '../../tasks/task-collaboration-repository.js';
 import { TaskRepository } from '../../tasks/task-repository.js';
@@ -54,7 +54,8 @@ export function createTaskCollaborationTool(deps: XopcUseToolDeps): AgentTool<ty
         const reply = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }], details: {} });
         if (input.section === 'brief') return reply(page(new TaskRepository().require(active.taskId).body ?? ''));
         if (input.section === 'handoff') {
-          const handoff = getTaskHandoff(active.taskId);
+          const handoff = await resolveTaskHandoffReferences(active.taskId, deps.getConfig?.());
+          assertTaskHandoffExecutorAccess(active.taskId, active.agentId!);
           if (!handoff) return reply({ available: false });
           const conversationExcerpts = readTaskConversationExcerpts(handoff, deps.getConfig?.());
           return reply({ ...handoff, originalRequest: page(handoff.originalRequest ?? ''), interpretation: undefined,

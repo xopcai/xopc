@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -25,6 +25,7 @@ import { TaskApplicationService } from '../task-application-service.js';
 import { TaskConversationRepository } from '../task-conversation-repository.js';
 import * as workspace from '../task-workspace-verification.js';
 import { defineTaskContract } from '../task-contract-definition.js';
+import { resolveTaskHandoffReferences, getTaskHandoff, readTaskHandoffSource, pinTaskHandoffReference } from '../task-handoff.js';
 import { TaskRunCoordinator } from '../task-run-coordinator.js';
 import { TaskRunRepository } from '../task-run-repository.js';
 import { TaskResultDeliveryService } from '../task-result-delivery-service.js';
@@ -38,6 +39,7 @@ import { TaskOriginRepository } from '../task-origin-repository.js';
 import { isTaskInputNotificationActionable, notificationPlanFromGatewayEvent } from '../../notifications/planner.js';
 import { AssistantPromptContext } from '../../assistant/prompt-context.js';
 import type { ClientHistoryMessage } from '../../session/client-history.js';
+import * as sessionWorkspace from '../../session/session-workspace.js';
 import { SessionStore } from '../../session/store.js';
 import { resetSessionRecord } from '../../storage/sqlite/session-repository.js';
 import { createHonoApp } from '../../gateway/hono/app.js';
@@ -67,7 +69,7 @@ describe('background task result delivery', () => {
     rmSync(stateDir, { recursive: true, force: true });
   });
 
-  function task(criteria: string[] = [], acceptancePolicy: 'manual' | 'verified_auto' = 'manual', expectedOutputs = ['Image']) {
+  function task(criteria: string[] = [], acceptancePolicy: 'manual' | 'verified_auto' = 'manual', expectedOutputs = ['Image'], resultPolicy: 'selected' | 'standard' = 'standard') {
     const main = createConversation({ agentId: 'main' });
     const worker = createConversation({ agentId: 'worker' });
     const created = new TaskApplicationService().create({ idempotencyKey: `draw:${main.key}`,
@@ -75,7 +77,7 @@ describe('background task result delivery', () => {
       contract: { objective: 'Draw sunset', expectedOutputs, acceptanceCriteria: criteria,
         constraints: [], approvalRequired: [], assumptions: [], risks: [], acceptancePolicy, outputDestinations: [] },
       dependencies: [], context: [], authorityGrants: [],
-      activation: { mode: 'start', executor: { kind: 'agent', agentId: 'worker' } } });
+      activation: { mode: 'start', executor: { kind: 'agent', agentId: 'worker' } } }, undefined, { resultPolicy });
     if (!created.ok || !created.runId) throw new Error('Expected task run');
     new TaskConversationRepository().activateExecutionSession({ taskId: created.model.task.id,
       conversationId: worker.key, agentId: 'worker', runId: created.runId });
@@ -98,6 +100,8 @@ describe('background task result delivery', () => {
   function markPersonal(conversationId: string) {
     const repository = new AgentCatalogRepository();
     repository.ensureInitialized();
+    repository.markProvisioned('main');
+    repository.create({ id: 'worker' }, { ready: true });
     const agentId = assistantAgentId('local-owner');
     repository.create({ id: agentId, models: { chat: { primary: 'test/personal', fallbacks: [] } }, profile: { name: 'Ada', style: 'Natural and clear' } }, { ready: true });
     getSqliteDatabase().prepare("UPDATE sessions SET agent_id = ?, custom_data_json = json_set(COALESCE(custom_data_json, '{}'), '$.assistant', 1) WHERE conversation_id = ?")
@@ -396,6 +400,17 @@ describe('background task result delivery', () => {
     const nextRun = new TaskRunRepository().getActiveRoot(taskId);
     if (!nextRun) throw new Error('Expected a new root Run');
     expect(nextRun.id).not.toBe(runId);
+    const resolved = await resolveTaskHandoffReferences(taskId);
+    expect(resolved?.requestedSources).toEqual([]);
+    expect(resolved?.completeness.unresolvedReferences).toEqual([]);
+    expect(resolved?.sources).toHaveLength(2);
+    expect(resolved?.sources[0]?.version).toBe(resultReferenceVersion(delivery));
+    expect(JSON.stringify(resolved?.sources)).not.toContain('Original full result.');
+    expect(await resolveTaskHandoffReferences(taskId)).toEqual(getTaskHandoff(taskId));
+    const selected = resolved!.sources[0]!;
+    expect(() => pinTaskHandoffReference(main.key, { kind: 'result', sourceId: selected.sourceId, expectedVersion: 'stale' })).toThrow(/changed/);
+    expect(() => pinTaskHandoffReference(worker.key, { kind: 'result', sourceId: selected.sourceId })).toThrow(/unavailable/);
+    expect(JSON.stringify(await readTaskHandoffSource(taskId, 0, { command: 'read' }))).toContain('Original full result.');
     expect(new TaskConversationRepository().activateExecutionSession({ taskId, conversationId: worker.key, agentId: 'worker', runId: nextRun.id }).assignmentEpoch).toBeGreaterThan(delivery.assignmentEpoch);
     await expect(tool.execute('bad-command', { command: 'start', taskId } as never)).rejects.toThrow(/Unsupported delegate_task command/);
   });
@@ -870,6 +885,70 @@ describe('background task result delivery', () => {
     expect(notify).toHaveBeenCalledOnce();
     expect(loadTranscriptRowsForSession(main.key).filter(row => row.customType === 'task_result_delivery')).toHaveLength(1);
     expect(getSqliteDatabase().prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  });
+
+  it.each(['manifest', 'text-only', 'latest', 'missing'])('selects only final artifacts for %s delivery', async mode => {
+    const { coordinator, runId, taskId } = task([], 'verified_auto', [], 'selected');
+    const first = await image(runId, ':first');
+    const failed = await image(runId, ':failed');
+    const last = await image(runId, ':last');
+    const other = await image(runId, ':other');
+    const a = first.deliverables[0]!, b = last.deliverables[0]!, c = other.deliverables[0]!;
+    a.sourceFileId = b.sourceFileId = 'same-file';
+    last.deliverables.push(c);
+    coordinator.captureOutcome(first);
+    coordinator.captureOutcome({ ...failed, status: 'failed' });
+    coordinator.captureOutcome(last);
+    if (mode !== 'latest') {
+      const finalArtifactIds = mode === 'text-only' ? [] : mode === 'missing'
+        ? [failed.deliverables[0]!.artifactId] : [c.artifactId, a.artifactId];
+      coordinator.captureOutcome({ ...last, outcomeId: 'manifest', deliverables: [], research: {
+        version: 1, contractVersion: 1, instructionSequence: 0, sources: [], claims: [], checks: [],
+        review: 'unavailable', finalArtifactIds, finalText: 'Actual final answer' } });
+    }
+    coordinator.finalize({ status: 'succeeded', summary: 'Done', assistantText: 'Last response' });
+    const delivery = JSON.parse(new TaskResultDeliveryRepository().pending()[0]!.payload_json);
+    expect(delivery.outcome.deliverables.map((item: { artifactId: string }) => item.artifactId))
+      .toEqual(mode === 'latest' ? [b.artifactId, c.artifactId] : mode === 'manifest' ? [c.artifactId, a.artifactId] : []);
+    expect(delivery.text).toBe(mode === 'latest' ? 'Last response' : 'Actual final answer');
+    expect(delivery.outcome.status).toBe(mode === 'missing' ? 'partial' : 'succeeded');
+    expect(new TaskRepository().require(taskId).phase).toBe(mode === 'missing' ? 'review' : 'closed');
+  });
+
+  it('pins additional file inputs without copying content and rejects later changes or workspace escapes', async () => {
+    const { main, taskId } = task();
+    vi.spyOn(sessionWorkspace, 'effectiveWorkspacePathForSession').mockReturnValue(stateDir);
+    const config = ConfigSchema.parse({});
+    const app = new TaskApplicationService();
+    const add = (sourceId: string) => app.followUp({ taskId, conversationId: main.key, idempotencyKey: sourceId,
+      sourceRefs: [{ kind: 'file', sourceId }] });
+    writeFileSync(join(stateDir, 'report.txt'), 'Original file content');
+    expect(add('report.txt').ok).toBe(true);
+    const resolved = await resolveTaskHandoffReferences(taskId, config);
+    expect(resolved?.sources[0]?.title).toBe('report.txt');
+    expect(JSON.stringify(resolved)).not.toContain('Original file content');
+    expect(await readTaskHandoffSource(taskId, 0, { command: 'read' }, config)).toMatchObject({ text: 'Original file content' });
+    writeFileSync(join(stateDir, 'report.txt'), 'Changed');
+    await expect(readTaskHandoffSource(taskId, 0, { command: 'read' }, config)).rejects.toThrow(/changed/);
+    add('../outside');
+    await expect(resolveTaskHandoffReferences(taskId, config)).rejects.toThrow(/outside/);
+  });
+
+  it('recovers an unsent legacy reply once without duplicating an existing chat entry', async () => {
+    const { main, coordinator } = task();
+    markPersonal(main.key);
+    coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Recover this answer.' });
+    const db = getSqliteDatabase();
+    const migration = readSqliteAsset('upgrades/329_retire_background_queues.sql');
+    db.exec(`UPDATE task_result_deliveries SET status = 'delivered', reply_status = 'generating', notified_at = 1`);
+    db.exec(migration);
+    const service = new TaskResultDeliveryService();
+    expect(await service.drain(vi.fn())).toBe(1);
+    db.exec(`UPDATE task_result_deliveries SET reply_status = 'ready', reply_message_entry_id = NULL`);
+    db.exec(migration);
+    expect(await service.drain(vi.fn())).toBe(0);
+    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(1);
+    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Recover this answer.');
   });
 
   it('collects multiple worker rounds and marks unpublished or missing files unavailable', async () => {
