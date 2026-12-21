@@ -4,7 +4,6 @@ import { XopcConversationShare } from './ConversationShare';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { xopcConfirmDialog, xopcHandoffDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import { XOPC_MOTION_EXIT_MS, XOPC_MOTION_MICRO_MS, XOPC_MOTION_STANDARD_MS, xopcFadeTransition, xopcMotionDuration, xopcStandardCurve, xopcWithMotion } from '../common/motionTokens';
-import { SEGMENTED_PAGE_TAP_SLOP_VP } from './SegmentedTabs';
 import { XopcTaskChatHeader } from './TaskChatHeader';
 import { XopcChatRenderKeys } from '../common/chatRenderKeys';
 import type { XopcAgentReaction } from '../model/chat';
@@ -96,7 +95,7 @@ import { CHAT_MESSAGE_TAP_SLOP_VP, CHAT_SIDEBAR_PAN_DISTANCE_VP, CHAT_SIDEBAR_PA
   canStartChatSidebarPan } from '../common/chatSidebarGesture';
 import { MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX } from '../common/markdownLayout';
 import { browserActivityMessageId, chatPresentationRows } from '../common/chatPresentation';
-import { chatTimeSeparatorLabel, formatChatTimeSeparator } from '../common/chatTime';
+import { chatTimeSeparatorLabel } from '../common/chatTime';
 import { XOPC_DOCK_FADE_HEIGHT_VP, XopcBrandLoading, xopcDockGradient } from './MobileComponents';
 import { XopcAssistantRecord, XopcAssistantReadTarget, XopcAssistantUnreadSnapshot } from '../model/assistant';
 import { XopcAssistantAvatar } from './AssistantAvatar';

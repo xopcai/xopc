@@ -26,13 +26,24 @@ export struct XopcChatMessageDetailSheet {
 
   @Local contentReady: boolean = false;
   private readyTimer: number = -1;
+  private alive: boolean = true;
+  private closing: boolean = false;
 
   @Local colors: XopcThemeColors = appThemeColors;
 
   aboutToDisappear(): void {
+    this.alive = false;
+    this.closing = true;
     if (this.readyTimer !== -1) clearTimeout(this.readyTimer);
     this.readyTimer = -1;
     this.contentReady = false;
+  }
+
+  private closeSheet(): void {
+    this.closing = true;
+    if (this.readyTimer !== -1) clearTimeout(this.readyTimer);
+    this.readyTimer = -1;
+    this.onClose();
   }
 
   build() {
@@ -41,7 +52,7 @@ export struct XopcChatMessageDetailSheet {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor([this.colors.foreground])
         }.id('chat-message-detail-close').width(44).height(44).padding(0).backgroundColor(this.colors.input)
-          .accessibilityText($r('app.string.chat_close')).onClick((): void => { this.onClose(); })
+          .accessibilityText($r('app.string.chat_close')).onClick((): void => { this.closeSheet(); })
         Column({ space: 2 }) {
           Text($r('app.string.chat_message_detail')).fontSize(20).fontWeight(FontWeight.Medium)
             .fontColor(this.colors.foreground)
@@ -84,10 +95,11 @@ export struct XopcChatMessageDetailSheet {
         .align(Alignment.TopStart).backgroundColor(this.colors.surface)
     }.id('chat-message-detail').width('100%').height('100%').backgroundColor(this.colors.panel)
       .onAppear((): void => {
+        this.closing = false;
         if (this.readyTimer !== -1) clearTimeout(this.readyTimer);
         this.readyTimer = setTimeout((): void => {
-          this.contentReady = true;
           this.readyTimer = -1;
+          if (this.alive && !this.closing) this.contentReady = true;
         }, 0);
       })
   }
