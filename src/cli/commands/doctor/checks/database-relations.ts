@@ -1,4 +1,8 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { requireNodeSqlite } from '../../../../infra/node-sqlite.js';
+import { XOPC_DB_FILENAME } from '../../../../storage/sqlite/paths.js';
 
 import { getSqliteDatabase, requireXopcDatabase } from '../../../../storage/sqlite/index.js';
 import type { CheckResult, DoctorContext } from '../types.js';
@@ -30,6 +34,36 @@ const IMPLICIT_RELATION_CHECKS = [
     WHERE a.automation_id IS NULL`],
 ] as const;
 
+// Older builds dropped non-store specialists during the v327 upgrade.
+function checkSpecialistBackup(stateDir: string, issues: string[]): void {
+  try {
+    const latest = readdirSync(stateDir, { withFileTypes: true })
+      .filter(entry => entry.isFile() && entry.name.startsWith(XOPC_DB_FILENAME + '.pre-upgrade-v'))
+      .filter(entry => {
+        const version = Number(/pre-upgrade-v(\d+)-[a-f0-9-]+\.bak$/.exec(entry.name)?.[1]);
+        return version >= 205 && version < 327;
+      })
+      .map(entry => join(stateDir, entry.name))
+      .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+    if (!latest) return;
+    const { DatabaseSync } = requireNodeSqlite();
+    const backup = new DatabaseSync(latest, { readOnly: true });
+    try {
+      const current = getSqliteDatabase().prepare('SELECT 1 FROM agents WHERE id = ?');
+      const missing = backup.prepare(`SELECT id FROM agents WHERE deleted_at IS NULL
+        AND id IN ('conductor', 'researcher', 'writer', 'data-analyst', 'creative')`)
+        .all().filter(row => !current.get(row.id)).map(row => row.id);
+      if (missing.length) issues.push(
+        `Possible v327 agent loss (${missing.join(', ')}). Compare a copy of ${latest} with the current catalog. Recreate missing profiles and review routing without overwriting the current database.`,
+      );
+    } finally {
+      backup.close();
+    }
+  } catch {
+    issues.push('Could not compare the pre-v327 agent backup. Check backup access and integrity.');
+  }
+}
+
 export async function checkDatabaseRelations(ctx: DoctorContext): Promise<CheckResult> {
   if (!ctx.options.deep) {
     return {
@@ -47,6 +81,7 @@ export async function checkDatabaseRelations(ctx: DoctorContext): Promise<CheckR
   requireXopcDatabase();
   const db = getSqliteDatabase();
   const issues: string[] = [];
+  checkSpecialistBackup(ctx.stateDir, issues);
 
   const tables = new Set((db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as Array<{ name: string }>)
     .map((row) => row.name));

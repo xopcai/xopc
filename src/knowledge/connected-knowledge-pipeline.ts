@@ -159,7 +159,32 @@ export class ConnectedKnowledgePipeline {
     return result;
   }
 
-  pruneBoundedRetention(sourceInstanceId: string, olderThanMs: number): ConnectedKnowledgePruneResult {
+  static pruneExpiredSources(onlySource?: string, now = Date.now()): void {
+    const grants = getSqliteDatabase().prepare(`
+      SELECT json_extract(g.config_json, '$.sourceInstanceId') AS sourceId,
+        CASE WHEN g.retention_policy = 'bounded_raw' THEN c.raw_retention_days ELSE 0 END AS days
+      FROM understanding_source_grants g
+      JOIN understanding_consent_receipts c ON c.grant_id = g.grant_id AND c.revoked_at IS NULL
+      WHERE g.status = 'active' AND json_type(g.config_json, '$.sourceInstanceId') = 'text'
+        AND (? IS NULL OR json_extract(g.config_json, '$.sourceInstanceId') = ?)
+        AND NOT EXISTS (SELECT 1 FROM connector_learning_jobs j WHERE j.status = 'running'
+          AND j.source_instance_id = json_extract(g.config_json, '$.sourceInstanceId'))`)
+      .all(onlySource ?? null, onlySource ?? null) as Array<{ sourceId: string; days: number }>;
+    for (const { sourceId, days } of grants) {
+      if (!sourceId.trim()) continue;
+      try {
+        const cutoff = days === 0 ? Number.MAX_SAFE_INTEGER : now - days * 86_400_000;
+        const result = ConnectedKnowledgePipeline.pruneBoundedRetention(sourceId, cutoff);
+        if (result.rawDeleted || result.derivedDeleted) {
+          log.info({ sourceId, ...result }, 'Expired connected source records removed');
+        }
+      } catch (err) {
+        log.warn({ err, sourceId, phase: 'retention' }, 'Could not prune expired source records');
+      }
+    }
+  }
+
+  static pruneBoundedRetention(sourceInstanceId: string, olderThanMs: number): ConnectedKnowledgePruneResult {
     return runSqliteWriteTransaction((db) => {
       const expiredSourceQuery = `SELECT item_id FROM knowledge_source_items
         WHERE source_instance_id = ? AND retention_class = 'bounded'
