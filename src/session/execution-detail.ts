@@ -44,7 +44,7 @@ function toolCategory(name: string, args?: unknown): string {
   if (key === 'exec_command' || key === 'run_command') return 'command';
   if (key === 'write_file') return 'write';
   if (key === 'apply_patch' || key === 'edit_file') return 'edit';
-  if (['web_fetch', 'web_extract', 'open_url', 'browser_use'].includes(key)) return 'fetch';
+  if (['web_fetch', 'web_extract', 'open_url', 'browser', 'browser_use'].includes(key)) return 'fetch';
   if (key === 'create_share') return 'share';
   if (key === 'text_to_speech') return 'speech';
   if (key === 'publish_artifacts') return 'publish';

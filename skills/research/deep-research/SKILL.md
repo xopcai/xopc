@@ -17,7 +17,7 @@ Use this skill for open-ended, comparative, time-sensitive, or multi-source rese
 
 ## 1. Scope & Depth Alignment
 
-- **Quick lookup**: Handle directly with `web_search` + `web_fetch` / `web_extract`.
+- **Quick lookup**: Handle directly with `web_search` + `web_fetch`.
 - **Deep research (multi-entity, market/technical landscape, literature review, due diligence)**:
   - If the request is interactive and key dimensions (time window, geography, entities, comparison criteria) are genuinely ambiguous, ask 1 concise scoping question via `clarify` before spending a large research budget.
   - Otherwise decompose the topic into **3–6 orthogonal sub-questions** and fan out parallel `delegate_subagent(mode="research", budgetTier="standard" | "deep")` workers so each angle runs in an isolated context without polluting the main synthesis window.
@@ -31,9 +31,9 @@ Use this skill for open-ended, comparative, time-sensitive, or multi-source rese
   - `depth="advanced"` when thorough snippets matter.
 - Read full primary sources rather than relying on search snippets:
   - Use `web_fetch` (preserves Markdown tables/headings/links, parses PDFs automatically, supports `offset` pagination for long documents).
-  - Use `web_extract(instruction=...)` to extract dense tables/specs from very large pages.
-  - Use `read_media` (with `offset`) for local/uploaded PDF, DOCX, PPTX, and XLSX attachments.
-  - When `web_fetch` or `web_extract` hits **HTTP 403 / WAF block** or an empty JS shell on a primary source, do **not** retry other paths on the same blocked host with direct HTTP fetch; immediately pivot to an alternative primary source (GitHub repo/API/raw markdown, official blog/changelog, arXiv API/PDF) or use `delegate_subagent(mode="browser")` when browser tools are enabled and the blocked page is essential.
+  - Use `web_fetch(url=..., instruction=...)` to extract dense tables/specs from very large pages.
+  - Use `read_file` (with `offset`) for local/uploaded PDF, DOCX, PPTX, and XLSX attachments.
+  - When `web_fetch` hits **HTTP 403 / WAF block** or an empty JS shell on a primary source, do **not** retry other paths on the same blocked host with direct HTTP fetch; immediately pivot to an alternative primary source (GitHub repo/API/raw markdown, official blog/changelog, arXiv API/PDF) or use `delegate_subagent(mode="browser")` when browser tools are enabled and the blocked page is essential.
   - Use `delegate_subagent(mode="browser")` only for WAF-blocked essential sources, JS-rendered SPAs, or interactive pages.
 
 ## 3. Evidence Hygiene & Source Tiering
@@ -53,4 +53,4 @@ Rules:
 - Lead with a crisp **Executive Conclusion / Verdict** grounded in verified evidence.
 - Organize comparison dimensions cleanly (Markdown tables for multi-entity comparisons) and separate **verified facts**, **inferences**, and **recommendations**.
 - Attach inline clickable source links `[Source Title](url)` (with publication/as-of dates) to every material factual claim, and end with explicit **Limitations & Unresolved Gaps**.
-- In durable background Tasks, publish long-form artifacts with `publish_artifacts` and bind claims/evidence via `publish_task_result`.
+- In durable background Tasks, publish long-form artifacts with `publish_artifacts` and cite the sources supporting each claim in the final answer.

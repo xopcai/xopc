@@ -189,7 +189,7 @@ export function classifyForegroundAction(
     disposition = action && BROWSER_READ_ONLY_ACTIONS.has(action)
       ? 'unverified_lead'
       : 'in_flight_do_not_duplicate';
-  } else if (entry.sideEffectLevel === 'reconcilable' || entry.sideEffectLevel === 'irreversible') {
+  } else if (entry.toolName === 'browser' || entry.sideEffectLevel === 'reconcilable' || entry.sideEffectLevel === 'irreversible') {
     disposition = 'in_flight_do_not_duplicate';
   } else if (FOREGROUND_UNVERIFIED_LEAD_TOOLS.has(entry.toolName)) {
     disposition = 'unverified_lead';

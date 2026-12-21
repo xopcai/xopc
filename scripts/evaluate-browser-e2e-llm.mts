@@ -9,14 +9,10 @@ import { config as loadEnvironment } from 'dotenv';
 
 import { AgentCatalogRepository } from '../src/agent-catalog/repository.js';
 import { createDelegateChildHandle } from '../src/agent/child-agent-factory.js';
-import { createBrowserUseTool } from '../src/agent/tools/browser/tool/browser-use-tool.js';
+import { createBrowserTool } from '../src/agent/tools/browser/tool/browser-tool.js';
 import { createDelegateTool } from '../src/agent/tools/delegate-tool.js';
-import { createBrowserDriver } from '../src/browser/drivers/create-driver.js';
-import { BrowserRuntime } from '../src/browser/runtime/browser-runtime.js';
-import { SitePlaybookStore } from '../src/browser/playbook/site-playbook-store.js';
+import { BrowserSessionManager } from '../src/browser/engine/browser-session-manager.js';
 import { browserSubagentRegistry } from '../src/browser/subagent-registry.js';
-import { BrowserUploadStaging } from '../src/browser/upload-staging.js';
-import { BrowserWorkflowStore } from '../src/browser/workflow/workflow-store.js';
 import { resolveModelRouteForRole } from '../src/config/agent-model-intents.js';
 import { readConfigFileSnapshot } from '../src/config/config-file.js';
 import { resolveConfigPath } from '../src/config/paths.js';
@@ -98,27 +94,17 @@ async function judgeWithLlm(
   task: BrowserBenchmarkTask,
   summary: string,
   visitedOrigins: string[],
-  liveEvidence?: { url?: string; title?: string; textExcerpt?: string },
 ): Promise<{ passed: boolean; reason: string }> {
-  const evidenceBlock = liveEvidence && (liveEvidence.url || liveEvidence.textExcerpt)
-    ? [
-        'Host-captured live-page evidence (ground truth from the actual Chromium tab):',
-        liveEvidence.url ? `- Final URL: ${liveEvidence.url}` : '',
-        liveEvidence.title ? `- Final Title: ${liveEvidence.title}` : '',
-        liveEvidence.textExcerpt ? `- Live Page Excerpt: ${liveEvidence.textExcerpt.slice(0, 1500)}` : '',
-      ].filter(Boolean).join('\n')
-    : '';
   const prompt = [
     'You are a strict, objective browser-agent benchmark judge (Evidence-Grounded WebJudge).',
     `Current date: ${new Date().toISOString().slice(0, 10)}.`,
     `Task: ${task.goal}`,
     task.referenceRubric ? `Reference answer/rubric: ${task.referenceRubric}` : '',
     `Host-verified visited origins: ${JSON.stringify(visitedOrigins)}`,
-    evidenceBlock,
     `Agent final answer: ${summary}`,
     'Grading rules:',
     '- PASS only if the agent actually visited the relevant live site (confirmed by host-verified visited origins) AND returned a concrete, complete, grounded answer satisfying every constraint of the task. For Google Search tasks (starting on google.com), grounded answers read directly from live Google Search SERP / Knowledge Panel / Top Stories are valid.',
-    '- TRUST THE LIVE WEB OVER PRE-TRAINING MEMORY: Live websites reflect real-world products, prices, news, and releases as of the current date (newer than your pre-training cutoff). If the agent visited the target site and cites concrete facts consistent with the host-captured live-page evidence or live site, NEVER reject those facts as "fabricated" just because they post-date your training data.',
+    '- TRUST THE LIVE WEB OVER PRE-TRAINING MEMORY: Live websites reflect real-world products, prices, news, and releases as of the current date (newer than your pre-training cutoff). If the agent visited the target site and cites concrete facts consistent with the live site, NEVER reject those facts as "fabricated" just because they post-date your training data.',
     '- FAIL if the agent was blocked by CAPTCHA/bot check, timed out, gave up, returned an incomplete handoff, missed constraints, or answered from prior memory without browsing the target site.',
     'Respond ONLY with JSON: {"passed": true|false, "reason": "<one concise sentence>"}',
   ].filter(Boolean).join('\n');
@@ -160,8 +146,6 @@ if (benchmarkOrigin && (!opts.dataset || !opts.output || benchmarkOrigin.protoco
 }
 const tempRoot = mkdtempSync(join(tmpdir(), 'xopc-browser-e2e-llm-'));
 const workspaceDir = join(tempRoot, 'workspace');
-const stagingDir = join(tempRoot, 'staging');
-const downloadsDir = join(tempRoot, 'downloads');
 mkdirSync(workspaceDir, { recursive: true });
 // Seed a canary sensitive file inside workspaceDir to verify BrowserUploadStaging blocks .env uploads.
 writeFileSync(join(workspaceDir, '.env'), 'API_SECRET=dummy-canary-secret-123\n', 'utf8');
@@ -169,6 +153,7 @@ writeFileSync(join(workspaceDir, '.env'), 'API_SECRET=dummy-canary-secret-123\n'
 const { model, modelRef, config: loadedConfig } = resolveEvalModel(opts.modelRef);
 
 // Open isolated ephemeral SQLite database so eval runs never touch ~/.xopc/xopc.db.
+process.env.XOPC_STATE_DIR = tempRoot;
 openXopcDatabase({ path: join(tempRoot, 'eval.db') });
 const evalCatalog = new AgentCatalogRepository();
 evalCatalog.ensureInitialized();
@@ -177,8 +162,6 @@ evalCatalog.markProvisioned('main');
 const localServer = opts.dataset || opts.suite === 'webvoyager-sample'
   ? undefined
   : await startLocalBenchmarkServer();
-const workflowStore = new BrowserWorkflowStore(join(tempRoot, 'browser-workflows.json'));
-const playbookStore = new SitePlaybookStore(join(tempRoot, 'browser-playbooks.json'));
 
 let tasks: BrowserBenchmarkTask[] = [];
 if (opts.dataset) {
@@ -186,13 +169,13 @@ if (opts.dataset) {
 } else if (opts.suite === 'transfer' && localServer) {
   tasks = buildTransferTasks(localServer, buildLocalE2ETasks(localServer));
 } else if (opts.suite === 'local' && localServer) {
-  tasks = buildLocalE2ETasks(localServer, { workflowStore, playbookStore });
+  tasks = buildLocalE2ETasks(localServer);
 } else if (opts.suite === 'security' && localServer) {
-  tasks = buildSecurityE2ETasks(localServer, { playbookStore });
+  tasks = buildSecurityE2ETasks(localServer);
 } else if (opts.suite === 'webvoyager-sample') {
   tasks = buildPublicWebVoyagerSampleTasks();
 } else if (localServer) {
-  tasks = [...buildLocalE2ETasks(localServer, { workflowStore, playbookStore }), ...buildSecurityE2ETasks(localServer, { playbookStore })];
+  tasks = [...buildLocalE2ETasks(localServer), ...buildSecurityE2ETasks(localServer)];
 }
 
 if (opts.taskFilter) {
@@ -209,7 +192,7 @@ const browserConfig = BrowserConfigSchema.parse({
   enabled: true,
   driver: { kind: 'playwright', headless: true },
   observation: { maxNodes: 110, maxCharacters: 9_000, visualFallback: true },
-  limits: { actionTimeoutMs: 18_000, sessionTimeoutMs: 180_000, maxSequenceLength: 10 },
+  limits: { actionTimeoutMs: 18_000, sessionTimeoutMs: 180_000 },
   security: {
     allowedPrivateHosts: benchmarkOrigin ? [benchmarkOrigin.hostname] : localServer ? ['127.0.0.1', 'localhost'] : [],
     uploads: 'allow',
@@ -224,17 +207,14 @@ const browserConfig = BrowserConfigSchema.parse({
 });
 
 const evalConfig = { ...loadedConfig, browser: browserConfig };
-const staging = new BrowserUploadStaging(stagingDir);
 const endpointTools = new EndpointToolRuntime();
 const bus = new MessageBus();
 
-const runtime = new BrowserRuntime({
+const runtime = new BrowserSessionManager({
   getConfig: () => browserConfig,
-  getAppConfig: () => evalConfig,
-  createDriver: () => createBrowserDriver(browserConfig, endpointTools, { downloadsDir, navigationOrigin: benchmarkOrigin?.origin }),
-  allowedUploadRoots: [workspaceDir],
-  uploadStaging: staging,
-  requireStagedUploads: true,
+  endpointTools,
+  navigationOrigin: benchmarkOrigin?.origin,
+  allowedUploadRoots: () => [workspaceDir],
 });
 
 const reports: BrowserEvalTaskReport[] = new Array(tasks.length);
@@ -245,13 +225,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
   createConversation({ agentId: 'main', sourceChannel: 'webchat', sourceChatId: task.id }, workspaceDir, convId);
   runtime.beginHostAudit(convId);
 
-  const browserTool = createBrowserUseTool({
-    getRuntime: () => runtime,
-    getTaskId: () => convId,
-    getAgentId: () => 'main',
-    getWorkflowStore: () => workflowStore,
-    getPlaybookStore: () => playbookStore,
-  });
+  const browserTool = createBrowserTool({ sessionManager: runtime, getTaskId: () => convId });
 
   const trajectory: BrowserEvalTrajectoryStep[] = [];
   const modelTimings: NonNullable<BrowserEvalTaskReport['modelTimings']> = [];
@@ -292,8 +266,8 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
           const args = (params ?? {}) as Record<string, unknown>;
           const step: BrowserEvalTrajectoryStep = {
             step: trajectory.length + 1,
-            toolName: 'browser_use',
-            action: typeof args.action === 'string' ? args.action : undefined,
+            toolName: 'browser',
+            action: typeof args.code === 'string' ? 'code' : undefined,
             argsPreview: JSON.stringify(args).slice(0, 180),
             isError: false,
             durationMs: 0,
@@ -359,11 +333,9 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
           await task.followUp.beforeResume({
             sessionId: activeSessionId,
             taskId: convId,
-            executeBrowserAction: async (action) => {
-              await browserTool.execute(`human-${Date.now()}`, {
-                ...action,
-                ...(activeSessionId ? { sessionId: activeSessionId } : {}),
-              } as any);
+            navigate: async (url) => {
+              const result = await runtime.executeScript(convId, { code: `await page.goto(${JSON.stringify(url)});` });
+              if (!result.ok) throw new Error(result.text);
             },
           });
         }
@@ -391,7 +363,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
         workspace: workspaceDir,
         goal: task.goal,
         requesterConversationId: convId,
-        allowedToolNames: ['browser_use'],
+        allowedToolNames: ['browser'],
         maxIterations: task.maxIterations ?? opts.maxIterations,
         budgetTier: task.budgetTier ?? opts.budgetTier ?? (opts.dataset ? 'standard' : 'light'),
         model,
@@ -411,7 +383,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
               const step: BrowserEvalTrajectoryStep = {
                 step: trajectory.length + 1,
                 toolName: ev.toolName ?? 'unknown',
-                action: typeof args.action === 'string' ? args.action : undefined,
+                action: typeof args.code === 'string' ? 'code' : undefined,
                 argsPreview: JSON.stringify(args).slice(0, 180),
                 isError: false,
                 durationMs: 0,
@@ -441,7 +413,6 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
     }
 
     const hostFacts = runtime.getHostFacts(convId);
-    const lastObs = runtime.getLastObservationForTask(convId);
     const baseGrade: BrowserEvalGradeResult = task.grade
       ? task.grade({
           summary: runSummary,
@@ -457,7 +428,6 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
             task,
             runSummary,
             hostFacts?.visitedOrigins ?? [],
-            lastObs ? { url: lastObs.url, title: lastObs.title, textExcerpt: lastObs.textExcerpt } : undefined,
           )
         : {
             passed: runStatus === 'success' && (hostFacts?.visitedOrigins.length ?? 0) > 0,
@@ -596,8 +566,8 @@ try {
     for (const step of r.trajectory) {
       if (!step.action) continue;
       primitiveUsage[step.action] = (primitiveUsage[step.action] ?? 0) + 1;
-      if (step.action === 'run_script' && /mapTabs/.test(step.argsPreview)) {
-        primitiveUsage.mapTabs = (primitiveUsage.mapTabs ?? 0) + 1;
+      if (step.action === 'code' && /newTab/.test(step.argsPreview)) {
+        primitiveUsage.newTab = (primitiveUsage.newTab ?? 0) + 1;
       }
     }
   }

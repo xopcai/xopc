@@ -986,7 +986,7 @@ export class AgentToolsFactory {
             },
           })
         : []),
-      ...((browserEnabled || this.deps.getBrowserSetupService)
+      ...(browserEnabled
         ? [
             createBrowserTool({
               sessionManager: this.ensureBrowserSessionManager(),

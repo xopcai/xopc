@@ -48,12 +48,12 @@ export interface AuthorizationEvaluation {
 
 const READ_ONLY_TOOLS = new Set([
   'read_file', 'list_dir', 'list_directory', 'find', 'grep', 'repository_search',
-  'web_search', 'web_fetch', 'fetch_text', 'web_extract',
+  'web_search', 'web_fetch', 'fetch_text',
   'memory_read', 'memory_search',
   'session_status', 'session_search',
   'product_search',
   'skills_list', 'skill_view', 'clarify', 'update_plan',
-  'media_read', 'image', 'research_checkpoint',
+  'research_checkpoint',
 ]);
 
 const EXTERNAL_SEND_TOOLS = new Set(['message', 'send_media']);
@@ -87,9 +87,6 @@ export function readShellAction(toolName: string, args: unknown): { command: str
   const cwd = typeof record.cwd === 'string' ? record.cwd.trim() || undefined : undefined;
   if (toolName === 'exec_command' && (record.action === undefined || record.action === 'run') && typeof record.cmd === 'string') {
     return { command: record.cmd, cwd };
-  }
-  if (toolName === 'managed_job' && record.action === 'start' && typeof record.command === 'string') {
-    return { command: record.command, cwd };
   }
   return undefined;
 }
@@ -173,7 +170,7 @@ export function classifyToolAction(params: {
   if (shell) {
     return classifyShellCommand(toolName, shell.command, shell.cwd, workspaceRoot);
   }
-  if (toolName === 'exec_command' || toolName === 'managed_job') {
+  if (toolName === 'exec_command') {
     if (record.action === 'stdin') {
       return {
         tier: 'tier2_local_command',

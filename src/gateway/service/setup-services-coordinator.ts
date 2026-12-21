@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 
 import { McpConversationSetup } from '../../agent/mcp/conversation-setup.js';
 import type { AgentService } from '../../agent/service.js';
-import { RealtimeExtensionBrowserProvider } from '../../browser/providers/realtime-extension.js';
 import { BrowserSetupService } from '../../browser/setup/service.js';
 import type { ChannelManager } from '../../channels/manager.js';
 import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
@@ -92,20 +91,14 @@ export class GatewaySetupServicesCoordinator {
         const effective = resolveEffectiveAgentConfigForAgent(agentId).config;
         return crypto
           .createHash('sha256')
-          .update(JSON.stringify({ policy: effective.tools.browser_use, allowlist: effective.toolAllowlist }))
+          .update(JSON.stringify({ policy: effective.tools.browser, allowlist: effective.toolAllowlist }))
           .digest('hex');
       },
       canUseBrowser: (agentId) => {
         const effective = resolveEffectiveAgentConfigForAgent(agentId).config;
-        return effective.tools.browser_use?.mode !== 'deny'
-          && (!effective.toolAllowlist || effective.toolAllowlist.includes('browser_use'));
+        return effective.tools.browser?.mode !== 'deny'
+          && (!effective.toolAllowlist || effective.toolAllowlist.includes('browser'));
       },
-      release: async (endpointId, sessionId) =>
-        (await new RealtimeExtensionBrowserProvider(this.deps.endpointTools).send({
-          action: 'close',
-          sessionId,
-          target: { kind: 'endpoint', endpointId },
-        })).result,
       doctor: async () => (await import('../../browser/providers/browser-ext-install.js')).browserExtDoctor(),
       prepare: async () => {
         const installer = await import('../../browser/providers/browser-ext-install.js');

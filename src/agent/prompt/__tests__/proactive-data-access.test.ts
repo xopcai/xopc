@@ -23,7 +23,7 @@ describe('Proactive data-access & connector resolution guidance', () => {
   it('injects principle-driven agency and judgment guidance into the stable prefix for main without requiring xopc_use', () => {
     const prompt = builder().build([], {
       agentId: 'main',
-      registeredToolNames: ['tool_search', 'xopc_require_connection', 'browser_use'],
+      registeredToolNames: ['tool_search', 'xopc_require_connection', 'browser'],
     });
     const split = splitPromptCacheBoundary(prompt);
     expect(split?.stablePrefix).toContain('## Proactive Problem Solving & Capability Judgment');
@@ -37,14 +37,14 @@ describe('Proactive data-access & connector resolution guidance', () => {
   it('omits the ladder for narrow specialist agents, minimal prompts, and sessions without discovery/browser tools', () => {
     const coderPrompt = builder().build([], {
       agentId: 'coder',
-      registeredToolNames: ['tool_search', 'xopc_require_connection', 'browser_use', 'mcp_setup'],
+      registeredToolNames: ['tool_search', 'xopc_require_connection', 'browser', 'mcp_setup'],
     });
     expect(coderPrompt).not.toContain('## Proactive Problem Solving & Capability Judgment');
 
     const minimalPrompt = builder().build([], {
       agentId: 'main',
       promptMode: 'minimal',
-      registeredToolNames: ['tool_search', 'browser_use'],
+      registeredToolNames: ['tool_search', 'browser'],
     });
     expect(minimalPrompt).not.toContain('## Proactive Problem Solving & Capability Judgment');
 
@@ -61,13 +61,13 @@ describe('Proactive data-access & connector resolution guidance', () => {
       toolNames: ['tool_search', 'xopc_require_connection'],
     });
     expect(noBrowser).toContain('xopc_require_connection');
-    expect(noBrowser).not.toContain('browser_use');
+    expect(noBrowser).not.toContain('user.takeover');
     expect(noBrowser).not.toContain('mcp_setup');
 
     const personal = buildProactiveDataAccessGuide({
       agentId: 'personal-1',
       promptRole: 'personal',
-      toolNames: ['tool_search', 'browser_use'],
+      toolNames: ['tool_search', 'browser'],
     });
     expect(personal).toContain('## Proactive Problem Solving & Capability Judgment');
     expect(personal).toContain('tool_search');

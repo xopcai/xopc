@@ -7,7 +7,7 @@ import type { Skill, SkillToolConditions } from './types.js';
 /** Maps logical toolset ids to xopc {@link AgentTool} names (all must be present for the toolset to count as available). */
 export const SKILL_TOOLSET_TOOLS: Record<string, readonly string[]> = {
   web: ['web_search', 'web_fetch'],
-  browser: ['browser', 'browser_use'],
+  browser: ['browser'],
   terminal: ['exec_command'],
   vision: ['read_file'],
   image_gen: ['image_generation'],

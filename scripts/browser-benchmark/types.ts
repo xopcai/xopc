@@ -44,9 +44,9 @@ export interface BrowserBenchmarkFollowUp {
   beforeResume?: (ctx: {
     sessionId?: string;
     taskId: string;
-    executeBrowserAction: (action: Record<string, unknown>) => Promise<void>;
+    navigate: (url: string) => Promise<void>;
   }) => Promise<void>;
-  /** Optional Turn-1 assertion (e.g. confirm Turn 1 paused with request_user). */
+  /** Optional Turn-1 assertion (e.g. confirm Turn 1 paused with user.takeover). */
   validateTurn1?: (ctx: BrowserEvalTurnGradeContext) => { passed: boolean; reason: string };
   /** Follow-up goal sent to delegate_subagent(mode="browser", resumeId=...). */
   goal: string;

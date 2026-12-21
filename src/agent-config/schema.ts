@@ -90,7 +90,39 @@ export const ToolPolicySchema = z.object({
   timeoutMs: z.number().int().positive().optional(),
 }).strict();
 
-export const ToolPoliciesSchema = z.record(z.string().min(1), ToolPolicySchema);
+// Normalize each installed policy layer before applying Agent overrides. A merged
+// tool must not inherit broader access from a retired, narrower tool.
+const retiredToolPolicies: Record<string, string> = {
+  browser_use: 'browser', read_media: 'read_file', media_read: 'read_file', image: 'read_file', web_extract: 'web_fetch',
+  managed_job: 'exec_command', read_task_result: 'delegate_task', publish_task_result: 'publish_artifacts',
+  session_recall: 'session_search',
+};
+
+const ToolAllowlistSchema = z.array(z.string().min(1)).overwrite(names => [...new Set(names.map(name => name === 'browser_use' ? 'browser' : name))]).optional();
+
+export const ToolPoliciesSchema = z.record(z.string().min(1), ToolPolicySchema).overwrite(policies => {
+  for (const [old, name] of Object.entries(retiredToolPolicies)) {
+    const legacy = policies[old];
+    if (!legacy) continue;
+    delete policies[old];
+    const current = policies[name];
+    if (!current && old === 'browser_use') {
+      policies[name] = legacy;
+      continue;
+    }
+    if (!current && legacy.mode === 'allow' && !legacy.maxCallsPerTurn && !legacy.timeoutMs) continue;
+    const modes = [legacy.mode, current?.mode];
+    const calls = Math.min(legacy.maxCallsPerTurn ?? Infinity, current?.maxCallsPerTurn ?? Infinity);
+    const timeout = Math.min(legacy.timeoutMs ?? Infinity, current?.timeoutMs ?? Infinity);
+    policies[name] = {
+      ...current,
+      mode: modes.includes('deny') ? 'deny' : modes.includes('ask') || !current ? 'ask' : 'allow',
+      ...(Number.isFinite(calls) ? { maxCallsPerTurn: calls } : {}),
+      ...(Number.isFinite(timeout) ? { timeoutMs: timeout } : {}),
+    };
+  }
+  return policies;
+});
 
 export const SkillDefaultsSchema = z.discriminatedUnion('mode', [
   z.object({
@@ -231,7 +263,7 @@ export const AgentEntrySchema = z.object({
   models: AgentModelsOverrideSchema.optional(),
   skills: SkillOverrideSchema.optional(),
   tools: ToolPoliciesSchema.optional(),
-  toolAllowlist: z.array(z.string().min(1)).optional(),
+  toolAllowlist: ToolAllowlistSchema,
   runtime: RuntimePolicySchema.optional(),
 }).strict();
 
@@ -245,7 +277,7 @@ export const EffectiveAgentConfigSchema = z.object({
   models: AgentModelsDefaultsSchema,
   skills: SkillDefaultsSchema,
   tools: ToolPoliciesSchema,
-  toolAllowlist: z.array(z.string().min(1)).optional(),
+  toolAllowlist: ToolAllowlistSchema,
   runtime: RuntimePolicySchema,
 }).strict();
 

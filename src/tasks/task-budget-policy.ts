@@ -63,9 +63,8 @@ export interface CreateTaskBudgetPolicyOptions {
 const RESERVE_BLOCKED_EXPLORE_TOOLS = new Set([
   'web_search',
   'web_fetch',
-  'web_extract',
   'fetch_text',
-  'browser_use',
+  'browser',
   'delegate_subagent',
   'image_generation',
   'clarify',

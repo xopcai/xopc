@@ -19,7 +19,7 @@ selects the intended Chrome and rechecks before returning to the original conver
 Do not ask for an additional done or continue message. Skip installation when already connected.
 Describe available Chrome names and ask only when the intended endpoint is ambiguous. Explain
 the independent read/click/fill demo, then begin_verification with the chosen endpointId and
-current expectedRevision. Read acceptance.md and perform the test yourself using browser_use.
+current expectedRevision. Read acceptance.md and review the automatic demo report.
 The user never needs to find or click a test button inside this chat.
 
 For another computer, use existing Device access pairing and guide the user there. Never

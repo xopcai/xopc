@@ -43,7 +43,7 @@ export const mcpBrowserTools = {
     scope: 'workspace.read' as const,
     output: BrowserToolOutputSchema,
     description:
-      'Run read-focused Playwright JavaScript in the xopc guarded QuickJS-WASM browser sandbox (`page`, `vault`, `user`, `state`).',
+      'Read the accessibility snapshot of the current browser session with no arguments. Use xopc_browser_act for navigation or scripts.',
   },
   'xopc.browser.act': {
     scope: 'workspace.write' as const,
@@ -62,7 +62,7 @@ function resolveTaskKey(ctx: CapabilityContext): string {
 async function runMcpBrowserScript(
   deps: McpBrowserToolsDeps,
   ctx: CapabilityContext,
-  input: z.infer<typeof BrowserScriptInputSchema>,
+  input?: z.infer<typeof BrowserScriptInputSchema>,
 ): Promise<z.infer<typeof BrowserToolOutputSchema>> {
   const cfg = deps.getConfig();
   if (!cfg.browser.enabled) {
@@ -74,10 +74,11 @@ async function runMcpBrowserScript(
   }
 
   const taskKey = resolveTaskKey(ctx);
+  if (!input && !runtime.getSessionId(taskKey)) {
+    throw new CapabilityError('UNAVAILABLE', 'No active browser session to inspect.');
+  }
   const outcome = await runtime.executeScript(taskKey, {
-    code: input.code,
-    timeoutMs: input.timeoutMs,
-    browserTarget: input.browserTarget,
+    ...(input ?? { code: 'return await page.ariaSnapshot();' }),
     signal: ctx.signal,
   });
 
@@ -133,9 +134,9 @@ export function registerBrowserTools(
     effect: 'read',
     surfaces: ['mcp'],
     scopes: ['workspace.read'],
-    input: BrowserScriptInputSchema,
+    input: z.strictObject({}),
     output: BrowserToolOutputSchema,
-    execute: (input, ctx) => runMcpBrowserScript(deps, ctx, input),
+    execute: (_input, ctx) => runMcpBrowserScript(deps, ctx),
   }));
 
   dispatcher.exposeToMcp('xopc.browser.read', { output: BrowserToolOutputSchema });

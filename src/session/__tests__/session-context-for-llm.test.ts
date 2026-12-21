@@ -151,7 +151,7 @@ describe('session-context-for-llm', () => {
         role: 'assistant',
         content: [
           { type: 'tool_use', id: 'browser-1', name: 'browser_use', input: { action: 'observe' } },
-          { type: 'tool_use', id: 'browser-2', name: 'browser_use', input: { action: 'observe' } },
+          { type: 'tool_use', id: 'browser-2', name: 'browser', input: { code: 'await page.screenshot();' } },
         ],
       },
       {

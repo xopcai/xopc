@@ -39,9 +39,9 @@ describe('delegated capabilities', () => {
   it('inherits available research tools and reports precise narrowing failures', () => {
     const parent = ['read_file', 'web_search', 'web_fetch', 'memory_read', 'skill_view', 'xopc_tool_execute', 'write_file', 'delegate_task', 'unclassified'];
     expect(resolveDelegationTools(parent, 'research').granted).toEqual(parent.slice(0, 6));
-    expect(resolveDelegationTools(parent, 'research', ['web_search', 'browser_use', 'write_file'])).toEqual({
+    expect(resolveDelegationTools(parent, 'research', ['web_search', 'browser', 'write_file'])).toEqual({
       granted: ['web_search'], rejected: [
-        { tool: 'browser_use', reason: 'Unavailable to the parent agent' },
+        { tool: 'browser', reason: 'Unavailable to the parent agent' },
         { tool: 'write_file', reason: 'Capability local_write is outside this delegation' },
       ],
     });
@@ -49,11 +49,11 @@ describe('delegated capabilities', () => {
   });
 
   it('keeps local review read-only and requires explicit browser opt-in', () => {
-    const parent = ['read_file', 'web_fetch', 'exec_command', 'write_file', 'browser_use'];
+    const parent = ['read_file', 'web_fetch', 'exec_command', 'write_file', 'browser'];
     expect(resolveDelegationTools(parent, 'review', parent, ['command', 'local_write', 'web_read']).granted).toEqual([]);
-    expect(resolveDelegationTools(parent, 'implement').granted).not.toContain('browser_use');
+    expect(resolveDelegationTools(parent, 'implement').granted).not.toContain('browser');
     expect(resolveDelegationTools(parent, 'custom').granted).toEqual([]);
-    expect(resolveDelegationTools(parent, 'custom', undefined, ['browser']).granted).toEqual(['browser_use']);
+    expect(resolveDelegationTools(parent, 'custom', undefined, ['browser']).granted).toEqual(['browser']);
     expect(resolveDelegationTools(parent, 'custom', undefined, ['command', 'local_write']).granted).toEqual([]);
   });
 

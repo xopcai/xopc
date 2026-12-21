@@ -28,7 +28,7 @@ export interface PlaywrightLiveHandleDelegates {
   switchTab?: (tabId: string) => Promise<void>;
   closeTab?: (tabId: string) => Promise<void>;
   createTab?: (url?: string) => Promise<void>;
-  /** Optional Electron native WebRTC publisher bridge. */
+  /** Optional WebRTC publisher for a managed browser. */
   createWebRtcPublisher?: (
     ice: BrowserPreviewIce,
     callbacks: ManagedWebRtcPublisherCallbacks,
@@ -62,7 +62,9 @@ export class PlaywrightLiveHandle implements ManagedBrowserLiveHandle {
   constructor(
     readonly sessionId: string,
     private readonly delegates: PlaywrightLiveHandleDelegates,
-  ) {}
+  ) {
+    this.createWebRtcPublisher = delegates.createWebRtcPublisher;
+  }
 
   getViewport(): ManagedBrowserViewport {
     const size = this.delegates.getPage().viewportSize();
@@ -129,12 +131,7 @@ export class PlaywrightLiveHandle implements ManagedBrowserLiveHandle {
     // Playwright locators are resolved live; no ref cache to invalidate.
   }
 
-  async createWebRtcPublisher(
-    ice: BrowserPreviewIce,
-    callbacks: ManagedWebRtcPublisherCallbacks,
-  ): Promise<ManagedWebRtcPublisherSession | undefined> {
-    return this.delegates.createWebRtcPublisher?.(ice, callbacks);
-  }
+  readonly createWebRtcPublisher?: PlaywrightLiveHandleDelegates['createWebRtcPublisher'];
 
   async startScreencast(onFrame: (frame: ManagedBrowserFrame) => void): Promise<() => Promise<void>> {
     const cdp = await this.ensureCdpSession();

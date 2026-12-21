@@ -59,7 +59,7 @@ describe('SystemPromptBuilder runtime responsibility', () => {
     const builder = new SystemPromptBuilder({ workspace: '/workspace', config: {} as never,
       skillManager: { getPromptForSkillAllowlist: () => '' } as never });
     const prompt = builder.build([], { conversationId: personal, customInstructions: 'USER_CUSTOM_RULE',
-      registeredToolNames: ['delegate_task', 'read_file', 'read_task_result'],
+      registeredToolNames: ['delegate_task', 'read_file'],
       agentProfile: { name: 'Ada' } });
     expect(prompt).toContain('## Personal Assistant');
     expect(prompt).toContain('USER_CUSTOM_RULE');

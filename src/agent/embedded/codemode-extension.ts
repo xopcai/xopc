@@ -160,7 +160,7 @@ export function createXopcCodemodeExtension(
                 try {
                   const res = await execution.run({ parentId: id, signal: callSignal, ctx },
                     () => codemodeToolCall.run(name, () => ctx.executeTool(name, args, { ...options, signal: callSignal })));
-                  if (name === 'browser' || name === 'browser_use') {
+                  if (name === 'browser') {
                     const details = res.result.details as { kind?: string; reason?: string; error?: { code?: string; message?: string } } | undefined;
                     if (details?.kind === 'browser_assistance_required') {
                       budgetAbort.abort(new Error(details.reason || 'Browser takeover required.'));

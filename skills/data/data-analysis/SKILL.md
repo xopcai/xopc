@@ -17,7 +17,7 @@ Use this skill when analyzing structured datasets (CSV, TSV, XLSX, JSON, SQLite,
 
 ## 1. Profile Before Concluding
 
-Never compute headlines blindly. Inspect the dataset first (via `read_media`, `read_file`, or a profiling script in `exec_command`):
+Never compute headlines blindly. Inspect the dataset first (via `read_file` or a profiling script in `exec_command`):
 - Row count, column names, inferred types, units, currency, and timezone/date range.
 - Missing/null rates, duplicate keys, zero/negative values, test/refund/outlier records.
 - Sample size and statistical power before claiming trends or significance.

@@ -213,7 +213,7 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
         toolExecutorConfig: options.toolExecutorConfig,
         conversationId,
       }).filter(tool => allow.has(tool.name)).map(tool => {
-        if (options.mode === 'browser' && (tool.name === 'browser' || tool.name === 'browser_use')) {
+        if (options.mode === 'browser' && tool.name === 'browser') {
           const wrappedTool = markCodemodeBrowserTool({
             ...tool,
             async execute(...[id, args, signal, onUpdate]: Parameters<typeof tool.execute>) {
@@ -423,7 +423,7 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
                   });
                 }
               }
-              if (event.toolName === 'browser' || event.toolName === 'browser_use') {
+              if (event.toolName === 'browser') {
                 const details = event.result.details as Record<string, unknown> | undefined;
                 if (details?.kind === 'browser_assistance_required' && typeof details.waitId === 'string') {
                   browserAssistance = {

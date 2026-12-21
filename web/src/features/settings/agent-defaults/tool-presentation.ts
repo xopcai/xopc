@@ -1,10 +1,10 @@
 /** Explicit presentation groups do not change runtime authorization. Unknown tools stay unclassified. */
 const GROUPS: Record<string, string[]> = {
-  read: ['read_file', 'read', 'list_directory', 'search_files', 'web_search', 'web_fetch', 'read_task'],
-  files: ['apply_patch', 'write_file', 'edit_file'],
-  execute: ['exec_command', 'execute_code', 'write_stdin'],
-  devices: ['browser_use'],
-  external: ['send_message', 'send_media', 'publish_artifact', 'publish_task_result'],
+  read: ['read_file', 'list_dir', 'grep', 'find', 'web_search', 'web_fetch', 'session_search', 'session_status'],
+  files: ['apply_patch', 'write_file'],
+  execute: ['exec_command', 'execute_code'],
+  devices: ['browser'],
+  external: ['send_message', 'send_media', 'publish_artifacts'],
 };
 export function toolGroup(id: string): string { return Object.entries(GROUPS).find(([, ids]) => ids.includes(id))?.[0] ?? 'other'; }
 export function toolGroupLabel(group: string, zh: boolean): string {

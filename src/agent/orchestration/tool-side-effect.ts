@@ -25,12 +25,8 @@ export const PURE_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'product_search',
   'skills_list',
   'skill_view',
-  'read_media',
-  'media_read',
-  'image',
   'web_fetch',
   'fetch_text',
-  'web_extract',
   'web_search',
   'wait_async',
   'research_checkpoint',
@@ -143,16 +139,6 @@ export function classifyToolSideEffect(
       return 'read_only';
     }
     return 'reconcilable';
-  }
-  if (toolName === 'managed_job') {
-    const action = typeof record?.action === 'string' ? record.action : '';
-    if (action === 'wait' || action === 'status' || action === 'list') {
-      return 'read_only';
-    }
-    if (action === 'start' && typeof record?.command === 'string') {
-      return classifyShellCommandSideEffect(record.command);
-    }
-    return 'irreversible';
   }
   if (toolName === 'delegate_subagent') {
     if (record?.mode === 'research') {

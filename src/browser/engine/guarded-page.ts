@@ -52,6 +52,7 @@ export interface GuardedPageOptions {
   vault?: BrowserVaultService;
   uploadStaging?: BrowserUploadStaging;
   allowedUploadRoots?: string[];
+  navigationOrigin?: string;
   getControlEpoch?: () => number;
   requestApproval?: (approval: BrowserActionApproval) => Promise<boolean>;
   requestCrossDomainApproval?: (fromOrigin: string, toUrl: string) => Promise<boolean>;
@@ -205,6 +206,11 @@ export class GuardedPageController {
       const rawUrl = req.url();
       if (isNonNetworkUrl(rawUrl)) {
         await route.continue();
+        return;
+      }
+      if (this.options.navigationOrigin && safeOrigin(rawUrl) !== this.options.navigationOrigin) {
+        this.recordBlocked('route', 'BLOCKED_URL', 'Request outside the permitted origin', rawUrl);
+        await route.abort('blockedbyclient').catch(() => {});
         return;
       }
       const privateHostAllowed = isHostPrivateAllowed(rawUrl, this.options.config.security.allowedPrivateHosts);
@@ -389,11 +395,9 @@ export class GuardedPageController {
         const result = await this.activePage.evaluate(
           ({ expr, isFn, arg }) => {
             if (isFn) {
-              // eslint-disable-next-line no-new-func -- runs inside browser page context, not Node host
               const fn = new Function(`return (${expr});`)();
               return typeof fn === 'function' ? fn(arg) : fn;
             }
-            // eslint-disable-next-line no-new-func -- runs inside browser page context, not Node host
             return new Function(`return (${expr});`)();
           },
           { expr: expression, isFn: isFunction, arg: evalArg },

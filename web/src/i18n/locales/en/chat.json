@@ -495,6 +495,7 @@
       "noActionsExecuted": "No UI actions performed",
       "actionsExecuted": "UI actions performed: {{count}}",
       "manualSubjects": {
+        "browser": "Browser control",
         "browser_use": "Browser control",
         "xopc_use": "Workspace actions",
         "web_search": "Web search"

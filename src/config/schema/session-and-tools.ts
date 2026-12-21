@@ -93,7 +93,7 @@ export const WebToolsConfigSchema = z.object({
   /** Search result HTML fallback: cn → Bing, otherwise DuckDuckGo */
   region: z.enum(['cn', 'global']).optional(),
   search: WebSearchConfigSchema.optional(),
-  /** Domain blocklist for web_fetch / web_extract / browser tools. */
+  /** Domain blocklist for web_fetch / browser tools. */
   blocklist: WebsiteBlocklistSchema.optional(),
 });
 

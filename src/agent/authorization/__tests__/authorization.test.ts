@@ -129,13 +129,12 @@ describe('risk classifier and authorization decision matrix', () => {
     const cmd = { cmd: 'node -e "console.log(1)"', cwd: workspace };
     const exec = classifyToolAction({ toolName: 'exec_command', args: cmd, workspaceRoot: workspace });
     const job = classifyToolAction({
-      toolName: 'managed_job',
-      args: { action: 'start', command: cmd.cmd, cwd: cmd.cwd },
+      toolName: 'exec_command',
+      args: { action: 'run', cmd: cmd.cmd, cwd: cmd.cwd, background: true },
       workspaceRoot: workspace,
     });
     expect(job.tier).toBe(exec.tier);
-    expect(job.rememberScope?.signature).not.toBe(exec.rememberScope?.signature);
-    expect(classifyToolAction({ toolName: 'managed_job', args: { action: 'status' } }).tier).toBe('tier0_read');
+    expect(job.rememberScope?.signature).toBe(exec.rememberScope?.signature);
     expect(classifyToolAction({ toolName: 'exec_command', args: { action: 'status', jobId: 'job-1' } }).tier).toBe('tier0_read');
   });
 

@@ -47,7 +47,6 @@ export const DELEGATE_BLOCKED_TOOLS = new Set([
   'skill_install',
   EXTERNAL_TOOL_NAMES.requireConnection,
   EXTERNAL_TOOL_NAMES.updateConnectionObjective,
-  'managed_job',
   'wait_async',
   'research_checkpoint',
   'worktree_delivery',
@@ -132,7 +131,7 @@ const DelegateTaskSchema = Type.Object({
   browserTarget: Type.Optional(Type.Union([Type.Literal('auto'), Type.Literal('builtin'), Type.Literal('chrome')], {
     description: 'For mode="browser": optional browser preference ("auto", "builtin" for Electron/managed browser, or "chrome" for the user\'s connected Chrome extension).',
   })),
-  capabilities: Type.Optional(Type.Array(Type.Union(DELEGATION_CAPABILITIES.map(capability => Type.Literal(capability))), { description: 'Optional capability subset. custom requires explicit capabilities; browser mode grants isolated browser_use only (no shell or workspace access). Writes and commands require implement.' })),
+  capabilities: Type.Optional(Type.Array(Type.Union(DELEGATION_CAPABILITIES.map(capability => Type.Literal(capability))), { description: 'Optional capability subset. custom requires explicit capabilities; browser mode grants only browser({code}) (no shell or workspace access). Writes and commands require implement.' })),
   toolset: Type.Optional(Type.Array(Type.String())),
   maxIterations: Type.Optional(Type.Integer({ minimum: 1, maximum: 80 })),
   budgetTier: Type.Optional(Type.Union(Object.keys(DELEGATION_BUDGETS).map(tier => Type.Literal(tier)), {
@@ -150,7 +149,7 @@ export function delegateToolNames(mode: DelegationMode, requested?: string[]): s
 export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
   return {
     name: DELEGATE_SUBAGENT_TOOL_ID, label: 'Delegate to a sub-agent', parameters: DelegateTaskSchema,
-    description: 'Delegate a bounded task with a fresh context; supply relevant facts and constraints in context. Default research inherits the parent\'s local, web, knowledge, skill and approved external read tools. read/inspect/review are local read-only. browser runs an isolated browser subagent with browser_use only (no shell or workspace access), fast/browser model routing, and host-verified origin/block facts. toolset and capabilities only narrow parent access; custom requires explicit capabilities. implement requires a project Git workspace and returns changes in a separate worktree (branched from HEAD even when the parent checkout is dirty) for review and integration via worktree_delivery. Multiple independent subagents can run in parallel (browser sessions and shared resumeIds serialize automatically). Set background:true to start asynchronously and return a running handleId immediately, then continue other work or use wait_async. Foreground calls also yield to background on user steer. No nested delegation, external writes, installation or background jobs. budgetTier selects light, standard (default), or deep; token budgets sum all model requests, not context size. Research saves structured findings and source evidence durably for the current conversation. Use resumeId to continue unfinished work; maxAttempts bounds automatic budget continuation (default 2). Reports stop reason, budget usage, partial handoff and rejected tools.',
+    description: 'Delegate a bounded task with a fresh context; supply relevant facts and constraints in context. Default research inherits the parent\'s local, web, knowledge, skill and approved external read tools. read/inspect/review are local read-only. browser runs an isolated subagent with only browser({code}) (no shell or workspace access), fast/browser model routing, and host-verified origin/block facts. toolset and capabilities only narrow parent access; custom requires explicit capabilities. implement requires a project Git workspace and returns changes in a separate worktree (branched from HEAD even when the parent checkout is dirty) for review and integration via worktree_delivery. Multiple independent subagents can run in parallel (browser sessions and shared resumeIds serialize automatically). Set background:true to start asynchronously and return a running handleId immediately, then continue other work or use wait_async. Foreground calls also yield to background on user steer. No nested delegation, external writes, installation or background jobs. budgetTier selects light, standard (default), or deep; token budgets sum all model requests, not context size. Research saves structured findings and source evidence durably for the current conversation. Use resumeId to continue unfinished work; maxAttempts bounds automatic budget continuation (default 2). Reports stop reason, budget usage, partial handoff and rejected tools.',
     supportsParallel: true, mutatesWorkspace: false, mutationScope: 'none', idempotent: false, timeoutMs: DELEGATION_BUDGETS.deep.timeoutMs * 3 + 30_000,
     async execute(_id: string, input: Static<typeof DelegateTaskSchema>, signal?: AbortSignal) {
       signal?.throwIfAborted();
@@ -284,7 +283,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
                 return parentTools.flatMap(tool => {
                   const candidate = local && rebound.has(tool.name) ? local.get(tool.name) : tool;
                   if (!candidate) return [];
-                  if ((candidate.name === 'browser' || candidate.name === 'browser_use') && parentConversationId && browserParentRunId) {
+                  if (candidate.name === 'browser' && parentConversationId && browserParentRunId) {
                     // Preview and durable assistance belong to the user's run, not the isolated model session.
                     const supportsVision = Boolean(model.input?.includes('image'));
                     return [{ ...candidate, execute: (id, args, toolSignal, onUpdate) => {
@@ -362,7 +361,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
           ? deps.getBrowserHostFacts?.(parentConversationId, browserTarget)
           : undefined;
         const browserDetails = mode === 'browser' ? result.messages.flatMap(message => {
-          if (message.role !== 'toolResult' || (message.toolName !== 'browser' && message.toolName !== 'browser_use')) return [];
+          if (message.role !== 'toolResult' || message.toolName !== 'browser') return [];
           const details = projectBrowserActivityDetails(message.details);
           return details ? [details] : [];
         }) : [];

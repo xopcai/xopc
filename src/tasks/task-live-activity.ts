@@ -31,7 +31,7 @@ function describeToolAction(toolName: string, activity: ToolActivity | undefined
   if (toolName === 'web_fetch' || toolName === 'web_extract' || activity?.category === 'web') {
     return zh ? '正在读取网页内容' : 'Reading web page';
   }
-  if (toolName === 'browser_use' || activity?.category === 'navigation') {
+  if (toolName === 'browser' || activity?.category === 'navigation') {
     return zh ? '正在操作浏览器页面' : 'Interacting with browser';
   }
   if (toolName === 'exec_command' || activity?.category === 'command') {

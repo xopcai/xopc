@@ -22,7 +22,6 @@ const CORE_TOOL_ORDER = [
   'web_search',
   'web_fetch',
   'browser',
-  'browser_use',
   'send_message',
   'send_media',
   'publish_artifacts',
@@ -60,7 +59,6 @@ const CORE_TOOL_SUMMARIES: Record<string, string> = {
   web_search: 'Search the web for facts and static docs',
   web_fetch: 'Fetch readable or structured content (optional instruction) from a static URL',
   browser: 'Run Playwright JavaScript (`page`, `vault`, `user`, `state`) in the live browser',
-  browser_use: 'Operate the selected live browser or bound tab',
   send_message: 'Send messages to the current or configured channel',
   send_media: 'Send media attachments to the current channel',
   publish_artifacts: 'Publish completed requested files (cannot read/edit/execute)',
@@ -191,7 +189,7 @@ export function buildToolingSection(params: {
   const isExternalChannel = isExternalMessagingChannel(currentChannel);
   const isPersonalDelegating = params.promptRole === 'personal' && availableTools.has('delegate_task');
 
-  const hasBrowser = availableTools.has('browser') || availableTools.has('browser_use');
+  const hasBrowser = availableTools.has('browser');
   const orchestrationLines: string[] = [];
   if (hasDelegate) {
     orchestrationLines.push(

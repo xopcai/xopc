@@ -27,7 +27,7 @@ export function getConversationalConfigurationGuide(toolNames: readonly string[]
       'For named services without a matching usable tool (or installed custom MCP servers failing auth), use mcp_setup (discover/inspect/reauth; follow registered parameters) before asking for a URL or switching routes. Keep secrets out of chat; when interaction=chat_card, explain the app action and stop without a link.',
     );
   }
-  if (toolNames.includes('browser') || toolNames.includes('browser_use')) {
+  if (toolNames.includes('browser')) {
     parts.push('For account portals follow the browser route in Tooling. Verify visible values on the selected page without shell or raw HTTP.');
   }
   if (toolNames.includes('skill_manage')) {

@@ -111,7 +111,7 @@ export function evaluateDomainPolicy(
     return {
       decision: 'deny',
       code: 'POLICY_REQUIRES_USER',
-      reason: `Payment or checkout page (${host}) requires manual user completion. Call browser_use with action="request_user".`,
+      reason: `Payment or checkout page (${host}) requires manual user completion. Call await user.takeover({ category, reason }) in browser code.`,
     };
   }
 
@@ -121,7 +121,7 @@ export function evaluateDomainPolicy(
       return {
         decision: 'deny',
         code: 'POLICY_REQUIRES_USER',
-        reason: `Domain "${host}" is not in the browser allowlist. Call browser_use with action="request_user" or add "${host}" to security.domainPolicy.allowlist.`,
+        reason: `Domain "${host}" is not in the browser allowlist. Call await user.takeover({ category, reason }) in browser code or add "${host}" to security.domainPolicy.allowlist.`,
       };
     }
   }

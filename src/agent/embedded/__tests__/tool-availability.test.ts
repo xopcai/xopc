@@ -65,7 +65,7 @@ describe('tool availability and MCP prompt alignment', () => {
     expect(names).not.toContain('codemode');
   });
 
-  it('hides deferred browser_use and disables MCP availability when execution policy restricts tools', () => {
+  it('hides deferred browser and disables MCP availability when execution policy restricts tools', () => {
     const config = ConfigSchema.parse({
       mcp: {
         servers: {
@@ -77,7 +77,7 @@ describe('tool availability and MCP prompt alignment', () => {
     expect(mcp).toEqual({ hasMcp: false, usesMcpCodemode: false });
 
     const deferredBrowser = setXopcToolMetadata({
-      name: 'browser_use',
+      name: 'browser',
       label: 'Browser',
       description: 'Operate browser',
       parameters: Type.Object({}),
@@ -85,12 +85,12 @@ describe('tool availability and MCP prompt alignment', () => {
     }, { exposure: 'deferred' });
     const names = promptToolNames(
       [deferredBrowser],
-      ['browser_use'],
+      ['browser'],
       { discovery: false, codemode: false },
       { enabled: true },
       mcp,
     );
-    expect(names).not.toContain('browser_use');
+    expect(names).not.toContain('browser');
     expect(names).not.toContain('tool_search');
     expect(names).not.toContain('codemode');
   });

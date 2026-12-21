@@ -985,7 +985,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     };
     const hostAfterTool: NonNullable<typeof nativeAfterTool> = async (context, signal) => {
       browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
-      const isBrowserTool = context.toolCall.name === 'browser' || context.toolCall.name === 'browser_use';
+      const isBrowserTool = context.toolCall.name === 'browser';
       if (browserStopped && isBrowserTool) {
         const details = context.result.details as { reason?: string } | undefined;
         if (typeof details?.reason === 'string') browserNotice = details.reason.slice(0, 500);
@@ -1460,7 +1460,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         const assistantAskedForTakeover = detectAssistantTakeoverIntent(assistantText);
         const blockedByBarrier = Boolean(barrier) && detectAssistantBarrierBlocker(assistantText);
         if (assistantAskedForTakeover || blockedByBarrier) {
-          const browserTool = liveTools.get('browser') ?? liveTools.get('browser_use');
+          const browserTool = liveTools.get('browser');
           if (browserTool) {
             const preferZh = assistantText ? /[\u4e00-\u9fff]/.test(assistantText) : true;
             const category = barrier?.category ?? inferTakeoverCategory({
@@ -1474,17 +1474,10 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
                 ? '请在浏览器中完成当前操作，完成后点击「完成并交还」继续任务。'
                 : 'Complete the required step in the browser, then click "Done, hand back" to resume.');
             try {
-              const autoTakeoverArgs = browserTool.name === 'browser'
-                ? {
-                    code: `await user.takeover(${JSON.stringify({ category, reason })});`,
-                    ...(lastBrowserTarget ? { browserTarget: lastBrowserTarget } : {}),
-                  }
-                : {
-                    action: 'request_user',
-                    category,
-                    reason,
-                    ...(lastBrowserTarget ? { browserTarget: lastBrowserTarget } : {}),
-                  };
+              const autoTakeoverArgs = {
+                code: `await user.takeover(${JSON.stringify({ category, reason })});`,
+                ...(lastBrowserTarget ? { browserTarget: lastBrowserTarget } : {}),
+              };
               await runWithEmbeddedExecutionSession(
                 conversationId,
                 () => browserTool.execute(

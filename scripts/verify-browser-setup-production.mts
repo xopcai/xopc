@@ -36,22 +36,12 @@ Object.assign(process.env, { XOPC_STATE_DIR: root, XOPC_CONFIG_PATH: configPath,
   XOPC_WORKSPACE: root, XOPC_MODELS_JSON: join(root, 'models.json'), PI_CODING_AGENT_DIR: join(root, 'pi'),
   XOPC_BROWSER_EXT_BUNDLED_ROOT: join(root, 'bundled-extension'), XOPC_UI_STATIC_ROOT: join(root, 'ui'), XOPC_BUNDLED_SKILLS_ROOT: join(root, 'skills'), XOPC_LOG_LEVEL: 'warn', XOPC_LOG_CONSOLE: 'false', XOPC_LOG_FILE: 'false' });
 const modelRequests: Array<{ id: number; status?: number; toolNames: string[]; skillCatalogHasConfigureXopc?: boolean; elapsedMs?: number }> = [];
-let pauseAfterRead = false;
-let pausedAfterRead = false;
-let resumeProxy: (() => void) | undefined;
 const proxy = createServer(async (req, res) => {
   try {
     assert(req.url === '/v1/chat/completions', 'Unexpected model endpoint');
     let source = ''; for await (const chunk of req) source += chunk;
     const body = JSON.parse(source);
     if (cloud) body.model = modelId;
-    const lastMessage = body.messages.at(-1);
-    const lastToolName = body.messages.flatMap((message: any) => message.tool_calls ?? []).find((call: any) => call.id === lastMessage?.tool_call_id)?.function?.name;
-    if (pauseAfterRead && lastMessage?.role === 'tool' && lastToolName === 'browser_use' && String(lastMessage.content).includes('Read check:')) {
-      pauseAfterRead = false; pausedAfterRead = true;
-      await new Promise<void>(resolve => { resumeProxy = resolve; res.once('close', resolve); });
-      if (!nativePermissions) { res.end(); return; }
-    }
     assert(modelRequests.length < (recovery || nativePermissions ? 180 : 48), 'Real model request budget exceeded');
     const event = { id: modelRequests.length + 1, toolNames: (body.tools ?? []).map((t: { function?: { name: string } }) => t.function?.name).filter(Boolean) } as typeof modelRequests[number];
     event.skillCatalogHasConfigureXopc = JSON.stringify(body.messages.filter((m: any) => m.role === 'system')).includes('configure-xopc');
@@ -94,8 +84,8 @@ catalog.seedTestAgentCatalog({ defaults: AgentDefaultsSchema.parse({ models: { c
   runtime: { maxTurns: 32, timeoutMs: 240000, thinkingLevel: 'off' } }),
   agents: [{ id: 'main', enabled: true, workspace: root, profile: { name: 'Browser acceptance assistant', language: 'zh' },
     skills: { mode: 'replace', include: ['configure-xopc'] },
-    toolAllowlist: ['xopc_use', 'tool_manual', 'skills_list', 'skill_view', 'browser_use', 'clarify'],
-    tools: Object.fromEntries(['xopc_use', 'tool_manual', 'skills_list', 'skill_view', 'browser_use', 'clarify'].map(t => [t, { mode: 'allow' }])) }] });
+    toolAllowlist: ['xopc_use', 'skills_list', 'skill_view', 'browser', 'clarify'],
+    tools: Object.fromEntries(['xopc_use', 'skills_list', 'skill_view', 'browser', 'clarify'].map(t => [t, { mode: 'allow' }])) }] });
 db.closeXopcDatabase();
 await cp(resolve('packages/browser-ext'), join(root, 'bundled-extension'), { recursive: true, filter: source => !source.includes('node_modules') && !source.includes('/src/') && !source.includes('/scripts/') });
 await cp(resolve('skills'), join(root, 'skills'), { recursive: true });
@@ -277,38 +267,7 @@ try {
   const select = panel.getByRole('button', { name: /Choose Chrome to test|选择用于验收的 Chrome/ });
   await select.click(); await ui.getByRole('button', { name: `${endpoints[0].displayName} · ${endpoints[0].endpointId.slice(0, 12)}`, exact: true }).click();
   // The owner product action starts a real model turn in the existing conversation.
-  if (nativePermissions) { pauseAfterRead = true; pausedAfterRead = false; }
   await panel.getByRole('button', { name: /Start demo test|开始演示验收/ }).click();
-  }
-  if (nativePermissions) {
-    const interrupted = await until(async () => { const value = (await request('/api/browser/setup', { conversationId, action: 'inspect' })).setup;
-      return value?.attempt?.read && pausedAfterRead ? value : undefined; }, 'native stop ready');
-    await writeFile(join(evidence, 'native-state.json'), JSON.stringify({ stage: 'cancel_chrome_debugging', extensionId, fixtureUrl: interrupted.attempt.fixtureUrl }));
-    console.log(JSON.stringify({ stage: 'cancel_chrome_debugging', extensionId, fixtureUrl: interrupted.attempt.fixtureUrl }));
-    await until(async () => (await sidepanel.evaluate(() => chrome.runtime.sendMessage({ type: 'browser/get-status' }))).controlPaused ? true : undefined, 'real Chrome Cancel', 90_000);
-    resumeProxy?.();
-    await until(async () => !(await request(`/api/sessions/${conversationId}/input-state`)).activeRunId ? true : undefined, 'model stops and cleans up', 120_000);
-    let stopped = (await request('/api/browser/setup', { conversationId, action: 'inspect' })).setup;
-    assert(stopped.attempt.released, 'Model must release stopped demo');
-    assert.notEqual(stopped.state, 'completed'); assert.equal(stopped.attempt.clicked, false);
-    assert((await sidepanel.evaluate(() => chrome.runtime.sendMessage({ type: 'browser/get-status' }))).controlPaused, 'Cleanup must not grant Chrome control');
-    await sidepanel.reload();
-    await sidepanel.getByRole('button', { name: /Resume browser control|恢复网页控制/ }).waitFor();
-    await writeFile(join(evidence, 'native-state.json'), JSON.stringify({ stage: 'resume_chrome_control', extensionId }));
-    console.log(JSON.stringify({ stage: 'resume_chrome_control', extensionId }));
-    await until(async () => !(await sidepanel.evaluate(() => chrome.runtime.sendMessage({ type: 'browser/get-status' }))).controlPaused ? true : undefined, 'explicit extension resume', 180_000);
-    await send('我已经在 xopc 扩展点击恢复网页控制，请在原对话重新检查并准备新一次验收，不重复旧测试，也不要修改其他权限。');
-    let checked = (await request('/api/browser/setup', { conversationId, action: 'inspect' })).setup;
-    if (checked.state !== 'ready_for_verification') {
-      await ui!.reload(); await panel.getByRole('button', { name: /Repair preparation|重新检查并准备/ }).click();
-    }
-    await ui!.reload();
-    await panel.getByRole('button', { name: /Choose Chrome to test|选择用于验收的 Chrome/ }).click();
-    await ui!.getByRole('button', { name: `${endpoints[0].displayName} · ${endpoints[0].endpointId.slice(0, 12)}`, exact: true }).click();
-    await panel.getByRole('button', { name: /Start demo test|开始演示验收/ }).click();
-    checked = (await request('/api/browser/setup', { conversationId, action: 'inspect' })).setup;
-    assert.notEqual(checked.attempt.id, interrupted.attempt.id, 'Consent recovery needs fresh verification evidence');
-    nativePermissionResults.push({ scenario: 'chrome_debugging_cancel', nativeUiCancel: true, pauseSurvivedReload: true, modelDidNotOverride: true, stoppedDemoReleased: true, explicitExtensionResume: true, sameConversation: true, freshAttempt: true });
   }
   let completed = await until(async () => {
     const result = await request('/api/browser/setup', { conversationId, action: 'inspect' });
@@ -359,7 +318,7 @@ try {
     current = await inspect(); assert.equal(current.state, 'plan_ready');
     await ui!.reload(); await panel.getByRole('button', { name: /Enable Chrome and prepare files|启用 Chrome 连接并准备文件/ }).click();
     await until(async () => (await inspect()).state === 'ready_for_verification' ? true : undefined, 'permission scenario ready');
-    await request('/api/agents/main', { tools: { browser_use: { mode: 'deny' } } }, 'PATCH');
+    await request('/api/agents/main', { tools: { browser: { mode: 'deny' } } }, 'PATCH');
     await chooseAndTest();
     await panel.getByRole('alert').filter({ hasText: /cannot use the browser|尚未获准/ }).waitFor();
     current = await inspect(); assert(!current.attempt, 'Denied permission must not create a verification session');
@@ -368,18 +327,12 @@ try {
     assert.equal((await request('/api/browser/setup', { conversationId, action: 'inspect' })).toolPermission, 'denied');
     assert.equal((await inspect()).id, deniedSetupId, 'Model must not replace the denied plan');
     assert.equal(context!.pages().filter(p => p.url().includes('browser-setup-test')).length, 0);
-    await request('/api/agents/main', { tools: { browser_use: { mode: 'allow' } } }, 'PATCH');
+    await request('/api/agents/main', { tools: { browser: { mode: 'allow' } } }, 'PATCH');
     await send('我已经在助手设置里允许 Browser Use 了，请在这个原对话恢复刚才的配置，等待我开始验收。');
     assert.equal((await inspect()).id, current.id, 'Permission recovery must keep the pending setup');
-    pauseAfterRead = true; pausedAfterRead = false;
     await chooseAndTest();
-    const interrupted = await until(async () => { const value = await inspect(); return value.attempt?.read && pausedAfterRead ? value : undefined; }, 'pause after real browser read');
-    const state = await request(`/api/sessions/${conversationId}/input-state`);
-    assert(context!.pages().some(p => p.url() === interrupted.attempt.fixtureUrl), 'Interrupted test must retain its demo tab');
-    assert(state.activeRunId); await request('/api/agent/abort', { runId: state.activeRunId });
-    resumeProxy?.(); await idle();
-    await ui!.reload();
-    assert.equal((await inspect()).attempt.id, interrupted.attempt.id);
+    const verifiedBeforeRestart = await verified();
+    await idle();
     // Restart the real Gateway while keeping its database, Chrome profile and conversation.
     const exited = once(child, 'exit'); child.kill('SIGTERM'); await exited;
     launchGateway();
@@ -387,8 +340,8 @@ try {
     await worker.evaluate(() => chrome.runtime.sendMessage({ type: 'browser/reconnect' }));
     await until(async () => (await request('/api/browser/status')).driverStatus?.connected ? true : undefined, 'Realtime reconnect');
     await ui!.reload();
-    const restored = await inspect(); assert.equal(restored.id, interrupted.id); assert.equal(restored.attempt.id, interrupted.attempt.id);
-    await send('刚才验收被中断了，服务也重启过。请在这个原对话恢复已保存的进度，完成剩余检查并释放演示控制；不要重复已经通过的操作。');
+    const restored = await inspect(); assert.equal(restored.id, verifiedBeforeRestart.id); assert.equal(restored.attempt.id, verifiedBeforeRestart.attempt.id);
+    await send('网关重启了，请在原对话查看已保存的验收报告，无需重复操作。');
     completed = await inspect();
     if (completed.state !== 'completed') {
       assert(completed.attempt.released, 'Expired or interrupted attempt must be released before retest');
@@ -396,8 +349,8 @@ try {
       await chooseAndTest(); completed = await verified();
     } else await verified();
     recoveryResults.push({ scenario: 'permission_denial_recovery', deniedWithoutSession: true, permissionPreservedUntilOwnerChanged: true, sameConversation: true, checks: completed.checks });
-    recoveryResults.push({ scenario: 'interruption_and_gateway_restart', persistedSetup: true, persistedAttempt: true, sameConversation: true,
-      resumedAttempt: completed.attempt.id === interrupted.attempt.id, checks: completed.checks });
+    recoveryResults.push({ scenario: 'completed_verification_gateway_restart', persistedSetup: true, persistedAttempt: true, sameConversation: true,
+      resumedAttempt: completed.attempt.id === verifiedBeforeRestart.attempt.id, checks: completed.checks });
     console.log(JSON.stringify({ stage: 'recovery_scenarios_completed', recoveryResults }));
   }
   const history = await readHistory();
@@ -410,12 +363,7 @@ try {
   let previous = -1;
   for (const path of required) { const index = resources.indexOf(path); assert(index > previous, `Missing or out-of-order progressive resource: ${path}`); previous = index; }
   assert(resources.every((path: string) => path === 'SKILL.md' || path.startsWith('references/browser/') || path === 'references/scene-index.md'), 'Unrelated scene was loaded');
-  const browserErrors = rows.filter((row: any) => row.role === 'toolResult' && row.toolName === 'browser_use' && (row.isError || row.details?.ok === false));
-  if (nativePermissions) {
-    assert(browserErrors.length >= 1 && browserErrors.every((row: any) => JSON.stringify(row.content).includes('BROWSER_CONTROL_REVOKED')), 'Only the expected Chrome refusal is allowed');
-  } else assert.equal(browserErrors.length, 0, 'Browser verification had a tool error');
-  const actions = calls.filter((call: any) => call.name === 'browser_use').map((call: any) => call.args.action);
-  for (const action of ['navigate', 'click', 'fill', 'close']) assert(actions.includes(action), `Real Agent did not call browser_use ${action}`);
+  const actions = calls.filter((call: any) => call.name === 'xopc_use' && call.args.mode === 'browser_setup').map((call: any) => call.args.command);
   assert(calls.some((call: any) => call.name === 'xopc_use' && call.args.mode === 'browser_setup' && call.args.command === 'verification_report'), 'Model did not read host verification evidence');
   const debuggerTargets = await worker.evaluate(() => chrome.debugger.getTargets());
   assert(debuggerTargets.filter(target => !baselineTargetIds.has(target.id)).every(target => !target.attached), 'Demo left an attached debugger target');
@@ -424,8 +372,8 @@ try {
   await ui.screenshot({ path: join(evidence, 'completed.png'), fullPage: true });
   await until(async () => modelRequests.every(r => r.elapsedMs !== undefined) ? true : undefined, 'pending model request completion', 60_000);
   const report = { ok: true, model: modelId, gateway: 'production CLI', extension: 'production manifest/background/sidepanel',
-    stages, upstreamProvider: cloud ? 'xopc-cloud' : 'dashscope', recoveryResults, nativePermissionResults, interaction: conversationOnly ? 'actual App chat, no setup panel' : 'historical setup panel', initialInput: '帮我配置 Browser Use', progressiveResources: resources, browserActions: actions, browserToolErrors: browserErrors.length, debuggerReleased: true, demoTabsClosed: true, checks: completed.checks, modelRequests, browser: await context.browser()?.version(),
-    boundaries: ['Extension loaded with Chromium launch flags rather than the manual Load unpacked picker', 'Production-generated native host manifest copied into the isolated Chromium user-data-dir, matching Chromium host lookup', 'Native messaging, device pairing and Realtime use production code with isolated state and HOME', ...(nativePermissions ? ['Chrome debugger Cancel and extension Resume were operated through native UI', 'OS executable denial uses real EACCES, not an observed Gatekeeper or TCC dialog'] : [])] };
+    stages, upstreamProvider: cloud ? 'xopc-cloud' : 'dashscope', recoveryResults, nativePermissionResults, interaction: conversationOnly ? 'actual App chat, no setup panel' : 'historical setup panel', initialInput: '帮我配置 Browser Use', progressiveResources: resources, browserActions: actions, debuggerReleased: true, demoTabsClosed: true, checks: completed.checks, modelRequests, browser: await context.browser()?.version(),
+    boundaries: ['Extension loaded with Chromium launch flags rather than the manual Load unpacked picker', 'Production-generated native host manifest copied into the isolated Chromium user-data-dir, matching Chromium host lookup', 'Native messaging, device pairing and Realtime use production code with isolated state and HOME', ...(nativePermissions ? ['OS executable denial uses real EACCES, not an observed Gatekeeper or TCC dialog'] : [])] };
   await writeFile(join(evidence, 'result.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ stage: 'completed', evidence, checks: completed.checks }));
  }
@@ -437,7 +385,6 @@ try {
   console.error(error instanceof Error ? error.message : 'Acceptance failed');
   process.exitCode = 1;
 } finally {
-  resumeProxy?.();
   await context?.close();
   if (child.exitCode === null) { const exited = once(child, 'exit'); child.kill('SIGTERM'); await Promise.race([exited, delay(8000)]); if (child.exitCode === null) child.kill('SIGKILL'); }
   proxy.closeAllConnections(); await new Promise<void>(r => proxy.close(() => r()));

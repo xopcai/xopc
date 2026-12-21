@@ -472,7 +472,7 @@ describe('conversation communication preferences', () => {
     const options = {
       promptRole: 'personal' as const,
       promptMode: 'full' as const,
-      toolNames: ['read_task_result'],
+      toolNames: ['delegate_task'],
       agentProfile: { name: 'Ada', language: 'zh-CN' },
     };
     const english = buildSystemPrompt('/ws', { ...options, responseLanguage: 'en' });
@@ -523,22 +523,22 @@ describe('conversation communication preferences', () => {
       content: stripFrontMatter(readFileSync(new URL(`../../context/workspace-templates/${name}`, import.meta.url), 'utf8')).trimEnd(),
     }));
     const fullPersonalTools = [
-      'read_file', 'data_batch', 'write_file', 'apply_patch', 'grep', 'find', 'list_dir', 'exec_command',
-      'review_workspace', 'language_diagnostics', 'managed_job', 'update_plan',
-      'web_search', 'web_fetch', 'web_extract', 'browser_use', 'device_use',
-      'send_message', 'send_media', 'publish_artifacts', 'read_media', 'create_share',
+      'read_file', 'write_file', 'apply_patch', 'grep', 'find', 'list_dir', 'exec_command',
+      'review_workspace', 'language_diagnostics', 'update_plan',
+      'web_search', 'web_fetch', 'browser', 'device_use',
+      'send_message', 'send_media', 'publish_artifacts', 'create_share',
       'user_context_search', 'user_context_get', 'user_context_update',
       'knowledge_search', 'knowledge_get', 'knowledge_write',
-      'session_recall', 'session_search', 'product_search', 'session_status',
-      'tool_manual', 'capability_catalog', 'tool_search', 'xopc_require_connection',
-      'delegate_task', 'delegate_subagent', 'read_task_result', 'follow_up', 'inbox',
+      'session_search', 'product_search', 'session_status',
+      'capability_catalog', 'tool_search', 'xopc_require_connection',
+      'delegate_task', 'delegate_subagent', 'follow_up', 'inbox',
       'automation', 'chat_schedule', 'xopc_use', 'mcp_setup',
       'skills_list', 'skill_view', 'skill_manage', 'skills_marketplace_search', 'skill_install',
       'todo', 'clarify', 'request_secret',
       'text_to_speech', 'image', 'image_generation', 'image_generate', 'video_draft', 'music_generation',
     ];
     const fullExecutorTools = fullPersonalTools.filter(
-      tool => !['delegate_task', 'read_task_result', 'follow_up', 'inbox'].includes(tool),
+      tool => !['delegate_task', 'follow_up', 'inbox'].includes(tool),
     );
     const assemble = (role: 'personal' | 'executor', agentId: string, tools: string[]) => {
       let prompt = buildSystemPrompt('/workspace', {

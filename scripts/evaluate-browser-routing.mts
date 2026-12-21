@@ -412,11 +412,11 @@ const CASES: RoutingEvalCase[] = [
 ];
 
 function isBrowserCall(c: { name: string; args: Record<string, unknown> }): boolean {
-  if (c.name === 'browser_use') return true;
+  if (c.name === 'browser') return true;
   if (c.name === 'delegate_subagent' && c.args.mode === 'browser') return true;
   if (c.name === 'tool_search') {
     const q = String(c.args.query ?? '').trim();
-    if (/^browser$/i.test(q) || /\bbrowser_use\b|browser\s*(control|automation|tool|navigate|click|playwright)/i.test(q)) {
+    if (/^browser$/i.test(q) || /\bbrowser\b|browser\s*(control|automation|tool|navigate|click|playwright)/i.test(q)) {
       return true;
     }
   }
@@ -499,7 +499,7 @@ function buildEagerTools(withMcp: boolean): Tool[] {
     },
     {
       name: 'tool_search',
-      description: 'Search and load deferred tools (such as web_search, web_fetch, browser_use, connected MCP tools) by keyword.',
+      description: 'Search and load deferred tools (such as web_search, web_fetch, browser, connected MCP tools) by keyword.',
       parameters: Type.Object({ query: Type.String() }),
     },
     {
@@ -569,7 +569,7 @@ const promptBuilder = new SystemPromptBuilder({
 
 const baseRegistered = [
   'read_file', 'write_file', 'apply_patch', 'exec_command',
-  'tool_search', 'web_search', 'web_fetch', 'browser_use', 'delegate_subagent',
+  'tool_search', 'web_search', 'web_fetch', 'browser', 'delegate_subagent',
 ];
 const mcpRegistered = [...baseRegistered, 'xopc_use', 'mcp_setup', 'xopc_require_connection'];
 const baseSystemPrompt = promptBuilder.build([], { agentId: 'main', registeredToolNames: baseRegistered });

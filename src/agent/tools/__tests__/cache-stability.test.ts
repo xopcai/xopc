@@ -43,11 +43,11 @@ describe('sortToolsForPromptCache', () => {
     const ordered = sortToolsWithStablePrefix(
       [
         { name: 'write_file', description: 'Write' },
-        { name: 'browser_use', description: 'Browser' },
+        { name: 'browser', description: 'Browser' },
         { name: 'read_file', description: 'Read' },
       ],
-      new Set(['browser_use']),
+      new Set(['browser']),
     );
-    expect(ordered.map(t => t.name)).toEqual(['read_file', 'write_file', 'browser_use']);
+    expect(ordered.map(t => t.name)).toEqual(['read_file', 'write_file', 'browser']);
   });
 });

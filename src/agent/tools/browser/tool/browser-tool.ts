@@ -86,7 +86,7 @@ export function createBrowserTool(
               const wait = requireBrowserAssistance(taskId, runId, toolCallId, {
                 resumeId: delegate?.resumeId,
                 browserTarget: preferredTarget === 'chrome' || outcome.backendKind.startsWith('chrome_') ? 'chrome' : 'builtin',
-                toolSurface: 'browser_use',
+                toolSurface: 'browser',
                 browserSessionId: outcome.sessionId,
                 category: outcome.takeover.category,
                 reason: outcome.takeover.reason,

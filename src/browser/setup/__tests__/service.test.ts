@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BrowserActionInput, BrowserControlResult, BrowserObservation } from '@xopcai/browser-control-contract';
 
 import { ConfigSchema } from '../../../config/schema.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../../storage/sqlite/connection.js';
@@ -18,16 +17,23 @@ afterEach(() => { closeXopcDatabase(); rmSync(dir, { recursive: true, force: tru
 
 function fixture() {
   let config = ConfigSchema.parse({ browser: { enabled: false, driver: { kind: 'extension' } } });
+  let tab: { tabId: string; url: string } | undefined;
   let online = true;
   let allowed = true;
   const endpoint = { endpointId: 'chrome-one', principalId: 'device-one', kind: 'browser', displayName: 'Chrome', appVersion: '1', tools: [{ descriptor: { name: 'browser.control' } }] };
   const deps: BrowserSetupDeps = {
     getConfig: () => config, saveConfig: vi.fn(async next => { config = next; return { saved: true }; }),
-    endpoints: { registry: { list: () => online ? [endpoint] : [] } } as unknown as EndpointToolRuntime,
+    endpoints: { registry: { list: () => online ? [endpoint] : [], getTool: () => ({ revision: 1 }) },
+      invocations: { invoke: vi.fn(async ({ arguments: { input } }) => {
+        if (input.op === 'create_tab') tab = { tabId: '42', url: input.url };
+        if (input.op === 'close_tab') tab = undefined;
+        const data = { tab, tabs: tab ? [tab] : [], result: { result: { value: { read: true, clicked: true, filled: true } } } };
+        return { content: [{ type: 'json', value: { ok: true, receipt: { data } } }] };
+      }) } } as unknown as EndpointToolRuntime,
+    verificationOrigin: () => 'http://127.0.0.1:18790',
     canUseBrowser: () => allowed,
     prepare: vi.fn(async () => ({})), open: vi.fn(async () => ({})),
     doctor: vi.fn(async () => ({ installed: true, nativeHost: { installed: true } })),
-    release: vi.fn(async () => ({ ok: true, receipt: { action: 'close', verified: true, durationMs: 0, risk: 'read' } })),
   };
   const service = new BrowserSetupService(deps);
   const context = { conversationId: 'conversation-one', agentId: 'main' };
@@ -41,13 +47,6 @@ function fixture() {
     return service.prepare(setup);
   };
   return { service, deps, context, start, ready, config: () => config, endpoint, offline: () => { online = false; }, deny: () => { allowed = false; } };
-}
-
-function observed(url: string, sessionId: string, names: string[], revision = 1): BrowserControlResult {
-  const observation: BrowserObservation = { sessionId, tabId: 'demo-tab', documentId: 'demo-doc', revision, url, title: 'Test',
-    nodes: names.map((name, i) => ({ ref: `ref-${i}`, role: name === 'Test click' ? 'button' : name === 'Test input' ? 'textbox' : 'text', name, states: [] })),
-    changes: { added: [], changed: [], removed: [] } };
-  return { ok: true, receipt: { action: 'observe', verified: true, risk: 'read', durationMs: 1, observation } };
 }
 
 describe('Browser setup', () => {
@@ -98,13 +97,11 @@ describe('Browser setup', () => {
     f.deny();
     expect(() => f.service.begin(ready, 'chrome-one', 'http://localhost:18790', ready.revision)).toThrow('AGENT_BROWSER_DENIED');
     const other = fixture(); const r = await other.ready();
-    const testing = other.service.begin(r, 'chrome-one', 'http://localhost:18790', r.revision);
-    expect(() => other.service.beforeAction('conversation-one', 'main', { action: 'navigate', url: 'https://example.com' })).toThrow('VERIFICATION_ACTION_DENIED');
-    const action = other.service.beforeAction('conversation-one', 'main', { action: 'navigate', url: testing.attempt!.fixtureUrl })!;
-    expect(action.input.target).toEqual({ kind: 'endpoint', endpointId: 'chrome-one' });
-    expect(other.service.allowsVerificationUrl(action.taskKey, testing.attempt!.fixtureUrl)).toBe(true);
-    expect(other.service.allowsVerificationUrl(action.taskKey, 'http://localhost:18790/api/config')).toBe(false);
-    expect(other.service.allowsVerificationUrl('unrelated-task', testing.attempt!.fixtureUrl)).toBe(false);
+    const verified = await other.service.verify(r, 'chrome-one', r.revision);
+    expect(verified.state).toBe('completed');
+    expect(other.deps.endpoints.invocations.invoke).toHaveBeenCalledWith(expect.objectContaining({
+      endpointId: 'chrome-one', arguments: expect.objectContaining({input: {action: 'cdp_relay', op: 'create_tab', url: verified.attempt!.fixtureUrl}}),
+    }));
   });
 
   it('does not accept a supplied passed report, and cancellation cannot be revived by late receipts', async () => {
@@ -113,21 +110,17 @@ describe('Browser setup', () => {
     const report = await f.service.command('verification_report', { setupId: test.id, passed: true }, f.context);
     expect(report).toMatchObject({ state: 'verifying', checks: { read: false, released: false } });
     const cancelled = f.service.cancel(test);
-    f.service.afterAction(test.id, test.attempt!.id, { action: 'navigate', url: test.attempt!.fixtureUrl }, observed(test.attempt!.fixtureUrl, test.attempt!.sessionId!, [`Read check: ${test.attempt!.marker}`]));
     expect(readBrowserSetup(test.id)?.state).toBe('cancelled');
-    expect(() => f.service.beforeAction('conversation-one', 'main', { action: 'observe' })).toThrow('VERIFICATION_STOPPED');
     await f.service.release(readBrowserSetup(cancelled.id)!);
     expect(readBrowserSetup(test.id)).toMatchObject({ state: 'cancelled', attempt: { released: true } });
   });
 
-  it('limits actions, survives service restart, and refuses completed evidence for changed configuration', async () => {
+  it('survives service restart and refuses completed evidence for changed configuration', async () => {
     const f = fixture(); const ready = await f.ready();
     const test = f.service.begin(ready, 'chrome-one', 'http://localhost:18790', ready.revision);
     const restarted = new BrowserSetupService(f.deps);
-    expect(restarted.canRestoreSession(`browser-setup:${test.id}:${test.attempt!.id}`, test.attempt!.sessionId!)).toBe(true);
-    const limited = saveBrowserSetup({ ...test, attempt: { ...test.attempt!, actions: 12 } }, test.revision);
-    expect(() => restarted.beforeAction('conversation-one', 'main', { action: 'observe' })).toThrow('VERIFICATION_BUDGET_EXCEEDED');
-    expect(restarted.beforeAction('conversation-one', 'main', { action: 'close' })).toBeDefined();
+    const limited = await restarted.release(test);
+    expect(limited.state).toBe('needs_attention');
     f.config().browser.enabled = false;
     expect(restarted.view(limited).stale).toBe(true);
     expect(browserConfigRevision(f.config())).not.toBe(test.configRevision);
@@ -151,8 +144,7 @@ describe('Browser setup', () => {
     const ready = await f.ready(); const test = f.service.begin(ready, 'chrome-one', 'http://localhost:18790', ready.revision);
     version = 'two';
     expect(f.service.view(test).stale).toBe(true);
-    expect(() => f.service.beforeAction('conversation-one', 'main', { action: 'observe' })).toThrow('CONFIG_CHANGED');
-    expect(f.service.beforeAction('conversation-one', 'main', { action: 'close' })).toBeDefined();
+    expect((await f.service.release(test)).state).toBe('needs_attention');
   });
 
   it('exposes setup through xopc_use without granting install or returning credential values', async () => {
@@ -177,30 +169,28 @@ it('inspects broken installed files and denied permission without modifying an e
   expect(f.deps.prepare).toHaveBeenCalledOnce();
 });
 
-it('restores partial verification with fresh observation and refuses replay of passed writes', async () => {
+it('never closes a changed tab or accepts a late success after cancellation', async () => {
   const f = fixture(); const ready = await f.ready();
   const started = f.service.begin(ready, 'chrome-one', 'http://localhost:18790', ready.revision);
-  const a = started.attempt!;
-  const observe = (action: 'navigate' | 'observe' | 'click' | 'fill', names: string[], revision: number) => {
-    const receipt = observed(a.fixtureUrl, a.sessionId!, names, revision);
-    if (receipt.ok) receipt.receipt.action = action;
-    f.service.afterAction(started.id, a.id, { action } as BrowserActionInput, receipt);
-  };
-  observe('navigate', [`Read check: ${a.marker}`, 'Test click', 'Test input'], 1);
-  const restored = new BrowserSetupService(f.deps);
-  expect((await restored.inspect(f.context.conversationId, 'main')).setup).toMatchObject({ attempt: { id: a.id, read: true } });
-  expect(() => restored.beforeAction(f.context.conversationId, 'main', { action: 'navigate', url: a.fixtureUrl })).toThrow('VERIFICATION_ACTION_DENIED');
-  expect(restored.beforeAction(f.context.conversationId, 'main', { action: 'observe', sessionId: a.sessionId })).toMatchObject({ attemptId: a.id });
-  observe('observe', [`Read check: ${a.marker}`, 'Test click', 'Test input'], 2);
-  expect(() => restored.beforeAction(f.context.conversationId, 'main', { action: 'click', ref: 'ref-1', revision: 1 })).toThrow('VERIFICATION_ACTION_DENIED');
-  restored.beforeAction(f.context.conversationId, 'main', { action: 'click', ref: 'ref-1', revision: 2 });
-  observe('click', [`Read check: ${a.marker}`, 'Test click', 'Test input', `Click passed: ${a.marker}`], 3);
-  expect(() => restored.beforeAction(f.context.conversationId, 'main', { action: 'click', ref: 'ref-1', revision: 3 })).toThrow('VERIFICATION_ACTION_DENIED');
-  restored.beforeAction(f.context.conversationId, 'main', { action: 'fill', ref: 'ref-2', revision: 3, value: a.sample });
-  observe('fill', [`Read check: ${a.marker}`, 'Test click', 'Test input', `Input passed: ${a.sample}`], 4);
-  expect(() => restored.beforeAction(f.context.conversationId, 'main', { action: 'fill', ref: 'ref-2', revision: 4, value: a.sample })).toThrow('VERIFICATION_ACTION_DENIED');
-  f.deny(); await restored.release(readBrowserSetup(started.id)!);
-  expect(readBrowserSetup(started.id)).toMatchObject({ state: 'needs_attention', attempt: { released: true } });
+  const changed = saveBrowserSetup({ ...started, attempt: { ...started.attempt!, tabId: '42' } }, started.revision);
+  vi.spyOn(f.deps.endpoints.invocations, 'invoke').mockResolvedValueOnce({
+    content: [{ type: 'json', value: { ok: true, receipt: { data: { tabs: [{ tabId: '42', url: 'https://example.com' }] } } } }],
+  } as never);
+  await expect(f.service.release(changed)).rejects.toThrow('VERIFICATION_TARGET_CHANGED');
+  expect(f.deps.endpoints.invocations.invoke).toHaveBeenCalledTimes(1);
+  const cancelled = f.service.cancel(changed);
+  await f.service.release(cancelled);
+  expect(readBrowserSetup(started.id)).toMatchObject({ state: 'cancelled', attempt: { released: true } });
+});
+
+it('does not dispatch the demo after cancellation while Chrome is opening the tab', async () => {
+  const f = fixture(); const ready = await f.ready();
+  const verifying = f.service.verify(ready, f.endpoint.endpointId, ready.revision);
+  await f.service.cancelConversation(f.context.conversationId);
+  expect(await verifying).toMatchObject({ state: 'cancelled', attempt: { released: true, clicked: false } });
+  expect(f.deps.endpoints.invocations.invoke).not.toHaveBeenCalledWith(expect.objectContaining({
+    arguments: expect.objectContaining({ input: expect.objectContaining({ op: 'send_command' }) }),
+  }));
 });
 
 it('creates a fresh reviewed plan after a policy change and confirmed cleanup instead of looping on stale evidence', async () => {
@@ -219,12 +209,8 @@ it('creates a fresh reviewed plan after a policy change and confirmed cleanup in
 
 it('keeps Chrome revocation distinct from cleanup and requires new verification evidence', async () => {
   const f = fixture(); const ready = await f.ready();
-  const testing = f.service.begin(ready, 'chrome-one', 'http://localhost:18790', ready.revision);
-  f.service.afterAction(testing.id, testing.attempt!.id, { action: 'observe' }, {
-    ok: false, error: { code: 'DRIVER_UNAVAILABLE', message: 'BROWSER_CONTROL_REVOKED: user stopped Chrome control' },
-  });
-  expect(readBrowserSetup(testing.id)).toMatchObject({ state: 'needs_attention', error: expect.stringContaining('BROWSER_CONTROL_REVOKED') });
-  await f.service.release(readBrowserSetup(testing.id)!);
+  vi.spyOn(f.deps.endpoints.invocations, 'invoke').mockRejectedValueOnce(new Error('BROWSER_CONTROL_REVOKED'));
+  const testing = await f.service.verify(ready, 'chrome-one', ready.revision);
   expect(readBrowserSetup(testing.id)).toMatchObject({ state: 'needs_attention', error: expect.stringContaining('BROWSER_CONTROL_REVOKED'), attempt: { released: true } });
   const checked = await f.service.recheck(readBrowserSetup(testing.id)!);
   const fresh = f.service.begin(checked, 'chrome-one', 'http://localhost:18790', checked.revision);
@@ -242,7 +228,7 @@ it('prepares and begins the bounded Browser test directly through authorized con
   await f.service.command('open', { setupId: prepared.id, expectedRevision: prepared.revision, target: 'both' }, context);
   expect(f.deps.open).toHaveBeenCalledWith('both');
   const attempt = await f.service.command('begin_verification', { setupId: prepared.id, expectedRevision: prepared.revision, endpointId: f.endpoint.endpointId, origin: 'https://untrusted.example' }, context) as any;
-  expect(attempt.state).toBe('verifying'); expect(attempt.attempt.fixtureUrl).toContain('http://127.0.0.1:18790/');
+  expect(attempt.state).toBe('completed'); expect(attempt.attempt.fixtureUrl).toContain('http://127.0.0.1:18790/');
   const released = await f.service.command('release', { setupId: prepared.id }, context) as any;
   expect(released.checks.released).toBe(true);
 });
@@ -264,7 +250,6 @@ it('revokes independent Browser test grants and releases control before a conver
   const current = readBrowserSetup(setup.id)!;
   expect(current.state).toBe('cancelled'); expect(current.approvedBy).toBeUndefined();
   expect(current.attempt?.released).toBe(true);
-  expect(f.deps.release).toHaveBeenCalledWith(f.endpoint.endpointId, setup.attempt!.sessionId);
 });
 
 it('does not reuse Browser verification evidence after the transcript is replaced', async () => {
@@ -276,5 +261,5 @@ it('does not reuse Browser verification evidence after the transcript is replace
   let setup = await f.ready(); setup = f.service.begin(setup, f.endpoint.endpointId, 'http://127.0.0.1', setup.revision);
   resetSessionRecord(f.context.conversationId, dir);
   expect(f.service.view(setup).stale).toBe(true);
-  expect(() => f.service.beforeAction(f.context.conversationId, 'main', { action: 'navigate', url: setup.attempt!.fixtureUrl })).toThrow('STOPPED');
+  expect((await f.service.release(setup)).state).toBe('needs_attention');
 });

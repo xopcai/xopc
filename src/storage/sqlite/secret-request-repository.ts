@@ -253,7 +253,7 @@ function buildSecretResumeContent(
       `Request: ${row.label} (${row.id})`,
       'Status: saved',
       `One-use secret handles: ${JSON.stringify(deliveryResult.refs)}`,
-      'Pass each one-use handle directly to the target tool (for example browser_use fill/sequence, or via delegate_subagent(mode="browser") context). A handle can be referenced in multiple fields within a single tool call. Do not ask for or echo secret values in chat.',
+      'Pass each one-use handle directly to the target tool. A handle can be referenced in multiple fields within a single tool call. Do not ask for or echo secret values in chat.',
     ].join('\n');
   }
 

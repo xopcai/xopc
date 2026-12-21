@@ -84,7 +84,7 @@ for variant in loyalty support billing; do
 done
 ```
 
-需要 `DEEPSEEK_API_KEY`、已构建的 Web 静态资源和 Playwright Chromium。通过标准依次读取同名 MCP 搜索、明确 `no_match`、实际 `browser_use` 调用与读取回执、最终数值。页面请求记录用于核对读到的是夹具结果。
+需要 `DEEPSEEK_API_KEY`、已构建的 Web 静态资源和 Playwright Chromium。通过标准依次读取同名 MCP 搜索、明确 `no_match`、实际 `browser({code})` 调用与读取回执、最终数值。页面请求记录用于核对读到的是夹具结果。
 
 实测结果。加入通用 Browser Use 指引后的三轮中，积分与工单各通过 3/3。账单 0/3 严格通过，其中两次按正确顺序通过 Browser Use 读到金额并交付，但额外调用 shell；一次在第一轮没有账户地址时提前调用 shell。调整前的样本也保留，出现跳过 Browser Use 或误把 Chrome 扩展状态视为浏览器不可用。评分标准未放宽。15 组组件与集成检查共 258 条通过。
 

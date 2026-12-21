@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 
-import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME, type BrowserActionInput, type BrowserControlResult } from '@xopcai/browser-control-contract';
+import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
 
 import type { BrowserSetupView } from '@xopcai/gateway-contract';
 
@@ -9,12 +9,12 @@ import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import { getSessionMetadata } from '../../storage/sqlite/session-read-repository.js';
 import { getBrowserTabBinding } from '../../storage/sqlite/browser-tab-binding-repository.js';
 import { createLogger } from '../../utils/logger.js';
+import { ExtensionCdpBackend } from '../cdp-relay/extension-cdp-backend.js';
 import { createBrowserSetup, findBrowserSetup, listConversationBrowserSetups, readBrowserSetup, saveBrowserSetup } from './repository.js';
 import type { BrowserSetup } from './types.js';
 
 const log = createLogger('BrowserSetup');
 const VERSION = '1';
-const MAX_ACTIONS = 12;
 const VERIFY_MS = 120_000;
 const ref = (name: string, section?: string) => ({ sceneId: 'browser', path: `references/browser/${name}.md`, resourceVersion: VERSION, ...(section ? { section } : {}) });
 export const browserConfigRevision = (config: Config) => createHash('sha256').update(JSON.stringify(config.browser)).digest('hex');
@@ -28,7 +28,6 @@ export interface BrowserSetupDeps {
   canSwitchDriver?: (conversationId: string) => boolean;
   policyRevision?: (agentId: string) => string;
   prepare: () => Promise<unknown>;
-  release: (endpointId: string, sessionId: string) => Promise<BrowserControlResult>;
   open: (action: 'chrome' | 'folder' | 'both') => Promise<unknown>;
   doctor: () => Promise<{ installed: boolean; needsRefresh?: boolean; extensionDir?: string; nativeHost?: { installed: boolean } }>;
 }
@@ -36,7 +35,7 @@ export interface BrowserSetupDeps {
 /** Setup writes use host-authorized interactive turns or existing owner grants. */
 export class BrowserSetupService {
   private readonly preparing = new Set<string>();
-  private readonly preparationSettled = new Map<string, Promise<void>>();
+  private readonly operationSettled = new Map<string, Promise<void>>();
   constructor(private readonly deps: BrowserSetupDeps) {}
 
   private scopeCurrent(setup: BrowserSetup) {
@@ -46,7 +45,7 @@ export class BrowserSetupService {
   async cancelConversation(conversationId: string) {
     const setups = listConversationBrowserSetups(conversationId).map(setup => this.cancel(setup));
     await Promise.all(setups.map(async setup => {
-      await this.preparationSettled.get(setup.id);
+      await this.operationSettled.get(setup.id);
       await this.release(readBrowserSetup(setup.id)!);
     }));
   }
@@ -129,8 +128,7 @@ export class BrowserSetupService {
         return this.view(readBrowserSetup(setup.id)!);
       }
       if (typeof args.endpointId !== 'string') throw new Error('Select the exact Chrome with the user before testing');
-      if (!this.deps.verificationOrigin) throw new Error('Verification requires a running Gateway');
-      return this.view(this.begin(setup, args.endpointId, this.deps.verificationOrigin(), setup.revision));
+      return this.view(await this.verify(setup, args.endpointId, setup.revision));
     }
     if (command === 'cancel') return this.view(this.cancel(setup));
     throw new Error('Unsupported browser_setup command');
@@ -158,7 +156,7 @@ export class BrowserSetupService {
       return saveBrowserSetup({ ...setup, state: 'needs_attention', error: 'BROWSER_BUSY: Release existing browser sessions and wait for other runs before switching the shared driver.' }, setup.revision);
     }
     let settled!: () => void;
-    this.preparationSettled.set(setup.id, new Promise<void>(resolve => { settled = resolve; }));
+    this.operationSettled.set(setup.id, new Promise<void>(resolve => { settled = resolve; }));
     this.preparing.add(setup.id);
     let current = setup;
     try {
@@ -183,7 +181,7 @@ export class BrowserSetupService {
       current = readBrowserSetup(setup.id)!;
       if (current.state === 'cancelled') return current;
       return saveBrowserSetup({ ...current, state: 'needs_attention', operation: undefined, error: 'PREPARE_FAILED: Check the local installation and retry. Existing settings and files may have been prepared.' }, current.revision);
-    } finally { this.preparing.delete(setup.id); this.preparationSettled.delete(setup.id); settled(); }
+    } finally { this.preparing.delete(setup.id); this.operationSettled.delete(setup.id); settled(); }
   }
 
   async recheck(setup: BrowserSetup) {
@@ -210,7 +208,7 @@ export class BrowserSetupService {
     if (!this.scopeCurrent(setup) || !setup.approvedBy || setup.state !== 'ready_for_verification') throw new Error('SETUP_NOT_READY');
     if (setup.configRevision !== browserConfigRevision(this.deps.getConfig())) throw new Error('CONFIG_CHANGED');
     if (setup.attempt && !setup.attempt.released) throw new Error('CONTROL_RELEASE_REQUIRED');
-    if (!this.deps.canUseBrowser(setup.agentId)) throw new Error('AGENT_BROWSER_DENIED: Enable browser_use for this Agent and start a refreshed turn.');
+    if (!this.deps.canUseBrowser(setup.agentId)) throw new Error('AGENT_BROWSER_DENIED: Enable browser for this Agent and start a refreshed turn.');
     if (getBrowserTabBinding(setup.conversationId)) throw new Error('TAB_ALREADY_ATTACHED: Release the existing tab before starting this test.');
     const endpoint = this.endpoints().find(e => e.endpointId === endpointId);
     if (!endpoint) throw new Error('ENDPOINT_OFFLINE');
@@ -221,7 +219,7 @@ export class BrowserSetupService {
     return saveBrowserSetup({ ...setup, state: 'verifying', error: undefined, attempt: {
       id, endpointId, principalId: endpoint.principalId, appVersion: endpoint.appVersion, policyRevision: this.policyRevision(setup.agentId),
       fixtureUrl: `${url.origin}/browser-setup-test.html#${marker}`, marker, sample: `Hello-${id.slice(0, 8)}`,
-      sessionId: randomUUID(), expiresAt: Date.now() + VERIFY_MS, actions: 0, read: false, clicked: false, filled: false, released: false,
+      expiresAt: Date.now() + VERIFY_MS, actions: 0, read: false, clicked: false, filled: false, released: false,
     } }, setup.revision);
   }
 
@@ -231,80 +229,84 @@ export class BrowserSetupService {
       error: setup.attempt && !setup.attempt.released ? 'CONTROL_RELEASE_REQUIRED: Close the verification browser session; cancellation does not prove release.' : undefined }, setup.revision);
   }
 
+  private relay(setup: BrowserSetup) {
+    const attempt = setup.attempt!;
+    const endpoint = this.endpoints().find(e => e.endpointId === attempt.endpointId);
+    if (!endpoint || endpoint.principalId !== attempt.principalId || endpoint.appVersion !== attempt.appVersion) {
+      throw new Error('ENDPOINT_CHANGED: Reconnect the selected Chrome before continuing.');
+    }
+    return new ExtensionCdpBackend(this.deps.endpoints, endpoint.endpointId, setup.conversationId);
+  }
+
+  /** Run only the fixed demo on a fresh tab, never the user's active or attached tab. */
+  async verify(setup: BrowserSetup, endpointId: string, revision: number) {
+    if (!this.deps.verificationOrigin) throw new Error('Verification requires a running Gateway');
+    const started = this.begin(setup, endpointId, this.deps.verificationOrigin(), revision);
+    const a = started.attempt!;
+    let settled!: () => void;
+    this.operationSettled.set(setup.id, new Promise<void>(resolve => { settled = resolve; }));
+    try {
+      const { tabId } = await this.relay(started).createTab(a.fixtureUrl);
+      const current = readBrowserSetup(setup.id)!;
+      if (current.attempt?.id !== a.id) throw new Error('VERIFICATION_STOPPED');
+      const active = saveBrowserSetup({ ...current, attempt: { ...current.attempt, tabId } }, current.revision);
+      if (active.state !== 'verifying' || this.view(active).stale || Date.now() > a.expiresAt) throw new Error('VERIFICATION_STOPPED');
+      const response = await this.relay(active).sendCommand(tabId, 'Runtime.evaluate', {
+        awaitPromise: true, returnByValue: true, timeout: 10_000,
+        expression: `(async () => {
+          if (document.readyState === 'loading') await new Promise(resolve => addEventListener('DOMContentLoaded', resolve, {once:true}));
+          if (location.href !== ${JSON.stringify(a.fixtureUrl)} || document.getElementById('read')?.textContent !== ${JSON.stringify('Read check: ' + a.marker)}) return {};
+          document.getElementById('click').click();
+          if (document.getElementById('clicked')?.textContent !== ${JSON.stringify('Click passed: ' + a.marker)}) return {read:true};
+          const input = document.getElementById('input');
+          input.value = ${JSON.stringify(a.sample)};
+          input.dispatchEvent(new Event('input', {bubbles:true}));
+          return {read:true, clicked:true, filled:document.getElementById('filled')?.textContent === ${JSON.stringify('Input passed: ' + a.sample)}};
+        })()`,
+      });
+      const checks = (response.result as { value?: Record<string, unknown> })?.value;
+      const read = checks?.read === true;
+      const clicked = read && checks?.clicked === true;
+      const filled = clicked && checks?.filled === true;
+      saveBrowserSetup({ ...active, attempt: { ...a, tabId, read, clicked, filled, actions: 3 } }, active.revision);
+    } catch (error) {
+      const current = readBrowserSetup(setup.id)!;
+      if (current.state === 'verifying' && current.attempt?.id === a.id) {
+        const revoked = String(error).includes('BROWSER_CONTROL_REVOKED');
+        saveBrowserSetup({ ...current, state: 'needs_attention', error: revoked
+          ? 'BROWSER_CONTROL_REVOKED: Chrome control was stopped by the user.'
+          : 'VERIFICATION_INCOMPLETE: Review the demo checks before retrying.' }, current.revision);
+      }
+    } finally {
+      this.operationSettled.delete(setup.id);
+      settled();
+    }
+    return this.release(readBrowserSetup(setup.id)!);
+  }
+
   async release(setup: BrowserSetup) {
     if (!setup.attempt || setup.attempt.released) return setup;
-    const endpoint = this.endpoints().find(e => e.endpointId === setup.attempt!.endpointId);
-    if (!endpoint || endpoint.principalId !== setup.attempt.principalId) throw new Error('ENDPOINT_OFFLINE: Control release cannot be confirmed.');
-    const result = await this.deps.release(setup.attempt.endpointId, setup.attempt.sessionId!);
-    return this.afterAction(setup.id, setup.attempt.id, { action: 'close' }, result) ?? readBrowserSetup(setup.id)!;
-  }
-
-  canRestoreSession(taskKey: string, sessionId: string): boolean {
-    const [prefix, setupId, attemptId] = taskKey.split(':');
-    if (prefix !== 'browser-setup' || !setupId) return false;
-    const setup = readBrowserSetup(setupId);
-    return Boolean(setup?.attempt?.id === attemptId && setup.attempt.sessionId === sessionId && !setup.attempt.released);
-  }
-
-  allowsVerificationUrl(taskKey: string, url: string): boolean {
-    const [prefix, setupId, attemptId] = taskKey.split(':');
-    if (prefix !== 'browser-setup' || !setupId) return false;
-    const setup = readBrowserSetup(setupId);
-    return Boolean(setup && this.scopeCurrent(setup) && setup.approvedBy && setup.state === 'verifying' && setup.attempt?.id === attemptId
-      && setup.attempt.fixtureUrl === url && Date.now() <= setup.attempt.expiresAt
-      && setup.configRevision === browserConfigRevision(this.deps.getConfig()));
-  }
-
-  /** Called only by the real Agent browser tool, before its normal runtime/policy path. */
-  beforeAction(conversationId: string, agentId: string, input: BrowserActionInput) {
-    let setup = findBrowserSetup(conversationId, agentId);
-    if (setup?.attempt?.released && input.action === 'close' && input.sessionId === setup.attempt.sessionId) throw new Error('VERIFICATION_ALREADY_RELEASED');
-    if (!setup?.attempt || setup.attempt.released || !['verifying', 'needs_attention', 'cancelled'].includes(setup.state)) return undefined;
-    const a = setup.attempt;
-    const closing = input.action === 'close';
-    if (!closing) {
-      if (!this.scopeCurrent(setup) || setup.state !== 'verifying') throw new Error('VERIFICATION_STOPPED: Close the verification session first.');
-      if (Date.now() > a.expiresAt || a.actions >= MAX_ACTIONS) throw new Error('VERIFICATION_BUDGET_EXCEEDED: Close the verification session.');
-      if (setup.configRevision !== browserConfigRevision(this.deps.getConfig()) || a.policyRevision !== this.policyRevision(setup.agentId)) throw new Error('CONFIG_CHANGED: Close the verification session.');
-      const endpoint = this.endpoints().find(e => e.endpointId === a.endpointId);
-      if (!endpoint || endpoint.principalId !== a.principalId || endpoint.appVersion !== a.appVersion) throw new Error('ENDPOINT_CHANGED');
-      const node = 'ref' in input ? a.observation?.nodes.find(n => n.ref === input.ref) : undefined;
-      const allowed = input.action === 'navigate' ? !a.tabId && input.url === a.fixtureUrl
-        : input.action === 'observe' ? Boolean(a.sessionId)
-        : input.action === 'click' ? a.read && !a.clicked && node?.role === 'button' && node.name === 'Test click' && input.revision === a.observation?.revision
-        : input.action === 'fill' ? a.clicked && !a.filled && node?.name === 'Test input' && input.value === a.sample && input.submit !== true && input.revision === a.observation?.revision
-        : false;
-      if (!allowed) throw new Error('VERIFICATION_ACTION_DENIED: Follow the test instructions using fresh observation refs.');
+    const pending = this.operationSettled.get(setup.id);
+    if (pending) {
+      await pending;
+      setup = readBrowserSetup(setup.id)!;
     }
-    if (input.sessionId && input.sessionId !== a.sessionId) throw new Error('VERIFICATION_SESSION_MISMATCH');
-    setup = saveBrowserSetup({ ...setup, attempt: { ...a, actions: a.actions + 1 } }, setup.revision);
-    return { setupId: setup.id, attemptId: a.id, taskKey: `browser-setup:${setup.id}:${a.id}`,
-      input: { ...input, ...(a.sessionId ? { sessionId: a.sessionId } : {}), target: { kind: 'endpoint' as const, endpointId: a.endpointId } } as BrowserActionInput };
-  }
-
-  afterAction(setupId: string, attemptId: string, input: BrowserActionInput, result: BrowserControlResult) {
-    const setup = readBrowserSetup(setupId);
-    if (!setup?.attempt || setup.attempt.id !== attemptId) return;
-    const a = { ...setup.attempt };
-    if (input.action === 'close' && result.ok && result.receipt.action === 'close' && result.receipt.verified) {
-      a.released = true;
-      delete a.observation;
-      const complete = this.scopeCurrent(setup) && setup.state === 'verifying' && setup.configRevision === browserConfigRevision(this.deps.getConfig()) && Date.now() <= a.expiresAt && a.policyRevision === this.policyRevision(setup.agentId) && this.deps.canUseBrowser(setup.agentId) && a.read && a.clicked && a.filled;
-      return saveBrowserSetup({ ...setup, attempt: a, state: setup.state === 'cancelled' ? 'cancelled' : complete ? 'completed' : 'needs_attention', error: complete || setup.state === 'cancelled' ? undefined : setup.error?.startsWith('BROWSER_CONTROL_REVOKED') ? setup.error : 'VERIFICATION_INCOMPLETE: Review the checks and start a new test.' }, setup.revision);
+    const a = setup.attempt!;
+    if (a.released) return setup;
+    const relay = this.relay(setup);
+    // A lost create_tab acknowledgement can leave a demo open without a persisted tab ID.
+    const tab = (await relay.listTabs()).find(t => a.tabId ? t.tabId === a.tabId : t.url === a.fixtureUrl);
+    if (tab) {
+      if (tab.url !== a.fixtureUrl) throw new Error('VERIFICATION_TARGET_CHANGED: Close the demo tab manually before retrying release.');
+      await relay.closeTab(tab.tabId);
+      if ((await relay.listTabs()).some(t => t.tabId === tab.tabId)) throw new Error('CONTROL_RELEASE_REQUIRED');
     }
-    if ('error' in result) return saveBrowserSetup({ ...setup, state: setup.state === 'cancelled' ? 'cancelled' : 'needs_attention', error: result.error.message.includes('BROWSER_CONTROL_REVOKED') ? 'BROWSER_CONTROL_REVOKED: Chrome control was stopped by the user. Release the demo, then resume control in the extension before starting a new test.' : 'BROWSER_ACTION_FAILED: Close the verification session before retrying.' }, setup.revision);
-    if (result.receipt.action !== input.action) return saveBrowserSetup({ ...setup, state: setup.state === 'cancelled' ? 'cancelled' : 'needs_attention', error: 'VERIFICATION_RECEIPT_MISMATCH: Release the demo session.' }, setup.revision);
-    const o = result.receipt.observation;
-    if (!o || !result.receipt.verified) return;
-    if (o.url !== a.fixtureUrl || (a.tabId && o.tabId !== a.tabId) || (a.documentId && o.documentId !== a.documentId) || (a.sessionId && o.sessionId !== a.sessionId)) {
-      return saveBrowserSetup({ ...setup, state: setup.state === 'cancelled' ? 'cancelled' : 'needs_attention', error: 'VERIFICATION_TARGET_CHANGED: Close the verification session.' }, setup.revision);
-    }
-    a.sessionId = o.sessionId; a.tabId = o.tabId; a.documentId = o.documentId;
-    a.observation = { revision: o.revision, nodes: o.nodes.map(({ ref, role, name, value, states }) => ({ ref, role, name, value, states })) };
-    const names = o.nodes.map(n => n.name);
-    if (names.includes(`Read check: ${a.marker}`)) a.read = true;
-    if (input.action === 'click' && names.includes(`Click passed: ${a.marker}`)) a.clicked = true;
-    if (input.action === 'fill' && a.clicked && names.includes(`Input passed: ${a.sample}`)) a.filled = true;
-    return saveBrowserSetup({ ...setup, attempt: a }, setup.revision);
+    const current = readBrowserSetup(setup.id)!;
+    if (current.attempt?.id !== a.id || current.attempt.released) return current;
+    const complete = current.state === 'verifying' && !this.view(current).stale && Date.now() <= a.expiresAt && a.read && a.clicked && a.filled;
+    const cancelled = current.state === 'cancelled';
+    return saveBrowserSetup({ ...current, attempt: { ...a, released: true },
+      state: cancelled ? 'cancelled' : complete ? 'completed' : 'needs_attention',
+      error: complete || cancelled ? undefined : current.error ?? 'VERIFICATION_INCOMPLETE: Review the checks and start a new test.' }, current.revision);
   }
 }

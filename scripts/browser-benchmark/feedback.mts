@@ -4,12 +4,8 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { BrowserControlResult } from '@xopcai/browser-control-contract';
-
-import { createBrowserDriver } from '../../src/browser/drivers/create-driver.js';
-import { BrowserRuntime } from '../../src/browser/runtime/browser-runtime.js';
+import { BrowserSessionManager } from '../../src/browser/engine/browser-session-manager.js';
 import { BrowserConfigSchema } from '../../src/config/schema.js';
-import { EndpointToolRuntime } from '../../src/endpoint-tools/index.js';
 
 // Measure from the DOM result to the next click on the same renderer clock.
 // A second, unrelated request must neither delay nor trigger that click.
@@ -57,16 +53,11 @@ const config = BrowserConfigSchema.parse({
   observation: { visualFallback: false },
   security: { allowedPrivateHosts: ['127.0.0.1'], consequentialActions: 'allow' },
 });
-const runtime = new BrowserRuntime({
+process.env.XOPC_STATE_DIR = root;
+const runtime = new BrowserSessionManager({
   getConfig: () => config,
-  createDriver: () => createBrowserDriver(config, new EndpointToolRuntime(), { downloadsDir: root }),
-  allowedUploadRoots: [root],
+  allowedUploadRoots: () => [root],
 });
-function observation(result: BrowserControlResult) {
-  if (!result.ok) throw new Error(result.error.code);
-  assert(result.receipt.observation);
-  return result.receipt.observation;
-}
 function summary(samples: number[]) {
   const sorted = [...samples].sort((a, b) => a - b);
   const percentile = (p: number) => sorted[Math.ceil(p * sorted.length) - 1] ?? null;
@@ -81,28 +72,22 @@ try {
   assert(address && typeof address !== 'string');
   const rows = [];
   for (let i = 0; i < trials; i++) {
-    const page = observation(await runtime.execute('feedback', {
-      action: 'navigate', url: `http://127.0.0.1:${address.port}/?trial=${i}`,
-    }));
-    const ref = (name: string) => {
-      const node = page.nodes.find(n => n.name === name && n.role === 'button');
-      assert(node);
-      return node.ref;
-    };
+    const initial = await runtime.executeScript('feedback', { code: `await page.goto("http://127.0.0.1:${address.port}/?trial=${i}");` });
+    assert(initial.ok, initial.text);
     const start = performance.now();
-    const after = observation(await runtime.execute('feedback', {
-      action: 'sequence', revision: page.revision,
-      steps: [
-        { action: 'click', ref: ref('Save draft'), expect: { textIncludes: 'Draft saved' } },
-        { action: 'click', ref: ref('Confirm draft'), expect: { textIncludes: 'Confirmed after' } },
-      ],
-    }));
-    const ms = Number(after.textExcerpt?.match(/Confirmed after ([\d.]+) ms/)?.[1]);
+    const after = await runtime.executeScript('feedback', { code: `
+      await page.getByText('Save draft').click();
+      await page.getByText('Draft saved').waitFor();
+      await page.getByText('Confirm draft').click();
+      return await page.getByText('Confirmed after').textContent();
+    ` });
+    assert(after.ok, after.text);
+    const ms = Number(after.text.match(/Confirmed after ([\d.]+) ms/)?.[1]);
     assert(Number.isFinite(ms) && writes === i + 1 && confirmations === writes, 'Missing result or duplicate write');
-    rows.push({ eventToClickMs: ms, sequenceMs: Math.round(performance.now() - start), revisions: after.revision - page.revision });
+    rows.push({ eventToClickMs: ms, sequenceMs: Math.round(performance.now() - start) });
   }
   console.log(JSON.stringify({ trials, writes, confirmations, eventToClickMs: summary(rows.map(r => r.eventToClickMs)),
-    sequenceMs: summary(rows.map(r => r.sequenceMs)), revisions: summary(rows.map(r => r.revisions)), rows }));
+    sequenceMs: summary(rows.map(r => r.sequenceMs)), rows }));
 } finally {
   await runtime.shutdown();
   server.closeAllConnections();

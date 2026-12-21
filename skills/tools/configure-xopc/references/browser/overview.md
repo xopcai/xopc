@@ -9,7 +9,7 @@ shared driver change and get the user's choice before switching a working config
 The setup runs on the Gateway computer, which may differ from the computer displaying chat.
 
 start creates or reuses the conversation's setup. After preparation, recheck actual connection,
-identify the intended Chrome, then use begin_verification and the normal browser_use tool.
+identify the intended Chrome, then use begin_verification and check verification_report.
 Report prepared files, connected extension, actual interaction and release separately.
 If human intervention is needed, give the exact step and host interactionPath (settingsPath only as fallback) as an ordinary
 link to the existing settings page. Resume this conversation after the user returns.

@@ -1,6 +1,6 @@
 /** Pick one owner for the interactive workflow. Background scheduling is independent. */
 export function browserRouting(tools: ReadonlySet<string>): string {
-  if (!tools.has('browser') && !tools.has('browser_use')) return '';
+  if (!tools.has('browser')) return '';
   const owner = tools.has('delegate_subagent')
     ? 'Use `delegate_subagent(mode="browser")` for complex interactive flows and resume the same delegate via `resumeId`.'
     : 'Keep multi-step interactions in the same browser session.';

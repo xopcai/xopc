@@ -5,7 +5,7 @@ const mcpSetup = 'src/agent/mcp/__tests__/conversation-setup.test.ts';
 const mcpDiscovery = 'src/agent/mcp/__tests__/discovery.test.ts';
 const nativeMcp = 'src/agent/embedded/__tests__/pi-mcp-sdk.integration.test.ts';
 const webSearch = 'src/agent/tools/__tests__/search-batch.test.ts';
-const browserUse = 'src/agent/tools/browser/__tests__/browser-use-tool.test.ts';
+const browserUse = 'src/agent/tools/browser/__tests__/browser-tool.test.ts';
 
 export const cases = [
   {
@@ -99,7 +99,7 @@ export const cases = [
     checks: {
       [webSearch]: ['executes authorized singles in sequence'],
       'src/agent/tools/__tests__/web.test.ts': ['extracts readable article text'],
-      [browserUse]: ['forwards a typed action and returns semantic observations'],
+      [browserUse]: ['registers as single "browser" tool and delegates script execution'],
     },
     unverified: '模型能否按页面结构切换，以及在真实固定网页执行筛选。',
   },
@@ -111,7 +111,7 @@ export const cases = [
     checks: {
       [connectorRecovery]: ['persists skip suppression'],
       [connectorCard]: ['lets the user skip without launching authorization'],
-      [browserUse]: ['short-circuits with a structured setup error'],
+      [browserUse]: ['returns browser_not_ready when readiness fails before session launch'],
       'src/browser/__tests__/browser-runtime.test.ts': ['keeps one task-bound session', 'enforces cross-domain deny'],
     },
     unverified: '同源私有查询、浏览器登录接手和跳过后的交付。现有指导对浏览器自动兜底有限制。',

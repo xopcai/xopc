@@ -1,6 +1,10 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import { WebSocketServer, type WebSocket } from 'ws';
+import { createRequire } from 'node:module';
+
+import type { WebSocket, WebSocketServer as WsServer } from 'ws';
+
+const { WebSocketServer } = createRequire(import.meta.url)('ws') as typeof import('ws');
 
 export interface CdpRelayTabInfo {
   tabId: string;
@@ -76,7 +80,7 @@ function tokensEqual(a: string, b: string): boolean {
  * browser-level CDP WebSocket endpoint consumable by `chromium.connectOverCDP`.
  */
 export class VirtualCdpServer {
-  private wss: WebSocketServer | null = null;
+  private wss: WsServer | null = null;
   private readonly token = randomBytes(24).toString('hex');
   private readonly clients = new Set<WebSocket>();
   private readonly sessionToTab = new Map<string, string>();

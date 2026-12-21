@@ -364,7 +364,6 @@ describe('personal Agent identity', () => {
   it('builds a concise unified Personal Assistant section for registered personal tools', () => {
     const section = buildAssistantPromptSection([
       'delegate_task',
-      'read_task_result',
       'follow_up',
       'inbox',
       'write_file',
@@ -378,14 +377,14 @@ describe('personal Agent identity', () => {
     expect(section).toContain('Concise conversational default');
     expect(section).toContain('publish_artifacts');
     expect(section).toContain('delegate_task(command="follow_up")');
-    expect(section).toContain('read_task_result');
+    expect(section).toContain('delegate_task(command="read_result")');
     expect(section).toContain('follow_up');
     expect(section).toContain('inbox');
     for (const rule of PERSONAL_RELIABILITY_RULES) {
       expect(section).toContain(rule);
     }
 
-    const withoutPublish = buildAssistantPromptSection(['delegate_task', 'read_task_result']);
+    const withoutPublish = buildAssistantPromptSection(['delegate_task']);
     expect(withoutPublish).not.toContain('publish_artifacts');
     expect(withoutPublish).not.toContain('write_file');
   });

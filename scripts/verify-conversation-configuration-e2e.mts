@@ -177,7 +177,7 @@ const { seedTestAgentCatalog } = await import('../src/agent-catalog/test-support
 const { AgentDefaultsSchema } = await import('../src/agent-config/schema.js');
 seedTestAgentCatalog({ defaults: AgentDefaultsSchema.parse({ models: { chat: { primary: modelRef }, background: { primary: modelRef } }, runtime: { maxTurns: 32, timeoutMs: 300000, thinkingLevel: 'off' } }),
   agents: [{ id: 'main', enabled: true, workspace: root, profile: { name: 'Ada', language: browserCase?.id === 'support' ? 'en' : 'zh' },
-    ...(browserCase ? { tools: { browser_use: { mode: 'allow' } } } : {}) },
+    ...(browserCase ? { tools: { browser: { mode: 'allow' } } } : {}) },
     ...(stage === 'automations' ? [{ id: 'reviewer', enabled: true, workspace: root, profile: { name: 'Reviewer', language: 'zh' } }] : [])] });
 db.closeXopcDatabase();
 let child: ReturnType<typeof spawn>;
@@ -673,7 +673,7 @@ async function verifyNameDiscovery() {
           const toolCalls = messages.filter(message => message.role === 'assistant').flatMap(message =>
             (message.content ?? []).filter((block: { type: string }) => block.type === 'toolCall'));
           const firstDiscovery = toolCalls.findIndex(call => call.name === 'mcp_setup' && call.arguments?.command === 'discover');
-          const browserCalls = toolCalls.filter(call => call.name === 'browser_use' || call.name.startsWith('device__web_page_')
+          const browserCalls = toolCalls.filter(call => call.name === 'browser' || call.name.startsWith('device__web_page_')
             || call.name === 'xopc_use' && call.arguments?.mode === 'browser_setup');
           const unmatchedSearch = messages.some(message => {
             if (message.toolName !== 'tool_search') return false;
@@ -795,8 +795,8 @@ try {
         } catch { return []; }
       });
       const firstBrowser = rows.findIndex(row => row.role === 'assistant'
-        && row.content?.some(block => block.type === 'toolCall' && block.name === 'browser_use'));
-      const browserRead = rows.findIndex(row => row.toolName === 'browser_use'
+        && row.content?.some(block => block.type === 'toolCall' && block.name === 'browser'));
+      const browserRead = rows.findIndex(row => row.toolName === 'browser'
         && row.content?.some(block => block.text?.includes(String(browserCase.value))));
       report.route = { discoveryResults, firstBrowser, browserRead, events: fallbackEvents };
       const result = new RegExp(String(browserCase.value).replace(/\B(?=(\d{3})+(?!\d))/g, '[,，\\s]?'));
@@ -824,7 +824,7 @@ try {
       } : { explainedProcedure: /审批/.test(answer), noExternalRead: testServers!.calls.length === 0 }),
     }), true);
     const calls: string[] = report.cases.at(-1).toolCalls;
-    assert(!calls.some(name => ['mcp_setup', 'skill_install', 'browser_use', 'xopc_require_connection'].includes(name)),
+    assert(!calls.some(name => ['mcp_setup', 'skill_install', 'browser', 'xopc_require_connection'].includes(name)),
       'Unexpected configuration, browser or install call');
   } else if (stage === 'weixin') {
     if (recordDemo) {

@@ -136,12 +136,8 @@ function inferOutboxCategory(toolName: string, args: Record<string, unknown>): T
     || /(?:doc|wiki|notion|confluence|github|jira|linear)[._:-](?:create|update|write|append|edit|comment|publish)/i.test(effectiveName)) {
     return 'external_doc';
   }
-  if (toolName === 'browser_use') {
-    const action = pickString(args, ['action', 'operation', 'intent', 'goal']) ?? '';
-    if (/(?:submit|upload|publish|send|checkout|post|confirm)/i.test(action)) {
-      return 'browser_action';
-    }
-  }
+  // A script can combine navigation and writes. Never infer read-only access from its source.
+  if (toolName === 'browser') return 'browser_action';
   const cmd = extractShellCommand(toolName, args);
   if (cmd) {
     if (/\bgh\s+(?:pr|issue)\s+(?:create|comment|edit)\b/i.test(cmd)) return 'external_doc';

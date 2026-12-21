@@ -31,7 +31,7 @@ it('reaches Browser setup via real authenticated lazy Gateway routes and owner-s
   const prepare = vi.fn(async () => ({}));
   const setup = new BrowserSetupService({ getConfig: () => config, saveConfig: async next => { config = next; return { saved: true }; },
     endpoints: { registry: { list: () => [] } } as unknown as EndpointToolRuntime, canUseBrowser: () => true,
-    prepare, open: vi.fn(async () => ({})), doctor: async () => ({ installed: true, nativeHost: { installed: true } }), release: vi.fn(),
+    prepare, open: vi.fn(async () => ({})), doctor: async () => ({ installed: true, nativeHost: { installed: true } }),
   });
   const service = { get currentConfig() { return config; }, getResolvedAuth: () => auth, getEffectiveListenPort: () => 18790,
     browserPreviews: new BrowserPreviewRuntime(() => undefined), get browserSetup() { return setup; }, getExtensionLoader: () => null, isGatewayReady: () => true, getHealth: () => ({ status: 'healthy' }) } as unknown as GatewayService;

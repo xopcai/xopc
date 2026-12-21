@@ -22,6 +22,7 @@ describe('clampStoreToolPolicies', () => {
         write_file: { mode: 'deny' },
         exec_command: { mode: 'allow' },
         browser_use: { mode: 'allow' },
+        browser: { mode: 'allow' },
         send_message: { mode: 'ask' },
       },
       {
@@ -35,6 +36,7 @@ describe('clampStoreToolPolicies', () => {
     expect(clamped?.exec_command).toBeUndefined();
     expect(clamped?.send_message).toBeUndefined();
     // Sensitive tool not configured globally is clamped from allow -> ask.
+    expect(clamped?.browser?.mode).toBe('ask');
     expect(clamped?.browser_use?.mode).toBe('ask');
     // Non-sensitive tool remains allow.
     expect(clamped?.read_file?.mode).toBe('allow');

@@ -21,7 +21,7 @@ const KNOWN_BUILTIN_TOOLS = new Set([
   'web_search',
   'web_fetch',
   'web_extract',
-  'browser_use',
+  'browser',
   'send_message',
   'send_media',
   'publish_artifacts',
@@ -96,11 +96,10 @@ describe('Prompt-Tool Parity across RunRoles', () => {
       'web_search',
       'web_fetch',
       'delegate_task',
-      'read_task_result',
       'clarify',
       'tool_search',
     ];
-    const blocked = new Set(['exec_command', 'browser_use', 'device_use', 'send_message', 'follow_up', 'inbox']);
+    const blocked = new Set(['exec_command', 'browser', 'device_use', 'send_message', 'follow_up', 'inbox']);
     const prompt = buildSystemPrompt('/tmp/workspace', {
       promptRole: 'personal',
       promptMode: 'full',
@@ -115,7 +114,7 @@ describe('Prompt-Tool Parity across RunRoles', () => {
 
   it('standard_chat prompt omits delegate_task and unmounted tools', () => {
     const mounted = ['read_file', 'write_file', 'apply_patch', 'grep', 'find', 'list_dir', 'exec_command'];
-    const blocked = new Set(['delegate_task', 'browser_use', 'web_search', 'send_message', 'image_generate']);
+    const blocked = new Set(['delegate_task', 'browser', 'web_search', 'send_message', 'image_generate']);
     const prompt = buildSystemPrompt('/tmp/workspace', {
       promptRole: 'executor',
       promptMode: 'full',
@@ -132,10 +131,10 @@ describe('Prompt-Tool Parity across RunRoles', () => {
     const minimal = buildAssistantPromptSection(['read_file']);
     expect(extractMentionedBuiltinTools(minimal)).toEqual([]);
 
-    const withDelegation = buildAssistantPromptSection(['delegate_task', 'read_task_result', 'tool_search']);
+    const withDelegation = buildAssistantPromptSection(['delegate_task', 'tool_search']);
     const mentioned = extractMentionedBuiltinTools(withDelegation);
     expect(mentioned).toContain('delegate_task');
-    expect(mentioned).toContain('read_task_result');
+    expect(withDelegation).toContain('delegate_task(command="read_result")');
     expect(mentioned).not.toContain('device_use');
     expect(mentioned).not.toContain('follow_up');
     expect(mentioned).not.toContain('inbox');
@@ -156,7 +155,7 @@ describe('Prompt-Tool Parity across RunRoles', () => {
 
   it('subagent_research prompt only mentions granted read-only tools', () => {
     const mounted = ['read_file', 'grep', 'find', 'list_dir', 'web_search'];
-    const blocked = new Set(['write_file', 'apply_patch', 'exec_command', 'browser_use', 'delegate_task', 'send_message']);
+    const blocked = new Set(['write_file', 'apply_patch', 'exec_command', 'browser', 'delegate_task', 'send_message']);
     const prompt = buildSubagentSystemPrompt({
       goal: 'Investigate pricing docs',
       workspace: '/tmp/workspace',
@@ -170,8 +169,8 @@ describe('Prompt-Tool Parity across RunRoles', () => {
     }
   });
 
-  it('subagent_browser prompt only mentions browser_use and never workspace/shell tools', () => {
-    const mounted = ['browser_use'];
+  it('subagent_browser prompt only mentions browser and never workspace/shell tools', () => {
+    const mounted = ['browser'];
     const blocked = new Set(['read_file', 'write_file', 'exec_command', 'delegate_task', 'delegate_subagent', 'send_message']);
     const prompt = buildSubagentSystemPrompt({
       goal: 'Check pricing page',

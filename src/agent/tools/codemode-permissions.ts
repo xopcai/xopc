@@ -24,10 +24,10 @@ export function isCodemodeCoreRead(tool: AgentTool): boolean {
 
 /** Mark the host-assembled `browser` tool as callable from CodeAct (`codemode`) scripts. */
 export function markCodemodeBrowserTool<T extends AgentTool>(tool: T): T {
-  if (tool.name === 'browser' || tool.name === 'browser_use') Object.assign(tool, { [trustedBrowser]: true });
+  if (tool.name === 'browser') Object.assign(tool, { [trustedBrowser]: true });
   return tool;
 }
 
 export function isCodemodeBrowserTool(tool: AgentTool): boolean {
-  return (tool.name === 'browser' || tool.name === 'browser_use') && Reflect.get(tool, trustedBrowser) === true;
+  return tool.name === 'browser' && Reflect.get(tool, trustedBrowser) === true;
 }

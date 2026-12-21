@@ -238,7 +238,7 @@ describe('TaskBudgetPolicy', () => {
 
     // Reserve blocks heavy external exploration, but still allows local verification/writing & publish.
     expect((await budget.policy.beforeToolCall(toolContext('web_search')))?.block).toBe(true);
-    expect((await budget.policy.beforeToolCall(toolContext('browser_use')))?.block).toBe(true);
+    expect((await budget.policy.beforeToolCall(toolContext('browser')))?.block).toBe(true);
     expect(await budget.policy.beforeToolCall(toolContext('read_file'))).toBeUndefined();
     expect(await budget.policy.beforeToolCall(toolContext('write_file'))).toBeUndefined();
 

@@ -133,7 +133,7 @@ function buildFieldSeeds(language: StoredLanguage): FieldSeed[] {
     {
       id: 'field:agent:browser',
       title: isZh ? '浏览器自动化' : 'Browser automation',
-      subtitle: isZh ? '启用 browser_use 工具' : 'Enable browser_use tools',
+      subtitle: isZh ? '启用 browser 工具' : 'Enable the browser tool',
       path: '/settings/agent-browser',
       keywords: ['browser', 'browser_use', 'automation', '浏览器'],
     },

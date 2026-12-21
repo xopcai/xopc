@@ -34,7 +34,7 @@ describe('MCP browser tools (CodeAct)', () => {
     await expect(
       dispatcher.call(
         'xopc.browser.read',
-        { code: 'return await page.title();' },
+        {},
         {
           surface: 'mcp',
           principalId: 'mcp-client-1',
@@ -43,6 +43,18 @@ describe('MCP browser tools (CodeAct)', () => {
         },
       ),
     ).rejects.toThrow(/disabled/i);
+  });
+
+  it('limits workspace.read to a host-owned snapshot of an existing session', async () => {
+    const executeScript = vi.fn(async () => ({ ok: true, text: 'snapshot', sessionId: 'active' }));
+    const getSessionId = vi.fn().mockReturnValueOnce(undefined).mockReturnValue('active');
+    const dispatcher = createDispatcher({ sessionManager: { executeScript, getSessionId } as unknown as BrowserSessionManager });
+    const ctx = { surface: 'mcp' as const, principalId: 'viewer', scopes: ['workspace.read'] as const, authorize: () => true };
+    await expect(dispatcher.call('xopc.browser.read', { code: 'await page.close();' }, ctx)).rejects.toThrow();
+    await expect(dispatcher.call('xopc.browser.read', {}, ctx)).rejects.toThrow(/No active browser/);
+    expect(executeScript).not.toHaveBeenCalled();
+    await dispatcher.call('xopc.browser.read', {}, ctx);
+    expect(executeScript).toHaveBeenCalledWith('mcp:viewer', expect.objectContaining({ code: 'return await page.ariaSnapshot();' }));
   });
 
   it('executes script via BrowserSessionManager and returns formatted text', async () => {
