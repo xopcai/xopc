@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { TaskResultDeliverySchema, type TaskResultDelivery } from '@xopcai/gateway-contract';
@@ -6,9 +7,11 @@ import { TaskResultDeliverySchema, type TaskResultDelivery } from '@xopcai/gatew
 import { resolveMediaReference } from '../../media/media-reference.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import { getCurrentAssistantTranscriptId, isAssistantConversation } from '../../assistant/repository.js';
-import { extractResult, type ResultSection } from './result-extraction.js';
+import { extractResult, type ResultExtractionInput, type ResultSection } from './result-extraction.js';
+import { startResultExtraction, type Extraction } from './extraction-worker.js';
 
 export interface TaskResultInput {
+  signal?: AbortSignal;
   command: 'list' | 'get' | 'read' | 'search';
   resultId?: string;
   taskId?: string;
@@ -198,6 +201,50 @@ export function listTaskResults(conversationId: string, options: { taskId?: stri
   return { items: visible, ...(rows.length > limit ? { nextOffset: offset + limit } : {}), offset };
 }
 
+// Keep one recent document for paging. Every request rechecks ownership and file identity.
+let recent: { key: string; value: Extraction } | undefined;
+const pending = new Map<string, Promise<Extraction>>();
+
+export async function readPublishedDocument(input: ResultExtractionInput & { file: string }, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const identity = async () => {
+    const info = await lstat(input.file, { bigint: true });
+    if (!info.isFile()) throw new Error('Result is not a regular file');
+    return { key: [info.dev, info.ino, info.size, info.ctimeNs, info.mtimeNs].join(':'), size: info.size };
+  };
+  const before = await identity();
+  const key = JSON.stringify([input.file, before.key, input.title, input.mimeType, input.expectedSha256]);
+  signal?.throwIfAborted();
+  if (recent?.key === key) return recent.value;
+  let work = pending.get(key);
+  if (!work) {
+    if (pending.size >= 4) throw new Error('Document parsers are busy. Retry the read shortly.');
+    const parse = /\.(?:xlsx?|pdf|docx|pptx)$/i.test(input.title) || input.mimeType === 'application/pdf'
+      || before.size > 512n * 1024n;
+    work = (parse ? startResultExtraction(input).result : extractResult(input)).then(async value => {
+      if (before.key !== (await identity()).key) throw new Error('Result changed during preparation');
+      if (!value.unsupported && value.sections.length <= 10_000) {
+        recent = { key, value };
+        setTimeout(() => { if (recent?.key === key) recent = undefined; }, 30_000).unref();
+      }
+      return value;
+    }).finally(() => pending.delete(key));
+    pending.set(key, work);
+  }
+  if (!signal) return work;
+  return new Promise<Extraction>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    if (signal.aborted) abort();
+  });
+}
+
+function advance(text: string, index: number, chars: number) {
+  while (chars-- > 0 && index < text.length) index += text.codePointAt(index)! > 0xffff ? 2 : 1;
+  return index;
+}
+
 function findSectionContainingOffset(sections: readonly ResultSection[], offset: number): ResultSection | undefined {
   return sections.find((section) => offset >= section.offset && offset < section.offset + section.length) ?? sections[0];
 }
@@ -209,10 +256,12 @@ export async function readTaskResult(conversationId: string, raw: TaskResultInpu
   const { delivery, row } = resolve(conversationId, input.resultId);
   const sourceId = input.sourceId ?? 'body';
   const scope = hash(JSON.stringify([input.resultId, sourceId, input.command, input.query, input.sectionId]));
+  input.signal?.throwIfAborted();
+  let cursor: { scope: string; binding: string; offset: number; index?: number } | undefined;
   if (input.cursor) {
     if (input.cursor.length > 1024) throw new Error('Invalid result cursor');
-    const cursor = JSON.parse(Buffer.from(input.cursor, 'base64url').toString('utf8')) as { scope: string };
-    if (cursor.scope !== scope) throw new Error('Cursor belongs to a different result, query or revision');
+    cursor = JSON.parse(Buffer.from(input.cursor, 'base64url').toString('utf8'));
+    if (cursor?.scope !== scope) throw new Error('Cursor belongs to a different result, query or revision');
   }
   const current = getSqliteDatabase().prepare('SELECT latest_contract_version FROM tasks WHERE task_id = ?')
     .get(delivery.taskId) as { latest_contract_version: number } | undefined;
@@ -282,12 +331,15 @@ export async function readTaskResult(conversationId: string, raw: TaskResultInpu
     }
     const { path: file } = await resolveMediaReference(artifact.uri);
     try {
-      extracted = await extractResult({ file, expectedSha256: artifact.sha256, title: artifact.title, mimeType: artifact.mimeType });
+      extracted = await readPublishedDocument({ file, expectedSha256: artifact.sha256, title: artifact.title, mimeType: artifact.mimeType }, input.signal);
     } catch (err) {
+      input.signal?.throwIfAborted();
       return { ...base, status: 'unavailable', reason: err instanceof Error ? err.message : String(err), complete: false };
     }
   }
 
+  input.signal?.throwIfAborted();
+  assertAccess(conversationId, delivery);
   if (extracted.unsupported) {
     return { ...base, status: 'unsupported', reason: extracted.reason, complete: false };
   }
@@ -295,24 +347,26 @@ export async function readTaskResult(conversationId: string, raw: TaskResultInpu
     throw new Error('Result content revision changed');
   }
 
-  const chars = Array.from(extracted.text);
+  const { text: source, totalChars } = extracted;
   let offset = Math.max(0, input.offset ?? 0);
   const binding = hash(JSON.stringify([input.resultId, sourceId, extracted.revision, input.command, input.query, input.sectionId]));
-  if (input.cursor) {
-    const cursor = JSON.parse(Buffer.from(input.cursor, 'base64url').toString('utf8')) as { binding: string; offset: number };
+  if (cursor) {
+    if (cursor.index !== undefined && (!Number.isSafeInteger(cursor.index) || cursor.index < 0 || cursor.index > source.length)) {
+      throw new Error('Invalid result cursor');
+    }
     if (cursor.binding !== binding || !Number.isSafeInteger(cursor.offset) || cursor.offset < 0) {
       throw new Error('Cursor belongs to a different result, query or revision');
     }
     offset = cursor.offset;
   }
-  const cursorAt = (next: number) => Buffer.from(JSON.stringify({ binding, scope, offset: next })).toString('base64url');
+  const cursorAt = (next: number, index?: number) => Buffer.from(JSON.stringify({ binding, scope, offset: next, index })).toString('base64url');
   const metadata = {
     ...base,
     revision: extracted.revision,
     status: 'ready',
     representation: 'extracted_text',
     limitations: extracted.limitations,
-    totalChars: chars.length,
+    totalChars,
   };
 
   if (input.command === 'get') {
@@ -328,43 +382,43 @@ export async function readTaskResult(conversationId: string, raw: TaskResultInpu
 
   if (input.command === 'search') {
     const query = input.query?.trim();
-    if (!query || [...query].length < 3 || query.length > 500) {
+    if (!query || query.length > 500 || [...query].length < 3) {
       throw new Error('Search requires 3–500 characters; use read for shorter terms');
     }
     const limit = Math.min(5, Math.max(1, input.limit ?? 5));
-    const lowerText = extracted.text.toLowerCase();
-    const lowerQuery = query.toLowerCase();
-    const matches: Array<{ offset: number; text: string; section?: ResultSection }> = [];
-    let searchFrom = 0;
-    while (searchFrom < lowerText.length) {
-      const idx = lowerText.indexOf(lowerQuery, searchFrom);
-      if (idx === -1) break;
-      const start = Math.max(0, idx - 120);
-      const hitOffset = Array.from(extracted.text.slice(0, idx)).length;
-      matches.push({
-        offset: hitOffset,
-        text: extracted.text.slice(start, start + 800),
-        section: findSectionContainingOffset(extracted.sections, hitOffset),
-      });
-      searchFrom = idx + lowerQuery.length;
+    const pattern = new RegExp(query.replace(/[.*+?^{}()|[\]\\]/g, '\\$&'), 'giu');
+    let index = cursor?.index ?? 0;
+    let position = cursor?.index === undefined ? 0 : offset;
+    let skip = cursor?.index === undefined ? offset : 0;
+    pattern.lastIndex = index;
+    const items: Array<{ offset: number; text: string; section?: ResultSection }> = [];
+    let nextCursor: string | undefined;
+    for (let match = pattern.exec(source); match; match = pattern.exec(source)) {
+      if (skip > 0) { skip--; continue; }
+      if (items.length === limit) {
+        nextCursor = cursorAt(position, index);
+        break;
+      }
+      for (; index < match.index; position++) index += source.codePointAt(index)! > 0xffff ? 2 : 1;
+      let start = Math.max(0, index - 120);
+      if (start && /[\uDC00-\uDFFF]/.test(source[start]!)) start--;
+      items.push({ offset: position, text: source.slice(start, advance(source, start, 800)),
+        section: findSectionContainingOffset(extracted.sections, position) });
+      index = pattern.lastIndex;
+      position += [...match[0]].length;
     }
-    const page = matches.slice(offset, offset + limit);
-    return {
-      ...metadata,
-      query,
-      items: page,
-      complete: offset + limit >= matches.length,
-      ...(offset + limit < matches.length ? { nextCursor: cursorAt(offset + page.length) } : {}),
-    };
+    return { ...metadata, query, items, complete: !nextCursor, ...(nextCursor ? { nextCursor } : {}) };
   }
 
   const section = input.sectionId ? extracted.sections.find((s) => s.id === input.sectionId) : undefined;
   if (input.sectionId && !section) throw new Error('Section is unavailable');
   const start = section?.offset ?? 0;
-  const length = section?.length ?? chars.length;
+  const length = section?.length ?? totalChars;
   if (offset > length) throw new Error('Offset exceeds source range');
   const count = Math.min(4000, Math.max(1, input.limit ?? 4000), length - offset);
-  const text = chars.slice(start + offset, start + offset + count).join('');
+  const index = section ? advance(source, 0, start + offset) : cursor?.index ?? advance(source, 0, offset);
+  const end = advance(source, index, count);
+  const text = source.slice(index, end);
   const next = offset + count;
   return {
     ...metadata,
@@ -373,6 +427,6 @@ export async function readTaskResult(conversationId: string, raw: TaskResultInpu
     text,
     rangeComplete: next >= length,
     complete: !section && next >= length,
-    ...(next < length ? { nextCursor: cursorAt(next) } : {}),
+    ...(next < length ? { nextCursor: cursorAt(next, end) } : {}),
   };
 }

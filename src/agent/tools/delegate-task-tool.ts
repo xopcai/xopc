@@ -242,6 +242,7 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
           return { content: [{ type: 'text', text: JSON.stringify(retryTaskResultDelivery(conversationId, input.resultId)) }], details: {} };
         }
         const request: TaskResultInput = {
+          signal,
           command: action === 'list' && input.resultId ? 'get' : action,
           resultId: input.resultId,
           taskId: input.taskId,

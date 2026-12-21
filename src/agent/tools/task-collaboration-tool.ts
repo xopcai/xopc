@@ -74,7 +74,7 @@ export function createTaskCollaborationTool(deps: XopcUseToolDeps): AgentTool<ty
             return { ...reply(source), details: { taskSourceRead: { taskId: active.taskId, sourceIndex: input.sourceIndex ?? 0, materialized: true } } };
           }
           const source = await readTaskHandoffSource(active.taskId, input.sourceIndex ?? 0,
-            { command: input.query ? 'search' : 'read', offset: input.offset, limit: 4000, query: input.query, revision: input.revision, cursor: input.cursor, sectionId: input.sectionId }, deps.getConfig?.());
+            { signal, command: input.query ? 'search' : 'read', offset: input.offset, limit: 4000, query: input.query, revision: input.revision, cursor: input.cursor, sectionId: input.sectionId }, deps.getConfig?.());
           const plain = 'text' in source && typeof source.text === 'string' ? [source.text]
             : 'items' in source && Array.isArray(source.items) ? source.items.map(item => item.text) : [];
           return { content: [...reply(source).content, ...plain.map(text => ({ type: 'text' as const, text }))], details: plain.length ? { taskSourceRead: { taskId: active.taskId, sourceIndex: input.sourceIndex ?? 0 } } : {} };
