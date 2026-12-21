@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { KeybindingsManager, TUI } from '@earendil-works/pi-tui';
 
 import type {
+  TuiBackend,
   TuiCompactionResult,
   TuiModelChoice,
   TuiShareRequest,
@@ -14,12 +15,8 @@ import type {
 } from './tui-backend.js';
 import type { ChatLog } from './components/chat-log.js';
 import type { SessionTimelineItem } from '../session/transcript-outline.js';
-import {
-  buildTuiTimelineTurns,
-  findNearestTimelineTurnByDisplayIndex,
-  findTimelineTurnByNumber,
-  type TuiTimelineTurn,
-} from './tui-timeline.js';
+import { runTuiProjectCommand } from './commands/project-command.js';
+import { runTimelineCommand } from './commands/timeline-command.js';
 import {
   formatKeyIds,
   formatXopcTuiHotkeys,
@@ -51,23 +48,7 @@ import type { TuiSlashCommandContext, TuiSlashCommandHandler } from '../extensio
 import { provenanceTracker } from '../extensions/security.js';
 import type { ProjectTrustStoreEntry } from '../project-trust/trust-store.js';
 import { providerSupportsOAuth } from '../providers/index.js';
-import { TaskRepository } from '../tasks/index.js';
-import {
-  inferSuggestedProjectDefaultAgentId,
-  isValidProjectAgentId,
-  normalizeProjectAgentId,
-  ProjectService,
-  type Project,
-  type ProjectStatus,
-} from '../projects/index.js';
-import {
-  closeXopcDatabase,
-  getSessionMetadata,
-  isXopcDatabaseOpen,
-  openXopcDatabase,
-} from '../storage/sqlite/index.js';
 import { formatTuiStartupText } from './tui-startup-text.js';
-import { theme } from './theme.js';
 
 export interface SlashCommandDef {
   name: string;
@@ -97,7 +78,9 @@ export function getSlashCommands(
   const thinkingKey = keyLabel(keybindings, 'app.thinking.toggle', 'Ctrl+T');
   const conversationId = keyLabel(keybindings, 'app.session.resume', 'Ctrl+Shift+P');
   const modelCycleKey = keyLabel(keybindings, 'app.model.cycleForward', 'Ctrl+P');
+  const paletteKey = keyLabel(keybindings, 'app.palette.open', 'Alt+K');
   return [
+    { name: 'palette', description: `Open command palette (${paletteKey})` },
     { name: 'help', description: 'Show available commands' },
     { name: 'abort', description: `Abort active run (or press ${abortKey})` },
     { name: 'recover', description: 'Reload history and reattach to a stalled run' },
@@ -133,6 +116,7 @@ export function getSlashCommands(
     { name: 'tui-default-agent', description: 'Set default agent for new TUI sessions' },
     { name: 'new', description: 'Start a new isolated TUI conversation' },
     { name: 'fork', description: 'Fork current session transcript into a new session' },
+    { name: 'rewind', description: 'Rewind conversation and/or workspace to a prior turn checkpoint' },
     { name: 'trust', description: 'Manage project trust and show extension security policy' },
     { name: 'archived', description: 'Browse archived conversations' },
     { name: 'archive', description: 'Archive this conversation, preserving its transcript' },
@@ -155,7 +139,7 @@ export function getSlashCommands(
     { name: 'status', description: 'Show agent status' },
     { name: 'config', description: 'Show current configuration' },
     { name: 'context', description: 'Show context budget' },
-    { name: 'side', description: 'Ask a side question without changing the main conversation' },
+    { name: 'side', description: 'Ask a persistent side question (/side history | clear)' },
     { name: 'export', description: 'Export session (markdown/html/json)' },
     { name: 'import', description: 'Import an xopc JSON session export' },
     { name: 'share', description: 'Create a share link for a workspace file/folder/site' },
@@ -164,7 +148,7 @@ export function getSlashCommands(
     { name: 'start', description: 'Show welcome message' },
     { name: 'hotkeys', description: 'Show resolved keyboard shortcuts' },
     { name: 'changelog', description: 'Show version history' },
-  ].filter(command => isLocal || !['project', 'login', 'logout', 'trust'].includes(command.name));
+  ].filter(command => isLocal || !['login', 'logout', 'trust'].includes(command.name));
 }
 
 function formatExtraSlashCommands(commands: SlashCommandDef[], seen: Set<string>): string[] {
@@ -283,6 +267,8 @@ export type CommandHandlerDeps = {
   state: TuiState;
   chatLog: ChatLog;
   tui: TUI;
+  client?: TuiBackend;
+  refreshSessionInfo?: () => void | Promise<void>;
   isLocalMode: boolean;
   abortActive: () => Promise<void>;
   runControlCommand?: (name: string, args: string) => Promise<string | undefined>;
@@ -301,6 +287,7 @@ export type CommandHandlerDeps = {
     openScopedModels: () => void;
     openThinkingSelector: () => void;
     openSettings: () => void;
+    openCommandPalette?: () => void;
     openProjectTrust: () => void;
     reloadKeybindings: () => void | Promise<void>;
   };
@@ -365,110 +352,6 @@ function defaultAuthProfiles(): NonNullable<CommandHandlerDeps['authProfiles']> 
   };
 }
 
-function timelineUsage(): string {
-  return [
-    'Usage: /timeline [turn|latest|prev|next|search <text>]',
-    'Examples: /timeline, /timeline 12, /timeline prev, /timeline search deploy',
-  ].join('\n');
-}
-
-function currentTimelineTurnIndex(turns: readonly TuiTimelineTurn[], chatLog: ChatLog): number {
-  const viewState = chatLog.getTimelineViewportState();
-  if (viewState.mode === 'history') {
-    const current = findNearestTimelineTurnByDisplayIndex(turns, viewState.displayIndex);
-    const index = current ? turns.findIndex((turn) => turn.id === current.id) : -1;
-    return index >= 0 ? index : turns.length - 1;
-  }
-  return turns.length - 1;
-}
-
-async function runTimelineCommand(
-  commandArgs: string,
-  deps: Pick<
-    CommandHandlerDeps,
-    'chatLog' | 'tui' | 'uiOverlays' | 'loadTimeline' | 'loadHistoryWindow' | 'loadSessionHistory'
-  >,
-): Promise<void> {
-  const raw = commandArgs.trim();
-  if (!raw) {
-    if (deps.uiOverlays?.openTimeline) {
-      deps.uiOverlays.openTimeline();
-    } else {
-      deps.chatLog.addSystem('Timeline picker is not available in this mode.');
-      deps.tui.requestRender();
-    }
-    return;
-  }
-
-  const [subcommandRaw, ...rest] = raw.split(/\s+/);
-  const subcommand = (subcommandRaw ?? '').toLowerCase();
-
-  if (subcommand === 'search' || subcommand === 'find') {
-    if (deps.uiOverlays?.openTimeline) {
-      deps.uiOverlays.openTimeline(rest.join(' ').trim());
-    } else {
-      deps.chatLog.addSystem('Timeline picker is not available in this mode.');
-      deps.tui.requestRender();
-    }
-    return;
-  }
-
-  if (subcommand === 'latest' || subcommand === 'live' || subcommand === 'end') {
-    await deps.loadSessionHistory?.();
-    deps.chatLog.jumpToLatest();
-    deps.chatLog.addSystem(theme.dim('Returned to latest transcript view.'));
-    deps.tui.requestRender();
-    return;
-  }
-
-  if (!deps.loadTimeline) {
-    deps.chatLog.addSystem('Timeline is not available in this mode.');
-    deps.tui.requestRender();
-    return;
-  }
-
-  const turns = buildTuiTimelineTurns(await Promise.resolve(deps.loadTimeline()));
-  if (turns.length === 0) {
-    deps.chatLog.addSystem('No timeline turns found.');
-    deps.tui.requestRender();
-    return;
-  }
-
-  let target: TuiTimelineTurn | undefined;
-  if (subcommand === 'prev' || subcommand === 'previous') {
-    target = turns[Math.max(0, currentTimelineTurnIndex(turns, deps.chatLog) - 1)];
-  } else if (subcommand === 'next') {
-    target = turns[Math.min(turns.length - 1, currentTimelineTurnIndex(turns, deps.chatLog) + 1)];
-  } else {
-    const turnNumber = Number.parseInt(subcommand, 10);
-    if (!Number.isFinite(turnNumber) || String(turnNumber) !== subcommand) {
-      deps.chatLog.addSystem(timelineUsage());
-      deps.tui.requestRender();
-      return;
-    }
-    target = findTimelineTurnByNumber(turns, turnNumber);
-  }
-
-  if (!target) {
-    deps.chatLog.addSystem(`Timeline turn not found: ${raw}`);
-    deps.tui.requestRender();
-    return;
-  }
-
-  if (!deps.chatLog.jumpToDisplayIndex(target.displayIndex)) {
-    const loaded =
-      target.rowNumber !== undefined && deps.loadHistoryWindow
-        ? await deps.loadHistoryWindow({ rowNumber: target.rowNumber })
-        : false;
-    if (loaded && deps.chatLog.jumpToDisplayIndex(target.displayIndex)) {
-      deps.tui.requestRender();
-      return;
-    }
-    deps.chatLog.addSystem(`Turn ${target.turn} is outside loaded history.`);
-  }
-  deps.tui.requestRender();
-}
-
 function formatAgentsList(agents: TuiAgentInfo[], currentAgentId?: string): string {
   if (agents.length === 0) {
     return 'No agents available.';
@@ -508,211 +391,6 @@ function formatCurrentAgent(state: TuiState): string {
   const model = state.sessionInfo.model?.trim();
   if (model) lines.push(`Model: ${provider ? `${provider}/${model}` : model}`);
   return lines.join('\n');
-}
-
-function withTuiProjects<T>(fn: (projects: ProjectService) => T): T {
-  const wasOpen = isXopcDatabaseOpen();
-  if (!wasOpen) openXopcDatabase();
-  try {
-    return fn(new ProjectService());
-  } finally {
-    if (!wasOpen) closeXopcDatabase();
-  }
-}
-
-function resolveTuiProject(projects: ProjectService, ref: string): Project | null {
-  return projects.get(ref) ?? projects.getBySlug(ref);
-}
-
-function parseTuiProjectStatus(raw: string | undefined): ProjectStatus | undefined {
-  return raw === 'active' || raw === 'paused' || raw === 'archived' ? raw : undefined;
-}
-
-function parseProjectNewArgs(parts: string[]): {
-  name: string;
-  workspaceRoot?: string;
-  projectKind?: string;
-  agentId?: string;
-  error?: string;
-} {
-  const nameParts: string[] = [];
-  let workspaceRoot: string | undefined;
-  let projectKind: string | undefined;
-  let agentId: string | undefined;
-  for (let index = 0; index < parts.length; index += 1) {
-    const part = parts[index];
-    if (part === '--path' || part === '-p') {
-      workspaceRoot = parts[index + 1]?.trim();
-      index += 1;
-      if (!workspaceRoot) return { name: '', error: 'Missing value for --path' };
-      continue;
-    }
-    if (part.startsWith('--path=') || part.startsWith('-p=')) {
-      workspaceRoot = part.slice(part.indexOf('=') + 1).trim();
-      if (!workspaceRoot) return { name: '', error: 'Missing value for --path' };
-      continue;
-    }
-    if (part === '--type' || part === '-t') {
-      projectKind = parts[index + 1]?.trim();
-      index += 1;
-      if (!['auto', 'coding', 'general'].includes(projectKind ?? '')) return { name: '', error: 'Project type must be auto, coding, or general' };
-      continue;
-    }
-    if (part.startsWith('--type=') || part.startsWith('-t=')) {
-      projectKind = part.slice(part.indexOf('=') + 1).trim();
-      if (!['auto', 'coding', 'general'].includes(projectKind)) return { name: '', error: 'Project type must be auto, coding, or general' };
-      continue;
-    }
-    if (part === '--agent' || part === '-a') {
-      agentId = parts[index + 1]?.trim();
-      index += 1;
-      if (!agentId) return { name: '', error: 'Missing value for --agent' };
-      continue;
-    }
-    if (part.startsWith('--agent=') || part.startsWith('-a=')) {
-      agentId = part.slice(part.indexOf('=') + 1).trim();
-      if (!agentId) return { name: '', error: 'Missing value for --agent' };
-      continue;
-    }
-    nameParts.push(part);
-  }
-  return { name: nameParts.join(' ').trim(), workspaceRoot, projectKind, agentId };
-}
-
-function formatTuiProject(project: Project & { sessionCount?: number; taskCount?: number; activeTaskCount?: number }): string {
-  const lines = [
-    `${project.name} [${project.status}]`,
-    `ID: ${project.id}`,
-    `Slug: ${project.slug}`,
-    `Default agent: ${project.defaultAgentId ?? 'global default'}`,
-    project.workspaceRoot ? `Workspace: ${project.workspaceRoot}` : undefined,
-    project.sessionCount != null ? `Sessions: ${project.sessionCount}` : undefined,
-    project.taskCount != null ? `Tasks: ${project.taskCount} (${project.activeTaskCount ?? 0} active)` : undefined,
-    project.brief ? `Brief: ${project.brief}` : undefined,
-  ];
-  return lines.filter(Boolean).join('\n');
-}
-
-function runTuiProjectCommand(state: TuiState, args: string): string {
-  const parts = args.trim().split(/\s+/).filter(Boolean);
-  const subcommand = parts[0]?.toLowerCase();
-  return withTuiProjects((projects) => {
-    if (!subcommand || subcommand === 'status') {
-      const projectId = getSessionMetadata(state.currentConversationId)?.projectId;
-      if (!projectId) return `No project selected.\nSession: ${state.currentConversationId}`;
-      const project = projects.getWithDetails(projectId);
-      return project ? formatTuiProject(project) : `Current project not found: ${projectId}`;
-    }
-
-    if (subcommand === 'list') {
-      const status = parseTuiProjectStatus(parts[1]);
-      const result = projects.list({ ...(status ? { status } : {}), limit: 20 });
-      if (!result.items.length) return 'No projects.';
-      return ['Projects:', ...result.items.map((project) => `- ${project.slug} [${project.status}] ${project.name}`)].join('\n');
-    }
-
-    if (subcommand === 'new') {
-      const parsed = parseProjectNewArgs(parts.slice(1));
-      if (parsed.error) return parsed.error;
-      if (!parsed.name && !parsed.workspaceRoot) return 'Usage: /project new <name> [--path <workspace>] [--type auto|coding|general] [--agent <agent-id>]';
-      const cfg = loadConfig(resolveConfigPath());
-      const explicitAgentId = normalizeProjectAgentId(parsed.agentId);
-      if (parsed.agentId && !isValidProjectAgentId(cfg, explicitAgentId)) return `Agent not found: ${parsed.agentId}`;
-      const defaultAgentId = explicitAgentId ?? inferSuggestedProjectDefaultAgentId({
-        config: cfg,
-        name: parsed.name,
-        workspaceRoot: parsed.workspaceRoot,
-        projectKind: parsed.projectKind,
-      });
-      const project = projects.create({
-        ...(parsed.name ? { name: parsed.name } : {}),
-        ...(parsed.workspaceRoot ? { workspaceRoot: parsed.workspaceRoot } : {}),
-        ...(defaultAgentId ? { defaultAgentId } : {}),
-        ...(parsed.projectKind ? { projectKind: parsed.projectKind } : {}),
-      });
-      projects.attachSession(state.currentConversationId, project.id);
-      state.sessionInfo.projectId = project.id;
-      return `Created and attached project:\n${formatTuiProject(project)}`;
-    }
-
-    if (subcommand === 'switch' || subcommand === 'attach') {
-      const ref = parts[1];
-      if (!ref) return `Usage: /project ${subcommand} <id-or-slug>`;
-      const project = resolveTuiProject(projects, ref);
-      if (!project) return `Project not found: ${ref}`;
-      projects.attachSession(state.currentConversationId, project.id);
-      state.sessionInfo.projectId = project.id;
-      return `Attached current session to project: ${project.name}`;
-    }
-
-    if (subcommand === 'detach') {
-      projects.detachSession(state.currentConversationId);
-      state.sessionInfo.projectId = undefined;
-      return 'Detached current session from project.';
-    }
-
-    if (subcommand === 'archive') {
-      const ref = parts[1];
-      if (!ref) return 'Usage: /project archive <id-or-slug>';
-      const project = resolveTuiProject(projects, ref);
-      if (!project) return `Project not found: ${ref}`;
-      projects.update(project.id, { status: 'archived' });
-      return `Archived project: ${project.name}`;
-    }
-
-    if (subcommand === 'set-agent') {
-      const agentId = normalizeProjectAgentId(parts[1]);
-      if (!agentId) return 'Usage: /project set-agent <agent-id>';
-      const currentProjectId = getSessionMetadata(state.currentConversationId)?.projectId;
-      if (!currentProjectId) return 'No current project.';
-      const cfg = loadConfig(resolveConfigPath());
-      if (!isValidProjectAgentId(cfg, agentId)) return `Agent not found: ${parts[1]}`;
-      const project = projects.update(currentProjectId, { defaultAgentId: agentId });
-      return `Project default agent set to ${project.defaultAgentId}.`;
-    }
-
-    if (subcommand === 'clear-agent') {
-      const currentProjectId = getSessionMetadata(state.currentConversationId)?.projectId;
-      if (!currentProjectId) return 'No current project.';
-      projects.update(currentProjectId, { defaultAgentId: null });
-      return 'Project default agent cleared.';
-    }
-
-    if (subcommand === 'sessions') {
-      const ref = parts[1];
-      const currentProjectId = getSessionMetadata(state.currentConversationId)?.projectId;
-      const project = ref ? resolveTuiProject(projects, ref) : currentProjectId ? projects.get(currentProjectId) : null;
-      if (!project) return ref ? `Project not found: ${ref}` : 'No current project.';
-      const keys = projects.listConversationIds(project.id, 20);
-      if (!keys.length) return `No sessions in ${project.name}.`;
-      return [`Sessions in ${project.name}:`, ...keys.map((key) => `- ${key}`)].join('\n');
-    }
-
-    if (subcommand === 'tasks') {
-      const ref = parts[1];
-      const currentProjectId = getSessionMetadata(state.currentConversationId)?.projectId;
-      const project = ref ? resolveTuiProject(projects, ref) : currentProjectId ? projects.get(currentProjectId) : null;
-      if (!project) return ref ? `Project not found: ${ref}` : 'No current project.';
-      const tasks = new TaskRepository().listByProject(project.id, 20);
-      if (!tasks.length) return `No tasks in ${project.name}.`;
-      return [`Tasks in ${project.name}:`, ...tasks.map((task) => `- ${task.id} [${task.phase}] ${task.title}`)].join('\n');
-    }
-
-    return [
-      'Usage:',
-      '  /project',
-      '  /project list [active|paused|archived]',
-      '  /project new <name> [--path <workspace>] [--type auto|coding|general] [--agent <agent-id>]',
-      '  /project switch <id-or-slug>',
-      '  /project attach <id-or-slug>',
-      '  /project detach',
-      '  /project set-agent <agent-id>',
-      '  /project clear-agent',
-      '  /project sessions [id-or-slug]',
-      '  /project tasks [id-or-slug]',
-      '  /project archive <id-or-slug>',
-    ].join('\n');
-  });
 }
 
 /** Returns false when the input has no TUI command handler. */
@@ -783,6 +461,7 @@ export function createTuiCommandHandler(deps: CommandHandlerDeps): (input: strin
       case 'ps':
       case 'stop':
       case 'stdin':
+      case 'rewind':
         if (!deps.runControlCommand) {
           chatLog.addSystem('Session controls are unavailable.');
           tui.requestRender();
@@ -793,6 +472,14 @@ export function createTuiCommandHandler(deps: CommandHandlerDeps): (input: strin
         }).catch((error: unknown) => {
           chatLog.addSystem(`${normalizedCommand} failed: ${error instanceof Error ? error.message : String(error)}`);
         }).finally(() => tui.requestRender());
+        return;
+      case 'palette':
+        if (deps.uiOverlays?.openCommandPalette) {
+          deps.uiOverlays.openCommandPalette();
+        } else {
+          chatLog.addSystem('Command palette is not available in this mode.');
+          tui.requestRender();
+        }
         return;
       case 'help':
         chatLog.addSystem(formatTuiHelpText(
@@ -834,18 +521,18 @@ export function createTuiCommandHandler(deps: CommandHandlerDeps): (input: strin
           }).catch(reportCommandError);
         return;
       case 'project':
-        if (!isLocalMode) {
-          chatLog.addSystem('Use the connected Gateway project settings to manage remote projects. Local project commands are unavailable in Gateway mode.');
-          tui.requestRender();
-          return;
-        }
-        try {
-          chatLog.addSystem(runTuiProjectCommand(state, commandArgs));
-        } catch (err) {
-          const errorMessage = err instanceof Error ? err.message : String(err);
-          chatLog.addSystem(`Project command failed: ${errorMessage}`);
-        }
-        tui.requestRender();
+        void runTuiProjectCommand(state, commandArgs, deps.client)
+          .then(async ({ output, mutated }) => {
+            chatLog.addSystem(output);
+            if (mutated) {
+              await deps.refreshSessionInfo?.();
+            }
+          })
+          .catch((err: unknown) => {
+            const errorMessage = err instanceof Error ? err.message : String(err);
+            chatLog.addSystem(`Project command failed: ${errorMessage}`);
+          })
+          .finally(() => tui.requestRender());
         return;
       case 'agents':
         if (uiOverlays?.openAgentPicker) {

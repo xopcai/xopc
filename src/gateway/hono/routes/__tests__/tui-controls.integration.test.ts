@@ -20,6 +20,9 @@ import { ProjectService } from '../../../../projects/index.js';
 import { appendTranscriptEntry, closeXopcDatabase, ensureSessionRecord, getClarificationSnapshot, resolveClarification } from '../../../../storage/sqlite/index.js';
 import { GatewayRealtimeBackend } from '../../../../tui/backends/gateway-realtime-backend.js';
 import { createGatewayCredential } from '../../../credential.js';
+import { TuiTerminalWsGateway } from '../../../tui-terminal-ws.js';
+import { captureTurnCheckpoint } from '../../../../agent/external/checkpoint.js';
+import { recordTurnCheckpointIndex } from '../../../../tui/rewind-service.js';
 import type { GatewayService } from '../../../service.js';
 import { createHonoApp } from '../../app.js';
 
@@ -41,15 +44,21 @@ it('serves authenticated TUI controls through the lazy Gateway and real runtime 
   const index = new SessionIndex({ config }); await index.initialize();
   const sessions = new GatewaySessionsApi({ sessionIndex: index, getAgentService: () => { throw new Error('No model service in this HTTP fixture'); }, getActiveWebchatRunId: () => undefined, listActiveWebchatRuns: () => [], listActiveExecutions: () => [] });
   vi.spyOn(sessions, 'btwQuery').mockImplementation(async (_id, _question, options) => { await options?.onTextDelta?.('你好'); await options?.onTextDelta?.('，side'); return { text: '你好，side' }; });
+  const tuiTerminalWs = new TuiTerminalWsGateway();
   const service = {
     currentConfig: config, getConfig: () => config,
     getResolvedAuth: () => auth, getEffectiveListenPort: () => 18790,
     isGatewayReady: () => true, getHealth: () => ({ status: 'healthy' }),
-    sessions, sessionIndexInstance: index,
+    sessions, sessionIndexInstance: index, projects, tuiTerminalWs,
+    getActiveWebchatRunId: () => undefined,
     getClarificationState: getClarificationSnapshot, resolveClarificationResponse: resolveClarification,
   } as unknown as GatewayService;
   const app = createHonoApp({ service });
   const gateway = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
+  (gateway as unknown as { on(event: 'upgrade', listener: (req: import('node:http').IncomingMessage, socket: import('node:net').Socket, head: Buffer) => void): void })
+    .on('upgrade', (req, socket, head) => {
+      if (!tuiTerminalWs.handleUpgrade(req, socket, head)) socket.destroy();
+    });
   let jobId: string | undefined;
   let child: ReturnType<typeof monitorChildRun> | undefined;
   try {
@@ -76,10 +85,21 @@ it('serves authenticated TUI controls through the lazy Gateway and real runtime 
     expect(diff).toContain('added.txt');
 
     const job = await commandRegistry().start({ owner: id,
-      command: `node -e "process.stdout.write('ready');setInterval(()=>{},1000)"`,
+      command: `node -e "process.stdout.write('ready');process.stdin.on('data',d=>process.stdout.write('echo:'+d.toString()))"`,
       cwd: workspace, tty: true, env: process.env, timeoutMs: 10_000 });
     jobId = job.id;
-    await backend.resizeJob(id, job.id, 88, 28);
+    // Verify real WebSocket streaming PTY attach over authenticated Gateway ticket
+    const streamedChunks: string[] = [];
+    const streamSession = await backend.attachJobStream(id, job.id, {
+      onSnapshot: (snap) => { if (snap.data) streamedChunks.push(snap.data); },
+      onOutput: (chunk) => { streamedChunks.push(chunk); },
+    });
+    await streamSession.resize(88, 28);
+    await streamSession.write('ping\n');
+    await vi.waitFor(() => {
+      expect(streamedChunks.join('')).toContain('echo:ping');
+    }, { timeout: 5_000 });
+    streamSession.close();
     expect((await backend.getJob(id, job.id)).cols).toBe(88);
     await expect(backend.resizeJob(other, job.id, 90, 30)).rejects.toThrow('409');
     expect((await backend.listJobs(id)).some(item => item.id === job.id)).toBe(true);
@@ -116,8 +136,38 @@ it('serves authenticated TUI controls through the lazy Gateway and real runtime 
     expect((await backend.listSessions()).some(session => session.key === id)).toBe(true);
     expect(await backend.searchHistory(other, '青禾')).toEqual([]);
     const deltas: string[] = [];
-    expect(await backend.sideQuery(id, 'side question', { onDelta: delta => { deltas.push(delta); } })).toEqual({ text: '你好，side' });
+    expect(await backend.sideQuery(id, 'side question', { persist: true, onDelta: delta => { deltas.push(delta); } })).toEqual({ text: '你好，side' });
     expect(deltas).toEqual(['你好', '，side']);
+    expect(await backend.getSideHistory(id)).toHaveLength(2);
+    await backend.clearSideHistory(id);
+    expect(await backend.getSideHistory(id)).toEqual([]);
+
+    // Verify Gateway /project API parity
+    const listedProjects = await backend.listProjects();
+    expect(listedProjects.some((p) => p.name === 'TUI fixture')).toBe(true);
+    const fetchedProject = await backend.getProject(listedProjects[0]!.slug);
+    expect(fetchedProject?.name).toBe('TUI fixture');
+    expect(await backend.listProjectSessions(fetchedProject!.id)).toContain(id);
+
+    // Verify Gateway /rewind checkpoints + diff + conversation rewind
+    await captureTurnCheckpoint({ cwd: workspace, conversationId: id, turnId: 'gw-turn-1', stage: 'before' });
+    await writeFile(join(workspace, 'tracked.txt'), 'checkpoint-edit\n');
+    await captureTurnCheckpoint({ cwd: workspace, conversationId: id, turnId: 'gw-turn-1', stage: 'after' });
+    recordTurnCheckpointIndex(id, {
+      turnId: 'gw-turn-1',
+      userRoundIndex: 0,
+      promptPreview: 'Find 青禾 marker',
+      createdAt: Date.now(),
+      hasBefore: true,
+      hasAfter: true,
+    });
+    const checkpoints = await backend.listCheckpoints(id);
+    expect(checkpoints[0]).toMatchObject({ userRoundIndex: 0, turnId: 'gw-turn-1', hasWorkspaceCheckpoint: true });
+    const ckptDiff = await backend.getCheckpointDiff(id, 'gw-turn-1');
+    expect(ckptDiff.diff?.diff).toContain('checkpoint-edit');
+    const rewound = await backend.rewindSession(id, { userRoundIndex: 0, turnId: 'gw-turn-1', mode: 'both' });
+    expect(rewound).toMatchObject({ rewoundConversation: true, restoredWorkspace: true });
+    expect(rewound.restoredPrompt).toContain('青禾');
     expect(await backend.manageCapability(id, { action: 'mcp.probe', id: 'fixture' })).toMatchObject({ state: 'connected', toolCount: 1 });
     const pluginSource = join(dir, 'plugin'); await mkdir(pluginSource);
     await writeFile(join(pluginSource, 'plugin.json'), JSON.stringify({ $schema: PLUGIN_SCHEMA, name: 'tui-fixture', version: '1.0.0' }));
@@ -135,6 +185,7 @@ it('serves authenticated TUI controls through the lazy Gateway and real runtime 
 
   } finally {
     if (jobId) await commandRegistry().cancel(id, jobId);
+    tuiTerminalWs.close();
     child?.dispose();
     gateway.closeAllConnections();
     await new Promise<void>((resolve) => gateway.close(() => resolve()));

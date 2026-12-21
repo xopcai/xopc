@@ -5,6 +5,9 @@ import { z } from 'zod';
 import { resumeChildRun } from '../../../agent/orchestration/child-run-resume.js';
 import { manageTuiCapability, tuiManagementSchema } from '../../../tui/tui-management.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
+import { hasGatewayScope } from '../../security/gateway-scopes.js';
+import { getExternalConversationAgent, hasActiveExternalTurn } from '../../../agent/external/index.js';
+import { activeExternalTurnReplacements } from '../../../storage/sqlite/session-turn-replace-repository.js';
 import { getSessionConfig } from '../../../storage/sqlite/config-repository.js';
 import { listTuiCapabilities } from '../../../tui/tui-capabilities.js';
 import { getChildRunMessages, steerChildRun, listChildRuns, getChildRun, stopChildRun } from '../../../agent/orchestration/child-run-monitor.js';
@@ -16,6 +19,13 @@ import { getProjectForSession } from '../../../projects/workspace.js';
 import { ProjectService } from '../../../projects/index.js';
 import { effectiveWorkspacePathForSession, projectWorkspacePath } from '../../../session/session-workspace.js';
 import { searchTuiHistory, resizeTuiJob, getTuiWorkspaceDiff, getTuiJob, listTuiJobs, stopTuiJob, writeTuiJob } from '../../../tui/backend-services.js';
+import {
+  appendTuiSideChatExchange,
+  buildTuiSidePromptWithHistory,
+  clearTuiSideChatHistory,
+  getTuiSideChatHistory,
+} from '../../../tui/side-chat-store.js';
+import { getTuiCheckpointDiff, listTuiCheckpoints, rewindTuiSession } from '../../../tui/rewind-service.js';
 import { collectTuiStartupResources } from '../../../tui/tui-startup-resources.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
@@ -88,17 +98,146 @@ export function registerTuiRoutes(authenticated: Hono, deps: AuthenticatedRouteD
       return c.json({ ok: true, payload: null });
     } catch (error) { return c.json({ ok: false, error: String(error) }, 409); }
   });
+  authenticated.post('/api/tui/sessions/:id/jobs/:job/terminal-ticket', deps.chatRateLimitMiddleware, (c) => {
+    const principal = getGatewayPrincipal(c);
+    if (!hasGatewayScope(principal.scopes, 'agents.run') && !hasGatewayScope(principal.scopes, 'workspace.write')) {
+      return c.json({ ok: false, error: 'Terminal streaming requires agent or workspace execution access.' }, 403);
+    }
+    if (!deps.service.tuiTerminalWs) {
+      return c.json({ ok: false, error: 'Terminal streaming WebSocket is unavailable' }, 501);
+    }
+    try {
+      const payload = deps.service.tuiTerminalWs.issueTicket({
+        conversationId: c.req.param('id'),
+        jobId: c.req.param('job'),
+        principalId: principal.principalId,
+      });
+      return c.json({ ok: true, payload });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const status = /not found/i.test(message) ? 404 : 409;
+      return c.json({ ok: false, error: message }, status);
+    }
+  });
+  authenticated.get('/api/tui/sessions/:id/side', (c) => {
+    return c.json({ ok: true, payload: { messages: getTuiSideChatHistory(c.req.param('id')) } });
+  });
+  authenticated.delete('/api/tui/sessions/:id/side', deps.chatRateLimitMiddleware, (c) => {
+    clearTuiSideChatHistory(c.req.param('id'));
+    return c.json({ ok: true, payload: null });
+  });
+  authenticated.get('/api/tui/sessions/:id/checkpoints', async (c) => {
+    const conversationId = c.req.param('id');
+    const principal = getGatewayPrincipal(c);
+    const canReadWorkspace = hasGatewayScope(principal.scopes, 'workspace.read');
+    try {
+      const workspace = canReadWorkspace
+        ? effectiveWorkspacePathForSession(
+            deps.service.getConfig(),
+            conversationId,
+            getSessionConfig(conversationId),
+            getProjectForSession(conversationId),
+          )
+        : undefined;
+      const payload = await listTuiCheckpoints(conversationId, workspace);
+      return c.json({ ok: true, payload });
+    } catch (error) {
+      return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);
+    }
+  });
+  authenticated.get('/api/tui/sessions/:id/checkpoints/:turnId/diff', async (c) => {
+    const conversationId = c.req.param('id');
+    const turnId = c.req.param('turnId');
+    if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'workspace.read')) {
+      return c.json({ ok: false, error: 'Reading workspace checkpoints requires workspace access' }, 403);
+    }
+    try {
+      const workspace = effectiveWorkspacePathForSession(
+        deps.service.getConfig(),
+        conversationId,
+        getSessionConfig(conversationId),
+        getProjectForSession(conversationId),
+      );
+      const payload = await getTuiCheckpointDiff(conversationId, workspace, turnId);
+      return c.json({ ok: true, payload });
+    } catch (error) {
+      return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);
+    }
+  });
+  authenticated.post('/api/tui/sessions/:id/rewind', deps.chatRateLimitMiddleware, async (c) => {
+    const conversationId = c.req.param('id');
+    const parsed = z.strictObject({
+      userRoundIndex: z.number().int().min(0),
+      turnId: z.string().min(1).max(200).optional(),
+      mode: z.enum(['both', 'conversation', 'workspace']),
+    }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ ok: false, error: 'Invalid rewind request' }, 400);
+    const principal = getGatewayPrincipal(c);
+    if (parsed.data.mode !== 'conversation' && !hasGatewayScope(principal.scopes, 'workspace.write')) {
+      return c.json({ ok: false, error: 'Restoring workspace checkpoints requires workspace write access' }, 403);
+    }
+    if (parsed.data.mode !== 'workspace' && !hasGatewayScope(principal.scopes, 'sessions.write')) {
+      return c.json({ ok: false, error: 'Rewinding conversation history requires session write access' }, 403);
+    }
+    if (
+      activeExternalTurnReplacements.has(conversationId)
+      || hasActiveExternalTurn(conversationId)
+      || deps.service.getActiveWebchatRunId?.(conversationId)
+      || deps.service.voiceRealtime?.hasConversation(conversationId)
+    ) {
+      return c.json({ ok: false, error: 'Stop the active run or voice call before rewinding this session.' }, 409);
+    }
+    if (parsed.data.mode !== 'workspace' && getExternalConversationAgent(conversationId)) {
+      return c.json({ ok: false, error: 'Conversation rewind is unavailable for external agent sessions; restore workspace files only or start a new session.' }, 409);
+    }
+    try {
+      const workspace = effectiveWorkspacePathForSession(
+        deps.service.getConfig(),
+        conversationId,
+        getSessionConfig(conversationId),
+        getProjectForSession(conversationId),
+      );
+      const payload = await rewindTuiSession({
+        conversationId,
+        workspace,
+        sessionIndex: deps.service.sessionIndexInstance,
+        evictSession: (id) => deps.service.agentService?.evictSessionAgent?.(id),
+        userRoundIndex: parsed.data.userRoundIndex,
+        turnId: parsed.data.turnId,
+        mode: parsed.data.mode,
+      });
+      return c.json({ ok: true, payload });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const status = /conflict|active run/i.test(message) ? 409 : 400;
+      return c.json({ ok: false, error: message }, status);
+    }
+  });
   authenticated.post('/api/tui/side', deps.chatRateLimitMiddleware, async c => {
-    const body = z.strictObject({ conversationId: z.string().uuid(), question: z.string().trim().min(1).max(64000), agentId: z.string().optional() }).safeParse(await c.req.json().catch(() => null));
+    const body = z.strictObject({
+      conversationId: z.string().uuid(),
+      question: z.string().trim().min(1).max(64000),
+      agentId: z.string().optional(),
+      persist: z.boolean().optional(),
+    }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ ok: false, error: 'Invalid side question' }, 400);
     const profile = body.data.agentId ? resolveEffectiveAgentProfile(body.data.agentId) : undefined;
+    const shouldPersist = body.data.persist === true;
+    const promptQuestion = shouldPersist
+      ? buildTuiSidePromptWithHistory(getTuiSideChatHistory(body.data.conversationId), body.data.question)
+      : body.data.question;
     c.header('Content-Type', 'application/x-ndjson'); c.header('Cache-Control', 'no-store');
     return stream(c, async output => {
       const controller = new AbortController(); output.onAbort(() => controller.abort());
-      const result = await deps.service.sessions.btwQuery(body.data.conversationId, body.data.question, {
+      const result = await deps.service.sessions.btwQuery(body.data.conversationId, promptQuestion, {
         signal: controller.signal, onTextDelta: async delta => { await output.write(JSON.stringify({ delta }) + '\n'); },
         ...(profile ? { agentId: profile.agentId, modelRef: profile.primaryModelRef, includeSessionContext: false } : {}) });
-      if (!controller.signal.aborted) await output.write(JSON.stringify({ result }) + '\n');
+      if (!controller.signal.aborted) {
+        if (shouldPersist && !result.error && result.text) {
+          appendTuiSideChatExchange(body.data.conversationId, body.data.question, result.text);
+        }
+        await output.write(JSON.stringify({ result }) + '\n');
+      }
     });
   });
   authenticated.post('/api/tui/manage', deps.strictRateLimitMiddleware, async c => {

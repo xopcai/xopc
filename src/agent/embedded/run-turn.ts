@@ -1,4 +1,6 @@
 import { getSessionInteractionPolicy, PLAN_MODE_INSTRUCTIONS } from '../session/interaction-policy.js';
+import { captureTurnCheckpoint } from '../external/checkpoint.js';
+import { countCanonicalUserRounds, recordTurnCheckpointIndex } from '../../tui/rewind-service.js';
 import { getMcpSetupResumeInput } from '../mcp/continuation-input.js';
 import type { BrowserObservation } from '@xopcai/browser-control-contract';
 import { withBrowserWriteGuard } from '../../browser/runtime/write-guard.js';
@@ -467,6 +469,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
   let restorePrepareNextTurn: (() => void) | undefined;
   let restorePrepareRequest: (() => void) | undefined;
   let restoreToolHooks: (() => void) | undefined;
+  let beforeCheckpointCaptured = false;
+  let checkpointUserRoundIndex = -1;
 
   try {
     runLease = acquireEmbeddedRunLease({
@@ -1320,6 +1324,26 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               }
             }
           };
+          const shouldCaptureWorkspaceCheckpoint = Boolean(
+            workspaceDir
+            && !transcriptRuntime.runtimeId.includes(':side-chat:')
+            && !params.resumeLastUserMessage
+            && !params.recoveryMessage,
+          );
+          checkpointUserRoundIndex = shouldCaptureWorkspaceCheckpoint
+            ? countCanonicalUserRounds(conversationId)
+            : -1;
+          beforeCheckpointCaptured = false;
+          if (shouldCaptureWorkspaceCheckpoint) {
+            const before = await captureTurnCheckpoint({
+              cwd: workspaceDir,
+              conversationId,
+              turnId: runId,
+              stage: 'before',
+              signal: runAbortSignal,
+            }).catch(() => null);
+            beforeCheckpointCaptured = Boolean(before);
+          }
           try {
             await initialRequest();
             await session.agent.waitForIdle();
@@ -1590,6 +1614,24 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         return { ok: false, retryable: false, errorMessage: 'Assistant did not produce a visible reply' };
       }
 
+      if (beforeCheckpointCaptured) {
+        const after = await captureTurnCheckpoint({
+          cwd: workspaceDir,
+          conversationId,
+          turnId: runId,
+          stage: 'after',
+        }).catch(() => null);
+        if (after && checkpointUserRoundIndex >= 0) {
+          recordTurnCheckpointIndex(conversationId, {
+            turnId: runId,
+            userRoundIndex: checkpointUserRoundIndex,
+            promptPreview: userMessageToPromptText(userMessage).replace(/\s+/g, ' ').slice(0, 96),
+            createdAt: Date.now(),
+            hasBefore: true,
+            hasAfter: true,
+          });
+        }
+      }
       runner.piSm.appendCustomEntry('xopc.model-selection', {
         runId,
         model: `${session.agent.state.model?.provider ?? resolvedModel.provider}/${session.agent.state.model?.id ?? resolvedModel.id}`,

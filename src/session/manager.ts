@@ -391,6 +391,14 @@ export class SessionIndex extends EventEmitter {
     return result;
   }
 
+  async rewindToUserRound(key: string, targetUserRoundIndex: number) {
+    const result = await this.store.rewindToUserRound(key, targetUserRoundIndex);
+    if (result) {
+      this.emit('sessionUpdated', { key });
+    }
+    return result;
+  }
+
   /**
    * Append `kind: 'context'` transcript row (persisted, excluded from {@link loadMessages} / LLM).
    */

@@ -26,6 +26,7 @@ export function disconnectBrowser(service: GatewayService, principalId: string):
   service.realtime.disconnectPrincipal(principalId);
   service.voiceRealtime.disconnectPrincipal(principalId);
   service.noteRecordingLiveStreams.disconnectPrincipal(principalId);
+  service.tuiTerminalWs?.disconnectPrincipal(principalId);
 }
 
 export function registerPublicTunnelBrowserExchange(app: Hono, service: GatewayService): void {

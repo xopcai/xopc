@@ -62,11 +62,18 @@ export function commandTimeout(raw: unknown, ceiling = MAX_COMMAND_TIMEOUT_MS): 
 
 export type CommandCompletionListener = (owner: string, result: CommandResult) => void;
 
+export type CommandJobStreamEvent =
+  | { type: 'output'; stream: 'stdout' | 'stderr'; data: string; offset: number }
+  | { type: 'exit'; status: CommandStatus; exitCode: number | null };
+
+export type CommandJobStreamListener = (event: CommandJobStreamEvent) => void;
+
 /** Foreground and background tools share ownership, cancellation, output and durable receipts. */
 export class CommandRegistry {
   private readonly prunedAt = new Map<string, number>();
   private readonly running = new Map<string, RunningCommand>();
   private readonly completionListeners = new Set<CommandCompletionListener>();
+  private readonly streamListeners = new Map<string, Set<CommandJobStreamListener>>();
   constructor(private readonly root = join(resolveStateDir(), 'command-runs')) {}
 
   onComplete(listener: CommandCompletionListener): () => void {
@@ -74,6 +81,36 @@ export class CommandRegistry {
     return () => {
       this.completionListeners.delete(listener);
     };
+  }
+
+  /** Subscribe to live output and completion events for a running command owned by `owner`. */
+  subscribeJob(owner: string, id: string, listener: CommandJobStreamListener): (() => void) | null {
+    const current = this.running.get(id);
+    if (!current || current.owner !== owner || current.result.status !== 'running') return null;
+    let listeners = this.streamListeners.get(id);
+    if (!listeners) {
+      listeners = new Set();
+      this.streamListeners.set(id, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const set = this.streamListeners.get(id);
+      if (!set) return;
+      set.delete(listener);
+      if (set.size === 0) this.streamListeners.delete(id);
+    };
+  }
+
+  private emitStreamEvent(id: string, event: CommandJobStreamEvent): void {
+    const listeners = this.streamListeners.get(id);
+    if (!listeners || listeners.size === 0) return;
+    for (const listener of [...listeners]) {
+      try {
+        listener(event);
+      } catch {
+        // Stream listener failures must never disrupt command execution.
+      }
+    }
   }
 
   private emitComplete(owner: string, result: CommandResult): void {
@@ -153,6 +190,7 @@ export class CommandRegistry {
       }
       logBytes += Math.min(bytes.length, remaining);
       result.logTruncated ||= bytes.length > remaining;
+      this.emitStreamEvent(id, { type: 'output', stream, data: value, offset: result.outputLength ?? 0 });
       input.onOutput?.(stream, value.length > 16_000 ? `${value.slice(0, 16_000)}\n[stream delta truncated]` : value);
     };
     const transport = await startCommandTransport({ program: launch.executable, args: launch.args, shell: launch.shell, cwd: input.cwd, env: input.env, tty: input.tty, cols: input.cols, rows: input.rows, onOutput: append });
@@ -183,6 +221,8 @@ export class CommandRegistry {
         result.exitCode = processResult.exitCode; result.durationMs = Date.now() - result.createdAtMs;
         try { this.persist(input.owner, result); } catch { result.logTruncated = true; }
         this.running.delete(id);
+        this.emitStreamEvent(id, { type: 'exit', status: result.status, exitCode: result.exitCode });
+        this.streamListeners.delete(id);
         const terminal = { ...result };
         resolve(terminal);
         this.emitComplete(input.owner, { ...terminal });

@@ -303,6 +303,7 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
       deps.service.realtime.disconnectPrincipal(principal.deviceId);
       deps.service.voiceRealtime.disconnectPrincipal(principal.deviceId);
       deps.service.noteRecordingLiveStreams?.disconnectPrincipal(principal.deviceId);
+      deps.service.tuiTerminalWs?.disconnectPrincipal(principal.deviceId);
       await getP2pLinkService().revokeDevicePeer(principal.deviceId);
     }
     return c.json({ ok: true, revoked });

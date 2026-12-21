@@ -31,7 +31,25 @@ export class TextViewer implements Component, Focusable {
 
   private preview(content: string): string {
     const bounded = content.length > 1_000_000 ? `${content.slice(0, 1_000_000)}\n[Preview truncated at 1,000,000 characters. Export the transcript for the full content.]` : content;
-    return stripVTControlCharacters(bounded);
+    const sanitized = stripVTControlCharacters(bounded);
+    return this.colorizeIfDiff(sanitized);
+  }
+
+  private colorizeIfDiff(text: string): string {
+    if (!/(^|\n)(diff --git |@@ -\d+)/.test(text)) {
+      return text;
+    }
+    return text
+      .split('\n')
+      .map((line) => {
+        if (line.startsWith('diff --git ') || line.startsWith('index ')) return theme.bold(theme.accent(line));
+        if (line.startsWith('+++ ') || line.startsWith('--- ')) return theme.dim(line);
+        if (line.startsWith('@@')) return theme.accentSoft(line);
+        if (line.startsWith('+')) return theme.success(line);
+        if (line.startsWith('-')) return theme.error(line);
+        return line;
+      })
+      .join('\n');
   }
 
   private async reload(): Promise<void> {

@@ -47,7 +47,17 @@ import type {
   TuiAgentInfo,
   TuiWorkspaceFileSearchEntry,
   TuiStartupProjectResult,
+  TuiJobStreamCallbacks,
+  TuiJobStreamSession,
+  TuiSideChatMessage,
+  TuiProjectStatus,
+  TuiProjectSummary,
+  TuiCreateProjectInput,
+  TuiRewindCheckpoint,
+  TuiRewindMode,
+  TuiRewindResult,
 } from '../tui-backend.js';
+import type { TurnCheckpointDiff } from '../../agent/external/checkpoint.js';
 import type { SessionInfo } from '../tui-types.js';
 import { computeTuiSessionStats } from '../tui-session-stats.js';
 import { buildTuiTranscriptTree, transcriptTreeEntryIdToRowNumber } from '../tui-transcript-tree.js';
@@ -682,6 +692,268 @@ export class GatewayRealtimeBackend implements TuiBackend {
   async stopJob(conversationId: string, id: string) { await this.controlRequest(conversationId, `jobs/${encodeURIComponent(id)}/stop`, {}); }
   async writeJob(conversationId: string, id: string, text: string) { await this.controlRequest(conversationId, `jobs/${encodeURIComponent(id)}/stdin`, { text }); }
 
+  async attachJobStream(
+    conversationId: string,
+    id: string,
+    callbacks: TuiJobStreamCallbacks,
+  ): Promise<TuiJobStreamSession> {
+    const ticket = await this.controlRequest<{ ticket: string; expiresAt: number; wsPath: string }>(
+      conversationId,
+      `jobs/${encodeURIComponent(id)}/terminal-ticket`,
+      {},
+    );
+    const wsUrl = new URL(this.baseUrl);
+    wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+    wsUrl.pathname = ticket.wsPath || '/api/tui/terminal/ws';
+    wsUrl.search = `?ticket=${encodeURIComponent(ticket.ticket)}`;
+    wsUrl.hash = '';
+
+    const ws = new WebSocket(wsUrl.toString());
+    let closed = false;
+    let opened = false;
+    let resolveDone!: () => void;
+    const done = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    const finish = () => {
+      if (closed) return;
+      closed = true;
+      resolveDone();
+    };
+
+    // Register message/close listeners BEFORE awaiting `open` so the server's
+    // immediate post-upgrade `snapshot` frame is never missed.
+    ws.on('message', (raw) => {
+      try {
+        const text = typeof raw === 'string'
+          ? raw
+          : Buffer.isBuffer(raw)
+            ? raw.toString('utf8')
+            : Array.isArray(raw)
+              ? Buffer.concat(raw).toString('utf8')
+              : Buffer.from(raw).toString('utf8');
+        const frame = JSON.parse(text) as {
+          type?: string;
+          data?: string;
+          offset?: number;
+          cols?: number;
+          rows?: number;
+          status?: string;
+          exitCode?: number | null;
+          message?: string;
+        };
+        if (frame.type === 'snapshot') {
+          callbacks.onSnapshot?.({
+            data: frame.data ?? '',
+            offset: frame.offset ?? 0,
+            cols: frame.cols ?? 100,
+            rows: frame.rows ?? 30,
+            status: frame.status ?? 'running',
+          });
+        } else if (frame.type === 'output') {
+          callbacks.onOutput(frame.data ?? '', frame.offset);
+        } else if (frame.type === 'exit') {
+          callbacks.onExit?.({ status: frame.status ?? 'success', exitCode: frame.exitCode ?? null });
+          finish();
+        } else if (frame.type === 'error' && frame.message) {
+          callbacks.onError?.(frame.message);
+          finish();
+        }
+      } catch {
+        // Ignore malformed terminal stream frames.
+      }
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      const onOpen = () => {
+        opened = true;
+        ws.off('error', onOpenError);
+        resolve();
+      };
+      const onOpenError = (err: Error) => {
+        ws.off('open', onOpen);
+        finish();
+        reject(err);
+      };
+      ws.once('open', onOpen);
+      ws.once('error', onOpenError);
+    });
+
+    ws.once('close', finish);
+    ws.once('error', (err) => {
+      if (opened) callbacks.onError?.(err.message);
+      finish();
+    });
+
+    const sendFrame = (payload: Record<string, unknown>) => {
+      if (ws.readyState === ws.OPEN) {
+        ws.send(JSON.stringify(payload));
+      }
+    };
+
+    return {
+      write: (data: string) => { sendFrame({ type: 'input', data }); },
+      resize: (cols: number, rows: number) => { sendFrame({ type: 'resize', cols, rows }); },
+      close: () => {
+        if (ws.readyState === ws.OPEN) {
+          try { sendFrame({ type: 'detach' }); } catch { /* ignore */ }
+        }
+        try { ws.close(1000, 'Detached'); } catch { /* ignore */ }
+        finish();
+      },
+      done,
+    };
+  }
+
+  async listProjects(options?: { status?: TuiProjectStatus; limit?: number }): Promise<TuiProjectSummary[]> {
+    const params = new URLSearchParams();
+    if (options?.status) params.set('status', options.status);
+    params.set('limit', String(options?.limit ?? 20));
+    const res = await gatewayFetch(this.baseUrl, `/api/projects?${params}`, this.credential);
+    await requireGatewayResponse(res, 'Projects list failed');
+    const json = (await res.json()) as { items?: TuiProjectSummary[] };
+    return json.items ?? [];
+  }
+
+  async getProject(idOrSlug: string): Promise<TuiProjectSummary | null> {
+    const res = await gatewayFetch(this.baseUrl, `/api/projects/${encodeURIComponent(idOrSlug)}`, this.credential);
+    if (res.ok) {
+      const json = (await res.json()) as { project?: TuiProjectSummary };
+      return json.project ?? null;
+    }
+    if (res.status !== 404 && res.status !== 400) {
+      await requireGatewayResponse(res, 'Project lookup failed');
+    }
+    const all = await this.listProjects({ limit: 100 });
+    const matched = all.find((item) => item.slug === idOrSlug || item.id === idOrSlug);
+    if (!matched) return null;
+    const detailRes = await gatewayFetch(this.baseUrl, `/api/projects/${encodeURIComponent(matched.id)}`, this.credential);
+    if (!detailRes.ok) return matched;
+    const detailJson = (await detailRes.json()) as { project?: TuiProjectSummary };
+    return detailJson.project ?? matched;
+  }
+
+  async createProject(input: TuiCreateProjectInput): Promise<TuiProjectSummary> {
+    const res = await gatewayFetch(this.baseUrl, '/api/projects', this.credential, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    await requireGatewayResponse(res, 'Project create failed');
+    const json = (await res.json()) as { project: TuiProjectSummary };
+    return json.project;
+  }
+
+  async updateProject(
+    projectId: string,
+    patch: { status?: TuiProjectStatus; defaultAgentId?: string | null },
+  ): Promise<TuiProjectSummary> {
+    const res = await gatewayFetch(this.baseUrl, `/api/projects/${encodeURIComponent(projectId)}`, this.credential, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+    await requireGatewayResponse(res, 'Project update failed');
+    const json = (await res.json()) as { project: TuiProjectSummary };
+    return json.project;
+  }
+
+  async attachSessionProject(conversationId: string, projectId: string): Promise<void> {
+    if (this.drafts.has(conversationId)) {
+      await this.patchSession(conversationId, { projectId });
+      return;
+    }
+    const res = await gatewayFetch(
+      this.baseUrl,
+      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(conversationId)}`,
+      this.credential,
+      { method: 'POST', body: '{}' },
+    );
+    await requireGatewayResponse(res, 'Attach session to project failed');
+  }
+
+  async detachSessionProject(conversationId: string, projectId: string): Promise<void> {
+    if (this.drafts.has(conversationId)) {
+      await this.patchSession(conversationId, { projectId: null });
+      return;
+    }
+    const res = await gatewayFetch(
+      this.baseUrl,
+      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(conversationId)}`,
+      this.credential,
+      { method: 'DELETE' },
+    );
+    await requireGatewayResponse(res, 'Detach session from project failed');
+  }
+
+  async listProjectSessions(projectId: string, limit = 20): Promise<string[]> {
+    const res = await gatewayFetch(
+      this.baseUrl,
+      `/api/projects/${encodeURIComponent(projectId)}/sessions?limit=${encodeURIComponent(String(limit))}`,
+      this.credential,
+    );
+    await requireGatewayResponse(res, 'Project sessions list failed');
+    const json = (await res.json()) as { sessions?: Array<{ key?: string; conversationId?: string }> };
+    return (json.sessions ?? [])
+      .map((item) => item.key ?? item.conversationId ?? '')
+      .filter(Boolean);
+  }
+
+  async listProjectTasks(projectId: string, limit = 20): Promise<Array<{ id: string; phase: string; title: string }>> {
+    const res = await gatewayFetch(
+      this.baseUrl,
+      `/api/tasks?projectId=${encodeURIComponent(projectId)}&limit=${encodeURIComponent(String(limit))}`,
+      this.credential,
+    );
+    await requireGatewayResponse(res, 'Project tasks list failed');
+    const json = (await res.json()) as {
+      items?: Array<{ id: string; phase: string; title: string }>;
+      tasks?: Array<{ id: string; phase: string; title: string }>;
+    };
+    return (json.items ?? json.tasks ?? []).map((task) => ({
+      id: task.id,
+      phase: task.phase,
+      title: task.title,
+    }));
+  }
+
+  async getSideHistory(conversationId: string): Promise<TuiSideChatMessage[]> {
+    if (this.drafts.has(conversationId)) return [];
+    const payload = await this.controlRequest<{ messages?: TuiSideChatMessage[] }>(conversationId, 'side');
+    return payload.messages ?? [];
+  }
+
+  async clearSideHistory(conversationId: string): Promise<void> {
+    if (this.drafts.has(conversationId)) return;
+    const res = await gatewayFetch(
+      this.baseUrl,
+      `/api/tui/sessions/${encodeURIComponent(conversationId)}/side`,
+      this.credential,
+      { method: 'DELETE' },
+    );
+    await requireGatewayResponse(res, 'Clear side chat history failed');
+  }
+
+  async listCheckpoints(conversationId: string): Promise<TuiRewindCheckpoint[]> {
+    if (this.drafts.has(conversationId)) return [];
+    return this.controlRequest<TuiRewindCheckpoint[]>(conversationId, 'checkpoints');
+  }
+
+  async getCheckpointDiff(
+    conversationId: string,
+    turnId: string,
+  ): Promise<{ hasBefore: boolean; hasAfter: boolean; diff: TurnCheckpointDiff | null }> {
+    return this.controlRequest<{ hasBefore: boolean; hasAfter: boolean; diff: TurnCheckpointDiff | null }>(
+      conversationId,
+      `checkpoints/${encodeURIComponent(turnId)}/diff`,
+    );
+  }
+
+  async rewindSession(
+    conversationId: string,
+    options: { userRoundIndex: number; turnId?: string; mode: TuiRewindMode },
+  ): Promise<TuiRewindResult> {
+    return this.controlRequest<TuiRewindResult>(conversationId, 'rewind', options);
+  }
+
   async listSessions(options?: { archived?: boolean }): Promise<TuiSessionItem[]> {
     try {
       const res = await gatewayFetch(this.baseUrl, options?.archived ? '/api/sessions?status=archived' : '/api/sessions?excludeArchived=true', this.credential);
@@ -1050,10 +1322,19 @@ export class GatewayRealtimeBackend implements TuiBackend {
     };
   }
 
-  async sideQuery(conversationId: string, question: string, options?: { signal?: AbortSignal; onDelta?: (text: string) => void }): Promise<{ text: string; error?: string }> {
+  async sideQuery(
+    conversationId: string,
+    question: string,
+    options?: { signal?: AbortSignal; onDelta?: (text: string) => void; persist?: boolean },
+  ): Promise<{ text: string; error?: string }> {
     const draft = this.drafts.get(conversationId);
     const res = await gatewayFetch(this.baseUrl, '/api/tui/side', this.credential, { method: 'POST', signal: options?.signal,
-      body: JSON.stringify({ conversationId, question, ...(draft ? { agentId: draft.agentId } : {}) }) }, 95_000);
+      body: JSON.stringify({
+        conversationId,
+        question,
+        ...(draft ? { agentId: draft.agentId } : {}),
+        ...(options?.persist === true ? { persist: true } : {}),
+      }) }, 95_000);
     await requireGatewayResponse(res, 'Side chat failed');
     const reader = res.body?.getReader();
     if (!reader) throw new Error('Side chat stream is unavailable');
