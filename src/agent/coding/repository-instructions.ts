@@ -50,7 +50,7 @@ export class RepositoryInstructions {
       return (await Promise.all(paths.map(path => this.load(path, false)))).filter(Boolean).join('\n\n');
     }
     if (['read_file', 'write_file'].includes(name) && typeof args.path === 'string') return this.load(args.path, false);
-    if (name === 'exec_command' || name === 'managed_job' && args.action === 'start') return this.load(typeof args.cwd === 'string' ? args.cwd : '.', true);
+    if (name === 'exec_command' && (!args.action || args.action === 'run')) return this.load(typeof args.cwd === 'string' ? args.cwd : '.', true);
     return '';
   }
 

@@ -112,7 +112,7 @@ describe('memory management through authenticated Gateway HTTP', () => {
     expect((await request('/api/knowledge-memory-other/id/scope', 'PATCH', {})).status).toBe(404);
   });
 
-  it('shows a scope review suggestion without disclosing tentative evidence excerpts', async () => {
+  it('rejects evidence disclosure for tentative unconfirmed knowledge items', async () => {
     const conversationId = randomUUID();
     const workspaceId = '/workspace';
     ensureSessionRecord(conversationId, workspaceId, { agentId: 'main', sourceChannel: 'webchat', sessionType: 'chat' });
@@ -127,7 +127,7 @@ describe('memory management through authenticated Gateway HTTP', () => {
       evidence: [{ id: evidence.id, contentHash }] }).item!;
     const path = `/api/knowledge-memory/${item.id}/evidence`;
     expect((await fetch(origin + path)).status).toBe(401);
-    await expect((await request(path)).json()).resolves.toEqual({ evidence: [], reviewSuggestion: 'global_collaboration_rule' });
+    expect((await request(path)).status).toBe(404);
     expect((await request(path + '?workspaceId=/other')).status).toBe(404);
   });
 

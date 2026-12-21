@@ -1,10 +1,6 @@
 import { fetch as undiciFetch } from 'undici';
 import { CapabilityErrorCodeSchema, type CapabilityErrorCode } from '@xopcai/gateway-contract';
-import { resolveGatewayLocalClientHost } from '../config/gateway-bind.js';
-import type { Config } from '../config/schema.js';
-import { loadConfig } from '../config/loader.js';
 import {
-  createGatewayCredential,
   gatewayCredentialAuthorization,
   type GatewayCredential,
 } from '../gateway/credential.js';
@@ -47,17 +43,6 @@ async function responseError(res: Awaited<ReturnType<typeof undiciFetch>>): Prom
     typeof body?.operationId === 'string' && body.operationId.length <= 200 ? body.operationId : undefined,
     rawHint,
   );
-}
-
-function resolveGatewayCredentialFromConfig(cfg: Config): GatewayCredential | undefined {
-  const auth = cfg.gateway?.auth;
-  if (auth?.mode === 'password') {
-    return createGatewayCredential('password', auth.password);
-  }
-  if (auth?.mode === 'token') {
-    return createGatewayCredential('token', auth.token ?? process.env.XOPC_GATEWAY_TOKEN);
-  }
-  return undefined;
 }
 
 export type GatewayHttpClientOptions = {
@@ -114,26 +99,4 @@ export class GatewayHttpClient {
     }
     return body as T;
   }
-}
-
-export function resolveGatewayHttpBaseUrl(config: Config, override?: string): string {
-  if (override?.trim()) {
-    return override.replace(/\/$/, '');
-  }
-  const host = resolveGatewayLocalClientHost(config);
-  const port = config.gateway?.port ?? 18790;
-  return `http://${host}:${port}`;
-}
-
-export function createGatewayHttpClientFromConfig(params: {
-  config?: Config;
-  gatewayUrl?: string;
-  gatewayCredential?: GatewayCredential;
-}): GatewayHttpClient {
-  const cfg = params.config ?? loadConfig();
-  const credential = params.gatewayCredential ?? resolveGatewayCredentialFromConfig(cfg);
-  return new GatewayHttpClient({
-    baseUrl: resolveGatewayHttpBaseUrl(cfg, params.gatewayUrl),
-    credential,
-  });
 }

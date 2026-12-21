@@ -270,10 +270,10 @@ describe('attachment-pipeline', () => {
 
     expect(message.media).toHaveLength(1);
     expect(message.content).toContain('xopc-media-uri:');
-    expect(message.content).toContain('Use the read_media tool');
+    expect(message.content).toContain('Use the read_file tool');
   });
 
-  it('keeps transcribed voice media without exposing a read_media hint to the LLM', async () => {
+  it('keeps transcribed voice media without exposing a read_file hint to the LLM', async () => {
     const uri = await seedMedia(Buffer.from('voice'), 'voice.m4a');
 
     const message = await buildTranscriptUserMessage({
@@ -299,7 +299,7 @@ describe('attachment-pipeline', () => {
     expect(message.MediaPaths).toEqual(['/tmp/voice.m4a']);
     expect(message.content).toBe('转写后的内容');
     expect(message.content).not.toContain('xopc-media-uri:');
-    expect(message.content).not.toContain('read_media');
+    expect(message.content).not.toContain('read_file');
   });
 
   it('transformUserMessageForPersistence uses matching pending transcript row', () => {

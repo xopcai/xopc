@@ -14,8 +14,7 @@ import { SessionHydrator } from '../../agent/session/session-hydrator.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { AgentCatalogService } from '../../agent-catalog/service.js';
-import { normalizeSpecialistRequirements } from '../../agent-matching/schema.js';
-import { matchSpecialists } from '../../agent-matching/service.js';
+import { resolveDelegatedAgentId } from '../../tasks/task-agent-resolution.js';
 import { AgentToolsFactory } from '../../agent/tools/factory.js';
 import { TaskRepository } from '../../tasks/task-repository.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
@@ -128,18 +127,8 @@ describe('personal Agent identity', () => {
       repository.create({ id: 'researcher', profile: { name: 'Research Assistant' },
         toolAllowlist: ['web_search'], tools: { web_fetch: { mode: 'deny' } } }, { ready: true });
       repository.create({ id: 'coder', profile: { name: 'Coding Expert' }, toolAllowlist: ['exec_command'] }, { ready: true });
-      const candidates = matchSpecialists(
-        normalizeSpecialistRequirements({ version: 1, summary: 'Specialist discovery' }),
-        { ownAgentId: agentId },
-      ).candidates;
-      expect(candidates.find(candidate => candidate.id === 'researcher')?.availableTools).toContain('web_search');
-      expect(candidates.find(candidate => candidate.id === 'researcher')?.availableTools).not.toContain('web_fetch');
-      const codeCandidates = matchSpecialists(
-        normalizeSpecialistRequirements({ version: 1, summary: 'Find code agent', requiredTools: ['exec_command'] }),
-        { ownAgentId: agentId },
-      ).candidates;
-      expect(codeCandidates.map(candidate => candidate.id)).toContain('coder');
-      expect(codeCandidates.find(candidate => candidate.id === 'researcher')).toMatchObject({ eligibility: 'blocked' });
+      expect(resolveDelegatedAgentId('researcher')).toBe('researcher');
+      expect(resolveDelegatedAgentId('Coding Expert')).toBe('coder');
       expect(await updateAssistantProfileRecord('local-owner', 999, '阿沐', 'spark')).toBeNull();
       const updated = await updateAssistantProfileRecord('local-owner', first.revision, '阿沐',
         'loopi-curious', { naturalModel: 'boson/higgs-realtime', higgsVoice: 'chloe' });

@@ -84,7 +84,7 @@ const XopcAgentSchema = Type.Object({
 
 /** Strongly typed self-configuration tool delegating to the unified xopc_use settings handler. */
 export function createXopcSettingsTool(deps: XopcUseToolDeps): AgentToolWithMetadata<typeof XopcSettingsSchema, XopcUseDetails> {
-  const xopcUse = createXopcUseTool(deps, { typed: true });
+  let xopcUse: ReturnType<typeof createXopcUseTool> | undefined;
   return {
     name: 'xopc_settings',
     label: 'XOPC Settings',
@@ -98,6 +98,7 @@ export function createXopcSettingsTool(deps: XopcUseToolDeps): AgentToolWithMeta
     async execute(toolCallId, rawInput, signal, onUpdate): Promise<AgentToolResult<XopcUseDetails>> {
       const input = rawInput as Static<typeof XopcSettingsSchema>;
       const { command, dryRun, ...rest } = input;
+      xopcUse ??= createXopcUseTool(deps, { typed: true });
       return xopcUse.execute(toolCallId, { mode: 'settings', command, args: rest, dryRun }, signal, onUpdate);
     },
   };
@@ -105,7 +106,7 @@ export function createXopcSettingsTool(deps: XopcUseToolDeps): AgentToolWithMeta
 
 /** Strongly typed Agent catalog/profile management tool delegating to the unified xopc_use agent handler. */
 export function createXopcAgentTool(deps: XopcUseToolDeps): AgentToolWithMetadata<typeof XopcAgentSchema, XopcUseDetails> {
-  const xopcUse = createXopcUseTool(deps, { typed: true });
+  let xopcUse: ReturnType<typeof createXopcUseTool> | undefined;
   return {
     name: 'xopc_agent',
     label: 'XOPC Agent',
@@ -119,6 +120,7 @@ export function createXopcAgentTool(deps: XopcUseToolDeps): AgentToolWithMetadat
     async execute(toolCallId, rawInput, signal, onUpdate): Promise<AgentToolResult<XopcUseDetails>> {
       const input = rawInput as Static<typeof XopcAgentSchema>;
       const { command, dryRun, ...rest } = input;
+      xopcUse ??= createXopcUseTool(deps, { typed: true });
       return xopcUse.execute(toolCallId, { mode: 'agent', command, args: rest, dryRun }, signal, onUpdate);
     },
   };

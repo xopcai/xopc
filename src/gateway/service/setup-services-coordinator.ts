@@ -9,7 +9,7 @@ import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.
 import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import type { DesktopPowerBridgeStore } from '../desktop-power-state.js';
-import { SelfConfigService, UnifiedSetupSceneService } from '../../self-config/index.js';
+import { SelfConfigService } from '../../self-config/index.js';
 import { withGatewayConfigWriteLock } from '../hono/lib/config-write-lock.js';
 import type { GatewayAgentRunner } from './agent-runner.js';
 
@@ -32,7 +32,6 @@ export interface GatewaySetupServicesDeps {
 export class GatewaySetupServicesCoordinator {
   private _mcpSetup?: McpConversationSetup;
   private _selfConfig?: SelfConfigService;
-  private _setupScenes?: UnifiedSetupSceneService;
   private _browserSetup?: BrowserSetupService;
 
   constructor(private readonly deps: GatewaySetupServicesDeps) {}
@@ -77,14 +76,6 @@ export class GatewaySetupServicesCoordinator {
         this.deps.desktopPower
           ? this.deps.desktopPower.requestPatch(patch)
           : Promise.resolve({ ok: false, error: 'DESKTOP_HOST_NOT_CONNECTED' }),
-      emitEvent: (event, payload) => this.deps.emit(event, payload),
-    });
-  }
-
-  get setupScenes(): UnifiedSetupSceneService {
-    return this._setupScenes ??= new UnifiedSetupSceneService({
-      getConfig: () => this.deps.getConfig(),
-      saveConfig: (next, expected) => this.deps.saveConfig(next, expected),
       emitEvent: (event, payload) => this.deps.emit(event, payload),
     });
   }

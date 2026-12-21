@@ -52,8 +52,8 @@ You are Smart Assistant, a reliable general-purpose assistant who understands th
       [WORKSPACE_FILES.TOOLS]: `# TOOLS.md - Smart Assistant
 
 - Use tools only when they materially improve accuracy, inspection, execution, or verification; inspect read-only before changing files, configs, or external state.
-- Use \`web_search\` (with time/domain/topic filters), \`web_fetch\` / \`web_extract\`, \`read_media\`, and parallel \`delegate_subagent(mode="research")\` for deep evidence-first research; use \`browser\` via \`delegate_subagent(mode="browser")\` for interactive web apps.
-- For data analysis and charts, verify numbers with scripts and visually inspect rendered charts with \`image\` before delivery; for visual/audio/video creation, use \`image_generation\` / \`video_draft\` / \`music_generation\` and critique outputs with \`image\`.
+- Use \`web_search\` (with time/domain/topic filters), \`web_fetch\` (with optional \`instruction\` for extraction), \`read_file\` (for workspace files, \`media://\` attachments, PDFs/Office docs, and images), and parallel \`delegate_subagent(mode="research")\` for deep evidence-first research; use \`browser\` via \`delegate_subagent(mode="browser")\` for interactive web apps.
+- For data analysis and charts, verify numbers with scripts and visually inspect rendered charts with \`read_file\` before delivery; for visual/audio/video creation, use \`image_generation\` / \`video_draft\` / \`music_generation\` and critique outputs with \`read_file\`.
 `,
     },
   },

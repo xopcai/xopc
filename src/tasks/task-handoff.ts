@@ -6,8 +6,6 @@ import { basename, resolve, relative, isAbsolute, sep } from 'node:path';
 
 import { parseResultReferenceId, resultReferenceId, resultReferenceVersion } from '@xopcai/gateway-contract';
 
-import { buildResultAgentContext } from '../agent/source-context/result-context.js';
-import { buildTaskAgentContext } from '../agent/source-context/task-context.js';
 import { parseTurnContextRefs, type TurnContextRef } from '../agent/source-context/types.js';
 import type { Config } from '../config/schema.js';
 import { buildUserAssertionAgentContext } from '../agent/source-context/user-assertion-context.js';
@@ -423,27 +421,6 @@ export function assertTaskHandoffAccess(handoff: TaskHandoff): void {
     || handoff.inputId && !getSessionInputById(handoff.conversationId, handoff.inputId)) throw new Error('Task source input is no longer available');
 }
 
-/** Replace the unresolved model-selected inputs of an unstarted allocation. */
-export function replaceUnresolvedTaskHandoffReferences(taskId: string, references: TurnContextRef[]): void {
-  const handoff = getTaskHandoff(taskId);
-  if (!handoff || handoff.kind === 'workspace_files' || !handoff.requestedSources?.length || !references.length) {
-    throw new Error('This Task has no unresolved handoff references to replace');
-  }
-  assertTaskHandoffAccess(handoff);
-  const key = (ref: TurnContextRef) => JSON.stringify([ref.kind, ref.sourceId, ref.expectedVersion]);
-  const previousKeys = new Set(handoff.requestedSources.map(key));
-  if (previousKeys.size === references.length && references.every(ref => previousKeys.has(key(ref)))) {
-    throw new Error('The replacement references are unchanged');
-  }
-  const previous = new Set(handoff.requestedSources.map(ref => `${ref.kind}:${ref.sourceId}`));
-  persistHandoff(taskId, { ...handoff, requestedSources: references,
-    completeness: { ...handoff.completeness, unresolvedReferences: [...new Set([
-      ...handoff.completeness.unresolvedReferences.filter(id => !previous.has(id)),
-      ...references.map(ref => `${ref.kind}:${ref.sourceId}`),
-    ])] },
-  }, 'Repaired task handoff');
-}
-
 function within(base: string, path: string): boolean {
   const rel = relative(base, path);
   return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
@@ -533,64 +510,6 @@ export async function readTaskHandoffSource(taskId: string, sourceIndex: number,
     ...(offset + limit < text.length ? { nextOffset: offset + limit } : {}),
     complete: !truncated && offset + limit >= text.length,
     guidance: truncated ? 'Captured input is partial. Obtain the missing original through an authorized tool or ask the owner; do not assume completeness.' : undefined };
-}
-
-/** Resolve the main Agent's selected history pointers only after the foreground commit. */
-export async function resolveTaskHandoffReferences(taskId: string, config?: Config): Promise<TaskHandoff | undefined> {
-  const handoff = getTaskHandoff(taskId);
-  if (!handoff?.requestedSources?.length || handoff.kind === 'workspace_files') return handoff;
-  assertTaskHandoffAccess(handoff);
-  const sources = [...handoff.sources];
-  for (const ref of handoff.requestedSources) {
-    const selected = sources.find(source => source.kind === ref.kind && source.sourceId === ref.sourceId);
-    if (selected) {
-      if (ref.expectedVersion && ref.expectedVersion !== selected.version) throw new Error('Task reference conflicts with the user-selected version');
-      continue;
-    }
-    let source: { kind: string; sourceId: string; version: string; title: string; text: string; truncated?: boolean } | null = null;
-    if (ref.kind === 'result') {
-      const pinned = pinTaskHandoffReference(handoff.conversationId, ref);
-      source = buildResultAgentContext(handoff.conversationId, pinned.sourceId, pinned.expectedVersion);
-    }
-    else if (ref.kind === 'task') source = buildTaskAgentContext(new TaskRepository().get(ref.sourceId), ref.expectedVersion);
-    else if (ref.kind === 'note') {
-      const note = new NotesStore().getNote(ref.sourceId);
-      if (note && note.status !== 'trashed' && (!ref.expectedVersion || ref.expectedVersion === String(note.updatedAt))) {
-        source = { kind: 'note', sourceId: note.id, version: String(note.updatedAt), title: note.title ?? 'Note',
-          text: note.markdown.slice(0, 4000), truncated: note.markdown.length > 4000 };
-      }
-    } else if (ref.kind === 'file' && config) {
-      const root = await realpath(effectiveWorkspacePathForSession(config, handoff.conversationId,
-        getSessionConfig(handoff.conversationId), getProjectForSession(handoff.conversationId)));
-      const locator = ref.sourceId.startsWith(`${fileSpaceId(root)}.`) ? parseFileResourceId(ref.sourceId)
-        : { spaceId: fileSpaceId(root), relativePath: ref.sourceId };
-      const declaredPath = resolve(root, locator.relativePath);
-      const path = await realpath(declaredPath);
-      const rel = relative(root, path);
-      const declaredRelative = relative(root, declaredPath);
-      const logicalRelative = declaredRelative !== '..' && !declaredRelative.startsWith(`..${sep}`) && !isAbsolute(declaredRelative) ? declaredRelative : rel;
-      if (locator.spaceId === fileSpaceId(root) && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) {
-        const info = await stat(path, { bigint: true });
-        const version = `${info.mtimeNs}:${info.ctimeNs}:${info.ino}:${info.size}`;
-        if (info.isFile() && (!ref.expectedVersion || ref.expectedVersion === version)) source = {
-          kind: 'file', sourceId: `${fileSpaceId(root)}.${Buffer.from(logicalRelative.split(sep).join('/')).toString('base64url')}`, version, title: logicalRelative.split(sep).join('/'),
-          text: 'Selected file pointer; read the pinned bytes through section source.', truncated: true };
-      }
-    }
-    if (!source) throw new Error(`Selected Task reference is unavailable or changed: ${ref.kind}:${ref.sourceId}`);
-    const pinned = sources.find(item => item.kind === source.kind && item.sourceId === source.sourceId);
-    if (pinned) {
-      if (pinned.version !== source.version) throw new Error('Task reference conflicts with the pinned input version');
-      continue;
-    }
-    sources.push({ ...source, truncated: source.truncated === true,
-      purpose: 'Main Agent selected a necessary input for the delegated request; no added authority', contentHash: hash(source.text) });
-  }
-  assertTaskHandoffAccess(handoff);
-  const resolved: TaskHandoff = { ...handoff, sources, requestedSources: [], completeness: { ...handoff.completeness,
-    unresolvedReferences: handoff.completeness.unresolvedReferences.filter(id => !handoff.requestedSources!.some(ref => id === `${ref.kind}:${ref.sourceId}`) && !sources.some(source => id === `${source.kind}:${source.sourceId}`)) } };
-  persistHandoff(taskId, resolved, 'Resolved task handoff');
-  return resolved;
 }
 
 /** Copy only the selected pinned input into this executor's workspace, without granting access to the owner's root. */

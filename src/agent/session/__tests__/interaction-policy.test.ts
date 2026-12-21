@@ -27,7 +27,7 @@ describe('session interaction policy', () => {
     for (const name of ['apply_patch', 'write_file', 'delegate_task', 'tool_search', 'xopc_tool_execute', 'send_message']) {
       expect(allowsExecutionTool(policy, name), name).toBe(false);
     }
-    for (const name of ['exec_command', 'managed_job', 'read_file', 'find', 'grep', 'list_dir', 'clarify', 'update_plan']) {
+    for (const name of ['exec_command', 'read_file', 'find', 'grep', 'list_dir', 'clarify', 'update_plan']) {
       expect(allowsExecutionTool(policy, name), name).toBe(true);
     }
     expect(policy.nativeMcp).toBe(false);

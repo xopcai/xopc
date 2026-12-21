@@ -136,6 +136,7 @@ describe('risk classifier and authorization decision matrix', () => {
     expect(job.tier).toBe(exec.tier);
     expect(job.rememberScope?.signature).not.toBe(exec.rememberScope?.signature);
     expect(classifyToolAction({ toolName: 'managed_job', args: { action: 'status' } }).tier).toBe('tier0_read');
+    expect(classifyToolAction({ toolName: 'exec_command', args: { action: 'status', jobId: 'job-1' } }).tier).toBe('tier0_read');
   });
 
   it('allows routine dev commands smoothly in auto tier while gating high-risk and external writes', () => {

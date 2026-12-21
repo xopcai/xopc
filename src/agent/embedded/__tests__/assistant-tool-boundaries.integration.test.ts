@@ -67,7 +67,7 @@ async function fixture() {
   const params = { runtimeId: conversationId, transcriptId: runtime.transcriptId,
     workspaceDir: root, model, modelRef: 'openai/fixture', tools: [
       ...[...ASSISTANT_ONLY_TOOL_IDS].map(tool), deferred,
-      tool('task_collaboration'), tool('publish_task_result'), tool('exec_command'), tool('read_file'),
+      tool('task_collaboration'), tool('exec_command'), tool('read_file'),
     ], systemPrompt: 'Personal boundary fixture', thinkingLevel: 'off' as const, transcriptRuntime: runtime, codemode };
   return { params, conversationId, runtime, pool };
 }
@@ -90,7 +90,6 @@ it('unlocks unified Agent capabilities (codemode, tool_search, MCP, standard too
     ...ASSISTANT_ONLY_TOOL_IDS,
   ]));
   expect(allNames).not.toContain('task_collaboration');
-  expect(allNames).not.toContain('publish_task_result');
   acquired.release();
 }, 20000);
 
@@ -116,7 +115,7 @@ it('rebuilds a pooled runner when scope switches between ordinary and Personal a
 
 it('filters injected Personal and Task tools from ordinary runners and evicts Task tools after reassignment', async () => {
   const f = await fixture();
-  const taskTools = ['task_collaboration', 'publish_task_result'];
+  const taskTools = ['task_collaboration'];
   const ordinary = await f.pool.acquire(f.params);
   expect(ordinary.session.getAllTools().some(tool => tool.name.startsWith('personal_') || taskTools.includes(tool.name))).toBe(false);
   ordinary.release();
@@ -152,12 +151,12 @@ it('rebuilds a cached Agent when its ordinary conversation becomes a Task execut
     repository.activateExecutionSession({ taskId: task.id, conversationId, agentId: 'main' });
     const active = manager.getOrCreateAgent(conversationId);
     expect(active).not.toBe(ordinary);
-    expect(active.state.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['task_collaboration', 'publish_task_result']));
+    expect(active.state.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['task_collaboration']));
     expect(manager.getOrCreateAgent(conversationId)).toBe(active);
     repository.activateExecutionSession({ taskId: task.id, conversationId: createConversation({ agentId: 'main' }).key, agentId: 'main' });
     const superseded = manager.getOrCreateAgent(conversationId);
     expect(superseded).not.toBe(active);
-    expect(superseded.state.tools.some(tool => ['task_collaboration', 'publish_task_result'].includes(tool.name))).toBe(false);
+    expect(superseded.state.tools.some(tool => ['task_collaboration'].includes(tool.name))).toBe(false);
   } finally { manager.dispose(); }
 }, 15000);
 

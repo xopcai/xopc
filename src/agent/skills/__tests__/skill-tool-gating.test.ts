@@ -25,7 +25,7 @@ function skillWithConditions(c: SkillToolConditions, name = 's'): Skill {
 describe('toolsetsSatisfiedByTools', () => {
   it('marks web when all web tools exist', () => {
     const s = toolsetsSatisfiedByTools(
-      new Set(['web_search', 'web_fetch', 'web_extract', 'read_file']),
+      new Set(['web_search', 'web_fetch', 'read_file']),
     );
     expect(s.has('web')).toBe(true);
   });
@@ -79,7 +79,7 @@ describe('skillVisibleForRegisteredTools', () => {
     expect(
       skillVisibleForRegisteredTools(
         sk,
-        new Set(['web_search', 'web_fetch', 'web_extract']),
+        new Set(['web_search', 'web_fetch']),
       ),
     ).toBe(true);
   });

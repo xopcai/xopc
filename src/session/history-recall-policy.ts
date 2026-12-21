@@ -1,5 +1,5 @@
 import type { Config } from '../config/schema.js';
-import type { CaptureScopeContext } from '../user-model/capture/executor.js';
+import type { CaptureScopeContext } from '../user-model/domain.js';
 import { canonicalWorkspacePath } from '../projects/workspace-project.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { getSessionConfig } from '../storage/sqlite/config-repository.js';

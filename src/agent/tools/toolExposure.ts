@@ -7,13 +7,13 @@ import { getXopcToolMetadata, setXopcToolMetadata } from '../embedded/tool-metad
 export const EAGER_CORE_TOOLS: ReadonlySet<string> = new Set([
   'read_file', 'write_file', 'apply_patch', 'grep', 'find', 'list_dir', 'exec_command',
   // High-frequency web, document, and clarification tools stay eager.
-  'web_search', 'web_fetch', 'web_extract', 'read_media', 'clarify',
+  'web_search', 'web_fetch', 'clarify',
   // Instruction readers & direct setup bootstrap on-demand discovery without loading all schemas.
   'skill_view', 'skills_list', 'mcp_setup',
   // Active Memory 2.0 recall stays eager; legacy SQLite memory tools are deferred.
   'memory_search',
   'delegate_task', 'delegate_subagent', 'wait_async',
-  'publish_artifacts', 'task_collaboration', 'publish_task_result',
+  'publish_artifacts', 'task_collaboration',
 ]);
 
 const AGENT_EAGER_TOOLS: Readonly<Record<string, ReadonlySet<string>>> = {

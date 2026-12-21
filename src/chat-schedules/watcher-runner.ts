@@ -179,6 +179,44 @@ export function createWatcherReadOnlyMcpGuard(): ExtensionFactory {
   };
 }
 
+async function runStandaloneWatcherAgent(params: {
+  systemPrompt: string;
+  userPrompt: string;
+  model: Model<Api>;
+  tools: AgentTool<any, any>[];
+  conversationId: string;
+  operation: 'chat_schedule.watch' | 'chat_schedule.draft';
+  timeoutMs: number;
+}): Promise<string> {
+  const providerStreamFn = createExtensionAwareStreamFn();
+  const agent = new Agent({
+    initialState: {
+      systemPrompt: params.systemPrompt,
+      model: params.model,
+      thinkingLevel: 'off' as ThinkingLevel,
+      tools: params.tools,
+      messages: [],
+    },
+    streamFn: (m, ctx, options) => trackAiUsageStream(
+      m,
+      { operation: params.operation, conversationId: params.conversationId },
+      () => providerStreamFn(m, ctx, options),
+    ),
+    getApiKey: (provider: string) => resolveProviderApiKeySync(provider) ?? getApiKeySync(provider) ?? '',
+  });
+  await withModelUsageOrigin('background', () =>
+    runAgentTurnWithTimeout(agent, async () => {
+      await agent.prompt({
+        role: 'user',
+        content: params.userPrompt,
+        timestamp: Date.now(),
+      });
+      await agent.waitForIdle();
+    }, params.timeoutMs),
+  );
+  return lastAssistantText(agent.state.messages).trim();
+}
+
 async function runWatcherWithReadOnlyMcp(params: {
   mcp: NativeMcpConfig;
   workspace: string;
@@ -442,34 +480,15 @@ export async function runSidecarWatcherCheck(params: {
       throw err;
     }
   } else {
-    const providerStreamFn = createExtensionAwareStreamFn();
-    const watcherAgent = new Agent({
-      initialState: {
-        systemPrompt: WATCHER_SYSTEM_PROMPT,
-        model,
-        thinkingLevel: 'off' as ThinkingLevel,
-        tools,
-        messages: [],
-      },
-      streamFn: (m, ctx, options) => trackAiUsageStream(
-        m,
-        { operation: 'chat_schedule.watch', conversationId: schedule.conversationId },
-        () => providerStreamFn(m, ctx, options),
-      ),
-      getApiKey: (provider: string) => resolveProviderApiKeySync(provider) ?? getApiKeySync(provider) ?? '',
+    fallbackText = await runStandaloneWatcherAgent({
+      systemPrompt: WATCHER_SYSTEM_PROMPT,
+      userPrompt,
+      model,
+      tools,
+      conversationId: schedule.conversationId,
+      operation: 'chat_schedule.watch',
+      timeoutMs: WATCHER_TIMEOUT_MS,
     });
-
-    await withModelUsageOrigin('background', () =>
-      runAgentTurnWithTimeout(watcherAgent, async () => {
-        await watcherAgent.prompt({
-          role: 'user',
-          content: userPrompt,
-          timestamp: Date.now(),
-        });
-        await watcherAgent.waitForIdle();
-      }, WATCHER_TIMEOUT_MS),
-    );
-    fallbackText = lastAssistantText(watcherAgent.state.messages).trim();
   }
 
   if (reported) return reported;
@@ -552,56 +571,39 @@ export async function draftScheduleFromNaturalLanguageWithMeta(params: {
   }
 
   const conversationSnippet = readRecentConversationSnippet(conversationId, 4);
-  const providerStreamFn = createExtensionAwareStreamFn();
-  const parserAgent = new Agent({
-    initialState: {
-      systemPrompt: [
-        'Extract a reliable, production-grade sidecar watch schedule from the user request and recent conversation context.',
-        'Return ONLY valid JSON (no markdown fences) matching:',
-        '{',
-        '  "mode": "watch" | "direct",',
-        '  "intervalMinutes": number (>= 1, default 15) OR null if cron is used,',
-        '  "cron": string | null,',
-        '  "watchPrompt": "concise, natural, human-readable check description shown directly in the user UI (exact PR/file/target, ignore self-replies, clear conditions for notifying or merging; NO internal jargon like noop/dispatch/[BRANCH:...]/nextState)",',
-        '  "prompt": "concise, human-readable instruction sent to the main chat when triggered (keep any /skill:<name> at the very start; NO internal tool syntax like chat_schedule action=stop or [BRANCH:...])",',
-        '  "stopCondition": "short, objectively verifiable natural-language stop condition" | null,',
-        '  "expiresInHours": number | null, // optional bounded duration in hours if the user mentions one (e.g. "2小时后停止" -> 2)',
-        '  "missingDetails": string[] // short user-facing strings (matching user language) for critical info NOT found in prompt/context (e.g. missing PR number/URL, ambiguous auto-merge gate). Empty array [] if everything is clear.',
-        '}',
-        'Rules:',
-        '- Default mode is "watch" unless the user explicitly wants a fixed reminder sent regardless of external changes.',
-        '- Never turn vague "if no issues, merge" into an unguarded merge: default the watchPrompt merge gate to explicit Approval + CI green + zero unresolved review comments, and add a short item in missingDetails so the user confirms that gate before enabling.',
-      ].join('\n'),
-      model,
-      thinkingLevel: 'off' as ThinkingLevel,
-      tools: [],
-      messages: [],
-    },
-    streamFn: (m, ctx, options) => trackAiUsageStream(
-      m,
-      { operation: 'chat_schedule.draft', conversationId },
-      () => providerStreamFn(m, ctx, options),
-    ),
-    getApiKey: (provider: string) => resolveProviderApiKeySync(provider) ?? getApiKeySync(provider) ?? '',
-  });
+  const draftSystemPrompt = [
+    'Extract a reliable, production-grade sidecar watch schedule from the user request and recent conversation context.',
+    'Return ONLY valid JSON (no markdown fences) matching:',
+    '{',
+    '  "mode": "watch" | "direct",',
+    '  "intervalMinutes": number (>= 1, default 15) OR null if cron is used,',
+    '  "cron": string | null,',
+    '  "watchPrompt": "concise, natural, human-readable check description shown directly in the user UI (exact PR/file/target, ignore self-replies, clear conditions for notifying or merging; NO internal jargon like noop/dispatch/[BRANCH:...]/nextState)",',
+    '  "prompt": "concise, human-readable instruction sent to the main chat when triggered (keep any /skill:<name> at the very start; NO internal tool syntax like chat_schedule action=stop or [BRANCH:...])",',
+    '  "stopCondition": "short, objectively verifiable natural-language stop condition" | null,',
+    '  "expiresInHours": number | null, // optional bounded duration in hours if the user mentions one (e.g. "2小时后停止" -> 2)',
+    '  "missingDetails": string[] // short user-facing strings (matching user language) for critical info NOT found in prompt/context (e.g. missing PR number/URL, ambiguous auto-merge gate). Empty array [] if everything is clear.',
+    '}',
+    'Rules:',
+    '- Default mode is "watch" unless the user explicitly wants a fixed reminder sent regardless of external changes.',
+    '- Never turn vague "if no issues, merge" into an unguarded merge: default the watchPrompt merge gate to explicit Approval + CI green + zero unresolved review comments, and add a short item in missingDetails so the user confirms that gate before enabling.',
+  ].join('\n');
 
   try {
-    await withModelUsageOrigin('background', () =>
-      runAgentTurnWithTimeout(parserAgent, async () => {
-        const promptLines = [
-          `User request: ${trimmed}`,
-          ...(attachedContextLines.length > 0 ? ['', 'Attached references:', ...attachedContextLines] : []),
-          ...(conversationSnippet ? ['', 'Recent conversation context:', conversationSnippet] : []),
-        ];
-        await parserAgent.prompt({
-          role: 'user',
-          content: promptLines.join('\n'),
-          timestamp: Date.now(),
-        });
-        await parserAgent.waitForIdle();
-      }, DRAFT_TIMEOUT_MS),
-    );
-    const raw = lastAssistantText(parserAgent.state.messages).trim();
+    const promptLines = [
+      `User request: ${trimmed}`,
+      ...(attachedContextLines.length > 0 ? ['', 'Attached references:', ...attachedContextLines] : []),
+      ...(conversationSnippet ? ['', 'Recent conversation context:', conversationSnippet] : []),
+    ];
+    const raw = await runStandaloneWatcherAgent({
+      systemPrompt: draftSystemPrompt,
+      userPrompt: promptLines.join('\n'),
+      model,
+      tools: [],
+      conversationId,
+      operation: 'chat_schedule.draft',
+      timeoutMs: DRAFT_TIMEOUT_MS,
+    });
     const jsonText = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
     const parsed = JSON.parse(jsonText) as {
       mode?: unknown;

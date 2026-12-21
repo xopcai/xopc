@@ -4,17 +4,16 @@ import {
   type ProductDeliveryEnvelope,
 } from '@xopcai/gateway-contract';
 
-import type { AvailabilityCheck } from '../../agent-matching/service.js';
 import type { AutomationService } from '../../automations/index.js';
 import type { CalendarService } from '../../calendar/index.js';
 import type { BrowserSetupService } from '../../browser/setup/service.js';
-import type { CapabilityContext } from '../../capabilities/runtime/dispatcher.js';
+import type { CapabilityContext, CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
 import type { ChatPreviewService } from '../../chat-previews/index.js';
 import type { Config } from '../../config/schema.js';
 import type { LocalAppService } from '../../local-apps/index.js';
 import type { NotesService } from '../../notes/index.js';
 import type { ProjectService } from '../../projects/index.js';
-import type { SelfConfigService, UnifiedSetupSceneService } from '../../self-config/index.js';
+import type { SelfConfigService } from '../../self-config/index.js';
 import { getSessionMetadata } from '../../storage/sqlite/index.js';
 import type { TaskApplicationService } from '../../tasks/task-application-service.js';
 import type { McpConversationSetup } from '../mcp/conversation-setup.js';
@@ -47,8 +46,15 @@ export interface XopcUseToolInput {
   dryRun?: boolean;
 }
 
+export interface ToolAvailabilityCheck {
+  condition: string;
+  state: 'verified' | 'blocked';
+  reasonCode: string;
+  detail: string;
+}
+
 export interface XopcUseToolDeps {
-  getAgentToolAvailability?: (agentId: string, tool: string) => AvailabilityCheck;
+  getAgentToolAvailability?: (agentId: string, tool: string) => ToolAvailabilityCheck;
   canConfigureFromConversation?: () => boolean;
   canShowMcpSetupCard?: () => boolean;
   canRequestWeixinMcpSetup?: () => boolean;
@@ -56,7 +62,6 @@ export interface XopcUseToolDeps {
   getBrowserSetupService?: () => BrowserSetupService | undefined;
   getMcpSetupService?: () => McpConversationSetup | undefined;
   getSelfConfigService?: () => SelfConfigService | undefined;
-  getSetupSceneService?: () => UnifiedSetupSceneService | undefined;
   authorizeCapability?: CapabilityContext['authorize'];
   getWorkspace?: () => string;
   getConfig?: () => Config | undefined;
@@ -73,6 +78,7 @@ export interface XopcUseToolDeps {
   dispatchTaskRuns?: () => void;
   retryTask?: AgentServiceConfig['retryTask'];
   onAgentCatalogMutate?: () => void;
+  getDispatcher?: () => CapabilityDispatcher;
 }
 
 export type XopcUseDetails = {

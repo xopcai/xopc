@@ -86,7 +86,7 @@ describe('prompt tool capability boundaries', () => {
     expect(withoutAsync).not.toContain('delegate_subagent');
 
     const withAsync = buildSystemPrompt('/ws', {
-      toolNames: ['read_file', 'exec_command', 'managed_job', 'delegate_subagent', 'wait_async'],
+      toolNames: ['read_file', 'exec_command', 'delegate_subagent', 'wait_async'],
     });
     expect(withAsync).toContain('Run independent calls in parallel');
     expect(withAsync).toContain('`background: true`');

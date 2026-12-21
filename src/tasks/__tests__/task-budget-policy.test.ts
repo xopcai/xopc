@@ -78,15 +78,15 @@ describe('TaskBudgetPolicy', () => {
     const handoffPrompt = budget.policy.takeContinuationMessage?.();
     expect(handoffPrompt).toContain('80%');
     expect(handoffPrompt).toContain('cost');
-    // Exploratory tool is blocked, while publish_task_result is still allowed before handoff request starts
+    // Exploratory tool is blocked, while publish_artifacts is still allowed before handoff request starts
     const blocked = await budget.policy.beforeToolCall(toolContext('web_search'));
     expect(blocked?.block).toBe(true);
-    expect(await budget.policy.beforeToolCall(toolContext('publish_task_result'))).toBeUndefined();
+    expect(await budget.policy.beforeToolCall(toolContext('publish_artifacts'))).toBeUndefined();
 
     // Handoff model request is allowed once
     expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
-    // During the handoff turn itself, publish_task_result is still allowed (up to bounded finalize calls)
-    expect(await budget.policy.beforeToolCall(toolContext('publish_task_result'))).toBeUndefined();
+    // During the handoff turn itself, publish_artifacts is still allowed (up to bounded finalize calls)
+    expect(await budget.policy.beforeToolCall(toolContext('publish_artifacts'))).toBeUndefined();
     // Completing the handoff turn stops the run with stopReason = limit
     expect(budget.policy.shouldStopAfterTurn(turnContext(false))).toBe(true);
     expect(budget.policy.stopReason?.()).toBe('limit');
@@ -288,6 +288,6 @@ describe('TaskBudgetPolicy', () => {
     expect(budget.policy.takeContinuationMessage?.()).toContain('loop_stalled');
 
     expect((await budget.policy.beforeToolCall(toolContext('exec_command')))?.block).toBe(true);
-    expect(await budget.policy.beforeToolCall(toolContext('publish_task_result'))).toBeUndefined();
+    expect(await budget.policy.beforeToolCall(toolContext('publish_artifacts'))).toBeUndefined();
   });
 });

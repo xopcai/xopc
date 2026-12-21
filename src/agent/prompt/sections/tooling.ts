@@ -21,7 +21,6 @@ const CORE_TOOL_ORDER = [
   'update_plan',
   'web_search',
   'web_fetch',
-  'web_extract',
   'browser',
   'browser_use',
   'send_message',
@@ -43,7 +42,6 @@ const CORE_TOOL_ORDER = [
   'clarify',
   'request_secret',
   'text_to_speech',
-  'image',
   'image_generation',
   'video_draft',
   'music_generation',
@@ -51,17 +49,16 @@ const CORE_TOOL_ORDER = [
 ] as const;
 
 const CORE_TOOL_SUMMARIES: Record<string, string> = {
-  read_file: 'Read targeted file contents before editing',
+  read_file: 'Read workspace files, attachments (media://), documents (PDF/Office), and images',
   write_file: 'Create new files or complete rewrites',
   apply_patch: 'Apply source edits (`*** Begin Patch` ... `*** End Patch`)',
   grep: 'Search file contents',
   find: 'Find files by glob pattern',
   list_dir: 'List directory contents',
-  exec_command: 'Run tests, checks, builds, and safe inspection commands',
+  exec_command: 'Run commands and manage background jobs (status/wait/stdin/resize/list/cancel)',
   update_plan: 'Track the current multi-step plan',
   web_search: 'Search the web for facts and static docs',
-  web_fetch: 'Fetch readable content from a static URL',
-  web_extract: 'Extract structured content from a static URL',
+  web_fetch: 'Fetch readable or structured content (optional instruction) from a static URL',
   browser: 'Run Playwright JavaScript (`page`, `vault`, `user`, `state`) in the live browser',
   browser_use: 'Operate the selected live browser or bound tab',
   send_message: 'Send messages to the current or configured channel',
@@ -85,7 +82,6 @@ const CORE_TOOL_SUMMARIES: Record<string, string> = {
   clarify: 'Ask a blocking clarification question',
   request_secret: 'Request credentials via Secret Request Card (never in plain chat)',
   text_to_speech: 'Send a standalone voice message',
-  image: 'Analyze an image with vision model',
   image_generation: 'Generate or revise images',
   music_generation: 'Create songs/music asynchronously in this conversation',
   video_draft: 'Prepare/revise a video draft for confirmation',
@@ -205,7 +201,6 @@ export function buildToolingSection(params: {
   if (hasWaitAsync) {
     const asyncSources = [
       hasExec ? `yielded \`${execToolName}\`` : '',
-      availableTools.has('managed_job') ? `\`${resolveToolName('managed_job')}\`` : '',
       hasDelegate ? `background \`${delegateToolName}\`` : '',
     ].filter(Boolean);
     const sourcePhrase = asyncSources.length > 0 ? asyncSources.join(', ') : 'background handles';

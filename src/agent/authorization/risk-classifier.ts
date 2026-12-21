@@ -85,7 +85,9 @@ function isPathInsideWorkspace(targetPath: string, workspaceRoot?: string): bool
 export function readShellAction(toolName: string, args: unknown): { command: string; cwd?: string } | undefined {
   const record = args && typeof args === 'object' ? args as Record<string, unknown> : {};
   const cwd = typeof record.cwd === 'string' ? record.cwd.trim() || undefined : undefined;
-  if (toolName === 'exec_command' && typeof record.cmd === 'string') return { command: record.cmd, cwd };
+  if (toolName === 'exec_command' && (record.action === undefined || record.action === 'run') && typeof record.cmd === 'string') {
+    return { command: record.cmd, cwd };
+  }
   if (toolName === 'managed_job' && record.action === 'start' && typeof record.command === 'string') {
     return { command: record.command, cwd };
   }
@@ -171,7 +173,7 @@ export function classifyToolAction(params: {
   if (shell) {
     return classifyShellCommand(toolName, shell.command, shell.cwd, workspaceRoot);
   }
-  if (toolName === 'managed_job') {
+  if (toolName === 'exec_command' || toolName === 'managed_job') {
     if (record.action === 'stdin') {
       return {
         tier: 'tier2_local_command',
@@ -181,6 +183,13 @@ export function classifyToolAction(params: {
     }
     if (['list', 'status', 'wait'].includes(String(record.action))) {
       return { tier: 'tier0_read', summary: 'Inspect a managed job' };
+    }
+    if (record.action === 'cancel' || record.action === 'resize') {
+      return {
+        tier: 'tier1_safe',
+        summary: record.action === 'cancel' ? 'Cancel a running command' : 'Resize a running terminal',
+        target: typeof record.jobId === 'string' ? record.jobId : undefined,
+      };
     }
   }
   if (toolName === 'worktree_delivery') {

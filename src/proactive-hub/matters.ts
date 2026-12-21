@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { WebsiteBlocklistConfig } from '../agent/tools/url-safety.js';
+import { assertUrlSafe, checkWebsiteBlocklist, type WebsiteBlocklistConfig } from '../agent/tools/url-safety.js';
 import { DurableState } from '../storage/sqlite/durable-state.js';
 import { createLogger } from '../utils/logger.js';
 import {
@@ -9,13 +9,6 @@ import {
   patchProactiveSubscription,
 } from './repository.js';
 import type { ProactiveRouteHint } from './types.js';
-import {
-  createOrReuseWebWatch,
-  deleteWebWatch,
-  getWebWatch,
-  patchWebWatch,
-  type WebWatchDeliveryMode,
-} from './web-watch.js';
 
 const log = createLogger('ProactiveHub:Matters');
 
@@ -105,16 +98,7 @@ function normalizeTitleKey(text: string): string {
 function syncMatterBindingsEnabled(ownerId: string, bindings: readonly MatterBinding[], enabled: boolean, now: number): void {
   const subs = listProactiveSubscriptions(ownerId);
   for (const binding of bindings) {
-    if (binding.kind === 'web_url') {
-      const watch = getWebWatch(ownerId, binding.watchId);
-      if (watch && watch.enabled !== enabled) {
-        try {
-          patchWebWatch(ownerId, watch.id, { expectedRevision: watch.revision, enabled }, now);
-        } catch (err) {
-          log.debug({ err, watchId: watch.id }, 'Skipped syncing matter web watch');
-        }
-      }
-    } else if (binding.kind === 'event_source') {
+    if (binding.kind === 'event_source') {
       const sub = subs.find(item => item.id === binding.subscriptionId);
       if (sub && sub.enabled !== enabled) {
         try {
@@ -143,7 +127,6 @@ function provisionBindings(params: {
 }): { bindings: MatterBinding[]; createdWatchIds: string[] } {
   const bindings: MatterBinding[] = [];
   const createdWatchIds: string[] = [];
-  const webDelivery: WebWatchDeliveryMode = params.deliveryPreference === 'chat' ? 'immediate' : 'triage';
   const subRoute: ProactiveRouteHint = params.deliveryPreference === 'chat' ? 'force_scout' : 'triage';
 
   if (params.taskId?.trim()) {
@@ -156,22 +139,18 @@ function provisionBindings(params: {
   for (const rawUrl of (params.urls ?? []).slice(0, 4)) {
     const trimmed = rawUrl.trim();
     if (!trimmed) continue;
-    const { outcome, watch } = createOrReuseWebWatch({
-      ownerId: params.ownerId,
-      url: trimmed,
-      title: params.title,
-      condition: params.notifyWhen,
-      deliveryMode: webDelivery,
-      intervalMs: Math.min(params.intervalMs, 60 * 60_000),
-      projectId: params.projectId,
-      blocklist: params.blocklist,
-    }, params.now);
-    if (outcome === 'created') createdWatchIds.push(watch.id);
+    assertUrlSafe(trimmed);
+    const blocked = checkWebsiteBlocklist(trimmed, params.blocklist);
+    if (blocked) {
+      throw new Error(blocked.message);
+    }
+    const watchId = `url-${randomUUID().slice(0, 12)}`;
+    createdWatchIds.push(watchId);
     bindings.push({
       kind: 'web_url',
-      watchId: watch.id,
-      url: watch.url,
-      label: watch.title,
+      watchId,
+      url: trimmed,
+      label: params.title.slice(0, 80),
     });
   }
 
@@ -533,9 +512,7 @@ export function deleteMatter(ownerId: string, matterId: string, now = Date.now()
   const current = store.get(matterId);
   if (!current) return false;
   for (const binding of current.bindings) {
-    if (binding.kind === 'web_url') {
-      deleteWebWatch(ownerId, binding.watchId, now);
-    } else if (binding.kind === 'event_source') {
+    if (binding.kind === 'event_source') {
       const sub = listProactiveSubscriptions(ownerId).find(s => s.id === binding.subscriptionId);
       if (sub && sub.enabled) {
         try {

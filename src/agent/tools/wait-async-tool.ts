@@ -21,7 +21,7 @@ const WaitAsyncSchema = Type.Object({
   })),
   handleIds: Type.Optional(Type.Array(Type.String({ minLength: 1 }), {
     maxItems: 32,
-    description: 'Specific handle IDs (from background exec_command, managed_job, or background delegate_subagent). Omit on wait/list to target all handles in this conversation.',
+    description: 'Specific handle IDs (from background exec_command or background delegate_subagent). Omit on wait/list to target all handles in this conversation.',
   })),
   wakeOn: Type.Optional(Type.Union([
     Type.Literal('any'),
@@ -87,7 +87,7 @@ export function createWaitAsyncTool(
     name: 'wait_async',
     label: 'Wait for Async Handles',
     description: [
-      'Event-driven wait, status inspection, listing, and cancellation for background handles (yielded exec_command, managed_job, and background delegate_subagent runs).',
+      'Event-driven wait, status inspection, listing, and cancellation for background handles (yielded exec_command and background delegate_subagent runs).',
       'Call without arguments or with handleIds when you have no other independent work left and want to pause until background work finishes.',
       'Returns immediately when a handle finishes, when the user steers, or when timeoutSeconds elapses.',
     ].join(' '),

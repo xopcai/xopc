@@ -9,23 +9,18 @@ import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { createDelegateTaskTool } from '../../agent/tools/delegate-task-tool.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { AssistantPromptContext } from '../../assistant/prompt-context.js';
-import { enqueueAssistantReply, AssistantReplyComposer } from '../../assistant/reply-composer.js';
 import { assistantAgentId, assistantConversationId } from '../../assistant/repository.js';
-import * as resultReader from '../result-reader/result-reader.js';
 import * as modelCalls from '../../providers/model-call.js';
 import * as providers from '../../providers/index.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
-import { closeXopcDatabase, getSqliteDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
-import { claimNextSessionInput, finishSessionInputRun, insertSessionInput } from '../../storage/sqlite/session-input-repository.js';
+import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
+import { claimNextSessionInput, insertSessionInput } from '../../storage/sqlite/session-input-repository.js';
 import { appendTranscriptEntry, loadTranscriptRowsForSession } from '../../storage/sqlite/transcript-repository.js';
-import { TaskAllocationRepository } from '../task-allocation-repository.js';
-import { TaskAllocationDispatcher } from '../task-allocation-service.js';
 import { TaskApplicationService } from '../task-application-service.js';
 import { TaskCollaborationDelivery } from '../task-collaboration-delivery.js';
 import { TaskCollaborationRepository } from '../task-collaboration-repository.js';
 import { TaskConversationRepository } from '../task-conversation-repository.js';
 import { taskConversationSummary } from '../task-conversation-summary.js';
-import { assertTaskExecutorReady } from '../task-execution-capabilities.js';
 import { clearTaskLiveActivity } from '../task-live-activity.js';
 import { TaskRepository } from '../task-repository.js';
 import { TaskResultDeliveryRepository } from '../task-result-delivery-repository.js';
@@ -46,7 +41,6 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
   const createdTaskIds: string[] = [];
 
   beforeEach(() => {
-    vi.spyOn(resultReader, 'warmTaskResult').mockImplementation(() => {});
     vi.spyOn(providers, 'resolveModel').mockReturnValue({ provider: 'openai', id: 'test', api: 'openai-responses' } as never);
     vi.spyOn(providers, 'isProviderConfiguredSync').mockReturnValue(true);
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-personal-fast-followup-'));
@@ -145,25 +139,8 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
     const subJson = parseToolJson<{ taskId?: string; task?: { id: string } }>(sub);
     const taskId = (subJson.taskId ?? subJson.task?.id)!;
     createdTaskIds.push(taskId);
-
-    const allocator = new TaskAllocationDispatcher({
-      context: () => ({
-        ownAgentId: ownerAgentId,
-        getAgentToolAvailability: (_agentId, toolName) => ({
-          condition: `tool:${toolName}`,
-          state: 'verified',
-          reasonCode: 'registered',
-        }),
-      }),
-      wake: vi.fn(),
-    });
-    allocator.dispatch();
-    await vi.waitFor(() => expect(new TaskAllocationRepository().summary(taskId)?.status).toBe('assigned'));
-    allocator.stop();
     expect(modelSpy).not.toHaveBeenCalled();
-
-    const allocation = new TaskAllocationRepository().summary(taskId);
-    expect(allocation).toMatchObject({ status: 'assigned', selectedAgentId: 'analyst' });
+    expect(new TaskRepository().require(taskId).delegateAgentId).toBe('analyst');
 
     const runRepo = new TaskRunRepository();
     const claimed = runRepo.claimNext({ owner: 'worker-slot', leaseMs: 60_000, executorKind: 'agent' })!;
@@ -222,41 +199,9 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
         text: expect.stringContaining('10 月销售额环比增长 18%'),
       }),
     ]));
-
-    // Tier 2: Omitted requestedAgentId -> deterministic allocation (0 LLM calls, no TaskRouter)
-    activateOriginInput('q3-workbook', '基于完整内置数据生成「Q3 销售汇总」可编辑工作簿＋一页简报。');
-    const q3Sub = await tool.execute('q3-submit', {
-      command: 'submit',
-      objective: '生成 Q3 销售汇总可编辑工作簿与一页简报',
-      useOriginalRequest: true,
-      requirements: { domain: 'data' },
-    });
-    const q3Json = parseToolJson<{ taskId?: string; task?: { id: string } }>(q3Sub);
-    const q3TaskId = (q3Json.taskId ?? q3Json.task?.id)!;
-    createdTaskIds.push(q3TaskId);
-
-    const deterministicAllocator = new TaskAllocationDispatcher({
-      context: () => ({
-        ownAgentId: ownerAgentId,
-        getAgentToolAvailability: (_agentId, toolName) => ({
-          condition: `tool:${toolName}`,
-          state: 'verified',
-          reasonCode: 'registered',
-        }),
-      }),
-      wake: vi.fn(),
-    });
-    deterministicAllocator.dispatch();
-    await vi.waitFor(() => expect(new TaskAllocationRepository().summary(q3TaskId)?.status).toBe('assigned'));
-    deterministicAllocator.stop();
-    expect(modelSpy).not.toHaveBeenCalled();
-    expect(new TaskAllocationRepository().summary(q3TaskId)).toMatchObject({
-      status: 'assigned',
-      selectedAgentId: 'analyst',
-    });
   });
 
-  it('handles unified follow_up across allocating, running, waiting, and completed warm-session states', async () => {
+  it('handles unified follow_up across running, waiting, and completed warm-session states', async () => {
     const dispatchTaskRuns = vi.fn();
     const tool = createDelegateTaskTool({
       getCurrentConversationId: () => conversationId,
@@ -264,41 +209,16 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
       dispatchTaskRuns,
     });
 
-    // 1. Allocating state: updates brief & resets blocked allocation
     activateOriginInput('init-1', '编写一段仓库日志统计脚本并总结异常。');
     const createdRes = await tool.execute('sub-1', {
       command: 'submit',
       objective: '日志统计与异常汇总',
       useOriginalRequest: true,
+      requirements: { requestedAgentId: 'coder' },
     });
     const createdJson = parseToolJson<{ taskId?: string; task?: { id: string } }>(createdRes);
     const taskId = (createdJson.taskId ?? createdJson.task?.id)!;
     createdTaskIds.push(taskId);
-    getSqliteDatabase()
-      .prepare("UPDATE task_allocations SET status = 'blocked', reason_code = 'router_question' WHERE task_id = ?")
-      .run(taskId);
-
-    activateOriginInput('fu-alloc', '日志目录在 /var/log/app，按小时统计。');
-    const allocFollowUp = parseToolJson(await tool.execute('fu-1', {
-      command: 'follow_up',
-      taskId,
-      instruction: '日志目录在 /var/log/app，按小时统计。',
-    }));
-    expect(allocFollowUp).toMatchObject({ ok: true, taskId, action: 'updated_allocation' });
-    expect(new TaskAllocationRepository().summary(taskId)?.status).toBe('pending');
-    expect(new TaskRepository().require(taskId).body).toContain('/var/log/app');
-
-    // Allocate & start worker session deterministically
-    const allocator = new TaskAllocationDispatcher({
-      context: () => ({
-        ownAgentId: ownerAgentId,
-        getAgentToolAvailability: (_id, name) => ({ condition: `tool:${name}`, state: 'verified', reasonCode: 'registered' }),
-      }),
-      wake: vi.fn(),
-    });
-    allocator.dispatch();
-    await vi.waitFor(() => expect(new TaskAllocationRepository().summary(taskId)?.status).toBe('assigned'));
-    allocator.stop();
 
     const runRepo = new TaskRunRepository();
     const run1Claimed = runRepo.claimNext({ owner: 'slot-1', leaseMs: 60_000, executorKind: 'agent' })!;
@@ -432,13 +352,8 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
       runId: run2.id,
       conversationId: warmWorker.key,
     });
-    // Preserves warm worker session transcript and passes capability preflight
+    // Preserves warm worker session transcript
     expect(loadTranscriptRowsForSession(warmWorker.key).length).toBeGreaterThan(0);
-    const assignedAgentId = typeof run2.executorRef.agentId === 'string' ? run2.executorRef.agentId : assignedExecutorId;
-    expect(() => assertTaskExecutorReady(taskId, conversationId, assignedAgentId, {
-      ownAgentId: ownerAgentId,
-      getAgentToolAvailability: (_id, name) => ({ condition: `tool:${name}`, state: 'verified', reasonCode: 'registered' }),
-    })).not.toThrow();
 
     const promptMessage = buildTaskRunMessage(
       new TaskRepository().require(taskId).contract!.objective,
@@ -448,89 +363,5 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
     );
     expect(promptMessage).toContain(`<task_follow_up task_id="${taskId}">`);
     expect(promptMessage).toContain('Top 5 表格');
-  });
-
-  it('does not abort active reply composition at 5s when idle, but falls back after 5s when busy', async () => {
-    activateOriginInput('reply-origin', '请总结三个季度的核心指标。');
-    finishSessionInputRun(conversationId, 'run:reply-origin', 'completed');
-
-    const tool = createDelegateTaskTool({
-      getCurrentConversationId: () => conversationId,
-      getCurrentAgentId: () => ownerAgentId,
-      dispatchTaskRuns: vi.fn(),
-    });
-    const created = await tool.execute('reply-create', {
-      command: 'submit',
-      requirements: { requestedAgentId: 'analyst' },
-      objective: '总结报告',
-      description: '汇总三个季度核心指标。',
-    });
-    const taskId = parseToolJson<{ task: { id: string } }>(created).task.id;
-    createdTaskIds.push(taskId);
-    await new TaskAllocationDispatcher({
-      context: () => ({
-        ownAgentId: ownerAgentId,
-        getAgentToolAvailability: (_id, name) => ({ condition: `tool:${name}`, state: 'verified', reasonCode: 'registered' }),
-      }),
-      wake: vi.fn(),
-    }).drain();
-    const run = new TaskRunRepository().getActiveRoot(taskId)!;
-    const worker = createConversation({ agentId: 'analyst' }, '/tmp');
-    new TaskConversationRepository().activateExecutionSession({
-      taskId,
-      runId: run.id,
-      agentId: 'analyst',
-      conversationId: worker.key,
-    });
-    const coord = TaskRunCoordinator.start({
-      runId: run.id,
-      context: {
-        runId: run.id,
-        taskId,
-        conversationId: worker.key,
-        agentId: 'analyst',
-        channel: 'webchat',
-        origin: 'task',
-        triggerKind: 'user',
-      },
-      fallbackObjective: '总结报告',
-    })!;
-    coord.finalize({
-      status: 'succeeded',
-      summary: '总结：核心指标全部达标。',
-      assistantText: '总结：核心指标全部达标。\n\n包含三个季度的完整对比明细与推导过程。',
-    });
-
-    const row = new TaskResultDeliveryRepository().pending(10).find(r => JSON.parse(r.payload_json).taskRunId === run.id)!;
-    expect(row).toBeTruthy();
-    const deliveryPayload = JSON.parse(row.payload_json);
-    enqueueAssistantReply({
-      delivery: deliveryPayload,
-      report: '总结：核心指标全部达标。\n\n包含三个季度的完整对比明细与推导过程。',
-      objective: '总结报告',
-    });
-    // Simulate in-flight reply composition that started 6.5s ago (> 5s busy threshold, < 12s timeoutMs)
-    getSqliteDatabase()
-      .prepare(`UPDATE task_result_deliveries
-        SET status = 'delivered', reply_status = 'generating',
-            reply_lease_token = 'active-lease', reply_lease_until = ?, created_at = ?
-        WHERE delivery_id = ?`)
-      .run(Date.now() + 10_000, Date.now() - 6_500, row.delivery_id);
-
-    const composer = new AssistantReplyComposer(async () => '总结：核心指标全部达标。', 12_000);
-    // 1. When conversation is idle & available, 6.5s in-flight composition must NOT be aborted!
-    await composer.drain(vi.fn(), () => true);
-    const stillGenerating = getSqliteDatabase()
-      .prepare('SELECT reply_status FROM task_result_deliveries WHERE delivery_id = ?')
-      .get(row.delivery_id) as { reply_status: string };
-    expect(stillGenerating.reply_status).toBe('generating');
-
-    // 2. When conversation becomes unavailable/busy (>5s), busy_fallback immediately rescues delivery!
-    await composer.drain(vi.fn(), () => false);
-    const rescued = getSqliteDatabase()
-      .prepare('SELECT reply_status, reply_text FROM task_result_deliveries WHERE delivery_id = ?')
-      .get(row.delivery_id) as { reply_status: string; reply_text: string };
-    expect(rescued.reply_status).toBe('delivered');
-    expect(rescued.reply_text).toContain('总结：核心指标全部达标');
   });
 });

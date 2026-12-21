@@ -4,7 +4,6 @@ import { listUnresolvedToolJournalEntries } from '../../storage/sqlite/tool-exec
 export const ACCEPTANCE_REPAIR_READ_TOOLS: ReadonlySet<string> = new Set([
   ...PURE_READ_ONLY_TOOLS,
   'task_collaboration',
-  'publish_task_result',
 ]);
 
 // A missing result can be retried only for tools with no external write operation.

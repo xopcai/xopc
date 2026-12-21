@@ -29,15 +29,11 @@ import { reconcileProactivityAutomation } from '../../proactive-hub/proactivity/
 import { ProactivityService, type ProactiveOutreachNotificationDetails } from '../../proactive-hub/proactivity/service.js';
 import { getAssistant, resolveAssistantOwnerId } from '../../assistant/repository.js';
 import {
-  CalendarTemporalSignalProducer,
   collectReadOnlyInvestigationContext,
   collectSignalReadOnlyContext,
-  LocalEnvironmentSignalProducer,
   MatterInvestigatorService,
   ProactiveHubService,
-  WebWatchSignalProducer,
   type ProactiveItem,
-  type WatchedFolderDescriptor,
 } from '../../proactive-hub/index.js';
 import type { ProjectService } from '../../projects/index.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
@@ -98,9 +94,6 @@ export interface GatewayProactiveAutomationDeps {
 export class GatewayProactiveAutomationCoordinator {
   readonly personalProactivity: ProactivityService;
   readonly proactiveHub: ProactiveHubService;
-  readonly localSignalProducer: LocalEnvironmentSignalProducer;
-  readonly calendarSignalProducer: CalendarTemporalSignalProducer;
-  readonly webWatchProducer: WebWatchSignalProducer;
   readonly matterInvestigator: MatterInvestigatorService;
 
   private connectorSupervisor: ConnectorSupervisor | null = null;
@@ -238,48 +231,9 @@ export class GatewayProactiveAutomationCoordinator {
       },
     });
 
-    this.localSignalProducer = new LocalEnvironmentSignalProducer({
-      ingestEvent: (event) => {
-        this.ingestAutomationEvent(event);
-      },
-      extraFolders: (): readonly WatchedFolderDescriptor[] => {
-        try {
-          return this.deps.projects
-            .list({ status: ['active', 'planned'], limit: 25 })
-            .items
-            .flatMap((project) => {
-              const dir = (project.effectiveWorkspaceRoot ?? project.workspaceRoot)?.trim();
-              if (!dir) return [];
-              return [{
-                id: `project:${project.id}`,
-                path: dir,
-                label: project.name,
-                projectId: project.id,
-              }];
-            });
-        } catch {
-          return [];
-        }
-      },
-    });
-
-    this.calendarSignalProducer = new CalendarTemporalSignalProducer({
-      ingestEvent: (event) => {
-        this.ingestAutomationEvent(event);
-      },
-    });
-
-    this.webWatchProducer = new WebWatchSignalProducer({
-      getConfig: () => this.deps.getConfig(),
-      ingestEvent: (event) => {
-        this.ingestAutomationEvent(event);
-      },
-    });
-
     this.matterInvestigator = new MatterInvestigatorService({
       getConfig: () => this.deps.getConfig(),
       isConversationAvailable,
-      webWatchProducer: this.webWatchProducer,
       onPublishEvent: (type, payload) => this.deps.emit(type, payload),
       onChatMessageDelivered: (conversationId, outreachId) => {
         this.deps.emit('session.transcript_updated', { key: conversationId, outreachId });
@@ -426,11 +380,6 @@ export class GatewayProactiveAutomationCoordinator {
     runId: string;
   }): { summary: string } {
     if (input.capability === 'proactivity.tick') {
-      this.localSignalProducer.scanOnce();
-      this.calendarSignalProducer.scanOnce();
-      void this.webWatchProducer.scanDue().catch((err) => {
-        log.debug({ err, phase: 'web_watch_scan' }, 'Deferred web watch scan');
-      });
       void this.matterInvestigator.scanDue().catch((err) => {
         log.debug({ err, phase: 'matter_scan' }, 'Deferred matter investigation scan');
       });

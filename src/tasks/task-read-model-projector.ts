@@ -11,7 +11,6 @@ import { taskRunResultKind } from '@xopcai/gateway-contract';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { isAssistantDelegatedTask } from '../assistant/repository.js';
 
-import { TaskAllocationRepository } from './task-allocation-repository.js';
 import { TaskRepository, type TaskAggregate } from './task-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
 import { resolveTaskLocale } from './task-language.js';
@@ -56,12 +55,7 @@ export class TaskReadModelProjector {
        LIMIT 1`,
     ).get(task.id));
 
-    const allocation = new TaskAllocationRepository().summary(task.id);
-    if (allocation && task.phase === 'closed' && allocation.status !== 'assigned') allocation.status = 'cancelled';
     const attention: TaskAttentionItem[] = [];
-    if (allocation && ['blocked', 'failed'].includes(allocation.status)) attention.push({
-      kind: allocation.status === 'failed' ? 'allocation_failed' : 'allocation_blocked',
-      summary: allocation.selectionReason ?? allocation.reasonCode ?? 'Allocation needs attention', sourceId: allocation.id });
     const internalQuestions = new Set<string>();
     for (const wait of waits) {
       if (wait.kind === 'external_event' && wait.condition.type === 'run_decision') {
@@ -110,14 +104,9 @@ export class TaskReadModelProjector {
       waits,
       hasIncompleteDependency,
     });
-    const allocating = allocation && ['pending', 'selecting'].includes(allocation.status);
     const hasResolvableWait = waits.some(wait => wait.condition.type !== 'connection' && wait.condition.type !== 'run_decision');
     const allowedCommands = this.allowedCommands(task, activeRun?.status, waits.length > 0, hasResolvableWait, paused)
-      .filter(command => !(allocation && allocation.status !== 'assigned' && command === 'start'))
       .filter(command => command !== 'start' || !hasIncompleteDependency);
-    if (allocation && ['blocked', 'failed'].includes(allocation.status) && task.phase !== 'closed' && !activeRun && !waits.length) {
-      allowedCommands.push('retry_allocation');
-    }
     const resultRow = getSqliteDatabase().prepare(`SELECT payload_json FROM task_result_deliveries WHERE task_run_id IN
       (SELECT run_id FROM task_runs WHERE task_id = ?) AND status IN ('pending','delivered','stale') ORDER BY created_at DESC, rowid DESC LIMIT 1`)
       .get(task.id) as { payload_json: string } | undefined;
@@ -128,10 +117,7 @@ export class TaskReadModelProjector {
     const unverifiedPersonalResult = personal && task.contract?.acceptancePolicy === 'verified_auto'
       && task.phase === 'review' && executionState === 'idle' && latestRun?.status === 'succeeded'
       && latestRun.contractVersion === task.latestContractVersion && this.#tasks.runPhaseUnchanged(task.id, latestRun.id);
-    const operationalState = unverifiedPersonalResult ? 'failed'
-      : task.phase !== 'closed' && !paused && !activeRun && waits.length === 0 && allocation
-      ? allocating ? 'allocating' : allocation.status === 'blocked' ? 'blocked' : allocation.status === 'failed' ? 'failed' : executionState
-      : executionState;
+    const operationalState = unverifiedPersonalResult ? 'failed' : executionState;
     const reviews = new TaskCriterionReviewRepository();
     const target = reviews.target(task);
     const workspaceBlocked = task.phase === 'review' && !reviews.workspaceVerified(task, target);
@@ -147,11 +133,9 @@ export class TaskReadModelProjector {
     const actionable = visibleAttention.length ? foreground : [];
     const personalAttention = actionable.find(item => item.kind === 'input_required' || item.kind === 'approval_required')
       ?? actionable.find(item => (item.kind === 'run_decision_required' && presentation.status === 'needsUser')
-      || (item.kind === 'run_failed' && preflightFailure)
-      || (item.kind === 'allocation_blocked' && allocation?.reasonCode === 'needs_input' && !board?.hasPendingMainQuestion(task.id)));
+      || (item.kind === 'run_failed' && preflightFailure));
     return {
       task,
-      allocation,
       operationalState,
       presentation,
       acceptanceTarget,
@@ -198,9 +182,6 @@ export class TaskReadModelProjector {
       if (failure?.sourceId) return { status: 'failed', reason: failure.summary,
         primaryAction: { type: commands.includes('start') && canRetryExecutor ? 'retry_run' : 'inspect_run', runId: failure.sourceId } };
     }
-    if (commands.includes('retry_allocation')) return { status: state === 'failed' ? 'failed' : 'blocked',
-      reason: attention.find(item => item.kind === 'allocation_failed' || item.kind === 'allocation_blocked')?.summary,
-      primaryAction: { type: 'retry_allocation' } };
     if (state === 'cancelled') {
       return {
         status: 'cancelled',

@@ -38,7 +38,7 @@ describe('AgentToolsFactory', () => {
   it('keeps core execution eager and preserves specialized capabilities through native discovery', () => {
     const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null });
     const tools = factory.createAllTools();
-    for (const name of ['read_file', 'write_file', 'exec_command', 'web_search', 'web_fetch', 'web_extract', 'read_media', 'clarify', 'memory_search']) {
+    for (const name of ['read_file', 'write_file', 'exec_command', 'web_search', 'web_fetch', 'clarify', 'memory_search']) {
       expect(getXopcToolMetadata(tools.find(tool => tool.name === name)!)?.exposure).not.toBe('deferred');
     }
     for (const name of ['browser', 'send_message', 'memory_write', 'memory_read', 'update_plan', 'session_status']) {
@@ -92,11 +92,11 @@ describe('AgentToolsFactory', () => {
       const command = await invoke('exec_command', { cmd: process.platform === 'win32' ? 'cd' : 'pwd', cwd: external });
       expect(command.details).toMatchObject({ status: 'success', cwd: await realpath(external).then(path => path.replaceAll('\\', '/')) });
 
-      const started = await invoke('managed_job', {
-        action: 'start', command: process.platform === 'win32' ? 'cd' : 'pwd', cwd: external,
+      const started = await invoke('exec_command', {
+        cmd: process.platform === 'win32' ? 'cd' : 'pwd', cwd: external, yieldTimeMs: 0,
       });
       expect(started.details).toHaveProperty('id');
-      const finished = await invoke('managed_job', { action: 'wait', jobId: started.details.id });
+      const finished = await invoke('exec_command', { action: 'wait', jobId: started.details.id });
       expect(finished.details).toMatchObject({ status: 'success', cwd: command.details.cwd });
 
       const inherited = await withDelegationScope({ tools, restrictToWorkspace: true },
@@ -164,7 +164,7 @@ describe('AgentToolsFactory', () => {
     catalog.create({ id: 'task-tools-denied', tools: { task_collaboration: { mode: 'deny' } },
       toolAllowlist: ['task_collaboration'] }, { ready: true });
     catalog.create({ id: 'task-tools-excluded', toolAllowlist: ['read_file'] }, { ready: true });
-    for (const name of ['task_collaboration', 'publish_task_result']) {
+    for (const name of ['task_collaboration']) {
       expect(factory.getAgentToolAvailability('main', name).state).toBe('verified');
       expect(factory.getAgentToolAvailability('task-tools-excluded', name).state).toBe('blocked');
       expect(factory.createCoreTools().some(tool => tool.name === name)).toBe(false);
@@ -194,7 +194,7 @@ describe('AgentToolsFactory', () => {
     const conversationId = createConversation({ agentId: 'main' }).key;
     const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null });
     const names = () => factory.createCoreTools({ conversationId }).map(tool => tool.name);
-    const taskTools = ['task_collaboration', 'publish_task_result'];
+    const taskTools = ['task_collaboration'];
     for (const name of taskTools) expect(names()).not.toContain(name);
     const task = new TaskRepository().create({ title: 'Tool boundary', objective: 'Verify execution tools' });
     new TaskConversationRepository().activateExecutionSession({ taskId: task.id, conversationId, agentId: 'main' });
@@ -215,7 +215,7 @@ describe('AgentToolsFactory', () => {
     const names = tools.map(tool => tool.name);
     expect(names).toEqual(expect.arrayContaining([
       'read_file', 'write_file', 'apply_patch', 'exec_command', 'list_dir', 'find', 'grep',
-      'read_media', 'web_search', 'web_fetch', 'xopc_use', 'clarify',
+      'web_search', 'web_fetch', 'xopc_use', 'clarify',
       'session_search', 'memory_write', 'memory_read', 'memory_search',
       'delegate_task', 'follow_up', 'inbox',
     ]));

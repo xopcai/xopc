@@ -10,10 +10,8 @@ import { getAutomationMcpSource, assertAutomationMcpSource } from '../mcp-source
 import { mcpConfigRevision } from '../../agent/mcp/connection-drafts.js';
 import type { Config } from '../../config/schema.js';
 import { afterSqliteCommit, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
-import {
-  computeNextAutomationRunAtMs,
-  timerDelayUntil,
-} from '../domain/schedule.js';
+import { computeNextAutomationRunAtMs } from '../domain/schedule.js';
+import { ScheduleTimerLoop } from '../../infra/schedule-timer.js';
 import type {
   Automation,
   AutomationArtifact,
@@ -120,9 +118,16 @@ export class AutomationService {
     },
     onDeadLetter: input => this.deps.onReliabilityAttention?.(input),
   });
-  private timer: TimerHandle | null = null;
-  private stopped = true;
-  private runningScheduler = false;
+  private readonly schedulerTimer = new ScheduleTimerLoop({
+    getNextRunAtMs: () => {
+      if (this.availableRunSlots() === 0) return null;
+      const next = listAutomations()
+        .filter((automation) => automation.enabled && automation.state.nextRunAtMs != null && !automation.state.runningRunId)
+        .toSorted((a, b) => (a.state.nextRunAtMs ?? 0) - (b.state.nextRunAtMs ?? 0))[0];
+      return next?.state.nextRunAtMs ?? null;
+    },
+    onTick: () => this.runDueSchedules(),
+  });
   private deps: AutomationDeps = {};
   private maxConcurrentRuns = DEFAULT_MAX_CONCURRENT_RUNS;
   private readonly activeRuns = new Map<string, AbortController>();
@@ -138,22 +143,17 @@ export class AutomationService {
 
   async initialize(options?: { maxConcurrentRuns?: number }): Promise<void> {
     this.maxConcurrentRuns = Math.max(1, Math.floor(options?.maxConcurrentRuns ?? DEFAULT_MAX_CONCURRENT_RUNS));
-    this.stopped = false;
     await this.recoverInterruptedRuns();
     pruneAutomationHistory();
     await this.recomputeNextRuns({ catchUp: true });
-    this.armTimer();
+    this.schedulerTimer.start();
     this.eventDispatcher.start();
     this.deliveryRouter.start();
     log.info('Automation service initialized');
   }
 
   async stop(): Promise<void> {
-    this.stopped = true;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
+    this.schedulerTimer.stop();
     await this.eventDispatcher.stop();
     for (const controller of this.activeRuns.values()) {
       controller.abort(new Error('Automation service stopped'));
@@ -615,56 +615,32 @@ export class AutomationService {
   }
 
   private armTimer(): void {
-    if (this.stopped) return;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    if (this.availableRunSlots() === 0) return;
-    const next = listAutomations()
-      .filter((automation) => automation.enabled && automation.state.nextRunAtMs != null && !automation.state.runningRunId)
-      .toSorted((a, b) => (a.state.nextRunAtMs ?? 0) - (b.state.nextRunAtMs ?? 0))[0];
-    if (!next?.state.nextRunAtMs) return;
-    this.timer = setTimeout(() => {
-      void this.onTimer();
-    }, timerDelayUntil(next.state.nextRunAtMs)) as TimerHandle;
-    this.timer.unref?.();
+    this.schedulerTimer.arm();
   }
 
-  private async onTimer(): Promise<void> {
-    if (this.stopped) return;
-    if (this.runningScheduler) {
-      this.armTimer();
-      return;
-    }
-    this.runningScheduler = true;
-    try {
-      const now = Date.now();
-      const due = listAutomations()
-        .filter(
-          (automation) =>
-            automation.enabled &&
-            automation.trigger.kind === 'schedule' &&
-            automation.state.nextRunAtMs != null &&
-            automation.state.nextRunAtMs <= now &&
-            !automation.state.runningRunId,
-        )
-        .slice(0, this.availableRunSlots());
-      await Promise.all(due.map((automation) => this.ingestTargetedTrigger(automation.id, {
-        id: `schedule:${automation.id}:${automation.state.nextRunAtMs}`,
-        type: 'automation.schedule.due',
-        source: 'scheduler',
-        subject: { kind: 'automation', id: automation.id },
-        correlationId: `schedule:${automation.id}:${automation.state.nextRunAtMs}`,
-        dedupeKey: `${automation.id}:${automation.state.nextRunAtMs}`,
-        trust: 'system',
-        payload: { automationId: automation.id, dueAtMs: automation.state.nextRunAtMs },
-        occurredAtMs: automation.state.nextRunAtMs,
-      })));
-    } finally {
-      this.runningScheduler = false;
-      this.armTimer();
-    }
+  private async runDueSchedules(): Promise<void> {
+    const now = Date.now();
+    const due = listAutomations()
+      .filter(
+        (automation) =>
+          automation.enabled &&
+          automation.trigger.kind === 'schedule' &&
+          automation.state.nextRunAtMs != null &&
+          automation.state.nextRunAtMs <= now &&
+          !automation.state.runningRunId,
+      )
+      .slice(0, this.availableRunSlots());
+    await Promise.all(due.map((automation) => this.ingestTargetedTrigger(automation.id, {
+      id: `schedule:${automation.id}:${automation.state.nextRunAtMs}`,
+      type: 'automation.schedule.due',
+      source: 'scheduler',
+      subject: { kind: 'automation', id: automation.id },
+      correlationId: `schedule:${automation.id}:${automation.state.nextRunAtMs}`,
+      dedupeKey: `${automation.id}:${automation.state.nextRunAtMs}`,
+      trust: 'system',
+      payload: { automationId: automation.id, dueAtMs: automation.state.nextRunAtMs },
+      occurredAtMs: automation.state.nextRunAtMs,
+    })));
   }
 
   private persistQueuedRun(automation: Automation, opts: { manual: boolean; event?: AutomationEvent }): AutomationRun {

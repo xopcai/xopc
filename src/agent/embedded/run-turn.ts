@@ -942,7 +942,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       const sideEffectLevel = classifyToolSideEffect(context.toolCall.name, context.args, metadata);
       const readOnly = sideEffectLevel === 'read_only';
       const repairPublication = ['acceptance_repair', 'model_failure'].includes(params.recoveryReason ?? '')
-        && ['publish_artifacts', 'publish_task_result'].includes(context.toolCall.name);
+        && context.toolCall.name === 'publish_artifacts';
       if (recoveringModel && !readOnly && !repairPublication && isXopcDatabaseOpen() && transcriptRuntime.persistent) {
         const recorded = findCompletedToolJournalEntry({
           conversationId,

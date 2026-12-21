@@ -574,21 +574,17 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/models/cloud-onboarding')?.id).toBe('models');
     expect(findAuthenticatedLazyRouteBundle('/api/models-cloud-onboarding')).toBeUndefined();
   });
-  it('maps user avatar and self-config / unified setup routes without capturing neighbors', () => {
+  it('maps user avatar and self-config routes without capturing retired setup scene paths', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/user-context/avatar')?.id).toBe('user-avatar');
     expect(findAuthenticatedLazyRouteBundle('/api/user-context/avatar-other')).toBeUndefined();
     for (const path of [
       '/api/self-config/inspect',
       '/api/self-config/changes',
       '/api/self-config/changes/chg-1/rollback',
-      '/api/setup/models',
-      '/api/setup/web_search',
-      '/api/setup/voice',
-      '/api/setup/channels',
     ]) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('self-config');
     }
-    expect(findAuthenticatedLazyRouteBundle('/api/setup/unknown')).toBeUndefined();
+    expect(findAuthenticatedLazyRouteBundle('/api/setup/models')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/self-config-other')).toBeUndefined();
   });
   it('maps personal Agent routes without catching neighboring paths', () => {

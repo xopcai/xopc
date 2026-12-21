@@ -8,7 +8,7 @@ import { TaskConversationRepository } from '../../tasks/task-conversation-reposi
 import { mcpDelegatedRunPrincipal, TaskRunRepository } from '../../tasks/task-run-repository.js';
 import { allowsReadOnlyRetryTool } from '../../tasks/task-retry-policy.js';
 
-export const TASK_EXECUTION_TOOL_IDS: readonly string[] = ['task_collaboration', 'publish_task_result'];
+export const TASK_EXECUTION_TOOL_IDS: readonly string[] = ['task_collaboration'];
 
 /** Only these product tools are exclusive to the Personal Agent permanent conversation. */
 export const ASSISTANT_ONLY_TOOL_IDS: ReadonlySet<string> = new Set([

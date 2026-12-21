@@ -16,7 +16,6 @@ import { getAutomationSetup } from '../../automations/configuration-conversation
 import { AutomationMcpSourceInput, prepareAutomationMcpSource } from '../../automations/mcp-source.js';
 import { CapabilityError, type CapabilityContext, type CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
 import {
-  isManagedSetupScene,
   type SelfConfigAvatarTarget,
   type SelfConfigDomain,
 } from '../../self-config/index.js';
@@ -178,37 +177,14 @@ export async function handleDirectAdminCommand(
 
   if (mode === 'setup') {
     const sceneRaw = trimString(args.scene);
-    if (!sceneRaw) return errorText('args.scene is required (models | web_search | voice | channels | browser | mcp).', details);
+    if (!sceneRaw) return errorText('args.scene is required (browser | mcp).', details);
     if (sceneRaw === 'browser') {
       return executeBrowserSetupCommand(command, args, dryRun, deps, details, 'Browser setup requires a Gateway conversation.');
     }
     if (sceneRaw === 'mcp') {
       return executeMcpSetupCommand(command, args, dryRun, deps, toolCallId, signal, details, false);
     }
-    if (!isManagedSetupScene(sceneRaw)) {
-      return errorText(`Unsupported setup scene "${sceneRaw}". Supported scenes: models, web_search, voice, channels, browser, mcp.`, details);
-    }
-    const setupScenes = deps.getSetupSceneService?.();
-    const conversationId = deps.getCurrentConversationId?.();
-    const agentId = deps.getCurrentAgentId?.() ?? 'main';
-    if (!setupScenes || !conversationId) {
-      return errorText(`Guided setup for "${sceneRaw}" requires an active Gateway conversation.`, details);
-    }
-    if (deps.authorizeCapability && !(await deps.authorizeCapability(`xopc.setup.${sceneRaw}.${command}`, args))) {
-      return errorText('Setup access denied', details);
-    }
-    try {
-      const result = await setupScenes.command(
-        sceneRaw,
-        command,
-        args,
-        { conversationId, agentId, canConfigure: deps.canConfigureFromConversation?.() === true },
-        dryRun,
-      );
-      return okText({ ...details, result });
-    } catch (error) {
-      return errorText(error instanceof Error ? error.message : String(error), details);
-    }
+    return errorText(`Unsupported setup scene "${sceneRaw}". Supported scenes: browser, mcp. For models, voice, web_search, or channels use xopc_settings.`, details);
   }
 
   if (mode === 'settings' && command === 'open') {

@@ -44,7 +44,6 @@ export const RECONCILABLE_TOOLS: ReadonlySet<string> = new Set([
   'apply_patch',
   'worktree_delivery',
   'publish_artifacts',
-  'publish_task_result',
 ]);
 
 const READ_ONLY_SHELL_SEGMENT_PATTERNS: ReadonlyArray<RegExp> = [
@@ -128,6 +127,10 @@ export function classifyToolSideEffect(
 
   const record = asRecord(args);
   if (toolName === 'exec_command') {
+    const action = typeof record?.action === 'string' ? record.action : 'run';
+    if (action === 'wait' || action === 'status' || action === 'list') {
+      return 'read_only';
+    }
     const cmd = typeof record?.cmd === 'string'
       ? record.cmd
       : typeof record?.command === 'string'

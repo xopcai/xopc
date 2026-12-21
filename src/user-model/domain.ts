@@ -1,5 +1,12 @@
 export const USER_MODEL_PRINCIPAL_ID = 'local-owner';
 
+export interface CaptureScopeContext {
+  conversationId: string;
+  agentId: string;
+  workspaceId: string;
+  projectId?: string;
+}
+
 export type UserModelScopeType = 'global' | 'agent' | 'workspace' | 'project' | 'session';
 export type AssertionSubjectType = 'user' | 'person' | 'goal' | 'project' | 'topic';
 export type AssertionCardinality = 'single' | 'multiple';

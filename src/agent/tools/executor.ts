@@ -545,8 +545,9 @@ export async function executeToolWithProtection<TDetails>(
           else signal?.addEventListener('abort', onParentAbort, { once: true });
 
           const policyDeadline = fullConfig.resolveTimeoutMs?.(toolName);
-          const commandDeadlineField = toolName === 'exec_command' ? 'timeoutMs'
-            : toolName === 'managed_job' && resolvedParams?.action === 'start' ? 'maxRuntimeMs' : undefined;
+          const commandDeadlineField = toolName === 'exec_command' && (!resolvedParams?.action || resolvedParams.action === 'run')
+            ? 'timeoutMs'
+            : undefined;
           const executionParams = commandDeadlineField && policyDeadline
             ? {
                 ...resolvedParams,

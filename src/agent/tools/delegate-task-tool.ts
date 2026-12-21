@@ -1,16 +1,13 @@
-import { appendProductDeliveryText } from '@xopcai/gateway-contract';
+import { appendProductDeliveryText, normalizeSpecialistRequirements } from '@xopcai/gateway-contract';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import { Type, type Static } from '@sinclair/typebox';
 
-import type { MatchingContext } from '../../agent-matching/service.js';
-import { normalizeSpecialistRequirements } from '../../agent-matching/schema.js';
-import { selectionRequestHash } from '../../agent-matching/selection-repository.js';
+import { selectionRequestHash } from '../../tasks/task-agent-resolution.js';
 import { getSessionInputById, getSessionInputState } from '../../storage/sqlite/session-input-repository.js';
 export { getAvailableAssistantTools, assistantModelAvailability } from '../../assistant/specialist-capabilities.js';
 import { isAssistantConversation } from '../../assistant/repository.js';
 import { parseTaskHandoffReferences, pinTaskHandoffReference } from '../../tasks/task-handoff.js';
 import { TaskApplicationService } from '../../tasks/task-application-service.js';
-import { TaskAllocationRepository } from '../../tasks/task-allocation-repository.js';
 import { cancelAssistantTask } from '../../assistant/task-cancel.js';
 import { taskConversationSummary } from '../../tasks/task-conversation-summary.js';
 import {
@@ -20,15 +17,14 @@ import {
 } from '../../tasks/task-notification-preference.js';
 import { resolvePersonalSubmitVisibility } from '../../tasks/task-visibility.js';
 import { TaskReadModelProjector } from '../../tasks/task-read-model-projector.js';
-import { TaskRepository } from '../../tasks/task-repository.js';
 import { TaskCollaborationRepository } from '../../tasks/task-collaboration-repository.js';
 import { TaskOriginRepository } from '../../tasks/task-origin-repository.js';
 import { TaskResultDeliveryRepository } from '../../tasks/task-result-delivery-repository.js';
 import { readTaskResult, retryTaskResultDelivery, type TaskResultInput } from '../../tasks/result-reader/result-reader.js';
-import { waitForTaskResult } from '../../tasks/result-reader/result-read-continuations.js';
 import { buildHostPowerGuidance } from '../../gateway/desktop-power-state.js';
 import { LOCAL_READ_MAX_CHARS } from './local-read-budget.js';
 import { createXopcUseTool, type XopcUseToolDeps } from './xopc-use-tool.js';
+import type { ToolAvailabilityCheck } from './xopc-use-shared.js';
 
 export const DELEGATE_TASK_COMMANDS = [
   'submit',
@@ -127,7 +123,7 @@ const DelegateTaskSchema = Type.Object({
 ] });
 
 export interface DelegateTaskToolDeps extends XopcUseToolDeps {
-  getAgentToolAvailability?: MatchingContext['getAgentToolAvailability'];
+  getAgentToolAvailability?: (agentId: string, tool: string) => ToolAvailabilityCheck;
   getAgentSkillAvailability?: (agentId: string) => {
     skills: Array<{ name: string; availableForCurrentAgent: boolean; unavailableReason?: string | null }>;
   };
@@ -189,6 +185,8 @@ function validateExplicitTaskReference(
 export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<typeof DelegateTaskSchema, Record<string, never>> {
   const productTool = createXopcUseTool({
     ...deps,
+    // Do not reuse a shared dispatcher without the selected-result task policy override.
+    getDispatcher: undefined,
     createTask: (input, actor) => deps.createTask
       ? deps.createTask(input, actor, { resultPolicy: 'selected' })
       : new TaskApplicationService().create(input, actor, { resultPolicy: 'selected' }),
@@ -255,12 +253,6 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
           limit: input.limit,
         };
         let result = await readTaskResult(conversationId, request);
-        if (result.status === 'preparing') {
-          result.continuationScheduled = waitForTaskResult(conversationId, request);
-          result.guidance = result.continuationScheduled
-            ? 'This question will continue automatically here after preparation; finish this turn without polling or creating a Task.'
-            : 'Preparation continues in the background; retry this same result read later.';
-        }
         signal?.throwIfAborted();
         for (let limit = Math.min(request.limit ?? 4000, 4000); JSON.stringify(result).length > LOCAL_READ_MAX_CHARS && limit > 1;) {
           limit = Math.max(1, Math.floor(limit / 2));
@@ -319,25 +311,6 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
         }
 
         if (input.retry) {
-          const allocation = new TaskAllocationRepository().get(targetTaskId);
-          if (allocation?.status === 'blocked' && !new TaskRepository().require(targetTaskId).delegateAgentId) {
-            const outcome = new TaskApplicationService().followUp({
-              taskId: targetTaskId,
-              conversationId,
-              instruction: input.instruction?.trim() || 'Retry blocked allocation',
-              idempotencyKey: input.idempotencyKey?.trim() || `personal-retry-alloc:${targetTaskId}:${toolCallId}`,
-              sourceRefs: followUpRefs,
-              requestedAgentId: input.requirements?.requestedAgentId?.trim() || undefined,
-            });
-            if (outcome.ok) deps.dispatchTaskRuns?.();
-            return {
-              content: [{
-                type: 'text',
-                text: JSON.stringify(outcome.ok ? { ok: true, taskId: targetTaskId, allocation: outcome.model.allocation } : { ok: false, reason: 'reason' in outcome ? outcome.reason : 'invalid_transition' }),
-              }],
-              details: {},
-            };
-          }
           if (!deps.retryTask) throw new Error('Task recovery is unavailable');
           const activeId = getSessionInputState(conversationId).activeInputId;
           const active = activeId ? getSessionInputById(conversationId, activeId) : undefined;
@@ -562,7 +535,6 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
             bodyLength: entry.body.length,
             ...(entry.body.length > 600 ? { excerpt: true, readEntryId: entry.id } : {}),
           }));
-          read.allocation = new TaskAllocationRepository().summary(taskId);
           read.guidance = 'Use follow_up to steer or answer questions; get(section, offset) pages state details.';
         }
         return { content: [{ type: 'text', text: JSON.stringify({ revisionBaseline: read.revisionBaseline, ...read, pagination }) }], details: {} };

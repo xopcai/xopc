@@ -32,10 +32,10 @@ export function allowsAssistantTaskNotification(
 }
 
 export function assistantReplyNotification(conversationId: string, deliveryId: string): Record<string, unknown> | null {
-  if (!deliveryId.startsWith('reply:')) return null;
   const personal = getAssistantByConversation(conversationId);
   if (!personal) return null;
-  const row = findDeliveredAssistantReplyRow(deliveryId.slice(6), conversationId);
+  const rawId = deliveryId.startsWith('reply:') ? deliveryId.slice(6) : deliveryId;
+  const row = findDeliveredAssistantReplyRow(rawId, conversationId);
   if (!row || row.reply_status !== 'delivered') return null;
   const delivery = JSON.parse(row.payload_json) as { outcome: { status: string } };
   return {

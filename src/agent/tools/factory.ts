@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import { createFollowUpTool } from './follow-up-tool.js';
 import { createInboxTool } from './inbox-tool.js';
 import { withCoreToolExposure } from './toolExposure.js';
@@ -40,15 +39,12 @@ import {
   createFindTool,
   createExecCommandTool,
   createEndpointSandboxTools,
-  createManagedJobTool,
   createWaitAsyncTool,
   createWebSearchTool,
   createWebFetchTool,
-  createWebExtractTool,
   createMessageTool,
   createSendMediaTool,
   createPublishArtifactsTool,
-  createReadMediaTool,
   createCreateShareTool,
   isShareToolAvailable,
   createMemoryWriteTool,
@@ -75,10 +71,10 @@ import { canSearchConversation, canSearchHistoryEntry } from '../../session/hist
 import { createProductSearchTool } from './product-search-tool.js';
 import { createSessionSearchTool } from './session-search-tool.js';
 import { createDelegateTaskTool, type DelegateTaskToolDeps } from './delegate-task-tool.js';
+import type { CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
+import { createProductDispatcher } from '../../capabilities/runtime/product.js';
 import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
-import { withTaskEvidenceIdentity } from './task-evidence.js';
 import { withAssistantPerformance } from './assistant-performance.js';
-import { createTaskResultTool } from './task-result-tool.js';
 import { createTaskCollaborationTool } from './task-collaboration-tool.js';
 import { getActiveTranscriptUserText } from '../inbound/attachment-pipeline.js';
 import { resolveModelRouteForRole } from '../../config/agent-model-intents.js';
@@ -87,7 +83,6 @@ import { resolveUserContextSessionAccess } from '../../user-context/access-polic
 import type { SessionStore } from '../../session/store.js';
 import type { GatewayClarifyRequestFn } from './clarify-tool.js';
 import type { GatewaySecretRequestFn } from './request-secret-tool.js';
-import { createImageTool } from './image-tool.js';
 import { createMusicGenerationTool } from './music-generation-tool.js';
 import { createImageGenerationTool } from './image-generation-tool.js';
 import { createVideoDraftTool } from './video-draft-tool.js';
@@ -98,7 +93,6 @@ import {
   BrowserSessionManager,
   checkBrowserReadiness,
   findDesktopManagedBrowserEndpoint,
-  type BrowserPreferredTarget,
 } from '../../browser/index.js';
 import { getBrowserTabBinding } from '../../storage/sqlite/browser-tab-binding-repository.js';
 import { createBrowserTool } from './browser/tool/browser-tool.js';
@@ -183,7 +177,6 @@ export interface ToolFactoryDeps {
   getBrowserVault?: () => import('../../browser/vault/browser-vault.js').BrowserVaultService | undefined;
   getMcpSetupService?: () => import('../mcp/conversation-setup.js').McpConversationSetup | undefined;
   getSelfConfigService?: () => import('../../self-config/service.js').SelfConfigService | undefined;
-  getSetupSceneService?: () => import('../../self-config/setup-engine.js').UnifiedSetupSceneService | undefined;
   getCapabilityChannelState?: () => import('../../capabilities/capability-catalog.js').CapabilityChannelState;
   emitBrowserEvent?: (type: string, payload: unknown) => void;
   /** Shared parent BrowserRuntime for delegated browser subagents (preserves live preview, host facts, and takeover). */
@@ -549,12 +542,6 @@ export class AgentToolsFactory {
     const modelHasVision = primary?.input?.includes('image') ?? false;
     const cfg = this.deps.getConfig?.();
     const browserEnabled = cfg?.browser?.enabled !== false;
-    const imageTool = createImageTool({
-      config: cfg,
-      workspace,
-      modelHasVision,
-      agentId: options?.agentId,
-    });
     const isAsyncMediaSession = (id: string | undefined): string | undefined => {
       if (!id) return undefined;
       const sessionMeta = isXopcDatabaseOpen() ? getSessionMetadata(id) : null;
@@ -634,11 +621,14 @@ export class AgentToolsFactory {
           }),
         ]
       : [];
-    const optionalTools = [imageTool, imageGenerateTool, ...asyncMediaTools].filter((t) => t != null) as any[];
+    const optionalTools = [imageGenerateTool, ...asyncMediaTools].filter((t) => t != null) as any[];
 
     const readTool = createReadFileTool(workspace, {
       allowOutsideWorkspace,
       profileMarkdownRoot: options?.profileMarkdownRoot,
+      config: cfg,
+      agentId: resolvedAgentId,
+      modelHasVision,
     });
     const writeTool = createWriteFileTool(workspace, {
       allowOutsideWorkspace,
@@ -653,7 +643,17 @@ export class AgentToolsFactory {
     const grep = createGrepTool(workspace, allowOutsideWorkspace);
     const find = createFindTool(workspace, allowOutsideWorkspace);
 
+    let sharedProductDispatcher: CapabilityDispatcher | undefined;
     const productToolDeps = {
+      getDispatcher: () => (sharedProductDispatcher ??= createProductDispatcher(this.deps.getNotesService, {
+        getConfig: this.deps.getConfig,
+        getProjects: this.deps.getProjectService,
+        getLocalApps: this.deps.getLocalAppService,
+        getAutomations: this.deps.getAutomationService,
+        wake: this.deps.dispatchTaskRuns || this.deps.dispatchTaskEvents
+          ? (runs: boolean) => (runs ? this.deps.dispatchTaskRuns?.() : this.deps.dispatchTaskEvents?.())
+          : undefined,
+      })),
       canRequestWeixinMcpSetup: () => {
         const context = this.deps.getCurrentContext();
         if (!context || context.origin.type !== 'channel' || context.origin.channel !== 'weixin' || context.isGroup) return false;
@@ -696,7 +696,6 @@ export class AgentToolsFactory {
       getBrowserSetupService: this.deps.getBrowserSetupService,
       getMcpSetupService: this.deps.getMcpSetupService,
       getSelfConfigService: this.deps.getSelfConfigService,
-      getSetupSceneService: this.deps.getSetupSceneService,
       dispatchTaskEvents: this.deps.dispatchTaskEvents,
       dispatchTaskRuns: this.deps.dispatchTaskRuns,
       retryTask: this.deps.retryTask,
@@ -798,18 +797,9 @@ export class AgentToolsFactory {
         prepareEnv: this.prepareRuntimeEnv,
       }),
       createWorktreeDeliveryTool(workspace, { isWorkspaceTrusted: this.deps.isWorkspaceTrusted }),
-      createManagedJobTool(
-        workspace,
-        currentConversationId,
-        this.deps.getSkillPassthroughEnvVarNames,
-        this.prepareRuntimeEnv,
-        getCommandIsolation,
-        allowOutsideWorkspace,
-      ),
       createWaitAsyncTool(workspace, currentConversationId),
       createWebSearchTool(() => this.deps.getConfig?.()),
-      createWebFetchTool(() => this.deps.getConfig?.()),
-      createWebExtractTool({
+      createWebFetchTool({
         getConfig: () => this.deps.getConfig?.(),
         getPrimaryModel: () => options?.getPrimaryModel?.() ?? this.deps.getPrimaryModel?.(),
       }),
@@ -838,10 +828,8 @@ export class AgentToolsFactory {
       createSendMediaTool(workspace, bus, deliveryContext),
       createPublishArtifactsTool(workspace),
       ...(executionToolPolicy.taskExecution ? [
-        createTaskResultTool(currentConversationId),
         createTaskCollaborationTool({ ...productToolDeps, getWorkspace: () => workspace, getCurrentConversationId: currentConversationId }),
       ] : []),
-      createReadMediaTool(),
       ...(isShareToolAvailable(cfg)
         ? [
             createCreateShareTool({
@@ -926,7 +914,6 @@ export class AgentToolsFactory {
         : []),
       ...(this.deps.getBrowserSetupService
         || this.deps.getSelfConfigService
-        || this.deps.getSetupSceneService
         || this.deps.getAutomationService
         || this.deps.getCalendarService
         || this.deps.getProjectService
@@ -1201,7 +1188,7 @@ export class AgentToolsFactory {
     const observed = wrapped.map(tool => taskExecution || ASSISTANT_ONLY_TOOL_IDS.has(tool.name)
       ? withAssistantPerformance(tool, executionId, taskExecution ? taskExecution.taskId : undefined,
         taskExecution ? taskExecution.runId : undefined, taskExecution ? taskExecution.assignmentEpoch : undefined) : tool);
-    return sortToolsForPromptCache(taskExecution ? observed.map(tool => withTaskEvidenceIdentity(tool)) : observed);
+    return sortToolsForPromptCache(observed);
   }
 }
 

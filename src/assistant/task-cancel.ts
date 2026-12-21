@@ -1,7 +1,6 @@
 import { abortEmbeddedRun, getEmbeddedRunByConversationId } from '../agent/embedded/runs.js';
 import { getSessionInputById, getSessionInputState } from '../storage/sqlite/session-input-repository.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
-import { TaskAllocationRepository } from '../tasks/task-allocation-repository.js';
 import { TaskApplicationService } from '../tasks/task-application-service.js';
 import { TaskCommandRepository } from '../tasks/task-command-repository.js';
 import { TaskOriginRepository } from '../tasks/task-origin-repository.js';
@@ -45,9 +44,8 @@ export async function cancelAssistantTask(taskId: string, conversationId: string
   }
   const runs = new TaskRunRepository();
   const commands = new TaskCommandRepository();
-  const allocations = new TaskAllocationRepository();
   const idempotencyKey = `personal-cancel:${key}`;
-  const { active, changed, targetKnown } = runSqliteWriteTransaction((db) => {
+  const { active, targetKnown } = runSqliteWriteTransaction((db) => {
     const previous = commands.findRawCommand(idempotencyKey, db);
     if (previous) {
       if (previous.subjectId !== taskId) throw new Error('Cancellation key belongs to another Task');
@@ -70,9 +68,8 @@ export async function cancelAssistantTask(taskId: string, conversationId: string
     });
     if (!result.ok) throw new Error('Task changed while cancelling');
     commands.patchCommandResultField(idempotencyKey, '$.cancellationRunId', run?.id ?? null, db);
-    allocations.cancelAll(taskId, { touchUpdatedAt: true }, db);
     finalizeCancellation(run?.id);
-    return { active: run, changed: task.phase !== 'closed', targetKnown: true };
+    return { active: run, targetKnown: true };
   });
   let executionStopConfirmed = targetKnown && (!active || (!active.conversationId && !active.startedAt && ['queued', 'cancelled'].includes(active.status)));
   if (active?.conversationId) {
@@ -88,10 +85,6 @@ export async function cancelAssistantTask(taskId: string, conversationId: string
       }).finally(() => { pendingStops.delete(executionId); });
     }
     executionStopConfirmed = false;
-  }
-  if (changed && allocations.get(taskId)) {
-    const zh = new TaskRepository().require(taskId).locale === 'zh';
-    runSqliteWriteTransaction(() => allocations.publish(taskId, zh ? '任务已取消。' : 'Task cancelled.'));
   }
   return { ok: true, taskId, status: 'cancelled', executionStopConfirmed };
 }

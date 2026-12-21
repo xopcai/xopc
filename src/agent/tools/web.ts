@@ -1,6 +1,7 @@
 // Web search and fetch tools
 import { Type } from '@sinclair/typebox';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
+import type { Api, Model } from '@earendil-works/pi-ai';
 
 import { createLogger } from '../../utils/logger.js';
 import type { Config } from '../../config/schema.js';
@@ -12,6 +13,12 @@ import { resolveWebSearchConfig } from './search/resolve-config.js';
 import { sanitizeSearchInfo } from './search/search-info.js';
 import { fetchPublicResponse } from './fetch-text.js';
 import { buildSetupRecoveryHint } from '../../self-config/recovery.js';
+import {
+  DEFAULT_WEB_EXTRACT_MAX_LENGTH,
+  extractWithLlm,
+  MAX_WEB_EXTRACT_CONTENT_SIZE,
+  stripHtmlBoilerplate,
+} from './web-extract.js';
 
 const log = createLogger('WebFetch');
 
@@ -145,8 +152,11 @@ export function createWebSearchTool(getConfig: () => Config | undefined): WebSea
 // =============================================================================
 const WebFetchSchema = Type.Object({
   url: Type.String({ description: 'The URL to fetch (HTML, Markdown, JSON, plain text, or PDF)' }),
-  maxChars: Type.Optional(Type.Number({ description: 'Maximum characters to return per page (default: 15000)' })),
-  offset: Type.Optional(Type.Integer({ minimum: 0, description: 'Character offset for continuing a previously truncated fetch.' })),
+  instruction: Type.Optional(Type.String({
+    description: 'Optional focused extraction instruction (e.g. "pricing table", "API auth docs"). Omit for fast zero-LLM readable Markdown; provide to run focused LLM extraction (with automatic map-reduce chunking for long pages).',
+  })),
+  maxChars: Type.Optional(Type.Number({ description: 'Maximum characters to return (default: 15000)' })),
+  offset: Type.Optional(Type.Integer({ minimum: 0, description: 'Character offset for continuing a previously truncated fetch (ignored when instruction is provided).' })),
 });
 
 function stripHtmlFallback(html: string): string {
@@ -301,7 +311,12 @@ export async function extractReadableText(html: string, pageUrl: string): Promis
   return [titlePrefix, ...missing, body].filter(Boolean).join('\n\n');
 }
 
-type WebFetchParams = { url: string; maxChars?: number; offset?: number };
+type WebFetchParams = { url: string; instruction?: string; maxChars?: number; offset?: number };
+
+export interface WebFetchDeps {
+  getConfig: () => Config | undefined;
+  getPrimaryModel?: () => Model<Api> | undefined;
+}
 
 function looksLikePdf(contentType: string, url: string, buffer: Buffer): boolean {
   if (/application\/pdf/i.test(contentType)) return true;
@@ -309,10 +324,13 @@ function looksLikePdf(contentType: string, url: string, buffer: Buffer): boolean
   return buffer.byteLength >= 5 && buffer.subarray(0, 5).toString('latin1') === '%PDF-';
 }
 
-export function createWebFetchTool(getConfig: () => Config | undefined): AgentTool {
+export function createWebFetchTool(getConfigOrDeps: (() => Config | undefined) | WebFetchDeps): AgentTool {
+  const deps: WebFetchDeps = typeof getConfigOrDeps === 'function'
+    ? { getConfig: getConfigOrDeps }
+    : getConfigOrDeps;
   return {
     name: 'web_fetch',
-    description: 'Fetch and extract readable Markdown from a URL (HTML via Readability + Markdown tables/headings/links; PDFs via PDF.js; plain text/JSON as-is). Supports offset pagination for long pages.',
+    description: 'Fetch readable Markdown from a URL (HTML via Readability + Markdown tables/headings/links; PDFs via PDF.js; plain text/JSON as-is) with offset pagination. Pass `instruction` for focused LLM extraction (with automatic map-reduce chunking for large documents).',
     parameters: WebFetchSchema,
     label: '🌐 Web Fetch',
     supportsParallel: true,
@@ -324,11 +342,59 @@ export function createWebFetchTool(getConfig: () => Config | undefined): AgentTo
     ): Promise<AgentToolResult<{}>> {
       try {
         const p = params as WebFetchParams;
-
-        const fetched = await fetchPublicResponse(p.url, getConfig()?.tools?.web?.blocklist, signal);
-        const maxChars = Math.max(1, Math.floor(p.maxChars || 15_000));
+        const cfg = deps.getConfig();
+        const fetched = await fetchPublicResponse(p.url, cfg?.tools?.web?.blocklist, signal);
+        const maxChars = Math.max(1, Math.floor(p.maxChars || DEFAULT_WEB_EXTRACT_MAX_LENGTH));
         const offset = Math.max(0, Math.floor(p.offset ?? 0));
         const contentType = fetched.contentType;
+        const instruction = p.instruction?.trim();
+
+        if (instruction) {
+          let rawExtractSource: string;
+          if (looksLikePdf(contentType, fetched.url, fetched.buffer)) {
+            const pdf = await extractDocumentText({
+              buffer: fetched.buffer,
+              fileName: 'document.pdf',
+              mimeType: 'application/pdf',
+              maxChars: MAX_WEB_EXTRACT_CONTENT_SIZE,
+            });
+            if (!pdf.ok) throw new Error(pdf.reason);
+            rawExtractSource = pdf.text;
+          } else {
+            const rawText = fetched.buffer.toString('utf8');
+            if (contentType.includes('application/json')) {
+              try {
+                rawExtractSource = JSON.stringify(JSON.parse(rawText), null, 2);
+              } catch {
+                rawExtractSource = rawText;
+              }
+            } else {
+              rawExtractSource = rawText;
+            }
+          }
+          const cleaned = stripHtmlBoilerplate(rawExtractSource, MAX_WEB_EXTRACT_CONTENT_SIZE);
+          const trimmed = cleaned.trim();
+          const looksStructured = trimmed.startsWith('{') || trimmed.startsWith('[');
+          if (trimmed.length < 100 && !looksStructured) {
+            return {
+              content: [{ type: 'text', text: `Page at ${fetched.url} appears to have no extractable content.` }],
+              details: { url: fetched.url, extractedLength: 0, mode: 'extract' },
+            };
+          }
+          const extracted = await extractWithLlm(
+            cleaned,
+            fetched.url,
+            instruction,
+            maxChars,
+            cfg,
+            signal,
+            deps.getPrimaryModel?.(),
+          );
+          return {
+            content: [{ type: 'text', text: extracted }],
+            details: { url: fetched.url, extractedLength: extracted.length, mode: 'extract' },
+          };
+        }
 
         let fullText: string;
         if (looksLikePdf(contentType, fetched.url, fetched.buffer)) {

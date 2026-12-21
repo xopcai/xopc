@@ -75,7 +75,6 @@ const RESERVE_BLOCKED_EXPLORE_TOOLS = new Set([
 const HANDOFF_ALLOWED_TOOLS = new Set([
   'research_checkpoint',
   'publish_artifacts',
-  'publish_task_result',
   'task_collaboration',
 ]);
 
@@ -189,9 +188,9 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
 
   const buildClosingMessage = (reason: TaskBudgetDimension): string => {
     if (options.zh) {
-      return `任务已进入最终收口阶段（原因：${reason}）。仅保留产物发布与阶段汇报工具（publish_artifacts / publish_task_result / research_checkpoint / task_collaboration）。请立即发布已有成果并输出简洁结论，停止所有新探测。`;
+      return `任务已进入最终收口阶段（原因：${reason}）。仅保留产物发布与阶段汇报工具（publish_artifacts / task_collaboration）。请立即发布已有成果并输出简洁结论，停止所有新探测。`;
     }
-    return `Task entered final Closing phase (reason: ${reason}). Only finalization tools (publish_artifacts, publish_task_result, research_checkpoint, task_collaboration) remain available. Immediately publish verified deliverables and deliver a concise summary; stop all new exploration.`;
+    return `Task entered final Closing phase (reason: ${reason}). Only finalization tools (publish_artifacts, task_collaboration) remain available. Immediately publish verified deliverables and deliver a concise summary; stop all new exploration.`;
   };
 
   const emitSnapshot = (measured = measure()): TaskBudgetSnapshot => {
@@ -331,7 +330,7 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
         return {
           block: true,
           reason: options.zh
-            ? `任务已进入最终收口阶段（${handoffReason ?? 'duration'}），仅允许发布成果或保存检查点（publish_artifacts / publish_task_result / research_checkpoint）。请直接完成收口。`
+            ? `任务已进入最终收口阶段（${handoffReason ?? 'duration'}），仅允许发布成果或阶段汇报（publish_artifacts / task_collaboration）。请直接完成收口。`
             : `Task is in final Closing phase (${handoffReason ?? 'duration'}); only finalize/publish tools are permitted. Deliver your final handoff now.`,
         };
       }

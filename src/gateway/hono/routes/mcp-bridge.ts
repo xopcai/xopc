@@ -8,13 +8,8 @@ import { capabilityHttpError } from '../../../capabilities/adapters/http.js';
 import { CapabilityError, type CapabilityContext } from '../../../capabilities/runtime/dispatcher.js';
 import { recordMcpAudit } from '../../../mcp/audit.js';
 import { authenticateMcpConnection, getMcpBearerToken, MCP_BRIDGE_PATH } from '../../../mcp/connection-grants.js';
-import {
-  cancelMcpProtocolTask, getMcpProtocolTask, getMcpProtocolTaskResult, listMcpProtocolTasks,
-} from '../../../mcp/mcp-tasks.js';
 import { mcpProductScopes } from '../../../mcp/product-tools.js';
-import {
-  getMcpPrompt, listMcpPrompts, listMcpResources, listMcpResourceTemplates, readMcpResource,
-} from '../../../mcp/resources-and-prompts.js';
+import { executeMcpProtocolAction, McpBridgeProtocolActionSchema } from '../../../mcp/protocol-actions.js';
 import { createMcpProjectScopeAuthorizer, filterMcpOutputForProjects } from '../../../mcp/scope-guard.js';
 import { isConversationScopedCapability, scopedMcpIdempotencyKey } from '../../../mcp/tool-contract.js';
 import { createLogger } from '../../../utils/logger.js';
@@ -25,21 +20,6 @@ import type { AuthenticatedRouteDeps } from './deps.js';
 
 const log = createLogger('Mcp:Bridge');
 const BridgeCall = CapabilityCallSchema.extend({ capability: z.string() });
-const BridgeProtocolAction = z.discriminatedUnion('bridgeAction', [
-  z.strictObject({ bridgeAction: z.literal('resources/list') }),
-  z.strictObject({ bridgeAction: z.literal('resources/templates/list') }),
-  z.strictObject({ bridgeAction: z.literal('resources/read'), uri: z.string().min(1).max(2048) }),
-  z.strictObject({ bridgeAction: z.literal('prompts/list') }),
-  z.strictObject({
-    bridgeAction: z.literal('prompts/get'),
-    name: z.string().min(1).max(200),
-    arguments: z.record(z.string(), z.string()).optional(),
-  }),
-  z.strictObject({ bridgeAction: z.literal('tasks/list'), cursor: z.string().max(128).optional() }),
-  z.strictObject({ bridgeAction: z.literal('tasks/get'), taskId: z.string().min(1).max(128) }),
-  z.strictObject({ bridgeAction: z.literal('tasks/result'), taskId: z.string().min(1).max(128) }),
-  z.strictObject({ bridgeAction: z.literal('tasks/cancel'), taskId: z.string().min(1).max(128) }),
-]);
 
 function bridgeContext(c: Context, service: GatewayService): {
   context: CapabilityContext;
@@ -111,40 +91,10 @@ export function registerMcpBridgeRoutes(app: Hono, deps: AuthenticatedRouteDeps)
 
       const rawBody = await c.req.json().catch(() => null);
       if (rawBody && typeof rawBody === 'object' && 'bridgeAction' in rawBody) {
-        const action = BridgeProtocolAction.safeParse(rawBody);
+        const action = McpBridgeProtocolActionSchema.safeParse(rawBody);
         if (!action.success) throw new CapabilityError('INVALID_INPUT', 'Invalid MCP bridge protocol action');
-        const payload = action.data;
-        capabilityId = `protocol:${payload.bridgeAction}`;
-        let data: unknown;
-        switch (payload.bridgeAction) {
-          case 'resources/list':
-            data = { resources: listMcpResources(dispatcher, context) };
-            break;
-          case 'resources/templates/list':
-            data = { resourceTemplates: listMcpResourceTemplates(dispatcher, context) };
-            break;
-          case 'resources/read':
-            data = await readMcpResource(payload.uri, dispatcher, context, (id, res) => filterMcpOutputForProjects(id, res, projectIds));
-            break;
-          case 'prompts/list':
-            data = { prompts: listMcpPrompts(dispatcher, context) };
-            break;
-          case 'prompts/get':
-            data = getMcpPrompt(payload.name, payload.arguments, dispatcher, context);
-            break;
-          case 'tasks/list':
-            data = listMcpProtocolTasks(context, payload.cursor);
-            break;
-          case 'tasks/get':
-            data = getMcpProtocolTask(payload.taskId, context);
-            break;
-          case 'tasks/result':
-            data = await getMcpProtocolTaskResult(payload.taskId, dispatcher, context);
-            break;
-          case 'tasks/cancel':
-            data = await cancelMcpProtocolTask(payload.taskId, dispatcher, context);
-            break;
-        }
+        capabilityId = `protocol:${action.data.bridgeAction}`;
+        const data = await executeMcpProtocolAction(action.data, dispatcher, context, projectIds);
         status = 'succeeded';
         return c.json({ data });
       }

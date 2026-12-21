@@ -244,7 +244,6 @@ export interface AgentManagerConfig {
   getBrowserVault?: () => import('../browser/vault/browser-vault.js').BrowserVaultService | undefined;
   getMcpSetupService?: () => import('./mcp/conversation-setup.js').McpConversationSetup | undefined;
   getSelfConfigService?: () => import('../self-config/service.js').SelfConfigService | undefined;
-  getSetupSceneService?: () => import('../self-config/setup-engine.js').UnifiedSetupSceneService | undefined;
   getCapabilityChannelState?: () => import('../capabilities/capability-catalog.js').CapabilityChannelState;
   emitBrowserEvent?: (type: string, payload: unknown) => void;
   /** Gateway: exposes first-class xopc product objects for the `xopc_use` tool. */
@@ -569,7 +568,6 @@ export class AgentManager implements AgentInstanceGateway {
       getBrowserVault: this.config.getBrowserVault,
       getMcpSetupService: this.config.getMcpSetupService,
       getSelfConfigService: this.config.getSelfConfigService,
-      getSetupSceneService: this.config.getSetupSceneService,
       getCapabilityChannelState: this.config.getCapabilityChannelState,
       canConfigureEndpoint: this.config.canConfigureEndpoint,
       deliverOutbound: this.config.deliverOutbound,

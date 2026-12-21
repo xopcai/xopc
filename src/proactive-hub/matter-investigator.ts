@@ -17,7 +17,6 @@ import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { appendTranscriptEntry } from '../storage/sqlite/transcript-repository.js';
-import { resolveUserContextSessionAccess } from '../user-context/access-policy.js';
 import { createLogger } from '../utils/logger.js';
 import { collectFollowUpReadOnlyEvidence } from './context-probe.js';
 import {
@@ -32,7 +31,6 @@ import {
 } from './matters.js';
 import { saveProactiveItem } from './repository.js';
 import type { ProactiveProposedAction } from './types.js';
-import { getWebWatch, type WebWatchSignalProducer } from './web-watch.js';
 
 const log = createLogger('ProactiveHub:MatterInvestigator');
 const MODEL_TIMEOUT_MS = 20_000;
@@ -72,7 +70,6 @@ export interface MatterInvestigatorDeps {
   ownerId?: string;
   getConfig: () => Config;
   isConversationAvailable: (conversationId: string) => boolean;
-  webWatchProducer?: Pick<WebWatchSignalProducer, 'checkOne'>;
   runWebSearch?: (query: string, signal: AbortSignal) => Promise<string>;
   callModel?: (operation: 'proactive.matter_investigate', prompt: string, signal: AbortSignal) => Promise<string>;
   onMatterUpdated?: (matter: FollowUpMatter) => void;
@@ -244,26 +241,12 @@ export class MatterInvestigatorService {
       } else if (binding.kind === 'project') {
         projectIds.push(binding.projectId);
       } else if (binding.kind === 'web_url') {
-        if (this.deps.webWatchProducer) {
-          await this.deps.webWatchProducer.checkOne(binding.watchId, matter.ownerId).catch(() => 'error');
-        }
-        const watch = getWebWatch(matter.ownerId, binding.watchId);
-        if (watch) {
-          if (watch.lastStatus === 'error' && watch.lastError) {
-            evidence.push({
-              ref: `web_error:${watch.id}`,
-              kind: 'web_error',
-              excerpt: `URL ${watch.url} check failed (${watch.consecutiveErrors}x): ${watch.lastError}`,
-            });
-          } else if (watch.lastText) {
-            evidence.push({
-              ref: `web:${watch.id}`,
-              kind: 'web_page',
-              excerpt: `URL ${watch.url} (${watch.title}, checkedAt=${watch.lastCheckedAt ? new Date(watch.lastCheckedAt).toISOString() : 'unknown'}):\n${watch.lastText.slice(0, 2200)}`,
-              untrusted: true,
-            });
-          }
-        }
+        evidence.push({
+          ref: `web:${binding.watchId}`,
+          kind: 'web_page',
+          excerpt: `Watched URL: ${binding.url}${binding.label ? ` (${binding.label})` : ''}`,
+          untrusted: true,
+        });
       } else if (binding.kind === 'web_search' && searchCount < MAX_WEB_SEARCHES_PER_RUN) {
         searchCount += 1;
         const resultText = await this.executeBoundedSearch(binding.query);
