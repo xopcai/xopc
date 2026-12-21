@@ -129,6 +129,7 @@ export async function extractResult(input: ResultExtractionInput) {
     unsupported: false as const,
     text,
     sections,
+    totalChars: offset,
     limitations,
     fingerprint,
     revision: createHash('sha256').update(bytes).update(`parser:${RESULT_PARSER_VERSION}`).digest('hex'),

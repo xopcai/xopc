@@ -1,22 +1,15 @@
-import { createRequire } from 'node:module';
-import { existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
-
 import { parseTaskResultDelivery } from '@xopcai/gateway-contract';
 
 import { deleteMediaUris } from '../media/session-references.js';
 import { resolveMediaBufferPath } from '../media/store.js';
 import { buildMediaUri } from '../media/uri.js';
-import type { extractResult } from '../tasks/result-reader/result-extraction.js';
+import { startResultExtraction, type Extraction } from '../tasks/result-reader/extraction-worker.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import { archiveSpaceGeneratedMedia, archiveSpaceTaskDelivery, archiveSpaceTurn } from './ingest.js';
 import { purgeSpaceItem, spaceHanPairs, SPACE_TRASH_RETENTION_MS } from './repository.js';
 
 const log = createLogger('Space');
-const require = createRequire(import.meta.url);
-type Extraction = Awaited<ReturnType<typeof extractResult>>;
 type PendingVersion = { id: string; media_id: string | null; body: string | null; file_name: string; mime_type: string; sha256: string | null };
 
 function backfill(source: 'turn' | 'task' | 'music' | 'video'): void {
@@ -81,7 +74,7 @@ function storeIndex(id: string, result: Extraction): void {
 
 export class SpaceWorker {
   private timer?: ReturnType<typeof setInterval>;
-  private parser?: Worker;
+  private parser?: ReturnType<typeof startResultExtraction>['worker'];
   private maintenance?: Promise<void>;
   private indexing?: Promise<void>;
   private preferNewest = true;
@@ -148,40 +141,15 @@ export class SpaceWorker {
   }
 
   private async index(row: PendingVersion): Promise<void> {
-    const bundled = new URL('./result-extraction.js', import.meta.url);
-    const compiled = existsSync(fileURLToPath(bundled))
-      ? bundled
-      : new URL('../tasks/result-reader/result-extraction.js', import.meta.url);
-    const source = existsSync(fileURLToPath(compiled)) ? compiled.href : new URL('../tasks/result-reader/result-extraction.ts', import.meta.url).href;
     const input = { title: row.file_name, mimeType: row.mime_type, text: row.body ?? undefined,
       file: row.media_id ? resolveMediaBufferPath(row.media_id, 'outbound') : undefined, expectedSha256: row.sha256 ?? undefined };
     try {
-      const worker = new Worker(`
-        const { workerData, parentPort } = require('node:worker_threads');
-        (async () => {
-          const module = workerData.tsx
-            ? await require(workerData.tsx).tsImport(workerData.source, workerData.source)
-            : await import(workerData.source);
-          const result = await module.extractResult(workerData.input);
-          if (!result.unsupported) result.text = result.text.slice(0, 300000);
-          parentPort.postMessage(result);
-        })().catch(error => { throw error; });
-      `, { eval: true, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 256 },
-        workerData: { source, input, ...(source.endsWith('.ts') ? { tsx: require.resolve('tsx/esm/api') } : {}) } });
+      const { worker, result } = startResultExtraction(input, 300_000);
       this.parser = worker;
-      const deadline = setTimeout(() => void worker.terminate(), 45_000);
-      deadline.unref();
       try {
-        const result = await new Promise<Extraction>((resolve, reject) => {
-          worker.once('message', resolve);
-          worker.once('error', reject);
-          worker.once('exit', () => reject(new Error('Space parser stopped before returning a result')));
-        });
-        storeIndex(row.id, result);
+        storeIndex(row.id, await result);
       } finally {
-        clearTimeout(deadline);
         this.parser = undefined;
-        await worker.terminate();
       }
     } catch (err) {
       if (!this.timer) return;

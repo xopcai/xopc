@@ -105,6 +105,27 @@ describe('Personal result continuity', () => {
     expect(section.complete).toBe(false); expect(section.rangeComplete).toBe(true);
   }, 15000);
 
+  it('pages dense literal matches with Unicode offsets and supports cancellation', async () => {
+    const r = await result('İ😀a+b 新😀A+B ' + 'a+b'.repeat(20000));
+    const input = { command: 'search' as const, resultId: r.resultId, query: 'a+b', limit: 2 };
+    const first = await readTaskResult(r.conversationId, input);
+    expect(first).toMatchObject({ complete: false, items: [{ offset: 2 }, { offset: 8 }] });
+    const second = await readTaskResult(r.conversationId, { ...input, cursor: String(first.nextCursor) });
+    expect(second).toMatchObject({ items: [{ offset: 12 }, { offset: 15 }] });
+    await expect(readTaskResult(r.conversationId, { ...input, signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('merges concurrent large file reads and checks the revision again on the next page', async () => {
+    const r = await result('File', { text: 'keyword '.repeat(131072), name: 'report.txt', mime: 'text/plain' });
+    const input = { command: 'search' as const, resultId: r.resultId, sourceId: r.sourceId, query: 'keyword', limit: 1 };
+    const pages = await Promise.all(Array.from({ length: 8 }, () => readTaskResult(r.conversationId, input)));
+    expect(pages.every(page => page.status === 'ready' && page.nextCursor === pages[0]!.nextCursor)).toBe(true);
+    const cursor = String(pages[0]!.nextCursor);
+    expect(await readTaskResult(r.conversationId, { ...input, cursor })).toMatchObject({ items: [{ offset: 8 }] });
+    writeFileSync(resolveMediaBufferPath(r.media!.id, 'outbound'), 'another keyword');
+    await expect(readTaskResult(r.conversationId, { ...input, cursor })).rejects.toThrow(/different result/);
+  });
+
   it('reads published files instead of a mutable workspace path and rejects cross-chat references, cursor reuse and changed bytes', async () => {
     const r = await result('Short explanation', { text: '# File\n' + 'data\n'.repeat(5000) + 'TAIL-EVIDENCE', name: 'report.md', mime: 'text/markdown' });
     await new TaskResultDeliveryService().drain(() => {});
