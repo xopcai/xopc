@@ -15,7 +15,11 @@ import {
 } from '@xopcai/gateway-contract';
 
 import type { AgentSourceContext } from '../agent/source-context/types.js';
-import { computeNextScheduleRunAtMs } from '../automations/domain/schedule.js';
+import {
+  computeNextScheduleRunAtMs,
+  normalizeAndValidateScheduleRule,
+  ScheduleValidationError,
+} from '../infra/schedule-rule.js';
 import { ScheduleTimerLoop } from '../infra/schedule-timer.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
@@ -40,24 +44,14 @@ import { composeWatchedDispatchContent, type WatcherEvaluationResult } from './w
 const log = createLogger('ChatScheduleService');
 
 function normalizeScheduleRule(rule: ChatScheduleRule, nowMs: number): ChatScheduleRule {
-  if (rule.kind === 'interval') {
-    return {
-      kind: 'interval',
-      everyMs: rule.everyMs,
-      anchorMs: rule.anchorMs ?? nowMs,
-    };
-  }
-  const tz = rule.tz?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
-  } catch {
-    throw new ChatScheduleError('INVALID_SCHEDULE', `Invalid timezone: ${tz}`);
+    return normalizeAndValidateScheduleRule(rule, nowMs);
+  } catch (error) {
+    if (error instanceof ScheduleValidationError) {
+      throw new ChatScheduleError('INVALID_SCHEDULE', error.message);
+    }
+    throw error;
   }
-  const normalized: ChatScheduleRule = { kind: 'cron', expr: rule.expr.trim(), tz };
-  if (computeNextScheduleRunAtMs(normalized, nowMs) === undefined) {
-    throw new ChatScheduleError('INVALID_SCHEDULE', 'Invalid cron expression or no upcoming run');
-  }
-  return normalized;
 }
 
 function resolveExpiresAtMs(

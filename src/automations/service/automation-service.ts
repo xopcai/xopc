@@ -11,6 +11,8 @@ import { mcpConfigRevision } from '../../agent/mcp/connection-drafts.js';
 import type { Config } from '../../config/schema.js';
 import { afterSqliteCommit, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import { computeNextAutomationRunAtMs } from '../domain/schedule.js';
+import { LeaseHeartbeatRegistry } from '../../infra/lease-heartbeat.js';
+import { normalizeAndValidateScheduleRule, ScheduleValidationError } from '../../infra/schedule-rule.js';
 import { ScheduleTimerLoop } from '../../infra/schedule-timer.js';
 import type {
   Automation,
@@ -75,8 +77,6 @@ import {
 
 const log = createLogger('AutomationService');
 
-type TimerHandle = ReturnType<typeof setTimeout> & { unref?: () => void };
-
 const DEFAULT_MAX_CONCURRENT_RUNS = 5;
 const RUN_HEARTBEAT_INTERVAL_MS = 10_000;
 const RUN_LEASE_DURATION_MS = 30_000;
@@ -132,7 +132,7 @@ export class AutomationService {
   private maxConcurrentRuns = DEFAULT_MAX_CONCURRENT_RUNS;
   private readonly activeRuns = new Map<string, AbortController>();
   private readonly activeRunTasks = new Map<string, Promise<void>>();
-  private readonly heartbeatTimers = new Map<string, TimerHandle>();
+  private readonly leaseHeartbeats = new LeaseHeartbeatRegistry();
   private readonly leaseOwner = `automation-service:${process.pid}:${randomUUID()}`;
 
 
@@ -159,6 +159,7 @@ export class AutomationService {
       controller.abort(new Error('Automation service stopped'));
     }
     await Promise.allSettled(this.activeRunTasks.values());
+    this.leaseHeartbeats.stopAll();
     await this.deliveryRouter.stop();
     log.info('Automation service stopped');
   }
@@ -235,14 +236,21 @@ export class AutomationService {
 
   private prepareSchedule(automation: Automation, now: number): void {
     if (automation.trigger.kind !== 'schedule') return;
-    const schedule = automation.trigger.schedule;
-    if (schedule.kind === 'interval') schedule.anchorMs ??= automation.createdAtMs || now;
-    if (schedule.kind === 'once' && (!Number.isFinite(Date.parse(schedule.at)) || Date.parse(schedule.at) <= now)) throw new AutomationInvalidScheduleError('Choose a future run date and time.');
-    if (schedule.kind === 'cron') {
-      schedule.tz ??= Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-      try { new Intl.DateTimeFormat('en-US', { timeZone: schedule.tz }); }
-      catch { throw new AutomationInvalidScheduleError('Choose a valid timezone, such as Asia/Shanghai or America/New_York.'); }
-      if (computeNextAutomationRunAtMs({ enabled: true, trigger: automation.trigger }, now) === undefined) throw new AutomationInvalidScheduleError('The schedule has no upcoming run. Check its time rule.');
+    try {
+      automation.trigger.schedule = normalizeAndValidateScheduleRule(automation.trigger.schedule, now, {
+        defaultAnchorMs: automation.createdAtMs || now,
+      });
+    } catch (error) {
+      if (error instanceof ScheduleValidationError) {
+        if (error.code === 'INVALID_ONCE_TIME') {
+          throw new AutomationInvalidScheduleError('Choose a future run date and time.');
+        }
+        if (error.code === 'INVALID_TIMEZONE') {
+          throw new AutomationInvalidScheduleError('Choose a valid timezone, such as Asia/Shanghai or America/New_York.');
+        }
+        throw new AutomationInvalidScheduleError('The schedule has no upcoming run. Check its time rule.');
+      }
+      throw error;
     }
   }
 
@@ -701,7 +709,7 @@ export class AutomationService {
     };
     saveAutomationRun(run);
     this.appendRunEvent(run, 'run.started', 'Automation run started');
-    const heartbeat = setInterval(() => {
+    this.leaseHeartbeats.start(run.id, RUN_HEARTBEAT_INTERVAL_MS, () => {
       const now = Date.now();
       touchAutomationRunLease(
         run.id,
@@ -709,9 +717,7 @@ export class AutomationService {
         now,
         now + RUN_LEASE_DURATION_MS,
       );
-    }, RUN_HEARTBEAT_INTERVAL_MS) as TimerHandle;
-    heartbeat.unref?.();
-    this.heartbeatTimers.set(run.id, heartbeat);
+    });
 
     let status: AutomationRunStatus = 'failed';
     let error: string | undefined;
@@ -843,9 +849,7 @@ export class AutomationService {
         currentPhase: 'completed',
       };
       this.activeRuns.delete(initialRun.id);
-      const heartbeatTimer = this.heartbeatTimers.get(initialRun.id);
-      if (heartbeatTimer) clearInterval(heartbeatTimer);
-      this.heartbeatTimers.delete(initialRun.id);
+      this.leaseHeartbeats.stop(initialRun.id);
       run = {
         ...run,
         heartbeatAtMs: endedAtMs,

@@ -262,7 +262,7 @@ export async function buildGatewayBundle({ cliBuild = false } = {}) {
 
   // The result parser must remain outside the gateway event loop in packaged builds too.
   if (cliBuild) {
-    writeFileSync(join(root, serverDir, 'result-extraction.js'), "export * from '../../src/tasks/result-reader/result-extraction.js';\n");
+    writeFileSync(join(root, serverDir, 'result-extraction.js'), "export * from '../../src/media/result-extraction.js';\n");
   } else {
     await buildTaskResultWorker(root, join(root, serverDir, 'result-extraction.js'), minify);
   }

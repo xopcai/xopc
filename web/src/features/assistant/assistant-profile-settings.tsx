@@ -14,9 +14,9 @@ import { optimizeImageForUpload } from '@/lib/image-upload-optimizer';
 import { AssistantAvatar, type AssistantAppearance } from './assistant-avatar';
 import { AssistantCallSettings } from './assistant-call-settings';
 import { AssistantModelSetting } from './assistant-model-setting';
-import type { AssistantRecord } from './assistant-page';
+import { fetchAssistant, type AssistantApiResult, type AssistantRecord } from './assistant-api';
 
-type ApiResult<T> = { ok: boolean; payload: T };
+type ApiResult<T> = AssistantApiResult<T>;
 type ProfileChanges = {
   displayName?: string;
   appearance?: AssistantAppearance;
@@ -50,7 +50,7 @@ export function AssistantProfileSettings({ zh, onOpenVoiceServices, showMessageR
   const refresh = useCallback(async () => {
     setError(null);
     try {
-      const response = await fetchJson<ApiResult<AssistantRecord | null>>(apiUrl('/api/assistant'));
+      const response = await fetchAssistant();
       const previous = recordRef.current;
       recordRef.current = response.payload;
       setRecord(response.payload);
@@ -212,7 +212,7 @@ export function AssistantProfileSettings({ zh, onOpenVoiceServices, showMessageR
           </div>
         </section>}
         <AssistantModelSetting conversationId={record.conversationId} zh={zh} onSaved={async () => {
-          const response = await fetchJson<ApiResult<AssistantRecord | null>>(apiUrl('/api/assistant'));
+          const response = await fetchAssistant();
           if (response.ok && response.payload) { recordRef.current = response.payload; setRecord(response.payload); }
         }} />
         {showMessageReactions && <div className="flex min-h-12 items-center justify-between gap-4 rounded-xl border border-edge px-4">

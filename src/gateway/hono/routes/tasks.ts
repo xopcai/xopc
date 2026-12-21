@@ -31,7 +31,6 @@ import { getTaskOrchestrationMetrics } from '../../../tasks/task-orchestration-m
 import { hasGatewayScope } from '../../security/gateway-scopes.js';
 import { getGatewayPrincipal, type GatewayPrincipal } from '../../security/gateway-principal.js';
 import { getDevice, isDeviceAccessSessionActive } from '../../../storage/sqlite/device-access-repository.js';
-import { ProjectOperatingViewService } from '../../../tasks/project-operating-view-service.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { handleSessionCommand } from './session-command-handler.js';
 import { submitSessionInput } from './session-input-handler.js';
@@ -62,7 +61,6 @@ export function registerTaskRoutes(authenticated: Hono, deps: AuthenticatedRoute
     return capabilities.call(operation, input, caller, { ...capabilities.describe(operation, caller),
       idempotencyKey: c.req.header('idempotency-key') ?? randomUUID() });
   };
-  const operatingViews = new ProjectOperatingViewService(deps.service.projects);
   const tasks = new TaskRepository();
   const runs = new TaskRunRepository();
   const conversations = new TaskConversationRepository();
@@ -443,13 +441,4 @@ export function registerTaskRoutes(authenticated: Hono, deps: AuthenticatedRoute
       })));
     } catch (error) { return capabilityHttpError(c, error); }
   });
-
-  authenticated.get('/api/projects/:projectId/operating-view', (c) => {
-    const view = operatingViews.get(c.req.param('projectId'));
-    return view
-      ? c.json({ ok: true, view })
-      : c.json({ ok: false, error: 'Project not found' }, 404);
-  });
-
-
 }

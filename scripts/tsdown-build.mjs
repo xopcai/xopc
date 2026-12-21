@@ -30,7 +30,7 @@ if (code !== 0) {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..');
 
-await buildTaskResultWorker(root, join(root, 'dist/src/tasks/result-reader/result-extraction.js'));
+await buildTaskResultWorker(root, join(root, 'dist/src/media/result-extraction.js'));
 
 copySqliteAssets(join(root, 'src/storage/sqlite'), join(root, 'dist/src/storage/sqlite'));
 const catalogDir = join(root, 'dist/src/local-apps/catalog/apps');

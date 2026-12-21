@@ -433,57 +433,65 @@ export class GatewayProactiveAutomationCoordinator {
     return this.deps.automationService.ingestEvent(event, options?.targetAutomationIds);
   }
 
+  private async sendWeixinPrivateNotice(input: {
+    conversationId: string;
+    content: string;
+    metadata: Record<string, unknown>;
+    requiredPrincipalId?: string;
+    maxChars?: number;
+  }): Promise<void> {
+    const destination = weixinPrivateIdentity(input.conversationId, this.deps.getConfig());
+    if (input.requiredPrincipalId !== undefined) {
+      if (!destination || destination.principalId !== input.requiredPrincipalId) {
+        throw new Error('The original Weixin notification identity is unavailable or revoked.');
+      }
+    } else if (!destination) {
+      return;
+    }
+    const bounded = input.maxChars ? input.content.slice(0, input.maxChars) : input.content;
+    await this.deps.channelManager.send({
+      channel: 'weixin',
+      chat_id: destination.peerId,
+      content: bounded,
+      type: 'message',
+      metadata: {
+        accountId: destination.accountId,
+        conversationId: input.conversationId,
+        ...input.metadata,
+        strictWeixinIdentity: true,
+      },
+    }, { skipPersist: true, requireDelivery: true });
+  }
+
   private async deliverPersonalOutreachWeixin(
     conversationId: string,
     outreachId: string,
     details: ProactiveOutreachNotificationDetails,
   ): Promise<void> {
-    const destination = weixinPrivateIdentity(conversationId, this.deps.getConfig());
-    if (!destination) return;
     const prefix = details.subject?.trim() ? `【跟进提醒 · ${details.subject.trim()}】\n` : '【跟进提醒】\n';
-    await this.deps.channelManager.send({
-      channel: 'weixin',
-      chat_id: destination.peerId,
-      content: `${prefix}${details.text}`.slice(0, 2000),
-      type: 'message',
-      metadata: {
-        accountId: destination.accountId,
-        conversationId,
-        outreachId,
-        strictWeixinIdentity: true,
-      },
-    }, { skipPersist: true, requireDelivery: true });
+    await this.sendWeixinPrivateNotice({
+      conversationId,
+      content: `${prefix}${details.text}`,
+      metadata: { outreachId },
+      maxChars: 2000,
+    });
   }
 
   private async deliverTierSWeixinAlert(conversationId: string, item: ProactiveItem): Promise<void> {
-    const destination = weixinPrivateIdentity(conversationId, this.deps.getConfig());
-    if (!destination) return;
-    await this.deps.channelManager.send({
-      channel: 'weixin',
-      chat_id: destination.peerId,
+    await this.sendWeixinPrivateNotice({
+      conversationId,
       content: `【重点关注】${item.title}\n${item.summary}`,
-      type: 'message',
-      metadata: {
-        accountId: destination.accountId,
-        conversationId,
-        proactiveItemId: item.id,
-        strictWeixinIdentity: true,
-      },
-    }, { skipPersist: true, requireDelivery: true });
+      metadata: { proactiveItemId: item.id },
+    });
   }
 
   private async deliverWeixinAutomation(conversationId: string, principalId: string, run: AutomationRun): Promise<void> {
-    const destination = weixinPrivateIdentity(conversationId, this.deps.getConfig());
-    if (!destination || destination.principalId !== principalId) {
-      throw new Error('The original Weixin notification identity is unavailable or revoked.');
-    }
-    await this.deps.channelManager.send({
-      channel: 'weixin',
-      chat_id: destination.peerId,
+    await this.sendWeixinPrivateNotice({
+      conversationId,
+      requiredPrincipalId: principalId,
       content: `${run.automationName} · ${run.status}\n${run.summary ?? run.error ?? '运行结束，无可用结果。'}`,
-      type: 'message',
-      metadata: { accountId: destination.accountId, conversationId, automationRunId: run.id, strictWeixinIdentity: true },
-    }, { skipPersist: true, requireDelivery: true });
+      metadata: { automationRunId: run.id },
+    });
   }
 
   private async handleAutomationRunCompleted(

@@ -11,15 +11,11 @@ import { appendTranscriptEntry } from '../storage/sqlite/transcript-repository.j
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
 import { createLogger } from '../utils/logger.js';
-import { getAssistantByConversation } from '../assistant/repository.js';
 import {
-  hasAvailableReportDeliverable,
-  prepareAssistantReplyResult,
-  releaseAssistantReplyResult,
+  defaultTaskAssistantPresentationBridge,
   type AssistantReplyResult,
-} from '../assistant/reply-result.js';
-import { isGenericReportFileName, resolveAssistantReportTitle, stripInlineMarkdown } from '../assistant/reply-report-title.js';
-import { recordAssistantPerformance } from '../assistant/performance.js';
+  type TaskAssistantPresentationBridge,
+} from './assistant-presentation-bridge.js';
 import { sanitizeTaskResultFileLinks } from './result-reader/result-file-links.js';
 import { taskInstructionSequence } from './task-instruction-sequence.js';
 import { TaskRepository } from './task-repository.js';
@@ -45,9 +41,13 @@ function shouldPreserveInlineText(objective: string, report: string, hasDelivera
     && (/^(?:```|~~~)/u.test(report.trimStart()) || /代码|脚本|\b(?:code|script|sql)\b/iu.test(objective));
 }
 
-function clipCompactBubble(raw: string | undefined, maxChars = COMPACT_BUBBLE_MAX_CHARS): string | undefined {
+function clipCompactBubble(
+  raw: string | undefined,
+  bridge: TaskAssistantPresentationBridge,
+  maxChars = COMPACT_BUBBLE_MAX_CHARS,
+): string | undefined {
   if (!raw) return undefined;
-  const cleaned = stripInlineMarkdown(
+  const cleaned = bridge.stripInlineMarkdown(
     sanitizeTaskResultFileLinks(raw)
       .replace(/^#{1,6}\s+/gmu, '')
       .replace(CONCLUSION_PREFIX_RE, ''),
@@ -70,6 +70,7 @@ function buildPersonalReplyText(
   objective: string,
   result: AssistantReplyResult | undefined,
   zh: boolean,
+  bridge: TaskAssistantPresentationBridge,
 ): string {
   const cleanReport = sanitizeTaskResultFileLinks(reportText);
   const preserveInline = shouldPreserveInlineText(
@@ -77,7 +78,7 @@ function buildPersonalReplyText(
     cleanReport,
     delivery.outcome.deliverables.some((item) => item.availability === 'available'),
   );
-  const hasArtifactCard = !preserveInline && (Boolean(result) || hasAvailableReportDeliverable(delivery.outcome.deliverables));
+  const hasArtifactCard = !preserveInline && (Boolean(result) || bridge.hasAvailableReportDeliverable(delivery.outcome.deliverables));
   let body: string;
   if (!hasArtifactCard) {
     body = cleanReport || (zh ? '暂时没有可读的结果。' : 'No readable result is available yet.');
@@ -89,9 +90,9 @@ function buildPersonalReplyText(
       .map((line) => line.trim())
       .find((line) => line && !/^#{1,6}\s+/.test(line) && !/^(?:```|~~~)/.test(line) && !/^\|.+\|$/.test(line));
     const title = result?.displayTitle || delivery.taskTitle;
-    body = clipCompactBubble(finding)
-      ?? clipCompactBubble(usableSummary)
-      ?? clipCompactBubble(firstParagraph)
+    body = clipCompactBubble(finding, bridge)
+      ?? clipCompactBubble(usableSummary, bridge)
+      ?? clipCompactBubble(firstParagraph, bridge)
       ?? (zh ? `已完成《${title}》。` : `Completed "${title}".`);
   }
   if (delivery.outcome.status === 'partial' || delivery.outcome.status === 'failed') {
@@ -138,6 +139,11 @@ async function materializedArtifact(item: TurnOutcomeDeliverable): Promise<TurnO
 
 export class TaskResultDeliveryService {
   readonly #repository = new TaskResultDeliveryRepository();
+  readonly #assistant: TaskAssistantPresentationBridge;
+
+  constructor(assistant: TaskAssistantPresentationBridge = defaultTaskAssistantPresentationBridge) {
+    this.#assistant = assistant;
+  }
 
   async drain(notify: (conversationId: string, deliveryId: string) => void | Promise<void>, limit = 20): Promise<number> {
     let delivered = 0;
@@ -151,12 +157,12 @@ export class TaskResultDeliveryService {
         }
         if (row.status === 'pending') {
           const deliverables = await Promise.all(delivery.outcome.deliverables.map(materializedArtifact));
-          const personal = getAssistantByConversation(delivery.conversationId);
+          const personal = this.#assistant.isAssistantConversation(delivery.conversationId);
           const taskSnapshot = new TaskRepository().get(delivery.taskId);
           const objective = taskSnapshot?.contract?.objective ?? delivery.taskTitle;
           const reportText = delivery.text?.trim() || delivery.outcome.summary?.trim() || '';
           if (personal && reportText && !shouldPreserveInlineText(objective, reportText, deliverables.some((d) => d.availability === 'available'))) {
-            stagedReport = await prepareAssistantReplyResult({
+            stagedReport = await this.#assistant.prepareReplyResult({
               delivery: { ...delivery, outcome: { ...delivery.outcome, deliverables } },
               report: reportText,
               objective,
@@ -199,8 +205,8 @@ export class TaskResultDeliveryService {
                 || item.mimeType?.split(';', 1)[0]?.trim().toLowerCase() === 'text/html'
                 || /\.html?$/i.test(item.title);
               if (!isHtml || item.availability !== 'available') return item;
-              const title = isGenericReportFileName(item.title)
-                ? resolveAssistantReportTitle({
+              const title = this.#assistant.isGenericReportFileName(item.title)
+                ? this.#assistant.resolveReportTitle({
                   report: reportText,
                   taskTitle: delivery.taskTitle,
                   objective: currentTask.contract?.objective ?? delivery.taskTitle,
@@ -233,7 +239,7 @@ export class TaskResultDeliveryService {
 
             const updatedDelivery: TaskResultDelivery = { ...delivery, outcome };
             const personalReplyText = personal
-              ? buildPersonalReplyText(updatedDelivery, reportText || statusText, objective, stagedReport, zh)
+              ? buildPersonalReplyText(updatedDelivery, reportText || statusText, objective, stagedReport, zh, this.#assistant)
               : undefined;
             const nonPersonalBody = delivery.text?.trim() || outcome.summary?.trim();
             const content = personal
@@ -278,12 +284,12 @@ export class TaskResultDeliveryService {
             return true;
           });
           if (!persisted) {
-            await releaseAssistantReplyResult(stagedReport);
+            await this.#assistant.releaseReplyResult(stagedReport);
             continue;
           }
           const saved = this.#repository.getDeliveredRecord(row.delivery_id);
           if (saved?.messageEntryId && personal) {
-            recordAssistantPerformance({
+            this.#assistant.recordDeliveryPerformance({
               phase: 'result_to_chat',
               conversationId: delivery.conversationId,
               taskId: delivery.taskId,
@@ -308,7 +314,7 @@ export class TaskResultDeliveryService {
           'Task result delivered to main Chat',
         );
       } catch (error) {
-        await releaseAssistantReplyResult(stagedReport);
+        await this.#assistant.releaseReplyResult(stagedReport);
         this.#repository.retry(row.delivery_id, error instanceof Error ? error.message : String(error));
         if (row.attempts === 0 || row.attempts === 7) {
           log.warn({ err: error, deliveryId: row.delivery_id }, 'Task result delivery failed');

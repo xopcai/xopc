@@ -3,7 +3,7 @@ import { parseTaskResultDelivery } from '@xopcai/gateway-contract';
 import { deleteMediaUris } from '../media/session-references.js';
 import { resolveMediaBufferPath } from '../media/store.js';
 import { buildMediaUri } from '../media/uri.js';
-import { startResultExtraction, type Extraction } from '../tasks/result-reader/extraction-worker.js';
+import { startResultExtraction, type Extraction } from '../media/result-extraction-worker.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import { archiveSpaceGeneratedMedia, archiveSpaceTaskDelivery, archiveSpaceTurn } from './ingest.js';

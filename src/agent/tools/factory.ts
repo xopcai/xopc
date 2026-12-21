@@ -1136,7 +1136,20 @@ export class AgentToolsFactory {
     const selected = filterToolsByDisabledSet(core.map((tool) => markCodemodeBrowserTool(markCodemodeCoreRead(tool))), disabled)
       .filter(tool => tool.name !== 'xopc_tool_search')
       .filter(tool => !allowed || allowed.has(tool.name));
-    return filterExecutionTools(executionToolPolicy, selected)
+    const filtered = filterExecutionTools(executionToolPolicy, selected);
+    const activeNames = new Set(filtered.map(tool => tool.name));
+    const supersededModes = [
+      ...(activeNames.has('xopc_agent') ? ['agent' as const] : []),
+      ...(activeNames.has('automation') ? ['automation' as const] : []),
+      ...(activeNames.has('xopc_settings') ? ['settings' as const] : []),
+      ...(activeNames.has('mcp_setup') ? ['mcp_setup' as const] : []),
+    ];
+    const finalized = supersededModes.length > 0 && activeNames.has('xopc_use')
+      ? filtered.map(tool => tool.name === 'xopc_use'
+          ? createXopcUseTool(productToolDeps, { supersededModes })
+          : tool)
+      : filtered;
+    return finalized
       .map(tool => executionToolPolicy.discovery && !(executionToolPolicy.mcpDelegation && (tool.name === 'clarify' || tool.name === 'request_secret'))
         ? withCoreToolExposure(tool, resolvedAgentId) : tool);
   }

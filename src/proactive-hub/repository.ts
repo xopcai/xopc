@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { AutomationEventEnvelope } from '../automations/domain/types.js';
-import { hasCoveringOneShotFollowUp } from './proactivity/one-shot-coverage.js';
+import { shouldSuppressProactiveTaskItem } from './delivery-policy.js';
 import { evaluateFocusRulesForEvent } from './focus-rules.js';
 import { recordProactiveApprovalForAutonomy } from './graduated-autonomy.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
@@ -445,7 +445,7 @@ export function admitSignalAtGate1(
     || event.type.startsWith('project.')
   ) {
     const taskWait = extractEventTaskWait(event);
-    if (taskWait.taskId && hasCoveringOneShotFollowUp(ownerId, taskWait.taskId, taskWait.waitId)) {
+    if (taskWait.taskId && shouldSuppressProactiveTaskItem(ownerId, taskWait.taskId, taskWait.waitId)) {
       retireCoveredProactiveItems(ownerId, taskWait.taskId, taskWait.waitId, now);
     }
     return { outcome: 'dropped_rule' };
@@ -687,7 +687,7 @@ export function saveProactiveItem(input: {
     `).run(now, input.ownerId, input.coalesceKey);
 
     const effectiveState = input.provenance.matchedTaskId
-      && hasCoveringOneShotFollowUp(input.ownerId, input.provenance.matchedTaskId, input.provenance.matchedWaitId)
+      && shouldSuppressProactiveTaskItem(input.ownerId, input.provenance.matchedTaskId, input.provenance.matchedWaitId)
       ? 'stale'
       : input.state;
 

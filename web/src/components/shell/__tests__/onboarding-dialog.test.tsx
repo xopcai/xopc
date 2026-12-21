@@ -37,13 +37,16 @@ vi.mock('@/features/onboarding/onboarding-card', () => ({
   ),
 }));
 
-vi.mock('@/features/onboarding/cloud-onboarding', () => ({
+vi.mock('@/features/onboarding/use-cloud-onboarding', () => ({
   useCloudOnboarding: () => ({
     ready: true,
     pending: mocks.cloudPending,
     refresh: mocks.refreshCloud,
     dismiss: vi.fn(),
   }),
+}));
+
+vi.mock('@/features/onboarding/cloud-onboarding', () => ({
   CloudOnboardingCard: ({ context }: { context: string }) => <div data-testid="cloud-onboarding-stage" data-context={context}>Connect XOPC Cloud</div>,
 }));
 

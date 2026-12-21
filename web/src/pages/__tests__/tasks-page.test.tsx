@@ -26,11 +26,12 @@ it('loads the first and subsequent task pages through the strict read contract',
     attention: [],
     presentation: { status: 'ready' },
   }));
-  vi.mocked(fetchJson).mockImplementation(async (_url, init) => {
-    if (!init) return { majorVersion: 1, descriptorDigest: 'test' };
-    const { input } = JSON.parse(String(init.body));
-    requests.push(input);
-    return { status: 'succeeded', data: { ok: true, items: items.slice(input.offset, input.offset + input.limit), total: items.length } };
+  vi.mocked(fetchJson).mockImplementation(async (url) => {
+    const parsed = new URL(String(url), 'http://localhost');
+    const limit = Number(parsed.searchParams.get('limit') ?? 50);
+    const offset = Number(parsed.searchParams.get('offset') ?? 0);
+    requests.push({ limit, offset });
+    return { ok: true, items: items.slice(offset, offset + limit), total: items.length };
   });
 
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -59,10 +60,7 @@ it('loads the first and subsequent task pages through the strict read contract',
 });
 
 it('registers its title and create action in the primary page header instead of the page body', async () => {
-  vi.mocked(fetchJson).mockImplementation(async (_url, init) => {
-    if (!init) return { majorVersion: 1, descriptorDigest: 'test' };
-    return { status: 'succeeded', data: { ok: true, items: [], total: 0 } };
-  });
+  vi.mocked(fetchJson).mockImplementation(async () => ({ ok: true, items: [], total: 0 }));
 
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   usePageHeaderStore.getState().clearPageHeader();

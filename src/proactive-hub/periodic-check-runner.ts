@@ -1,0 +1,151 @@
+import { PROACTIVE_MESSAGE_TYPE, ProactiveMessageSchema, type ProactiveProvenance } from '@xopcai/gateway-contract';
+import type { ZodType } from 'zod';
+
+import { resolveModel } from '../providers/index.js';
+import { completeWithResolvedCredentials } from '../providers/model-call.js';
+import { extractAssistantText, getAssistantMessageErrorReason, stripCodeFences } from '../providers/model-response.js';
+import { appendTranscriptEntry } from '../storage/sqlite/transcript-repository.js';
+
+export interface ProactiveModelCallOptions {
+  operation: string;
+  prompt: string;
+  now: number;
+  timeoutMs: number;
+  maxTokens: number;
+  temperature?: number;
+  conversationId?: string;
+  shutdownSignal?: AbortSignal;
+  onControllerChange?: (controller: AbortController | undefined) => void;
+  customCall?: (signal: AbortSignal) => Promise<string>;
+  resolveModelRef: () => string | undefined;
+}
+
+/**
+ * Executes a bounded, read-only single-shot proactive LLM call with unified
+ * timeout/shutdown abort handling, error extraction, and text output.
+ * Shared by MatterInvestigatorService and ProactivityService.
+ */
+export async function executeBoundedProactiveModelCall(options: ProactiveModelCallOptions): Promise<string> {
+  if (options.shutdownSignal?.aborted) {
+    throw options.shutdownSignal.reason ?? new Error('Proactive check stopped');
+  }
+  const controller = new AbortController();
+  options.onControllerChange?.(controller);
+
+  const onShutdown = () => {
+    controller.abort(options.shutdownSignal?.reason ?? new Error('Proactive check stopped'));
+  };
+  if (options.shutdownSignal) {
+    options.shutdownSignal.addEventListener('abort', onShutdown, { once: true });
+  }
+
+  const timer = setTimeout(
+    () => controller.abort(new Error(`Proactive model call (${options.operation}) timed out`)),
+    options.timeoutMs,
+  );
+  timer.unref?.();
+
+  let rejectAbort: (() => void) | undefined;
+  try {
+    const operationPromise = options.customCall
+      ? options.customCall(controller.signal)
+      : (async () => {
+          const modelRef = options.resolveModelRef();
+          if (!modelRef) throw new Error('Personal model is unavailable');
+          const response = await completeWithResolvedCredentials(
+            resolveModel(modelRef),
+            { messages: [{ role: 'user', content: options.prompt, timestamp: options.now }] },
+            {
+              signal: controller.signal,
+              maxTokens: options.maxTokens,
+              ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
+            },
+            undefined,
+            { operation: options.operation, conversationId: options.conversationId },
+          );
+          const errorReason = getAssistantMessageErrorReason(response);
+          if (errorReason) throw new Error(errorReason);
+          return extractAssistantText(response.content);
+        })();
+
+    const aborted = new Promise<never>((_, reject) => {
+      rejectAbort = () => reject(controller.signal.reason ?? new Error('Proactive check stopped'));
+      if (controller.signal.aborted) {
+        rejectAbort();
+      } else {
+        controller.signal.addEventListener('abort', rejectAbort, { once: true });
+      }
+    });
+
+    return await Promise.race([operationPromise, aborted]);
+  } finally {
+    clearTimeout(timer);
+    if (rejectAbort) controller.signal.removeEventListener('abort', rejectAbort);
+    if (options.shutdownSignal) options.shutdownSignal.removeEventListener('abort', onShutdown);
+    options.onControllerChange?.(undefined);
+  }
+}
+
+/**
+ * Strips markdown fences, parses JSON, and validates a proactive check decision
+ * against its Zod schema.
+ */
+export function parseProactiveJsonDecision<T>(raw: string, schema: ZodType<T>): T {
+  return schema.parse(JSON.parse(stripCodeFences(raw)));
+}
+
+/**
+ * Clamps a dynamic re-check interval between `[minIntervalMs, maxIntervalMs]`
+ * and caps the resulting timestamp at `deadlineAt` when provided.
+ */
+export function computeBoundedNextCheckAt(input: {
+  now: number;
+  suggestedIntervalMs?: number;
+  defaultIntervalMs: number;
+  minIntervalMs: number;
+  maxIntervalMs: number;
+  deadlineAt?: number | null;
+}): number {
+  const interval = input.suggestedIntervalMs !== undefined
+    ? Math.max(input.minIntervalMs, Math.min(input.suggestedIntervalMs, input.maxIntervalMs))
+    : input.defaultIntervalMs;
+  const candidate = input.now + interval;
+  return input.deadlineAt !== undefined && input.deadlineAt !== null
+    ? Math.min(candidate, input.deadlineAt)
+    : candidate;
+}
+
+/**
+ * Validates and appends a `PROACTIVE_MESSAGE_TYPE` custom entry into the target
+ * Personal Assistant conversation transcript. Shared by Follow-Up Matters and
+ * AttentionThread outreach publishing.
+ */
+export function appendProactiveTranscriptMessage(input: {
+  outreachId: string;
+  threadId: string;
+  conversationId: string;
+  originTranscriptId: string;
+  text: string;
+  provenance: ProactiveProvenance;
+  createdAt: number;
+}): { entryId: string; text: string } {
+  const message = ProactiveMessageSchema.parse({
+    version: 1,
+    outreachId: input.outreachId,
+    threadId: input.threadId,
+    conversationId: input.conversationId,
+    originTranscriptId: input.originTranscriptId,
+    text: input.text.slice(0, 12_000),
+    provenance: input.provenance,
+    createdAt: input.createdAt,
+  });
+  const entry = appendTranscriptEntry(input.conversationId, {
+    role: 'custom',
+    customType: PROACTIVE_MESSAGE_TYPE,
+    content: message.text,
+    details: message,
+    display: true,
+    timestamp: input.createdAt,
+  });
+  return { entryId: entry.entry_id, text: message.text };
+}

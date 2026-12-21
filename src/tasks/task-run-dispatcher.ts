@@ -1,4 +1,5 @@
 import { createLogger } from '../utils/logger.js';
+import { LeaseHeartbeatRegistry } from '../infra/lease-heartbeat.js';
 import {
   acquireOvernightKeepAlive,
   releaseAllOvernightKeepAlives,
@@ -26,7 +27,7 @@ export class TaskRunDispatcher {
   readonly #application = new TaskApplicationService();
   readonly #draining = new Set<string>();
   readonly #activeRunIds = new Set<string>();
-  readonly #heartbeats = new Set<ReturnType<typeof setInterval>>();
+  readonly #heartbeats = new LeaseHeartbeatRegistry();
   #stopped = false;
 
   constructor(private readonly deps: {
@@ -47,8 +48,7 @@ export class TaskRunDispatcher {
 
   stop(): void {
     this.#stopped = true;
-    for (const heartbeat of this.#heartbeats) clearInterval(heartbeat);
-    this.#heartbeats.clear();
+    this.#heartbeats.stopAll();
     releaseAllOvernightKeepAlives();
   }
 
@@ -145,11 +145,9 @@ export class TaskRunDispatcher {
           if (isOvernightRun) acquireOvernightKeepAlive(run.id);
           const runStartedAt = Date.now();
           let promotedForDuration = false;
-          const heartbeat = setInterval(() => {
+          this.#heartbeats.start(run.id, HEARTBEAT_MS, () => {
             if (!this.#runs.heartbeat({ runId: run.id, owner: workerId, leaseMs: LEASE_MS })) {
-              clearInterval(heartbeat);
-              this.#heartbeats.delete(heartbeat);
-              return;
+              return false;
             }
             if (!promotedForDuration && Date.now() - runStartedAt >= EPHEMERAL_PROMOTE_AFTER_MS) {
               promotedForDuration = true;
@@ -157,9 +155,8 @@ export class TaskRunDispatcher {
                 promoteEphemeralTaskToDurable(run.taskId, 'long_running');
               } catch { /* Non-fatal if task was closed concurrently. */ }
             }
-          }, HEARTBEAT_MS);
-          heartbeat.unref?.();
-          this.#heartbeats.add(heartbeat);
+            return true;
+          });
           try {
             await this.deps.preflightModel?.(conversationId);
             if (this.#stopped) return;
@@ -176,8 +173,7 @@ export class TaskRunDispatcher {
             await this.deps.runAgent(run.id, conversationId,
               buildTaskRunMessage(task.contract?.objective ?? task.title, run.trigger, task.body, task.id));
           } finally {
-            clearInterval(heartbeat);
-            this.#heartbeats.delete(heartbeat);
+            this.#heartbeats.stop(run.id);
             this.#activeRunIds.delete(run.id);
             if (isOvernightRun) releaseOvernightKeepAlive(run.id);
             if (!this.#stopped && isXopcDatabaseOpen()) {

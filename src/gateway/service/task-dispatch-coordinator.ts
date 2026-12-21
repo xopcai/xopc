@@ -5,8 +5,7 @@ import type { Config } from '../../config/schema.js';
 import { createBackgroundTask } from '../../infra/background-task.js';
 import type { NotesService } from '../../notes/index.js';
 import { assistantReplyNotification } from '../../assistant/notifications.js';
-import { getAssistantByConversation, resolveAssistantOwnerId } from '../../assistant/repository.js';
-import { hasCoveringOneShotFollowUp } from '../../proactive-hub/proactivity/one-shot-coverage.js';
+import { shouldSuppressTaskMainUpdate } from '../../proactive-hub/delivery-policy.js';
 import { ProjectService, resolveProjectAgentId } from '../../projects/index.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
 import { resolveConversationId, sanitizeSegment } from '../../routing/session-key.js';
@@ -235,8 +234,7 @@ export function createTaskMainUpdateDispatchTask(deps: TaskMainUpdateBackgroundD
       nextTaskDelayScanAt = now + 30_000;
     }
     await new TaskMainUpdateDelivery().drain({
-      hasCoveringFollowUp: (conversationId, taskId) =>
-        hasCoveringOneShotFollowUp(getAssistantByConversation(conversationId)?.ownerId ?? resolveAssistantOwnerId(), taskId),
+      hasCoveringFollowUp: (conversationId, taskId) => shouldSuppressTaskMainUpdate(conversationId, taskId),
       isAvailable: (conversationId) => {
         const state = deps.agentRunner.inputs.snapshot(conversationId);
         return !deps.agentRunner.inputs.isAcceptingInput(conversationId)

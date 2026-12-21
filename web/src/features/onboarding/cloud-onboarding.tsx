@@ -1,38 +1,13 @@
 import { Cloud, X } from 'lucide-react';
 import { useState } from 'react';
-import useSWR from 'swr';
 
 import { Button } from '@/components/ui/button';
-import { CLOUD_ONBOARDING_SWR_KEY } from '@/features/onboarding/onboarding-constants';
 import { OAuthProviderConnect } from '@/features/settings/models-hub/oauth-provider-connect';
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
 
-type CloudOnboardingStatus = { status: 'unseen' | 'dismissed'; hasGrant: boolean };
-const KEY = CLOUD_ONBOARDING_SWR_KEY;
-
-async function fetchStatus(): Promise<CloudOnboardingStatus> {
-  const response = await apiFetch(apiUrl(KEY));
-  if (!response.ok) throw new Error(`Cloud onboarding: ${response.status}`);
-  const body = await response.json() as { payload: CloudOnboardingStatus };
-  return body.payload;
-}
-
-export function useCloudOnboarding(enabled: boolean) {
-  const { data, error, mutate } = useSWR(enabled ? KEY : null, fetchStatus, { revalidateOnFocus: false });
-  return {
-    ready: Boolean(data) && !error,
-    loading: enabled && !data && !error,
-    pending: data?.status === 'unseen' && !data.hasGrant,
-    refresh: () => mutate(),
-    dismiss: async () => {
-      const response = await apiFetch(apiUrl(KEY), { method: 'PUT' });
-      if (!response.ok) throw new Error(`Cloud onboarding dismissal: ${response.status}`);
-      await mutate({ status: 'dismissed', hasGrant: false }, { revalidate: false });
-    },
-  };
-}
+export { useCloudOnboarding, type CloudOnboardingStatus } from './use-cloud-onboarding';
 
 export function CloudOnboardingCard({ context, onDismiss, onConnected }: {
   context: 'chat' | 'personal' | 'general';

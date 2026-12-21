@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
 
-import { PROACTIVE_MESSAGE_TYPE, ProactiveMessageSchema } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
 import { createWebFetchTool, createWebSearchTool } from '../agent/tools/web.js';
@@ -11,15 +10,17 @@ import type { Config } from '../config/schema.js';
 import { proactiveDeliveryGovernor } from './proactivity/delivery-governor.js';
 import { getProactivitySettings, reserveModelCall } from './proactivity/repository.js';
 import { getAssistant, resolveAssistantOwnerId } from '../assistant/repository.js';
-import { resolveModel } from '../providers/index.js';
-import { completeWithResolvedCredentials } from '../providers/model-call.js';
-import { extractAssistantText, getAssistantMessageErrorReason, stripCodeFences } from '../providers/model-response.js';
 import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
-import { appendTranscriptEntry } from '../storage/sqlite/transcript-repository.js';
 import { createLogger } from '../utils/logger.js';
 import { collectFollowUpReadOnlyEvidence } from './context-probe.js';
+import {
+  appendProactiveTranscriptMessage,
+  computeBoundedNextCheckAt,
+  executeBoundedProactiveModelCall,
+  parseProactiveJsonDecision,
+} from './periodic-check-runner.js';
 import {
   findMattersMatchingBinding,
   getMatter,
@@ -174,26 +175,25 @@ export class MatterInvestigatorService {
   }
 
   private async invokeModel(prompt: string, ownerId: string): Promise<string> {
-    if (!reserveModelCall(ownerId, this.now())) {
+    const now = this.now();
+    if (!reserveModelCall(ownerId, now)) {
       throw new Error('Daily proactive model budget exhausted');
     }
-    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(MODEL_TIMEOUT_MS)]);
-    if (this.deps.callModel) {
-      return await this.deps.callModel('proactive.matter_investigate', prompt, signal);
-    }
     const personal = getAssistant(ownerId);
-    const modelRef = resolveModelRouteForRole(this.deps.getConfig(), personal?.agentId, 'background').primary;
-    if (!modelRef) throw new Error('Personal model is unavailable');
-    const response = await completeWithResolvedCredentials(
-      resolveModel(modelRef),
-      { messages: [{ role: 'user', content: prompt, timestamp: this.now() }] },
-      { signal, maxTokens: 1600, temperature: 0 },
-      undefined,
-      { operation: 'proactive.matter_investigate', conversationId: personal?.conversationId },
-    );
-    const errorReason = getAssistantMessageErrorReason(response);
-    if (errorReason) throw new Error(errorReason);
-    return extractAssistantText(response.content);
+    return executeBoundedProactiveModelCall({
+      operation: 'proactive.matter_investigate',
+      prompt,
+      now,
+      timeoutMs: MODEL_TIMEOUT_MS,
+      maxTokens: 1600,
+      temperature: 0,
+      conversationId: personal?.conversationId,
+      shutdownSignal: this.shutdown.signal,
+      customCall: this.deps.callModel
+        ? (signal) => this.deps.callModel!('proactive.matter_investigate', prompt, signal)
+        : undefined,
+      resolveModelRef: () => resolveModelRouteForRole(this.deps.getConfig(), personal?.agentId, 'background').primary,
+    });
   }
 
   private async executeBoundedSearch(query: string): Promise<string> {
@@ -360,7 +360,7 @@ export class MatterInvestigatorService {
     ].join('\n');
 
     const raw = await this.invokeModel(prompt, matter.ownerId);
-    const parsed = MatterDecisionSchema.parse(JSON.parse(stripCodeFences(raw)));
+    const parsed = parseProactiveJsonDecision(raw, MatterDecisionSchema);
     if (!parsed.evidenceRefs.every(ref => allowedRefs.has(ref))) {
       throw new Error('Matter investigator referenced fabricated evidence');
     }
@@ -398,27 +398,18 @@ export class MatterInvestigatorService {
       const validThreadId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(matter.id)
         ? matter.id
         : randomUUID();
-      const message = ProactiveMessageSchema.parse({
-        version: 1,
+      appendProactiveTranscriptMessage({
         outreachId,
         threadId: validThreadId,
         conversationId: personal.conversationId,
         originTranscriptId: transcriptId,
-        text: text.slice(0, 12_000),
+        text,
         provenance: {
           outreachId,
           reasonKind: 'follow_up',
           authority: 'user_explicit',
         },
         createdAt: now,
-      });
-      appendTranscriptEntry(personal.conversationId, {
-        role: 'custom',
-        customType: PROACTIVE_MESSAGE_TYPE,
-        content: message.text,
-        details: message,
-        display: true,
-        timestamp: now,
       });
       return { outreachId, conversationId: personal.conversationId };
     });
@@ -475,12 +466,14 @@ export class MatterInvestigatorService {
       if (this.stopped) return undefined;
       if (getMatter(ownerId, matter.id)?.revision !== matter.revision) return getMatter(ownerId, matter.id);
       const pageError = evidence.find(item => item.kind === 'web_error')?.excerpt ?? null;
-      const suggestedIntervalMs = parsed.nextCheckMinutes !== undefined
-        ? Math.max(MIN_MATTER_INTERVAL_MS, Math.min(parsed.nextCheckMinutes * 60_000, MAX_MATTER_INTERVAL_MS))
-        : matter.checkIntervalMs;
-      const computedNextCheck = matter.deadlineAt !== null
-        ? Math.min(now + suggestedIntervalMs, matter.deadlineAt)
-        : now + suggestedIntervalMs;
+      const computedNextCheck = computeBoundedNextCheckAt({
+        now,
+        suggestedIntervalMs: parsed.nextCheckMinutes !== undefined ? parsed.nextCheckMinutes * 60_000 : undefined,
+        defaultIntervalMs: matter.checkIntervalMs,
+        minIntervalMs: MIN_MATTER_INTERVAL_MS,
+        maxIntervalMs: MAX_MATTER_INTERVAL_MS,
+        deadlineAt: matter.deadlineAt,
+      });
 
       if (parsed.decision === 'silent_update') {
         return record({
