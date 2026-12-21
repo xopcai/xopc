@@ -546,15 +546,17 @@ class MobileTabNavigationTest {
     for (keptTag in listOf("search", "conversation-", "new", "history", "more", "load-more")) {
       assertTrue("Conversation sidebar must contain $keptTag", sidebar.contains("chat-sidebar-$keptTag"))
     }
+    val moreScreen = File(uiMainDir, "MobileMoreScreen.kt").readText()
     for (moreTag in listOf("spaces", "projects", "tasks", "automations", "about-you", "goals", "settings")) {
-      assertTrue("More must contain $moreTag", mainScreen.contains("more-$moreTag"))
+      assertTrue("More must contain $moreTag", moreScreen.contains("more-$moreTag"))
     }
     for (capability in listOf("plugins", "skills", "connections", "devices", "agents", "channels")) {
-      assertTrue("More must expose $capability directly", mainScreen.contains("more-capability-$capability"))
+      assertTrue("More must expose $capability directly", moreScreen.contains("more-capability-$capability"))
     }
 
-    assertTrue("MainScreen must provide HorizontalSwipeExclusionRegistry", mainScreen.contains("LocalHorizontalSwipeExclusions provides"))
-    assertTrue("Sidebar gesture must respect child horizontal swipe exclusions", mainScreen.contains("respectExclusions = true"))
+    val mainChrome = File(uiMainDir, "MainChromeComponents.kt").readText()
+    assertTrue("MainChromeComponents must provide HorizontalSwipeExclusionRegistry", mainChrome.contains("LocalHorizontalSwipeExclusions provides"))
+    assertTrue("Sidebar gesture must respect child horizontal swipe exclusions", mainChrome.contains("respectExclusions = true"))
   }
 
   @Test

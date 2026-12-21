@@ -1,0 +1,679 @@
+import SwiftUI
+
+extension AssistantView {
+    func loadChat() async {
+        await state.loadConversation(conversation, using: GatewayClient(configuration: configuration))
+        if let conversation, state.unavailableConversationID == conversation.id, !Task.isCancelled {
+            await onConversationUnavailable(conversation.id)
+        }
+    }
+
+    var isLoadedCurrentConversation: Bool {
+        guard let conversation else { return false }
+        return conversation.isDraft || state.isCurrentConversation(conversation.id)
+    }
+
+    var isAwaitingConversationHistory: Bool {
+        guard let conversation, !conversation.isDraft else { return false }
+        return state.isLoadingHistory || !state.isCurrentConversation(conversation.id)
+    }
+
+    func performImmediateBottomScroll(_ scroller: ScrollViewProxy) {
+        if #available(iOS 18, *) {
+            timelineScrollCommands.scrollToBottom()
+        } else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { scroller.scrollTo("chat-bottom", anchor: .bottom) }
+        }
+    }
+
+    func scheduleBottomScroll(_ scroller: ScrollViewProxy) {
+        guard isActive, !sidebarOpen, followingBottom, !userScrollingMessages,
+              bottomJumpID == nil, readingHistory.bottomScrollTask == nil else { return }
+        if !timelineRevealed {
+            performImmediateBottomScroll(scroller)
+            return
+        }
+        readingHistory.bottomScrollTask = Task {
+            do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+            readingHistory.bottomScrollTask = nil
+            guard isActive, !sidebarOpen, followingBottom, !userScrollingMessages, bottomJumpID == nil else { return }
+            performImmediateBottomScroll(scroller)
+        }
+    }
+
+    func messageTimeline(cards: [String: [GeneratedMediaCard]]) -> AnyView {
+        AnyView(ZStack {
+            if !timelineRevealed {
+                ProgressView("正在读取消息…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(false)
+            }
+            GeometryReader { viewport in
+                messageTimelineScrollView(cards: cards, viewport: viewport)
+            }
+        })
+    }
+
+    func messageTimelineScrollView(cards: [String: [GeneratedMediaCard]], viewport: GeometryProxy) -> AnyView {
+        let maximumMessageWidth = ChatAppearance.maximumMessageWidth(in: viewport.size.width)
+        return AnyView(ScrollViewReader { scroller in
+            ScrollView {
+                timelineContent(cards: cards, maximumMessageWidth: maximumMessageWidth,
+                                viewportHeight: viewport.size.height, scroller: scroller)
+            }
+            .id(conversation?.id)
+            .modifier(ChatTimelineAlignment(commands: timelineScrollCommands) { finishBottomJump($0, scroller: scroller) })
+            .accessibilityIdentifier(isActive ? "chat-message-timeline" : "inactive-chat-message-timeline")
+            .contentMargins(.top, chatHeaderClearance, for: .scrollContent)
+            .contentMargins(.bottom, 24, for: .scrollContent)
+            .coordinateSpace(name: "chat-scroll")
+            .opacity(timelineRevealed ? 1 : 0)
+            .animation(
+                timelineRevealed ? MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion) : nil,
+                value: timelineRevealed
+            )
+            .onDisappear { resetTimelineTasksOnDisappear() }
+            .onChange(of: state.isLoadingHistory, initial: true) { restoreTimeline(scroller) }
+            .onChange(of: state.messages.last) {
+                restoreTimeline(scroller)
+                scheduleBottomScroll(scroller)
+            }
+            .onChange(of: chatHeaderClearance) { scheduleBottomScroll(scroller) }
+            .onChange(of: followingBottom) { scheduleBottomScroll(scroller) }
+            .onChange(of: sidebarOpen) { handleTimelineSidebarChange(scroller) }
+            .onChange(of: viewport.size.height, initial: true) {
+                timelineHeight = viewport.size.height
+                restoreTimeline(scroller)
+                scheduleBottomScroll(scroller)
+            }
+            .onChange(of: scrollToLatestToken) {
+                guard scrollToLatestToken > 0, isActive else { return }
+                scrollToLatestMessage(scroller)
+            }
+            .modifier(timelineScrollInteraction())
+            .overlay(alignment: .bottom) { jumpToBottomButton(scroller) }
+        })
+    }
+
+    func resetTimelineTasksOnDisappear() {
+        bottomJumpID = nil
+        readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
+        readingHistory.revealTask?.cancel(); readingHistory.revealTask = nil
+        if !timelineRevealed {
+            positionedTimeline = false
+        }
+    }
+
+    func handleTimelineSidebarChange(_ scroller: ScrollViewProxy) {
+        if sidebarOpen {
+            readingHistory.bottomScrollTask?.cancel()
+            readingHistory.bottomScrollTask = nil
+        } else {
+            scheduleBottomScroll(scroller)
+        }
+    }
+
+    func timelineScrollInteraction() -> ChatScrollInteraction {
+        ChatScrollInteraction(onStart: {
+            if !userScrollingMessages {
+                readingHistory.towardLatest = false
+            }
+            bottomJumpID = nil
+            userScrollingMessages = true
+            followingBottom = false
+            readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
+            readingHistory.revealTask?.cancel(); readingHistory.revealTask = nil
+            if !timelineRevealed {
+                timelineRevealed = true
+            }
+        }, onEnd: {
+            guard userScrollingMessages else { return }
+            followingBottom = readingHistory.towardLatest && isAtBottom
+            userScrollingMessages = false
+            if followingBottom, let scope = timelineReadingScope {
+                readingHistory.removeAnchor(for: scope)
+            }
+        }, onDirectionChange: { towardLatest in
+            if userScrollingMessages {
+                readingHistory.towardLatest = towardLatest
+                showJumpBottom = towardLatest && !isAtBottom
+            }
+        }, onBottomChange: { updateBottomState($0) })
+    }
+
+    func updateBottomState(_ atBottom: Bool) {
+        isAtBottom = atBottom
+        if atBottom {
+            showJumpBottom = false
+        }
+    }
+
+    @ViewBuilder
+    func jumpToBottomButton(_ scroller: ScrollViewProxy) -> some View {
+        if positionedTimeline, !followingBottom, !isAtBottom, showJumpBottom {
+            Button {
+                guard bottomJumpID == nil else { return }
+                showJumpBottom = false
+                readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
+                userScrollingMessages = false
+                followingBottom = true
+                if let scope = timelineReadingScope {
+                    readingHistory.removeAnchor(for: scope)
+                }
+                let jumpID = UUID()
+                bottomJumpID = jumpID
+                if #available(iOS 18, *) {
+                    timelineScrollCommands.scrollToBottom(jumpID: jumpID)
+                } else {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
+                        scroller.scrollTo("chat-bottom", anchor: .bottom)
+                    } completion: {
+                        finishBottomJump(jumpID, scroller: scroller)
+                    }
+                }
+            } label: {
+                Group {
+                    if state.isRunActive {
+                        LoopiIcon(size: 20, active: true, compact: true, working: true)
+                    } else {
+                        Image(systemName: "arrow.down").font(.system(size: 18, weight: .medium))
+                    }
+                }
+                .frame(width: 36, height: 36)
+                .background(.regularMaterial, in: .circle)
+                .frame(width: 44, height: 44).contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("回到最新消息")
+            .accessibilityValue(AppLocalization.string(state.isRunActive ? "正在回答" : "最新消息", locale: locale))
+            .accessibilityIdentifier("chat-jump-bottom")
+            .padding(.bottom, 8)
+        }
+    }
+
+    func scrollToLatestMessage(_ scroller: ScrollViewProxy) {
+        readingHistory.bottomScrollTask?.cancel()
+        readingHistory.bottomScrollTask = nil
+        userScrollingMessages = false
+        followingBottom = true
+        showJumpBottom = false
+        if let scope = timelineReadingScope {
+            readingHistory.removeAnchor(for: scope)
+        }
+        let jumpID = UUID()
+        bottomJumpID = jumpID
+        if #available(iOS 18, *) {
+            timelineScrollCommands.scrollToBottom(jumpID: jumpID)
+        } else {
+            withAnimation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion)) {
+                scroller.scrollTo("chat-bottom", anchor: .bottom)
+            } completion: {
+                finishBottomJump(jumpID, scroller: scroller)
+            }
+        }
+    }
+
+    func finishBottomJump(_ id: UUID, scroller: ScrollViewProxy) {
+        guard bottomJumpID == id else { return }
+        bottomJumpID = nil
+        scheduleBottomScroll(scroller)
+    }
+
+    func timelineContent(cards: [String: [GeneratedMediaCard]], maximumMessageWidth: CGFloat,
+                                 viewportHeight: CGFloat, scroller: ScrollViewProxy) -> some View
+    {
+        // Lazy height estimates can leave SwiftUI in a layout loop on long Markdown rows.
+        VStack(spacing: ChatAppearance.messageSpacing) {
+            timelineRows(cards: cards, maximumMessageWidth: maximumMessageWidth,
+                         viewportHeight: viewportHeight, scroller: scroller)
+        }
+        .coordinateSpace(name: "chat-timeline-content")
+        .padding(.horizontal, ChatAppearance.timelineHorizontalPadding)
+        .padding(.vertical, 16)
+        .frame(maxWidth: 720)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder func timelineRows(cards: [String: [GeneratedMediaCard]], maximumMessageWidth: CGFloat,
+                                           viewportHeight: CGFloat, scroller: ScrollViewProxy) -> some View
+    {
+        let layout = TimelineLayout(messageWidth: maximumMessageWidth, viewportHeight: viewportHeight,
+                                    headerClearance: chatHeaderClearance,
+                                    readingScope: userScrollingMessages ? timelineReadingScope : nil)
+        if let errorMessage = state.errorMessage {
+            ErrorBanner(message: errorMessage)
+        }
+        assistantConnectionCard
+        handoffIncomingBanner
+        let visibleMessages = VisibleTimeline(state.messages)
+        let browserStatus = activeBrowserLiveStatus
+        let browserActivityAnchor = AssistantState.browserActivityMessageID(in: state.messages, runID: browserStatus?.runId)
+        ForEach(visibleMessages) { row in
+            let index = row.offset
+            let message = visibleMessages.message(at: index)
+            let label = ChatTimestamp.separatorLabel(at: index, now: timestampReferenceDate, locale: locale) {
+                visibleMessages.message(at: $0).timestampMs
+            }
+            let separator = label.map { (label: $0, topPadding: CGFloat(index == 0 ? 0 : 4)) }
+            timelineMessageRow(
+                message,
+                media: cards[message.id] ?? [],
+                browserStatus: message.scrollID == browserActivityAnchor ? browserStatus : nil,
+                separator: separator,
+                layout: layout
+            )
+        }
+        if let unanchored = cards[""] {
+            generatedMediaRows(unanchored, maximumWidth: maximumMessageWidth, viewportHeight: viewportHeight)
+        }
+        if browserActivityAnchor == nil, let browserStatus, browserStatus.available, browserStatus.resolvedStatus != .ended,
+           browserStatus.runId == nil || state.runID == nil || browserStatus.runId == state.runID
+        {
+            timelineBrowserActivity(browserStatus, viewportHeight: viewportHeight, headerClearance: chatHeaderClearance)
+        }
+        timelineActivity
+        ForEach(state.answeredSecretRequests) { secretRequest in
+            SecretRequestAnsweredRow(request: secretRequest)
+        }
+        handoffOutgoingBanner
+        if let suggestion = activeNextTurnSuggestion(for: visibleMessages) {
+            nextTurnSuggestionRow(suggestion, maximumWidth: maximumMessageWidth)
+        }
+        timelineBottomMarker(scroller: scroller, viewportHeight: viewportHeight)
+    }
+
+    @ViewBuilder
+    func timelineBrowserActivity(_ status: BrowserPreviewStatus?, viewportHeight: CGFloat, headerClearance: CGFloat) -> some View {
+        if let conversation, !conversation.isDraft, let status,
+           status.outcome != nil || (status.available && status.resolvedStatus != .ended)
+        {
+            let isLive = status.available && status.resolvedStatus != .ended
+            ChatBrowserActivityCard(
+                status: status,
+                isBusy: browserLive?.isBusy == true,
+                thumbnail: browserLive?.inlineThumbnail(for: conversation.id),
+                onOpen: {
+                    composerFocused = false
+                    browserLive?.openViewer(conversationID: conversation.id, preferMiniPiP: false)
+                },
+                onTakeover: {
+                    composerFocused = false
+                    browserLive?.openTakeoverDirectly(conversationID: conversation.id, target: status)
+                },
+                onStop: {
+                    Task { await browserLive?.stopTask(conversationID: conversation.id, target: status) }
+                },
+                onHandback: {
+                    Task { await browserLive?.handbackFromNeedsUser(for: conversation.id) }
+                },
+                onVaultSignIn: {
+                    composerFocused = false
+                    browserLive?.openAssistanceVault(conversationID: conversation.id, status: status)
+                }
+            )
+            .onGeometryChange(for: Bool.self) { proxy in
+                guard isLive else { return false }
+                let frame = proxy.frame(in: .named("chat-scroll"))
+                return frame.height > 0 && frame.maxY > headerClearance + 8 && frame.minY < viewportHeight - 8
+            } action: { visible in
+                browserActivityCardVisible = isLive && visible
+            }
+            .onDisappear { browserActivityCardVisible = false }
+        }
+    }
+
+    var hasVisibleAssistantReplyAfterLastUser: Bool {
+        let lastUserIndex = state.messages.lastIndex(where: { $0.role == "user" }) ?? -1
+        return state.messages.indices.contains { index in
+            index > lastUserIndex
+                && state.messages[index].role == "assistant"
+                && state.messages[index].turnId == state.runID
+                && state.messages[index].isVisibleInTimeline
+                && !state.messages[index].text.isEmpty
+        }
+    }
+
+    @ViewBuilder
+    var timelineActivity: some View {
+        if showsStagedProgress {
+            LiveExecutionStatusBar(
+                configuration: configuration,
+                isAssistantConversation: false,
+                assistantRecord: assistantRecord,
+                agent: currentAgent,
+                progress: state.runProgress,
+                paused: state.clarification != nil || state.activePendingSecretRequest != nil,
+                connected: canSendOnChatConnection,
+                isStopping: state.isStopping,
+                onStop: state.isRunActive ? {
+                    Task { await state.stop(using: GatewayClient(configuration: configuration)) }
+                } : nil
+            )
+            .id("live-execution-agent")
+        } else if isAssistantConversation, state.isRunActive, state.errorMessage == nil,
+                  state.clarification == nil, state.activePendingSecretRequest == nil,
+                  state.runProgress.runningTool != nil || !hasVisibleAssistantReplyAfterLastUser
+        {
+            LiveExecutionStatusBar(
+                configuration: configuration,
+                isAssistantConversation: true,
+                assistantRecord: assistantRecord,
+                agent: currentAgent,
+                progress: state.runProgress,
+                paused: false,
+                connected: canSendOnChatConnection,
+                isStopping: state.isStopping,
+                onStop: {
+                    Task { await state.stop(using: GatewayClient(configuration: configuration)) }
+                }
+            )
+            .id("live-execution-assistant")
+        }
+    }
+
+    @ViewBuilder
+    func timelineBottomMarker(scroller: ScrollViewProxy, viewportHeight: CGFloat) -> some View {
+        let marker = Color.clear.frame(height: 1)
+            .id("chat-bottom")
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.frame(in: .named("chat-timeline-content")).maxY
+            } action: { _ in
+                scheduleBottomScroll(scroller)
+            }
+
+        if #available(iOS 18, *) {
+            marker
+        } else {
+            marker.onGeometryChange(for: Bool.self) { proxy in
+                proxy.frame(in: .named("chat-scroll")).maxY <= viewportHeight + 24
+            } action: { atBottom in
+                updateBottomState(atBottom)
+            }
+            .onDisappear { isAtBottom = false }
+        }
+    }
+
+    struct TimelineLayout {
+        let messageWidth: CGFloat
+        let viewportHeight: CGFloat
+        let headerClearance: CGFloat
+        let readingScope: String?
+    }
+
+    func timelineMessageRow(_ message: TimelineMessage, media: [GeneratedMediaCard],
+                                    browserStatus: BrowserPreviewStatus?,
+                                    separator: (label: String, topPadding: CGFloat)?,
+                                    layout: TimelineLayout) -> some View
+    {
+        let readingScope = layout.readingScope
+        return VStack(spacing: 0) {
+            if let separator {
+                ChatTimeSeparatorView(label: separator.label, messageID: message.id, topPadding: separator.topPadding)
+            }
+            VStack(spacing: ChatAppearance.messageSpacing) {
+                timelineMessageBubble(message, maximumWidth: layout.messageWidth)
+                timelineBrowserActivity(browserStatus, viewportHeight: layout.viewportHeight, headerClearance: layout.headerClearance)
+                generatedMediaRows(media, maximumWidth: layout.messageWidth,
+                                   viewportHeight: layout.viewportHeight)
+            }
+        }
+        .id(message.scrollID)
+        .onGeometryChange(for: CGRect?.self) { geometry in
+            guard readingScope != nil else { return nil }
+            let frame = geometry.frame(in: .named("chat-scroll"))
+            return frame.minY <= layout.headerClearance + 20 && frame.maxY > layout.headerClearance ? frame : nil
+        } action: { frame in
+            if let frame, userScrollingMessages, let readingScope {
+                readingHistory.saveAnchor(
+                    ChatReadingAnchor(id: message.scrollID, offset: frame.minY - layout.headerClearance, rowHeight: frame.height),
+                    for: readingScope
+                )
+            }
+        }
+    }
+
+    func timelineMessageBubble(_ message: TimelineMessage, maximumWidth: CGFloat) -> some View {
+        MessageBubble(
+            message: message,
+            configuration: configuration,
+            conversationID: conversation?.isDraft == false ? conversation?.id : nil,
+            assistantState: state,
+            readAloud: readAloud,
+            canReadAloud: realtimeVoiceCall.phase == .idle,
+            previewEligible: ChatAppearance.isPreviewEligible(
+                messageID: message.id,
+                latestMessageID: state.messages.last?.id,
+                collapseLongMessages: collapseLongMessages
+            ),
+            onReuseUserText: { draft = $0 },
+            maximumWidth: maximumWidth,
+            animateStreaming: followingBottom && !sidebarOpen && !userScrollingMessages,
+            onReading: {
+                followingBottom = false
+                showJumpBottom = false
+                readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
+            },
+            onEditScheduleProposal: { proposal in
+                composerFocused = false
+                scheduleSheetPresentation = ChatScheduleSheetPresentation(proposal: proposal)
+            },
+            onAskInSideChat: canOpenSideChat ? { askInSideChat($0, sourceMessageID: message.id) } : nil,
+            canStopRun: state.isRunActive && message.role == "assistant" && message.turnId == state.runID,
+            isStoppingRun: state.isStopping,
+            onStopRun: {
+                Task { await state.stop(using: GatewayClient(configuration: configuration)) }
+            }
+        )
+    }
+
+    func askInSideChat(_ snippet: String, sourceMessageID: String) {
+        guard let parentID = conversation?.id else { return }
+        composerFocused = false
+        let selection = SideChatSelection(
+            id: "sel-\(UUID().uuidString.lowercased())",
+            type: "text",
+            text: snippet,
+            sourceMessageId: sourceMessageID
+        )
+        Task { await sideChats.createAndOpen(parentConversationID: parentID, selections: [selection], using: configuration) }
+    }
+
+    @ViewBuilder
+    func generatedMediaRows(_ cards: [GeneratedMediaCard], maximumWidth: CGFloat, viewportHeight: CGFloat) -> some View {
+        if let id = conversation?.id, conversation?.isDraft == false, !cards.isEmpty {
+            let headerClearance = chatHeaderClearance
+            VStack(spacing: 12) {
+                ForEach(cards) { card in
+                    GeneratedMediaRow(card: card, canConfirm: generatedMedia.canConfirm && !state.isRunActive,
+                                      submitting: generatedMedia.submitting, error: card.isDraft ? generatedMedia.error : nil,
+                                      isMusicPlaying: card.kind == .music && music.track?.id == card.id
+                                          && music.track?.conversationID == id && music.phase == .playing,
+                                      configuration: configuration,
+                                      conversationID: id,
+                                      onPlay: { playGeneratedMedia(card, conversationID: id) },
+                                      onOpen: {
+                                          if card.kind == .video {
+                                              playGeneratedMedia(card, conversationID: id)
+                                          } else {
+                                              let track = musicTrack(card, conversationID: id)
+                                              music.openPreview(track, streaming: {
+                                                  try await GatewayClient(configuration: configuration)
+                                                      .mediaPlaybackURL(path: card.artifactPath(id))
+                                              }) {
+                                                  try await GatewayClient(configuration: configuration)
+                                                      .downloadGeneratedMedia(card, conversationID: id)
+                                              }
+                                          }
+                                      }, onConfirm: {
+                                          Task { await generatedMedia.confirm(card, conversationID: id, client: GatewayClient(configuration: configuration)) }
+                                      })
+                                      .frame(maxWidth: maximumWidth)
+                                      .onGeometryChange(for: Bool.self) { proxy in
+                                          let frame = proxy.frame(in: .named("chat-scroll"))
+                                          return frame.maxY > headerClearance && frame.minY < viewportHeight
+                                      } action: { visible in
+                                          guard card.kind == .music else { return }
+                                          if visible {
+                                              visibleMusicCardIDs.insert(card.id)
+                                          } else {
+                                              visibleMusicCardIDs.remove(card.id)
+                                          }
+                                      }
+                                      .onDisappear { visibleMusicCardIDs.remove(card.id) }
+                                      .frame(maxWidth: .infinity, alignment: .leading)
+                                      .id("generated-media-\(card.id)")
+                }
+            }
+        }
+    }
+
+    func musicTrack(_ card: GeneratedMediaCard, conversationID: String) -> GeneratedMusicTrack {
+        GeneratedMusicTrack(configurationScope: ComposerDraftStore.accountScope(configuration),
+                            conversationID: conversationID, id: card.id, title: card.title,
+                            source: conversationNavigationTitle, lyrics: card.item.lyrics,
+                            duration: card.item.durationMs.map { Double($0) / 1000 },
+                            sourceAgentID: conversation?.agentId)
+    }
+
+    func playGeneratedMedia(_ card: GeneratedMediaCard, conversationID: String) {
+        readAloud.stop()
+        assistantAudio.stop()
+        readingHistory.bottomScrollTask?.cancel()
+        readingHistory.bottomScrollTask = nil
+        followingBottom = false
+        showJumpBottom = false
+        if card.kind == .music {
+            presentedGeneratedVideo = nil
+            let track = musicTrack(card, conversationID: conversationID)
+            music.play(track, streaming: {
+                try await GatewayClient(configuration: configuration).mediaPlaybackURL(path: card.artifactPath(conversationID))
+            }) {
+                try await GatewayClient(configuration: configuration).downloadGeneratedMedia(card, conversationID: conversationID)
+            }
+        } else {
+            music.yieldAudioSession()
+            presentedGeneratedVideo = card
+        }
+    }
+
+    struct ChatReadingAnchor {
+        let id: String
+        let offset: CGFloat
+        let rowHeight: CGFloat
+    }
+
+    var timelineReadingScope: String? {
+        guard let id = conversation?.id else { return nil }
+        let transcript = state.historyTranscriptID(for: conversation) ?? ""
+        return "\(ComposerDraftStore.accountScope(configuration))|\(id)|\(transcript)"
+    }
+
+    /// Scroll callbacks update this cache without invalidating the message hierarchy.
+    final class ChatReadingHistory {
+        var towardLatest = false
+        var bottomScrollTask: Task<Void, Never>?
+        var revealTask: Task<Void, Never>?
+        private var anchors: [String: ChatReadingAnchor] = [:]
+
+        func anchor(for scope: String) -> ChatReadingAnchor? {
+            anchors[scope]
+        }
+
+        func removeAnchor(for scope: String) {
+            anchors.removeValue(forKey: scope)
+        }
+
+        func saveAnchor(_ anchor: ChatReadingAnchor, for scope: String) {
+            if anchors[scope] == nil, anchors.count >= 50, let key = anchors.keys.first {
+                anchors.removeValue(forKey: key)
+            }
+            anchors[scope] = anchor
+        }
+    }
+
+    func resetTimelineIfNeeded() {
+        let conversationID = conversation?.id
+        guard timelineConversationID != conversationID else { return }
+        timelineConversationID = conversationID
+        isAtBottom = true
+        followingBottom = true
+        showJumpBottom = false
+        readingHistory.towardLatest = false
+        positionedTimeline = false
+        timelineRevealed = false
+        userScrollingMessages = false
+        bottomJumpID = nil
+        readingHistory.bottomScrollTask?.cancel()
+        readingHistory.bottomScrollTask = nil
+        readingHistory.revealTask?.cancel()
+        readingHistory.revealTask = nil
+    }
+
+    func scheduleInitialTimelineReveal(_ scroller: ScrollViewProxy, savedAnchor: (id: String, alignment: CGFloat)?) {
+        readingHistory.revealTask?.cancel()
+        let targetConversationID = conversation?.id
+        readingHistory.revealTask = Task {
+            // Wait for the first ScrollView / LazyVStack layout pass to measure rows and margins before revealing.
+            do { try await Task.sleep(for: .milliseconds(24)) } catch { return }
+            guard !Task.isCancelled, conversation?.id == targetConversationID else { return }
+            if let savedAnchor {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    scroller.scrollTo(savedAnchor.id, anchor: UnitPoint(x: 0.5, y: savedAnchor.alignment))
+                }
+            } else if followingBottom, !userScrollingMessages, bottomJumpID == nil {
+                performImmediateBottomScroll(scroller)
+            }
+            await Task.yield()
+            guard !Task.isCancelled, conversation?.id == targetConversationID else { return }
+            readingHistory.revealTask = nil
+            timelineRevealed = true
+        }
+    }
+
+    func restoreTimeline(_ scroller: ScrollViewProxy) {
+        resetTimelineIfNeeded()
+        guard !positionedTimeline, !state.isLoadingHistory, let id = conversation?.id,
+              isLoadedCurrentConversation else { return }
+        if state.messages.isEmpty {
+            positionedTimeline = true
+            timelineRevealed = true
+            return
+        }
+        guard timelineHeight > 0 else { return }
+        positionedTimeline = true
+        let draftScope = "\(ComposerDraftStore.accountScope(configuration))|\(id)|"
+        if let scope = timelineReadingScope, let saved = readingHistory.anchor(for: scope) ?? readingHistory.anchor(for: draftScope),
+           state.messages.contains(where: { $0.scrollID == saved.id })
+        {
+            followingBottom = false
+            let travel = timelineHeight - chatHeaderClearance - 24 - saved.rowHeight
+            let rawAlignment = travel.isFinite && abs(travel) > 1 && saved.offset.isFinite ? saved.offset / travel : 0
+            let alignment = rawAlignment.isFinite ? min(2, max(-2, rawAlignment)) : 0
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                scroller.scrollTo(saved.id, anchor: UnitPoint(x: 0.5, y: alignment))
+            }
+            scheduleInitialTimelineReveal(scroller, savedAnchor: (id: saved.id, alignment: alignment))
+        } else {
+            performImmediateBottomScroll(scroller)
+            scheduleInitialTimelineReveal(scroller, savedAnchor: nil)
+        }
+    }
+
+    func followLatestAfterSend() {
+        bottomJumpID = nil
+        followingBottom = true
+        showJumpBottom = false
+        if state.messages.isEmpty {
+            timelineRevealed = true
+        }
+        if let scope = timelineReadingScope {
+            readingHistory.removeAnchor(for: scope)
+        }
+    }
+}

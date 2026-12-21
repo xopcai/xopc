@@ -453,6 +453,7 @@ describe('HarmonyOS SecretRequestCard & ChatView structural hygiene', () => {
   it('enforces input clearing before submit, password masking, and R5 handoff preservation', () => {
     const cardSource = readFileSync(new URL('../entry/src/main/ets/view/SecretRequestCard.ets', import.meta.url), 'utf8');
     const chatViewSource = readFileSync(new URL('../entry/src/main/ets/view/ChatView.ets', import.meta.url), 'utf8');
+    const handoffBannersSource = readFileSync(new URL('../entry/src/main/ets/view/ChatHandoffBanners.ets', import.meta.url), 'utf8');
 
     expect(cardSource).toContain('InputType.Password');
     expect(cardSource).toContain('.enableAutoFill(false)');
@@ -468,8 +469,10 @@ describe('HarmonyOS SecretRequestCard & ChatView structural hygiene', () => {
     expect(awaitIdx).toBeGreaterThan(clearIdx);
 
     // R5 Handoff & Agent selector preservation
-    expect(chatViewSource).toContain("id('chat-handoff-incoming-banner')");
-    expect(chatViewSource).toContain("id('chat-handoff-outgoing-banner')");
+    expect(chatViewSource).toContain('XopcChatHandoffIncomingBanner(');
+    expect(chatViewSource).toContain('XopcChatHandoffOutgoingBanner(');
+    expect(handoffBannersSource).toContain("id('chat-handoff-incoming-banner')");
+    expect(handoffBannersSource).toContain("id('chat-handoff-outgoing-banner')");
     expect(chatViewSource).toContain('switchAgent(');
     expect(chatViewSource).toContain('XopcSecretRequestCard(');
     expect(chatViewSource).toContain('clearSecretRequestError()');

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const chat = readFileSync(new URL('../entry/src/main/ets/view/ChatView.ets', import.meta.url), 'utf8');
+const detailSheet = readFileSync(new URL('../entry/src/main/ets/view/ChatMessageDetailSheet.ets', import.meta.url), 'utf8');
 const content = readFileSync(new URL('../entry/src/main/ets/view/ChatMessageContent.ets', import.meta.url), 'utf8');
 const markdown = readFileSync(new URL('../entry/src/main/ets/view/MarkdownView.ets', import.meta.url), 'utf8');
 const media = readFileSync(new URL('../entry/src/main/ets/view/ChatMediaView.ets', import.meta.url), 'utf8');
@@ -148,7 +149,7 @@ describe('chat message layout parity', () => {
     expect(chat.match(/previewEligible: chatMessagePreviewEligible\(item\.item\.id, this\.latestMessageId, this\.preferences\.collapseLongMessages\)/g)).toHaveLength(2);
     expect(chat).not.toContain('previewEligible: true');
     expect(chat).toContain('.bindSheet($$this.messageDetailOpen, this.messageDetailSheet');
-    expect(chat).toContain(".id('chat-message-detail-scroll')");
+    expect(detailSheet).toContain(".id('chat-message-detail-scroll')");
   });
 
   it('keeps assistant actions out of the reading flow and opens them on long press', () => {
