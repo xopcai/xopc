@@ -77,6 +77,8 @@ struct AssistantComposer: View {
     @State private var caretOffset: Int?
     @State private var caretRequest: ComposerCaretRequest?
     @State private var paletteSource: ComposerPaletteSource?
+    @State private var paletteLoadedAt: Date?
+    @State private var paletteReloadRevision = 0
     @State private var dismissedDraft: String?
 
     private var paletteToken: ComposerPaletteToken? {
@@ -86,11 +88,19 @@ struct AssistantComposer: View {
 
     private var activePaletteSource: ComposerPaletteSource? {
         guard paletteToken != nil else { return nil }
-        return ComposerPaletteSource(configuration: configuration, language: locale.identifier)
+        return ComposerPaletteSource(
+            configuration: configuration,
+            language: locale.identifier,
+            reloadRevision: paletteReloadRevision
+        )
     }
 
     private var paletteMatches: [ComposerPaletteItem] {
-        guard let token = paletteToken, paletteSource == activePaletteSource else { return [] }
+        guard let token = paletteToken,
+              let active = activePaletteSource,
+              paletteSource?.configuration == active.configuration,
+              paletteSource?.language == active.language
+        else { return [] }
         let allowsCommands = token.range.lowerBound == draft.startIndex
         return Array(
             palette.compactMap { item -> (ComposerPaletteItem, Int)? in
@@ -158,8 +168,21 @@ struct AssistantComposer: View {
             }
         }
         .task(id: activePaletteSource) {
-            guard let source = activePaletteSource, paletteSource != source else { return }
+            guard let source = activePaletteSource else { return }
+            if paletteSource == source, ComposerPaletteCachePolicy.isFresh(loadedAt: paletteLoadedAt) {
+                return
+            }
             await loadPalette(source)
+        }
+        .task(id: configuration) {
+            do {
+                let client = GatewayClient(configuration: configuration)
+                for try await event in client.gatewayUpdates() {
+                    guard ComposerPaletteCachePolicy.shouldInvalidate(for: event) else { continue }
+                    paletteLoadedAt = nil
+                    paletteReloadRevision &+= 1
+                }
+            } catch {}
         }
         .sheet(item: $previewAttachment) { attachment in
             NavigationStack {
@@ -246,6 +269,7 @@ struct AssistantComposer: View {
             guard !Task.isCancelled, activePaletteSource == source else { return }
             palette = rows
             paletteSource = source
+            paletteLoadedAt = Date()
         } catch is CancellationError {
         } catch {
             if !Task.isCancelled, activePaletteSource == source {
@@ -611,6 +635,7 @@ private struct ComposerAttachmentImage: View {
 private struct ComposerPaletteSource: Equatable {
     let configuration: GatewayConfiguration
     let language: String
+    let reloadRevision: Int
 }
 
 struct ComposerCaretRequest: Equatable, Sendable {

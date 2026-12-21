@@ -1292,7 +1292,12 @@ internal class RealtimeClient internal constructor(
                         // Handled directly by onTopicEventApplied without full list invalidation spam.
                       } else if (eventName == "browser.live.updated") {
                         if (dataObj != null) browserLiveUpdates.tryEmit(dataObj)
-                      } else if (eventName == "spaces.layout.updated" || eventName.startsWith("local_app.") || eventName == "ui_surface.updated") {
+                      } else if (
+                        eventName == "spaces.layout.updated" ||
+                        eventName.startsWith("local_app.") ||
+                        eventName == "ui_surface.updated" ||
+                        (topic == "gateway" && eventName == "config.reload")
+                      ) {
                         // Handled directly by onTopicEventApplied without invalidating conversation list.
                       } else {
                         onInvalidation(topic)

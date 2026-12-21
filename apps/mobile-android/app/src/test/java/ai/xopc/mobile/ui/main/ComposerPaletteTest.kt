@@ -5,6 +5,7 @@ import ai.xopc.mobile.gateway.parseComposerPalette
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,5 +47,17 @@ class ComposerPaletteTest {
     assertEquals(1, skill.rank("Web Search"))
     val command = items.first { !it.skill }
     assertEquals("/help", command.insertion)
+  }
+
+  @Test fun skillCatalogConfigReloadSectionsMatchExpectedScope() {
+    assertTrue(isSkillCatalogConfigReloadSection("skills"))
+    assertTrue(isSkillCatalogConfigReloadSection("agents"))
+    assertTrue(isSkillCatalogConfigReloadSection("extensions"))
+    assertTrue(isSkillCatalogConfigReloadSection("full"))
+    assertTrue(isSkillCatalogConfigReloadSection(null))
+    assertTrue(isSkillCatalogConfigReloadSection(""))
+    assertFalse(isSkillCatalogConfigReloadSection("models"))
+    assertFalse(isSkillCatalogConfigReloadSection("channels"))
+    assertFalse(isSkillCatalogConfigReloadSection("tools"))
   }
 }

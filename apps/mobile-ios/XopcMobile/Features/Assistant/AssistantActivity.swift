@@ -63,7 +63,7 @@ enum AssistantLiveActivityClassifier {
 
     private static func ambientStatus(forToolID id: String) -> AssistantAmbientStatus? {
         switch id {
-        case "browser_use": .init(emoji: "🌐", labelKey: "正在浏览网页…")
+        case "browser", "browser_use": .init(emoji: "🌐", labelKey: "正在浏览网页…")
         case "image_generate", "image_generation": .init(emoji: "🎨", labelKey: "正在绘制图片…")
         case "music_generation": .init(emoji: "🎵", labelKey: "正在创作音乐…")
         case "video_draft", "video_generation": .init(emoji: "🎬", labelKey: "正在制作视频…")
@@ -93,7 +93,7 @@ enum AssistantLiveActivityClassifier {
 
     private static func agentStatus(forToolID id: String) -> String? {
         switch id {
-        case "browser_use": "正在浏览网页…"
+        case "browser", "browser_use": "正在浏览网页…"
         case "image_generate", "image_generation": "正在生成图片…"
         case "music_generation": "正在生成音乐…"
         case "video_draft", "video_generation": "正在生成视频…"

@@ -161,4 +161,10 @@ describe('live chat activity', () => {
     expect(chatAnswerText(row)).toBe('先给你看结论。');
     expect(chatAgentLiveStatusKey(row)).toBe('agent_live_responding');
   });
+
+  it.each(['browser', 'browser_use'])('recognizes %s tool for both Ada ambient and agent live status', (toolName) => {
+    const row = reduceChatStream(undefined, 'tool_start', { toolCallId: 'b1', toolName }, 'run');
+    expect(chatAssistantAmbientStatus(row)).toEqual({ emoji: '🌐', key: 'assistant_ambient_browser' });
+    expect(chatAgentLiveStatusKey(row)).toBe('agent_live_browser');
+  });
 });

@@ -123,6 +123,8 @@ describe('rich live event reducer', () => {
   });
   it('projects tool activity into compact categories', () => {
     expect(chatToolDisplayKind('mcp__web__search_query')).toBe('search');
+    expect(chatToolDisplayKind('browser')).toBe('fetch');
+    expect(chatToolDisplayKind('browser_use')).toBe('fetch');
     expect(chatToolDisplayKind('exec_command')).toBe('command');
     expect(chatToolDisplayKind('create_share')).toBe('share');
     expect(chatToolDisplayKind('unknown_action')).toBe('other');

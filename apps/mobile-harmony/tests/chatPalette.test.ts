@@ -1,15 +1,39 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mock = vi.hoisted(() => {
   Object.assign(globalThis, { ObservedV2: (value: unknown) => value, Trace: () => undefined });
-  return { request: vi.fn() };
+  const eventListeners = new Set<(event: { topic: string; seq: number; event: string; data: unknown }) => void>();
+  const gapListeners = new Set<(topic: string) => void>();
+  return {
+    request: vi.fn(),
+    eventListeners,
+    gapListeners,
+    emitEvent: (event: { topic: string; seq: number; event: string; data: unknown }) => {
+      eventListeners.forEach((listener) => listener(event));
+    },
+    emitGap: (topic: string) => {
+      gapListeners.forEach((listener) => listener(topic));
+    },
+  };
 });
 vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySession: { request: mock.request, currentProfile: () => ({ gatewayId: 'g' }) } }));
+vi.mock('../entry/src/main/ets/service/realtimeClient.ets', () => ({
+  realtimeClient: {
+    addEventListener: (listener: (event: { topic: string; seq: number; event: string; data: unknown }) => void) => {
+      mock.eventListeners.add(listener);
+      return () => { mock.eventListeners.delete(listener); };
+    },
+    addGapListener: (listener: (topic: string) => void) => {
+      mock.gapListeners.add(listener);
+      return () => { mock.gapListeners.delete(listener); };
+    },
+  },
+}));
 vi.mock('../entry/src/main/ets/service/localSessionStore.ets', () => ({ localSessionStore: { read: vi.fn().mockResolvedValue(undefined) } }));
 vi.mock('../entry/src/main/ets/repository/chatRepository.ets', () => ({ XopcChatRepository: class { materialize = vi.fn(); } }));
 import { composerRange, workspaceMention } from '../entry/src/main/ets/common/composerTokens.ets';
 import { XopcChatPaletteViewModel } from '../entry/src/main/ets/viewmodel/chatPaletteViewModel.ets';
 describe('composer token palette', () => {
-  beforeEach(() => { vi.resetAllMocks(); vi.useFakeTimers(); });
+  beforeEach(() => { vi.resetAllMocks(); mock.eventListeners.clear(); mock.gapListeners.clear(); vi.useFakeTimers(); });
   afterEach(() => vi.useRealTimers());
   it('gives mentions precedence over slashes in paths, without reopening applied tokens or email addresses', () => {
     expect(composerRange('@src/', 5)).toMatchObject({ kind: 'mention', query: 'src/' });
@@ -44,5 +68,58 @@ describe('composer token palette', () => {
   it('cancels pending search when the drawer or another page opens', async () => {
     const model = new XopcChatPaletteViewModel(); model.update('/', 1, 'one', 'en'); model.close(); await vi.advanceTimersByTimeAsync(1000);
     expect(mock.request).not.toHaveBeenCalled(); expect(model.range).toBeUndefined(); model.dispose();
+  });
+  it('invalidates cached skills on gateway config.reload for skills/extensions and refreshes an open slash palette', async () => {
+    let skills = [{ name: 'review', description: 'Review', enabled: true }];
+    mock.request.mockImplementation(async (path) => JSON.stringify({
+      payload: path === '/api/commands'
+        ? { commands: [] }
+        : { catalog: skills },
+    }));
+    const model = new XopcChatPaletteViewModel();
+    model.update('/', 1, 'one', 'en');
+    await vi.advanceTimersByTimeAsync(150);
+    expect(model.items.map(item => item.token)).toEqual(['/skill:review ']);
+    expect(mock.request).toHaveBeenCalledTimes(2);
+
+    // Unrelated config.reload sections keep the cache warm.
+    skills = [
+      { name: 'review', description: 'Review', enabled: true },
+      { name: 'deploy', description: 'Deploy', enabled: true },
+    ];
+    mock.emitEvent({ topic: 'gateway', seq: 1, event: 'config.reload', data: { section: 'models' } });
+    await vi.runAllTimersAsync();
+    expect(mock.request).toHaveBeenCalledTimes(2);
+
+    // Skills reload refreshes the currently open slash palette immediately.
+    mock.emitEvent({ topic: 'gateway', seq: 2, event: 'config.reload', data: { section: 'skills' } });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mock.request).toHaveBeenCalledTimes(4);
+    expect(model.items.map(item => item.token)).toEqual(['/skill:review ', '/skill:deploy ']);
+
+    // Extensions reload invalidates cache even while palette is closed, so next open fetches fresh data.
+    model.close();
+    skills = [
+      { name: 'review', description: 'Review', enabled: true },
+      { name: 'deploy', description: 'Deploy', enabled: true },
+      { name: 'plugin-skill', description: 'From plugin', enabled: true },
+    ];
+    mock.emitEvent({ topic: 'gateway', seq: 3, event: 'config.reload', data: { section: 'extensions' } });
+    model.update('/', 1, 'one', 'en');
+    await vi.advanceTimersByTimeAsync(150);
+    expect(mock.request).toHaveBeenCalledTimes(6);
+    expect(model.items.map(item => item.token)).toContain('/skill:plugin-skill ');
+
+    // Gateway gap also invalidates cache.
+    model.close();
+    mock.emitGap('gateway');
+    model.update('/', 1, 'one', 'en');
+    await vi.advanceTimersByTimeAsync(150);
+    expect(mock.request).toHaveBeenCalledTimes(8);
+
+    model.dispose();
+    expect(mock.eventListeners.size).toBe(0);
+    expect(mock.gapListeners.size).toBe(0);
   });
 });

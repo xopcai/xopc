@@ -958,3 +958,18 @@ it.each(['pending', 'selecting', 'blocked'])('retires a %s allocation into one v
     });
   } finally { db.close(); }
 });
+
+it('defaults missing requiredTools or requiredSkills to empty arrays when retiring allocations', () => {
+  const db = historicalDatabase(328, ':memory:', true);
+  try {
+    db.prepare(`INSERT INTO task_allocations(id,task_id,origin_conversation_id,requirements_json,task_version,status,
+      lease_token,lease_expires_at,next_attempt_at,updated_at) VALUES ('a','task-1','conversation-1',?,1,'pending','lease',1,1,1)`)
+      .run(JSON.stringify({ requiredTools: ['browser'] }));
+    ensureXopcDatabaseSchema(db);
+    const constraints = db.prepare("SELECT metadata_json FROM context_edges WHERE target_id = 'worker_requirements'").all();
+    expect(constraints).toHaveLength(1);
+    expect(JSON.parse(String(constraints[0]?.metadata_json))).toEqual({
+      kind: 'worker_requirements', requiredTools: ['browser'], requiredSkills: [],
+    });
+  } finally { db.close(); }
+});

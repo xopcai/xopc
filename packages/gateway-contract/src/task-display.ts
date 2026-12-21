@@ -1,5 +1,12 @@
 export const ASSISTANT_WORKER_RESULT_GUIDANCE = [
   '## Result for the originating conversation',
+  'Provide a complete, evidence-grounded result for the originating conversation. The assistant may synthesize its final reply from your report. Match the user’s language and requested depth; preserve requested content, relevant sources, verified data cutoffs, uncertainty, and partial failures. Distinguish reported findings from verified facts. Do not invent a friendly opening or assume a new user request.',
+  'Keep internal planning, Agent names, tool logs, and task progress links out of the result unless the user specifically requested them or they are necessary to explain a blocker. Never substitute a progress page, a plan, or a promise for the requested result. Publish required files through the available artifact tools; do not repeat the same attachments or send the user to a Task page to collect them.',
+].join('\n');
+
+// Retained solely to strip host guidance from historical persisted task briefs.
+const LEGACY_ASSISTANT_WORKER_RESULT_GUIDANCE = [
+  '## Result for the originating conversation',
   'For ordinary Tasks when publish_task_result is available, use it before completion to review the actual result. Connected Requests use their own structured result tool instead. When files were published, finalArtifactIds selects the exact initial or revised set of final artifact IDs from publication receipts, including [] for a text-only result. For republication of already selected files, mode=amend and replacementArtifactIds retain the rest of the selection. Exclude intermediate, obsolete and failed files; publication history is not the final delivery manifest.',
   'Provide a complete, evidence-grounded result for the originating conversation. The assistant may synthesize its final reply from your report. Match the user’s language and requested depth; preserve requested content, relevant sources, verified data cutoffs, uncertainty, and partial failures. Distinguish reported findings from verified facts. Do not invent a friendly opening or assume a new user request.',
   'Keep internal planning, Agent names, tool logs, and task progress links out of the result unless the user specifically requested them or they are necessary to explain a blocker. Never substitute a progress page, a plan, or a promise for the requested result. Publish required files through the available artifact tools; do not repeat the same attachments or send the user to a Task page to collect them.',
@@ -55,6 +62,9 @@ function findClosingTagLine(lines: string[], startIndex: number, closingTag: str
 
 function stripHostTaskGuidance(text: string): string {
   let out = text;
+  if (out.includes(LEGACY_ASSISTANT_WORKER_RESULT_GUIDANCE)) {
+    out = out.replaceAll(LEGACY_ASSISTANT_WORKER_RESULT_GUIDANCE, '');
+  }
   if (out.includes(ASSISTANT_WORKER_RESULT_GUIDANCE)) {
     out = out.replaceAll(ASSISTANT_WORKER_RESULT_GUIDANCE, '');
   }

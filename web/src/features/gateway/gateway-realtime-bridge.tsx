@@ -15,7 +15,7 @@ import { startChatRunStateBridge } from '@/features/chat/session/chat-run-state-
 import { startAgentRunStreamEventBridge } from '@/features/gateway/agent-run-stream-event-bridge';
 import { bumpAgentAvatarCacheRevision } from '@/features/settings/agents/agent-avatar-cache';
 import { isAgentCatalogCacheKey } from '@/features/gateway/agent-catalog-cache';
-import { configReloadSection } from '@/features/gateway/config-reload-event';
+import { configReloadSection, isSkillCatalogConfigReload } from '@/features/gateway/config-reload-event';
 import { useGatewayRealtime } from '@/features/gateway/use-gateway-realtime';
 import { subscribeRealtimeTopic } from '@/features/gateway/gateway-realtime';
 import { createResourceChangeConsumer, isResourceCacheKey } from '@/features/gateway/resource-change';
@@ -149,13 +149,16 @@ export function GatewayRealtimeBridge() {
       const section = configReloadSection(detail);
       if (section === 'skills') clearSkillPaletteCaches();
       else {
-        if (section === 'agents') clearChatSkillsCache();
+        if (isSkillCatalogConfigReload(detail)) clearSkillPaletteCaches();
         void invalidateConfiguredModelsCache();
       }
     });
     const stopGap = subscribeAppEvent('realtime-gap', detail => {
       const topic = detail?.topic;
-      if (topic === 'gateway') void invalidateConfiguredModelsCache();
+      if (topic === 'gateway') {
+        clearSkillPaletteCaches();
+        void invalidateConfiguredModelsCache();
+      }
       if (topic === 'gateway' || topic === 'sessions') {
         clearChatSchedulePresence();
         void mutate(() => true);

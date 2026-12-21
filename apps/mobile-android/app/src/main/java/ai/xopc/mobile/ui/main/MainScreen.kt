@@ -3661,6 +3661,7 @@ internal fun MainContent(
       models = activeChatConnection.models,
       onDismiss = { scheduleSheetRequest = null },
       onLoadComposerPalette = onLoadComposerPalette,
+      skillsRevision = activeChatConnection.skillsSyncRevision,
       onCreate = onCreateChatSchedule,
       onUpdate = onUpdateChatSchedule,
       onDelete = onDeleteChatSchedule,
@@ -4404,7 +4405,8 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
       { item -> connection.selectedConversationId?.let { onPreviewFile(it, item) } })
     }
     ComposerPaletteSuggestions(composerValue, composerFocused && !showVoicePad && !actionsOpen,
-      connection.profile?.gatewayId, locale, onLoadComposerPalette, onComposerValueChange)
+      connection.profile?.gatewayId, locale, onLoadComposerPalette, onComposerValueChange,
+      skillsRevision = connection.skillsSyncRevision)
     val assistant = connection.me.agent?.takeIf { it.conversationId == connection.selectedConversationId }
     val composerScheme = MaterialTheme.colorScheme
     Surface(

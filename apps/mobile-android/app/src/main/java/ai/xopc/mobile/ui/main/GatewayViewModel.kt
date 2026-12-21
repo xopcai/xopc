@@ -351,6 +351,7 @@ data class ConnectionUiState(
   val conversationUnreadSummaryLoaded: Boolean = false,
   val conversationsActiveRunCount: Int = 0,
   val spacesSyncRevision: Int = 0,
+  val skillsSyncRevision: Int = 0,
   val adaActiveRun: Boolean = false,
   val assistantUnreadSnapshot: ConversationUnreadItem? = null,
   val conversationTaskGroups: Map<String, ConversationTaskGroup> = emptyMap(),
@@ -3364,6 +3365,11 @@ class GatewayViewModel internal constructor(application: Application, private va
                 state.copy(messages = patchRows(state.messages), liveMessages = patchRows(state.liveMessages))
               }
             }
+          } else if (topic == "gateway" && eventName == "config.reload") {
+            val section = data?.optString("section")?.takeIf(String::isNotBlank)
+            if (isSkillCatalogConfigReloadSection(section)) {
+              mutableState.update { it.copy(skillsSyncRevision = it.skillsSyncRevision + 1) }
+            }
           } else if (topic == "sessions") {
             handleSessionsTopicEvent(eventName, data)
           }
@@ -3386,6 +3392,7 @@ class GatewayViewModel internal constructor(application: Application, private va
               refreshChatSchedule(id)
             }
           } else if (topic == "gateway") {
+            mutableState.update { it.copy(skillsSyncRevision = it.skillsSyncRevision + 1) }
             if (mutableState.value.selectedConversationId != null) {
               refreshSecretRequests()
             }

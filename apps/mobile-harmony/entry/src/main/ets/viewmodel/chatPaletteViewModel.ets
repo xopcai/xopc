@@ -1,15 +1,19 @@
 import { skillDisplayName } from '../common/capabilityText';
 import { gatewaySession } from '../service/gatewaySession';
-import { XopcPayload } from '../model/realtime';
+import { realtimeClient } from '../service/realtimeClient';
+import { XopcEvent, XopcPayload } from '../model/realtime';
 import { XopcReferenceItem } from '../model/chat';
 import { XopcChatContextViewModel } from './chatContextViewModel';
-import { composerRange, paletteRank, workspaceMention, XopcComposerRange, XopcPaletteItem } from '../common/composerTokens';
+import {
+  composerRange, isSkillCatalogConfigReloadSection, paletteRank, workspaceMention, XopcComposerRange, XopcPaletteItem
+} from '../common/composerTokens';
 
 interface XopcCommand { id: string; name: string; description: string; aliases?: string[]; acceptsArgs: boolean; }
 interface XopcCommands { commands: XopcCommand[]; }
 interface XopcSkillLocalization { displayName: string; description: string; }
 interface XopcPaletteSkill { name: string; description: string; enabled: boolean; localizations?: Record<string, XopcSkillLocalization>; }
 interface XopcPaletteSkills { catalog: XopcPaletteSkill[]; }
+interface XopcConfigReloadPayload { section?: string; }
 @ObservedV2
 export class XopcChatPaletteViewModel {
   @Trace items: XopcPaletteItem[] = [];
@@ -23,10 +27,53 @@ export class XopcChatPaletteViewModel {
   private catalog: XopcPaletteItem[] = [];
   private cacheKey: string = '';
   private cacheUntil: number = 0;
+  private lastConversationId: string = '';
+  private lastLanguage: string = '';
+  private realtimeBound: boolean = false;
+  private unsubscribeEvents?: () => void;
+  private unsubscribeGaps?: () => void;
+
+  private ensureRealtimeBound(): void {
+    if (this.realtimeBound) return;
+    this.realtimeBound = true;
+    this.unsubscribeEvents = realtimeClient.addEventListener((event: XopcEvent): void => {
+      if (event.topic !== 'gateway' || event.event !== 'config.reload') return;
+      const payload = event.data as XopcConfigReloadPayload | undefined;
+      if (isSkillCatalogConfigReloadSection(payload?.section)) {
+        this.invalidateCatalog();
+      }
+    });
+    this.unsubscribeGaps = realtimeClient.addGapListener((topic: string): void => {
+      if (topic === 'gateway') this.invalidateCatalog();
+    });
+  }
+
+  invalidateCatalog(): void {
+    this.cacheKey = '';
+    this.cacheUntil = 0;
+    if (this.range && this.range.kind === 'slash' && this.lastConversationId) {
+      clearTimeout(this.timer);
+      const generation = ++this.generation;
+      void this.load(this.range, this.lastConversationId, this.lastLanguage, generation);
+    }
+  }
+
   close(): void { this.generation++; clearTimeout(this.timer); this.range = undefined; this.items = []; this.loading = false; this.error = ''; }
-  dispose(): void { this.close(); this.notes.dispose(); this.files.dispose(); }
-  update(text: string, cursor: number, conversationId: string, language: string): void {
+  dispose(): void {
     this.close();
+    this.notes.dispose();
+    this.files.dispose();
+    this.unsubscribeEvents?.();
+    this.unsubscribeEvents = undefined;
+    this.unsubscribeGaps?.();
+    this.unsubscribeGaps = undefined;
+    this.realtimeBound = false;
+  }
+  update(text: string, cursor: number, conversationId: string, language: string): void {
+    this.ensureRealtimeBound();
+    this.close();
+    this.lastConversationId = conversationId;
+    this.lastLanguage = language;
     const range = composerRange(text, cursor); if (!range || !conversationId) return;
     this.range = range; this.loading = true; const generation = this.generation;
     this.timer = setTimeout((): void => { this.load(range, conversationId, language, generation); }, 150);

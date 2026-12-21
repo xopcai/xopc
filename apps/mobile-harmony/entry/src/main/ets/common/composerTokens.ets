@@ -29,3 +29,11 @@ export function paletteRank(item: XopcPaletteItem, query: string): number {
   if (item.aliases.some((alias: string): boolean => alias.toLowerCase().includes(needle))) return 5;
   return item.description.toLowerCase().includes(needle) ? 100 : -1;
 }
+export function isSkillCatalogConfigReloadSection(section?: string): boolean {
+  const normalized = (section || '').trim();
+  return !normalized
+    || normalized === 'skills'
+    || normalized === 'agents'
+    || normalized === 'extensions'
+    || normalized === 'full';
+}

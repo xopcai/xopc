@@ -4,9 +4,17 @@ import { stripUserMessageDisplayContext } from './user-message-text.js';
 
 describe('task description projection', () => {
   it('removes recognized host blocks and envelopes while preserving user context', () => {
+    expect(ASSISTANT_WORKER_RESULT_GUIDANCE).not.toContain('publish_task_result');
     const source = `Context before\n\n<task_brief>\nWrite the requested report.\n\n${ASSISTANT_WORKER_RESULT_GUIDANCE}\n</task_brief>\n\nContext after`;
     expect(taskDescriptionForDisplay(source)).toBe('Context before\n\nWrite the requested report.\n\nContext after');
     expect(taskDescriptionForDisplay(source.replace(/\n/g, '\r\n'))).toBe(taskDescriptionForDisplay(source));
+
+    const legacyGuidance = ASSISTANT_WORKER_RESULT_GUIDANCE.replace(
+      '## Result for the originating conversation\n',
+      '## Result for the originating conversation\nFor ordinary Tasks when publish_task_result is available, use it before completion to review the actual result. Connected Requests use their own structured result tool instead. When files were published, finalArtifactIds selects the exact initial or revised set of final artifact IDs from publication receipts, including [] for a text-only result. For republication of already selected files, mode=amend and replacementArtifactIds retain the rest of the selection. Exclude intermediate, obsolete and failed files; publication history is not the final delivery manifest.\n',
+    );
+    const legacySource = `<task_brief>\nWrite the requested report.\n\n${legacyGuidance}\n</task_brief>`;
+    expect(taskDescriptionForDisplay(legacySource)).toBe('Write the requested report.');
   });
 
   it('unwraps standalone and objective-prefixed task_brief envelopes without host guidance', () => {

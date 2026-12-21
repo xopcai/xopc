@@ -98,3 +98,23 @@ struct ComposerPaletteToken {
         return Self(range: start ..< cursor, query: query)
     }
 }
+
+enum ComposerPaletteCachePolicy {
+    static let ttl: TimeInterval = 60
+
+    static func isFresh(loadedAt: Date?, now: Date = Date()) -> Bool {
+        guard let loadedAt else { return false }
+        let elapsed = now.timeIntervalSince(loadedAt)
+        return elapsed >= 0 && elapsed < ttl
+    }
+
+    static func shouldInvalidate(for event: RunStreamEvent) -> Bool {
+        guard event.name == "config.reload" else { return false }
+        return shouldInvalidate(section: event.section)
+    }
+
+    static func shouldInvalidate(section: String?) -> Bool {
+        guard let section, !section.isEmpty else { return true }
+        return section == "skills" || section == "agents" || section == "extensions" || section == "full"
+    }
+}

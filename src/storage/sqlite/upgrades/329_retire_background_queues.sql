@@ -23,8 +23,13 @@ UPDATE tasks AS t SET delegate_agent_id = (
 INSERT OR IGNORE INTO context_edges(edge_id, owner_kind, owner_id, target_kind, target_id,
   role, pinned, metadata_json, created_by_json, created_at, updated_at)
 SELECT 'retired-worker:' || a.id, 'task', a.task_id, 'source', 'worker_requirements', 'constraint', 1,
-  json_object('kind', 'worker_requirements', 'requiredTools', json_extract(a.requirements_json, '$.requiredTools'),
-    'requiredSkills', json_extract(a.requirements_json, '$.requiredSkills')),
+  json_object(
+    'kind', 'worker_requirements',
+    'requiredTools', CASE WHEN json_type(a.requirements_json, '$.requiredTools') = 'array'
+      THEN json_extract(a.requirements_json, '$.requiredTools') ELSE json('[]') END,
+    'requiredSkills', CASE WHEN json_type(a.requirements_json, '$.requiredSkills') = 'array'
+      THEN json_extract(a.requirements_json, '$.requiredSkills') ELSE json('[]') END
+  ),
   '{"kind":"system"}', a.updated_at, a.updated_at
 FROM task_allocations a JOIN task_waits w ON w.wait_id = 'retired-allocation:' || a.id
 WHERE a.status IN ('pending','selecting','blocked') AND json_valid(a.requirements_json)

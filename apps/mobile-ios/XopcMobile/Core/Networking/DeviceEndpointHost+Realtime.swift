@@ -92,28 +92,39 @@ extension DeviceEndpointHost {
     }
 
     func subscribeToTaskResults(conversationID: String) async throws -> AsyncThrowingStream<RunStreamEvent, Error> {
-        try await subscribeToSessionsTopic(conversationID: conversationID)
+        try await subscribeToSharedTopic("sessions", conversationID: conversationID)
     }
 
     func subscribeToSessionUpdates() async throws -> AsyncThrowingStream<RunStreamEvent, Error> {
-        try await subscribeToSessionsTopic(conversationID: nil)
+        try await subscribeToSharedTopic("sessions", conversationID: nil)
     }
 
-    private func subscribeToSessionsTopic(conversationID: String?) async throws -> AsyncThrowingStream<RunStreamEvent, Error> {
+    func subscribeToGatewayUpdates(fromLive: Bool = false) async throws -> AsyncThrowingStream<RunStreamEvent, Error> {
+        try await subscribeToSharedTopic("gateway", conversationID: nil, fromLive: fromLive)
+    }
+
+    private func subscribeToSharedTopic(
+        _ topic: String,
+        conversationID: String?,
+        fromLive: Bool = false
+    ) async throws -> AsyncThrowingStream<RunStreamEvent, Error> {
         _ = try await origin()
         try Task.checkCancellation()
         guard let socket else { throw DeviceRunStreamError.disconnected }
-        let topic = "sessions"
         let (stream, continuation) = AsyncThrowingStream<RunStreamEvent, Error>.makeStream()
         let id = UUID()
         continuation.onTermination = { [weak self] _ in
             Task { await self?.removeRunSubscription(topic, id: id) }
         }
-        let cursor = runSubscriptions.topicCursor(for: topic)
+        let cursor = fromLive ? 0 : runSubscriptions.topicCursor(for: topic)
         _ = runSubscriptions.add(topic, id: id, after: cursor, conversationID: conversationID, continuation: continuation)
         publishSubscriptionState()
+        var subscription: [String: Any] = ["topic": topic, "view": "compact"]
+        if !fromLive {
+            subscription["afterSeq"] = cursor
+        }
         do {
-            try await send("realtime.subscribe", ["subscriptions": [["topic": topic, "afterSeq": cursor, "view": "compact"]]])
+            try await send("realtime.subscribe", ["subscriptions": [subscription]])
             return stream
         } catch {
             _ = runSubscriptions.remove(topic, id: id)

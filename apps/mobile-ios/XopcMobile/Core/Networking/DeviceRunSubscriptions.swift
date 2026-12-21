@@ -203,6 +203,10 @@ struct DeviceRunSubscriptions: Sendable {
             publishSessionEvent(event, conversationID: decoded.payload.data?.conversationId)
             return nil
         }
+        if topic == "gateway" {
+            publish(event, to: "gateway")
+            return nil
+        }
         publish(event, to: topic)
         guard event.isTerminal else { return nil }
         finish(topic, throwing: nil)

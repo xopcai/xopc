@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import useSWR from 'swr';
 
 import { getChatSkillsCached } from '@/features/chat/palette/command-palette-api';
+import { isSkillCatalogConfigReload } from '@/features/gateway/config-reload-event';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -19,8 +20,7 @@ export function useSkillLabel(agentId?: string, conversationId?: string | null, 
   useEffect(() => {
     if (!enabled || !gatewayId) return;
     const reload = (event: Event) => {
-      const section = (event as CustomEvent<{ section?: string }>).detail?.section;
-      if (section === 'skills' || section === 'agents') void mutate();
+      if (isSkillCatalogConfigReload((event as CustomEvent<unknown>).detail)) void mutate();
     };
     window.addEventListener('config-reload', reload);
     return () => window.removeEventListener('config-reload', reload);

@@ -232,4 +232,23 @@ describe('cached DOM observations', () => {
     expect(projectUnchangedBrowserReads([truncated, next], true)[1]).toBe(next);
     expect(cache([first, { ...first, toolName: 'write_file' }, next])[2]).toBe(next);
   });
+
+  it('deduplicates repeated identical browser script outputs without altering the earlier anchor', () => {
+    const body = `[Browser | Driver: Built-in Chromium | Tabs: 1 | URL: https://shop.example/deals | Title: Offers]\n${'- button "Buy"\n'.repeat(60)}`;
+    const first: AgentMessage = {
+      role: 'toolResult', toolName: 'browser', toolCallId: 'b-1', isError: false, timestamp: 1,
+      content: [{ type: 'text', text: body }], details: {},
+    };
+    const second: AgentMessage = {
+      role: 'toolResult', toolName: 'browser', toolCallId: 'b-2', isError: false, timestamp: 2,
+      content: [{ type: 'text', text: body }], details: {},
+    };
+    const view = projectUnchangedBrowserReads([first, second], true);
+    expect(view[0]).toBe(first);
+    expect(view[1]).toMatchObject({
+      toolCallId: 'b-2',
+      content: [{ text: expect.stringContaining('Unchanged browser result matching "b-1"') }],
+    });
+    expect(projectUnchangedBrowserReads([first, { ...second, isError: true }], true)[1]).toMatchObject({ isError: true, content: [{ text: body }] });
+  });
 });

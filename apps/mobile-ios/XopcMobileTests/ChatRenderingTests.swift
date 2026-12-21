@@ -25,6 +25,56 @@ struct ChatRenderingTests {
         #expect(skillPrefix.rank(for: "notes") == 100)
     }
 
+    @Test func composerPaletteCachePolicyExpiresAfterTTLAndInvalidatesOnConfigReload() throws {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        #expect(ComposerPaletteCachePolicy.isFresh(loadedAt: nil, now: base) == false)
+        #expect(ComposerPaletteCachePolicy.isFresh(loadedAt: base, now: base.addingTimeInterval(59)) == true)
+        #expect(ComposerPaletteCachePolicy.isFresh(loadedAt: base, now: base.addingTimeInterval(60)) == false)
+        #expect(ComposerPaletteCachePolicy.isFresh(loadedAt: base, now: base.addingTimeInterval(-1)) == false)
+
+        let skillsFrame = try JSONDecoder().decode(RealtimeServerFrame.self, from: Data(#"""
+        {"kind":"realtime.event","payload":{"topic":"gateway","seq":7,"event":"config.reload","data":{"section":"skills","source":"skills-filesystem"}}}
+        """#.utf8))
+        let skillsEvent = try #require(skillsFrame.runEvent)
+        #expect(skillsEvent.section == "skills")
+        #expect(ComposerPaletteCachePolicy.shouldInvalidate(for: skillsEvent) == true)
+
+        let extensionsFrame = try JSONDecoder().decode(RealtimeServerFrame.self, from: Data(#"""
+        {"kind":"realtime.event","payload":{"topic":"gateway","seq":8,"event":"config.reload","data":{"section":"extensions","source":"marketplace-install"}}}
+        """#.utf8))
+        #expect(ComposerPaletteCachePolicy.shouldInvalidate(for: try #require(extensionsFrame.runEvent)) == true)
+
+        let modelsFrame = try JSONDecoder().decode(RealtimeServerFrame.self, from: Data(#"""
+        {"kind":"realtime.event","payload":{"topic":"gateway","seq":9,"event":"config.reload","data":{"section":"models"}}}
+        """#.utf8))
+        #expect(ComposerPaletteCachePolicy.shouldInvalidate(for: try #require(modelsFrame.runEvent)) == false)
+
+        let bareFrame = try JSONDecoder().decode(RealtimeServerFrame.self, from: Data(#"""
+        {"kind":"realtime.event","payload":{"topic":"gateway","seq":10,"event":"config.reload"}}
+        """#.utf8))
+        #expect(ComposerPaletteCachePolicy.shouldInvalidate(for: try #require(bareFrame.runEvent)) == true)
+    }
+
+    @Test func gatewayTopicDeliversConfigReloadWithoutTerminatingSubscription() async throws {
+        var subscriptions = DeviceRunSubscriptions()
+        let (stream, continuation) = AsyncThrowingStream<RunStreamEvent, Error>.makeStream()
+        let observerID = UUID()
+        _ = subscriptions.add("gateway", id: observerID, after: 0, continuation: continuation)
+
+        let data = Data(#"""
+        {"kind":"realtime.event","payload":{"topic":"gateway","seq":1,"event":"config.reload","data":{"section":"skills"}}}
+        """#.utf8)
+        let raw = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let unsubscribedTopic = try subscriptions.receive(raw, data: data)
+        #expect(unsubscribedTopic == nil)
+
+        var iterator = stream.makeAsyncIterator()
+        let received = try await iterator.next()
+        #expect(received?.name == "config.reload")
+        #expect(received?.section == "skills")
+        #expect(subscriptions.remove("gateway", id: observerID) == true)
+    }
+
     @Test func historyUsesAnswerBlocksRatherThanFlattenedTextOrReasoning() throws {
         let messages = try JSONDecoder().decode([WireMessage].self, from: Data(#"""
         [{"id":"intermediate","role":"assistant","content":"working","rawContent":[

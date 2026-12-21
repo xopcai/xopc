@@ -33,7 +33,7 @@ internal object AssistantLiveActivityClassifier {
     val id = normalizedToolId(tool.toolName)
     if (isInternalDiscoveryTool(id)) return null
     when (id) {
-      "browser_use" -> return AssistantAmbientStatus("🌐", R.string.assistant_ambient_browser)
+      "browser", "browser_use" -> return AssistantAmbientStatus("🌐", R.string.assistant_ambient_browser)
       "image_generate", "image_generation" -> return AssistantAmbientStatus("🎨", R.string.assistant_ambient_image)
       "music_generation" -> return AssistantAmbientStatus("🎵", R.string.assistant_ambient_music)
       "video_draft", "video_generation" -> return AssistantAmbientStatus("🎬", R.string.assistant_ambient_video)
@@ -68,7 +68,7 @@ internal object AssistantLiveActivityClassifier {
       val id = normalizedToolId(runningTool.toolName)
       if (isInternalDiscoveryTool(id)) return R.string.agent_live_preparing_tools
       when (id) {
-        "browser_use" -> return R.string.agent_live_browser
+        "browser", "browser_use" -> return R.string.agent_live_browser
         "image_generate", "image_generation" -> return R.string.agent_live_image
         "music_generation" -> return R.string.agent_live_music
         "video_draft", "video_generation" -> return R.string.agent_live_video

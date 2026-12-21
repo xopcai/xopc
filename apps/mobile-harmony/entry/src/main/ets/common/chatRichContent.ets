@@ -301,7 +301,7 @@ export function chatToolDisplayKind(name: string): string {
   if (key === 'exec_command' || key === 'run_command') return 'command';
   if (key === 'write_file') return 'write';
   if (key === 'apply_patch' || key === 'edit_file') return 'edit';
-  if (key === 'web_fetch' || key === 'web_extract' || key === 'open_url' || key === 'browser_use') return 'fetch';
+  if (key === 'web_fetch' || key === 'web_extract' || key === 'open_url' || key === 'browser' || key === 'browser_use') return 'fetch';
   if (key === 'create_share') return 'share';
   if (key === 'text_to_speech') return 'speech';
   if (key === 'publish_artifacts') return 'publish';

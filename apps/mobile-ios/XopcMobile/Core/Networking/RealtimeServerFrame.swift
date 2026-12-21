@@ -34,7 +34,8 @@ struct RealtimeServerFrame: Decodable {
             a2uiSurfaces: body?.a2uiSurfaces ?? [],
             chatPreviews: body?.chatPreviews ?? [],
             mcpAppSurfaces: body?.mcpAppSurfaces ?? [],
-            userMessage: body?.userMessage
+            userMessage: body?.userMessage,
+            section: payload.data?.section
         )
     }
 }
@@ -60,6 +61,7 @@ struct RealtimeRunEnvelope: Decodable {
     let preview: ConversationUnreadPreview?
     let reason: String?
     let status: String?
+    let section: String?
 }
 
 enum RealtimeRunMessageField: Decodable {

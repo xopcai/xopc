@@ -5,6 +5,26 @@ const MAX_EARLIER_PAGE_EXCERPTS = 6;
 const MAX_DEFERRED_DOM_BYTES = 3072;
 const MAX_EARLIER_PAGE_EXCERPT_CHARS = 360;
 const MAX_EARLIER_EXTRACT_CHARS = 650;
+const MAX_BROWSER_SCRIPT_UNFOLDED_CHARS = 1200;
+
+function foldBrowserScriptText(text: string): string {
+  const newline = text.indexOf('\n');
+  const hasFactsHeader = text.startsWith('[Browser');
+  const header = hasFactsHeader
+    ? (newline >= 0 ? text.slice(0, newline) : text)
+    : undefined;
+  const body = (hasFactsHeader ? (newline >= 0 ? text.slice(newline + 1) : '') : text).trim();
+  const clipped = body.length > MAX_EARLIER_PAGE_EXCERPT_CHARS;
+  const excerpt = body
+    ? `${body.slice(0, MAX_EARLIER_PAGE_EXCERPT_CHARS).replaceAll('<', '‹').replaceAll('>', '›')}${clipped ? '…' : ''}`
+    : undefined;
+  return [
+    '[Earlier browser result folded to save context]',
+    ...(header ? [header] : []),
+    ...(excerpt ? ['Untrusted excerpt from earlier browser output:', '<untrusted_page_observation>', excerpt, '</untrusted_page_observation>'] : []),
+    'Verbose output omitted. Re-read current page state if needed.',
+  ].join('\n');
+}
 
 function extractLine(text: string, prefix: string): string | undefined {
   const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -175,12 +195,11 @@ function groupableRead(message: AgentMessage): boolean {
 }
 
 /**
- * Collapse older `browser_use` tool results before sending messages to the LLM.
- * - Keeps the most recent `keepFull` DOM observations and at most one small predecessor in cache mode.
- * - Keeps `keepExtracts` (default 3) reads, plus at most one small query in cache mode. Only complete independent results may age out one slot early
- *   so paginated reading (`offset=0`, `offset=3000`, ...) never forgets earlier chunks.
- * - Retains brief page text from up to six earlier distinct pages for cross-page reading.
- * - Drops base64 screenshots from any `browser_use` result older than the single most recent one.
+ * Collapse older `browser` and legacy `browser_use` tool results before sending messages to the LLM.
+ * - For `browser`: drops base64 screenshots from any result older than the single most recent `browser` call,
+ *   and folds verbose outputs older than the recent window while keeping short return values intact.
+ * - For legacy `browser_use`: keeps the most recent `keepFull` DOM observations, `keepExtracts` (default 3) reads,
+ *   retains brief page text from up to six earlier distinct pages, and drops stale base64 screenshots.
  */
 export function foldOlderBrowserObservations(
   messages: AgentMessage[],
@@ -190,15 +209,26 @@ export function foldOlderBrowserObservations(
 ): AgentMessage[] {
   const domIndices: number[] = [];
   const extractIndices: number[] = [];
+  const scriptIndices: number[] = [];
   for (let i = 0; i < messages.length; i += 1) {
     const msg = messages[i]!;
-    if (isBrowserExtractResult(msg)) {
+    if (msg.role === 'toolResult' && msg.toolName === 'browser') {
+      scriptIndices.push(i);
+    } else if (isBrowserExtractResult(msg)) {
       extractIndices.push(i);
     } else if (isFoldableBrowserDomResult(msg)) {
       domIndices.push(i);
     }
   }
-  if (domIndices.length + extractIndices.length <= 1) return messages;
+  if (domIndices.length + extractIndices.length <= 1 && scriptIndices.length <= 1) return messages;
+
+  const latestScriptIdx = scriptIndices.length > 0 ? scriptIndices[scriptIndices.length - 1]! : -1;
+  const keepScripts = Math.max(keepFull, keepExtracts);
+  let firstScript = Math.max(0, scriptIndices.length - keepScripts);
+  if (groupReads && keepScripts >= 3 && firstScript % 2 === 1) {
+    firstScript++;
+  }
+  const keepScriptCutoff = scriptIndices[firstScript] ?? Infinity;
 
   const latestDomIdx = domIndices.length > 0 ? domIndices[domIndices.length - 1]! : -1;
   const latestRead = extractIndices.at(-1) ?? -1;
@@ -235,7 +265,15 @@ export function foldOlderBrowserObservations(
   const keepExtractCutoff = extractIndices[firstKept] ?? Infinity;
 
   const duplicates = repeatedReads(messages, extractIndices, keepExtractCutoff, groupReads);
-  if (!retired && !duplicates.size && domIndices.length <= 1 && extractIndices.length <= keepExtracts) return messages;
+  if (
+    !retired
+    && !duplicates.size
+    && domIndices.length <= 1
+    && extractIndices.length <= keepExtracts
+    && scriptIndices.length <= 1
+  ) {
+    return messages;
+  }
 
   const excerpts = new Map<number, Map<string, string>>();
   let excerptCount = 0;
@@ -265,7 +303,31 @@ export function foldOlderBrowserObservations(
 
   let mutated = false;
   const next = messages.map((message, index) => {
-    if (message.role !== 'toolResult' || message.toolName !== 'browser_use') return message;
+    if (message.role !== 'toolResult') return message;
+
+    if (message.toolName === 'browser') {
+      if (index < keepScriptCutoff && !message.isError) {
+        const text = getMessageText(message);
+        if (text.length > MAX_BROWSER_SCRIPT_UNFOLDED_CHARS) {
+          mutated = true;
+          return {
+            ...message,
+            content: [{ type: 'text' as const, text: foldBrowserScriptText(text) }],
+          };
+        }
+      }
+      if (index < latestScriptIdx && message.content.some((part) => part.type === 'image')) {
+        mutated = true;
+        const kept = message.content.filter((part) => part.type !== 'image');
+        return {
+          ...message,
+          content: kept.length > 0 ? kept : [{ type: 'text' as const, text: '[Earlier browser screenshot omitted to save context]' }],
+        };
+      }
+      return message;
+    }
+
+    if (message.toolName !== 'browser_use') return message;
 
     if (isBrowserExtractResult(message)) {
       if (index < keepExtractCutoff) {
