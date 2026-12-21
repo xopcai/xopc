@@ -20,9 +20,15 @@ interface RelayPayload {
  * `chrome.debugger` commands and long-polled CDP events into `VirtualCdpServer`.
  */
 export class ExtensionCdpBackend implements CdpTabBackend {
+  /** Reserve 1 slot out of `browser.control` maxConcurrency (4) for `poll_events`. */
+  private static readonly MAX_CONCURRENT_COMMANDS = 3;
+
   private readonly listeners = new Set<(event: CdpRelayEvent) => void>();
   private polling = false;
   private pollAbort: AbortController | null = null;
+  private inFlightCommands = 0;
+  private readonly commandQueue: Array<() => void> = [];
+  private nextCallSeq = 1;
 
   constructor(
     private readonly endpointTools: EndpointToolRuntime,
@@ -31,22 +37,22 @@ export class ExtensionCdpBackend implements CdpTabBackend {
   ) {}
 
   async listTabs(): Promise<CdpRelayTabInfo[]> {
-    const data = await this.invoke({ action: 'cdp_relay', op: 'list_tabs' });
+    const data = await this.invokeCommand({ action: 'cdp_relay', op: 'list_tabs' });
     return data.tabs ?? [];
   }
 
   async createTab(url?: string): Promise<CdpRelayTabInfo> {
-    const data = await this.invoke({ action: 'cdp_relay', op: 'create_tab', ...(url ? { url } : {}) });
+    const data = await this.invokeCommand({ action: 'cdp_relay', op: 'create_tab', ...(url ? { url } : {}) });
     if (!data.tab) throw new Error('Chrome extension did not return created tab metadata.');
     return data.tab;
   }
 
   async activateTab(tabId: string): Promise<void> {
-    await this.invoke({ action: 'cdp_relay', op: 'activate_tab', tabId });
+    await this.invokeCommand({ action: 'cdp_relay', op: 'activate_tab', tabId });
   }
 
   async closeTab(tabId: string): Promise<void> {
-    await this.invoke({ action: 'cdp_relay', op: 'close_tab', tabId });
+    await this.invokeCommand({ action: 'cdp_relay', op: 'close_tab', tabId });
   }
 
   async sendCommand(
@@ -54,7 +60,7 @@ export class ExtensionCdpBackend implements CdpTabBackend {
     method: string,
     params?: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
-    const data = await this.invoke({
+    const data = await this.invokeCommand({
       action: 'cdp_relay',
       op: 'send_command',
       tabId,
@@ -78,7 +84,23 @@ export class ExtensionCdpBackend implements CdpTabBackend {
   async dispose(): Promise<void> {
     this.stopPolling();
     this.listeners.clear();
-    await this.invoke({ action: 'cdp_relay', op: 'detach_all' }).catch(() => {});
+    await this.invokeCommand({ action: 'cdp_relay', op: 'detach_all' }).catch(() => {});
+  }
+
+  private async invokeCommand(input: BrowserCdpRelayInput, signal?: AbortSignal): Promise<RelayPayload> {
+    if (this.inFlightCommands >= ExtensionCdpBackend.MAX_CONCURRENT_COMMANDS) {
+      await new Promise<void>((resolve) => {
+        this.commandQueue.push(resolve);
+      });
+    }
+    this.inFlightCommands += 1;
+    try {
+      return await this.invoke(input, signal);
+    } finally {
+      this.inFlightCommands -= 1;
+      const next = this.commandQueue.shift();
+      next?.();
+    }
   }
 
   private startPolling(): void {
@@ -125,7 +147,7 @@ export class ExtensionCdpBackend implements CdpTabBackend {
     }
     const raw = await this.endpointTools.invocations.invoke({
       endpointId: this.endpointId,
-      toolCallId: `cdp-relay:${this.conversationId}:${Date.now()}`,
+      toolCallId: `cdp-relay:${this.conversationId}:${Date.now()}:${this.nextCallSeq++}`,
       toolName: BROWSER_CONTROL_ENDPOINT_TOOL_NAME,
       descriptorRevision: tool.revision,
       arguments: { input, timeoutMs: 30_000, visualFallback: false },

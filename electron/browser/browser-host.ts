@@ -569,6 +569,7 @@ export class EmbeddedBrowserHost {
     });
 
     wc.on('will-navigate', (event, url) => {
+      if (tab.state.managed && url === 'about:blank') return;
       let safeUrl: string;
       try {
         safeUrl = browserHttpUrl(url);

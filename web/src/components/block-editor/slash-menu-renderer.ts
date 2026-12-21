@@ -75,7 +75,18 @@ export function createSlashMenuRenderer({ editor, getRuntime }: SlashMenuRendere
       return;
     }
 
-    const rect = currentProps.clientRect?.() ?? currentProps.editor.view.coordsAtPos(currentProps.range.to);
+    let rect: { left: number; top: number; bottom: number } | null = currentProps.clientRect?.() ?? null;
+    if (!rect) {
+      const targetPos = Math.max(0, Math.min(currentProps.range.to, currentProps.editor.state.doc.content.size));
+      try {
+        rect = currentProps.editor.view.coordsAtPos(targetPos);
+      } catch {
+        return;
+      }
+    }
+    if (!rect) {
+      return;
+    }
     const padding = 8;
     const gap = 6;
     const below = window.innerHeight - rect.bottom - gap - padding;
@@ -159,6 +170,10 @@ export function createSlashMenuRenderer({ editor, getRuntime }: SlashMenuRendere
   };
 
   const syncProps = (props: SuggestionProps<SlashItem, SlashItem>) => {
+    if (props.items.length === 0) {
+      destroy();
+      return;
+    }
     if (props.query !== lastQuery) {
       selectedIndex = 0;
       lastQuery = props.query;

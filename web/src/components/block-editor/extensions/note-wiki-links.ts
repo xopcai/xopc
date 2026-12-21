@@ -114,6 +114,7 @@ function createWikiLinkMenuRenderer(getLocale?: () => 'en' | 'zh') {
   }
 
   return {
+    cleanup,
     onStart(props: SuggestionProps<NoteIndexEntry, NoteIndexEntry>) {
       latestProps = props;
       selectedIndex = 0;
@@ -170,6 +171,7 @@ export const NoteWikiLinks = Extension.create<NoteWikiLinksOptions>({
   addProseMirrorPlugins() {
     const extension = this;
     const renderer = createWikiLinkMenuRenderer(() => extension.options.getLocale?.() ?? 'zh');
+    this.editor.on('destroy', renderer.cleanup);
 
     return [
       Suggestion<NoteIndexEntry, NoteIndexEntry>({
@@ -177,6 +179,12 @@ export const NoteWikiLinks = Extension.create<NoteWikiLinksOptions>({
         editor: this.editor,
         char: '[[',
         allowedPrefixes: null,
+        allow: ({ state, range }) => {
+          if (range.from < 0 || range.from > state.doc.content.size) return false;
+          return state.doc.resolve(range.from).parent.type.name !== 'codeBlock';
+        },
+        shouldShow: ({ transaction }) =>
+          transaction.getMeta('paste') !== true && transaction.getMeta('uiEvent') !== 'paste',
         items: async ({ query }) => {
           try {
             const currentId = extension.options.getCurrentNoteId?.();
@@ -196,13 +204,16 @@ export const NoteWikiLinks = Extension.create<NoteWikiLinksOptions>({
           const label =
             props.title?.trim() || props.snippet?.slice(0, 32) || (zh ? '无标题笔记' : 'Untitled note');
           const href = `xopc://open?kind=note&id=${encodeURIComponent(props.id)}`;
-          const afterRange = editor.state.doc.textBetween(range.to, Math.min(editor.state.doc.content.size, range.to + 2));
-          const deleteTo = afterRange === ']]' ? range.to + 2 : range.to;
+          const docSize = editor.state.doc.content.size;
+          const clampedFrom = Math.max(0, Math.min(range.from, docSize));
+          const clampedTo = Math.max(clampedFrom, Math.min(range.to, docSize));
+          const afterRange = editor.state.doc.textBetween(clampedTo, Math.min(docSize, clampedTo + 2));
+          const deleteTo = afterRange === ']]' ? clampedTo + 2 : clampedTo;
 
           editor
             .chain()
             .focus()
-            .deleteRange({ from: range.from, to: deleteTo })
+            .deleteRange({ from: clampedFrom, to: deleteTo })
             .insertContent([
               {
                 type: 'text',

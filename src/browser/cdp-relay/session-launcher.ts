@@ -180,72 +180,84 @@ export async function launchUnifiedPlaywrightSession(
       sessionId,
       conversationId,
     });
-    const endpointReply = await invokeDesktopManaged(endpointTools, desktopEndpointId, conversationId, {
-      version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
-      op: 'getCdpEndpoint',
-      sessionId,
-    });
-    if (!endpointReply.cdpEndpoint) {
-      throw new Error('Electron managed browser did not return a CDP endpoint.');
+    let browser: Browser | undefined;
+    try {
+      const endpointReply = await invokeDesktopManaged(endpointTools, desktopEndpointId, conversationId, {
+        version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+        op: 'getCdpEndpoint',
+        sessionId,
+      });
+      if (!endpointReply.cdpEndpoint) {
+        throw new Error('Electron managed browser did not return a CDP endpoint.');
+      }
+      browser = await chromium.connectOverCDP(endpointReply.cdpEndpoint);
+      const context = browser.contexts()[0] ?? await browser.newContext();
+      const initialPage = context.pages()[0] ?? await context.newPage();
+
+      const fillCredentials = options.desktopFillSecret
+        ? async (origin: string, credentials: { username: string; password: string }) => {
+            const sealed = sealDesktopFill(options.desktopFillSecret!, sessionId, {
+              origin,
+              username: credentials.username,
+              password: credentials.password,
+            });
+            const res = await invokeDesktopManaged(endpointTools, desktopEndpointId, conversationId, {
+              version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+              op: 'vaultFill',
+              sessionId,
+              sealed,
+            });
+            return (res.vault as { filledUsername: boolean; filledPassword: boolean }) ?? {
+              filledUsername: false,
+              filledPassword: false,
+            };
+          }
+        : undefined;
+
+      const fillTotpCode = options.desktopFillSecret
+        ? async (origin: string, code: string) => {
+            const sealed = sealDesktopFill(options.desktopFillSecret!, sessionId, {
+              origin,
+              code,
+            });
+            const res = await invokeDesktopManaged(endpointTools, desktopEndpointId, conversationId, {
+              version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+              op: 'vaultFill',
+              sessionId,
+              sealed,
+            });
+            return (res.vault as { filled: boolean }) ?? { filled: false };
+          }
+        : undefined;
+
+      const activeBrowser = browser;
+      return {
+        sessionId,
+        backendKind: 'electron_managed',
+        driverKind: 'desktop',
+        browser: activeBrowser,
+        context,
+        initialPage,
+        fillCredentials,
+        fillTotpCode,
+        close: async () => {
+          await activeBrowser.close().catch(() => {});
+          await invokeDesktopManaged(endpointTools, desktopEndpointId, conversationId, {
+            version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+            op: 'closeSession',
+            sessionId,
+          }).catch(() => {});
+        },
+      };
+    } catch (err) {
+      await browser?.close().catch(() => {});
+      await invokeDesktopManaged(endpointTools, desktopEndpointId, conversationId, {
+        version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+        op: 'closeSession',
+        sessionId,
+      }).catch(() => {});
+      throw err;
     }
-    const browser = await chromium.connectOverCDP(endpointReply.cdpEndpoint);
-    const context = browser.contexts()[0] ?? await browser.newContext();
-    const initialPage = context.pages()[0] ?? await context.newPage();
-
-    const fillCredentials = options.desktopFillSecret
-      ? async (origin: string, credentials: { username: string; password: string }) => {
-          const sealed = sealDesktopFill(options.desktopFillSecret!, sessionId, {
-            origin,
-            username: credentials.username,
-            password: credentials.password,
-          });
-          const res = await invokeDesktopManaged(endpointTools, desktopEndpointId, conversationId, {
-            version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
-            op: 'vaultFill',
-            sessionId,
-            sealed,
-          });
-          return (res.vault as { filledUsername: boolean; filledPassword: boolean }) ?? {
-            filledUsername: false,
-            filledPassword: false,
-          };
-        }
-      : undefined;
-
-    const fillTotpCode = options.desktopFillSecret
-      ? async (origin: string, code: string) => {
-          const sealed = sealDesktopFill(options.desktopFillSecret!, sessionId, {
-            origin,
-            code,
-          });
-          const res = await invokeDesktopManaged(endpointTools, desktopEndpointId, conversationId, {
-            version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
-            op: 'vaultFill',
-            sessionId,
-            sealed,
-          });
-          return (res.vault as { filled: boolean }) ?? { filled: false };
-        }
-      : undefined;
-
-    return {
-      sessionId,
-      backendKind: 'electron_managed',
-      driverKind: 'desktop',
-      browser,
-      context,
-      initialPage,
-      fillCredentials,
-      fillTotpCode,
-      close: async () => {
-        await browser.close().catch(() => {});
-        await invokeDesktopManaged(endpointTools, desktopEndpointId, conversationId, {
-          version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
-          op: 'closeSession',
-          sessionId,
-        }).catch(() => {});
-      },
-    };
   }
 
   // 4. Local Playwright Chromium

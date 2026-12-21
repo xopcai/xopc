@@ -80,7 +80,7 @@ export const AudioNode = Node.create<AudioNodeOptions>({
             const anchors = Array.from(element.querySelectorAll('p > a[href^="xopc-attachment://notes/"]'));
             for (const anchor of anchors) {
               const parent = anchor.parentElement;
-              if (!parent || parent.tagName !== 'P') continue;
+              if (!parent || parent.tagName !== 'P' || parent.closest('td, th')) continue;
               const hasOtherNodes = Array.from(parent.childNodes).some(
                 (child) => child !== anchor && (child.nodeType !== 3 || Boolean(child.textContent?.trim())),
               );
@@ -104,7 +104,8 @@ export const AudioNode = Node.create<AudioNodeOptions>({
     return [
       new Plugin({
         key: new PluginKey('audioAttachmentTransform'),
-        appendTransaction(_transactions, _oldState, newState) {
+        appendTransaction(transactions, _oldState, newState) {
+          if (!transactions.some((transaction) => transaction.docChanged)) return null;
           const { tr } = newState;
           let modified = false;
 
@@ -118,6 +119,12 @@ export const AudioNode = Node.create<AudioNodeOptions>({
             const text = child.text ?? '';
             const mappedFrom = tr.mapping.map(pos);
             const mappedTo = tr.mapping.map(pos + node.nodeSize);
+            if (mappedFrom < 0 || mappedTo > tr.doc.content.size || mappedFrom >= mappedTo) return;
+
+            const $from = tr.doc.resolve(mappedFrom);
+            if (!$from.parent.canReplaceWith($from.index(), $from.index() + 1, nodeType)) {
+              return;
+            }
 
             // Case 1: raw markdown link text (before markdown parsing)
             const match = text.match(ATTACHMENT_LINK_RE);
