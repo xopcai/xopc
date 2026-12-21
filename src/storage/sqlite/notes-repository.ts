@@ -1,6 +1,6 @@
 import type { Note, NoteIndexEntry, NoteProjectSummary, NotesListQuery } from '../../notes/types.js';
 import { buildNoteIndexMeta, extractAttachmentFileNames, notePlainText } from '../../notes/note-index-meta.js';
-import { escapeFts5Query } from './fts.js';
+import { buildGlobalSearchFtsQuery, buildTrigramSearchQuery, escapeFts5Query } from './fts.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from './transaction.js';
 import { resourceScopePredicate } from './resource-scope.js';
 
@@ -264,6 +264,16 @@ function upsertNoteFts(
 ): void {
   db.prepare(`DELETE FROM notes_fts WHERE note_id = ?`).run(note.id);
   const content = noteSearchContent(note, recordingsSearchText);
+  const title = note.title?.trim() ?? '';
+  db.prepare(
+    `INSERT INTO global_search_docs(kind, entity_id, title, content, search_title, search_content)
+     VALUES ('note', ?, ?, ?, xopc_memory_search_text(?), xopc_memory_search_text(?))
+     ON CONFLICT(kind, entity_id) DO UPDATE SET
+       title = excluded.title,
+       content = excluded.content,
+       search_title = excluded.search_title,
+       search_content = excluded.search_content`,
+  ).run(note.id, title, content, title, content);
   if (!content.trim()) {
     return;
   }
@@ -430,6 +440,29 @@ export function listNoteRecords(
     conditions.push(`json_extract(payload_json, '$.lastEditTrigger') = 'ai_edit'`);
   }
 
+  const trimmedSearch = query.search?.trim() ?? '';
+  const canPreFilterWithFts = Boolean(
+    trimmedSearch && (/\p{Script=Han}/u.test(trimmedSearch) || Array.from(trimmedSearch).length >= 3),
+  );
+  const searchFtsQuery = canPreFilterWithFts ? buildGlobalSearchFtsQuery(trimmedSearch, 'and') : '';
+  const searchTrigramQuery = canPreFilterWithFts ? buildTrigramSearchQuery(trimmedSearch) : '';
+  if (canPreFilterWithFts && (searchFtsQuery || searchTrigramQuery)) {
+    const matchClauses: string[] = [];
+    if (searchFtsQuery) {
+      matchClauses.push(
+        `notes.note_id IN (SELECT d.entity_id FROM global_search_fts JOIN global_search_docs d ON d.doc_id = global_search_fts.rowid WHERE global_search_fts MATCH ? AND d.kind = 'note')`,
+      );
+      params.push(searchFtsQuery);
+    }
+    if (searchTrigramQuery) {
+      matchClauses.push(
+        `notes.note_id IN (SELECT d.entity_id FROM global_search_trigram JOIN global_search_docs d ON d.doc_id = global_search_trigram.rowid WHERE global_search_trigram MATCH ? AND d.kind = 'note')`,
+      );
+      params.push(searchTrigramQuery);
+    }
+    conditions.push(`(${matchClauses.join(' OR ')})`);
+  }
+
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const select = `SELECT note_id, title, kind, status, payload_json, created_at, updated_at,
               pinned, tags_json, snippet, cover_attachment_id, voice_attachment_id,
@@ -480,9 +513,8 @@ export function listNoteRecords(
     entries = entries.filter((entry) => entry.tags?.includes(query.tag!));
   }
 
-  if (query.search) {
-    const search = query.search.trim();
-    const ftsQuery = escapeFts5Query(search);
+  if (trimmedSearch && (!canPreFilterWithFts || (!searchFtsQuery && !searchTrigramQuery))) {
+    const ftsQuery = escapeFts5Query(trimmedSearch);
     const ftsIds = new Set<string>();
     if (ftsQuery) {
       const ftsRows = db
@@ -496,7 +528,7 @@ export function listNoteRecords(
     }
     const plainIds = new Set(
       rows
-        .filter((row) => rowMatchesPlainSearch(row, search, projections.get(row.note_id)))
+        .filter((row) => rowMatchesPlainSearch(row, trimmedSearch, projections.get(row.note_id)))
         .map((row) => row.note_id),
     );
     entries = entries.filter((entry) => ftsIds.has(entry.id) || plainIds.has(entry.id));

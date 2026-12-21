@@ -8,8 +8,10 @@ import {
 } from '@xopcai/gateway-contract';
 
 import { MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '@/features/chat/constants';
+import { readLocalSessionDraft } from '@/features/chat/session/local-session-drafts';
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
+import { useGatewayStore } from '@/stores/gateway-store';
 
 export interface WorkspaceEntry {
   id: string;
@@ -60,24 +62,68 @@ async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
   return response.json();
 }
 
-async function resolveSpace(options?: WorkspaceEditorRequestOptions): Promise<FileSpace> {
-  if (!options?.projectId && options?.conversationId) {
-    const { SessionManager } = await import('@/features/chat/session/session-manager');
-    await new SessionManager().materialize(options.conversationId, 'session_resources');
-  }
-  const context = options?.projectId
-    ? { kind: 'project', id: options.projectId }
+const SPACE_CACHE_TTL_MS = 60_000;
+const _spaceCache = new Map<string, { space: FileSpace; expiresAt: number }>();
+const _spaceInflight = new Map<string, Promise<FileSpace>>();
+
+function spaceCacheKey(options?: WorkspaceEditorRequestOptions): string {
+  const gateway = useGatewayStore.getState();
+  const scope = options?.projectId
+    ? `project:${options.projectId}`
     : options?.conversationId
-      ? { kind: 'session', id: options.conversationId }
+      ? `session:${options.conversationId}`
       : options?.agentId
-        ? { kind: 'agent', id: options.agentId }
-        : null;
-  if (context) {
-    const body = await requestJson(`/api/files/contexts/${context.kind}/${encodeURIComponent(context.id)}`) as { space?: unknown };
-    return FileSpaceSchema.parse(body.space);
+        ? `agent:${options.agentId}`
+        : 'default';
+  return `${gateway.baseUrl}\u0000${gateway.conversationId}\u0000${scope}`;
+}
+
+export function clearWorkspaceSpaceCache(): void {
+  _spaceCache.clear();
+  _spaceInflight.clear();
+}
+
+async function resolveSpace(options?: WorkspaceEditorRequestOptions, signal?: AbortSignal): Promise<FileSpace> {
+  const cacheKey = spaceCacheKey(options);
+  const now = Date.now();
+  const cached = _spaceCache.get(cacheKey);
+  if (cached && now < cached.expiresAt) {
+    return cached.space;
   }
-  const body = await requestJson('/api/files/default-space') as { space?: unknown };
-  return FileSpaceSchema.parse(body.space);
+
+  const inflight = _spaceInflight.get(cacheKey);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    if (!options?.projectId && options?.conversationId) {
+      // Only materialize if an unpersisted local draft still exists; persisted sessions
+      // already have their workspace resolved and should not pay an extra /input-state RTT.
+      const draft = await readLocalSessionDraft(options.conversationId).catch(() => undefined);
+      if (draft) {
+        const { SessionManager } = await import('@/features/chat/session/session-manager');
+        await new SessionManager().materialize(options.conversationId, 'session_resources');
+      }
+    }
+    const context = options?.projectId
+      ? { kind: 'project', id: options.projectId }
+      : options?.conversationId
+        ? { kind: 'session', id: options.conversationId }
+        : options?.agentId
+          ? { kind: 'agent', id: options.agentId }
+          : null;
+    const path = context
+      ? `/api/files/contexts/${context.kind}/${encodeURIComponent(context.id)}`
+      : '/api/files/default-space';
+    const body = await requestJson(path, signal ? { signal } : undefined) as { space?: unknown };
+    const space = FileSpaceSchema.parse(body.space);
+    _spaceCache.set(cacheKey, { space, expiresAt: Date.now() + SPACE_CACHE_TTL_MS });
+    return space;
+  })().finally(() => {
+    _spaceInflight.delete(cacheKey);
+  });
+
+  _spaceInflight.set(cacheKey, task);
+  return task;
 }
 
 function toEntry(resource: FileResource): WorkspaceEntry {
@@ -136,12 +182,16 @@ export async function fetchWorkspaceRootResource(
 
 export async function searchWorkspaceFiles(
   query: string,
-  options?: WorkspaceEditorRequestOptions,
+  options?: WorkspaceEditorRequestOptions & { signal?: AbortSignal; lite?: boolean; filesOnly?: boolean },
   limit = 50,
 ): Promise<WorkspaceFileSearchEntry[]> {
-  const space = await resolveSpace(options);
+  const space = await resolveSpace(options, options?.signal);
   const params = new URLSearchParams({ q: query.trim(), limit: String(limit), spaceId: space.id });
-  const body = FileResourcesResponseSchema.parse(await requestJson(`/api/files/search?${params}`));
+  if (options?.lite) params.set('lite', '1');
+  if (options?.filesOnly) params.set('filesOnly', '1');
+  const body = FileResourcesResponseSchema.parse(
+    await requestJson(`/api/files/search?${params}`, options?.signal ? { signal: options.signal } : undefined),
+  );
   return body.items.map(toEntry);
 }
 

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { escapeFts5Query } from '../storage/sqlite/fts.js';
+import { buildGlobalSearchFtsQuery, buildTrigramSearchQuery } from '../storage/sqlite/fts.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import type {
   CreateProjectInput,
@@ -354,7 +354,8 @@ export class ProjectStore {
       }
     }
     const search = query.search?.trim();
-    const ftsQuery = search ? escapeFts5Query(search) : '';
+    const ftsQuery = search ? buildGlobalSearchFtsQuery(search, 'and') : '';
+    const trigramQuery = search ? buildTrigramSearchQuery(search) : '';
     if (query.status) {
       const statuses = Array.isArray(query.status) ? query.status : [query.status];
       conditions.push(`p.status IN (${statuses.map(() => '?').join(', ')})`);
@@ -363,9 +364,26 @@ export class ProjectStore {
     if (search && query.resourceRestriction) {
       conditions.push("instr(lower(p.name || ' ' || coalesce(p.description, '') || ' ' || coalesce(p.outcome, '')), lower(?)) > 0");
       params.push(search);
-    } else if (ftsQuery) {
-      conditions.push(`p.project_id IN (SELECT project_id FROM projects_fts WHERE projects_fts MATCH ?)`);
-      params.push(ftsQuery);
+    } else if (search) {
+      const matchClauses: string[] = [];
+      if (ftsQuery) {
+        matchClauses.push(
+          `p.project_id IN (SELECT d.entity_id FROM global_search_fts JOIN global_search_docs d ON d.doc_id = global_search_fts.rowid WHERE global_search_fts MATCH ? AND d.kind = 'project')`,
+        );
+        params.push(ftsQuery);
+      }
+      if (trigramQuery) {
+        matchClauses.push(
+          `p.project_id IN (SELECT d.entity_id FROM global_search_trigram JOIN global_search_docs d ON d.doc_id = global_search_trigram.rowid WHERE global_search_trigram MATCH ? AND d.kind = 'project')`,
+        );
+        params.push(trigramQuery);
+      }
+      if (matchClauses.length > 0) {
+        conditions.push(`(${matchClauses.join(' OR ')})`);
+      } else {
+        conditions.push("instr(lower(p.name || ' ' || coalesce(p.description, '') || ' ' || coalesce(p.brief, '') || ' ' || coalesce(p.outcome, '')), lower(?)) > 0");
+        params.push(search);
+      }
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const limit = clampLimit(query.limit, 50);

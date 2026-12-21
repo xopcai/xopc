@@ -14,6 +14,7 @@ import {
   type CalendarUpdatedRealtimeEvent,
 } from '@xopcai/gateway-contract';
 
+import { searchCalendarEventsFast } from '../storage/sqlite/global-search-repository.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import {
@@ -383,6 +384,11 @@ export class CalendarService {
       candidates = listCandidateEventsForRange(startMs, endMs, {
         includeCancelled: query.includeCancelled || query.status === 'cancelled',
       });
+    } else if (query.query?.trim() && !query.includeCancelled && query.status !== 'cancelled') {
+      const fast = searchCalendarEventsFast(query.query.trim(), { limit: Math.max(limit * 3, 60) });
+      candidates = fast.items
+        .map((hit) => getCalendarEventById(hit.id))
+        .filter((event): event is CalendarEvent => event !== null);
     } else {
       candidates = listAllCalendarEvents({
         includeCancelled: query.includeCancelled || query.status === 'cancelled',

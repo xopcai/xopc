@@ -6,13 +6,13 @@ import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 
 import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
-import { FileServiceError, type FileSpaceService, fileResourceFromPath, parseFileResourceId, resolveFilePath } from '../../../files/file-service.js';
+import { FileServiceError, type FileSpaceService, fileResourceFromPath, fileResourceId, parseFileResourceId, resolveFilePath } from '../../../files/file-service.js';
 import { listFileVersions, loadFileVersion, resolveFileVersion, saveFileVersion } from '../../../files/file-versions.js';
 import { fileRangeResponse, isAudioVideoMime } from '../../../media-shared/http/file-response.js';
 import { buildFilePathClassifierContext, resolveFileReferenceCandidate } from '../../file-path-classifier.js';
 import { MAX_FILE_SPACE_UPLOAD_BYTES } from '../../chat-limits.js';
 import { getGatewayFileSpaceService } from '../../file-space-service.js';
-import { fuzzySubsequenceScore, fuzzySearchWorkspaceFiles } from '../../workspace-file-search.js';
+import { fuzzySubsequenceScore, fuzzySearchWorkspaceFiles, invalidateWorkspaceFileCache } from '../../workspace-file-search.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { FileUploadBuffer, parseUploadChunk } from './file-upload.js';
@@ -106,10 +106,49 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
     try {
       const query = (c.req.query('q') ?? '').trim().toLocaleLowerCase();
       const limit = Math.min(100, Math.max(1, Number(c.req.query('limit')) || 50));
+      const liteParam = c.req.query('lite');
+      const lite = liteParam === '1' || liteParam === 'true';
+      const filesOnly = c.req.query('filesOnly') === '1' || c.req.query('filesOnly') === 'true';
       const requestedSpaceId = c.req.query('spaceId');
       const spaces = requestedSpaceId ? [await files.get(requestedSpaceId)] : await files.list();
+
+      if (lite) {
+        const matches = await Promise.all(spaces.map(async (space) => {
+          const candidates = await fuzzySearchWorkspaceFiles(space.root, query, limit, { filesOnly });
+          return candidates.map((candidate) => {
+            const relativePath = candidate.path;
+            const slashIdx = relativePath.lastIndexOf('/');
+            return {
+              id: fileResourceId(space.id, relativePath),
+              spaceId: space.id,
+              name: candidate.name,
+              relativePath,
+              parentPath: slashIdx > 0 ? relativePath.slice(0, slashIdx) : '',
+              kind: candidate.isDirectory ? ('directory' as const) : ('file' as const),
+              mimeType: candidate.isDirectory ? 'inode/directory' : 'application/octet-stream',
+              size: 0,
+              modifiedAt: 0,
+              revision: '',
+              capabilities: [] as FileResource['capabilities'],
+            };
+          });
+        }));
+        const items = matches.flat()
+          .map((file) => ({
+            file,
+            score: Math.max(
+              fuzzySubsequenceScore(query, file.relativePath) ?? -Infinity,
+              fuzzySubsequenceScore(query, file.name) ?? -Infinity,
+            ),
+          }))
+          .sort((a, b) => b.score - a.score || a.file.relativePath.localeCompare(b.file.relativePath))
+          .slice(0, limit)
+          .map((row) => row.file);
+        return c.json({ items });
+      }
+
       const matches = await Promise.all(spaces.map(async (space) => {
-        const candidates = await fuzzySearchWorkspaceFiles(space.root, query, limit);
+        const candidates = await fuzzySearchWorkspaceFiles(space.root, query, limit, { filesOnly });
         return Promise.all(candidates.map(async (candidate) => {
           try {
             const absolutePath = await resolveFilePath(space.root, candidate.path);
@@ -196,6 +235,7 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
         if (!current.resource.capabilities.includes('edit')) throw new FileServiceError(403, 'File is not editable');
         if (revision !== current.resource.revision) throw new FileServiceError(409, 'File has changed');
         await writeFile(current.absolutePath, content, 'utf8');
+        invalidateWorkspaceFileCache(current.space.root);
         return (await files.resource(id)).resource;
       });
       return c.json({ resource });
@@ -261,6 +301,7 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
           if (error.code === 'ENOENT') throw new FileServiceError(404, 'File not found');
           throw error;
         });
+        invalidateWorkspaceFileCache(current.space.root);
       });
       return c.json({ ok: true });
     } catch (error) { return errorResponse(c, error); }
@@ -297,6 +338,7 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
         if (error.code === 'EEXIST') throw new FileServiceError(409, 'File already exists');
         throw error;
       });
+      invalidateWorkspaceFileCache(space.root);
       return c.json({ resource: await fileResourceFromPath(space, target) }, 201);
     } catch (error) { return errorResponse(c, error); }
   });

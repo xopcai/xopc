@@ -132,22 +132,28 @@ function mapFileEntries(
 export async function searchWorkspaceEntries(
   query: string,
   options: {
+    projectId?: string;
     conversationId?: string;
     agentId?: string;
     limit?: number;
     recentPaths?: ReadonlySet<string>;
+    signal?: AbortSignal;
+    lite?: boolean;
+    filesOnly?: boolean;
   },
 ): Promise<AtMentionFileItem[]> {
+  const projectId = options.projectId?.trim();
   const conversationId = options.conversationId?.trim();
   const agentId = options.agentId?.trim();
   const limit = options.limit ?? 15;
   const normalizedQuery = query.trim();
   const recentPaths = options.recentPaths ?? new Set<string>();
-  if (conversationId && normalizedQuery.length === 0) {
+  const cacheScope = projectId || conversationId;
+  if (cacheScope && normalizedQuery.length === 0) {
     const now = Date.now();
     if (
       emptyQueryCache
-      && emptyQueryCache.key === conversationId
+      && emptyQueryCache.key === cacheScope
       && now - emptyQueryCache.at < EMPTY_QUERY_CACHE_TTL_MS
     ) {
       return emptyQueryCache.items.map((item) => ({
@@ -157,14 +163,21 @@ export async function searchWorkspaceEntries(
     }
   }
 
-  const requestOptions = { conversationId, agentId };
+  const requestOptions = {
+    projectId,
+    conversationId,
+    agentId,
+    signal: options.signal,
+    lite: options.lite,
+    filesOnly: options.filesOnly,
+  };
   const entries = normalizedQuery.length === 0
     ? await listWorkspaceDir('', requestOptions)
     : await searchManagedFiles(normalizedQuery, requestOptions, limit);
   const items = mapFileEntries(entries, recentPaths);
 
-  if (conversationId && normalizedQuery.length === 0) {
-    emptyQueryCache = { key: conversationId, at: Date.now(), items };
+  if (cacheScope && normalizedQuery.length === 0) {
+    emptyQueryCache = { key: cacheScope, at: Date.now(), items };
   }
   return items;
 }
