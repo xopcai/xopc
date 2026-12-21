@@ -506,13 +506,20 @@ export class EphemeralSideChatManager {
 
   private requireEntry(id: string, clientInstanceId: string): SideChatEntry {
     const entry = this.entries.get(id);
-    if (entry && entry.clientInstanceId !== clientInstanceId) throw new SideChatError('Side chat not found', 'NOT_FOUND');
+    if (entry && entry.clientInstanceId !== clientInstanceId) {
+      log.warn({ sideChatId: id, reason: 'client_mismatch', activeCount: this.entries.size }, 'Side chat lookup rejected: client instance mismatch');
+      throw new SideChatError('Side chat not found', 'NOT_FOUND');
+    }
     if (entry && this.isExpired(entry, this.now())) {
       void this.expireEntry(entry).catch((err) => log.warn({ err, sideChatId: id }, 'Side chat expiry cleanup failed'));
     } else if (entry) return entry;
     this.pruneExpiredRecords(this.now());
     const expired = this.expired.get(id);
-    if (expired?.clientInstanceId === clientInstanceId) throw new SideChatError('Side chat expired', 'EXPIRED', expired.reason);
+    if (expired?.clientInstanceId === clientInstanceId) {
+      log.info({ sideChatId: id, reason: expired.reason }, `Side chat lookup hit expired record (${expired.reason})`);
+      throw new SideChatError('Side chat expired', 'EXPIRED', expired.reason);
+    }
+    log.warn({ sideChatId: id, reason: 'missing_entry', activeCount: this.entries.size }, 'Side chat lookup returned not found');
     throw new SideChatError('Side chat not found', 'NOT_FOUND');
   }
 

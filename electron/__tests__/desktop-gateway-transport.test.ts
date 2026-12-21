@@ -408,3 +408,10 @@ it('serves sandboxed local app preview and extension UI assets with same-origin 
     (await fetch(`${transport.origin}/api/local-apps/preview/preview-tok/draft/%2e%2e/%2e%2e/config`)).status,
   ).toBe(401);
 });
+
+it('serves site.webmanifest from bundled desktop assets without authentication', async () => {
+  await writeFile(join(root, 'site.webmanifest'), '{"name":"xopc"}');
+  const res = await fetch(`${transport.origin}/site.webmanifest`);
+  expect(res.status).toBe(200);
+  expect(await res.text()).toBe('{"name":"xopc"}');
+});

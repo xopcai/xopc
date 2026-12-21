@@ -170,7 +170,7 @@ export class DesktopGatewayTransport {
       }
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('X-Frame-Options', uiAssetScope ? 'SAMEORIGIN' : 'DENY');
-      if (req.method === 'GET' && (path === '/' || path === '/index.html' || path.startsWith('/assets/') || /^\/(?:favicon\.[a-z]+|manifest\.webmanifest|icons\/[^.][^?]*)$/.test(path))) {
+      if (req.method === 'GET' && (path === '/' || path === '/index.html' || path.startsWith('/assets/') || /^\/(?:favicon\.[a-z]+|(?:manifest|site)\.webmanifest|icons\/[^.][^?]*)$/.test(path))) {
         const root = await realpath(this.assets);
         const file = await realpath(resolve(root, '.' + decodeURIComponent(path === '/' ? '/index.html' : path)));
         if (!file.startsWith(root + sep) || !(await stat(file)).isFile()) { fail(404, 'Resource not found'); return; }

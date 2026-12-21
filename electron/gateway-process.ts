@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { EMBEDDED_BROWSER_LAUNCH_ENV } from '@xopcai/browser-control-contract/embedded';
 
-import { app } from 'electron';
+import { app, powerMonitor } from 'electron';
 
 import { createProcessDiagnosticWriter } from '../src/infra/process-diagnostics.js';
 
@@ -31,11 +31,18 @@ type EmbeddedGatewayRuntime = GatewayProcessOptions & { authToken: string };
 type GatewaySupervision = {
   runtime: EmbeddedGatewayRuntime;
   controller: AbortController;
+  probeController?: AbortController;
   child: ChildProcess;
   timer?: ReturnType<typeof setTimeout>;
   attempts: number;
   readyAt: number;
   failedProbes: number;
+  suspended: boolean;
+  resumeGraceUntil: number;
+  scheduledAt: number;
+  scheduledDelayMs: number;
+  cleanupPowerListeners?: () => void;
+  writeDiagnostic: ReturnType<typeof createProcessDiagnosticWriter>;
 };
 let embeddedGatewayRuntime: EmbeddedGatewayRuntime | null = null;
 let embeddedGatewayLaunchSecret: string | undefined;
@@ -72,51 +79,183 @@ export function registerEmbeddedGatewayRuntime(runtime: EmbeddedGatewayRuntime, 
   cancelGatewaySupervision();
   embeddedGatewayRuntime = { ...runtime };
   if (gatewayChild) {
-    gatewaySupervision = {
+    const logDir = process.env.XOPC_LOG_DIR || join(dirname(embeddedGatewayRuntime.configPath), 'logs');
+    const supervision: GatewaySupervision = {
       runtime: embeddedGatewayRuntime,
       controller: new AbortController(),
       child: gatewayChild,
       attempts: 0,
       readyAt: performance.now(),
       failedProbes: 0,
+      suspended: false,
+      resumeGraceUntil: 0,
+      scheduledAt: Date.now(),
+      scheduledDelayMs: GATEWAY_HEALTH_INTERVAL_MS,
+      writeDiagnostic: createProcessDiagnosticWriter(join(logDir, 'gateway-supervisor.log')),
     };
-    scheduleGatewayHealthCheck(gatewaySupervision);
+    attachGatewayPowerMonitor(supervision);
+    gatewaySupervision = supervision;
+    scheduleGatewayHealthCheck(supervision);
   }
 }
 
 const GATEWAY_HEALTH_INTERVAL_MS = 10_000;
-const GATEWAY_HEALTH_FAILURE_LIMIT = 3;
+const GATEWAY_HEALTH_TIMEOUT_MS = 5_000;
+const GATEWAY_HEALTH_CONFIRM_TIMEOUT_MS = 10_000;
+const GATEWAY_HEALTH_FAILURE_LIMIT = 5;
+const GATEWAY_HEALTH_RESUME_GRACE_MS = 30_000;
+const GATEWAY_HEALTH_CLOCK_JUMP_MS = 30_000;
 const GATEWAY_RECOVERY_DELAYS_MS = [1_000, 3_000, 10_000];
 const GATEWAY_STABLE_PERIOD_MS = 5 * 60_000;
+
+function attachGatewayPowerMonitor(supervision: GatewaySupervision): void {
+  if (!powerMonitor || typeof powerMonitor.on !== 'function' || typeof powerMonitor.removeListener !== 'function') {
+    return;
+  }
+  const onSuspend = () => {
+    if (supervision.controller.signal.aborted) return;
+    supervision.suspended = true;
+    supervision.failedProbes = 0;
+    if (gatewayChild === supervision.child) {
+      clearTimeout(supervision.timer);
+      supervision.timer = undefined;
+    }
+    supervision.probeController?.abort();
+    supervision.probeController = undefined;
+  };
+  const onResume = () => {
+    if (supervision.controller.signal.aborted) return;
+    supervision.suspended = false;
+    supervision.failedProbes = 0;
+    supervision.resumeGraceUntil = performance.now() + GATEWAY_HEALTH_RESUME_GRACE_MS;
+    if (gatewayChild === supervision.child) {
+      clearTimeout(supervision.timer);
+      scheduleGatewayHealthCheck(supervision);
+    }
+  };
+  powerMonitor.on('suspend', onSuspend);
+  powerMonitor.on('resume', onResume);
+  supervision.cleanupPowerListeners = () => {
+    powerMonitor.removeListener('suspend', onSuspend);
+    powerMonitor.removeListener('resume', onResume);
+  };
+}
 
 function cancelGatewaySupervision(): void {
   if (!gatewaySupervision) return;
   clearTimeout(gatewaySupervision.timer);
+  gatewaySupervision.cleanupPowerListeners?.();
+  gatewaySupervision.probeController?.abort();
   gatewaySupervision.controller.abort();
   gatewaySupervision = undefined;
 }
 
-function scheduleGatewayHealthCheck(supervision: GatewaySupervision): void {
-  supervision.timer = setTimeout(() => { void checkGatewayHealth(supervision); }, GATEWAY_HEALTH_INTERVAL_MS);
+function scheduleGatewayHealthCheck(supervision: GatewaySupervision, delayMs = GATEWAY_HEALTH_INTERVAL_MS): void {
+  if (supervision.controller.signal.aborted || supervision.suspended) return;
+  clearTimeout(supervision.timer);
+  supervision.scheduledAt = Date.now();
+  supervision.scheduledDelayMs = delayMs;
+  supervision.timer = setTimeout(() => { void checkGatewayHealth(supervision); }, delayMs);
+}
+
+async function probeGatewayHealthOnce(
+  supervision: GatewaySupervision,
+  timeoutMs: number,
+): Promise<{ alive: boolean; reason?: string; wallElapsedMs: number }> {
+  const { controller, runtime } = supervision;
+  const probeController = new AbortController();
+  supervision.probeController = probeController;
+  const startedWall = Date.now();
+  try {
+    const response = await fetch(`${localGatewayOrigin(runtime)}/health`, {
+      redirect: 'error',
+      signal: AbortSignal.any([controller.signal, probeController.signal, AbortSignal.timeout(timeoutMs)]),
+    });
+    if (!response.ok) {
+      return { alive: false, reason: `http_${response.status}`, wallElapsedMs: Date.now() - startedWall };
+    }
+    const health = await response.json() as { status?: string };
+    const alive = health.status === 'ok' || health.status === 'starting';
+    return {
+      alive,
+      ...(alive ? {} : { reason: `status_${String(health.status)}` }),
+      wallElapsedMs: Date.now() - startedWall,
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    return { alive: false, reason, wallElapsedMs: Date.now() - startedWall };
+  } finally {
+    if (supervision.probeController === probeController) {
+      supervision.probeController = undefined;
+    }
+  }
 }
 
 async function checkGatewayHealth(supervision: GatewaySupervision): Promise<void> {
   const { child, controller, runtime } = supervision;
-  if (controller.signal.aborted || gatewayChild !== child) return;
-  const alive = await fetch(`${localGatewayOrigin(runtime)}/health`, {
-    redirect: 'error',
-    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(2_000)]),
-  }).then(async response => {
-    const health = await response.json() as { status?: string };
-    return response.ok && (health.status === 'ok' || health.status === 'starting');
-  }).catch(() => false);
-  if (controller.signal.aborted || gatewayChild !== child) return;
-  supervision.failedProbes = alive ? 0 : supervision.failedProbes + 1;
+  if (controller.signal.aborted || gatewayChild !== child || supervision.suspended) return;
+
+  // Detect OS sleep/wake even if a platform suspend/resume notification was missed or delayed.
+  const wallDriftMs = Date.now() - (supervision.scheduledAt + supervision.scheduledDelayMs);
+  if (wallDriftMs >= GATEWAY_HEALTH_CLOCK_JUMP_MS) {
+    supervision.failedProbes = 0;
+    supervision.resumeGraceUntil = Math.max(supervision.resumeGraceUntil, performance.now() + GATEWAY_HEALTH_RESUME_GRACE_MS);
+    scheduleGatewayHealthCheck(supervision);
+    return;
+  }
+
+  const inResumeGrace = performance.now() < supervision.resumeGraceUntil;
+  const probe = await probeGatewayHealthOnce(supervision, GATEWAY_HEALTH_TIMEOUT_MS);
+  if (controller.signal.aborted || gatewayChild !== child || supervision.suspended) return;
+
+  if (probe.alive) {
+    supervision.failedProbes = 0;
+    supervision.resumeGraceUntil = 0;
+    scheduleGatewayHealthCheck(supervision);
+    return;
+  }
+
+  // If the system slept while this probe was in flight, treat it as wake recovery rather than a failure.
+  if (probe.wallElapsedMs >= GATEWAY_HEALTH_TIMEOUT_MS + GATEWAY_HEALTH_CLOCK_JUMP_MS) {
+    supervision.failedProbes = 0;
+    supervision.resumeGraceUntil = Math.max(supervision.resumeGraceUntil, performance.now() + GATEWAY_HEALTH_RESUME_GRACE_MS);
+    scheduleGatewayHealthCheck(supervision);
+    return;
+  }
+
+  if (inResumeGrace || performance.now() < supervision.resumeGraceUntil) {
+    scheduleGatewayHealthCheck(supervision);
+    return;
+  }
+
+  supervision.failedProbes += 1;
   if (supervision.failedProbes < GATEWAY_HEALTH_FAILURE_LIMIT) {
     scheduleGatewayHealthCheck(supervision);
     return;
   }
 
+  // Run one longer confirmation probe before killing a potentially busy Gateway process.
+  const confirm = await probeGatewayHealthOnce(supervision, GATEWAY_HEALTH_CONFIRM_TIMEOUT_MS);
+  if (controller.signal.aborted || gatewayChild !== child || supervision.suspended) return;
+  if (confirm.alive) {
+    supervision.failedProbes = 0;
+    scheduleGatewayHealthCheck(supervision);
+    return;
+  }
+  if (confirm.wallElapsedMs >= GATEWAY_HEALTH_CONFIRM_TIMEOUT_MS + GATEWAY_HEALTH_CLOCK_JUMP_MS) {
+    supervision.failedProbes = 0;
+    supervision.resumeGraceUntil = Math.max(supervision.resumeGraceUntil, performance.now() + GATEWAY_HEALTH_RESUME_GRACE_MS);
+    scheduleGatewayHealthCheck(supervision);
+    return;
+  }
+
+  supervision.writeDiagnostic('gateway_health_timeout', {
+    childPid: child.pid,
+    failedProbes: supervision.failedProbes,
+    timeoutMs: GATEWAY_HEALTH_TIMEOUT_MS,
+    confirmTimeoutMs: GATEWAY_HEALTH_CONFIRM_TIMEOUT_MS,
+    reason: confirm.reason ?? probe.reason ?? 'unknown',
+  });
   console.warn('[gateway] Local HTTP health check timed out repeatedly');
   try {
     await stopOwnedGatewayProcessAndWait();
