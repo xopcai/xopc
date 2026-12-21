@@ -4,15 +4,16 @@ import { CHAT_MESSAGE_TAP_SLOP_VP, CHAT_SIDEBAR_PAN_DISTANCE_VP } from '../entry
 
 const content = readFileSync(new URL('../entry/src/main/ets/view/ChatMessageContent.ets', import.meta.url), 'utf8');
 const chat = readFileSync(new URL('../entry/src/main/ets/view/ChatView.ets', import.meta.url), 'utf8');
+const detailSheet = readFileSync(new URL('../entry/src/main/ets/view/ChatMessageDetailSheet.ets', import.meta.url), 'utf8');
 const selection = readFileSync(new URL('../entry/src/main/ets/view/ChatSelectableText.ets', import.meta.url), 'utf8');
 const markdown = readFileSync(new URL('../entry/src/main/ets/view/MarkdownView.ets', import.meta.url), 'utf8');
 
 describe('chat message interactions', () => {
   it('anchors message details to the top of the scroll viewport, including short responses', () => {
-    const sheet = chat.slice(chat.indexOf('  messageDetailSheet()'), chat.indexOf('  imageEditorSheet()'));
-    expect(sheet).toContain(".id('chat-message-detail-scroll').layoutWeight(1).width('100%').scrollBar(BarState.Auto)\n        .align(Alignment.TopStart)");
-    expect(sheet).not.toContain('FlexAlign.Center');
-    expect(sheet).not.toContain('Alignment.Center');
+    expect(chat).toContain('XopcChatMessageDetailSheet(');
+    expect(detailSheet).toContain(".id('chat-message-detail-scroll').layoutWeight(1).width('100%').scrollBar(BarState.Auto)\n        .align(Alignment.TopStart)");
+    expect(detailSheet).not.toContain('FlexAlign.Center');
+    expect(detailSheet).not.toContain('Alignment.Center');
   });
   it('opens full user and assistant messages from the faded previews and bubbles', () => {
     const preview = content.slice(content.indexOf('} else if (this.showPreview)'), content.indexOf("if (this.row.role !== 'user')"));
@@ -58,7 +59,7 @@ describe('chat message interactions', () => {
     expect(selection).toContain('this.controller.setTextSelection(start, start + initial.length, { menuPolicy: MenuPolicy.SHOW })');
     expect(selection).toContain('TextMenuItemId.SELECT_ALL');
     expect(selection).toContain('shareSelectedChatText');
-    expect(chat).toContain('textSelectable: true');
+    expect(detailSheet).toContain('textSelectable: true');
     expect(content).toContain('@Param textSelectable: boolean = false;');
     expect(markdown).toContain('.copyOption(this.textSelectable ? CopyOptions.InApp : CopyOptions.None)');
   });

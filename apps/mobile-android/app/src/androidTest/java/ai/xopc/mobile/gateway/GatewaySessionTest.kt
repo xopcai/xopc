@@ -2,7 +2,7 @@ package ai.xopc.mobile.gateway
 
 import android.app.Application
 import android.content.Context
-import ai.xopc.mobile.ui.main.GatewayViewModel
+import ai.xopc.mobile.ui.main.*
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry

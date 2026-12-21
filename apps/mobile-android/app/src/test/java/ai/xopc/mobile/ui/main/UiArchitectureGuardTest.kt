@@ -128,14 +128,14 @@ class UiArchitectureGuardTest {
       shadowOffenders.isEmpty(),
     )
     val tabBar = File(uiMainDir(), "FloatingTabBar.kt").readText()
-    val mainScreen = File(uiMainDir(), "MainScreen.kt").readText()
+    val assistantComposer = File(uiMainDir(), "AssistantComposer.kt").readText()
     assertTrue(
       "FloatingTabBar must use opaque scheme.surface via floatingPillSurfaceColor",
       tabBar.contains("internal fun floatingPillSurfaceColor(scheme: ColorScheme): Color = scheme.surface"),
     )
     assertTrue(
       "AssistantComposer must share floatingPillSurfaceColor with FloatingTabBar",
-      mainScreen.contains("floatingPillSurfaceColor(composerScheme)"),
+      assistantComposer.contains("floatingPillSurfaceColor(composerScheme)"),
     )
   }
 
@@ -163,7 +163,7 @@ class UiArchitectureGuardTest {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt XopcPageSearchField", text.contains("XopcPageSearchField("))
     }
-    for (file in listOf("NotesScreen.kt", "MainScreen.kt")) {
+    for (file in listOf("NotesScreen.kt", "ConversationsScreen.kt")) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt BottomActionSearchBar", text.contains("BottomActionSearchBar("))
       assertTrue("$file must adopt ActiveSearchChip", text.contains("ActiveSearchChip("))
@@ -178,14 +178,15 @@ class UiArchitectureGuardTest {
       "BottomActionSearchBar must not push actions to the trailing edge",
       !bottomActionSearchBar.contains("contentAlignment = Alignment.CenterEnd"),
     )
-    for (file in listOf("MainScreen.kt", "SpaceLibraryScreen.kt")) {
+    for (file in listOf("MainScreen.kt", "ConversationsScreen.kt", "ContextPanelSheet.kt", "SpaceLibraryScreen.kt")) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must not use swipePageSelection", !text.contains("swipePageSelection("))
     }
-    val mainScreen = File(uiMainDir(), "MainScreen.kt").readText()
-    assertTrue("MainScreen sessions pager must disable horizontal swipe switching", mainScreen.contains("userScrollEnabled = false"))
-    assertTrue("MainScreen reference picker must support horizontal swipe tab switching", mainScreen.contains("assistant-reference-pager"))
-    assertTrue("Conversations top filter must not expose experts", !mainScreen.contains("sessions-mode-experts"))
+    val conversationsScreen = File(uiMainDir(), "ConversationsScreen.kt").readText()
+    val contextPanel = File(uiMainDir(), "ContextPanelSheet.kt").readText()
+    assertTrue("ConversationsScreen sessions pager must disable horizontal swipe switching", conversationsScreen.contains("userScrollEnabled = false"))
+    assertTrue("ContextPanelSheet reference picker must support horizontal swipe tab switching", contextPanel.contains("assistant-reference-pager"))
+    assertTrue("Conversations top filter must not expose experts", !conversationsScreen.contains("sessions-mode-experts"))
     val spaceLibrary = File(uiMainDir(), "SpaceLibraryScreen.kt").readText()
     assertTrue("SpaceLibraryScreen must disable horizontal swipe switching on root tab and enable it on top-tab subpage",
       spaceLibrary.contains("userScrollEnabled = !isLibraryRoot"))
@@ -212,8 +213,9 @@ class UiArchitectureGuardTest {
     assertTrue("CapabilitiesScreen skill market button must use action_capabilities icon",
       capabilities.contains("R.drawable.action_capabilities"))
 
+    val moreScreen = File(uiMainDir(), "MobileMoreScreen.kt").readText()
     assertTrue("More screen must not collapse capabilities into a single card",
-      !mainScreen.contains("more-capabilities") && !mainScreen.contains("more_capabilities"))
+      !moreScreen.contains("more-capabilities") && !moreScreen.contains("more_capabilities"))
     val drawableDir = mainSourceDir().resolve("res/drawable")
     for ((entryId, drawable) in listOf(
       "more-capability-plugins" to "more_plugins",
@@ -223,8 +225,8 @@ class UiArchitectureGuardTest {
       "more-capability-agents" to "more_agents",
       "more-capability-channels" to "more_channels",
     )) {
-      assertTrue("More screen must flatten $entryId", mainScreen.contains(entryId))
-      assertTrue("More screen must reference R.drawable.$drawable", mainScreen.contains("R.drawable.$drawable"))
+      assertTrue("More screen must flatten $entryId", moreScreen.contains(entryId))
+      assertTrue("More screen must reference R.drawable.$drawable", moreScreen.contains("R.drawable.$drawable"))
       assertTrue("Drawable $drawable.xml must exist", File(drawableDir, "$drawable.xml").isFile)
     }
   }
@@ -249,12 +251,12 @@ class UiArchitectureGuardTest {
     val segmentedTabs = File(uiMainDir(), "SegmentedTabs.kt").readText()
     assertTrue("SegmentedTabs must trigger haptic feedback on tab switch", segmentedTabs.contains("LocalHapticFeedback"))
 
-    for (file in listOf("NotesScreen.kt", "MainScreen.kt", "AboutYouScreen.kt", "AutomationScreens.kt", "ProgressScreen.kt")) {
+    for (file in listOf("NotesScreen.kt", "ConversationsScreen.kt", "AboutYouScreen.kt", "AutomationScreens.kt", "ProgressScreen.kt")) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt XopcListSkeleton for list loading", text.contains("XopcListSkeleton("))
     }
 
-    for (file in listOf("ChatOptionsPanel.kt", "ConversationShareSheet.kt", "AssistantProfileSheet.kt", "ModelSettingsScreen.kt", "MainScreen.kt")) {
+    for (file in listOf("ChatOptionsPanel.kt", "ConversationShareSheet.kt", "AssistantProfileSheet.kt", "ModelSettingsScreen.kt", "AssistantChatScreen.kt")) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt XopcSheetHeader", text.contains("XopcSheetHeader("))
     }
@@ -279,7 +281,7 @@ class UiArchitectureGuardTest {
     assertTrue("PageSearchButton must delegate to XopcHeaderIconButton", pageSearch.contains("XopcHeaderIconButton("))
 
     for (file in listOf(
-      "MainScreen.kt", "NotesScreen.kt", "ProgressScreen.kt", "SpaceLibraryScreen.kt",
+      "ConversationsScreen.kt", "NotesScreen.kt", "ProgressScreen.kt", "SpaceLibraryScreen.kt",
       "CapabilitiesScreen.kt", "AboutYouScreen.kt", "SettingsScreen.kt",
       "ShareCenterScreen.kt", "GatewayProfilesScreen.kt", "ModelSettingsScreen.kt", "VoiceNoteScreen.kt",
     )) {
@@ -328,13 +330,13 @@ class UiArchitectureGuardTest {
       "Visual circle must leave balanced breathing room inside the compact dock control",
       COMPOSER_ACTION_CIRCLE_SIZE < ROOT_DOCK_CONTROL_HEIGHT,
     )
-    val mainScreen = File(uiMainDir(), "MainScreen.kt").readText()
-    assertTrue(mainScreen.contains("testTag(\"assistant-send-circle\")"))
+    val assistantComposer = File(uiMainDir(), "AssistantComposer.kt").readText()
+    assertTrue(assistantComposer.contains("testTag(\"assistant-send-circle\")"))
     assertTrue(
       "Composer must not render an abort button; stop lives on the live execution status",
-      !mainScreen.contains("testTag(\"assistant-stop\")") && !mainScreen.contains("testTag(\"assistant-stop-circle\")"),
+      !assistantComposer.contains("testTag(\"assistant-stop\")") && !assistantComposer.contains("testTag(\"assistant-stop-circle\")"),
     )
-    assertTrue(mainScreen.contains("R.drawable.action_arrow_up"))
+    assertTrue(assistantComposer.contains("R.drawable.action_arrow_up"))
     val liveStatus = File(uiMainDir(), "AssistantWaitingBubble.kt").readText()
     assertTrue(liveStatus.contains("testTag(\"assistant-live-stop\")"))
     val sideChat = File(uiMainDir(), "SideChatSheet.kt").readText()

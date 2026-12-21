@@ -12,13 +12,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
-import ai.xopc.mobile.ui.main.AppUpdateActions
-import ai.xopc.mobile.ui.main.AppUpdateViewModel
-import ai.xopc.mobile.ui.main.ApprovalPolicyActions
-import ai.xopc.mobile.ui.main.MainScreen
-import ai.xopc.mobile.ui.main.MessageMediaStreaming
-import ai.xopc.mobile.ui.main.GatewayViewModel
-import ai.xopc.mobile.ui.main.LocalChatA2uiRequest
+import ai.xopc.mobile.ui.main.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.getValue

@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const chat = readFileSync(new URL('../entry/src/main/ets/view/ChatView.ets', import.meta.url), 'utf8');
+const collarChips = readFileSync(new URL('../entry/src/main/ets/view/ChatCollarChips.ets', import.meta.url), 'utf8');
+const voiceFeedback = readFileSync(new URL('../entry/src/main/ets/view/ChatVoiceGestureFeedback.ets', import.meta.url), 'utf8');
 const assistantChatActivity = readFileSync(new URL('../entry/src/main/ets/view/AssistantChatActivity.ets', import.meta.url), 'utf8');
 const taskChatHeader = readFileSync(new URL('../entry/src/main/ets/view/TaskChatHeader.ets', import.meta.url), 'utf8');
 const options = readFileSync(new URL('../entry/src/main/ets/view/ChatOptions.ets', import.meta.url), 'utf8');
@@ -48,9 +50,10 @@ describe('chat bottom region composition', () => {
     expect(collarIdx).toBeGreaterThan(0);
     expect(collarIdx).toBeLessThan(chat.indexOf(".id('chat-composer')"));
     const tipBlock = chat.slice(chat.indexOf('  taskDetailsCollarChip()'), chat.indexOf('  draftQuickSetupCollarChips()'));
-    expect(tipBlock).toContain(".id('task-chat-details-tip')");
+    expect(tipBlock).toContain('XopcTaskDetailsCollarChip(');
     expect(tipBlock).toContain("this.onNavigate({ page: 'task-detail', itemId: this.taskId })");
-    expect(tipBlock).toContain(".responseRegion({ x: 0, y: -6, width: '100%', height: 44 })");
+    expect(collarChips).toContain(".id('task-chat-details-tip')");
+    expect(collarChips).toContain(".responseRegion({ x: 0, y: -6, width: '100%', height: 44 })");
     const detailDestination = home.slice(home.indexOf("} else if (page === 'task-detail')"),
       home.indexOf("} else if (page === 'task-edit'"));
     expect(detailDestination).toContain("XopcWorkspaceView({ section: 'tasks'");
@@ -376,14 +379,15 @@ describe('chat bottom region composition', () => {
     expect(chat).not.toContain(".id('chat-voice-finish')");
     expect(chat).toContain(".id('chat-voice-retry')");
     expect(chat).toContain("if (this.voiceHeld) { this.voiceGestureFeedback() }");
-    expect(chat).toContain('.margin({ bottom: this.bottomRegionHeight + 16 })');
-    expect(chat).toContain('.hitTestBehavior(HitTestMode.None)');
+    expect(voiceFeedback).toContain('.margin({ bottom: this.bottomRegionHeight + 16 })');
+    expect(voiceFeedback).toContain('.hitTestBehavior(HitTestMode.None)');
     expect(chat).toContain('point.id === this.voicePointerId');
     expect(chat).toContain('generation !== this.voiceHoldGeneration');
   });
 
   it('uses a compact icon capsule without duplicate recording instructions', () => {
-    const feedback = chat.slice(chat.indexOf('  voiceGestureFeedback() {'), chat.indexOf('  private disabledActionIds()'));
+    expect(chat).toContain('XopcChatVoiceGestureFeedback(');
+    const feedback = voiceFeedback;
     expect(feedback).toContain(".constraintSize({ maxWidth: 340 }).height(80)");
     expect(feedback).toContain("$r('sys.symbol.xmark')");
     expect(feedback).toContain("$r('sys.symbol.text_alignleft')");
@@ -395,7 +399,7 @@ describe('chat bottom region composition', () => {
     expect(feedback).not.toContain('.border(');
     expect(feedback).toContain('.fontColor(this.colors.secondary)');
     expect(feedback).toContain('.fontColor([this.colors.accent])');
-    expect(feedback).toContain("this.voiceDestination === 'text' ? this.colors.accentSoft : Color.Transparent");
+    expect(feedback).toContain("this.destination === 'text' ? this.colors.accentSoft : Color.Transparent");
     expect(feedback).not.toContain('.backgroundColor(this.colors.foreground)');
     expect(feedback).not.toContain('.fontColor([this.colors.panel])');
   });
