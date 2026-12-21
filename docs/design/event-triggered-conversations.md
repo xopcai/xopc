@@ -269,4 +269,4 @@ Agent 可结合会话历史、GitHub 的最新状态和工具回执判断。需�
 
 ### 本次验证边界
 
-前期已运行 12 个既有测试文件，共 215 项通过，覆盖事件、调度、会话输入、历史召回、日历、Task 返回以及 Context 摘要和面板的现有行为。另有[离线实验](../../experiments/event-followup/verify.mts)用模拟决策验证静默结算不改变会话未读、预览和消息序号，另复现日历生产者与目录校验不一致。[临时运行实验](../../experiments/event-followup/ephemeral.test.ts) 在脚本化模型响应下验证两轮执行的历史隔离和按需读取。上述离线原型保留作场景推演。实际 Web 面板、隔离网关回放和平台联调范围见 [P6–P7 验收](./technical/event-conversation-p6-p7-acceptance.md)。
+前期已运行 12 个既有测试文件，共 215 项通过，覆盖事件、调度、会话输入、历史召回、日历、Task 返回以及 Context 摘要和面板的现有行为。另有早期离线实验用模拟决策验证静默结算不改变会话未读、预览和消息序号，另复现日历生产者与目录校验不一致。[临时运行实验](../../experiments/event-followup/ephemeral.test.ts) 在脚本化模型响应下验证两轮执行的历史隔离和按需读取。事件订阅实验入口已退役。实际 Web 面板、隔离网关回放和平台联调范围见 [P6–P7 验收](./technical/event-conversation-p6-p7-acceptance.md)。

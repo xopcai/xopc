@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import {
   HostEffectSpecSchema,
@@ -54,6 +55,7 @@ describe('Living Spaces gateway contracts', () => {
   });
 
   it('imports v1 blueprints without carrying retired declarations forward', () => {
+    expect(z.toJSONSchema(SpaceBlueprintExportSchema).type).toBe('object');
     const blueprint = SpaceBlueprintExportSchema.parse({
       schemaVersion: 1,
       format: 'xopc-space-blueprint',

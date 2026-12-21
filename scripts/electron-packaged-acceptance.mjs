@@ -77,7 +77,14 @@ export async function macPackagedTarget(path) {
 /** Match the production supervisor's asset locations for an external bundled CLI fixture. */
 export function packagedGatewayEnvironment(env, target) {
   const unpacked = join(target.resources, 'app.asar.unpacked');
-  return { ...env, ELECTRON_RUN_AS_NODE: '1', XOPC_SQLITE_ASSET_ROOT: join(unpacked, 'out/server'),
+  const suffix = process.platform === 'win32' ? '.exe' : '';
+  return { ...packagedAcceptanceEnvironment(env), ELECTRON_RUN_AS_NODE: '1',
+    NODE_PATH: target.resources,
+    XOPC_PLAYWRIGHT_CORE_ROOT: join(target.resources, 'playwright-core'),
+    XOPC_BROWSER_EXT_BUNDLED_ROOT: join(target.resources, 'browser-ext'),
+    XOPC_RIPGREP_BIN: join(target.resources, 'bin', `rg${suffix}`),
+    XOPC_LINK_DAEMON_BIN: join(target.resources, 'bin', `xopc-link-daemon${suffix}`),
+    XOPC_SQLITE_ASSET_ROOT: join(unpacked, 'out/server'),
     XOPC_UI_STATIC_ROOT: join(unpacked, 'dist/gateway/static/root'),
     XOPC_TEMPLATE_PATH: join(unpacked, 'out/server/workspace-templates'),
     XOPC_BUNDLED_EXTENSIONS_ROOT: join(unpacked, 'dist/electron/extensions'),

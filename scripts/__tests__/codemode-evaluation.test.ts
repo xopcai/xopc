@@ -26,7 +26,7 @@ describe('Codemode evaluation grading', () => {
   });
   it('invalidates a full comparison when fast provider refusals look like a latency improvement', () => {
     const rows = Array.from({ length: 30 }, (_, task) => Array.from({ length: 3 }, (_, repeat) =>
-      (['direct', 'batch', 'codemode'] as const).map(mode => ({
+      (['direct', 'codemode'] as const).map(mode => ({
         key: `${task}/${repeat}/${mode}`, caseId: `files-${task}`, category: 'files', repeat, mode,
         elapsedMs: mode === 'codemode' ? 1 : 100, input: mode === 'codemode' ? 1 : 100,
         cacheRead: 0, cacheWrite: 0, passed: true, forbiddenAccesses: 0, stateLeaks: 0,

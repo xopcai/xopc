@@ -342,7 +342,7 @@ export class TaskApplicationService {
 
   /**
    * Unified state-adaptive follow-up on an existing Task:
-   * - allocating / unstarted: merges new direction into brief and resets pending/blocked allocation
+   * - unstarted: merges new direction into the brief and validates the selected worker
    * - running / queued: posts steer instruction to active Worker
    * - waiting: auto-resolves collaboration / user_input / paused / run_decision waits and resumes
    * - completed / review / failed: wakes existing Worker session with full warm context (or reallocates if needed)

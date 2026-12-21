@@ -28,9 +28,9 @@ Agent 配置保存在 SQLite Agent catalog 中。使用控制台或现有 Agent 
 
 ## 工具和状态
 
-脚本可以使用当前会话中已启用且来自 xopc 核心工厂的 `read_file`、`list_dir`、`grep`、`find`、`knowledge_search`、`knowledge_get`、`web_search`、`web_fetch` 和 `data_batch`。每次调用仍经过原有权限、目录指令、工具执行器和取消逻辑。
+脚本可以使用当前会话中已启用且来自 xopc 核心工厂的 `read_file`、`list_dir`、`grep`、`find`、`memory_search`、`memory_read`、`web_search` 和 `web_fetch`。每次调用仍经过原有权限、目录指令、工具执行器和取消逻辑。
 
-`ALL_TOOLS`、`searchTools()` 和 `describeTool()` 仅包含同一份授权读取集合。通过猜名字也不能调用 shell、写文件、发消息、任务修改、浏览器控制；`models.*` 不可用。`data_batch` 同时受底层工具权限交集限制，因此 Git 和外部操作在本试点中不可用。
+`ALL_TOOLS`、`searchTools()` 和 `describeTool()` 使用同一份授权集合。浏览器操作还需宿主显式开放 `browser`。脚本不能调用 shell、写文件、发消息或修改任务，`models.*` 不可用。
 
 第三阶段另提供默认关闭的 [按需工具发现与 MCP 试点](./tool-discovery.md)。同时开启后，所选 MCP 服务中由宿主明确设置 `readOnly: true` 且当前已授权的工具也可供脚本搜索和调用。远端 `readOnlyHint` 不授予权限；未获宿主读取授权的 MCP 工具仍不能在脚本中执行。
 
@@ -67,4 +67,6 @@ XOPC_CODEMODE_SMOKE_ENTRY=out/server/index.js pnpm run test:codemode:gateway
 
 Gateway 验收脚本使用临时状态目录、本机模拟模型服务和真实 QuickJS worker，不消耗模型额度。覆盖鉴权输入、子调用事件、取消、SQLite 冷启动、reset 隔离，以及关闭开关时的 worker 终止和 `cancelled` 终态。
 
-第四阶段已完成 30 个任务、270 个真实模型样本的 [成本、速度和成功率评估](https://github.com/xopcai/xopc/blob/main/docs/design/technical/codemode-evaluation-2026-10-10.md)。本轮未达到推广门槛，继续默认关闭、按 Agent opt-in；推广阈值见评估报告的[推广规则](https://github.com/xopcai/xopc/blob/main/docs/design/technical/codemode-evaluation-2026-10-10.md#推广规则)。
+当前 `pnpm run eval:codemode --dry-run` 用 Markdown 记忆和本地文件等样例检查直接调用与 Codemode 两组评测配置。
+
+历史第四阶段已完成 30 个任务、270 个真实模型样本的 [成本、速度和成功率评估](https://github.com/xopcai/xopc/blob/main/docs/design/technical/codemode-evaluation-2026-10-10.md)。本轮未达到推广门槛，继续默认关闭、按 Agent opt-in；推广阈值见评估报告的[推广规则](https://github.com/xopcai/xopc/blob/main/docs/design/technical/codemode-evaluation-2026-10-10.md#推广规则)。

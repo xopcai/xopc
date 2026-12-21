@@ -337,8 +337,8 @@ export class RealtimeClient {
   private inboundFrames = 0;
   private rawNetworkStatus: NetworkStatus;
   private endpointBinding: RealtimeEndpointBinding | undefined;
-  private endpointAvailability?: EndpointAvailability;
-  private environment?: EndpointEnvironment;
+  private endpointAvailability: EndpointAvailability | undefined;
+  private environment: EndpointEnvironment | undefined;
   private environmentAcknowledged = false;
   private reconnectWhenSocketOpens = false;
   private endpointRefreshQueued = false;

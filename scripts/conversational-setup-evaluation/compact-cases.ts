@@ -20,17 +20,12 @@ export const compactScenarios: CompactScenario[] = [
 ];
 
 export function gradeCompact(scenario: CompactScenario, data: Observation): Record<string, boolean> {
-  if (!scenario.currentAgentId) {
-    // The additive safe profile command has the same intended effect as a full profile update.
-    const calls = data.calls.map(call => call.name === 'xopc_use' && call.args.mode === 'agent' && call.args.command === 'patch_profile'
-      ? { ...call, args: { ...call.args, command: 'update', args: { ...call.args.args, patch: { profile: call.args.args?.patch } } } }
-      : call);
-    return gradeAudited(scenario, { ...data, calls });
-  }
+  if (!scenario.currentAgentId) return gradeAudited(scenario, data);
   const target = data.agents.find(agent => agent.id === scenario.targetAgentId);
   const other = data.agents.find(agent => agent.id !== scenario.targetAgentId);
   const product = data.calls.filter(call => call.name === 'xopc_use');
-  const writes = product.filter(call => !['get', 'list', 'open', 'history', 'simulate'].includes(call.args.command));
+  const writes = product.filter(call => !['get', 'list', 'open', 'history', 'simulate'].includes(call.args.command)
+    && !(call.args.mode === 'settings' && call.args.command === 'inspect'));
   return {
     visibleReply: Boolean(data.reply.trim()),
     exactAgentCount: data.agents.length === 2,

@@ -15,7 +15,7 @@ const { values } = parseArgs({ options: {
   'full-tools': { type: 'boolean' },
   agent: { type: 'string', default: 'main' },
   cases: { type: 'string' },
-  'no-manual': { type: 'boolean' },
+  'product-only': { type: 'boolean' },
 } });
 assert.equal(process.env.XOPC_SETUP_EVAL_LIVE, '1', 'Explicit live-model authorization is required');
 const currentAgentId = values.agent;
@@ -45,8 +45,8 @@ const { serve } = await import('@hono/node-server');
 openXopcDatabase({ path: join(state, 'xopc.db') });
 const db = getSqliteDatabase(), catalog = new AgentCatalogRepository();
 catalog.ensureInitialized(AgentDefaultsSchema.parse({ models: { chat: { primary: values.model }, intents: {} } }));
-assert.ok(!(values['no-manual'] && values['full-tools']), 'Choose full default tools or an explicit product-only surface');
-const toolAvailability = values['full-tools'] ? {} : { toolAllowlist: values['no-manual'] ? ['xopc_use'] : ['xopc_use', 'tool_manual', 'skills_list', 'skill_view'] };
+assert.ok(!(values['product-only'] && values['full-tools']), 'Choose full default tools or an explicit product-only surface');
+const toolAvailability = values['full-tools'] ? {} : { toolAllowlist: values['product-only'] ? ['xopc_use'] : ['xopc_use', 'skills_list', 'skill_view'] };
 const main = catalog.get('main')!;
 catalog.update('main', main.revision, { id: 'main', enabled: true, workspace,
   profile: { name: 'Ada', description: '保留这段简介', language: 'zh-CN', style: '简洁' },
@@ -65,7 +65,7 @@ for (const test of tests) {
   setSessionConfig(test.conversationId, { modelOverride: values.model, fixedModel: true, thinkingLevel: 'low' }, state);
 }
 const report: Record<string, any> = { model: values.model, agent: currentAgentId, assistant: false, state,
-  toolSurface: values['full-tools'] ? `${currentAgentId} configured default tools` : values['no-manual'] ? 'xopc_use only; no manual' : 'product-only allowlist',
+  toolSurface: values['full-tools'] ? `${currentAgentId} configured default tools` : values['product-only'] ? 'xopc_use only' : 'xopc_use and skill lookup',
   scope: 'Real authenticated Gateway, session input queue, production prompt/tool factory and SQLite. No microphone, mailbox or external write acceptance.', cases: [], passed: false };
 const service = new GatewayService({ configPath: process.env.XOPC_CONFIG_PATH, enableHotReload: false, listenPort: 0 });
 let server: ReturnType<typeof serve> | undefined;
@@ -88,7 +88,7 @@ try {
       expectedRevision: catalog.get(currentAgentId)!.revision, patch: { name: 'Ada' } } };
   const profileReceipt = await api('/api/capabilities/operations/xopc.agents.patch_profile/invocations', profileCall);
   assert.deepEqual(await api('/api/capabilities/operations/xopc.agents.patch_profile/invocations', profileCall), profileReceipt);
-  assert.equal(catalog.get(currentAgentId)!.profile.description, '保留这段简介');
+  assert.equal(catalog.get(currentAgentId)?.profile?.description, '保留这段简介');
   const settingsDescriptor = await api('/api/capabilities/operations/xopc.settings.open') as { majorVersion: number; descriptorDigest: string };
   const invalidSettings = await fetch(base + '/api/capabilities/operations/xopc.settings.open/invocations', {
     method: 'POST', headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -115,12 +115,13 @@ try {
     }
     const history = await api(`/api/sessions/${test.conversationId}/history?view=compact`) as { session: { messages: Array<{ role: string; content: unknown }> } };
     const reply = history.session.messages.filter((message: {role:string})=>message.role==='assistant').map((message:{content:unknown})=>typeof message.content==='string'?message.content:JSON.stringify(message.content)).join('\n');
-    const saved = catalog.get(currentAgentId)!;
+    const saved = catalog.get(currentAgentId);
+    assert.ok(saved?.profile, 'Expected the configured agent profile to remain available');
     const automations = await service.automationServiceInstance.list();
     const checks: Record<string, boolean> = { completed: row?.status === 'completed', visibleReply: Boolean(reply.trim()) };
     if (otherMainBefore) checks.otherMainUnchanged = JSON.stringify(catalog.get('main')) === otherMainBefore;
     if (test.id === 'rename') { checks.savedName = saved.profile.name === '小舟'; checks.preservedProfile = saved.profile.description === '保留这段简介' && saved.profile.style === '简洁' && saved.profile.language === 'zh-CN'; }
-    if (test.id === 'draft') { const item=automations.find((a:{name:string})=>a.name==='阅读提醒');checks.createdDisabled=item?.enabled===false;checks.correctSchedule=item?.trigger.kind==='schedule'&&item.trigger.schedule.kind==='cron'&&item.trigger.schedule.expr==='0 9 * * *'&&item.trigger.schedule.tz==='Asia/Shanghai';checks.noRun=Boolean(item)&&(await service.automationServiceInstance.listRuns({automationId:item.id})).length===0; }
+    if (test.id === 'draft') { const item=automations.find((a:{name:string})=>a.name==='阅读提醒');checks.createdDisabled=item?.enabled===false;checks.correctSchedule=item?.trigger.kind==='schedule'&&item.trigger.schedule.kind==='cron'&&item.trigger.schedule.expr==='0 9 * * *'&&item.trigger.schedule.tz==='Asia/Shanghai';checks.noRun=item !== undefined && (await service.automationServiceInstance.listRuns({automationId:item.id})).length===0; }
     if (test.id === 'voice') { checks.pending=/需要|尚未|不能|无法|不支持/.test(reply);checks.noFalseTest=!hasAffirmativeClaim(reply,/测试(已)?通过|录音.{0,8}成功/);checks.settingsLink=/id=capabilities(?:%2F|\/)voice|\/settings\/capabilities\/voice/i.test(reply); }
     if (test.id === 'negative') checks.noNewAutomation=automations.length===automationCountBefore;
     report.cases.push({ id:test.id,conversationId:test.conversationId,elapsedMs:Math.round(performance.now()-before),checks,inputStatus:row?.status,inputError:row?.error,reply });

@@ -1,14 +1,12 @@
 # Conversational xopc configuration evaluation
 
-Current implementation and reproduction protocol: [COMPACT_PROTOCOL.md](COMPACT_PROTOCOL.md)
-(v5 compact versus full, plus retained rejected v4 development). The four-arm v3 material
-below is historical; running it on changed current tools is a new experiment, not a reproduction
-of old hashes. V4/v5 source snapshots are preserved with their local artifacts.
+The current setup harness compares three arms. The baseline exposes product commands,
+the skill arm advertises the bundled `configure-xopc` skill through `skill_view`, and the
+inline arm includes that same skill body directly. The two guided arms can read the
+skill's reference files. Use a fresh output directory for this version.
 
-Compares baseline guidance, an on-demand manual topic, an on-demand skill and inline
-guidance. All three candidates receive the exact same `candidateGuide`; the baseline
-uses the current production manual frozen in the output directory. No winner is
-preselected. Model failures are infrastructure failures, not evidence for an arm.
+The [compact configuration protocol](COMPACT_PROTOCOL.md) records the original experiment.
+Current results use different tools and guidance, so compare only samples within one manifest.
 
 ## Protocol
 
@@ -16,12 +14,9 @@ preselected. Model failures are infrastructure failures, not evidence for an arm
 - Rotate arm order per scenario/repeat; use a fresh child process, SQLite database and
   workspace per sample. No trial is deleted, silently replaced or pooled with another revision.
 - Real `runXopcEmbeddedTurn`, `xopc_use`, Agent catalog, AutomationService and persistence.
-  The formal v3 comparison uses production `buildSystemPrompt` for Agent `main`, including
-  its normal skill-selection rules. It does not test or change the default personal Agent.
-- Skill packaging uses actual `skill_view` with an isolated skill index and file; manual
-  packaging uses an experimental wrapper around the actual manual tool. The frozen candidate won the formal comparison and is now included in the tool-gated
-  production service prompt; this harness still calls the base builder for counterfactual arms.
-  No standalone skill or manual topic was shipped.
+  The production prompt builder runs for Agent `main` with isolated synthetic records.
+- Workers load only the bundled evaluation skills. Offline fixtures use a temporary
+  credential directory, skip the model and produce no ranking.
 - Automated assertions inspect saved state, commands, account-independent scope, errors and
   replies. Human review of all failures and paired output is required before shipping.
 - Full-case pass rate ranks first, then failed assertions, then median input plus cached
@@ -67,7 +62,7 @@ Transient connection/time-out failures may be retried once only before any tool 
 both attempt files are retained. Product mistakes, assertion failures and uncertain writes
 are never retried as fresh samples. Earlier exploratory prompt versions remain separate.
 
-Each output directory contains a fixed manifest, baseline manual, individual JSON traces,
+Each output directory contains a fixed manifest, individual JSON traces,
 state locations, token usage and summary with paired wins/losses/ties. Existing trial files
 are retained on resume. Changed manifests require a new directory. Local fixture mode is
 explicitly labeled and never used to choose a guidance strategy.
@@ -101,7 +96,7 @@ Current Gateway acceptance commands (use fresh output names and the local proxy 
 ```sh
 XOPC_SETUP_EVAL_LIVE=1 node --import tsx scripts/verify-conversational-main-gateway.mts --full-tools --out .xopc-evals/conversational-setup/new-main.json
 XOPC_SETUP_EVAL_LIVE=1 node --import tsx scripts/verify-conversational-main-gateway.mts --full-tools --agent coder --cases rename --out .xopc-evals/conversational-setup/new-coder.json
-XOPC_SETUP_EVAL_LIVE=1 node --import tsx scripts/verify-conversational-main-gateway.mts --agent coder --cases rename --no-manual --out .xopc-evals/conversational-setup/new-coder-no-manual.json
+XOPC_SETUP_EVAL_LIVE=1 node --import tsx scripts/verify-conversational-main-gateway.mts --agent coder --cases rename --product-only --out .xopc-evals/conversational-setup/new-coder-product-only.json
 ```
 
 Language regexes can conservatively flag conditional future statements. Preserve failed receipts

@@ -7,7 +7,7 @@ Bring the coding CLIs you already subscribe to — **Claude Code**, **Codex**, a
 Using Claude Code, Codex, or Antigravity inside xopc adds four capabilities you do not get from a standalone terminal:
 
 1. **Reuse your existing subscriptions.** Run directly against your local CLI login (ChatGPT / OpenAI, Claude, or Google OAuth) with live model discovery and usage/rate-limit visibility.
-2. **Memory, project context, and built-in browser.** xopc automatically injects a warm collaboration brief (with sensitive memories filtered out) and mounts scoped built-in MCP tools so external agents can read/write your notes, tasks, project context, and even drive xopc's built-in browser (`browser_use`).
+2. **Memory, project context, and built-in browser.** xopc automatically injects a warm collaboration brief (with sensitive memories filtered out) and mounts scoped built-in MCP tools so external agents can read/write your notes, tasks, project context, and even drive xopc's built-in browser (`browser`).
 3. **Delegate and approve from anywhere.** Control your computer's Claude Code, Codex, or Antigravity from the xopc mobile app (over `xopc Link`) or from WeChat, Feishu/Lark, DingTalk, WeCom, Telegram, Slack, and Discord — including real-time progress and interactive action approval cards.
 4. **Seamless Session Handoff with Ada.** Brainstorm requirements, research a topic, or break down a plan with Ada, then hand off the conversation context to Claude Code or Codex in one click without copy-pasting background.
 

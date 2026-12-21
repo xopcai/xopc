@@ -35,6 +35,17 @@ describe('AgentToolsFactory', () => {
   beforeAll(() => initializeTestAgentCatalog({ agents: [{ id: assistantAgentId('local-owner') }, { id: 'coder' }, { id: 'writer' }] }));
   afterAll(() => closeXopcDatabase());
 
+  it('inspects skill dependencies before a model is configured', () => {
+    const getPrimaryModel = vi.fn(() => { throw new Error('Model not found'); });
+    const factory = new AgentToolsFactory({
+      workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null, getPrimaryModel,
+    });
+    const names = factory.createAllTools({ inspectOnly: true }).map(tool => tool.name);
+    expect(names).toEqual(expect.arrayContaining(['read_file', 'delegate_subagent']));
+    expect(getPrimaryModel).not.toHaveBeenCalled();
+    expect(() => factory.createAllTools()).toThrow('Model not found');
+  });
+
   it('keeps core execution eager and preserves specialized capabilities through native discovery', () => {
     const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null });
     const tools = factory.createAllTools();

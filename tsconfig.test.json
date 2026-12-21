@@ -9,6 +9,17 @@
   },
   "include": [
     "src/types/**/*.d.ts",
+    "src/assistant/__tests__/reply-result.test.ts",
+    "src/memory-learning/__tests__/**/*.test.ts",
+    "src/memory-store/__tests__/**/*.test.ts",
+    "src/tasks/result-reader/__tests__/**/*.test.ts",
+    "src/tasks/__tests__/task-result-delivery.test.ts",
+    "src/tasks/__tests__/task-application-service.test.ts",
+    "src/tasks/__tests__/task-run-dispatcher.test.ts",
+    "src/proactive-hub/__tests__/delivery-governor.test.ts",
+    "src/proactive-hub/__tests__/proactive-hub.test.ts",
+    "src/proactive-hub/__tests__/web-watch-and-inbox.test.ts",
+    "scripts/__tests__/package-scripts.test.ts",
     "src/config/**/__tests__/**/*.test.ts",
     "src/agent/external/**/__tests__/**/*.test.ts",
     "extensions/feishu/**/__tests__/**/*.test.ts"

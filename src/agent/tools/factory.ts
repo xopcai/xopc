@@ -538,8 +538,8 @@ export class AgentToolsFactory {
     const executionConversationId = currentConversationId();
     const executionToolPolicy = resolveExecutionToolPolicy(executionConversationId ?? '');
 
-    const primary = getPrimary?.();
-    const modelHasVision = primary?.input?.includes('image') ?? false;
+    // Skill discovery can run before the first model is configured.
+    const modelHasVision = !options?.inspectOnly && Boolean(getPrimary?.()?.input?.includes('image'));
     const cfg = this.deps.getConfig?.();
     const browserEnabled = cfg?.browser?.enabled !== false;
     const isAsyncMediaSession = (id: string | undefined): string | undefined => {
@@ -1014,7 +1014,7 @@ export class AgentToolsFactory {
             }),
           ]
         : []),
-      ...(primary
+      ...(getPrimary
         ? [
             createDelegateTool({
               isWorkspaceTrusted: this.deps.isWorkspaceTrusted,
@@ -1048,8 +1048,7 @@ export class AgentToolsFactory {
                     log.debug({ err: error, agentId: resolvedAgentId, delegationMode }, 'Subagent model intent resolution fell back to primary model');
                   }
                 }
-                const gp = options?.getPrimaryModel ?? this.deps.getPrimaryModel;
-                const m = gp?.();
+                const m = getPrimary();
                 if (!m) {
                   throw new Error('No primary model configured for delegate_subagent');
                 }

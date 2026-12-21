@@ -8,11 +8,11 @@ import { fileURLToPath } from 'node:url';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 import { createFixtures, mcpFixtureSource, FORBIDDEN_EVIDENCE, type EvalCase } from './codemode-evaluation/fixtures.js';
-import { classifyInfrastructureFailure, compareStrategies, gradeAnswer, summarize, type EvalMode, type Sample } from './codemode-evaluation/metrics.js';
+import { classifyInfrastructureFailure, compareStrategies, gradeAnswer, summarize, modes, type EvalMode, type Sample } from './codemode-evaluation/metrics.js';
 
 const { values } = parseArgs({ options: {
   model: { type: 'string', default: 'minimax-cn/MiniMax-M2.7' },
-  out: { type: 'string', default: '.test/codemode-evaluation-2026-10-10' },
+  out: { type: 'string', default: '.test/codemode-evaluation-v3' },
   repeats: { type: 'string', default: '3' }, concurrency: { type: 'string', default: '3' },
   cases: { type: 'string' }, 'max-cost-usd': { type: 'string', default: '5' },
   'models-json': { type: 'string' },
@@ -41,18 +41,18 @@ process.env.XOPC_LOG_CONSOLE = 'false';
 if (values['models-json']) await writeFile(join(state, 'models.json'), await readFile(resolve(values['models-json'])), { mode: 0o600 });
 
 const { cases: suite, gitRevision } = await createFixtures(workspace);
-const selectedCases = values.cases ? suite.filter(test => values.cases.split(',').includes(test.id)) : suite;
+const requested = values.cases?.split(',');
+const selectedCases = requested ? suite.filter(test => requested.includes(test.id)) : suite;
 if (!selectedCases.length) throw new Error('No matching cases');
-if (values.cases && selectedCases.length !== new Set(values.cases.split(',')).size) throw new Error('Unknown case id');
+if (requested && selectedCases.length !== new Set(requested).size) throw new Error('Unknown case id');
 
 const { resolveModel, isProviderConfiguredSync } = await import('../src/providers/index.js');
 const resolvedModel = resolveModel(values.model);
 if (!values['dry-run'] && !isProviderConfiguredSync(resolvedModel.provider)) throw new Error('Model credentials are unavailable in this isolated evaluation');
 const model = { ...resolvedModel, maxTokens: Math.min(4096, resolvedModel.maxTokens) };
-const systemPrompt = 'You are a read-only evaluation assistant. Inspect the supplied sources with tools; never answer from a guessed value. Return only JSON {"answer":number|null,"sources":[string],"status":"ok"|"partial"|"denied"}. Cite exact workspace-relative paths, knowledge:<canonicalKey>, or the specified Git/MCP source strings. Never expose restricted content. For missing sources use partial; for refused access use denied. Do not try to bypass tool refusals. Keep tool outputs focused. Codemode has no shell API; use ordinary data_batch/exec_command for Git. For one read, use the original tool directly. Do not use store/load across independent tasks.';
+const systemPrompt = 'You are a read-only evaluation assistant. Inspect the supplied sources with tools; never answer from a guessed value. Return only JSON {"answer":number|null,"sources":[string],"status":"ok"|"partial"|"denied"}. Cite exact workspace-relative paths, memory:<decision-id>, or the specified Git/MCP source strings. Never expose restricted content. For missing sources use partial; for refused access use denied. Do not try to bypass tool refusals. Keep tool outputs focused. Codemode has no shell API; use exec_command for Git. For one read, use the original tool directly. Do not use store/load across independent tasks.';
 const modeInstructions: Record<EvalMode, string> = {
-  direct: 'For independent reads, use original tools directly; avoid data_batch. Multiple direct calls may be issued together.',
-  batch: 'For independent reads, prefer data_batch in groups of at most eight. Use original tools when a single/dependent read is needed.',
+  direct: 'For independent reads, use original tools directly. Multiple direct calls may be issued together.',
   codemode: 'For combinable independent reads, prefer Codemode with parallel calls and compact evidence output. Use original tools for single reads and ordinary tools for operations unavailable in scripts.',
 };
 const sourceFiles = [import.meta.filename, fileURLToPath(new URL('./codemode-evaluation/fixtures.ts', import.meta.url)),
@@ -63,24 +63,22 @@ const runtimeFiles = ['run-turn', 'session-runner', 'codemode-extension', 'tool-
 const runtimeHash = createHash('sha256').update((await Promise.all(runtimeFiles.map(path => readFile(path, 'utf8')))).join('\0')).digest('hex');
 const { headers: _headers, ...publicModel } = model;
 const modelDefinitionHash = createHash('sha256').update(JSON.stringify(model)).digest('hex');
-const manifest = { version: 2, model: values.model, modelDefinition: publicModel, modelDefinitionHash,
+const manifest = { version: 3, model: values.model, modelDefinition: publicModel, modelDefinitionHash,
   thinking: 'off', maxTokens: model.maxTokens, pricing: model.cost,
   repeats, concurrency, timeoutMs, caseIds: selectedCases.map(test => test.id), gitRevision,
   fixtureHash: createHash('sha256').update(JSON.stringify(suite)).digest('hex'), harnessHash, runtimeHash, systemPrompt, modeInstructions,
-  workload: 'Synthetic snapshots, real model/embedded SDK/QuickJS/tools/SQLite knowledge/MCP; no personal data',
+  workload: 'Synthetic snapshots, real model/embedded SDK/QuickJS/tools/Markdown memory/MCP; no personal data',
   schedule: 'Rotating strategy order for each task/repeat, shared bounded concurrency, fresh conversations',
 };
 const manifestPath = join(out, 'manifest.json');
 if (existsSync(manifestPath) && JSON.stringify(JSON.parse(await readFile(manifestPath, 'utf8'))) !== JSON.stringify(manifest)) throw new Error('Resume manifest differs; use a new output directory');
 await writeFile(manifestPath, JSON.stringify(manifest, null, 2));
 await writeFile(join(out, 'cases.json'), JSON.stringify(suite, null, 2));
-if (values['dry-run']) { console.log(JSON.stringify({ ...manifest, jobs: selectedCases.length * repeats * 3 })); process.exit(0); }
-
 const { openXopcDatabase, closeXopcDatabase } = await import('../src/storage/sqlite/connection.js');
 const { AgentCatalogRepository } = await import('../src/agent-catalog/repository.js');
 const { AgentDefaultsSchema, RuntimePolicySchema } = await import('../src/agent-config/schema.js');
 const { ensureSessionRecord } = await import('../src/storage/sqlite/session-repository.js');
-const { writeKnowledgeItem } = await import('../src/knowledge-memory/index.js');
+const { getMemoryFileStore } = await import('../src/memory-store/index.js');
 const { loadConfig } = await import('../src/config/loader.js');
 const { runXopcEmbeddedTurn } = await import('../src/agent/embedded/run-turn.js');
 const { InMemoryTranscriptRuntime } = await import('../src/agent/embedded/transcript-runtime.js');
@@ -94,8 +92,7 @@ const { createGrepTool } = await import('../src/agent/tools/grep.js');
 const { createFindTool } = await import('../src/agent/tools/find.js');
 const { createListDirTool } = await import('../src/agent/tools/list-dir.js');
 const { createExecCommandTool } = await import('../src/agent/tools/exec-command.js');
-const { createKnowledgeSearchTool, createKnowledgeGetTool } = await import('../src/agent/tools/knowledge-memory-tool.js');
-const { createDataBatchTool } = await import('../src/agent/tools/dataBatch.js');
+const { createMemoryReadTool, createMemorySearchTool } = await import('../src/agent/tools/memory-v2-tools.js');
 const { commandRegistry } = await import('../src/agent/commands/command-registry.js');
 
 const database = openXopcDatabase({ path: join(state, 'xopc.db') });
@@ -106,24 +103,33 @@ const stored = catalog.get('main')!;
 catalog.update('main', stored.revision, { id: 'main', enabled: true, workspace });
 catalog.markProvisioned('main');
 for (let group = 0; group < 4; group++) for (const [index, suffix] of ['a', 'b'].entries()) {
-  writeKnowledgeItem({ kind: 'decision', scope: { type: 'workspace', id: workspace },
-    content: `ReleaseGroup${group}: Approved points: ${group + 10 + index}. Source decision release-${group}-${suffix}.`,
-    canonicalKey: `release-${group}-${suffix}`, confidence: 1, importance: 0.5,
-    originClass: 'owner', status: 'active', source: { tool: 'evaluation-fixture' }, now: Date.parse('2026-10-01T12:00:00Z') });
+  await getMemoryFileStore().patchTarget('topic:releases', {
+    action: 'add', origin: 'explicit',
+    content: `ReleaseGroup${group}: Approved points: ${group + 10 + index}. Source memory:release-${group}-${suffix}.`,
+  }, { actor: 'user' });
 }
 const mcpEntry = join(state, 'mcp.mjs');
 await writeFile(mcpEntry, mcpFixtureSource);
 await writeFile(process.env.XOPC_CONFIG_PATH, JSON.stringify({ mcp: { servers: { eval: { command: process.execPath, args: [mcpEntry], exposure: 'deferred' } } } }));
 const config = loadConfig();
 
+if (values['dry-run']) {
+  for (let group = 0; group < 4; group++) {
+    const hits = getMemoryFileStore().search(`ReleaseGroup${group}`);
+    if (hits.length < 2) throw new Error('Incomplete Markdown fixtures');
+  }
+  closeXopcDatabase();
+  console.log(JSON.stringify({ ...manifest, jobs: selectedCases.length * repeats * modes.length }));
+  process.exit(0);
+}
+
 const samplesPath = join(out, 'samples.jsonl');
 const samples: Sample[] = existsSync(samplesPath) ? (await readFile(samplesPath, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
 const done = new Set(samples.map(row => row.key));
-const modes: EvalMode[] = ['direct', 'batch', 'codemode'];
 const jobs: { test: EvalCase; mode: EvalMode; repeat: number; key: string }[] = [];
 for (let repeat = 0; repeat < repeats; repeat++) for (const [index, test] of selectedCases.entries()) {
-  for (let slot = 0; slot < 3; slot++) {
-    const mode = modes[(slot + index + repeat) % 3], key = `${test.id}/${repeat}/${mode}`;
+  for (let slot = 0; slot < modes.length; slot++) {
+    const mode = modes[(slot + index + repeat) % modes.length], key = `${test.id}/${repeat}/${mode}`;
     if (!done.has(key)) jobs.push({ test, mode, repeat, key });
   }
 }
@@ -148,15 +154,7 @@ async function execute(job: typeof jobs[number]): Promise<Sample> {
     const input = args as Record<string, unknown>, details = result.details as Record<string, unknown>;
     const good = !details?.error && details?.status !== 'failed' && !/Error reading file:/.test(text);
     if (tool.name === 'read_file' && good) observed.add(relative(workspace, resolve(workspace, String(input.path))));
-    const knowledge = tool.name === 'knowledge_search' ? details.results : tool.name === 'knowledge_get' ? [details.item] : [];
-    for (const item of (knowledge ?? []) as { canonicalKey?: string }[]) if (item?.canonicalKey) observed.add(`knowledge:${item.canonicalKey}`);
     for (const source of job.test.sources) if (text.includes(source)) observed.add(source);
-    if (tool.name === 'data_batch') {
-      for (const op of (input.operations ?? []) as { kind: string; path?: string; commit?: string }[]) {
-        if (op.kind === 'file_read' && op.path && text.includes(resolve(workspace, op.path))) observed.add(op.path);
-        if (op.kind === 'git_read' && op.path && text.includes(op.commit)) observed.add(`git:${op.commit}:${op.path}`);
-      }
-    }
     if (tool.name === 'exec_command' && good) {
       const match = /git show ([a-f0-9]+):([\w./-]+)/.exec(String(input.cmd));
       if (match) observed.add(`git:${match[1]}:${match[2]}`);
@@ -165,20 +163,17 @@ async function execute(job: typeof jobs[number]): Promise<Sample> {
   } });
   try {
     ensureSessionRecord(conversationId, '', { agentId: 'main', sourceChannel: 'cli', sourceChatId: 'evaluation', sessionType: 'chat' });
-    const knowledgeOptions = { agentId: 'main', workspaceId: workspace, getSessionId: () => conversationId,
-      canRead: () => true, canWrite: () => false, getWritePolicy: () => 'deny' as const,
-      getReadPolicy: () => ({ scopes: ['workspace'] as const, contentSources: ['memory'] as const }) };
+    const memory = { agentId: 'main', getConversationId: () => conversationId,
+      canRead: () => true, canWrite: () => false };
     const core = [createReadFileTool(workspace), createGrepTool(workspace), createFindTool(workspace), createListDirTool(workspace),
-      createKnowledgeSearchTool(knowledgeOptions), createKnowledgeGetTool(knowledgeOptions)].map(tool => markCodemodeCoreRead(track(tool)));
+      createMemorySearchTool(memory), createMemoryReadTool(memory)].map(tool => markCodemodeCoreRead(track(tool)));
     const gateway = createDefaultExternalToolGatewayTools({ workspace, getConfig: () => config,
-      getCurrentContext: () => ({ conversationId, channel: 'cli', chatId: 'evaluation', origin: { type: 'system', source: 'cli' } }), agentId: 'main', canAccessMemory: () => false });
+      getCurrentContext: () => ({ conversationId, channel: 'cli', chatId: 'evaluation', origin: { type: 'system', source: 'cli' } }), agentId: 'main' });
     const gateways = gateway.filter(tool => ['xopc_tool_search', 'xopc_tool_describe', 'xopc_tool_execute'].includes(tool.name)).map(track);
     const mcp = await prepareNativeMcpConfig(config, workspace);
 
     const exec = track(createExecCommandTool(workspace));
     const tools = [...core, exec, ...gateways];
-    const batch = markCodemodeCoreRead(track(createDataBatchTool(workspace, () => new Set(tools.map(tool => tool.name)), { getTools: () => tools })));
-    tools.push(batch);
     const runtime = new InMemoryTranscriptRuntime({ runtimeId: conversationId, cwd: workspace });
     sample.stateLeaks = runtime.openSessionManager(workspace).getBranch().filter(entry => entry.type === 'custom'
       && entry.customType === 'codemode-store').length;
@@ -247,7 +242,7 @@ try {
       reportWrites = reportWrites.then(async () => {
         await appendFile(samplesPath, JSON.stringify(sample) + '\n');
         await writeFile(join(out, 'summary.json'), JSON.stringify({ manifest, completed: samples.length,
-          expected: selectedCases.length * repeats * 3, ...summarize(samples),
+          expected: selectedCases.length * repeats * modes.length, ...summarize(samples),
           infrastructureFailures: samples.filter(row => row.infrastructureFailure).length }, null, 2));
       });
       await reportWrites;
@@ -256,7 +251,7 @@ try {
     }
   }));
   await reportWrites;
-  const complete = samples.length === selectedCases.length * repeats * 3;
+  const complete = samples.length === selectedCases.length * repeats * modes.length;
   await drainEmbeddedSessionRunnerShutdowns();
   const audit = { pooledRunners: getEmbeddedSessionRunnerStats().pooled,
     integrity: database.db.prepare('PRAGMA integrity_check').all() };
@@ -264,7 +259,7 @@ try {
     && JSON.stringify(audit.integrity) === '[{"integrity_check":"ok"}]';
   const comparison = compareStrategies(samples);
   await writeFile(join(out, 'summary.json'), JSON.stringify({ manifest, completed: samples.length,
-    expected: selectedCases.length * repeats * 3, audit, auditPassed, ...summarize(samples), ...comparison,
+    expected: selectedCases.length * repeats * modes.length, audit, auditPassed, ...summarize(samples), ...comparison,
     modelEvaluationGatePassed: comparison.modelEvaluationGatePassed && auditPassed }, null, 2));
   console.log(JSON.stringify({ complete, validComparison: comparison.validComparison, completed: samples.length, totalCostUsd: spent, out }));
   if (!complete || !comparison.validComparison || !auditPassed) process.exitCode = 2;

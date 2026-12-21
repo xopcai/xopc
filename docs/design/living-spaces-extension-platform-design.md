@@ -1,6 +1,6 @@
 # 活空间（Living Spaces）：下一代个性化扩展平台产品与技术设计方案
 
-> 状态：Proposed · 2026-12-13  
+> 2026-12-13 的历史提案。部分能力已经退役，当前接口以 `packages/extension-ui-sdk` 和 `packages/gateway-contract` 为准。
 > 基线依赖：[Spaces（自定义空间）产品与技术设计](./spaces-customizable-mobile-and-web-design.md) · [应用商店与官方精品目录](./apps-store-and-official-catalog.md) · [Rich UI（A2UI v1.0 + MCP Apps）](./rich-ui-a2ui-mcp-apps.md) · [Local Apps P1](../local-app-p1.md) · [Local Apps 自动化](../local-app-automations.md)  
 > 适用范围：`packages/gateway-contract`、`packages/extension-ui-sdk`、`src/local-apps/`、`src/proactive-hub/`、`src/connectors/`、`src/home-intelligence/`、`src/storage/sqlite/`、`src/gateway/hono/routes/`、`web/`、`apps/mobile-{ios,android,harmony}`、`browser-extension`、`extensions/*`
 

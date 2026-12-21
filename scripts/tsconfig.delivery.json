@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "noEmit": true, "allowImportingTsExtensions": true },
+  "include": [
+    "../src/types/**/*.d.ts",
+    "./assistant-delivery-benchmark.mts",
+    "./memory-acquisition-benchmark.mts",
+    "./task-result-read-benchmark.mts",
+    "./bench-data-acquisition.ts"
+  ],
+  "exclude": ["../node_modules", "../dist"]
+}

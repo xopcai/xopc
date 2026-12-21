@@ -1,6 +1,6 @@
 # 事件中心与会话主动订阅技术方案
 
-2026-12-16 · 设计提案 · 以 xopc `d92602816` 为基线 · [分阶段实施计划](./event-conversation-implementation.md) · [用户场景与交互](../event-triggered-conversations.md) · [离线实验](../../../experiments/event-followup/verify.mts) · [P0–P8 复核与修复](./event-conversation-p0-p8-review.md)
+2026-12-16 · 设计提案 · 以 xopc `d92602816` 为基线 · [分阶段实施计划](./event-conversation-implementation.md) · [用户场景与交互](../event-triggered-conversations.md) · [P0–P8 复核与修复](./event-conversation-p0-p8-review.md)
 
 **试点状态**　[P0–P5 验收与实际模块](./event-conversation-acceptance.md)记录已实现的直接订阅、内存轮次、回执与结果交付。[P6–P7 验收](./event-conversation-p6-p7-acceptance.md)记录历史发现、Slack 与 GitHub 联动、独立邮件线程和站内草稿的试点范围。事件中心默认开启，设 `XOPC_EVENT_CENTER=0` 并重启 Gateway 可关闭。新订阅仍需用户确认，跨来源监听需要配置相应账号。[P8 验收](./event-conversation-p8-acceptance.md)记录独立授权、确认回复、回声与恢复。P8 默认关闭，隔离回放已通过，真实仓库写入待验。
 
@@ -676,4 +676,4 @@ sequenceDiagram
 
 **临时执行验证**　运行 `pnpm exec vitest run --config experiments/event-followup/vitest.config.mts`。[隔离实验](../../../experiments/event-followup/ephemeral.test.ts) 用真实 runEphemeralTurn、runXopcEmbeddedTurn、pi 工具循环与两个独立 InMemoryTranscriptRuntime，替换模型响应和 AgentManager 配置，使用 SQLite 临时表与实验版 event_history 工具。第二次运行的模型输入原先没有首批 eventId，工具调用后只出现范围内的逐项记录，无首批正文。验证父历史、未读、消息数、会话时间与输入数不变，无 transcript 更新广播，重置后旧记录不可见。未覆盖真实扩展、生产隐私策略、自动摘要注入或重启恢复。
 
-**离线验证**　运行 `pnpm exec tsx experiments/event-followup/verify.mts`。实验复用真实内存 SQLite 会话、链接解析、历史权限、事件目录与仓库、输入去重、Task 与 Domain Outbox。以临时表和 [纯路由函数](../../../experiments/event-followup/route.mts) 演示订阅、已核验别名、候选排序、取消隔离、批次、回滚和重放。索引提取只覆盖样例 URL，强证据使用模拟回执。[汇聚实验](../../../experiments/event-followup/aggregate.mts) 验证技术重投、窗口边界与跨来源成员保留。用模拟 Agent 结果检查静默、异常与发布边界，真实读取 SQLite 未读和预览状态。日历契约问题单独报告。该离线实验未使用真实模型。后续的真实模型对照与 Gateway 回放见 [P6–P7 验收](./event-conversation-p6-p7-acceptance.md)。
+**离线验证**　原事件订阅实验入口已退役。当时的实验复用真实内存 SQLite 会话、链接解析、历史权限、事件目录与仓库、输入去重、Task 与 Domain Outbox。以临时表和 [纯路由函数](../../../experiments/event-followup/route.mts) 演示订阅、已核验别名、候选排序、取消隔离、批次、回滚和重放。索引提取只覆盖样例 URL，强证据使用模拟回执。[汇聚实验](../../../experiments/event-followup/aggregate.mts) 验证技术重投、窗口边界与跨来源成员保留。用模拟 Agent 结果检查静默、异常与发布边界，真实读取 SQLite 未读和预览状态。日历契约问题单独报告。该离线实验未使用真实模型。后续的真实模型对照与 Gateway 回放见 [P6–P7 验收](./event-conversation-p6-p7-acceptance.md)。

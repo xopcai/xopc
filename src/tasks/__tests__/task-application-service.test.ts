@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { seedTestDatabase } from '../../../test/sqlite-fixture.js';
 
@@ -45,6 +45,9 @@ describe('TaskApplicationService', () => {
 
   beforeEach(() => {
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-task-application-'));
+    vi.stubEnv('XOPC_STATE_DIR', stateDir);
+    vi.stubEnv('XOPC_CONFIG_PATH', join(stateDir, 'xopc.json'));
+    vi.stubEnv('XOPC_WORKSPACE', join(stateDir, 'workspace'));
     resetXopcDatabaseSingletonForTest();
     seedTestDatabase(join(stateDir, 'xopc.db'));
     openXopcDatabase({ path: join(stateDir, 'xopc.db') });
@@ -53,6 +56,7 @@ describe('TaskApplicationService', () => {
   afterEach(() => {
     closeXopcDatabase();
     resetXopcDatabaseSingletonForTest();
+    vi.unstubAllEnvs();
     rmSync(stateDir, { recursive: true, force: true });
   });
 
@@ -393,10 +397,12 @@ describe('TaskApplicationService', () => {
       return task.id;
     });
 
-    const unrelated = tasks.create({ title: 'Other conversation work', objective: 'Other conversation work', phase: 'active' });
+    const unrelated = tasks.create({ title: 'Other conversation work', objective: 'Other conversation work' });
+    tasks.setLifecycle({ taskId: unrelated.id, expectedVersion: unrelated.version, phase: 'active' });
     db.prepare('INSERT INTO task_origin_links (task_id, conversation_id, created_at) VALUES (?, ?, ?)')
       .run(unrelated.id, otherConversation.key, 4);
-    tasks.create({ title: 'Unlinked work', objective: 'Unlinked work', phase: 'active' });
+    const unlinked = tasks.create({ title: 'Unlinked work', objective: 'Unlinked work' });
+    tasks.setLifecycle({ taskId: unlinked.id, expectedVersion: unlinked.version, phase: 'active' });
 
     const origin = new TaskOriginRepository();
     expect(origin.listCurrent(conversation.key).map(item => item.id)).toEqual([ids[2], ids[0]]);
@@ -438,7 +444,8 @@ describe('TaskApplicationService', () => {
     const { task, run, runs } = createRunningTask('empty-result');
     const coordinator = TaskRunCoordinator.start({
       runId: run.id,
-      context: { taskId: task.id, conversationId: createConversation({ agentId: 'main' }).key,
+      context: { taskId: task.id, runId: run.id, channel: 'webchat', origin: 'task',
+        conversationId: createConversation({ agentId: 'main' }).key,
         agentId: 'main', triggerKind: 'user' },
       fallbackObjective: contract.objective,
     });
@@ -451,7 +458,8 @@ describe('TaskApplicationService', () => {
   it('stores the actual assistant result instead of a transport success summary', () => {
     const { task, run, runs } = createRunningTask('result-summary');
     const coordinator = TaskRunCoordinator.start({ runId: run.id,
-      context: { taskId: task.id, conversationId: createConversation({ agentId: 'main' }).key, agentId: 'main', triggerKind: 'user' },
+      context: { taskId: task.id, runId: run.id, channel: 'webchat', origin: 'task',
+        conversationId: createConversation({ agentId: 'main' }).key, agentId: 'main', triggerKind: 'user' },
       fallbackObjective: contract.objective,
     })!;
     coordinator.finalize({ status: 'succeeded', summary: 'Message processed successfully', assistantText: 'Report saved to report.html. Two checks remain.' });
@@ -461,7 +469,8 @@ describe('TaskApplicationService', () => {
   it('localizes system evidence and completion summaries for Chinese tasks', () => {
     const { task, run, runs } = createRunningTask('chinese-evidence', 'zh');
     const coordinator = TaskRunCoordinator.start({ runId: run.id,
-      context: { taskId: task.id, conversationId: createConversation({ agentId: 'main' }).key, agentId: 'main', triggerKind: 'user' },
+      context: { taskId: task.id, runId: run.id, channel: 'webchat', origin: 'task',
+        conversationId: createConversation({ agentId: 'main' }).key, agentId: 'main', triggerKind: 'user' },
       fallbackObjective: contract.objective,
     })!;
     coordinator.capturePatch(2, 1);
@@ -562,7 +571,7 @@ describe('TaskApplicationService', () => {
   });
 
   it('projects a cancelled run as cancelled without closing the task', () => {
-    const { service, task, run } = createRunningTask('cancelled-run');
+    const { service, run } = createRunningTask('cancelled-run');
     expect(service.completeRun({ runId: run.id, expectedRunVersion: run.version,
       receipt: { ...receipt, status: 'cancelled', verification: { status: 'unverified', checks: [] },
         completionVerdict: 'not_achieved', remainingWork: ['tests pass'] },
