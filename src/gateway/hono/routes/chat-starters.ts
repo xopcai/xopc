@@ -1,4 +1,5 @@
 import type { Hono } from 'hono';
+import { z } from 'zod';
 
 import { listAgentEntries } from '../../../agent/agent-scope.js';
 import { detectAllExternalAgentRuntimesFast } from '../../../agent/external/registry.js';
@@ -15,15 +16,25 @@ import {
   listAutonomyPromotions,
   listProactiveInboxItems,
   listPulseDigests,
+  recordProactiveRejectionForAutonomy,
 } from '../../../proactive-hub/index.js';
-import { listMatters } from '../../../proactive-hub/matters.js';
+import { listMatters, patchMatter } from '../../../proactive-hub/matters.js';
 import { inspectSelfConfig } from '../../../self-config/inspect.js';
+import { DurableState } from '../../../storage/sqlite/durable-state.js';
 import { listConnectorConnections } from '../../../storage/sqlite/index.js';
 import { ProjectOperatingViewService } from '../../../tasks/project-operating-view-service.js';
 import { getUserProfileSnapshot } from '../../../user-model/profile.js';
 import { buildMobileChatStarters, type WelcomeReadinessSnapshot } from '../../chat-starters.js';
 import { getAssistantOwnerId } from '../../security/gateway-principal.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
+
+const Feedback = z.object({
+  cardId: z.string().trim().min(1).max(240),
+  action: z.enum(['discussed', 'already_done', 'snoozed', 'less_like_this']),
+  expectedRevision: z.number().int().positive().optional(),
+}).strict();
+
+const starterFeedback = new DurableState<Array<{ id: string; until: number }>>('chat.starter-feedback');
 
 /** Register chat welcome-readiness and new-chat starter endpoints. */
 export function registerChatStarterRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
@@ -180,6 +191,47 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
     });
   });
 
+  authenticated.post('/api/chat/starters/feedback', deps.strictRateLimitMiddleware, async c => {
+    const ownerId = getAssistantOwnerId(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    const parsed = Feedback.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ ok: false, error: 'Invalid starter feedback' }, 400);
+    const { cardId, action, expectedRevision } = parsed.data;
+    const now = Date.now();
+    try {
+      if (cardId.startsWith('proactive:') && (action === 'already_done' || action === 'less_like_this')) {
+        const idempotencyKey = `starter:${action}:${cardId}`;
+        const item = await service.proactiveHubInstance.resolveItem(
+          cardId.slice('proactive:'.length),
+          action === 'already_done' ? { action, idempotencyKey } : { action: 'mute_rule', mode: 'digest_only', idempotencyKey },
+          ownerId,
+        );
+        if (action === 'less_like_this') {
+          recordProactiveRejectionForAutonomy({
+            ownerId, kind: item.category, projectId: item.provenance.matchedProjectId, title: item.title,
+          });
+        }
+      } else if (cardId.startsWith('matter:') && action === 'already_done') {
+        if (!expectedRevision) return c.json({ ok: false, error: 'Missing matter revision' }, 400);
+        const { matter } = patchMatter(ownerId, cardId.slice('matter:'.length), { expectedRevision, status: 'resolved' });
+        service.emit?.('proactivity.follow_up.updated', { matterId: matter.id, status: matter.status });
+      } else {
+        // Hide only this suggestion. Discussing or snoozing it must not pause a recurring watch.
+        const until = action === 'snoozed' ? now + 4 * 3_600_000
+          : action === 'discussed' ? now + 86_400_000
+          : Number.MAX_SAFE_INTEGER;
+        starterFeedback.update(ownerId, previous => ({
+          value: [{ id: cardId, until }, ...(previous ?? []).filter(entry => entry.id !== cardId && entry.until > now)].slice(0, 200),
+          result: undefined,
+        }));
+      }
+      service.emit?.('proactive.attention.synced', { itemKey: cardId, action });
+      return c.json({ ok: true });
+    } catch (error) {
+      return c.json({ ok: false, error: error instanceof Error ? error.message : 'Starter feedback failed' }, 409);
+    }
+  });
+
   authenticated.get('/api/chat/starters', async (c) => {
     const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
     const rawLocale = c.req.query('locale');
@@ -249,7 +301,9 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       }
     })();
 
+    const consumedKeys = new Set(starterFeedback.get(ownerId)?.filter(entry => entry.until > now).map(entry => entry.id));
     const preliminary = buildMobileChatStarters({
+      consumedKeys,
       locale,
       now,
       limit,
@@ -270,6 +324,7 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
 
     const readiness = await collectWelcomeReadiness(ownerId).catch(() => undefined);
     const payload = buildMobileChatStarters({
+      consumedKeys,
       locale,
       now,
       limit,

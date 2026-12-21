@@ -2,14 +2,8 @@ import type {
   CapabilityCall,
   CapabilityDescriptor,
   ProductReferenceLocator,
-  SpaceDecisionPackListResponse,
-  SpaceFeedListResponse,
-  SpaceFeedSyncResponse,
   SpaceMemorySliceKey,
   SpaceMemorySliceResponse,
-  SpaceRecipeListResponse,
-  SpaceRecipeRunRequest,
-  SpaceRecipeRunSnapshot,
   SpaceRecord,
   SpaceRecordReviewInput,
   SpaceRecordReviewResponse,
@@ -156,22 +150,6 @@ export interface ExtensionClient {
       input: SpaceRecordReviewInput,
     ): Promise<SpaceRecordReviewResponse>;
     onChange(collection: string, handler: (records: SpaceRecord[]) => void): () => void;
-  };
-  feeds: {
-    list(): Promise<SpaceFeedListResponse>;
-    syncNow(feedId: string): Promise<SpaceFeedSyncResponse>;
-    onStatus(handler: (status: Record<string, unknown>) => void): () => void;
-  };
-  recipes: {
-    list(): Promise<SpaceRecipeListResponse>;
-    run(recipeId: string, request?: Partial<SpaceRecipeRunRequest>): Promise<{ run: SpaceRecipeRunSnapshot }>;
-    listRuns(limit?: number): Promise<{ runs: SpaceRecipeRunSnapshot[] }>;
-    onRunUpdate(handler: (payload: Record<string, unknown>) => void): () => void;
-  };
-  decisions: {
-    list(status?: 'pending' | 'all'): Promise<SpaceDecisionPackListResponse>;
-    openReview(packId: string): Promise<void>;
-    onUpdate(handler: (payload: Record<string, unknown>) => void): () => void;
   };
   context: {
     getMemorySlice(slices: SpaceMemorySliceKey[]): Promise<SpaceMemorySliceResponse>;

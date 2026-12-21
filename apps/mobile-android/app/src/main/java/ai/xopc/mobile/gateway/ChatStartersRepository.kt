@@ -94,8 +94,6 @@ data class StarterCitationAnchorSpan(
 )
 
 private val STARTER_PROJECT_ID = Regex("[A-Za-z0-9_.:-]{1,128}")
-private const val DEFAULT_SNOOZE_MS = 4L * 60L * 60L * 1000L
-private const val PROACTIVE_DONE_SNOOZE_MS = 24L * 60L * 60L * 1000L
 internal const val MAX_STARTER_CARDS = 5
 
 internal fun normalizeStarterLocale(locale: String): String =
@@ -288,52 +286,18 @@ private fun encodePathSegment(raw: String): String =
   URLEncoder.encode(raw, "UTF-8").replace("+", "%20")
 
 internal fun buildStarterFeedbackRequest(
-  target: ChatStarterFeedbackTarget,
+  cardId: String,
   action: StarterFeedbackAction,
-  idempotencyKey: String = UUID.randomUUID().toString(),
-  nowMs: Long = System.currentTimeMillis(),
-): StarterHttpRequest? {
-  val encodedId = encodePathSegment(target.targetId)
-  return when (target.kind) {
-    "proactive_item" -> {
-      val body = JSONObject().put("idempotencyKey", idempotencyKey)
-      when (action) {
-        StarterFeedbackAction.SNOOZED -> {
-          body.put("action", "snooze").put("untilMs", nowMs + DEFAULT_SNOOZE_MS)
-        }
-        StarterFeedbackAction.LESS_LIKE_THIS -> {
-          body.put("action", "mute_rule").put("mode", "digest_only")
-        }
-        StarterFeedbackAction.ALREADY_DONE, StarterFeedbackAction.DISCUSSED -> {
-          body.put("action", "snooze").put("untilMs", nowMs + PROACTIVE_DONE_SNOOZE_MS)
-        }
-      }
-      StarterHttpRequest(
-        path = "/api/proactive/inbox/$encodedId/act",
-        method = "POST",
-        body = body.toString(),
-      )
-    }
-    "follow_up_matter" -> {
-      val status = when (action) {
-        StarterFeedbackAction.ALREADY_DONE -> "resolved"
-        StarterFeedbackAction.SNOOZED, StarterFeedbackAction.LESS_LIKE_THIS -> "paused"
-        StarterFeedbackAction.DISCUSSED -> return null
-      }
-      val body = JSONObject().put("status", status)
-      if (target.expectedRevision != null) {
-        body.put("expectedRevision", target.expectedRevision)
-      }
-      StarterHttpRequest(
-        path = "/api/proactivity/matters/$encodedId",
-        method = "PATCH",
-        body = body.toString(),
-      )
-    }
-    "readiness_idea" -> null
-    else -> null
-  }
-}
+  expectedRevision: Int? = null,
+): StarterHttpRequest = StarterHttpRequest(
+  path = "/api/chat/starters/feedback",
+  method = "POST",
+  body = JSONObject()
+    .put("cardId", cardId)
+    .put("action", action.name.lowercase())
+    .apply { if (expectedRevision != null) put("expectedRevision", expectedRevision) }
+    .toString(),
+)
 
 internal fun buildStarterBackgroundActionRequest(
   action: ChatStarterBackgroundAction,
@@ -510,45 +474,16 @@ class ChatStartersRepository internal constructor(
     gatewayId: String,
     card: ChatStarterCard,
     action: StarterFeedbackAction,
-    nowMs: Long = System.currentTimeMillis(),
   ) {
     val target = card.feedbackTarget
-    if (target?.kind == "readiness_idea") {
+    if (target?.kind == "readiness_idea" &&
+      (action == StarterFeedbackAction.ALREADY_DONE || action == StarterFeedbackAction.LESS_LIKE_THIS)
+    ) {
       cache.addDismissedReadinessId(gatewayId, target.targetId)
       cache.addDismissedReadinessId(gatewayId, card.id)
-    } else if (target != null) {
-      val req = buildStarterFeedbackRequest(target, action, nowMs = nowMs)
-      if (req != null) {
-        gateway.request(
-          path = req.path,
-          method = req.method,
-          body = req.body,
-          expectedGatewayId = gatewayId,
-        )
-      }
     }
-    val syncAction = when (action) {
-      StarterFeedbackAction.DISCUSSED -> "consumed"
-      StarterFeedbackAction.ALREADY_DONE -> "done"
-      StarterFeedbackAction.SNOOZED -> "snoozed"
-      StarterFeedbackAction.LESS_LIKE_THIS -> "muted"
-    }
-    val syncBody = JSONObject()
-      .put("itemKey", card.id)
-      .put("surface", "mobile_starter")
-      .put("action", syncAction)
-      .apply {
-        if (action == StarterFeedbackAction.SNOOZED) put("untilMs", nowMs + DEFAULT_SNOOZE_MS)
-      }
-      .toString()
-    runCatching {
-      gateway.request(
-        path = "/api/proactivity/attention-sync/consume",
-        method = "POST",
-        body = syncBody,
-        expectedGatewayId = gatewayId,
-      )
-    }
+    val req = buildStarterFeedbackRequest(card.id, action, target?.expectedRevision)
+    gateway.request(path = req.path, method = req.method, body = req.body, expectedGatewayId = gatewayId)
   }
 
   fun executeBackgroundAction(

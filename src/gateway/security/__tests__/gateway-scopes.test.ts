@@ -23,6 +23,9 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('GET', '/api/chat/welcome-readiness')).toBe('sessions.read');
     expect(requiredGatewayScope('GET', '/api/chat/starters')).toBe('sessions.read');
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'sessions.read')).toBe(true);
+    expect(requiredGatewayScope('POST', '/api/chat/starters/feedback')).toBe('tasks.write');
+    expect(requiredGatewayScope('GET', '/api/chat/starters/feedback')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/chat/starters/feedback/extra')).toBe('gateway.admin');
     expect(requiredGatewayScope('POST', '/api/chat/starters')).toBe('gateway.admin');
     expect(requiredGatewayScope('GET', '/api/home')).toBe('gateway.admin');
   });

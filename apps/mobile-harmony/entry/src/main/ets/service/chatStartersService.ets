@@ -15,8 +15,6 @@ import { gatewaySession } from './gatewaySession';
 import { activeListScope, XopcListSnapshots } from './listSnapshots';
 import { appSettings } from './settings';
 
-const SNOOZE_DURATION_MS: number = 4 * 60 * 60 * 1000;
-const DISCUSSED_SNOOZE_MS: number = 24 * 60 * 60 * 1000;
 const PERSISTED_CACHE_TTL_MS: number = 30 * 60 * 1000;
 const DISMISSED_PREF_PREFIX: string = 'chat.starters.dismissed.';
 const CACHE_PREF_PREFIX: string = 'chat.starters.cache.';
@@ -26,33 +24,15 @@ interface PersistedStarterSnapshot {
   response: XopcChatStartersResponse;
 }
 
-interface AttentionSyncBody {
-  itemKey: string;
-  surface: string;
-  action: string;
-  untilMs?: number;
-}
-
-interface ProactiveSnoozeBody {
-  action: 'snooze';
-  idempotencyKey: string;
-  untilMs: number;
-}
-
-interface ProactiveMuteBody {
-  action: 'mute_rule';
-  idempotencyKey: string;
-  mode: 'digest_only';
+interface StarterFeedbackBody {
+  cardId: string;
+  action: XopcStarterFeedbackAction;
+  expectedRevision?: number;
 }
 
 interface ProactiveApproveBody {
   action: 'approve';
   idempotencyKey: string;
-}
-
-interface FollowUpMatterPatchBody {
-  expectedRevision?: number;
-  status: 'paused' | 'resolved';
 }
 
 function makeIdempotencyKey(): string {
@@ -209,29 +189,6 @@ export class XopcChatStartersService {
     await appSettings.removePreferencesByPrefix(CACHE_PREF_PREFIX);
   }
 
-  private async syncAttentionConsumption(cardId: string, action: XopcStarterFeedbackAction): Promise<void> {
-    const syncAction = action === 'discussed'
-      ? 'consumed'
-      : action === 'already_done'
-        ? 'done'
-        : action === 'snoozed'
-          ? 'snoozed'
-          : 'muted';
-    const bodyObj: AttentionSyncBody = {
-      itemKey: cardId,
-      surface: 'mobile_starter',
-      action: syncAction,
-    };
-    if (action === 'snoozed') {
-      bodyObj.untilMs = Date.now() + SNOOZE_DURATION_MS;
-    }
-    try {
-      await gatewaySession.request('/api/proactivity/attention-sync/consume', 'POST', JSON.stringify(bodyObj));
-    } catch (_) {
-      // Best-effort cross-surface sync.
-    }
-  }
-
   async submitFeedback(
     card: XopcStarterCard,
     action: XopcStarterFeedbackAction,
@@ -240,69 +197,14 @@ export class XopcChatStartersService {
   ): Promise<void> {
     this.removeCardFromCache(card.id, language, projectId);
     const target = card.feedbackTarget;
-    if (!target) {
-      this.dismissLocalId(card.id);
-      await this.syncAttentionConsumption(card.id, action);
-      return;
-    }
-
-    if (target.kind === 'readiness_idea') {
+    if (target?.kind === 'readiness_idea' && (action === 'already_done' || action === 'less_like_this')) {
       this.dismissLocalId(target.targetId);
       this.dismissLocalId(card.id);
-      await this.syncAttentionConsumption(card.id, action);
-      return;
     }
-
-    const idempotencyKey = makeIdempotencyKey();
-    const encodedId = encodeURIComponent(target.targetId);
-
-    if (target.kind === 'proactive_item') {
-      if (action === 'less_like_this') {
-        const muteBody: ProactiveMuteBody = {
-          action: 'mute_rule',
-          idempotencyKey,
-          mode: 'digest_only',
-        };
-        await gatewaySession.request(
-          '/api/proactive/inbox/' + encodedId + '/act',
-          'POST',
-          JSON.stringify(muteBody),
-          idempotencyKey,
-        );
-      } else {
-        const snoozeBody: ProactiveSnoozeBody = {
-          action: 'snooze',
-          idempotencyKey,
-          untilMs: Date.now() + (action === 'snoozed' ? SNOOZE_DURATION_MS : DISCUSSED_SNOOZE_MS),
-        };
-        await gatewaySession.request(
-          '/api/proactive/inbox/' + encodedId + '/act',
-          'POST',
-          JSON.stringify(snoozeBody),
-          idempotencyKey,
-        );
-      }
-      await this.syncAttentionConsumption(card.id, action);
-      return;
-    }
-
-    if (target.kind === 'follow_up_matter') {
-      if (action !== 'discussed') {
-        const patchBody: FollowUpMatterPatchBody = {
-          status: action === 'already_done' ? 'resolved' : 'paused',
-        };
-        if (target.expectedRevision !== undefined) {
-          patchBody.expectedRevision = target.expectedRevision;
-        }
-        await gatewaySession.request(
-          '/api/proactivity/matters/' + encodedId,
-          'PATCH',
-          JSON.stringify(patchBody),
-          idempotencyKey,
-        );
-      }
-      await this.syncAttentionConsumption(card.id, action);
-    }
+    const body: StarterFeedbackBody = {
+      cardId: card.id, action: action, expectedRevision: target?.expectedRevision,
+    };
+    await gatewaySession.request('/api/chat/starters/feedback', 'POST', JSON.stringify(body));
   }
 
   async runBackgroundAction(

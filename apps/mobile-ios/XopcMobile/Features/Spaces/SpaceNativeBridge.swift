@@ -211,8 +211,9 @@ extension SpaceNativeBridge {
             await handleRecordsRequest(requestId: requestId, method: method, params: params)
         case "feeds.list", "feeds.syncNow",
              "recipes.list", "recipes.run", "recipes.listRuns",
-             "decisions.list", "decisions.openReview",
-             "context.getMemorySlice":
+             "decisions.list", "decisions.openReview":
+            sendError(requestId: requestId, code: 4003, message: "This Local App capability is no longer available.")
+        case "context.getMemorySlice":
             await handleLivingSpaceRequest(requestId: requestId, method: method, params: params)
         case "storage.get", "storage.set", "storage.remove", "storage.keys":
             do {

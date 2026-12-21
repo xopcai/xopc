@@ -2,13 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   HostEffectSpecSchema,
+  SpaceBlueprintExportSchema,
   SpaceCaptureRequestSchema,
-  SpaceDecisionPackReviewRequestSchema,
-  SpaceFeedDeclarationSchema,
   SpaceMemorySliceKeySchema,
   SpacePromoteRequestSchema,
-  SpaceRecipeDeclarationSchema,
-  SpaceRecipeRunRequestSchema,
   SpaceRecordReviewInputSchema,
   SpaceRecordSchema,
   SpaceVisibilityScheduleSchema,
@@ -56,17 +53,23 @@ describe('Living Spaces gateway contracts', () => {
     expect(review.decision).toBe('accept');
   });
 
-  it('validates feed declarations, promote requests, and quick captures', () => {
-    const feed = SpaceFeedDeclarationSchema.parse({
-      id: 'flight-price-watch',
-      title: '机票价格追踪',
-      sourceKind: 'web_watch',
-      targetCollection: 'watches',
-      defaultIntervalMinutes: 360,
+  it('imports v1 blueprints without carrying retired declarations forward', () => {
+    const blueprint = SpaceBlueprintExportSchema.parse({
+      schemaVersion: 1,
+      format: 'xopc-space-blueprint',
+      slug: 'expenses',
+      name: 'Expenses',
+      feeds: [{ id: 'receipts', title: 'Receipts' }],
+      recipes: [{ id: 'report', title: 'Monthly report' }],
+      uiFiles: [{ path: 'ui/index.html', content: '<main>Expenses</main>' }],
+      exportedAtMs: 1_700_000_000_000,
     });
-    expect(feed.defaultMode).toBe('inbox');
-    expect(feed.maxItemsPerDay).toBe(30);
+    expect(blueprint.feeds).toEqual([]);
+    expect(blueprint.recipes).toEqual([]);
+    expect(blueprint.uiFiles[0]?.content).toContain('Expenses');
+  });
 
+  it('validates promote requests and quick captures', () => {
     const promote = SpacePromoteRequestSchema.parse({
       sourceKind: 'browser_tabs',
       title: '东京 5 日自由行',
@@ -88,7 +91,7 @@ describe('Living Spaces gateway contracts', () => {
     expect(capture.reviewState).toBe('pending');
   });
 
-  it('validates visibility schedules, recipes, decision packs, and promote_to_space host effect', () => {
+  it('validates visibility schedules, scoped memory and promote_to_space host effect', () => {
     const schedule = SpaceVisibilityScheduleSchema.parse({
       id: 'trip-window',
       weekdays: [0, 1, 2, 3, 4, 5, 6],
@@ -103,24 +106,6 @@ describe('Living Spaces gateway contracts', () => {
       suggestedTitle: '京都预算看板',
     });
     expect(effect.kind).toBe('promote_to_space');
-
-    const recipe = SpaceRecipeDeclarationSchema.parse({
-      id: 'draft-price-match',
-      title: '起草降价保价申诉',
-      kind: 'decision_pack_draft',
-      targetCollection: 'watches',
-      allowedWriteActions: ['cli:gmail.send_draft'],
-    });
-    expect(recipe.maxCostMicroUsd).toBe(200_000);
-
-    const runReq = SpaceRecipeRunRequestSchema.parse({ input: { recordId: 'rec-1' } });
-    expect(runReq.triggerKind).toBe('manual');
-
-    const reviewReq = SpaceDecisionPackReviewRequestSchema.parse({
-      decision: 'approve',
-      digest: 'abc123',
-    });
-    expect(reviewReq.decision).toBe('approve');
 
     expect(SpaceMemorySliceKeySchema.parse('finance.currency')).toBe('finance.currency');
   });

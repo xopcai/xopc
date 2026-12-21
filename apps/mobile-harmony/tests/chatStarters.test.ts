@@ -281,24 +281,14 @@ describe('XopcChatStartersService', () => {
     expect(loaded.cards).toHaveLength(1);
     expect(service.cached('zh-CN', 'proj-xopc', now)?.cards).toHaveLength(1);
 
-    // Proactive inbox discussed action (snoozes proactive item, then syncs attention)
-    mocks.request.mockResolvedValueOnce('{"ok":true}');
     mocks.request.mockResolvedValueOnce('{"ok":true}');
     await service.submitFeedback(loaded.cards[0], 'discussed', 'zh-CN', 'proj-xopc');
-    expect(mocks.request).toHaveBeenCalledWith(
-      '/api/proactive/inbox/item-target-1/act',
-      'POST',
-      expect.stringContaining('"action":"snooze"'),
-      expect.any(String),
-    );
     expect(mocks.request).toHaveBeenLastCalledWith(
-      '/api/proactivity/attention-sync/consume',
-      'POST',
-      expect.stringContaining('"action":"consumed"'),
+      '/api/chat/starters/feedback', 'POST',
+      JSON.stringify({ cardId: loaded.cards[0].id, action: 'discussed', expectedRevision: 3 }),
     );
     expect(service.cached('zh-CN', 'proj-xopc', now)?.cards).toHaveLength(0);
 
-    // Proactive inbox snooze & mute_rule
     const proactiveCard: XopcStarterCard = {
       id: 'inbox-1',
       source: 'proactive_inbox',
@@ -313,13 +303,9 @@ describe('XopcChatStartersService', () => {
       backgroundAction: { kind: 'approve_proactive_item', targetId: 'item-9', label: 'Approve' },
     };
     mocks.request.mockResolvedValueOnce('{"ok":true}');
-    mocks.request.mockResolvedValueOnce('{"ok":true}');
     await service.submitFeedback(proactiveCard, 'less_like_this');
-    expect(mocks.request).toHaveBeenCalledWith(
-      '/api/proactive/inbox/item-9/act',
-      'POST',
-      expect.stringContaining('"action":"mute_rule"'),
-      expect.any(String),
+    expect(mocks.request).toHaveBeenLastCalledWith(
+      '/api/chat/starters/feedback', 'POST', JSON.stringify({ cardId: 'inbox-1', action: 'less_like_this' }),
     );
 
     mocks.request.mockResolvedValueOnce('{"ok":true}');
@@ -331,7 +317,6 @@ describe('XopcChatStartersService', () => {
       expect.any(String),
     );
 
-    // Follow-up matter PATCH (snoozed -> paused; discussed skips PATCH and only syncs attention)
     const matterCard: XopcStarterCard = {
       id: 'matter-1',
       source: 'follow_up_matter',
@@ -344,21 +329,14 @@ describe('XopcChatStartersService', () => {
       prefillPrompt: 'Check Q4 review',
       feedbackTarget: { kind: 'follow_up_matter', targetId: 'm-7', expectedRevision: 4 },
     };
-    mocks.request.mockResolvedValueOnce('{"ok":true}');
-    mocks.request.mockResolvedValueOnce('{"ok":true}');
-    await service.submitFeedback(matterCard, 'snoozed');
-    expect(mocks.request).toHaveBeenCalledWith(
-      '/api/proactivity/matters/m-7',
-      'PATCH',
-      JSON.stringify({ status: 'paused', expectedRevision: 4 }),
-      expect.any(String),
-    );
-    const callsBeforeDiscuss = mocks.request.mock.calls.length;
-    mocks.request.mockResolvedValueOnce('{"ok":true}');
-    await service.submitFeedback(matterCard, 'discussed');
-    expect(mocks.request.mock.calls.slice(callsBeforeDiscuss)).toEqual([
-      ['/api/proactivity/attention-sync/consume', 'POST', expect.stringContaining('"action":"consumed"')],
-    ]);
+    for (const action of ['snoozed', 'already_done', 'discussed'] as const) {
+      const before = mocks.request.mock.calls.length;
+      mocks.request.mockResolvedValueOnce('{"ok":true}');
+      await service.submitFeedback(matterCard, action);
+      expect(mocks.request.mock.calls.slice(before)).toEqual([
+        ['/api/chat/starters/feedback', 'POST', JSON.stringify({ cardId: matterCard.id, action, expectedRevision: 4 })],
+      ]);
+    }
 
     // Readiness idea local persistence
     const readinessCard: XopcStarterCard = {

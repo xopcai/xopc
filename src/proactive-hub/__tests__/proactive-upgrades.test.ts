@@ -152,6 +152,24 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
       });
       expect(extInboxRes.status).toBe(403);
 
+      const path = '/api/chat/starters/feedback';
+      const cardId = `proactive:${mobileItem.id}`;
+      const body = JSON.stringify({ cardId, action: 'discussed' });
+      const cards = async () => (await (await fetch(`${base}/api/chat/starters`, { headers })).json()).payload.cards;
+      expect(await cards()).toContainEqual(expect.objectContaining({ id: cardId }));
+      expect((await fetch(base + path, { method: 'POST', body })).status).toBe(401);
+      for (const [key, credential, status] of [[extKeys.privateKey, extToken, 403], [mobileKeys.privateKey, mobileToken, 200]] as const) {
+        const response = await fetch(base + path, { method: 'POST', body,
+          headers: signedDeviceHeaders(key, credential, path, 'POST', body, { 'Content-Type': 'application/json' }) });
+        expect(response.status).toBe(status);
+      }
+      expect(await cards()).not.toContainEqual(expect.objectContaining({ id: cardId }));
+      const alreadyDone = save('already-done', true);
+      const done = await fetch(base + path, { method: 'POST', headers,
+        body: JSON.stringify({ cardId: `proactive:${alreadyDone.id}`, action: 'already_done' }) });
+      expect(done.status).toBe(200);
+      expect(executeApprovedAction).toHaveBeenCalledTimes(1);
+
       const actPath = `/api/proactive/inbox/${mobileItem.id}/act`;
       const actBody = JSON.stringify({ action: 'move_to_digest', idempotencyKey: 'mobile-act-1' });
       const extActRes = await fetch(`${base}${actPath}`, {

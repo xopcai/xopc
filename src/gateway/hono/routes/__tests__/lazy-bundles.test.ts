@@ -616,9 +616,11 @@ describe('lazy route bundles', () => {
     for (const path of [
       '/api/chat/welcome-readiness',
       '/api/chat/starters',
+      '/api/chat/starters/feedback',
     ]) expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('chat-starters');
     for (const path of [
       '/api/chat/other',
+      '/api/chat/starters/feedback/extra',
       '/api/home',
       '/api/home/starters',
       '/api/home/welcome-readiness',

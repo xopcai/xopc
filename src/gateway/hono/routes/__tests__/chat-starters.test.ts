@@ -1,8 +1,9 @@
 import { Hono } from 'hono';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MobileChatStartersResponseSchema } from '@xopcai/gateway-contract';
 
+import { openXopcDatabase, closeXopcDatabase } from '../../../../storage/sqlite/index.js';
 import { ConfigSchema } from '../../../../config/schema.js';
 import * as proactiveHub from '../../../../proactive-hub/index.js';
 import * as proactiveMatters from '../../../../proactive-hub/matters.js';
@@ -10,8 +11,10 @@ import * as userProfile from '../../../../user-model/profile.js';
 import { setGatewayPrincipal } from '../../../security/gateway-principal.js';
 import { registerChatStarterRoutes } from '../chat-starters.js';
 
-describe('GET /api/chat/starters', () => {
+describe('Chat starter routes', () => {
+  beforeEach(() => { openXopcDatabase({ path: ':memory:' }); });
   afterEach(() => {
+    closeXopcDatabase();
     vi.restoreAllMocks();
   });
 
@@ -60,6 +63,41 @@ describe('GET /api/chat/starters', () => {
     expect(payload.cards.length).toBeGreaterThanOrEqual(1);
     expect(payload.cards.length).toBeLessThanOrEqual(2);
     expect(payload.cards.every((c) => c.source === 'welcome_readiness')).toBe(true);
+  });
+
+  it('temporarily hides snoozed starter cards across requests without permanently dismissing them', async () => {
+    const app = createApp();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const list = async () => (await (await app.request('/api/chat/starters')).json()).payload.cards.map((card: { id: string }) => card.id);
+    const [cardId] = await list();
+    expect(cardId).toBeTruthy();
+    const feedback = await app.request('/api/chat/starters/feedback', {
+      method: 'POST', body: JSON.stringify({ cardId, action: 'snoozed' }),
+    });
+    expect(feedback.status).toBe(200);
+    expect(await list()).not.toContain(cardId);
+    clock.mockReturnValue(now + 4 * 3_600_000);
+    expect(await list()).toContain(cardId);
+  });
+
+  it('keeps follow-ups active on temporary feedback and requires a current revision for completion', async () => {
+    const app = createApp();
+    const ownerId = 'local-owner';
+    const { matter } = proactiveMatters.createOrReuseMatter({
+      ownerId, conversationId: 'fixture', title: 'Release', goal: 'Track releases', notifyWhen: 'A new release appears',
+    });
+    const feedback = (action: string, expectedRevision?: number) => app.request('/api/chat/starters/feedback', {
+      method: 'POST', body: JSON.stringify({ cardId: `matter:${matter.id}`, action, expectedRevision }),
+    });
+    expect((await feedback('approve')).status).toBe(400);
+    expect((await feedback('snoozed')).status).toBe(200);
+    expect((await feedback('less_like_this')).status).toBe(200);
+    expect((await feedback('already_done')).status).toBe(400);
+    expect((await feedback('already_done', matter.revision + 1)).status).toBe(409);
+    expect(proactiveMatters.getMatter(ownerId, matter.id)?.status).toBe('active');
+    expect((await feedback('already_done', matter.revision)).status).toBe(200);
+    expect(proactiveMatters.getMatter(ownerId, matter.id)?.status).toBe('resolved');
   });
 
   it('returns empty cards in project scope when no project-specific leads exist', async () => {
