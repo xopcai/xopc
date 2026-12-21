@@ -1,21 +1,17 @@
 import {
   Container,
-  Loader,
   type LoaderIndicatorOptions,
   ProcessTerminal,
   setKeybindings,
   TuiMainScreen,
   type Component,
   type EditorComponent,
-  type OverlayHandle,
-  type OverlayOptions,
 } from '@earendil-works/pi-tui';
-import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { maybePrintStarPrompt, recordCompletedConversationTurn } from '../infra/star-prompt.js';
@@ -23,9 +19,11 @@ import { createLogger } from '../utils/logger.js';
 import { sandboxCommand } from '../agent/sandbox/native-command.js';
 import { createCapabilityControls } from './tui-capability-controls.js';
 import { attachTuiTerminal } from './tui-terminal.js';
+import { runTuiRewindCommand } from './commands/rewind-command.js';
 import { createTuiSideChat } from './tui-side-chat.js';
 import { readTuiImageFiles } from './tui-image-files.js';
 import { SearchableSelectList } from './components/searchable-select-list.js';
+import { createCommandPalette } from './components/command-palette.js';
 import { searchableSelectListTheme } from './theme.js';
 import { createTuiControlCommands } from './tui-control-commands.js';
 import { TextViewer } from './components/text-viewer.js';
@@ -45,7 +43,6 @@ import {
   type TuiCompactionResult,
   type TuiComposerHistoryItem,
   type TuiEvent,
-  type TuiExportFormat,
   type TuiInboundAttachment,
   type TuiModelChoice,
   type TuiShareRequest,
@@ -127,7 +124,7 @@ import { resolveFdPath } from './tui-fd-path.js';
 import packageJson from '../../package.json' with { type: 'json' };
 import { createTuiComposerHistory } from './composer-history.js';
 import { createSessionActions } from './tui-session-actions.js';
-import { createInitialState, type TuiOptions, type TuiResult, type TuiState } from './tui-types.js';
+import { createInitialState, type TuiOptions, type TuiResult } from './tui-types.js';
 import { createXopcTuiKeybindingsManager } from './tui-keybindings-file.js';
 import { formatTuiStartupText } from './tui-startup-text.js';
 import { filterModelsForCycle, loadScopedModelRefs, saveScopedModelRefs } from './tui-scoped-models.js';
@@ -171,7 +168,6 @@ import {
   markRunRecoveryComplete,
   resetRunStatus,
 } from './tui-run-state.js';
-import { formatActiveRunStatus, formatRunDuration } from './tui-run-status-format.js';
 
 export type { TuiOptions, TuiResult };
 
@@ -184,136 +180,24 @@ export {
   stopTuiSafely,
 } from './tui-lifecycle.js';
 
+import { createActivityStatusController } from './core/activity-status-controller.js';
+import { createComposerDraftController } from './core/composer-draft-controller.js';
+import { createOverlayFocusController } from './core/overlay-focus-controller.js';
+import {
+  assistantMessagePlainText,
+  defaultExportPath,
+  DOUBLE_ESCAPE_WINDOW_MS,
+  formatTuiResumeCommand,
+  isPathSameOrInside,
+  nextThinkLevel,
+  resolveStartupWorkingDirectory,
+  userDisplayContentForAttachments,
+  wrapMarkdownExportAsHtml,
+} from './core/tui-helpers.js';
+
 export { withTuiSuspended } from './tui-suspend.js';
 
-const THINK_LEVEL_CYCLE: ThinkLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'adaptive'];
-
 const log = createLogger('TUI');
-
-function nextThinkLevel(current: string | undefined): ThinkLevel {
-  const c = (current ?? 'medium').toLowerCase();
-  const idx = THINK_LEVEL_CYCLE.indexOf(c as ThinkLevel);
-  const mediumIdx = THINK_LEVEL_CYCLE.indexOf('medium');
-  const base = idx >= 0 ? idx : mediumIdx >= 0 ? mediumIdx : 0;
-  return THINK_LEVEL_CYCLE[(base + 1) % THINK_LEVEL_CYCLE.length]!;
-}
-
-const DOUBLE_ESCAPE_WINDOW_MS = 500;
-
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-function exportExtension(format: TuiExportFormat): string {
-  if (format === 'json') return 'json';
-  if (format === 'markdown') return 'md';
-  return 'html';
-}
-
-function wrapMarkdownExportAsHtml(markdown: string): string {
-  return [
-    '<!doctype html>',
-    '<html>',
-    '<head>',
-    '<meta charset="utf-8">',
-    '<title>xopc session export</title>',
-    '<style>body{font:14px/1.5 system-ui,sans-serif;margin:32px;max-width:960px}pre{white-space:pre-wrap}</style>',
-    '</head>',
-    '<body>',
-    '<pre>',
-    escapeHtml(markdown),
-    '</pre>',
-    '</body>',
-    '</html>',
-    '',
-  ].join('\n');
-}
-
-function defaultExportPath(conversationId: string, format: TuiExportFormat): string {
-  const safeKey = conversationId.replace(/[^a-z0-9_.-]+/gi, '_').replace(/^_+|_+$/g, '') || 'session';
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  return resolve(process.cwd(), `xopc-session-${safeKey}-${stamp}.${exportExtension(format)}`);
-}
-
-function userDisplayContentForAttachments(
-  text: string,
-  attachments: readonly TuiInboundAttachment[] | undefined,
-): string | unknown[] {
-  if (!attachments?.length) return text;
-  const blocks: unknown[] = [];
-  if (text.trim()) {
-    blocks.push({ type: 'text', text });
-  }
-  for (const att of attachments) {
-    if (att.mimeType?.startsWith('image/') || att.type === 'image' || att.type === 'photo') {
-      blocks.push({ type: 'image', name: att.name });
-      continue;
-    }
-    blocks.push({ type: 'file', name: att.name });
-  }
-  return blocks;
-}
-
-function shellQuote(value: string): string {
-  if (/^[A-Za-z0-9_/:@%+=,.-]+$/.test(value)) {
-    return value;
-  }
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-function formatTuiResumeCommand(opts: TuiOptions, conversationId: string): string {
-  const parts = ['xopc', 'tui'];
-  if (opts.local === true) {
-    parts.push('--local');
-  }
-  if (opts.url) {
-    parts.push('--url', shellQuote(opts.url));
-  }
-  parts.push('--session', shellQuote(conversationId));
-  return parts.join(' ');
-}
-
-function isLoopbackGatewayUrl(rawUrl: string): boolean {
-  try {
-    const hostname = new URL(rawUrl).hostname.toLowerCase();
-    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]';
-  } catch {
-    return false;
-  }
-}
-
-function resolveStartupWorkingDirectory(opts: TuiOptions, isLocalMode: boolean): string | undefined {
-  const explicit = opts.workdir?.trim();
-  if (explicit) {
-    return resolve(explicit);
-  }
-  if (opts.useStartupCwd === false || opts.session?.trim()) {
-    return undefined;
-  }
-  const gatewayUrl = opts.url ?? 'http://localhost:3120';
-  if (isLocalMode || isLoopbackGatewayUrl(gatewayUrl)) {
-    return process.cwd();
-  }
-  return undefined;
-}
-
-function isPathSameOrInside(parentDir: string, childDir: string): boolean {
-  const rel = relative(resolve(parentDir), resolve(childDir));
-  return rel === '' || (!!rel && !rel.startsWith('..') && !isAbsolute(rel));
-}
-
-function assistantMessagePlainText(message: AgentMessage): string {
-  const content = (message as { content?: unknown }).content;
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content
-    .map((block) => {
-      if (!block || typeof block !== 'object') return '';
-      const rec = block as { type?: unknown; text?: unknown };
-      return rec.type === 'text' && typeof rec.text === 'string' ? rec.text : '';
-    })
-    .join('');
-}
 
 export async function runTui(opts: TuiOptions): Promise<TuiResult> {
   const stdioFilter = installTuiStdioFilter();
@@ -613,27 +497,20 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
     }
   };
 
-  let composerDrafts: TuiDraftFileStore<{ text: string; attachments: TuiInboundAttachment[] }> | undefined;
-  let composerDraftTimer: ReturnType<typeof setTimeout> | undefined;
-  const saveComposerDraft = () => {
-    if (!composerDrafts) return;
-    try {
-      const text = editor.getText();
-      if (text || pendingImageAttachments.length) composerDrafts.save(state.currentConversationId, { text, attachments: pendingImageAttachments });
-      else composerDrafts.remove(state.currentConversationId);
-    } catch (error) { chatLog.addSystem(`Draft could not be saved: ${String(error)}`); }
-  };
-  const scheduleComposerDraftSave = () => {
-    clearTimeout(composerDraftTimer);
-    composerDraftTimer = setTimeout(saveComposerDraft, 300);
-  };
-  const restoreComposerDraft = () => {
-    if (!composerDrafts || editor.getText() || pendingImageAttachments.length) return;
-    try {
-      const saved = composerDrafts.read(state.currentConversationId);
-      if (saved) { pendingImageAttachments = saved.attachments; editor.setText(saved.text); }
-    } catch (error) { chatLog.addSystem(`Draft could not be restored: ${String(error)}`); }
-  };
+  let composerDraftStoreAttached = false;
+  const draftController = createComposerDraftController({
+    getConversationId: () => state.currentConversationId,
+    getText: () => editor.getText(),
+    setText: (text) => editor.setText(text),
+    getAttachments: () => pendingImageAttachments,
+    setAttachments: (attachments) => {
+      pendingImageAttachments = attachments;
+    },
+    onError: (message) => chatLog.addSystem(message),
+  });
+  const saveComposerDraft = () => draftController.save();
+  const scheduleComposerDraftSave = () => draftController.scheduleSave();
+  const restoreComposerDraft = () => draftController.restore();
 
   const copyDefaultEditorAppHandlers = (target: EditorComponent) => {
     const customEditor = target as unknown as {
@@ -689,64 +566,17 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
     tui.requestRender();
   };
 
-  let activeEditorSelectorClose: (() => void) | null = null;
-  let cancelPendingDialog: (() => void) | undefined;
-  let clarificationDeferred = false;
-
-  const closeEditorSelector = (options?: { deferClarification?: boolean }) => {
-    if (options?.deferClarification && answeringRequest) {
-      clarificationDeferred = true;
-    }
-    const cancel = cancelPendingDialog;
-    cancelPendingDialog = undefined;
-    cancel?.();
-    const close = activeEditorSelectorClose;
-    close?.();
-  };
-
-  const openEditorSelector = (component: Component, focus: Component = component) => {
-    closeEditorSelector({ deferClarification: true });
-    editorContainer.clear();
-    editorContainer.addChild(component);
-    tui.setFocus(focus);
-    tui.requestRender();
-    const close = () => {
-      if (activeEditorSelectorClose !== close) return;
-      activeEditorSelectorClose = null;
-      (component as Component & { dispose?: () => void }).dispose?.();
-      editorContainer.clear();
-      editorContainer.addChild(editor as Component);
-      tui.setFocus(editor as Component);
-      tui.requestRender();
-    };
-    activeEditorSelectorClose = close;
-    return close;
-  };
-
-  const openCommandOverlay = (component: Component, _options?: OverlayOptions): OverlayHandle => {
-    let hidden = false;
-    let closeCurrent = openEditorSelector(component, component);
-    return {
-      hide: () => closeCurrent(),
-      setHidden: (nextHidden: boolean) => {
-        hidden = nextHidden;
-        if (nextHidden) {
-          closeCurrent();
-        } else {
-          closeCurrent = openEditorSelector(component, component);
-        }
-      },
-      isHidden: () => hidden,
-      focus: () => tui.setFocus(component),
-      unfocus: () => tui.setFocus(editor as Component),
-      isFocused: () => false,
-      getBounds: () => undefined,
-    };
-  };
-
-  const closeCommandOverlay = () => {
-    closeEditorSelector();
-  };
+  let answeringRequest: string | undefined;
+  const overlayFocus = createOverlayFocusController({
+    host: tui,
+    editorContainer,
+    getEditor: () => editor as Component,
+    isAnsweringClarification: () => Boolean(answeringRequest),
+  });
+  const closeEditorSelector = overlayFocus.closeEditorSelector;
+  const openEditorSelector = overlayFocus.openEditorSelector;
+  const openCommandOverlay = overlayFocus.openCommandOverlay;
+  const closeCommandOverlay = overlayFocus.closeCommandOverlay;
 
   const slashCommands = getSlashCommands(isLocalMode, keybindings);
   const resourceSlashCommands: SlashCommandDef[] = [];
@@ -919,6 +749,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
     getEditorComponent: () => editorComponentFactory,
     searchWorkspaceFiles: (conversationId, query, options) =>
       client.searchWorkspaceFiles?.(conversationId, query, options) ?? Promise.resolve([]),
+    getSkills: () => startupResources?.skills ?? [],
     getThemeObject: () => theme,
     getAllThemes: getAllExtensionThemes,
     getTheme: getExtensionTheme,
@@ -995,7 +826,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
     },
     setWorkingIndicator: (indicator?: LoaderIndicatorOptions) => {
       extensionWorkingIndicator = indicator;
-      statusLoader?.setIndicator(indicator);
+      activityStatus.setIndicator(indicator);
       renderStatus();
     },
   });
@@ -1003,106 +834,24 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
   editor.setAutocompleteProvider?.(extensionRuntime.autocompleteProvider);
   setEditorExtensionShortcut();
 
-  let statusLoader: Loader | null = null;
-  let statusStartedAt: number | null = null;
-  let lastActivityStatus = '';
-  let elapsedTimerId: ReturnType<typeof setInterval> | null = null;
-  const busyStates = new Set([
-    'sending',
-    'waiting',
-    'awaiting-input',
-    'streaming',
-    'reviewing',
-    'running',
-    'compacting',
-    'stalled',
-    'recovering',
-    'aborting',
-  ]);
-
-  const syncTerminalProgress = () => {
-    if (!tuiSettings.showTerminalProgress) {
-      tui.terminal.setProgress(false);
-      return;
-    }
-    tui.terminal.setProgress(busyStates.has(state.activityStatus));
-  };
-
-  let lastStreamActivityAt = Date.now();
+  const activityStatus = createActivityStatusController({
+    tui,
+    statusContainer,
+    invalidateBottomBar: () => bottomBar.invalidate(),
+    state,
+    showTerminalProgress: () => tuiSettings.showTerminalProgress,
+    getExtensionWorkingOverlay: () => ({
+      visible: extensionWorkingVisible,
+      message: extensionWorkingMessage,
+      indicator: extensionWorkingIndicator,
+    }),
+  });
+  const syncTerminalProgress = activityStatus.syncTerminalProgress;
+  const touchStreamingActivity = activityStatus.touchStreamingActivity;
+  const renderStatus = activityStatus.renderStatus;
+  const setActivityStatus = activityStatus.setActivityStatus;
+  const setConnectionStatus = activityStatus.setConnectionStatus;
   let streamWatchdogId: ReturnType<typeof setInterval> | null = null;
-
-  const touchStreamingActivity = () => {
-    lastStreamActivityAt = Date.now();
-    if (state.activeRunId && state.runStatus.lastActivityAt == null) {
-      state.runStatus = {
-        ...state.runStatus,
-        runId: state.activeRunId,
-        startedAt: state.runStatus.startedAt ?? lastStreamActivityAt,
-        lastActivityAt: lastStreamActivityAt,
-      };
-    }
-  };
-
-  const renderStatus = () => {
-    const isBusy = busyStates.has(state.activityStatus);
-    if (isBusy && extensionWorkingVisible) {
-      if (!statusStartedAt || lastActivityStatus !== state.activityStatus) {
-        statusStartedAt = Date.now();
-      }
-      if (!statusLoader) {
-        statusContainer.clear();
-        statusLoader = new Loader(
-          tui,
-          (spinner) => theme.accent(spinner),
-          (text) => theme.bold(theme.accentSoft(text)),
-          '',
-          extensionWorkingIndicator,
-        );
-        statusContainer.addChild(statusLoader);
-      }
-      const renderLoaderMessage = () => {
-        const activeRunStatus = formatActiveRunStatus(state);
-        if (activeRunStatus) return activeRunStatus;
-        const elapsed = formatRunDuration(Date.now() - statusStartedAt!);
-        const message = state.progressMessage ?? extensionWorkingMessage ?? state.activityStatus;
-        return `${message} (${elapsed})`;
-      };
-      statusLoader.setMessage(`xopc • ${renderLoaderMessage()} | ${state.connectionStatus}`);
-      if (!elapsedTimerId) {
-        elapsedTimerId = setInterval(() => {
-          if (statusStartedAt && statusLoader) {
-            statusLoader.setMessage(`xopc • ${renderLoaderMessage()} | ${state.connectionStatus}`);
-          }
-        }, 1000);
-      }
-    } else {
-      if (!isBusy) {
-        state.progressMessage = null;
-        statusStartedAt = null;
-      }
-      if (elapsedTimerId) {
-        clearInterval(elapsedTimerId);
-        elapsedTimerId = null;
-      }
-      statusLoader?.stop();
-      statusLoader = null;
-      statusContainer.clear();
-    }
-    lastActivityStatus = state.activityStatus;
-    bottomBar.invalidate();
-    syncTerminalProgress();
-    tui.requestRender();
-  };
-
-  const setActivityStatus = (status: string) => {
-    state.activityStatus = status as TuiState['activityStatus'];
-    renderStatus();
-  };
-
-  const setConnectionStatus = (text: string) => {
-    state.connectionStatus = text;
-    renderStatus();
-  };
 
   const updateHeader = () => {
     header.invalidate();
@@ -1134,18 +883,13 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
 
   const requestExit = (options?: { showResumeHint?: boolean }) => {
     if (state.exitRequested) return;
-    clearTimeout(composerDraftTimer);
-    saveComposerDraft();
+    draftController.flushAndDispose();
     state.exitRequested = true;
-    if (elapsedTimerId) {
-      clearInterval(elapsedTimerId);
-      elapsedTimerId = null;
-    }
+    activityStatus.dispose();
     if (streamWatchdogId) {
       clearInterval(streamWatchdogId);
       streamWatchdogId = null;
     }
-    tui.terminal.setProgress(false);
     void (async () => {
       try { await client.stop(); } catch (error) { log.warn({ err: error }, 'TUI backend shutdown failed'); }
       await drainAndStopTuiSafely(tui);
@@ -1186,11 +930,10 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
     sessionVersion,
   } = sessionActions;
   const setSession = async (key: string) => {
-    clearTimeout(composerDraftTimer);
-    saveComposerDraft();
+    draftController.flushAndDispose();
     pendingImageAttachments = [];
     editor.setText('');
-    clearTimeout(composerDraftTimer);
+    draftController.cancelPendingSave();
     closeEditorSelector();
     await changeSession(key);
     restoreComposerDraft();
@@ -1728,7 +1471,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
     })();
   };
 
-  const isAgentBusy = () => state.activeRunId != null || state.isCompacting || busyStates.has(state.activityStatus);
+  const isAgentBusy = () => state.activeRunId != null || state.isCompacting || activityStatus.isBusy();
 
   let editingQueuedInput: { id: string; version: number } | undefined;
 
@@ -1974,6 +1717,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
   };
 
   const uiOverlays = {
+    openCommandPalette: () => {},
     openModelPicker: (_initialSearch?: string) => {},
     openAgentPicker: () => {},
     openReviewLauncher: () => {},
@@ -2046,39 +1790,38 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
   const dialogs = {
     choose: (title: string, options: string[]): Promise<string | undefined> => new Promise((resolveChoice) => {
       const finish = (value?: string) => {
-        cancelPendingDialog = undefined;
+        overlayFocus.setPendingDialogCancel(undefined);
         closeCommandOverlay();
         resolveChoice(value);
       };
       openCommandOverlay(new ExtensionSelectDialog(title, options, { onSelect: finish, onCancel: () => finish() }, keybindings));
-      cancelPendingDialog = () => finish();
+      overlayFocus.setPendingDialogCancel(() => finish());
       tui.requestRender();
     }),
     input: (title: string): Promise<string | undefined> => new Promise((resolveInput) => {
       const finish = (value?: string) => {
-        cancelPendingDialog = undefined;
+        overlayFocus.setPendingDialogCancel(undefined);
         closeCommandOverlay();
         resolveInput(value);
       };
       openCommandOverlay(new ExtensionInputDialog(title, undefined, { onSubmit: finish, onCancel: () => finish() }, keybindings));
-      cancelPendingDialog = () => finish();
+      overlayFocus.setPendingDialogCancel(() => finish());
       tui.requestRender();
     }),
   };
-  let answeringRequest: string | undefined;
   const showPendingClarification = async () => {
     const conversationId = state.currentConversationId;
     try {
       const request = await client.getClarification(conversationId);
       if (!request || conversationId !== state.currentConversationId || answeringRequest === request.id) return;
       answeringRequest = request.id;
-      clarificationDeferred = false;
+      overlayFocus.consumeClarificationDeferred();
       state.progressMessage = request.kind === 'approval' ? 'Waiting for approval' : 'Waiting for your answer';
       if (state.activeRunId) setActivityStatus('awaiting-input');
       try {
         const command = await collectTuiClarification(request, dialogs);
         if (conversationId !== state.currentConversationId) return;
-        if (command.action === 'cancel' && clarificationDeferred) {
+        if (command.action === 'cancel' && overlayFocus.consumeClarificationDeferred()) {
           chatLog.addStatus(theme.dim('Pending prompt deferred. Use /answer to reopen it.'));
           return;
         }
@@ -2086,7 +1829,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
         chatLog.addStatus(command.action === 'cancel' ? 'Question cancelled.' : 'Response submitted.');
       } finally {
         if (answeringRequest === request.id) answeringRequest = undefined;
-        clarificationDeferred = false;
+        overlayFocus.consumeClarificationDeferred();
         if (conversationId === state.currentConversationId) {
           state.progressMessage = null;
           if (state.activeRunId && state.activityStatus === 'awaiting-input') {
@@ -2156,6 +1899,34 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
       try { await withTuiSuspended(tui, () => attachTuiTerminal(client, state.currentConversationId, args.trim())); }
       finally { stdioFilter.resume(); }
       return;
+    }
+    if (name === 'rewind') {
+      return runTuiRewindCommand(args, {
+        client,
+        state,
+        sessionVersion,
+        choose: dialogs.choose,
+        showText: (title, text) => {
+          openCommandOverlay(new TextViewer(title, text, {
+            rows: () => tui.terminal.rows,
+            close: closeCommandOverlay,
+            render: () => tui.requestRender(),
+            keybindings,
+          }));
+          tui.requestRender();
+        },
+        reloadHistory: async () => {
+          await loadSessionHistory();
+          await refreshSessionInfoWithBorder();
+        },
+        restorePrompt: (text) => {
+          editor.setText(text);
+          tui.requestRender();
+        },
+        forkAtRow: async (rowNumber) => {
+          await runExtensionFork(`row-${rowNumber}`, { position: 'at' });
+        },
+      });
     }
     if (name === 'raw') {
       if (args) throw new Error('Usage: /raw');
@@ -2253,6 +2024,8 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
     state,
     chatLog,
     tui,
+    client,
+    refreshSessionInfo: refreshSessionInfoWithBorder,
     isLocalMode,
     runControlCommand,
     abortActive,
@@ -2668,6 +2441,19 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
   });
   defaultEditor.onAction('app.model.cycleForward', () => cycleModel('forward'));
   defaultEditor.onAction('app.model.cycleBackward', () => cycleModel('backward'));
+  uiOverlays.openCommandPalette = () => {
+    const palette = createCommandPalette({
+      commands: [...slashCommands, ...resourceSlashCommands],
+      onExecuteSlashCommand: (name) => {
+        closeCommandOverlay();
+        handleCommand(`/${name}`);
+      },
+      onCancel: closeCommandOverlay,
+    });
+    openCommandOverlay(palette);
+    tui.requestRender();
+  };
+  defaultEditor.onAction('app.palette.open', () => uiOverlays.openCommandPalette());
   defaultEditor.onAction('app.model.select', () => uiOverlays.openModelPicker());
   defaultEditor.onAction('app.session.resume', () => uiOverlays.openSessionPicker());
   defaultEditor.onAction('app.session.tree', showSessionTree);
@@ -2861,8 +2647,9 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
     setConnectionStatus(isLocalMode ? 'local ready' : 'gateway connected');
     touchStreamingActivity();
     void (async () => {
-      if (!composerDrafts) {
-        composerDrafts = new TuiDraftFileStore(await client.getComposerDraftDirectory());
+      if (!composerDraftStoreAttached) {
+        draftController.attachStore(new TuiDraftFileStore(await client.getComposerDraftDirectory()));
+        composerDraftStoreAttached = true;
         restoreComposerDraft();
       }
       if (!startupConversationCreated) {

@@ -9,6 +9,7 @@ import {
 
 /** Application bindings for the terminal work loop. */
 export type XopcTuiAppKeybinding =
+  | 'app.palette.open'
   | 'app.mode.cycle'
   | 'app.response.copy'
   | 'app.history.search'
@@ -59,6 +60,7 @@ export type XopcTuiAppKeybinding =
 
 declare module '@earendil-works/pi-tui' {
   interface Keybindings {
+    'app.palette.open': true;
     'app.mode.cycle': true;
     'app.response.copy': true;
     'app.history.search': true;
@@ -111,6 +113,7 @@ declare module '@earendil-works/pi-tui' {
 
 export const XOPC_TUI_KEYBINDINGS = {
   ...TUI_KEYBINDINGS,
+  'app.palette.open': { defaultKeys: 'alt+k', description: 'Open global command palette' },
   'app.mode.cycle': { defaultKeys: 'shift+tab', description: 'Toggle Default / Plan mode' },
   'app.response.copy': { defaultKeys: 'ctrl+o', description: 'Copy the last assistant response' },
   'app.history.search': { defaultKeys: 'ctrl+r', description: 'Search submitted prompt history' },

@@ -1,5 +1,6 @@
 import type { SessionInteractionPolicy } from '../agent/session/interaction-policy.js';
 import type { TuiBackend } from './tui-backend.js';
+import { formatSubagentTranscript } from './tui-subagent-format.js';
 import type { TuiState } from './tui-types.js';
 
 export interface TuiControlCommandsContext {
@@ -96,7 +97,7 @@ export function createTuiControlCommands(context: TuiControlCommandsContext) {
       const child = children.find(child => child.id === id);
       const action = await context.choose('Subagent', ['Watch output', 'Open transcript', ...(child?.status === 'running' ? ['Steer', 'Stop'] : ['Resume'])]);
       if (!action || !isCurrent()) return;
-      if (action === 'Open transcript') { const transcript = await client.getSubagentTranscript(conversationId, id); if (isCurrent()) context.showText('Child transcript', transcript); return; }
+      if (action === 'Open transcript') { const transcript = await client.getSubagentTranscript(conversationId, id); if (isCurrent()) context.showText('Child transcript', formatSubagentTranscript(transcript)); return; }
       if (action === 'Stop') { await client.stopSubagent(conversationId, id); return; }
       if (action === 'Steer' || action === 'Resume') {
         const text = await context.input?.(`${action} child ${id}`);

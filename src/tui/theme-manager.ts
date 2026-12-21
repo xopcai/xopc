@@ -6,6 +6,7 @@ import chalk from 'chalk';
 
 import { resolveStateDir } from '../config/paths.js';
 import type { SearchableSelectListTheme } from './components/searchable-select-list.js';
+import { highlightTerminalCode, type SyntaxHighlightPalette } from './platform/syntax-highlight.js';
 import darkThemeJson from './theme/dark.json' with { type: 'json' };
 import lightThemeJson from './theme/light.json' with { type: 'json' };
 
@@ -99,8 +100,18 @@ function bg(hex: string) {
   return (text: string) => chalk.bgHex(hex)(text);
 }
 
-function highlightCode(code: string, codeHex: string): string[] {
-  return code.split('\n').map((line) => fg(codeHex)(line));
+function buildSyntaxPalette(palette: ThemePalette, lightMode: boolean): SyntaxHighlightPalette {
+  return {
+    code: palette.code,
+    keyword: palette.accent,
+    string: palette.success,
+    comment: palette.dim,
+    number: lightMode ? '#B45309' : '#E5C07B',
+    accent: palette.accent,
+    success: palette.success,
+    error: palette.error,
+    dim: palette.dim,
+  };
 }
 
 export type ThemeExports = {
@@ -173,7 +184,7 @@ function buildThemeExports(palette: ThemePalette, lightMode: boolean): ThemeExpo
     italic: (text) => chalk.italic(text),
     strikethrough: (text) => chalk.strikethrough(text),
     underline: (text) => chalk.underline(text),
-    highlightCode: (code) => highlightCode(code, palette.code),
+    highlightCode: (code, lang) => highlightTerminalCode(code, lang, buildSyntaxPalette(palette, lightMode)),
   };
 
   const selectListTheme: SelectListTheme = {

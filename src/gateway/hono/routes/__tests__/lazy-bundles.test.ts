@@ -374,12 +374,12 @@ describe('lazy route bundles', () => {
   });
 
   it('maps TUI session controls without capturing neighboring routes', () => {
-    for (const path of ['/api/tui/manage', '/api/tui/side', '/api/tui/sessions/id/search', '/api/tui/sessions/id/jobs/job/resize', '/api/tui/sessions/id/subagents/child/steer', '/api/tui/sessions/id/subagents/child/resume', '/api/tui/sessions/id/subagents/child/transcript', '/api/tui/startup-resources', '/api/tui/diff', '/api/tui/capabilities/skills', '/api/tui/capabilities/mcp', '/api/tui/capabilities/plugins', '/api/tui/sessions/id/policy', '/api/tui/sessions/id/jobs',
+    for (const path of ['/api/tui/manage', '/api/tui/side', '/api/tui/sessions/id/search', '/api/tui/sessions/id/side', '/api/tui/sessions/id/checkpoints', '/api/tui/sessions/id/checkpoints/turn-1/diff', '/api/tui/sessions/id/rewind', '/api/tui/sessions/id/jobs/job/resize', '/api/tui/sessions/id/jobs/job/terminal-ticket', '/api/tui/sessions/id/subagents/child/steer', '/api/tui/sessions/id/subagents/child/resume', '/api/tui/sessions/id/subagents/child/transcript', '/api/tui/startup-resources', '/api/tui/diff', '/api/tui/capabilities/skills', '/api/tui/capabilities/mcp', '/api/tui/capabilities/plugins', '/api/tui/sessions/id/policy', '/api/tui/sessions/id/jobs',
       '/api/tui/sessions/id/jobs/job', '/api/tui/sessions/id/jobs/job/stop', '/api/tui/sessions/id/jobs/job/stdin',
       '/api/tui/sessions/id/subagents', '/api/tui/sessions/id/subagents/child', '/api/tui/sessions/id/subagents/child/stop']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('tui');
     }
-    for (const path of ['/api/tui-other', '/api/tui/diff/extra', '/api/tui/sessions/id/policy/extra', '/api/tui/sessions/id/jobs/job/stop/extra']) {
+    for (const path of ['/api/tui-other', '/api/tui/diff/extra', '/api/tui/sessions/id/policy/extra', '/api/tui/sessions/id/jobs/job/stop/extra', '/api/tui/sessions/id/side/extra', '/api/tui/sessions/id/rewind/extra', '/api/tui/sessions/id/checkpoints/turn-1/restore', '/api/tui/sessions/id/jobs/job/terminal-ticket/extra']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('tui');
     }
   });

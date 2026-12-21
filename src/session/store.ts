@@ -1043,6 +1043,63 @@ export class SessionStore {
     );
   }
 
+  /** Atomically rewind a session transcript to immediately before `targetUserRoundIndex` (0-based). */
+  async rewindToUserRound(
+    key: string,
+    targetUserRoundIndex: number,
+  ): Promise<{
+    removedCount: number;
+    remainingCount: number;
+    removedMessages: AgentMessage[];
+    remainingMessages: AgentMessage[];
+    restoredPrompt?: string;
+  } | null> {
+    if (!Number.isInteger(targetUserRoundIndex) || targetUserRoundIndex < 0) return null;
+    return this.runStoreMutation(key, () =>
+      runSqliteWriteTransaction(() => {
+        requireXopcDatabase();
+        const rows = loadTranscriptRowsForSession(key);
+        const canonicalRows = rows.filter(
+          (row) => !isTranscriptCompactionEntry(row) && !isRuntimeOnlyTranscriptMessage(row),
+        );
+        const range = computeTranscriptUserRoundDeleteRange(canonicalRows, targetUserRoundIndex);
+        if (!range) return null;
+
+        const targetRow = canonicalRows[range.startIndex];
+        const removedRows = canonicalRows.slice(range.startIndex);
+        const remainingRows = canonicalRows.slice(0, range.startIndex);
+        const removedMessages = buildSessionDisplayMessages(removedRows);
+        const remainingMessages = buildSessionDisplayMessages(remainingRows);
+        replaceTranscriptRows(key, remainingRows);
+
+        let restoredPrompt: string | undefined;
+        if (targetRow && typeof targetRow === 'object' && 'content' in targetRow) {
+          const content = (targetRow as { content?: unknown }).content;
+          if (typeof content === 'string') {
+            restoredPrompt = content.trim() || undefined;
+          } else if (Array.isArray(content)) {
+            const joined = content
+              .map((block) => (block && typeof block === 'object' && (block as { type?: unknown }).type === 'text'
+                ? String((block as { text?: unknown }).text ?? '')
+                : ''))
+              .filter(Boolean)
+              .join('\n')
+              .trim();
+            restoredPrompt = joined || undefined;
+          }
+        }
+
+        return {
+          removedCount: removedMessages.length,
+          remainingCount: remainingMessages.length,
+          removedMessages,
+          remainingMessages,
+          restoredPrompt,
+        };
+      }),
+    );
+  }
+
   getWindowStats(messages: AgentMessage[]) {
     return this.window.getStats(messages);
   }

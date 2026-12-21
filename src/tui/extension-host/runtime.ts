@@ -61,7 +61,10 @@ import type { TuiBottomBar } from '../components/tui-bottom-bar.js';
 import type { TuiState } from '../tui-types.js';
 import { theme } from '../theme.js';
 import { getGitBranchCached } from '../tui-git-branch.js';
-import { createTuiFileAutocompleteProvider } from '../tui-file-autocomplete.js';
+import {
+  createTuiFileAutocompleteProvider,
+  createTuiSkillAutocompleteProvider,
+} from '../tui-file-autocomplete.js';
 import { createTuiExtensionHost, invokeTuiExtensionRegistrars } from './host.js';
 import { ChainedAutocompleteProvider, WrappedAutocompleteProvider } from './autocomplete.js';
 import {
@@ -153,6 +156,7 @@ export interface CreateTuiExtensionRuntimeOptions {
     query: string,
     options?: { limit?: number },
   ) => Promise<Array<{ name: string; path: string; isDirectory: boolean }>>;
+  getSkills?: () => readonly string[];
   cwd: string;
   fdPath: string | null;
   openOverlay: (component: Component, options?: OverlayOptions) => OverlayHandle | void;
@@ -216,6 +220,9 @@ export function createTuiExtensionRuntime(
   const autocompleteProviders: TuiAutocompleteProvider[] = [];
   if (opts.searchWorkspaceFiles) {
     autocompleteProviders.push(createTuiFileAutocompleteProvider(opts.searchWorkspaceFiles));
+  }
+  if (opts.getSkills) {
+    autocompleteProviders.push(createTuiSkillAutocompleteProvider(opts.getSkills));
   }
   const baseAutocompleteProviderCount = autocompleteProviders.length;
   const autocompleteProviderFactories: TuiAutocompleteProviderFactory[] = [];

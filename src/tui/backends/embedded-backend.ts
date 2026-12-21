@@ -1,6 +1,7 @@
 import { normalizeClarificationSubmission, type ClarificationResponseCommand } from '@xopcai/gateway-contract';
 import { sessionInputCommandSchema, canonicalSessionCommand } from '@xopcai/gateway-contract';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
+import { isPathSameOrInside } from '../core/tui-helpers.js';
 
 import { commandRegistry } from '../../agent/commands/command-registry.js';
 import { resumeChildRun } from '../../agent/orchestration/child-run-resume.js';
@@ -59,6 +60,12 @@ import type {
   TuiWorkspaceFileSearchEntry,
   TuiStartupProjectResult,
   TuiChatInputState,
+  TuiJobStreamCallbacks,
+  TuiJobStreamSession,
+  TuiProjectStatus,
+  TuiProjectSummary,
+  TuiCreateProjectInput,
+  TuiRewindMode,
 } from '../tui-backend.js';
 import type { SessionInfo } from '../tui-types.js';
 import { sessionMetadataToTuiItem } from '../tui-session-format.js';
@@ -67,7 +74,15 @@ import { buildTuiTranscriptTree, transcriptTreeEntryIdToRowNumber } from '../tui
 import { ChatStreamMapper } from '../../gateway/chat-stream/mapper.js';
 import { collectTuiStartupResources } from '../tui-startup-resources.js';
 import { fuzzySearchWorkspaceFiles } from '../../gateway/workspace-file-search.js';
-import { inferSuggestedProjectDefaultAgentId, ProjectService } from '../../projects/index.js';
+import { inferSuggestedProjectDefaultAgentId, isValidProjectAgentId, normalizeProjectAgentId, ProjectService } from '../../projects/index.js';
+import { TaskRepository } from '../../tasks/index.js';
+import {
+  appendTuiSideChatExchange,
+  buildTuiSidePromptWithHistory,
+  clearTuiSideChatHistory,
+  getTuiSideChatHistory,
+} from '../side-chat-store.js';
+import { getTuiCheckpointDiff, listTuiCheckpoints, rewindTuiSession } from '../rewind-service.js';
 import { getXopcCloudCatalogCoordinator } from '../../providers/xopc-cloud-catalog-coordinator.js';
 import { commitDeliveredChatInput } from '../tui-chat-input-state.js';
 
@@ -84,11 +99,6 @@ interface EmbeddedBackendOptions {
   extensionRegistry?: ExtensionRegistryImpl;
   implicitTrustedWorkspace?: string;
   isWorkspaceTrusted?: (workspaceDir: string) => boolean | null | undefined;
-}
-
-function isPathSameOrInside(parentDir: string, childDir: string): boolean {
-  const rel = relative(resolve(parentDir), resolve(childDir));
-  return rel === '' || (!!rel && !rel.startsWith('..') && !isAbsolute(rel));
 }
 
 function deliveredUserMessageText(event: { type: string; [key: string]: unknown }): string | undefined {
@@ -818,6 +828,142 @@ export class EmbeddedBackend implements TuiBackend {
   async stopJob(conversationId: string, id: string) { await stopTuiJob(conversationId, id); }
   async writeJob(conversationId: string, id: string, text: string) { writeTuiJob(conversationId, id, text); }
 
+  async attachJobStream(
+    conversationId: string,
+    id: string,
+    callbacks: TuiJobStreamCallbacks,
+  ): Promise<TuiJobStreamSession> {
+    const initial = getTuiJob(conversationId, id);
+    if (!initial.tty || initial.status !== 'running') {
+      throw new Error('Attach requires a running job created with tty:true.');
+    }
+    let settled = false;
+    let resolveDone!: () => void;
+    const done = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      unsubscribe?.();
+      unsubscribe = null;
+      resolveDone();
+    };
+    let unsubscribe = commandRegistry().subscribeJob(conversationId, id, (event) => {
+      if (settled) return;
+      if (event.type === 'output') {
+        callbacks.onOutput(event.data, event.offset);
+      } else {
+        callbacks.onExit?.({ status: event.status, exitCode: event.exitCode });
+        finish();
+      }
+    });
+    callbacks.onSnapshot?.({
+      data: initial.aggregatedOutput,
+      offset: initial.outputLength ?? initial.aggregatedOutput.length,
+      cols: initial.cols ?? 100,
+      rows: initial.rows ?? 30,
+      status: initial.status,
+    });
+    if (!unsubscribe) {
+      const latest = getTuiJob(conversationId, id);
+      callbacks.onExit?.({ status: latest.status, exitCode: latest.exitCode });
+      finish();
+    }
+    return {
+      write: (data: string) => { writeTuiJob(conversationId, id, data); },
+      resize: (cols: number, rows: number) => { resizeTuiJob(conversationId, id, cols, rows); },
+      close: finish,
+      done,
+    };
+  }
+
+  async listProjects(options?: { status?: TuiProjectStatus; limit?: number }): Promise<TuiProjectSummary[]> {
+    await this.sessionIndexReady;
+    const projects = new ProjectService();
+    return projects.list({ ...(options?.status ? { status: options.status } : {}), limit: options?.limit ?? 20 }).items;
+  }
+
+  async getProject(idOrSlug: string): Promise<TuiProjectSummary | null> {
+    await this.sessionIndexReady;
+    const projects = new ProjectService();
+    const found = projects.get(idOrSlug) ?? projects.getBySlug(idOrSlug);
+    return found ? projects.getWithDetails(found.id) ?? found : null;
+  }
+
+  async createProject(input: TuiCreateProjectInput): Promise<TuiProjectSummary> {
+    await this.sessionIndexReady;
+    const cfg = this.activeConfig();
+    const explicitAgentId = normalizeProjectAgentId(input.defaultAgentId);
+    if (input.defaultAgentId && !isValidProjectAgentId(cfg, explicitAgentId)) {
+      throw new Error(`Agent not found: ${input.defaultAgentId}`);
+    }
+    const defaultAgentId = explicitAgentId ?? inferSuggestedProjectDefaultAgentId({
+      config: cfg,
+      name: input.name,
+      workspaceRoot: input.workspaceRoot,
+      projectKind: input.projectKind,
+    });
+    return new ProjectService().create({
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
+      ...(defaultAgentId ? { defaultAgentId } : {}),
+      ...(input.projectKind ? { projectKind: input.projectKind } : {}),
+    });
+  }
+
+  async updateProject(
+    projectId: string,
+    patch: { status?: TuiProjectStatus; defaultAgentId?: string | null },
+  ): Promise<TuiProjectSummary> {
+    await this.sessionIndexReady;
+    if (patch.defaultAgentId) {
+      const cfg = this.activeConfig();
+      const normalized = normalizeProjectAgentId(patch.defaultAgentId);
+      if (!normalized || !isValidProjectAgentId(cfg, normalized)) {
+        throw new Error(`Agent not found: ${patch.defaultAgentId}`);
+      }
+      return new ProjectService().update(projectId, { ...patch, defaultAgentId: normalized });
+    }
+    return new ProjectService().update(projectId, patch);
+  }
+
+  async attachSessionProject(conversationId: string, projectId: string): Promise<void> {
+    await this.sessionIndexReady;
+    const draft = this.drafts.read(conversationId);
+    if (draft) {
+      draft.creation.projectId = projectId;
+      this.drafts.save(conversationId, draft);
+      return;
+    }
+    new ProjectService().attachSession(conversationId, projectId);
+  }
+
+  async detachSessionProject(conversationId: string, _projectId: string): Promise<void> {
+    await this.sessionIndexReady;
+    const draft = this.drafts.read(conversationId);
+    if (draft) {
+      draft.creation.projectId = null;
+      this.drafts.save(conversationId, draft);
+      return;
+    }
+    new ProjectService().detachSession(conversationId);
+  }
+
+  async listProjectSessions(projectId: string, limit = 20): Promise<string[]> {
+    await this.sessionIndexReady;
+    return new ProjectService().listConversationIds(projectId, limit);
+  }
+
+  async listProjectTasks(projectId: string, limit = 20): Promise<Array<{ id: string; phase: string; title: string }>> {
+    await this.sessionIndexReady;
+    return new TaskRepository().listByProject(projectId, limit).map((task) => ({
+      id: task.id,
+      phase: task.phase,
+      title: task.title,
+    }));
+  }
+
   async listSessions(options?: { archived?: boolean }): Promise<TuiSessionItem[]> {
     await this.sessionIndexReady;
     const store = this.agent?.sessionStore ?? this.sessionIndex?.getStore();
@@ -1154,11 +1300,68 @@ export class EmbeddedBackend implements TuiBackend {
     };
   }
 
-  async sideQuery(conversationId: string, question: string, options?: { signal?: AbortSignal; onDelta?: (text: string) => void }): Promise<{ text: string; error?: string }> {
+  async sideQuery(
+    conversationId: string,
+    question: string,
+    options?: { signal?: AbortSignal; onDelta?: (text: string) => void; persist?: boolean },
+  ): Promise<{ text: string; error?: string }> {
     const agent = await this.ensureAgent();
     const draft = this.drafts.read(conversationId);
-    return agent.sessionInspector.btwQuery(conversationId, question, { signal: options?.signal, onTextDelta: options?.onDelta,
-      ...(draft ? { agentId: draft.creation.agentId, modelRef: draft.creation.model, includeSessionContext: false } : {}) });
+    const shouldPersist = options?.persist === true;
+    const promptQuestion = shouldPersist
+      ? buildTuiSidePromptWithHistory(getTuiSideChatHistory(conversationId), question)
+      : question;
+    const result = await agent.sessionInspector.btwQuery(conversationId, promptQuestion, {
+      signal: options?.signal,
+      onTextDelta: options?.onDelta,
+      ...(draft ? { agentId: draft.creation.agentId, modelRef: draft.creation.model, includeSessionContext: false } : {}),
+    });
+    if (shouldPersist && !result.error && result.text) {
+      appendTuiSideChatExchange(conversationId, question, result.text);
+    }
+    return result;
+  }
+
+  async getSideHistory(conversationId: string) {
+    await this.sessionIndexReady;
+    return getTuiSideChatHistory(conversationId);
+  }
+
+  async clearSideHistory(conversationId: string): Promise<void> {
+    await this.sessionIndexReady;
+    clearTuiSideChatHistory(conversationId);
+  }
+
+  async listCheckpoints(conversationId: string) {
+    await this.sessionIndexReady;
+    if (this.drafts.read(conversationId) && !getSessionMetadata(conversationId)) return [];
+    const info = await this.getSessionInfo(conversationId);
+    return listTuiCheckpoints(conversationId, info.effectiveWorkspacePath);
+  }
+
+  async getCheckpointDiff(conversationId: string, turnId: string) {
+    await this.sessionIndexReady;
+    const info = await this.getSessionInfo(conversationId);
+    if (!info.effectiveWorkspacePath) throw new Error('Workspace is unavailable.');
+    return getTuiCheckpointDiff(conversationId, info.effectiveWorkspacePath, turnId);
+  }
+
+  async rewindSession(
+    conversationId: string,
+    options: { userRoundIndex: number; turnId?: string; mode: TuiRewindMode },
+  ) {
+    await this.sessionIndexReady;
+    if (!this.sessionIndex) throw new Error('Session store is unavailable.');
+    const info = await this.getSessionInfo(conversationId);
+    return rewindTuiSession({
+      conversationId,
+      workspace: info.effectiveWorkspacePath,
+      sessionIndex: this.sessionIndex,
+      evictSession: (id) => this.agent?.evictSessionAgent?.(id),
+      userRoundIndex: options.userRoundIndex,
+      turnId: options.turnId,
+      mode: options.mode,
+    });
   }
 
   async forkSession(

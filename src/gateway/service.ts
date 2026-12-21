@@ -70,6 +70,7 @@ import { ModelCatalogSyncService } from '../providers/model-catalog-sync-service
 import { getXopcCloudCatalogCoordinator } from '../providers/xopc-cloud-catalog-coordinator.js';
 import { BrowserPreviewRuntime } from '../realtime/browser-preview.js';
 import { RealtimeRuntime } from '../realtime/runtime.js';
+import { TuiTerminalWsGateway } from './tui-terminal-ws.js';
 import { getExposureManager } from '../remote-access/exposure-manager.js';
 import { resolveAgentMainConversationId } from '../routing/agent-session-key.js';
 import { getDefaultAgentId } from '../routing/resolve-route.js';
@@ -298,6 +299,9 @@ export class GatewayService {
     getConfig: () => this.config,
     principalActive: this.isRealtimePrincipalActive,
     emit: (type, payload) => this.emit(type, payload),
+  });
+  readonly tuiTerminalWs = new TuiTerminalWsGateway({
+    isPrincipalActive: this.isRealtimePrincipalActive,
   });
   readonly voiceRealtime: VoiceRealtimeRuntime = createGatewayVoiceRealtimeRuntime({
     getSessionIndex: () => this.sessionIndex,
@@ -1282,6 +1286,7 @@ export class GatewayService {
     }
     this.setupCoordinator.disposeMcpSetup();
     this.desktopPower.dispose();
+    this.tuiTerminalWs.close();
     this.noteRecordingLiveStreams.close();
     this.noteRecordings.close();
     this.managedBrowserLive.close();
