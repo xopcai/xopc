@@ -120,13 +120,6 @@ const SYSTEM_DEFAULT_SUBSCRIPTIONS: ReadonlyArray<{
     coalesceWindowMs: 60_000,
   },
   {
-    idSuffix: 'temporal-meeting',
-    sourcePattern: 'temporal:calendar',
-    eventTypePattern: 'temporal.meeting.upcoming',
-    defaultRoute: 'force_scout',
-    coalesceWindowMs: 0,
-  },
-  {
     idSuffix: 'connector-github',
     sourcePattern: 'composio:github*',
     eventTypePattern: 'connector.*',
@@ -140,20 +133,6 @@ const SYSTEM_DEFAULT_SUBSCRIPTIONS: ReadonlyArray<{
     eventTypePattern: 'connector.*',
     defaultRoute: 'triage',
     coalesceWindowMs: 120_000,
-  },
-  {
-    idSuffix: 'local-folder',
-    sourcePattern: 'local:folder',
-    eventTypePattern: 'local.folder.batch_changed',
-    defaultRoute: 'triage',
-    coalesceWindowMs: 30_000,
-  },
-  {
-    idSuffix: 'local-git',
-    sourcePattern: 'local:git',
-    eventTypePattern: 'local.git.repo_state_changed',
-    defaultRoute: 'triage',
-    coalesceWindowMs: 300_000,
   },
   {
     idSuffix: 'desktop-browser',

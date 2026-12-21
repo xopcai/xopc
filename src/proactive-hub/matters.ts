@@ -23,7 +23,7 @@ export type MatterStatus = 'active' | 'waiting_user' | 'paused' | 'resolved' | '
 export type MatterDeliveryPreference = 'auto' | 'chat' | 'inbox';
 
 export type MatterBinding =
-  | { kind: 'web_url'; watchId: string; url: string; label: string }
+  | { kind: 'web_url'; watchId: string; url: string; label: string; contentHashes?: string[]; lastCheckedAt?: number; lastError?: string }
   | { kind: 'event_source'; subscriptionId: string; sourcePattern: string; eventTypePattern: string; label: string; keyword?: string; sender?: string }
   | { kind: 'web_search'; query: string; label: string }
   | { kind: 'task'; taskId: string; label?: string }
@@ -66,7 +66,7 @@ export interface FollowUpMatter {
 }
 
 export interface MatterEventSourceInput {
-  source: 'gmail' | 'calendar' | 'github' | 'linear' | 'local_folder' | 'local_git' | 'browser' | 'desktop';
+  source: 'gmail' | 'calendar' | 'github' | 'linear' | 'browser' | 'desktop';
   keyword?: string;
   sender?: string;
 }
@@ -76,8 +76,6 @@ const MATTER_EVENT_SOURCE_PRESETS: Record<MatterEventSourceInput['source'], { so
   calendar: { sourcePattern: 'composio:googlecalendar*', eventTypePattern: 'connector.*', label: 'Calendar', coalesceMs: 60_000 },
   github: { sourcePattern: 'composio:github*', eventTypePattern: 'connector.*', label: 'GitHub', coalesceMs: 120_000 },
   linear: { sourcePattern: 'composio:linear*', eventTypePattern: 'connector.*', label: 'Linear', coalesceMs: 120_000 },
-  local_folder: { sourcePattern: 'local:folder', eventTypePattern: 'local.folder.batch_changed', label: 'Local folder', coalesceMs: 30_000 },
-  local_git: { sourcePattern: 'local:git', eventTypePattern: 'local.git.repo_state_changed', label: 'Local Git', coalesceMs: 120_000 },
   browser: { sourcePattern: 'endpoint:browser', eventTypePattern: 'endpoint.browser.*', label: 'Browser', coalesceMs: 120_000 },
   desktop: { sourcePattern: 'endpoint:desktop', eventTypePattern: 'endpoint.desktop.*', label: 'Desktop', coalesceMs: 120_000 },
 };
@@ -138,7 +136,7 @@ function provisionBindings(params: {
 
   for (const rawUrl of (params.urls ?? []).slice(0, 4)) {
     const trimmed = rawUrl.trim();
-    if (!trimmed) continue;
+    if (!trimmed || bindings.some(b => b.kind === 'web_url' && b.url === trimmed)) continue;
     assertUrlSafe(trimmed);
     const blocked = checkWebsiteBlocklist(trimmed, params.blocklist);
     if (blocked) {
@@ -368,7 +366,7 @@ export function patchMatter(
     notifyWhen: nextNotifyWhen,
     deliveryPreference: nextDelivery,
     projectId,
-    urls: patch.addUrls,
+    urls: patch.addUrls?.filter(url => !current.bindings.some(b => b.kind === 'web_url' && b.url === url.trim())),
     eventSources: patch.addEventSources,
     searchQueries: patch.addSearchQueries,
     blocklist: patch.blocklist,
@@ -443,6 +441,7 @@ export function recordMatterInvestigationOutcome(
   ownerId: string,
   matterId: string,
   outcome: {
+    bindings?: MatterBinding[];
     status: MatterStatus;
     logKind: MatterProgressEntry['kind'];
     summary: string;
@@ -466,12 +465,13 @@ export function recordMatterInvestigationOutcome(
 
   const updated: FollowUpMatter = {
     ...current,
+    bindings: outcome.bindings ?? current.bindings,
     status: outcome.status,
     lastCheckedAt: now,
     nextCheckAt: outcome.nextCheckAt,
     lastSummary: outcome.summary.slice(0, 320),
     lastError: outcome.lastError !== undefined ? outcome.lastError : null,
-    errorNotifiedAt: outcome.errorNotifiedAt !== undefined ? outcome.errorNotifiedAt : current.errorNotifiedAt,
+    errorNotifiedAt: outcome.errorNotifiedAt ?? null,
     progressLog: appendLog(current.progressLog, {
       at: now,
       kind: outcome.logKind,

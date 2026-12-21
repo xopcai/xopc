@@ -9,7 +9,7 @@ import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { createFollowUpTool } from '../../agent/tools/follow-up-tool.js';
 import type { AutomationEventEnvelope } from '../../automations/domain/types.js';
 import { ConfigSchema } from '../../config/schema.js';
-import { listProactiveInboxItems } from '../repository.js';
+import { createProactiveSubscription, listProactiveInboxItems } from '../repository.js';
 import { ProactiveHubService } from '../triage-service.js';
 import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
@@ -132,7 +132,7 @@ describe('Phase 1: Unified ProactiveDeliveryGovernor & shared inferred quota', (
     // Provision non-default ownerId ('tenant-alpha-owner') WITHOUT passing ownerId to services!
     const catalog = new AgentCatalogRepository();
     catalog.ensureInitialized();
-    catalog.create({ id: assistantAgentId(ownerId), profile: { name: 'Ada' } }, { ready: true });
+    catalog.create({ id: assistantAgentId(ownerId), enabled: true, profile: { name: 'Ada' } }, { ready: true });
     createConversation(
       { agentId: assistantAgentId(ownerId), sourceChannel: 'webchat', customData: { assistant: true, ownerId } },
       '',
@@ -170,6 +170,11 @@ describe('Phase 1: Unified ProactiveDeliveryGovernor & shared inferred quota', (
       now: () => now,
     });
     personalService.start();
+    // Existing installations may have retained subscriptions for retired event producers.
+    createProactiveSubscription(ownerId, {
+      scopeType: 'global', sourcePattern: 'temporal:calendar', eventTypePattern: 'temporal.meeting.upcoming',
+      matchPredicates: {}, defaultRoute: 'force_scout', coalesceWindowMs: 0, enabled: true,
+    }, 'user_explicit', now);
     hubService.start();
   });
 
@@ -301,8 +306,8 @@ describe('Phase 1: Unified ProactiveDeliveryGovernor & shared inferred quota', (
       origin: { type: 'endpoint', endpointId: 'web-test' },
     });
     claimNextSessionInput(conversationId, runId, inputId);
-    const userEntry = appendTranscriptEntry(conversationId, {
-      role: 'user',
+    const message = {
+      role: 'user' as const,
       turnId: runId,
       content: '今天 10:30 如果还需要我确认赔偿上限就告诉我',
       timestamp: now,
@@ -310,7 +315,8 @@ describe('Phase 1: Unified ProactiveDeliveryGovernor & shared inferred quota', (
         clientMessageId,
         sourceContexts: contextRefs,
       },
-    });
+    };
+    appendTranscriptEntry(conversationId, message);
     const tool = createFollowUpTool({
       getConversationId: () => conversationId,
       getConfig: () => config,

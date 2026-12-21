@@ -69,7 +69,7 @@ describe('ProactiveHub 4-stage funnel and local signal producers', () => {
 
     const catalog = new AgentCatalogRepository();
     catalog.ensureInitialized();
-    catalog.create({ id: assistantAgentId(ownerId), profile: { name: 'Ada' } }, { ready: true });
+    catalog.create({ id: assistantAgentId(ownerId), enabled: true, profile: { name: 'Ada' } }, { ready: true });
     createConversation({ agentId: assistantAgentId(ownerId), sourceChannel: 'webchat', customData: { assistant: true } }, '', conversationId);
     setSessionConfig(conversationId, { fixedModel: true }, dir);
     appendTranscriptEntry(conversationId, { role: 'user', content: '帮我盯一下合同审批和今日重要日程', timestamp: now });
@@ -85,6 +85,15 @@ describe('ProactiveHub 4-stage funnel and local signal producers', () => {
       onConversationEscalated,
       now: () => now,
     });
+    // Existing installations may have retained subscriptions for retired event producers.
+    createProactiveSubscription(ownerId, {
+      scopeType: 'global', sourcePattern: 'temporal:calendar', eventTypePattern: 'temporal.meeting.upcoming',
+      matchPredicates: {}, defaultRoute: 'force_scout', coalesceWindowMs: 0, enabled: true,
+    }, 'user_explicit', now);
+    createProactiveSubscription(ownerId, {
+      scopeType: 'global', sourcePattern: 'local:folder', eventTypePattern: 'local.folder.batch_changed',
+      matchPredicates: {}, defaultRoute: 'triage', coalesceWindowMs: 30_000, enabled: true,
+    }, 'user_explicit', now);
     hub.start();
   });
 

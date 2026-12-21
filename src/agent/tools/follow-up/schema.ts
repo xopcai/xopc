@@ -12,7 +12,7 @@ export const NEGATED_FOLLOW_UP_RE =
   /^(?:请)?(?:不要|别|不用|无需|不必).*(?:跟进|关注|盯|监控|提醒)|^(?:please\s+)?(?:don't|do\s+not|never)\s+(?:follow|watch|monitor|track|remind)/iu;
 
 const EVENT_SOURCES = [
-  'gmail', 'calendar', 'github', 'linear', 'local_folder', 'local_git', 'browser', 'desktop',
+  'gmail', 'calendar', 'github', 'linear', 'browser', 'desktop',
 ] as const;
 
 const EventSourceSchema = Type.Object({
@@ -46,7 +46,7 @@ export const FollowUpSchema = Type.Object({
   deliveryPreference: Type.Optional(Type.Unsafe<'auto' | 'chat' | 'inbox'>(Type.String({ enum: ['auto', 'chat', 'inbox'] }))),
   checkIntervalMinutes: Type.Optional(Type.Integer({ minimum: 15, maximum: 10080, description: 'Check interval in minutes (min 15).' })),
   urls: Type.Optional(Type.Array(Type.String({ maxLength: 2000 }), { maxItems: 4, description: 'Public http/https URLs to monitor.' })),
-  eventSources: Type.Optional(Type.Array(EventSourceSchema, { maxItems: 4, description: 'External/local event sources to bind.' })),
+  eventSources: Type.Optional(Type.Array(EventSourceSchema, { maxItems: 4, description: 'Connector and endpoint event sources to bind.' })),
   searchQueries: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 3, description: 'Read-only web search queries for periodic checks.' })),
   matterStatus: Type.Optional(Type.Unsafe<'active' | 'paused' | 'resolved'>(Type.String({ enum: ['active', 'paused', 'resolved'] }))),
   userNote: Type.Optional(Type.String({ maxLength: 600, description: 'Note or context update for the matter timeline.' })),
