@@ -5,7 +5,7 @@ const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock('@/lib/fetch', () => ({ apiFetch }));
 vi.mock('@/lib/url', () => ({ apiUrl: (path: string) => path }));
 
-import { deleteWorkspaceFile, resolveWorkspaceFileReference, uploadWorkspaceFile } from '../workspace-api';
+import { clearWorkspaceSpaceCache, deleteWorkspaceFile, resolveWorkspaceFileReference, uploadWorkspaceFile } from '../workspace-api';
 
 const space = {
   id: 'space-1', title: 'Project', kind: 'workspace', bindings: [{ kind: 'project', id: 'project one' }], writable: true,
@@ -16,7 +16,10 @@ const resource = {
 };
 
 describe('resolveWorkspaceFileReference', () => {
-  beforeEach(() => apiFetch.mockReset());
+  beforeEach(() => {
+    clearWorkspaceSpaceCache();
+    apiFetch.mockReset();
+  });
 
   it('resolves a project path through its managed file space', async () => {
     apiFetch
