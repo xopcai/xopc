@@ -203,7 +203,7 @@ describe('Harness zero-LLM & context budget guardrails', () => {
       agentId: 'analyst',
       conversationId: workerChat.key,
     });
-    const coordinator = TaskRunCoordinator.start({
+    const startWorkerTurn = () => TaskRunCoordinator.start({
       runId: run.id,
       fallbackObjective: '统计 Q3 各渠道核心转化率并列出异常波动',
       context: {
@@ -217,6 +217,7 @@ describe('Harness zero-LLM & context budget guardrails', () => {
       },
     })!;
 
+    startWorkerTurn();
     const board = new TaskCollaborationRepository();
     const decisionService = new TaskMainUpdateDecisionService();
     const routineProgress = board.append({
@@ -239,7 +240,7 @@ describe('Harness zero-LLM & context budget guardrails', () => {
 
     // 6. Direct completion + deterministic result delivery -> 0 LLM calls
     const verifiedOutput = 'Q3 自然搜索转化率 4.8%，付费社交 2.1%（8 月中旬因落地页改版波动 -19%），已排除内部测试流量。';
-    coordinator.finalize({
+    startWorkerTurn().finalize({
       status: 'succeeded',
       summary: verifiedOutput,
       assistantText: verifiedOutput,
