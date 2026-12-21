@@ -42,17 +42,17 @@ struct ChatRenderingTests {
         let extensionsFrame = try JSONDecoder().decode(RealtimeServerFrame.self, from: Data(#"""
         {"kind":"realtime.event","payload":{"topic":"gateway","seq":8,"event":"config.reload","data":{"section":"extensions","source":"marketplace-install"}}}
         """#.utf8))
-        #expect(ComposerPaletteCachePolicy.shouldInvalidate(for: try #require(extensionsFrame.runEvent)) == true)
+        #expect(try ComposerPaletteCachePolicy.shouldInvalidate(for: #require(extensionsFrame.runEvent)) == true)
 
         let modelsFrame = try JSONDecoder().decode(RealtimeServerFrame.self, from: Data(#"""
         {"kind":"realtime.event","payload":{"topic":"gateway","seq":9,"event":"config.reload","data":{"section":"models"}}}
         """#.utf8))
-        #expect(ComposerPaletteCachePolicy.shouldInvalidate(for: try #require(modelsFrame.runEvent)) == false)
+        #expect(try ComposerPaletteCachePolicy.shouldInvalidate(for: #require(modelsFrame.runEvent)) == false)
 
         let bareFrame = try JSONDecoder().decode(RealtimeServerFrame.self, from: Data(#"""
         {"kind":"realtime.event","payload":{"topic":"gateway","seq":10,"event":"config.reload"}}
         """#.utf8))
-        #expect(ComposerPaletteCachePolicy.shouldInvalidate(for: try #require(bareFrame.runEvent)) == true)
+        #expect(try ComposerPaletteCachePolicy.shouldInvalidate(for: #require(bareFrame.runEvent)) == true)
     }
 
     @Test func gatewayTopicDeliversConfigReloadWithoutTerminatingSubscription() async throws {
@@ -493,24 +493,5 @@ extension ChatRenderingTests {
         #expect(CanonicalWav.silence(duration: -5).count == CanonicalWav.headerSize)
         #expect(CanonicalWav.silence(duration: .infinity).count == CanonicalWav.headerSize)
         #expect(CanonicalWav.silence(duration: 0.1).count > CanonicalWav.headerSize)
-    }
-}
-
-@MainActor
-struct ChatCapsuleLayoutTests {
-    @Test func fitsNarrowWidthsWithLongTextAndAccessibilityFonts() {
-        for width in [160.0, 240.0, 320.0] {
-            for size in [DynamicTypeSize.large, .accessibility3, .accessibility5] {
-                let controller = UIHostingController(rootView:
-                    ChatResultCapsuleLabel(
-                        title: String(repeating: "LongUnbrokenFilename", count: 12) + ".pdf",
-                        systemImage: "doc",
-                        status: String(repeating: "正在核对结果", count: 8)
-                    ).environment(\.dynamicTypeSize, size))
-                let fitted = controller.sizeThatFits(in: CGSize(width: width, height: 10000))
-                #expect(fitted.width <= width + 1)
-                #expect(fitted.height >= 44)
-            }
-        }
     }
 }

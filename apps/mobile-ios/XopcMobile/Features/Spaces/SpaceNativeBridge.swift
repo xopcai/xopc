@@ -216,11 +216,7 @@ extension SpaceNativeBridge {
         case "context.getMemorySlice":
             await handleLivingSpaceRequest(requestId: requestId, method: method, params: params)
         case "storage.get", "storage.set", "storage.remove", "storage.keys":
-            do {
-                try handleStorageRequest(requestId: requestId, method: method, params: params)
-            } catch {
-                sendError(requestId: requestId, code: 4004, message: error.localizedDescription)
-            }
+            respondToStorageRequest(requestId: requestId, method: method, params: params)
         case "ui.reviewPermissions", "automation.reviewProposal", "apps.reviewRequest":
             await handleApprovalRequest(requestId: requestId, method: method, params: params)
         case "capability.describe", "capability.call":
@@ -231,6 +227,14 @@ extension SpaceNativeBridge {
             await handlePickImageRequest(requestId: requestId, params: params)
         default:
             sendError(requestId: requestId, code: 4003, message: "Unsupported method '\(method)' on iOS bridge")
+        }
+    }
+
+    private func respondToStorageRequest(requestId: String, method: String, params: [String: Any]) {
+        do {
+            try handleStorageRequest(requestId: requestId, method: method, params: params)
+        } catch {
+            sendError(requestId: requestId, code: 4004, message: error.localizedDescription)
         }
     }
 

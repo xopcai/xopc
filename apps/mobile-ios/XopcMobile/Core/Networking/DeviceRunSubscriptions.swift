@@ -270,8 +270,10 @@ struct DeviceRunSubscriptions: Sendable {
             observer.continuation.finish(throwing: error)
         }
     }
+}
 
-    private static func extractTopic(fromErrorMessage message: String) -> String? {
+private extension DeviceRunSubscriptions {
+    static func extractTopic(fromErrorMessage message: String) -> String? {
         let prefix = "Topic is not available: "
         guard message.hasPrefix(prefix) else { return nil }
         let candidate = String(message.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
