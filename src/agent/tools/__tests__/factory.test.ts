@@ -58,11 +58,10 @@ describe('AgentToolsFactory', () => {
     const coderTools = factory.createAllTools({ agentId: 'coder' });
     expect(getXopcToolMetadata(coderTools.find(tool => tool.name === 'worktree_delivery')!)?.exposure).not.toBe('deferred');
     expect(getXopcToolMetadata(tools.find(tool => tool.name === 'worktree_delivery')!)?.exposure).toBe('deferred');
-    const all = tools.reduce((sum, tool) => sum + JSON.stringify(tool.parameters).length, 0);
     const eager = tools.filter(tool => getXopcToolMetadata(tool)?.exposure !== 'deferred')
       .reduce((sum, tool) => sum + JSON.stringify(tool.parameters).length, 0);
-    // Eager schemas stay a bounded fraction of total tool schemas (compact `browser` schema reduced deferred total).
-    expect(eager).toBeLessThan(all * 0.55);
+    // Bound the schemas loaded eagerly regardless of changes to deferred tools.
+    expect(eager).toBeLessThanOrEqual(12_000);
     expect(factory.createCoreTools({ disabledTools: new Set(['web_search']) }).some(tool => tool.name === 'web_search')).toBe(false);
   });
 
