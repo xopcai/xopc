@@ -4,8 +4,6 @@ import { isXopcDatabaseOpen } from '../storage/sqlite/index.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import { claimLearningJob, enqueueConversationLearning, failLearningJob, renewLearningLease, type LearningJob } from './repository.js';
-import { learnTaskReceipts } from './task-receipts.js';
-import { pruneSourceRetention, recoverKnowledgeIndexes, recoverSourceLearning, runSourceLearning } from './source-learning.js';
 import { learningRoleSql, OWNER_LEARNING_SESSION_SQL } from './transcript-source.js';
 
 const log = createLogger('MemoryLearning');
@@ -14,7 +12,7 @@ export class MemoryLearningService {
   private timer?: NodeJS.Timeout;
   private running = false;
   private stopped = false;
-  private lastRetentionSweep = 0;
+
   constructor(private readonly options: {
     getConfig: () => Config | undefined;
     workspaceForSession: (id: string) => string;
@@ -46,13 +44,6 @@ export class MemoryLearningService {
     if (this.stopped || this.running || !config || !isXopcDatabaseOpen()) return;
     this.running = true;
     try {
-      if (Date.now() - this.lastRetentionSweep >= 3_600_000) {
-        pruneSourceRetention(config);
-        this.lastRetentionSweep = Date.now();
-      }
-      learnTaskReceipts(config, this.options.workspaceForSession);
-      await recoverKnowledgeIndexes(config);
-      recoverSourceLearning(config);
       const sessions = getSqliteDatabase().prepare(`SELECT s.conversation_id FROM sessions s
         LEFT JOIN session_config cfg ON cfg.conversation_id = s.conversation_id
         WHERE s.updated_at >= ? AND COALESCE(cfg.user_context_mode, 'enabled') = 'enabled'
@@ -63,29 +54,36 @@ export class MemoryLearningService {
         ORDER BY COALESCE((SELECT MAX(j.updated_at) FROM memory_learning_jobs j
           WHERE j.conversation_id = s.conversation_id), 0), s.updated_at DESC LIMIT 200`)
         .all(Date.now() - 30 * 86_400_000) as Array<{ conversation_id: string }>;
-      for (const session of sessions) enqueueConversationLearning(config, session.conversation_id,
-        this.options.workspaceForSession(session.conversation_id));
+      for (const session of sessions) {
+        enqueueConversationLearning(config, session.conversation_id, this.options.workspaceForSession(session.conversation_id));
+      }
+
       const dayStart = Date.now() - (Date.now() % 86_400_000);
       const batches = getSqliteDatabase().prepare(`SELECT COUNT(*) AS n FROM context_extraction_runs
         WHERE extractor_id IN ('transcript-synthesis', 'source-work-synthesis') AND started_at >= ?`).get(dayStart) as { n: number };
       const remaining = Math.max(0, (config.userContext.knowledgeMemory.learning?.maxDailyBatches ?? 100) - batches.n);
+
       for (let n = 0; n < Math.min(3, remaining) && !this.stopped; n += 1) {
-        if (n === 2 && await runSourceLearning(this.options.getConfig)) continue;
         const job = claimLearningJob();
-        if (!job) { await runSourceLearning(this.options.getConfig); break; }
+        if (!job) break;
         const renew = setInterval(() => {
           try { renewLearningLease(job); } catch { clearInterval(renew); }
         }, 30_000);
         renew.unref();
-        try { await this.options.execute(job); }
-        catch (err) {
+        try {
+          await this.options.execute(job);
+        } catch (err) {
           failLearningJob(job, 'extraction_failed');
           log.warn({ err, jobId: job.job_id, conversationId: job.conversation_id, phase: 'extract', attempts: job.attempts },
             job.attempts >= 3 ? 'Memory learning failed; retry limit reached' : 'Memory learning failed; retry queued');
-        } finally { clearInterval(renew); }
+        } finally {
+          clearInterval(renew);
+        }
       }
     } catch (err) {
       log.warn({ err, phase: 'recover' }, 'Memory learning recovery failed');
-    } finally { this.running = false; }
+    } finally {
+      this.running = false;
+    }
   }
 }

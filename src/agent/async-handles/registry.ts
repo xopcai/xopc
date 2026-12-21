@@ -394,7 +394,7 @@ export class AsyncHandleRegistry {
   }
 
   /**
-   * Mark handle(s) as actively awaited by an external consumer (such as `managed_job wait`)
+   * Mark handle(s) as actively awaited by an external consumer (such as `exec_command` `action="wait"`)
    * so completion wakeup is suppressed while the consumer receives the result directly.
    * If a handle settles while held and is released without acknowledgement, wakeup flushes.
    */

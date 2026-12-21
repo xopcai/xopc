@@ -6,7 +6,7 @@ const DISCOVERY_TOOLS = [
   'web_search', 'web_fetch', 'browser_use', 'read_file', 'write_file', 'exec_command',
   'apply_patch', 'list_dir', 'grep', 'find', 'publish_artifacts', 'skill_view',
   'session_search', 'memory_search',
-  'image', 'image_generation', 'read_media', 'automation', 'xopc_use',
+  'image_generation', 'automation', 'xopc_use',
   'tool_search', 'xopc_tool_describe', 'xopc_tool_execute', 'send_message', 'text_to_speech',
 ] as const;
 

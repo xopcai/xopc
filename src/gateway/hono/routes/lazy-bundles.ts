@@ -177,16 +177,11 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     samplePaths: [
       '/api/self-config/inspect',
       '/api/self-config/changes/chg-1/rollback',
-      '/api/setup/models',
     ],
     match: anyOfMatchers(
       exactPaths(
         '/api/self-config/inspect',
         '/api/self-config/changes',
-        '/api/setup/models',
-        '/api/setup/web_search',
-        '/api/setup/voice',
-        '/api/setup/channels',
       ),
       resourceSubpaths('/api/self-config/changes', ['rollback']),
     ),

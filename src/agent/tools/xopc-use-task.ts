@@ -13,7 +13,7 @@ import {
   type TaskPriority,
 } from '@xopcai/gateway-contract';
 
-import { normalizeSpecialistRequirements } from '../../agent-matching/schema.js';
+import { normalizeSpecialistRequirements } from '@xopcai/gateway-contract';
 import type { CapabilityContext, CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
 import { isAssistantConversation } from '../../assistant/repository.js';
 import { resolveProjectAgentId } from '../../projects/index.js';

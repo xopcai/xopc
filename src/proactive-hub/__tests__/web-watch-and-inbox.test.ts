@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { createFollowUpTool } from '../../agent/tools/follow-up-tool.js';
 import { createInboxTool } from '../../agent/tools/inbox-tool.js';
-import type { AutomationEvent } from '../../automations/domain/types.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { createHonoApp } from '../../gateway/hono/app.js';
 import type { GatewayService } from '../../gateway/service.js';
@@ -27,15 +26,8 @@ import {
   saveProactiveItem,
 } from '../repository.js';
 import { ProactiveHubService } from '../triage-service.js';
-import {
-  createOrReuseWebWatch,
-  getWebWatch,
-  listWebWatches,
-  normalizeWebWatchText,
-  WebWatchSignalProducer,
-} from '../web-watch.js';
 
-describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Tool', () => {
+describe('Unified FollowUpMatter Loop and personal_inbox Tool', () => {
   let dir: string;
   let now: number;
   const ownerId = 'local-owner';
@@ -73,17 +65,6 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
   });
 
   it('runs a complete multi-source FollowUpMatter loop: silent timeline check -> actionable draft to Inbox & Chat -> resolved with cascading binding cleanup', async () => {
-    let html = '<html><head><title>陶艺工作坊报名</title></head><body><p>周日 15:00 场次：已满</p></body></html>';
-    const emitted: AutomationEvent[] = [];
-    const fetchPage = vi.fn(async (url: string) => ({ text: html, contentType: 'text/html; charset=utf-8', url }));
-    const webWatchProducer = new WebWatchSignalProducer({
-      ownerId,
-      getConfig: () => config,
-      ingestEvent: event => emitted.push(event),
-      fetchPage,
-      now: () => now,
-    });
-
     const { matter } = createOrReuseMatter({
       ownerId,
       conversationId,
@@ -100,7 +81,6 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
     expect(matter.bindings).toHaveLength(3);
     const webBinding = matter.bindings.find(b => b.kind === 'web_url')!;
     const subBinding = matter.bindings.find(b => b.kind === 'event_source')!;
-    expect(getWebWatch(ownerId, webBinding.watchId)?.enabled).toBe(true);
     expect(listProactiveSubscriptions(ownerId).find(s => s.id === subBinding.subscriptionId)?.enabled).toBe(true);
 
     const runWebSearch = vi.fn().mockResolvedValue('1. 城西手作陶艺社 周六 14:00 尚余 3 席');
@@ -110,7 +90,6 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
       ownerId,
       getConfig: () => config,
       isConversationAvailable: () => true,
-      webWatchProducer,
       runWebSearch,
       callModel,
       onChatMessageDelivered,
@@ -132,7 +111,6 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
 
     // Pass 2: Page updates -> contact_with_action produces Inbox draft + Chat message + waiting_user
     now += 45 * 60_000;
-    html = '<html><head><title>陶艺工作坊报名</title></head><body><p>周日 15:00 场次：补位开放（余 2 席）</p></body></html>';
     callModel.mockResolvedValueOnce(JSON.stringify({
       decision: 'contact_with_action',
       statusSummary: '周日 15:00 陶艺场次放出 2 个补位名额！',
@@ -151,7 +129,7 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
     expect(onChatMessageDelivered).toHaveBeenCalledTimes(1);
     expect(listProactiveInboxItems(ownerId, { now }).some(i => i.title === '周末陶艺工作坊补位')).toBe(true);
 
-    // Pass 3: Goal met -> resolved cascades and disables ALL paired web watches & subscriptions
+    // Pass 3: Goal met -> resolved cascades and disables subscriptions
     now += 30 * 60_000;
     callModel.mockResolvedValueOnce(JSON.stringify({
       decision: 'resolved',
@@ -162,37 +140,23 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
     const resolvedMatter = await investigator.checkNow(matter.id, ownerId);
     expect(resolvedMatter.status).toBe('resolved');
     expect(resolvedMatter.nextCheckAt).toBeNull();
-    expect(getWebWatch(ownerId, webBinding.watchId)?.enabled).toBe(false);
     expect(listProactiveSubscriptions(ownerId).find(s => s.id === subBinding.subscriptionId)?.enabled).toBe(false);
   });
 
   it('serves authenticated Matter REST endpoints (/following, /matters/:id, /check, PATCH, DELETE) and blocks SSRF URLs', async () => {
-    expect(() => createOrReuseWebWatch({
+    expect(() => createOrReuseMatter({
       ownerId,
-      url: 'http://169.254.169.254/latest/meta-data/',
-      condition: 'any change',
-    }, now)).toThrow(/Unsafe URL blocked/i);
+      conversationId,
+      title: 'SSRF check',
+      goal: 'Should reject metadata IP',
+      notifyWhen: 'any change',
+      urls: ['http://169.254.169.254/latest/meta-data/'],
+    }, now)).toThrow(/Unsafe URL blocked|private|blocked|SSRF/i);
 
-    const emitted: AutomationEvent[] = [];
-    const fetchPage = vi.fn(async (url: string) => ({
-      text: '<html><head><title>Release Notes</title></head><body><script>var t=1;</script><p>v2.0 released</p></body></html>',
-      contentType: 'text/html',
-      url,
-    }));
-    expect(normalizeWebWatchText('<script>x</script><p>Hello</p>', 'text/html').text).toBe('Hello');
-
-    const webWatchProducer = new WebWatchSignalProducer({
-      ownerId,
-      getConfig: () => config,
-      ingestEvent: event => emitted.push(event),
-      fetchPage,
-      now: () => now,
-    });
     const investigator = new MatterInvestigatorService({
       ownerId,
       getConfig: () => config,
       isConversationAvailable: () => true,
-      webWatchProducer,
       callModel: vi.fn().mockResolvedValue(JSON.stringify({
         decision: 'silent_update',
         statusSummary: '已检查 Release Notes，目前版本为 v2.0。',
@@ -228,7 +192,6 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
       ownerId,
       getConfig: () => config,
       isConversationAvailable: () => true,
-      webWatchProducer,
       callModel: vi.fn().mockResolvedValue(JSON.stringify({
         decision: 'silent_update',
         statusSummary: '已检查 Release Notes，尚未看到 v2.1。',
@@ -276,7 +239,6 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
       });
       expect(delRes.status).toBe(200);
       expect(listMatters(ownerId, { includeClosed: true })).toHaveLength(0);
-      expect(listWebWatches(ownerId)).toHaveLength(0);
     } finally {
       server.close();
     }

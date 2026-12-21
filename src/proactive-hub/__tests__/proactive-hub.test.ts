@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
-import type { AutomationEvent, AutomationEventEnvelope } from '../../automations/domain/types.js';
+import type { AutomationEventEnvelope } from '../../automations/domain/types.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { getProactivitySettings, patchProactivitySettings, reserveModelCall } from '../proactivity/repository.js';
 import { assistantAgentId, assistantConversationId } from '../../assistant/repository.js';
@@ -14,7 +14,6 @@ import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
-import { LocalEnvironmentSignalProducer } from '../local-signals.js';
 import {
   createProactiveSubscription,
   getProactiveHubMetrics,
@@ -354,45 +353,6 @@ describe('ProactiveHub 4-stage funnel and local signal producers', () => {
       'proactive.fast_triage', 'proactive.readonly_scout',
     ]);
     expect(getProactiveHubMetrics(ownerId, now).bufferingSignals).toBe(0);
-  });
-
-  it('scans authorized local folders and Git HEAD changes while ignoring baseline files and node_modules', () => {
-    const watchedRoot = join(dir, 'watched-project');
-    mkdirSync(join(watchedRoot, 'node_modules', 'pkg'), { recursive: true });
-    mkdirSync(join(watchedRoot, '.git', 'refs', 'heads'), { recursive: true });
-    writeFileSync(join(watchedRoot, '.git', 'HEAD'), 'ref: refs/heads/main\n');
-    writeFileSync(join(watchedRoot, '.git', 'refs', 'heads', 'main'), '1111111111111111111111111111111111111111\n');
-    writeFileSync(join(watchedRoot, 'README.md'), '# Baseline\n');
-    writeFileSync(join(watchedRoot, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1;\n');
-
-    const emitted: AutomationEvent[] = [];
-    const producer = new LocalEnvironmentSignalProducer({
-      ingestEvent: ev => emitted.push(ev),
-      extraFolders: () => [{ id: 'proj-folder', path: watchedRoot, label: 'Watched Project', projectId: 'proj-1' }],
-      now: () => now,
-    });
-
-    // First scan baselines silently without emitting historical noise
-    expect(producer.scanOnce()).toBe(0);
-    expect(emitted).toHaveLength(0);
-
-    // Noise changes inside node_modules or .DS_Store should emit nothing
-    writeFileSync(join(watchedRoot, 'node_modules', 'pkg', 'index.js'), 'module.exports = 2;\n');
-    writeFileSync(join(watchedRoot, '.DS_Store'), 'noise');
-    expect(producer.scanOnce()).toBe(0);
-
-    // Real file addition + Git commit change emits both folder and git events
-    writeFileSync(join(watchedRoot, 'proposal-q4.md'), '## New Proposal\n');
-    writeFileSync(join(watchedRoot, '.git', 'refs', 'heads', 'main'), '2222222222222222222222222222222222222222\n');
-    expect(producer.scanOnce()).toBe(2);
-    expect(emitted.map(e => e.type)).toEqual([
-      'local.folder.batch_changed',
-      'local.git.repo_state_changed',
-    ]);
-    expect(emitted[0]?.payload).toMatchObject({
-      folderId: 'proj-folder',
-      addedFiles: ['proposal-q4.md'],
-    });
   });
 
   it('drops internal tasks/projects events at Gate 1 with zero coalesced signals and disables fuzzy thread-subject matching', async () => {

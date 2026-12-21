@@ -3,23 +3,20 @@ import { constants } from 'node:fs';
 import { open, lstat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { extname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 
 import AdmZip from 'adm-zip';
 import { DOMParser } from 'linkedom';
 import * as XLSX from 'xlsx';
 
-import {
-  markResultDocumentFailed,
-  markResultDocumentUnsupported,
-  ownsResultDocumentLease,
-  persistExtractedResultDocument,
-} from './result-document-repository.js';
-
 export interface ResultSection { id: string; title: string; offset: number; length: number; locator: Record<string, unknown> }
-export interface ResultPreparation {
-  database: string; documentId: string; lease: string; file?: string; expectedSha256?: string; title: string; mimeType?: string; text?: string;
+export interface ResultExtractionInput {
+  file?: string;
+  expectedSha256?: string;
+  title: string;
+  mimeType?: string;
+  text?: string;
 }
+
 const MAX_CHARS = 16 * 1024 * 1024;
 const MAX_BYTES = 50 * 1024 * 1024;
 export const RESULT_PARSER_VERSION = 2;
@@ -27,8 +24,8 @@ const require = createRequire(import.meta.url);
 function charLength(text: string): number { let count = 0; for (const _char of text) count++; return count; }
 export const resultFingerprint = (value: { size: number; mtimeMs: number; ctimeMs: number }) => `${value.size}:${value.mtimeMs}:${value.ctimeMs}`;
 
-/** Runs only in a bounded background worker. No document code or macros are executed. */
-export async function extractResult(input: Pick<ResultPreparation, 'file' | 'title' | 'mimeType' | 'text' | 'expectedSha256'>) {
+/** Pure document/text extractor used by Space indexing and direct task result reads. No macros or code are executed. */
+export async function extractResult(input: ResultExtractionInput) {
   const units: Array<{ title: string; text: string; locator: Record<string, unknown> }> = [];
   const limitations: string[] = [];
   let bytes: Buffer;
@@ -52,7 +49,9 @@ export async function extractResult(input: Pick<ResultPreparation, 'file' | 'tit
     } finally { await handle.close(); }
     if (resultFingerprint(await lstat(input.file)) !== fingerprint) throw new Error('Result changed during preparation');
   } else bytes = Buffer.from(input.text ?? '', 'utf8');
-  if (input.expectedSha256 && createHash('sha256').update(bytes).digest('hex') !== input.expectedSha256) throw new Error('Published bytes differ from the immutable result revision');
+  if (input.expectedSha256 && createHash('sha256').update(bytes).digest('hex') !== input.expectedSha256) {
+    throw new Error('Published bytes differ from the immutable result revision');
+  }
   const extension = extname(input.title).toLowerCase();
   const add = (title: string, text: string, locator: Record<string, unknown>) => units.push({ title, text, locator });
   const plain = input.text !== undefined || input.mimeType?.startsWith('text/')
@@ -74,7 +73,6 @@ export async function extractResult(input: Pick<ResultPreparation, 'file' | 'tit
       }
     }
   } else if (extension === '.pdf' || input.mimeType === 'application/pdf') {
-    // Use Node's loader so PDF.js can load its native canvas dependency from a tsx worker.
     const { getDocument } = require('pdfjs-dist/legacy/build/pdf.mjs') as typeof import('pdfjs-dist');
     const task = getDocument({ data: new Uint8Array(bytes), useSystemFonts: false, stopAtErrors: true });
     const pdf = await task.promise;
@@ -124,41 +122,15 @@ export async function extractResult(input: Pick<ResultPreparation, 'file' | 'tit
     sections.push({ id: String(index + 1), title: unit.title.slice(0, 200), offset, length, locator: unit.locator });
     offset += length;
     text += unit.text;
-    // Plain-text sections are exact contiguous slices; document units use a separating newline.
     if (!plain && index < units.length - 1) { text += '\n'; offset++; }
   }
   if (!text.trim()) return { unsupported: true as const, reason: 'No readable text was extracted; visual or OCR analysis may be required.' };
-  return { unsupported: false as const, text, sections, limitations, fingerprint,
-    revision: createHash('sha256').update(bytes).update(`parser:${RESULT_PARSER_VERSION}`).digest('hex') };
-}
-
-export async function prepareResultDocument(input: ResultPreparation): Promise<void> {
-  const db = new DatabaseSync(input.database);
-  db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 1000');
-  try {
-    const value = await extractResult(input);
-    if (!ownsResultDocumentLease(db, input.documentId, input.lease)) return;
-    if (value.unsupported) {
-      markResultDocumentUnsupported(db, input.documentId, input.lease, value.reason);
-      return;
-    }
-    // Small transactions bound contention with foreground writes; partial indexes are never served.
-    persistExtractedResultDocument(db, {
-      documentId: input.documentId,
-      lease: input.lease,
-      revision: value.revision,
-      text: value.text,
-      sections: value.sections,
-      limitations: value.limitations,
-      fingerprint: value.fingerprint,
-      charLength,
-    });
-  } catch (error) {
-    markResultDocumentFailed(
-      db,
-      input.documentId,
-      input.lease,
-      (error instanceof Error ? error.message : String(error)).slice(0, 500),
-    );
-  } finally { db.close(); }
+  return {
+    unsupported: false as const,
+    text,
+    sections,
+    limitations,
+    fingerprint,
+    revision: createHash('sha256').update(bytes).update(`parser:${RESULT_PARSER_VERSION}`).digest('hex'),
+  };
 }

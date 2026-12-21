@@ -19,7 +19,7 @@ import type { MatterInvestigatorService, ProactiveHubService } from '../../proac
 import type { ProjectService } from '../../projects/index.js';
 import type { BrowserPreviewRuntime, BrowserPreviewTarget } from '../../realtime/browser-preview.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
-import type { SelfConfigService, UnifiedSetupSceneService } from '../../self-config/index.js';
+import type { SelfConfigService } from '../../self-config/index.js';
 import type { SessionIndex } from '../../session/index.js';
 import type { TaskRetryInput } from '../../tasks/task-retry-service.js';
 import { createLogger } from '../../utils/logger.js';
@@ -55,7 +55,6 @@ export interface GatewayAgentServiceFactoryDeps {
   getBrowserSetup: () => BrowserSetupService;
   getMcpSetup: () => McpConversationSetup;
   getSelfConfig: () => SelfConfigService;
-  getSetupScenes: () => UnifiedSetupSceneService;
   getRunningChannelIds: () => string[];
   dispatchTaskEvents: () => void;
   dispatchTaskRuns: () => void;
@@ -104,7 +103,6 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
     getBrowserVault: () => deps.browserVault,
     getMcpSetupService: () => deps.getMcpSetup(),
     getSelfConfigService: () => deps.getSelfConfig(),
-    getSetupSceneService: () => deps.getSetupScenes(),
     getCapabilityChannelState: () => ({
       channelSnapshot: deps.getExtensionLoader()?.getManifestSnapshot() ?? undefined,
       runningChannels: new Set(deps.getRunningChannelIds()),

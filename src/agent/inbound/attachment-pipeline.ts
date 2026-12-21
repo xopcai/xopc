@@ -129,7 +129,7 @@ function appendMediaAttachedLines(
           formatMediaAttachedLine(ref),
           `xopc-media-uri:${ref.uri}`,
           `xopc-media-path:${ref.path}`,
-          'Use the read_media tool with the xopc-media-uri value when you need to inspect this attachment.',
+          'Use the read_file tool with the xopc-media-uri value when you need to inspect this attachment.',
         ].join('\n'),
       );
     }
@@ -162,7 +162,7 @@ export async function buildTranscriptUserMessage(opts: {
   modelRef: string;
   config: Config | undefined;
   agentManager: AgentInstanceGateway;
-  /** Keep these attachments in transcript metadata without exposing read_media hints to the LLM. */
+  /** Keep these attachments in transcript metadata without exposing read_file hints to the LLM. */
   suppressMediaPromptUris?: ReadonlySet<string>;
 }): Promise<TranscriptUserMessage> {
   const expandedText = await expandUserText(opts.text, opts.conversationId, opts.agentManager);

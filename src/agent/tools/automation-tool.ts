@@ -19,7 +19,7 @@ import { getAutomationSetup } from '../../automations/configuration-conversation
 import type { Automation, AutomationService } from '../../automations/index.js';
 import type { ProjectService } from '../../projects/project-service.js';
 import { createProductDispatcher } from '../../capabilities/runtime/product.js';
-import type { CapabilityContext } from '../../capabilities/runtime/dispatcher.js';
+import type { CapabilityContext, CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
 import { prepareAutomationMcpSource } from '../../automations/mcp-source.js';
 import type { Config } from '../../config/schema.js';
 import { buildHostPowerGuidance } from '../../gateway/desktop-power-state.js';
@@ -103,6 +103,7 @@ export interface AutomationToolDeps {
   getCurrentAgentId?: () => string | undefined;
   getProjectService?: () => ProjectService | undefined;
   getSelfConfigService?: () => SelfConfigService | undefined;
+  getDispatcher?: () => CapabilityDispatcher;
 }
 
 function textResult(text: string, details: Record<string, unknown> = {}) {
@@ -157,6 +158,9 @@ function automationDelivery(
 }
 
 export function createAutomationTool(deps: AutomationToolDeps): AgentTool<typeof AutomationToolSchema, Record<string, unknown>> {
+  let cachedDispatcher: CapabilityDispatcher | undefined;
+  const getCapabilities = () => deps.getDispatcher?.()
+    ?? (cachedDispatcher ??= createProductDispatcher(undefined, { getAutomations: deps.getAutomationService, getProjects: deps.getProjectService }));
   return {
     name: 'automation',
     label: 'Automation',
@@ -170,7 +174,7 @@ export function createAutomationTool(deps: AutomationToolDeps): AgentTool<typeof
         return textResult('Automation service is not available.', { ok: false });
       }
       const call = async (operation: string, input: unknown, scope: 'automations.read' | 'automations.write' = 'automations.write') => {
-        const capabilities = createProductDispatcher(undefined, { getAutomations: () => service, getProjects: deps.getProjectService });
+        const capabilities = getCapabilities();
         const caller: CapabilityContext = { principalId: `agent:${deps.getCurrentAgentId?.() ?? 'main'}`,
           surface: 'agent', conversationId: deps.getCurrentConversationId?.(), scopes: [scope], authorize: () => true, signal };
         return capabilities.call(operation, input, caller,

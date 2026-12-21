@@ -1,17 +1,26 @@
 import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 
-import type { TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
+import type { TaskResultDelivery, TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
 import { deleteMediaUris } from '../media/session-references.js';
 import { MEDIA_ARTIFACT_MAX_BYTES, resolveMediaBufferPath, saveMediaBuffer } from '../media/store.js';
 import { tryParseMediaUri } from '../media/uri.js';
 import { isAvailableDeliverable } from '../tasks/task-deliverables.js';
 import { createLogger } from '../utils/logger.js';
-import type { AssistantReplyPacket } from './reply-composer.js';
 import { renderAssistantReportHtml } from './reply-report-html.js';
 import { isGenericReportFileName, resolveAssistantReportTitle } from './reply-report-title.js';
 import { sanitizeTaskResultFileLinks } from '../tasks/result-reader/result-file-links.js';
+
+export interface AssistantReplyPacket {
+  delivery: TaskResultDelivery;
+  report: string;
+  objective: string;
+  preservedText?: string;
+  fullReportAttached?: boolean;
+  taskVersion: number;
+  verificationStatus?: 'passed' | 'failed' | 'unverified';
+}
 
 const log = createLogger('AssistantReplyComposer');
 

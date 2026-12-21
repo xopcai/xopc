@@ -7,11 +7,11 @@ vi.mock('undici', async (importOriginal) => ({
 }));
 
 import {
-  createWebExtractTool,
   stripHtmlBoilerplate,
   MAX_RAW_HTML_CHARS_FOR_WEB_EXTRACT,
   DEFAULT_WEB_EXTRACT_MAX_LENGTH,
 } from '../web-extract.js';
+import { createWebFetchTool } from '../web.js';
 import { ConfigSchema } from '../../../config/schema.js';
 import { initializeTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 
@@ -63,7 +63,7 @@ describe('stripHtmlBoilerplate', () => {
   });
 });
 
-describe('createWebExtractTool', () => {
+describe('web_fetch instruction extraction mode', () => {
   beforeEach(() => {
     vi.mocked(completeSimple).mockResolvedValue({
       content: [{ type: 'text', text: '## Extracted\n\nBody.' }],
@@ -80,11 +80,11 @@ describe('createWebExtractTool', () => {
       'fetch',
       vi.fn().mockRejectedValue(new Error('network down')),
     );
-    const tool = createWebExtractTool({ getConfig: () => configWithGlobalModel() });
-    const r = await tool.execute('1', { url: 'https://example.com/doc' });
-    expect((r.content[0] as { text: string }).text).toContain('Failed to extract');
+    const tool = createWebFetchTool({ getConfig: () => configWithGlobalModel() });
+    const r = await tool.execute('1', { url: 'https://example.com/doc', instruction: 'extract summary' });
+    expect((r.content[0] as { text: string }).text).toContain('Fetch error');
     expect((r.content[0] as { text: string }).text).toContain('network down');
-    expect(r.details?.extractedLength).toBe(0);
+    expect(r.details?.code).toBe('fetch_failed');
   });
 
   it('returns early when cleaned body is too short', async () => {
@@ -94,8 +94,8 @@ describe('createWebExtractTool', () => {
         headers: { 'content-type': 'text/html' },
       })),
     );
-    const tool = createWebExtractTool({ getConfig: () => configWithGlobalModel() });
-    const r = await tool.execute('2', { url: 'https://example.com/tiny' });
+    const tool = createWebFetchTool({ getConfig: () => configWithGlobalModel() });
+    const r = await tool.execute('2', { url: 'https://example.com/tiny', instruction: 'extract body' });
     expect((r.content[0] as { text: string }).text).toContain('no extractable content');
     expect(vi.mocked(completeSimple)).not.toHaveBeenCalled();
   });
@@ -108,7 +108,7 @@ describe('createWebExtractTool', () => {
         headers: { 'content-type': 'text/html' },
       })),
     );
-    const tool = createWebExtractTool({ getConfig: () => configWithGlobalModel() });
+    const tool = createWebFetchTool({ getConfig: () => configWithGlobalModel() });
     await tool.execute('3', {
       url: 'https://example.com/p',
       instruction: 'pricing table only',
@@ -120,7 +120,7 @@ describe('createWebExtractTool', () => {
     expect(messages[0]?.content).toContain('FOCUS: pricing table only');
   });
 
-  it('uses param maxLength when provided', async () => {
+  it('uses param maxChars when provided', async () => {
     const longText = '<p>' + 'word '.repeat(80) + '</p>';
     vi.stubGlobal(
       'fetch',
@@ -128,8 +128,8 @@ describe('createWebExtractTool', () => {
         headers: { 'content-type': 'text/html' },
       })),
     );
-    const tool = createWebExtractTool({ getConfig: () => configWithGlobalModel() });
-    await tool.execute('4', { url: 'https://example.com/q', maxLength: 99 });
+    const tool = createWebFetchTool({ getConfig: () => configWithGlobalModel() });
+    await tool.execute('4', { url: 'https://example.com/q', instruction: 'summary', maxChars: 99 });
     expect(completeSimple).toHaveBeenCalled();
     const call = vi.mocked(completeSimple).mock.calls[0];
     expect(call[2]).toMatchObject({ maxTokens: expect.any(Number) });
@@ -137,7 +137,7 @@ describe('createWebExtractTool', () => {
     expect(messages[0]?.content).toContain('Keep output under 99 characters');
   });
 
-  it('truncates LLM output to maxLength', async () => {
+  it('truncates LLM output to maxChars', async () => {
     const longText = '<p>' + 'word '.repeat(80) + '</p>';
     vi.stubGlobal(
       'fetch',
@@ -150,10 +150,11 @@ describe('createWebExtractTool', () => {
       content: [{ type: 'text', text: blob }],
     } as Awaited<ReturnType<typeof completeSimple>>);
 
-    const tool = createWebExtractTool({ getConfig: () => configWithGlobalModel() });
+    const tool = createWebFetchTool({ getConfig: () => configWithGlobalModel() });
     const r = await tool.execute('5', {
       url: 'https://example.com/long-out',
-      maxLength: 120,
+      instruction: 'extract all',
+      maxChars: 120,
     });
     const text = (r.content[0] as { text: string }).text;
     expect(text.length).toBeLessThanOrEqual(120 + '\n\n[...output truncated to maxLength]'.length);
@@ -167,8 +168,8 @@ describe('createWebExtractTool', () => {
         headers: { 'content-type': 'application/json' },
       })),
     );
-    const tool = createWebExtractTool({ getConfig: () => configWithGlobalModel() });
-    await tool.execute('6', { url: 'https://example.com/api' });
+    const tool = createWebFetchTool({ getConfig: () => configWithGlobalModel() });
+    await tool.execute('6', { url: 'https://example.com/api', instruction: 'extract keys' });
     expect(completeSimple).toHaveBeenCalled();
     const call = vi.mocked(completeSimple).mock.calls[0];
     const messages = (call[1] as { messages: Array<{ content: string }> }).messages;
@@ -183,8 +184,8 @@ describe('createWebExtractTool', () => {
         headers: { 'content-type': 'text/html' },
       })),
     );
-    const tool = createWebExtractTool({ getConfig: () => configWithGlobalModel() });
-    const r = await tool.execute('7', { url: 'https://example.com/huge-doc' });
+    const tool = createWebFetchTool({ getConfig: () => configWithGlobalModel() });
+    const r = await tool.execute('7', { url: 'https://example.com/huge-doc', instruction: 'summarize' });
     expect(r.details?.extractedLength).toBeGreaterThan(0);
     // 3 chunks + 1 synthesis pass = 4 LLM calls
     expect(vi.mocked(completeSimple).mock.calls.length).toBe(4);

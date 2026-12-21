@@ -18,20 +18,17 @@ import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { isAssistantDelegatedTask } from '../assistant/repository.js';
-import { getConnectorAccount } from '../storage/sqlite/connector-account-repository.js';
-import { getConnectorConnection } from '../storage/sqlite/connector-repository.js';
 import { loadTranscriptRowsForSession } from '../storage/sqlite/transcript-repository.js';
 import { TaskContextRepository } from './task-context-repository.js';
 import { delegatedRunText } from './delegated-run-result.js';
 import { enqueueTaskAttentionRequiredEvent, enqueueTaskChangedEvent } from './task-change-events.js';
 import { TaskDependencyService } from './task-dependency-service.js';
 import { TaskReadModelProjector, type TaskReadModel } from './task-read-model-projector.js';
-import { TaskAllocationRepository } from './task-allocation-repository.js';
-import { captureExecutionRequirements, savedExecutionRequirements } from './task-execution-capabilities.js';
+import { resolveDelegatedAgentId } from './task-agent-resolution.js';
 import { resolveTaskResultReference } from './result-reader/result-reader.js';
 import { TaskOriginRepository } from './task-origin-repository.js';
 import type { TurnContextRef } from '../agent/source-context/types.js';
-import { captureTaskHandoff, captureWorkspaceFileHandoff, replaceUnresolvedTaskHandoffReferences, type WorkspaceFileInput } from './task-handoff.js';
+import { captureTaskHandoff, captureWorkspaceFileHandoff, type WorkspaceFileInput } from './task-handoff.js';
 import { TaskRepository } from './task-repository.js';
 import { bindTaskVerification, mcpDelegatedRunPrincipal, TaskRunRepository } from './task-run-repository.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
@@ -105,7 +102,6 @@ export class TaskApplicationService {
   readonly #commands = new TaskCommandRepository();
   readonly #conversations = new TaskConversationRepository();
   readonly #origins = new TaskOriginRepository();
-  readonly #allocations = new TaskAllocationRepository();
   readonly #deliveries = new TaskResultDeliveryRepository();
   readonly #dependencies = new TaskDependencyService();
   readonly #projector = new TaskReadModelProjector();
@@ -126,6 +122,12 @@ export class TaskApplicationService {
     }
 
     return runSqliteWriteTransaction((db) => {
+      if (input.activation.mode === 'allocate' && (!input.originConversationId || input.delegateAgentId)) {
+        throw new Error('Allocation requires an origin and no preselected executor');
+      }
+      const resolvedAllocateAgentId = input.activation.mode === 'allocate'
+        ? resolveDelegatedAgentId(input.activation.requirements?.requestedAgentId)
+        : undefined;
       const task = this.#tasks.create({
         idempotencyKey: input.idempotencyKey,
         title: input.title,
@@ -137,7 +139,7 @@ export class TaskApplicationService {
         priority: input.priority,
         dueAt: input.dueAt,
         ownerId: input.ownerId,
-        delegateAgentId: input.delegateAgentId,
+        delegateAgentId: input.delegateAgentId ?? resolvedAllocateAgentId,
         source: 'api',
         locale: resolveTaskLocale({ locale: input.locale, title: input.title, contract: input.contract }),
         ...input.contract,
@@ -202,9 +204,23 @@ export class TaskApplicationService {
       });
 
       if (input.activation.mode === 'allocate') {
-        if (!input.originConversationId || input.delegateAgentId) throw new Error('Allocation requires an origin and no preselected executor');
-        new TaskAllocationRepository().create(current.id, input.originConversationId, current.version, input.activation.requirements);
-        return { ok: true, model: this.#projector.project(current) };
+        const resolvedAgentId = resolvedAllocateAgentId!;
+        this.#tasks.authorizeAutomaticPhase(current.id, db);
+        const started = this.start(current.id, current.version, { kind: 'agent', agentId: resolvedAgentId }, {
+          idempotencyKey: `${input.idempotencyKey}:start`,
+          actor,
+          correlationId: input.idempotencyKey,
+        });
+        if (started.ok) {
+          enqueueTaskChangedEvent(db, {
+            taskId: started.model.task.id,
+            projectId: started.model.task.projectId,
+            version: started.model.task.version,
+            changedFields: ['phase', 'runs', 'attention'],
+            actor,
+          });
+        }
+        return started;
       }
       if (input.activation.mode === 'capture') {
         return { ok: true, model: this.#projector.project(current) };
@@ -300,13 +316,20 @@ export class TaskApplicationService {
       const now = Date.now();
       this.#conversations.supersedeExecutionSessionAndResetState(task.id, now, db);
       this.#tasks.authorizeAutomaticPhase(task.id, db);
-      const previous = this.#allocations.get(task.id);
-      if (previous) this.#allocations.resetForReallocation(task.id, current.version, { now }, db);
-      else this.#allocations.create(task.id, input.conversationId, current.version, { version: 1, summary: instruction.slice(0, 300) });
-      if (previous) this.#allocations.publish(task.id, '修改要求已保存，正在为新修订分配执行者。');
       this.#deliveries.markTaskRepliesStale(task.id, db);
-      enqueueTaskChangedEvent(db, { taskId: task.id, version: current.version, changedFields: ['contract', 'body', 'phase', 'context'], actor });
-      return { ok: true, model: this.#projector.project(current) };
+      const agentId = current.delegateAgentId ?? resolveDelegatedAgentId();
+      const started = this.start(task.id, current.version, { kind: 'agent', agentId }, {
+        idempotencyKey: `revision-start:${input.idempotencyKey}`,
+        actor,
+        correlationId: input.idempotencyKey,
+      });
+      enqueueTaskChangedEvent(db, {
+        taskId: task.id,
+        version: started.ok ? started.model.task.version : current.version,
+        changedFields: ['contract', 'body', 'phase', 'runs', 'context'],
+        actor,
+      });
+      return started.ok ? started : { ok: true, model: this.#projector.get(task.id)! };
     });
   }
 
@@ -462,20 +485,17 @@ export class TaskApplicationService {
         return recordOutcome('steered_running', activeRun.id, activeRun.conversationId);
       }
 
-      // 3. Unstarted / Allocating: merge into brief and reset allocation so router sees latest instruction & sources.
+      // 3. Unstarted: merge into brief and start immediately with resolved agent.
       if (!latestRun) {
         let updated = task;
         if (instruction) {
           if (!appendedBoardEntry) {
-            const latestEntry = board.latest(task.id);
-            const allocatorQuestion = latestEntry?.kind === 'question' && latestEntry.authorId === 'task-allocator' ? latestEntry : undefined;
             board.append({
               taskId: task.id,
               authorKind: 'main_agent',
               authorId: input.conversationId,
-              kind: allocatorQuestion ? 'answer' : 'instruction',
+              kind: 'instruction',
               body: instruction,
-              ...(allocatorQuestion ? { causationId: allocatorQuestion.id } : {}),
               deliverToWorker: false,
               idempotencyKey: `follow-up-board:${input.idempotencyKey}`,
             });
@@ -485,26 +505,24 @@ export class TaskApplicationService {
             .join('\n\n');
           updated = this.#tasks.update(task.id, { expectedVersion: task.version, body: nextBody }) ?? task;
         }
-        const allocation = new TaskAllocationRepository().get(task.id);
         if (input.sourceRefs?.length) {
-          if (allocation?.reason_code === 'source_reference_unavailable') {
-            replaceUnresolvedTaskHandoffReferences(task.id, input.sourceRefs);
-          } else {
-            captureTaskHandoff(task.id, input.conversationId, updated.body ?? task.title, input.sourceRefs);
-          }
+          captureTaskHandoff(task.id, input.conversationId, updated.body ?? task.title, input.sourceRefs);
         }
-        const missingReplacementSource = allocation?.status === 'blocked'
-          && allocation.reason_code === 'source_reference_unavailable'
-          && !input.sourceRefs?.length;
-        if (allocation && !missingReplacementSource) {
-          const existingReqs = JSON.parse(allocation.requirements_json) as Record<string, unknown>;
-          const nextReqs = input.requestedAgentId
-            ? { ...existingReqs, requestedAgentId: input.requestedAgentId }
-            : existingReqs;
-          this.#allocations.resetPendingWithRequirements(task.id, updated.version, nextReqs, Date.now(), db);
-        }
-        enqueueTaskChangedEvent(db, { taskId: task.id, projectId: task.projectId, version: updated.version, changedFields: ['body', 'contract', 'attention'], actor });
-        return recordOutcome('updated_allocation');
+        const resolvedAgentId = resolveDelegatedAgentId(input.requestedAgentId ?? updated.delegateAgentId);
+        this.#tasks.authorizeAutomaticPhase(task.id, db);
+        const started = this.start(task.id, updated.version, { kind: 'agent', agentId: resolvedAgentId }, {
+          idempotencyKey: `follow-up-start:${input.idempotencyKey}`,
+          actor,
+          correlationId: input.idempotencyKey,
+        });
+        enqueueTaskChangedEvent(db, {
+          taskId: task.id,
+          projectId: task.projectId,
+          version: started.ok ? started.model.task.version : updated.version,
+          changedFields: ['body', 'contract', 'phase', 'runs', 'attention'],
+          actor,
+        });
+        return recordOutcome('updated_allocation', started.ok ? started.runId : undefined);
       }
 
       if (!instruction) throw new Error('Follow-up on a completed Task requires an instruction');
@@ -599,10 +617,6 @@ export class TaskApplicationService {
       );
 
       if (warmSessionValid) {
-        const savedReqs = savedExecutionRequirements(task.id);
-        if (savedReqs) {
-          captureExecutionRequirements(current, savedReqs.requirements, savedReqs.needs);
-        }
         const newRun = this.#runs.create({
           taskId: task.id,
           executorKind: 'agent',
@@ -638,25 +652,20 @@ export class TaskApplicationService {
       // Fallback when prior session was deleted or user requested switching to another Specialist.
       const now = Date.now();
       conversations.supersedeExecutionSessionAndResetState(task.id, now, db);
-      const prevAlloc = this.#allocations.get(task.id);
-      const nextReqs = {
-        version: 1 as const,
-        summary: instruction.slice(0, 300),
-        ...(input.requestedAgentId ? { requestedAgentId: input.requestedAgentId } : {}),
-      };
-      if (prevAlloc) {
-        this.#allocations.resetForReallocation(task.id, current.version, { requirements: nextReqs, now }, db);
-      } else {
-        this.#allocations.create(task.id, input.conversationId, current.version, nextReqs);
-      }
+      const nextAgentId = resolveDelegatedAgentId(input.requestedAgentId ?? current.delegateAgentId);
+      const started = this.start(task.id, current.version, { kind: 'agent', agentId: nextAgentId }, {
+        idempotencyKey: `follow-up-realloc:${input.idempotencyKey}`,
+        actor,
+        correlationId: input.idempotencyKey,
+      });
       enqueueTaskChangedEvent(db, {
         taskId: task.id,
         projectId: current.projectId,
-        version: current.version,
-        changedFields: ['contract', 'body', 'phase', 'context'],
+        version: started.ok ? started.model.task.version : current.version,
+        changedFields: ['contract', 'body', 'phase', 'runs', 'context'],
         actor,
       });
-      return recordOutcome('reallocated_continuation');
+      return recordOutcome('reallocated_continuation', started.ok ? started.runId : undefined);
     });
   }
 
@@ -712,19 +721,16 @@ export class TaskApplicationService {
             : { ok: false, reason: 'invalid_transition', model };
           break;
         case 'retry_allocation': {
-          const allocation = this.#allocations.get(task.id);
-          if (!allocation || !['blocked', 'failed'].includes(allocation.status) || task.phase === 'closed'
-            || this.#runs.getActiveRoot(task.id) || this.#runs.listActiveWaits(task.id).length
-            || (input.allocationSources && (allocation.reason_code !== 'source_reference_unavailable' || this.#runs.getLatestRoot(task.id)))) {
+          if (task.phase === 'closed' || this.#runs.getActiveRoot(task.id) || this.#runs.listActiveWaits(task.id).length) {
             result = { ok: false, reason: 'invalid_transition', model };
             break;
           }
-          const updated = this.#tasks.update(task.id, { expectedVersion: task.version });
-          if (!updated) { result = { ok: false, reason: 'conflict', model }; break; }
-          if (input.allocationSources) replaceUnresolvedTaskHandoffReferences(task.id, input.allocationSources);
-          this.#allocations.retryAllocation(task.id, updated.version, Date.now(), db);
-          this.#allocations.publish(task.id, `任务「${task.title}」正在重新分配执行者。`);
-          result = { ok: true, model: this.#projector.project(updated) };
+          const agentId = task.delegateAgentId ?? resolveDelegatedAgentId();
+          result = this.start(task.id, task.version, { kind: 'agent', agentId }, {
+            idempotencyKey: input.idempotencyKey,
+            actor,
+            correlationId: input.idempotencyKey,
+          });
           break;
         }
         case 'start':
@@ -757,7 +763,6 @@ export class TaskApplicationService {
             : lifecycle('closed', input.command.resolution);
           if (result.ok) {
             const now = Date.now();
-            this.#allocations.cancelUnassigned(task.id, now, db);
             if (input.command.resolution !== 'done') {
               const activeRun = this.#runs.getActiveRoot(task.id);
               if (activeRun && (activeRun.status === 'queued' || (activeRun.status === 'waiting' && activeRun.startedAt === undefined))) {
@@ -798,7 +803,6 @@ export class TaskApplicationService {
           if (result.ok) {
             const now = Date.now();
             this.#commands.recordSignoff({ resultId: target.id, actor, signedAt: now }, db);
-            this.#allocations.cancelUnassigned(task.id, now, db);
             if (!this.#runs.getActiveRoot(task.id)) {
               this.#conversations.markIdle(task.id, now, db);
             }
@@ -1205,10 +1209,6 @@ export class TaskApplicationService {
         : { ok: false, reason: 'not_found' };
     }
     if (options.actor.kind !== 'user' && !this.#tasks.automaticStartAllowed(taskId)) {
-      return { ok: false, reason: 'blocked', model: this.#projector.project(task) };
-    }
-    const allocation = this.#allocations.get(taskId);
-    if (allocation && allocation.status !== 'assigned' && !(options.actor.kind === 'system' && options.actor.id === 'task-allocator')) {
       return { ok: false, reason: 'blocked', model: this.#projector.project(task) };
     }
     if (task.phase === 'closed' || this.#runs.getActiveRoot(taskId)) {

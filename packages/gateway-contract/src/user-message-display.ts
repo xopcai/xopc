@@ -102,13 +102,13 @@ export function stripMediaClaimCheck(text: string): string {
       '',
     )
     .replace(
-      /\s*\[media attached:[^\]]+\]\s*\r?\nxopc-media-uri:[^\r\n]+\r?\n\s*xopc-media-path:[^\r\n]+(?:\r?\n\s*Use the read_media tool[^\r\n]*)?/g,
+      /\s*\[media attached:[^\]]+\]\s*\r?\nxopc-media-uri:[^\r\n]+\r?\n\s*xopc-media-path:[^\r\n]+(?:\r?\n\s*Use the (?:read_media|read_file) tool[^\r\n]*)?/g,
       '',
     )
     .replace(/\s*\[media attached:[^\]]+\]\s*/g, ' ')
     .replace(/\s*xopc-media-uri:[^\r\n]+/g, '')
     .replace(/\s*xopc-media-path:[^\r\n]+/g, '')
-    .replace(/\s*Use the read_media tool[^\r\n]*/g, '')
+    .replace(/\s*Use the (?:read_media|read_file) tool[^\r\n]*/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

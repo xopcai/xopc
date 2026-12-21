@@ -6,9 +6,7 @@ import { createBackgroundTask } from '../../infra/background-task.js';
 import type { NotesService } from '../../notes/index.js';
 import { assistantReplyNotification } from '../../assistant/notifications.js';
 import { getAssistantByConversation, resolveAssistantOwnerId } from '../../assistant/repository.js';
-import { AssistantReplyComposer } from '../../assistant/reply-composer.js';
 import { hasCoveringOneShotFollowUp } from '../../proactive-hub/proactivity/one-shot-coverage.js';
-import { drainTaskResultReads } from '../../tasks/result-reader/result-read-continuations.js';
 import { ProjectService, resolveProjectAgentId } from '../../projects/index.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
 import { resolveConversationId, sanitizeSegment } from '../../routing/session-key.js';
@@ -22,12 +20,9 @@ import {
 import { getSessionMetadata, patchSessionMetadata } from '../../storage/sqlite/session-repository.js';
 import { runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import { TaskRepository } from '../../tasks/index.js';
-import { TaskAllocationRepository } from '../../tasks/task-allocation-repository.js';
 import { TaskCollaborationDelivery } from '../../tasks/task-collaboration-delivery.js';
 import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
 import { enqueueTaskDelayNotices } from '../../tasks/task-delay-notice.js';
-import { assertTaskExecutorReady } from '../../tasks/task-execution-capabilities.js';
-import { assertTaskHandoffAccess, getTaskHandoff } from '../../tasks/task-handoff.js';
 import { TaskMainUpdateDecisionService } from '../../tasks/task-main-update-decision-service.js';
 import { TaskMainUpdateDelivery } from '../../tasks/task-main-update-delivery.js';
 import { submitAndConfirmTaskMainUpdate } from '../../tasks/task-main-update-input.js';
@@ -55,7 +50,6 @@ export function ensureGatewayTaskConversation(
     const task = new TaskRepository().require(taskId);
     const conversations = new TaskConversationRepository();
     const active = conversations.getActiveSession(task.id);
-    const allocation = new TaskAllocationRepository().get(taskId);
     const runs = new TaskRunRepository();
     const run = runs.getActiveRoot(taskId);
     const runAgentId = run?.executorKind === 'agent' && typeof run.executorRef.agentId === 'string'
@@ -63,9 +57,6 @@ export function ensureGatewayTaskConversation(
       : undefined;
     if (options.runId && (run?.id !== options.runId || !runAgentId)) {
       throw new Error('Task run is no longer active');
-    }
-    if (allocation && allocation.status !== 'assigned' && !active && !runAgentId) {
-      throw new Error('Task executor has not been assigned');
     }
     const activeAgentId = active ? getSessionMetadata(active.conversationId)?.agentId : undefined;
     if (active && activeAgentId && !runAgentId && !options.requestedAgentId) {
@@ -164,19 +155,6 @@ export function createGatewayTaskRunDispatcher(deps: GatewayTaskRunDispatcherDep
     ensureSession: async (taskId, runId, requestedAgentId) =>
       (await deps.ensureTaskConversation(taskId, { runId, requestedAgentId })).conversationId,
     preflightModel: (conversationId) => deps.getAgentService().preflightTaskModel(conversationId),
-    validateExecutor: (taskId, agentId) => {
-      const allocation = new TaskAllocationRepository().get(taskId);
-      if (!allocation || !agentId) return;
-      const handoff = getTaskHandoff(taskId);
-      if (handoff) assertTaskHandoffAccess(handoff);
-      const projectId = new TaskRepository().get(taskId)?.projectId;
-      assertTaskExecutorReady(taskId, allocation.origin_conversation_id, agentId, {
-        ownAgentId: getSessionMetadata(allocation.origin_conversation_id)?.agentId ?? '',
-        getConfig: deps.getConfig,
-        getAgentSkillAvailability: (id) => deps.getAgentService().getAgentSkillAvailability(id, projectId),
-        getAgentToolAvailability: (id, tool) => deps.getAgentService().getAgentToolAvailability(id, tool),
-      });
-    },
     runAgent: async (runId, conversationId, message) => {
       const clientMessageId = new TaskRunRepository().nextAgentInputClientMessageId(runId);
       const session = await deps.sessionIndex.getSessionMetadata(conversationId);
@@ -290,40 +268,20 @@ export interface TaskResultBackgroundDeps {
 
 export function createTaskResultDispatchTask(deps: TaskResultBackgroundDeps): () => void {
   return createBackgroundTask(async () => {
-    const notify = (conversationId: string, deliveryId: string) => {
+    const notify = async (conversationId: string, deliveryId: string) => {
       deps.realtime.broker.publish('sessions', 'session.task-result', { conversationId, deliveryId });
       deps.emit('session.transcript_updated', { key: conversationId, deliveryId });
       const reply = assistantReplyNotification(conversationId, deliveryId);
-      if (reply) deps.emit('assistant.reply.delivered', reply);
+      if (reply) {
+        deps.emit('assistant.reply.delivered', reply);
+        if (typeof reply.text === 'string' && reply.text.trim() && deps.voiceRealtime.hasConversation(conversationId)) {
+          await deps.voiceRealtime.offerReply({ conversationId, deliveryId, text: reply.text }).catch((err) => {
+            log.warn({ err, conversationId, deliveryId }, 'Personal voice reply offer failed');
+          });
+        }
+      }
     };
     await new TaskResultDeliveryService().drain(notify);
-    await drainTaskResultReads({
-      isAvailable: (conversationId) => !deps.isStopping()
-        && !deps.agentRunner.hasActiveRun(conversationId)
-        && !deps.agentRunner.inputs.isAcceptingInput(conversationId)
-        && !deps.voiceRealtime.hasConversation(conversationId),
-      submit: async (input) => (await deps.agentRunner.submitSessionInput({
-        ...input,
-        delivery: 'next',
-        origin: { type: 'system', source: 'task_update' },
-      })).ok,
-    });
-    // Reply leases bound concurrency without delaying the next artifact dispatch.
-    void new AssistantReplyComposer().drain(
-      async (conversationId, deliveryId) => {
-        const reply = assistantReplyNotification(conversationId, deliveryId);
-        notify(conversationId, deliveryId);
-        if (reply && typeof reply.text === 'string' && reply.text.trim() && deps.voiceRealtime.hasConversation(conversationId)) {
-          const delivered = await deps.voiceRealtime.offerReply({ conversationId, deliveryId, text: reply.text });
-          if (!delivered) throw new Error('Personal voice reply deferred');
-        }
-      },
-      (conversationId) => !deps.agentRunner.hasActiveRun(conversationId)
-        && !deps.agentRunner.inputs.isAcceptingInput(conversationId)
-        && (!deps.voiceRealtime.hasConversation(conversationId) || deps.voiceRealtime.canPublishReply(conversationId)),
-    ).catch((err) => {
-      log.error({ err, phase: 'task_result_reply' }, 'Task result reply delivery failed');
-    });
   }, (err) => {
     log.error({ err, phase: 'task_result_dispatch' }, 'Task result dispatch failed');
   });

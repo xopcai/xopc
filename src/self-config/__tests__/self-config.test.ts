@@ -12,7 +12,6 @@ import {
   buildSetupRecoveryHint,
   inspectSelfConfig,
   SelfConfigService,
-  UnifiedSetupSceneService,
 } from '../index.js';
 
 const TINY_PNG = Buffer.from(
@@ -58,7 +57,6 @@ describe('self-configuration engine (pillars 1-5)', () => {
       config = structuredClone(next);
       return { saved: true };
     });
-    const saveProviderApiKey = vi.fn(async () => {});
     const emitEvent = (event: string, payload: unknown) => {
       events.push({ event, payload });
     };
@@ -68,13 +66,7 @@ describe('self-configuration engine (pillars 1-5)', () => {
       getWorkspace: () => tempDir,
       emitEvent,
     });
-    const setupScenes = new UnifiedSetupSceneService({
-      getConfig: () => config,
-      saveConfig,
-      saveProviderApiKey,
-      emitEvent,
-    });
-    return { selfConfig, setupScenes, saveConfig, saveProviderApiKey };
+    return { selfConfig, saveConfig };
   }
 
   it('inspects all domains while strictly redacting all secrets and tokens', async () => {
@@ -206,58 +198,13 @@ describe('self-configuration engine (pillars 1-5)', () => {
     expect(config.userContext.contextPlanning.compaction.keepRecentTokens).toBe(24000);
   });
 
-  it('drives unified setup scenes with resumeObjective and secure Tier-3 input submission', async () => {
-    const { setupScenes, saveProviderApiKey } = createServices();
-    const started = await setupScenes.command(
-      'models',
-      'start',
-      { resumeObjective: 'Generate a cute cat avatar for me', capability: 'image-generation' },
-      { conversationId: 'conv-setup', agentId: 'main', canConfigure: true },
-    );
-    const setup = started.setup as { id: string; interactionPath: string; settingsPath: string; resumeObjective?: string };
-    expect(setup.interactionPath).toBe('/settings/capabilities/models?configure=image&returnTo=%2Fchat%2Fconv-setup');
-    expect(setup.settingsPath).toBe(setup.interactionPath);
-    expect(setup.resumeObjective).toBe('Generate a cute cat avatar for me');
-
-    const submitted = await setupScenes.submitSecureInput(
-      'models',
-      setup.id,
-      'conv-setup',
-      { providerId: 'openai', apiKey: 'sk-test-1234' },
-    );
-    expect(saveProviderApiKey).toHaveBeenCalledWith('openai', 'sk-test-1234');
-    expect(submitted.revision).toBeGreaterThan(1);
-  });
-
-  it('enables voice services and switches their selected providers from an existing configuration', async () => {
-    config = ConfigSchema.parse({
-      messages: { tts: { enabled: false, provider: 'edge', trigger: 'tagged' } },
-      tools: { media: { audio: { enabled: false, provider: 'openai' } } },
-    });
-    const { setupScenes } = createServices();
-    const context = { conversationId: 'conv-voice', agentId: 'main', canConfigure: true };
-    const started = await setupScenes.command('voice', 'start', {}, context);
-    const setupId = (started.setup as { id: string }).id;
-
-    await setupScenes.submitSecureInput('voice', setupId, context.conversationId, {
-      capability: 'tts', provider: 'openai', apiKey: 'voice-test',
-    });
-    await setupScenes.submitSecureInput('voice', setupId, context.conversationId, {
-      capability: 'stt', provider: 'dashscope', apiKey: 'stt-test',
-    });
-
-    expect(config.messages?.tts).toMatchObject({ enabled: true, provider: 'openai', trigger: 'tagged' });
-    expect(config.tools?.media?.audio).toMatchObject({ enabled: true, provider: 'dashscope' });
-  });
-
-  it('exposes settings inspect/patch/set_avatar/rollback and setup scenes through xopc_use with config_change delivery', async () => {
-    const { selfConfig, setupScenes } = createServices();
+  it('exposes settings inspect/patch/set_avatar/rollback through xopc_use with config_change delivery', async () => {
+    const { selfConfig } = createServices();
     const xopcUse = createXopcUseTool({
       getConfig: () => config,
       getCurrentAgentId: () => 'main',
       getCurrentConversationId: () => 'conv-tool',
       getSelfConfigService: () => selfConfig,
-      getSetupSceneService: () => setupScenes,
       canConfigureFromConversation: () => true,
     });
 
@@ -281,13 +228,6 @@ describe('self-configuration engine (pillars 1-5)', () => {
       canRollback: true,
     });
 
-    const setupOut = await xopcUse.execute(
-      'c4',
-      { mode: 'setup', command: 'start', args: { scene: 'web_search', resumeObjective: 'Search today news' } },
-      AbortSignal.timeout(5000),
-    );
-    expect(JSON.stringify(setupOut.content)).toContain('/settings/capabilities/search');
-
     const hint = buildSetupRecoveryHint({ scene: 'voice', capability: 'tts', reason: 'TTS disabled' });
     expect(hint.kind).toBe('setup_required');
     expect(hint.settingsPath).toBe('/settings/capabilities/models?configure=speech');
@@ -295,17 +235,6 @@ describe('self-configuration engine (pillars 1-5)', () => {
 
     const imageHint = buildSetupRecoveryHint({ scene: 'models', capability: 'image-generation', reason: 'Image model missing' });
     expect(imageHint.settingsPath).toBe('/settings/capabilities/models?configure=image');
-
-    const channelStart = await setupScenes.command(
-      'channels',
-      'start',
-      { channel: 'weixin' },
-      { conversationId: 'conv-tool', agentId: 'main', canConfigure: true },
-    );
-    expect(channelStart.setup).toMatchObject({
-      interactionPath: '/capabilities/channels/weixin',
-      settingsPath: '/capabilities/channels/weixin',
-    });
 
     const channelInspect = await selfConfig.inspect('channels');
     expect(channelInspect.domains[0]).toMatchObject({
@@ -315,12 +244,11 @@ describe('self-configuration engine (pillars 1-5)', () => {
   });
 
   it('requires an authorized conversation for agent-initiated settings changes', async () => {
-    const { selfConfig, setupScenes, saveConfig } = createServices();
+    const { selfConfig, saveConfig } = createServices();
     const deps = {
       getCurrentConversationId: () => 'conv-untrusted',
       getCurrentAgentId: () => 'personal',
       getSelfConfigService: () => selfConfig,
-      getSetupSceneService: () => setupScenes,
       canConfigureFromConversation: () => false,
     };
     const xopcUse = createXopcUseTool(deps);

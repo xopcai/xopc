@@ -2,6 +2,7 @@ import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import { Type } from '@sinclair/typebox';
 
 import { runWithActivityContext } from '../../activity/index.js';
+import type { CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
 import { createProductDispatcher } from '../../capabilities/runtime/product.js';
 
 import { handleAgent, handleAutomation, handleDirectAdminCommand } from './xopc-use-admin.js';
@@ -56,16 +57,20 @@ const XopcUseToolSchema = Type.Object({
 });
 
 export function createXopcUseTool(deps: XopcUseToolDeps, options?: { typed?: boolean }): AgentTool<typeof XopcUseToolSchema, XopcUseDetails> {
-  const capabilities = createProductDispatcher(deps.getNotesService, {
-    createTask: deps.createTask,
-    getConfig: deps.getConfig,
-    getProjects: deps.getProjectService,
-    getLocalApps: deps.getLocalAppService,
-    getAutomations: deps.getAutomationService,
-    wake: deps.dispatchTaskRuns || deps.dispatchTaskEvents
-      ? runId => (runId ? deps.dispatchTaskRuns?.() : deps.dispatchTaskEvents?.())
-      : undefined,
-  });
+  let ownDispatcher: CapabilityDispatcher | undefined;
+  const getCapabilities = (): CapabilityDispatcher => {
+    if (deps.getDispatcher && !deps.createTask) return deps.getDispatcher();
+    return (ownDispatcher ??= createProductDispatcher(deps.getNotesService, {
+      createTask: deps.createTask,
+      getConfig: deps.getConfig,
+      getProjects: deps.getProjectService,
+      getLocalApps: deps.getLocalAppService,
+      getAutomations: deps.getAutomationService,
+      wake: deps.dispatchTaskRuns || deps.dispatchTaskEvents
+        ? runs => (runs ? deps.dispatchTaskRuns?.() : deps.dispatchTaskEvents?.())
+        : undefined,
+    }));
+  };
 
   return {
     name: 'xopc_use',
@@ -92,6 +97,7 @@ export function createXopcUseTool(deps: XopcUseToolDeps, options?: { typed?: boo
       const details: XopcUseDetails = { mode, command, dryRun, ...(options?.typed ? { typed: true } : {}) };
       if (!command) return errorText('command is required', details);
 
+      const capabilities = getCapabilities();
       const adminDirect = await handleDirectAdminCommand(details, args, deps, capabilities, toolCallId, signal);
       if (adminDirect) return adminDirect;
 

@@ -30,7 +30,7 @@ export interface OutboundCoordinatorConfig {
   streamManager: StreamManager;
   /** Resolves the last visible assistant text for a session (in-memory + agent fallback). */
   getLastAssistantPlainText: (conversationId: string) => string;
-  reviewTaskTurn: (payload: SessionTurnCompletePayload) => Promise<void>;
+  reviewTaskTurn?: (payload: SessionTurnCompletePayload) => Promise<void>;
 }
 
 export interface SessionTurnCompletePayload {
@@ -50,7 +50,7 @@ export class OutboundCoordinator {
   private readonly hookHandler: HookHandler;
   private readonly streamManager: StreamManager;
   private readonly getLastAssistantPlainText: (conversationId: string) => string;
-  private readonly reviewTaskTurn: OutboundCoordinatorConfig['reviewTaskTurn'];
+  private readonly reviewTaskTurn?: (payload: SessionTurnCompletePayload) => Promise<void>;
 
   constructor(config: OutboundCoordinatorConfig) {
     this.bus = config.bus;
@@ -164,7 +164,9 @@ export class OutboundCoordinator {
       ...(payload.streamError !== undefined ? { streamError: payload.streamError } : {}),
     });
 
-    await this.reviewTaskTurn(payload);
+    if (this.reviewTaskTurn) {
+      await this.reviewTaskTurn(payload);
+    }
   }
 
   /** Extension hook pass-through (Gateway ChannelManager). */

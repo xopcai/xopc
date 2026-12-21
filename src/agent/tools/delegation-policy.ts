@@ -7,8 +7,7 @@ export type DelegationMode = 'inspect' | 'read' | 'research' | 'review' | 'imple
 /** Host-owned classifications. New tools fail closed until classified. */
 export const DELEGATION_TOOL_CAPABILITIES: Readonly<Record<string, DelegationCapability>> = {
   read_file: 'local_read', grep: 'local_read', find: 'local_read', list_dir: 'local_read',
-  read_media: 'local_read', image: 'local_read',
-  web_search: 'web_read', web_fetch: 'web_read', web_extract: 'web_read',
+  web_search: 'web_read', web_fetch: 'web_read',
   memory_search: 'knowledge_read', memory_read: 'knowledge_read', session_search: 'knowledge_read',
   skills_list: 'skills_read', skill_view: 'skills_read',
   tool_search: 'external_read', xopc_tool_search: 'external_read', xopc_tool_describe: 'external_read', xopc_tool_execute: 'external_read',

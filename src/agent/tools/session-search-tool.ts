@@ -10,7 +10,7 @@ import type { SessionTranscriptRecallMatch } from '../../storage/sqlite/index.js
 import { createLogger } from '../../utils/logger.js';
 import { readAgentMessageContent } from '../memory/agent-message-access.js';
 import { projectUnadmittedForgottenFields, forgottenHistoryEntries, FORGOTTEN_HISTORY_EXCERPT } from '../../memory-learning/forgotten-history.js';
-import type { CaptureScopeContext } from '../../user-model/capture/executor.js';
+import type { CaptureScopeContext } from '../../user-model/domain.js';
 import { stripRuntimeContextFromUserMessage } from '../../session/user-message-display.js';
 import { sessionSearchTerms } from '../../storage/sqlite/fts.js';
 import { LOCAL_READ_MAX_CHARS } from './local-read-budget.js';

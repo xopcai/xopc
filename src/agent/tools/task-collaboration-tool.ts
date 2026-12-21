@@ -1,7 +1,6 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { Type, type Static } from '@sinclair/typebox';
 
-import { taskResearchEvidence } from '../../tasks/task-research-result.js';
 import { parseResultReferenceId } from '@xopcai/gateway-contract';
 
 import { getTaskHandoff, readTaskConversationExcerpts, readTaskHandoffSource, materializeTaskHandoffFile, assertTaskHandoffExecutorAccess } from '../../tasks/task-handoff.js';
@@ -15,7 +14,7 @@ import { createXopcUseTool, type XopcUseToolDeps } from './xopc-use-tool.js';
 
 const Schema = Type.Object({
   command: Type.Union([Type.Literal('get'), Type.Literal('post')]),
-  section: Type.Optional(Type.Union([Type.Literal('collaboration'), Type.Literal('task'), Type.Literal('brief'), Type.Literal('handoff'), Type.Literal('source'), Type.Literal('evidence')])),
+  section: Type.Optional(Type.Union([Type.Literal('collaboration'), Type.Literal('task'), Type.Literal('brief'), Type.Literal('handoff'), Type.Literal('source')])),
   offset: Type.Optional(Type.Integer({ minimum: 0 })),
   materialize: Type.Optional(Type.Boolean()),
   sourceIndex: Type.Optional(Type.Integer({ minimum: 0 })),
@@ -78,22 +77,6 @@ export function createTaskCollaborationTool(deps: XopcUseToolDeps): AgentTool<ty
           const plain = 'text' in source && typeof source.text === 'string' ? [source.text]
             : 'items' in source && Array.isArray(source.items) ? source.items.map(item => item.text) : [];
           return { content: [...reply(source).content, ...plain.map(text => ({ type: 'text' as const, text }))], details: plain.length ? { taskSourceRead: { taskId: active.taskId, sourceIndex: input.sourceIndex ?? 0 } } : {} };
-        }
-        if (input.section === 'evidence') {
-          const { tools } = taskResearchEvidence(conversationId!);
-          if (input.toolCallId) {
-            const tool = tools.find(item => item.toolCallId === input.toolCallId);
-            if (!tool) throw new Error(JSON.stringify({ code: 'evidence_read_not_found',
-              message: 'Successful evidence read not found in this execution',
-              toolCallId: input.toolCallId,
-              recovery: 'List section=evidence without toolCallId and use an exact returned ID. Only successful source reads from the current TaskRun qualify; evidence listing/replay calls are not new sources. Older Codemode call metadata may have no persisted output; use an available original source read instead. Do not retry the same missing ID.',
-              availableReads: tools.slice(-10).map(({ toolCallId, toolName }) => ({ toolCallId, toolName })) }));
-            return reply({ toolCallId: tool.toolCallId, toolName: tool.toolName, ...page(tool.body) });
-          }
-          const offset = input.offset ?? 0;
-          const items = tools.slice(offset, offset + 10).map(tool => ({ toolCallId: tool.toolCallId, toolName: tool.toolName,
-            totalChars: tool.body.length, observedAt: tool.observedAt }));
-          return reply({ items, ...(offset + 10 < tools.length ? { nextOffset: offset + 10 } : {}) });
         }
         if (input.section === 'task') {
           const model = new TaskReadModelProjector().project(new TaskRepository().require(active.taskId));

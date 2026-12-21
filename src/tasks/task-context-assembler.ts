@@ -6,9 +6,7 @@ import { TaskConversationRepository } from './task-conversation-repository.js';
 import { TaskRepository, type TaskAggregate } from './task-repository.js';
 import { mcpDelegatedRunPrincipal, TaskRunRepository } from './task-run-repository.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
-import { isLightweightDefaultContract } from './task-contract-definition.js';
 import { getTaskHandoff, type ForegroundActionRecord } from './task-handoff.js';
-import { currentTaskJsonAcceptance } from './task-json-acceptance.js';
 import { getTaskLiveActivity } from './task-live-activity.js';
 import { TaskOriginRepository } from './task-origin-repository.js';
 
@@ -186,10 +184,6 @@ export function buildTaskExecutionDirective(
     .map(entry => [entry.id, entry])).values()].sort((left, right) => left.sequence - right.sequence);
   const taskHandoff = getTaskHandoff(task.id);
   const foregroundActionsSection = formatForegroundActionsSection(taskHandoff?.foregroundActions);
-  const verifyJson = !collaboration.some(entry => ['answer', 'instruction'].includes(entry.kind))
-    && contract.expectedOutputs.length === 1 && /^[A-Za-z0-9_.-]+\.json$/i.test(contract.expectedOutputs[0] ?? '')
-    && currentTaskJsonAcceptance(task, taskHandoff);
-  const lightweight = !verifyJson && isLightweightDefaultContract(contract);
   return [
     '<xopc_task_execution>',
     includeStaticGuidance ? TASK_EXECUTION_STATIC_GUIDANCE : '',
@@ -199,10 +193,7 @@ export function buildTaskExecutionDirective(
     ...contract.outputDestinations.filter(target => target.kind === 'workspace_file').map(target =>
       `Required workspace destination: ${JSON.stringify({ workspaceId: target.workspaceId, relativePath: target.relativePath })}. A published preview does not verify this destination; use authorized workspace operations.`),
     `Remaining acceptance criteria: ${remainingCriteria.join('; ')}`,
-    `Acceptance criterion indices: ${JSON.stringify(contract.acceptanceCriteria.map((criterion, criterionIndex) => ({ criterionIndex, criterion })))}`,
-    verifyJson ? 'For this exact JSON-only request, the host directly checks the published file against every criterion. Publish only the requested final JSON file, then finish. This check replaces publish_task_result for this request.' : '',
-    lightweight ? 'Execute directly with minimal tools, verify outputs, publish user-facing files with publish_artifacts, and return a concise verified answer (use publish_task_result only to pick finalArtifactIds among intermediate files).' : '',
-    !lightweight && !verifyJson ? 'Publish required files with publish_artifacts, then call publish_task_result to select finalArtifactIds (or finalText) and verify explicit acceptance criteria.' : '',
+    'Execute directly with minimal tools, verify outputs, publish user-facing files with publish_artifacts, and return a concise verified answer.',
     `Acceptance policy: ${contract.acceptancePolicy}. Automatic tasks close after verified completion; request user input only for a real missing decision or authorization.`,
     contract.constraints.length ? `Constraints: ${contract.constraints.join('; ')}` : '',
     contract.assumptions.length ? `Assumptions: ${contract.assumptions.join('; ')}` : '',

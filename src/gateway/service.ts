@@ -64,7 +64,6 @@ import { flushTracing } from '../observability/runtime.js';
 import { PACKAGE_VERSION } from '../package-version.js';
 import { allowsAssistantTaskNotification, assistantRunDelegated } from '../assistant/notifications.js';
 import { getAssistantByConversation } from '../assistant/repository.js';
-import { stopTaskResultPreparations } from '../tasks/result-reader/result-reader.js';
 import type { MatterInvestigatorService, ProactiveHubService } from '../proactive-hub/index.js';
 import { ProjectService } from '../projects/index.js';
 import { ModelCatalogSyncService } from '../providers/model-catalog-sync-service.js';
@@ -75,7 +74,7 @@ import { getExposureManager } from '../remote-access/exposure-manager.js';
 import { resolveAgentMainConversationId } from '../routing/agent-session-key.js';
 import { getDefaultAgentId } from '../routing/resolve-route.js';
 import { SecretRequests } from '../secrets/index.js';
-import type { SelfConfigService, UnifiedSetupSceneService } from '../self-config/index.js';
+import type { SelfConfigService } from '../self-config/index.js';
 import { SessionIndex } from '../session/index.js';
 import { SpaceWorker } from '../space/worker.js';
 import {
@@ -103,7 +102,6 @@ import { upsertRestartSentinel } from '../storage/sqlite/restart-sentinel-reposi
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
 import { getSessionMetadata } from '../storage/sqlite/session-repository.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
-import { TaskAllocationDispatcher } from '../tasks/task-allocation-service.js';
 import type { TaskConversationRepository } from '../tasks/task-conversation-repository.js';
 import { onTaskResultQueued } from '../tasks/task-result-delivery-repository.js';
 import type { TaskRunDispatcher } from '../tasks/task-run-dispatcher.js';
@@ -319,7 +317,6 @@ export class GatewayService {
 
   private readonly readiness = new GatewayReadiness();
   private startupTrace: GatewayStartupTrace | null = null;
-  private taskAllocationDispatcher: TaskAllocationDispatcher | null = null;
   private mcpRunCallbacks: McpRunCallbackDispatcher | null = null;
   private taskRunDispatcher: TaskRunDispatcher | null = null;
   private taskRunDispatchTimer: ReturnType<typeof setInterval> | null = null;
@@ -743,7 +740,6 @@ export class GatewayService {
   get mcpSetup(): McpConversationSetup { return this.setupCoordinator.mcpSetup; }
   getModelCatalogSync(): ModelCatalogSyncService { return this.modelCatalogSync; }
   get selfConfig(): SelfConfigService { return this.setupCoordinator.selfConfig; }
-  get setupScenes(): UnifiedSetupSceneService { return this.setupCoordinator.setupScenes; }
   get browserSetup(): BrowserSetupService { return this.setupCoordinator.browserSetup; }
 
   get agentService(): AgentService {
@@ -802,7 +798,6 @@ export class GatewayService {
       getBrowserSetup: () => this.browserSetup,
       getMcpSetup: () => this.mcpSetup,
       getSelfConfig: () => this.selfConfig,
-      getSetupScenes: () => this.setupScenes,
       getRunningChannelIds: () => this.getRunningChannelIds(),
       dispatchTaskEvents: () => this.dispatchTaskEvents(),
       dispatchTaskRuns: () => this.dispatchTaskRuns(),
@@ -839,17 +834,6 @@ export class GatewayService {
 
   dispatchTaskRuns(): void {
     if (this.stopping || this.serviceConfig.taskDispatchEnabled === false) return;
-    this.taskAllocationDispatcher ??= new TaskAllocationDispatcher({
-      context: (conversationId, projectId) => ({
-        ownAgentId: getSessionMetadata(conversationId)?.agentId ?? '',
-        getConfig: () => this.config,
-        getAgentSkillAvailability: (agentId) => this.agentService.getAgentSkillAvailability(agentId, projectId),
-        getAgentToolAvailability: (agentId, name) => this.agentService.getAgentToolAvailability(agentId, name),
-        getAgentRegisteredToolNames: (agentId) => this.agentService.getAgentRegisteredToolNames(agentId),
-      }),
-      wake: () => this.dispatchTaskRuns(),
-    });
-    this.taskAllocationDispatcher.dispatch();
     this.taskResultDispatch();
     this.taskRunDispatch();
     this.taskMainUpdateDispatch();
@@ -1009,7 +993,6 @@ export class GatewayService {
     if (this.running) return;
     this.startupTrace = createGatewayStartupTrace();
     this.stopping = false;
-    this.taskAllocationDispatcher = null;
     this.taskRunDispatcher = null;
 
     this.stopRealtimeLogBridge = subscribeToLogs((entry) => {
@@ -1304,7 +1287,6 @@ export class GatewayService {
     this.managedBrowserLive.close();
     const { cancelAllPluginCliAuthorizations } = await import('../extensions/agent-plugins/cli-authorization.js');
     cancelAllPluginCliAuthorizations();
-    this.taskAllocationDispatcher?.stop();
     this.mcpRunCallbacks?.stop();
     this.mcpRunCallbacks = null;
     this.taskRunDispatcher?.stop();
@@ -1316,7 +1298,6 @@ export class GatewayService {
     setActiveExternalMcpGatewayPort(undefined);
     revokeAllExternalSessionMcpGrants();
     await Promise.all([abortAllExternalTurns(), cancelAllExternalRuntimeAuthFlows()]);
-    await stopTaskResultPreparations();
 
     setPairingBroadcastSink(null);
     this.channelExtensionCoordinator.clearChannelsStatusTimer();

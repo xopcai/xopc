@@ -37,15 +37,15 @@ describe('delegated capabilities', () => {
   afterAll(() => closeXopcDatabase());
 
   it('inherits available research tools and reports precise narrowing failures', () => {
-    const parent = ['read_file', 'web_search', 'web_fetch', 'web_extract', 'memory_read', 'skill_view', 'xopc_tool_execute', 'write_file', 'delegate_task', 'unclassified'];
-    expect(resolveDelegationTools(parent, 'research').granted).toEqual(parent.slice(0, 7));
+    const parent = ['read_file', 'web_search', 'web_fetch', 'memory_read', 'skill_view', 'xopc_tool_execute', 'write_file', 'delegate_task', 'unclassified'];
+    expect(resolveDelegationTools(parent, 'research').granted).toEqual(parent.slice(0, 6));
     expect(resolveDelegationTools(parent, 'research', ['web_search', 'browser_use', 'write_file'])).toEqual({
       granted: ['web_search'], rejected: [
         { tool: 'browser_use', reason: 'Unavailable to the parent agent' },
         { tool: 'write_file', reason: 'Capability local_write is outside this delegation' },
       ],
     });
-    expect(resolveDelegationTools(parent, 'research', undefined, ['web_read']).granted).toEqual(['web_search', 'web_fetch', 'web_extract']);
+    expect(resolveDelegationTools(parent, 'research', undefined, ['web_read']).granted).toEqual(['web_search', 'web_fetch']);
   });
 
   it('keeps local review read-only and requires explicit browser opt-in', () => {

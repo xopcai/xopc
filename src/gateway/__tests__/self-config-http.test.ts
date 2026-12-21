@@ -7,14 +7,14 @@ import { serve } from '@hono/node-server';
 import { expect, it, vi } from 'vitest';
 
 import { ConfigSchema, type Config } from '../../config/schema.js';
-import { SelfConfigService, UnifiedSetupSceneService } from '../../self-config/index.js';
+import { SelfConfigService } from '../../self-config/index.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { createHonoApp } from '../hono/app.js';
 import type { GatewayService } from '../service.js';
 
 const TINY_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-it('serves user avatar, self-config inspect/rollback, and unified setup scenes through authenticated HTTP lazy bundles', async () => {
+it('serves user avatar and self-config inspect/rollback through authenticated HTTP lazy bundles', async () => {
   const state = mkdtempSync(join(tmpdir(), 'xopc-self-config-http-'));
   vi.stubEnv('XOPC_STATE_DIR', state);
   resetXopcDatabaseSingletonForTest();
@@ -33,12 +33,6 @@ it('serves user avatar, self-config inspect/rollback, and unified setup scenes t
     getWorkspace: () => state,
     emitEvent: (event, payload) => emitted.push({ event, payload }),
   });
-  const setupScenes = new UnifiedSetupSceneService({
-    getConfig: () => currentConfig,
-    saveConfig,
-    saveProviderApiKey: async () => {},
-    emitEvent: (event, payload) => emitted.push({ event, payload }),
-  });
 
   const app = createHonoApp({
     service: {
@@ -48,7 +42,6 @@ it('serves user avatar, self-config inspect/rollback, and unified setup scenes t
       isGatewayReady: () => true,
       emit: (event: string, payload: unknown) => emitted.push({ event, payload }),
       selfConfig,
-      setupScenes,
     } as unknown as GatewayService,
   });
 
@@ -95,28 +88,7 @@ it('serves user avatar, self-config inspect/rollback, and unified setup scenes t
     expect(rollbackRes.status).toBe(200);
     expect(currentConfig.gateway.webchat.activityDetailDefault).toBe('on');
 
-    // 5. Unified setup scene via authenticated HTTP (/api/setup/web_search)
-    const startSetup = await fetch(`${origin}/api/setup/web_search`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ conversationId: 'conv-http-1', action: 'start', resumeObjective: 'Search AI news' }),
-    });
-    expect(startSetup.status).toBe(200);
-    const startJson = await startSetup.json() as { ok: boolean; payload: { id: string } };
-    const submitSecret = await fetch(`${origin}/api/setup/web_search`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        conversationId: 'conv-http-1',
-        setupId: startJson.payload.id,
-        action: 'submit_secret',
-        payload: { providerType: 'tavily', apiKey: 'tvly-http-secret' },
-      }),
-    });
-    expect(submitSecret.status).toBe(200);
-    expect(currentConfig.tools?.web?.search?.providers?.[0]?.type).toBe('tavily');
-
-    // 6. Delete user avatar
+    // 5. Delete user avatar
     const delAvatar = await fetch(`${origin}/api/user-context/avatar`, { method: 'DELETE', headers });
     expect(delAvatar.status).toBe(200);
     expect((await fetch(`${origin}/api/user-context/avatar`, { headers })).status).toBe(404);

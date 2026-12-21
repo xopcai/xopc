@@ -23,7 +23,6 @@ vi.mock('../model-runtime.js', async () => {
 import { runXopcEmbeddedTurn } from '../run-turn.js';
 import { queueEmbeddedSteer } from '../runs.js';
 import { commandRegistry } from '../../commands/command-registry.js';
-import { createManagedJobTool } from '../../tools/managed-job-tool.js';
 import { InMemoryTranscriptRuntime } from '../transcript-runtime.js';
 import { evictEmbeddedSessionRunner } from '../session-runner.js';
 import { createExecCommandTool } from '../../tools/exec-command.js';
@@ -52,8 +51,8 @@ it('yields a running command and a subsequent job wait when steered, then collec
   const cmd = `${JSON.stringify(process.execPath)} -e "process.stdin.pipe(process.stdout)"`;
   const responses: Array<() => AssistantMessage['content']> = [
     () => [{ type: 'toolCall', id: 'command', name: 'exec_command', arguments: { cmd } }],
-    () => [{ type: 'toolCall', id: 'first-wait', name: 'managed_job', arguments: { action: 'wait', jobId, waitMs: 50_000 } }],
-    () => [{ type: 'toolCall', id: 'final-wait', name: 'managed_job', arguments: { action: 'wait', jobId, waitMs: 49_000 } }],
+    () => [{ type: 'toolCall', id: 'first-wait', name: 'exec_command', arguments: { action: 'wait', jobId, waitMs: 50_000 } }],
+    () => [{ type: 'toolCall', id: 'final-wait', name: 'exec_command', arguments: { action: 'wait', jobId, waitMs: 49_000 } }],
     () => [{ type: 'text', text: 'Command completed.' }],
   ];
   const runtime = new InMemoryTranscriptRuntime({ runtimeId: conversationId, cwd: root });
@@ -71,7 +70,7 @@ it('yields a running command and a subsequent job wait when steered, then collec
     userMessage: { role: 'user', content: 'Start a command.', timestamp: Date.now() }, systemPrompt: 'Run the command.',
     model: { id: 'gpt-4.1', name: 'Test', provider: 'openai', api: 'openai-completions', baseUrl: 'https://example.invalid', reasoning: false, input: ['text'], contextWindow: 128000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
     modelRef: 'openai/gpt-4.1', timeoutMs: 8_000, abortSignal: abort.signal,
-    tools: [createExecCommandTool(root, { getConversationId: () => conversationId }), createManagedJobTool(root, () => conversationId)],
+    tools: [createExecCommandTool(root, { getConversationId: () => conversationId })],
   });
   try {
     const whileRunning = <T>(milestone: Promise<T>) => Promise.race([milestone, turn.then(result => {

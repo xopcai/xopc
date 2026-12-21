@@ -8,13 +8,12 @@ import { seedTestDatabase } from '../../../test/sqlite-fixture.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { createDelegateTaskTool } from '../../agent/tools/delegate-task-tool.js';
 import { assistantAgentId, assistantConversationId } from '../../assistant/repository.js';
-import * as resultReader from '../result-reader/result-reader.js';
 import * as modelCalls from '../../providers/model-call.js';
 import * as providers from '../../providers/index.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { closeXopcDatabase, getSqliteDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { claimNextSessionInput, insertSessionInput } from '../../storage/sqlite/session-input-repository.js';
-import { selectDeterministicExecutor, TaskAllocationDispatcher } from '../task-allocation-service.js';
+import { resolveDelegatedAgentId } from '../task-agent-resolution.js';
 import { TaskApplicationService } from '../task-application-service.js';
 import { TaskConversationRepository } from '../task-conversation-repository.js';
 import { clearTaskLiveActivity } from '../task-live-activity.js';
@@ -41,7 +40,6 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
   const createdTaskIds: string[] = [];
 
   beforeEach(() => {
-    vi.spyOn(resultReader, 'warmTaskResult').mockImplementation(() => {});
     vi.spyOn(providers, 'resolveModel').mockReturnValue({ provider: 'openai', id: 'test', api: 'openai-responses' } as never);
     vi.spyOn(providers, 'isProviderConfiguredSync').mockReturnValue(true);
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-ephemeral-task-'));
@@ -111,14 +109,10 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
     expect(resolvePersonalSubmitVisibility({ ephemeral: true, requestedAgentId: 'coder' })).toBe('durable');
   });
 
-  it('selects executors deterministically without any Router LLM round-trip', () => {
-    const mainCandidate = { id: 'main', name: 'General', eligibility: 'eligible' as const, profileSource: 'declared' as const, matched: [], missing: [], checks: [], availableTools: [], specialistProfile: { version: 1 as const, domains: ['general'], taskTypes: ['general_assistance'], inputKinds: [], outputKinds: [], specialties: [], examples: [], limitations: [] }, matcherVersion: 1, catalogRevision: 1 };
-    const coderCandidate = { id: 'coder', name: 'Coder', eligibility: 'eligible' as const, profileSource: 'declared' as const, matched: [], missing: [], checks: [], availableTools: [], specialistProfile: { version: 1 as const, domains: ['code'], taskTypes: ['coding'], inputKinds: [], outputKinds: [], specialties: [], examples: [], limitations: [] }, matcherVersion: 1, catalogRevision: 1 };
-
-    expect(selectDeterministicExecutor([mainCandidate, coderCandidate], { version: 1, summary: 'Quick web lookup' }, [{ capability: 'web_research' }], false)?.agent.id).toBe('main');
-    expect(selectDeterministicExecutor([mainCandidate, coderCandidate], { version: 1, summary: 'Run python script' }, [{ capability: 'execute_code' }], false)?.agent.id).toBe('coder');
-    expect(selectDeterministicExecutor([mainCandidate, coderCandidate], { version: 1, domain: 'code', summary: 'Fix bug' }, [], false)?.agent.id).toBe('coder');
-    expect(selectDeterministicExecutor([coderCandidate], { version: 1, requestedAgentId: 'coder', summary: 'Fix bug' }, [], false)?.agent.id).toBe('coder');
+  it('resolves delegated executors synchronously without any Router LLM round-trip', () => {
+    expect(resolveDelegatedAgentId()).toBe('main');
+    expect(resolveDelegatedAgentId('coder')).toBe('coder');
+    expect(resolveDelegatedAgentId('Code Specialist')).toBe('coder');
   });
 
   it('runs ephemeral personal submits quietly without task card, routine allocation noise, or Router LLM', async () => {
@@ -142,15 +136,6 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
     expect(repo.list({ excludeEphemeral: true })).toHaveLength(0);
     expect(repo.count({ excludeEphemeral: true })).toBe(0);
     expect(repo.list()).toHaveLength(1);
-
-    // Zero-LLM deterministic fast path picks general executor even though `coder` specialist exists!
-    await new TaskAllocationDispatcher({
-      context: () => ({
-        ownAgentId: ownerAgentId,
-        getAgentToolAvailability: (_id, name) => ({ condition: `tool:${name}`, state: 'verified', reasonCode: 'registered' }),
-      }),
-      wake: vi.fn(),
-    }).drain();
     expect(routerSpy).not.toHaveBeenCalled();
 
     const run = new TaskRunRepository().getActiveRoot(taskId)!;

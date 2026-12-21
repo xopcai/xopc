@@ -41,7 +41,7 @@ export function formatAsyncHandleCompletionMessage(handle: AsyncHandleSnapshot):
   const durationSec = (handle.durationMs / 1000).toFixed(1);
   const rawBody = (handle.summary ?? handle.error ?? '').trim();
   const body = rawBody.length > MAX_COMPLETION_BODY_CHARS
-    ? `${rawBody.slice(0, MAX_COMPLETION_BODY_CHARS)}\n[Truncated; inspect full details via wait_async status handleIds=["${handle.id}"] or managed_job status.]`
+    ? `${rawBody.slice(0, MAX_COMPLETION_BODY_CHARS)}\n[Truncated; inspect full details via wait_async status handleIds=["${handle.id}"] or exec_command action="status".]`
     : rawBody;
   return [
     `<async_handle_completed id="${handle.id}" kind="${handle.kind}" status="${handle.status}" duration_s="${durationSec}">`,

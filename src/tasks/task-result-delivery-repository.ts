@@ -10,9 +10,7 @@ import { TaskCollaborationRepository } from './task-collaboration-repository.js'
 import { createLogger } from '../utils/logger.js';
 import { hasTaskResultFileLinks, sanitizeTaskResultFileLinks } from './result-reader/result-file-links.js';
 import { TaskRepository } from './task-repository.js';
-import { isLightweightDefaultContract } from './task-contract-definition.js';
 import { taskInstructionSequence } from './task-instruction-sequence.js';
-import { finalReplyCharacterLimit, isChatOnlyDelivery } from './task-final-reply.js';
 import { finalizedTaskResultId, recordTaskResultVersion } from './task-result-versions.js';
 
 const log = createLogger('TaskResultDelivery');
@@ -82,14 +80,14 @@ export class TaskResultDeliveryRepository {
       .run(runId, outcome.outcomeId, state.assignmentEpoch, JSON.stringify(outcome), Date.now());
       if (inserted.changes) recordTaskResultVersion({
         runId, assignmentEpoch: state.assignmentEpoch, outcomeId: outcome.outcomeId,
-        instructionSequence: outcome.research?.instructionSequence ?? run.instructionSequenceAtStart ?? 0,
+        instructionSequence: run.instructionSequenceAtStart ?? 0,
       });
     });
   }
 
   /** Called inside the run completion transaction, after stale receipts are rejected. */
   enqueue(runId: string, summary: string, status: 'succeeded' | 'failed', resultText?: string,
-    hostArtifact?: { id: string; sha256?: string }, incompleteWorkspace = false): boolean {
+    _hostArtifact?: { id: string; sha256?: string }, incompleteWorkspace = false): boolean {
     const db = getSqliteDatabase();
     const run = new TaskRunRepository().get(runId);
     if (!run || run.parentRunId) return false;
@@ -106,9 +104,8 @@ export class TaskResultDeliveryRepository {
       .all(runId, state.assignmentEpoch) as Array<{ outcome_json: string }>;
     const outcomes = rows.map(row => TurnOutcomeSchema.parse(JSON.parse(row.outcome_json)));
     const task = new TaskRepository().require(run.taskId);
-    const lightweightContract = isLightweightDefaultContract(task.contract);
     const rawText = resultText?.trim() && resultText.trim() !== 'NO_REPLY' ? resultText.trim() : undefined;
-    const latest = outcomes.at(-1) ?? (lightweightContract && rawText && status === 'succeeded'
+    const latest = outcomes.at(-1) ?? (rawText && status === 'succeeded'
       ? TurnOutcomeSchema.parse({
           version: 1,
           outcomeId: `inline:${runId}`,
@@ -122,66 +119,58 @@ export class TaskResultDeliveryRepository {
         })
       : undefined);
     if (!latest) return false;
-    const research = hostArtifact?.sha256 ? undefined : [...outcomes].reverse().find(outcome => outcome.research)?.research;
-    const validResearch = research && research.contractVersion === task.latestContractVersion
-      && research.instructionSequence === taskInstructionSequence(task.id) ? research : undefined;
-    const selectionRequired = task.contract?.resultPolicy === 'selected' && !(lightweightContract && !research && !hostArtifact);
-    const researchGap = selectionRequired && !research && !hostArtifact?.sha256 || Boolean(research && (!validResearch || !validResearch.checks.length
-      || validResearch.checks.length !== task.contract?.acceptanceCriteria.length
-      || validResearch.checks.some(check => check.status !== 'passed')
-      || validResearch.instructionChecks?.some(check => check.status !== 'passed')
-      || validResearch.claims.some(claim => claim.support !== 'supported')));
+
     const artifacts = new Map<string, TurnOutcome['deliverables'][number]>();
-    for (const outcome of outcomes) for (const item of outcome.deliverables) {
-      artifacts.set(item.sourceFileId ?? item.artifactId, item);
+    for (const outcome of outcomes) {
+      for (const item of outcome.deliverables) {
+        artifacts.set(item.sourceFileId ?? item.artifactId, item);
+      }
     }
-    const allArtifacts = outcomes.flatMap(outcome => outcome.deliverables);
-    const finalArtifactIds = research?.finalArtifactIds ?? (hostArtifact ? [hostArtifact.id] : undefined);
-    const deliverables = finalArtifactIds
-      ? finalArtifactIds.map(id => allArtifacts.findLast(item => item.artifactId === id)).filter((item): item is TurnOutcome['deliverables'][number] => Boolean(item))
-      : selectionRequired ? [] : [...artifacts.values()].slice(-50);
-    const verifiedArtifact = hostArtifact?.sha256 && deliverables.find(item => item.artifactId === hostArtifact.id);
-    if (verifiedArtifact) verifiedArtifact.sha256 = hostArtifact.sha256;
-    const selectedManifest = validResearch?.finalArtifactIds !== undefined;
-    const selectedMissing = selectedManifest && deliverables.length !== validResearch!.finalArtifactIds!.length;
-    const finalText = validResearch?.finalText;
+    const deliverables = [...artifacts.values()].slice(-50);
     const unpublishedFile = Boolean(rawText && hasTaskResultFileLinks(rawText)
-      && !finalText && !deliverables.some(item => item.availability === 'available'));
-    const candidate = finalText ?? (rawText ? sanitizeTaskResultFileLinks(rawText) : undefined);
-    const replyLength = candidate ? Array.from(candidate).length : 0;
-    const chatOnly = isChatOnlyDelivery(task.contract?.expectedOutputs ?? []);
-    const replyTooLong = task.contract?.acceptanceCriteria.some(criterion =>
-      replyLength > (finalReplyCharacterLimit(criterion, chatOnly) ?? Infinity));
-    const text = replyTooLong ? undefined : candidate
-      || (unpublishedFile ? 'The file has not been published for download.' : undefined);
-    if (!deliverables.length && (!text || (status !== 'succeeded' && !finalText))) return false;
-    const outcome: TurnOutcome = { ...latest, research: validResearch, deliverables, evidence: [], changeSet: undefined,
-      summary: replyTooLong ? undefined : summary,
-      status: incompleteWorkspace ? 'partial' : selectedManifest
-        ? status === 'failed' || researchGap || selectedMissing || unpublishedFile || replyTooLong || deliverables.some(item => item.availability !== 'available') ? 'partial' : 'succeeded'
-        : latest.status === 'failed' ? 'failed'
-        : status === 'failed' || latest.status === 'partial' || (hostArtifact && !verifiedArtifact) || unpublishedFile || replyTooLong || researchGap || deliverables.some(item => item.availability !== 'available')
-          ? 'partial' : 'succeeded' };
+      && !deliverables.some(item => item.availability === 'available'));
+    const candidate = rawText ? sanitizeTaskResultFileLinks(rawText) : undefined;
+    const text = candidate || (unpublishedFile ? 'The file has not been published for download.' : undefined);
+    if (!deliverables.length && (!text || status !== 'succeeded')) return false;
+
+    const outcome: TurnOutcome = {
+      ...latest,
+      deliverables,
+      evidence: [],
+      changeSet: undefined,
+      summary,
+      status: incompleteWorkspace
+        ? 'partial'
+        : latest.status === 'failed'
+          ? 'failed'
+          : status === 'failed' || latest.status === 'partial' || unpublishedFile || deliverables.some(item => item.availability !== 'available')
+            ? 'partial'
+            : 'succeeded',
+    };
+
     const now = Date.now();
     const previous = db.prepare(`SELECT delivery_id, payload_json FROM task_result_deliveries WHERE task_run_id IN
-      (SELECT run_id FROM task_runs WHERE task_id = ?) ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(task.id) as { delivery_id: string; payload_json: string } | undefined;
-    const superseded = new Set((db.prepare('SELECT supersedes_json FROM task_work_revisions WHERE task_id = ? AND contract_version <= ?')
-      .all(task.id, task.latestContractVersion) as { supersedes_json: string }[]).flatMap(row => JSON.parse(row.supersedes_json) as string[]));
-    const adoption = new TaskCollaborationRepository().coordination(task.id)
-      .filter(entry => ['main_agent', 'user'].includes(entry.authorKind) && ['answer', 'instruction'].includes(entry.kind))
-      .map(entry => {
-        const check = validResearch?.instructionChecks?.find(item => item.sequence === entry.sequence);
-        return { entryId: entry.id, sequence: entry.sequence,
-          status: superseded.has(entry.id) ? 'superseded' : check?.status === 'passed' ? 'applied' : check?.claimIds.some(id => validResearch?.claims.some(claim => claim.id === id && claim.support === 'supported')) ? 'partially_applied' : 'not_applied',
-          verification: check?.status ?? 'unverified', claimIds: check?.claimIds ?? [], note: check?.note ?? 'No verified adoption evidence for this revision.' };
-      });
-    const delivery = TaskResultDeliverySchema.parse({ version: 1, deliveryId: randomUUID(),
-      taskId: run.taskId, taskRunId: runId, taskResultId: finalizedTaskResultId(runId), taskTitle: origin.title,
-      conversationId: origin.conversation_id, originTranscriptId: origin.origin_transcript_id,
+      (SELECT run_id FROM task_runs WHERE task_id = ?) ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+      .get(task.id) as { delivery_id: string; payload_json: string } | undefined;
+    const delivery = TaskResultDeliverySchema.parse({
+      version: 1,
+      deliveryId: randomUUID(),
+      taskId: run.taskId,
+      taskRunId: runId,
+      taskResultId: finalizedTaskResultId(runId),
+      taskTitle: origin.title,
+      conversationId: origin.conversation_id,
+      originTranscriptId: origin.origin_transcript_id,
       ...(origin.request_input_id ? { requestInputId: origin.request_input_id } : {}),
-      assignmentEpoch: state.assignmentEpoch, contractVersion: task.latestContractVersion,
-      instructionSequence: taskInstructionSequence(task.id), resultRevision: previous ? (JSON.parse(previous.payload_json).resultRevision ?? 1) + 1 : 1,
-      ...(previous ? { previousResultId: previous.delivery_id } : {}), adoption, outcome, ...(text ? { text } : {}), createdAt: now });
+      assignmentEpoch: state.assignmentEpoch,
+      contractVersion: task.latestContractVersion,
+      instructionSequence: taskInstructionSequence(task.id),
+      resultRevision: previous ? (JSON.parse(previous.payload_json).resultRevision ?? 1) + 1 : 1,
+      ...(previous ? { previousResultId: previous.delivery_id } : {}),
+      outcome,
+      ...(text ? { text } : {}),
+      createdAt: now,
+    });
     db.prepare(`INSERT INTO task_result_deliveries
       (delivery_id, task_run_id, conversation_id, payload_json, status, next_attempt_at, created_at)
       VALUES (?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT(task_run_id, conversation_id) DO NOTHING`)
@@ -281,7 +270,17 @@ export class TaskResultDeliveryRepository {
     messageEntryId: string | null,
     deliveredAt = Date.now(),
     db: DatabaseSync = getSqliteDatabase(),
+    replyText?: string,
   ): void {
+    if (replyText !== undefined) {
+      db.prepare(
+        `UPDATE task_result_deliveries SET status = 'delivered', payload_json = ?,
+           message_entry_id = ?, delivered_at = ?, reply_status = 'delivered',
+           reply_text = ?, reply_message_entry_id = ?
+         WHERE delivery_id = ?`,
+      ).run(payloadJson, messageEntryId, deliveredAt, replyText, messageEntryId, deliveryId);
+      return;
+    }
     db.prepare(
       `UPDATE task_result_deliveries SET status = 'delivered', payload_json = ?,
          message_entry_id = ?, delivered_at = ? WHERE delivery_id = ?`,
@@ -304,7 +303,7 @@ export class TaskResultDeliveryRepository {
     db: DatabaseSync = getSqliteDatabase(),
   ): void {
     db.prepare(
-      'UPDATE task_result_deliveries SET notified_at = ? WHERE delivery_id = ?',
-    ).run(notifiedAt, deliveryId);
+      'UPDATE task_result_deliveries SET notified_at = ?, reply_notified_at = COALESCE(reply_notified_at, ?) WHERE delivery_id = ?',
+    ).run(notifiedAt, notifiedAt, deliveryId);
   }
 }

@@ -1,5 +1,5 @@
-import { createHash, generateKeyPairSync } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { generateKeyPairSync } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -18,17 +18,13 @@ import { readSchemaVersion, setSchemaVersion, XOPC_DB_SCHEMA_VERSION } from '../
 import { readSqliteAsset } from '../../storage/sqlite/sql-assets.js';
 import { appendTranscriptEntry, loadTranscriptRowsForSession } from '../../storage/sqlite/transcript-repository.js';
 import { buildSessionContextForLlm } from '../../session/session-context-for-llm.js';
-import { materializeTaskHandoffFile, resolveTaskHandoffReferences } from '../task-handoff.js';
 import { createDelegateTaskTool } from '../../agent/tools/delegate-task-tool.js';
 import { TaskReadModelProjector } from '../task-read-model-projector.js';
 import { TaskRepository } from '../task-repository.js';
-import { resolveMediaReference } from '../../media/media-reference.js';
 import { TaskApplicationService } from '../task-application-service.js';
 import { TaskConversationRepository } from '../task-conversation-repository.js';
-import { captureExecutionRequirements } from '../task-execution-capabilities.js';
 import { TaskRunCoordinator } from '../task-run-coordinator.js';
 import { TaskRunRepository } from '../task-run-repository.js';
-import { submitTaskResearchResult, type ResearchReviewer } from '../task-research-result.js';
 import { TaskResultDeliveryService } from '../task-result-delivery-service.js';
 import { enqueueTaskDelayNotices } from '../task-delay-notice.js';
 import { getTaskNotificationPreference, setTaskNotificationPreference } from '../task-notification-preference.js';
@@ -49,17 +45,12 @@ import type { GatewayService } from '../../gateway/service.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { assistantAgentId } from '../../assistant/repository.js';
-import { PERSONAL_PERSONA_GUIDANCE } from '../../assistant/persona.js';
-import { AssistantReplyComposer, buildAssistantReplyPrompt, parseAssistantReplyDraft, type AssistantReplyPacket } from '../../assistant/reply-composer.js';
-import * as modelCalls from '../../providers/model-call.js';
 import * as resultReader from '../result-reader/result-reader.js';
-import { assistantPerformanceSnapshot } from '../../assistant/performance.js';
-import { insertSessionInput, claimNextSessionInput, finishSessionInputRun, bumpSessionInputRevision, findSessionInput } from '../../storage/sqlite/session-input-repository.js';
+import { insertSessionInput, claimNextSessionInput, finishSessionInputRun, findSessionInput } from '../../storage/sqlite/session-input-repository.js';
 
 describe('background task result delivery', () => {
   let stateDir: string;
   beforeEach(() => {
-    vi.spyOn(resultReader, 'warmTaskResult').mockImplementation(() => {});
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-task-result-'));
     vi.stubEnv('XOPC_STATE_DIR', stateDir);
     resetXopcDatabaseSingletonForTest();
@@ -110,41 +101,6 @@ describe('background task result delivery', () => {
     getSqliteDatabase().prepare("UPDATE sessions SET agent_id = ?, custom_data_json = json_set(COALESCE(custom_data_json, '{}'), '$.assistant', 1) WHERE conversation_id = ?")
       .run(agentId, conversationId);
   }
-
-  it.each(['generate_image', 'web_research'] as const)('keeps artifact-only delivery proportionate for %s', async capability => {
-    const { main, coordinator, taskId, runId } = task(['Image matches the brief'], 'verified_auto');
-    markPersonal(main.key);
-    captureExecutionRequirements(new TaskRepository().require(taskId), { version: 1, summary: 'Draw sunset' }, [
-      { capability, source: 'background_inference', reason: 'Required operation' },
-    ]);
-    const outcome = await image(runId);
-    coordinator.captureOutcome(outcome);
-    coordinator.finalize({ status: 'succeeded', summary: 'Generated', assistantText: 'All requirements verified.' });
-    const runs = new TaskRunRepository();
-    if (capability === 'web_research') {
-      expect(runs.require(runId).policySnapshot.continuation?.reason).toBe('acceptance_repair');
-      expect(new TaskResultDeliveryRepository().hasForRun(runId)).toBe(false);
-      return;
-    }
-    expect(runs.getReceipt(runId)).toMatchObject({ status: 'failed', completionVerdict: 'partial', needsUser: false,
-      verification: { status: 'unverified' }, failure: { code: 'acceptance_incomplete' } });
-    const model = new TaskReadModelProjector().get(taskId)!;
-    expect(model.task.phase).toBe('active');
-    expect(new TaskOriginRepository().listCurrent(main.key)).toEqual([]);
-    expect(getSqliteDatabase().prepare(`SELECT 1 FROM domain_outbox WHERE event_type = 'task.attention_required.v2'
-      AND subject_id = ?`).get(taskId)).toBeUndefined();
-    const submitAndConfirm = vi.fn(async () => true);
-    await new TaskMainUpdateDelivery().drain({ isAvailable: () => true, decide: vi.fn(), submitAndConfirm });
-    expect(submitAndConfirm).not.toHaveBeenCalled();
-    await new TaskResultDeliveryService().drain(vi.fn());
-    expect(new TaskResultDeliveryRepository().fileDeliveryState(taskId, main.key)).toMatchObject({ status: 'delivered', availableFileCount: 1 });
-    const result = getSqliteDatabase().prepare('SELECT payload_json FROM task_result_deliveries WHERE task_run_id = ?').get(runId);
-    expect(JSON.parse(String(result?.payload_json))).toMatchObject({ outcome: { status: 'partial' }, text: '交付内容尚未逐项核验。' });
-    expect(String(result?.payload_json)).not.toContain('All requirements verified');
-    expect(new TaskOriginRepository().listRecentEnded(main.key, 10, 0)).toMatchObject({
-      total: 1, items: [{ id: taskId, presentation: { status: 'failed' }, artifact: { title: 'Sunset.png' } }],
-    });
-  });
 
   it('continues incomplete automatic verification on the same task and closes after evidence is present', () => {
     const criterion = 'Image matches the brief';
@@ -394,27 +350,13 @@ describe('background task result delivery', () => {
     expect(db.prepare('SELECT count(*) AS n FROM tasks').get()).toMatchObject({ n: 1 });
     expect(db.prepare('SELECT status FROM task_runs WHERE run_id = ?').get(runId)).toMatchObject({ status: 'succeeded' });
     expect(db.prepare('SELECT payload_json FROM task_result_deliveries').get()).toMatchObject({ payload_json: before.payload_json });
-    expect(db.prepare('SELECT status FROM task_allocations').get()).toMatchObject({ status: 'pending' });
     const revisionInstruction = (db.prepare('SELECT instruction_entry_id FROM task_work_revisions').get() as { instruction_entry_id: string }).instruction_entry_id;
     expect(db.prepare('SELECT status FROM task_collaboration_deliveries WHERE entry_id = ?').get(revisionInstruction)).toMatchObject({ status: 'pending' });
-    expect(new TaskConversationRepository().getActiveSession(taskId)).toBeUndefined();
-    expect(new TaskConversationRepository().getState(taskId)?.activeConversationId).toBeUndefined();
-    const next = service.execute({ taskId, expectedVersion: new TaskRepository().require(taskId).version,
-      idempotencyKey: 'new-root', actor: { kind: 'system', id: 'task-allocator' }, command: { type: 'start', executor: { kind: 'agent', agentId: 'worker' } } });
-    if (!next.ok || !next.runId) throw new Error('Expected a new root Run');
-    expect(next.runId).not.toBe(runId);
-    expect(new TaskConversationRepository().activateExecutionSession({ taskId, conversationId: worker.key, agentId: 'worker', runId: next.runId }).assignmentEpoch).toBeGreaterThan(delivery.assignmentEpoch);
+    const nextRun = new TaskRunRepository().getActiveRoot(taskId);
+    if (!nextRun) throw new Error('Expected a new root Run');
+    expect(nextRun.id).not.toBe(runId);
+    expect(new TaskConversationRepository().activateExecutionSession({ taskId, conversationId: worker.key, agentId: 'worker', runId: nextRun.id }).assignmentEpoch).toBeGreaterThan(delivery.assignmentEpoch);
     await expect(tool.execute('bad-command', { command: 'start', taskId } as never)).rejects.toThrow(/Unsupported delegate_task command/);
-    await resolveTaskHandoffReferences(taskId);
-    const workspace = join(stateDir, 'executor'); mkdirSync(workspace);
-    const copy = await materializeTaskHandoffFile(taskId, 1, workspace, ConfigSchema.parse({}));
-    expect(readFileSync(copy.readOnlyPath, 'utf8')).toBe('published-image');
-    expect(copy.sha256).toBe(createHash('sha256').update('published-image').digest('hex'));
-    expect((await materializeTaskHandoffFile(taskId, 1, workspace, ConfigSchema.parse({}))).readOnlyPath).toBe(copy.readOnlyPath);
-    await expect(materializeTaskHandoffFile(taskId, 0, workspace, ConfigSchema.parse({}))).rejects.toThrow(/body is text/);
-    const media = await resolveMediaReference(delivery.outcome.deliverables[0].uri);
-    writeFileSync(media.path, 'mutated-file');
-    await expect(materializeTaskHandoffFile(taskId, 1, join(stateDir, 'executor'), ConfigSchema.parse({}))).rejects.toThrow(/immutable revision/);
   });
 
   it('preserves four immutable results through three completed revisions on one Task', async () => {
@@ -436,14 +378,11 @@ describe('background task result delivery', () => {
         expectedVersion: new TaskRepository().require(taskId).version,
         instruction: `Revision ${index}: retain the previous image and update its explanation.`, idempotencyKey: `three-revisions-${index}` });
       expect(applied.ok).toBe(true);
-      const next = service.execute({ taskId, expectedVersion: new TaskRepository().require(taskId).version,
-        idempotencyKey: `three-roots-${index}`, actor: { kind: 'system', id: 'task-allocator' },
-        command: { type: 'start', executor: { kind: 'agent', agentId: 'worker' } } });
-      if (!next.ok || !next.runId) throw new Error('Expected revision root');
-      new TaskConversationRepository().activateExecutionSession({ taskId, conversationId: worker.key, agentId: 'worker', runId: next.runId });
-      const run = TaskRunCoordinator.start({ runId: next.runId, fallbackObjective: `Revision ${index}`,
-        context: { runId: next.runId, conversationId: worker.key, agentId: 'worker', taskId, channel: 'webchat', origin: 'task', triggerKind: 'user' } })!;
-      run.captureOutcome(await image(next.runId));
+      if (!applied.ok || !applied.runId) throw new Error('Expected revision root');
+      new TaskConversationRepository().activateExecutionSession({ taskId, conversationId: worker.key, agentId: 'worker', runId: applied.runId });
+      const run = TaskRunCoordinator.start({ runId: applied.runId, fallbackObjective: `Revision ${index}`,
+        context: { runId: applied.runId, conversationId: worker.key, agentId: 'worker', taskId, channel: 'webchat', origin: 'task', triggerKind: 'user' } })!;
+      run.captureOutcome(await image(applied.runId));
       run.finalize({ status: 'succeeded', summary: 'Ready', assistantText: `Revised explanation ${index}` });
       await deliveryService.drain(vi.fn());
       for (const saved of versions) {
@@ -458,82 +397,6 @@ describe('background task result delivery', () => {
     expect(db.prepare('SELECT count(*) AS n FROM task_runs WHERE parent_run_id IS NULL').get()).toMatchObject({ n: 4 });
   });
 
-  it('delivers only explicitly selected final artifacts, excluding failed intermediate publications', async () => {
-    const { main, coordinator, runId } = task(['Final image available']); markPersonal(main.key);
-    const intermediate = await image(runId, '-intermediate');
-    intermediate.deliverables[0].title = 'obsolete.png'; intermediate.deliverables[0].availability = 'failed';
-    coordinator.captureOutcome(intermediate);
-    const final = await image(runId, '-final'); final.deliverables[0].title = 'final.png';
-    coordinator.captureOutcome(final);
-    const contractVersion = Number((getSqliteDatabase().prepare('SELECT latest_contract_version AS v FROM tasks').get() as { v: number }).v);
-    coordinator.captureOutcome({ ...final, outcomeId: 'selected-review', deliverables: [], research: {
-      version: 1, contractVersion, instructionSequence: 0,
-      finalArtifactIds: [final.deliverables[0].artifactId], inspectedArtifactIds: [final.deliverables[0].artifactId],
-      sources: [{ id: 's', toolCallId: 'actual', toolName: 'publish_artifacts', excerpt: 'File available', snapshotHash: 'a'.repeat(64), observedAt: Date.now() }],
-      claims: [{ id: 'c', kind: 'fact', statement: 'File available', sourceIds: ['s'], support: 'supported' }], checks: [{ criterionIndex: 0, criterion: 'Final image available', status: 'passed', claimIds: ['c'], note: 'Selected final image is published.' }], instructionChecks: [], review: 'model_reviewed' } });
-    coordinator.captureOutcome({ ...final, outcomeId: 'late-generic-turn', status: 'partial', deliverables: [...intermediate.deliverables, ...final.deliverables] });
-    coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Final only.' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    const row = getSqliteDatabase().prepare('SELECT payload_json FROM task_result_deliveries').get() as { payload_json: string };
-    const delivery = JSON.parse(row.payload_json);
-    expect(delivery.outcome.deliverables.map((item: { title: string }) => item.title)).toEqual(['final.png']);
-    expect(delivery.outcome.deliverables[0].sha256).toMatch(/^[a-f0-9]{64}$/);
-    expect(delivery.text).toBe('Final only.');
-    expect(delivery.outcome.status).toBe('succeeded');
-  });
-
-  it.each(['personal', 'busy personal', 'standard'])('repairs and delivers the exact checked chat text (%s)', async mode => {
-    const criterion = '对话回复为中文，全文不超过 12 字';
-    const { main, worker, coordinator, runId, taskId } = task([criterion], 'verified_auto', ['对话中的中文要点汇总']);
-    if (mode !== 'standard') markPersonal(main.key);
-    appendTranscriptEntry(worker.key, { role: 'toolResult', toolCallId: 'read', toolName: 'web_fetch',
-      content: [{ type: 'text', text: 'Official price is one yuan.' }], timestamp: Date.now(), isError: false });
-    const submission = { finalArtifactIds: [],
-      sources: [{ id: 'official', toolCallId: 'read', excerpt: 'Official price is one yuan.' }],
-      claims: [{ id: 'price', statement: 'Price is one yuan.', kind: 'fact', sourceIds: ['official'] }] };
-    const review = vi.fn<ResearchReviewer>(async () => ({
-      claims: [{ id: 'price', support: 'supported', note: 'Supported by the source.' }],
-      checks: [{ criterionIndex: 0, status: 'passed', claimIds: ['price'], note: 'Reviewed.' }],
-    }));
-    const missing = await submitTaskResearchResult(worker.key, 'missing', submission, undefined, review);
-    expect(missing.checks[0]).toMatchObject({ status: 'unverified' });
-    const runs = new TaskRunRepository();
-    const resume = () => {
-      const waiting = runs.require(runId);
-      expect(waiting.status).toBe('waiting');
-      expect(waiting.policySnapshot.continuation.message).toContain('finalText');
-      expect(new TaskResultDeliveryRepository().hasForRun(runId)).toBe(false);
-      runs.setStatus({ runId, expectedVersion: waiting.version, from: ['waiting'], to: 'running' });
-      return TaskRunCoordinator.start({ runId, fallbackObjective: 'Return price',
-        context: { runId, taskId, conversationId: worker.key, agentId: 'worker', channel: 'webchat',
-          origin: 'task', triggerKind: 'user' } })!;
-    };
-    appendTranscriptEntry(worker.key, { role: 'toolResult', toolCallId: 'read-fail', toolName: 'read_file',
-      content: [{ type: 'text', text: 'Read validation failed' }], timestamp: Date.now(), isError: true });
-    coordinator.finalize({ status: 'succeeded', summary: 'Draft ready', assistantText: 'Draft ready.' });
-    const firstRepair = resume();
-    const oversized = await submitTaskResearchResult(worker.key, 'long', { ...submission, finalText: '价'.repeat(13) }, undefined, review);
-    expect(oversized.checks[0]).toMatchObject({ status: 'failed', note: expect.stringContaining('13') });
-    firstRepair.finalize({ status: 'succeeded', summary: 'Draft ready', assistantText: 'Draft ready.' });
-    const resumed = resume();
-    const finalText = '官方售价为一元。';
-    await submitTaskResearchResult(worker.key, 'fixed', { ...submission, finalText }, undefined, review);
-    expect(review.mock.lastCall?.[0].result.finalText).toBe(finalText);
-    resumed.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'NO_REPLY' });
-    expect(runs.getReceipt(runId)).toMatchObject({ completionVerdict: 'achieved', remainingWork: [], summary: finalText });
-    expect(new TaskRepository().require(taskId)).toMatchObject({ phase: 'closed', resolution: 'done' });
-    const deliver = new TaskResultDeliveryService();
-    const compose = vi.fn(async () => 'This would change the answer.');
-    const composer = new AssistantReplyComposer(compose);
-    await deliver.drain(vi.fn());
-    if (mode === 'busy personal') getSqliteDatabase().prepare('UPDATE task_result_deliveries SET created_at = ?').run(Date.now() - 6000);
-    await composer.drain(vi.fn(), () => mode !== 'busy personal');
-    await deliver.drain(vi.fn());
-    await composer.drain(vi.fn(), () => mode !== 'busy personal');
-    expect(compose).not.toHaveBeenCalled();
-    expect(loadTranscriptRowsForSession(main.key)).toMatchObject([{ content: finalText }]);
-  });
-
   it('retries exhausted delivery without another TaskRun, artifact generation or duplicate message', async () => {
     const { main, coordinator, runId } = task(); markPersonal(main.key);
     coordinator.captureOutcome(await image(runId));
@@ -546,435 +409,13 @@ describe('background task result delivery', () => {
     expect(resultReader.listTaskResults(main.key).items[0].deliveryState).toBe('failed');
     expect(resultReader.retryTaskResultDelivery(main.key, row.delivery_id)).toMatchObject({ retryQueued: true, executionRestarted: false });
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new AssistantReplyComposer(async () => 'Delivered retained result.').drain(vi.fn());
     const count = loadTranscriptRowsForSession(main.key).length;
     db.prepare('UPDATE task_result_deliveries SET notified_at = -1, reply_notified_at = -1, reply_attempts = 8').run();
     expect(resultReader.retryTaskResultDelivery(main.key, row.delivery_id)).toMatchObject({ retryQueued: true });
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new AssistantReplyComposer(vi.fn()).drain(vi.fn());
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(count);
     expect(db.prepare('SELECT count(*) AS n FROM task_runs').get()).toMatchObject({ n: 1 });
     expect(resultReader.retryTaskResultDelivery(main.key, row.delivery_id)).toMatchObject({ retryQueued: false });
-  });
-
-  it('delivers deterministic retained text after five seconds while foreground is unavailable, exactly once', async () => {
-    const { main, coordinator, runId } = task(); markPersonal(main.key);
-    const outcome = await image(runId); outcome.deliverables = []; outcome.status = 'partial';
-    coordinator.captureOutcome(outcome);
-    coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Full text with limitations: isolated example only.' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    getSqliteDatabase().prepare('UPDATE task_result_deliveries SET created_at = ?').run(Date.now() - 6000);
-    const compose = vi.fn(async () => 'Should not run'); const notify = vi.fn();
-    const composer = new AssistantReplyComposer(compose);
-    await composer.drain(notify, () => false); await composer.drain(notify, () => false);
-    expect(compose).not.toHaveBeenCalled(); expect(notify).toHaveBeenCalledOnce();
-    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(1);
-    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Only part of the request was completed.');
-    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).not.toContain('部分完成 / Partial result');
-    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('isolated example only');
-    const payload = getSqliteDatabase().prepare('SELECT payload_json FROM task_result_deliveries').get() as { payload_json: string };
-    expect(JSON.parse(payload.payload_json).text).toContain('Full text with limitations');
-  });
-  it('persists simultaneous completions within the fallback budget under continuous foreground work', async () => {
-    const tasks = [task(), task(), task()];
-    markPersonal(tasks[0].main.key);
-    for (const item of tasks.slice(1)) getSqliteDatabase().prepare('UPDATE sessions SET agent_id=?, custom_data_json=? WHERE conversation_id=?')
-      .run(assistantAgentId('local-owner'), JSON.stringify({ assistant: true }), item.main.key);
-    for (const item of tasks) {
-      const outcome = await image(item.runId); outcome.deliverables = [];
-      item.coordinator.captureOutcome(outcome);
-      item.coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: `Retained result ${item.taskId}` });
-    }
-    await new TaskResultDeliveryService().drain(vi.fn());
-    const notify = vi.fn(); const compose = vi.fn(async () => { throw new Error('429 rate limited'); });
-    const composer = new AssistantReplyComposer(compose);
-    try {
-      vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(Date.now() + 5100);
-      await Promise.all(Array.from({ length: 4 }, () => composer.drain(notify, () => false)));
-      expect(compose).not.toHaveBeenCalled();
-      expect(notify).toHaveBeenCalledTimes(3);
-      for (const item of tasks) {
-        const rows = loadTranscriptRowsForSession(item.main.key);
-        expect(rows).toHaveLength(1);
-        expect(JSON.stringify(rows)).toContain(`Retained result ${item.taskId}`);
-        const sample = assistantPerformanceSnapshot().find(row => row.phase === 'busy_fallback' && row.taskId === item.taskId);
-        expect(sample?.durationMs).toBeGreaterThanOrEqual(5100);
-        expect(sample?.durationMs).toBeLessThanOrEqual(6000);
-      }
-    } finally { vi.useRealTimers(); }
-  });
-
-  it('lets durable fallback cancel a slow Composer and prevents its late draft from duplicating the final message', async () => {
-    const { main, coordinator, runId } = task(); markPersonal(main.key);
-    const outcome = await image(runId); outcome.deliverables = [];
-    coordinator.captureOutcome(outcome);
-    coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Original retained result.' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    let release!: (text: string) => void;
-    let started!: () => void;
-    let observedSignal: AbortSignal | undefined;
-    const began = new Promise<void>(resolve => { started = resolve; });
-    const compose = async (_packet: AssistantReplyPacket, signal: AbortSignal) => {
-      observedSignal = signal; started(); return new Promise<string>(resolve => { release = resolve; });
-    };
-    const notify = vi.fn();
-    const slow = new AssistantReplyComposer(compose).drain(notify);
-    await began;
-    getSqliteDatabase().prepare('UPDATE task_result_deliveries SET created_at = ?').run(Date.now() - 6000);
-    await new AssistantReplyComposer(vi.fn()).drain(notify, () => false);
-    await slow;
-    expect(observedSignal?.aborted).toBe(true);
-    release('Late model draft'); await Promise.resolve();
-    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(1);
-    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).not.toContain('Late model draft');
-    expect(notify).toHaveBeenCalledOnce();
-  });
-
-  it('composes personal text once, retains report sources internally, and recovers push failure without regenerating', async () => {
-    const { main, coordinator, runId } = task();
-    markPersonal(main.key);
-    const profileDir = join(stateDir, 'agents', assistantAgentId('local-owner'), 'profile');
-    mkdirSync(profileDir, { recursive: true });
-    const soul = 'Use gentle, dry wit and a patient voice. CUSTOM_PERSONAL_SOUL';
-    writeFileSync(join(profileDir, 'SOUL.md'), soul);
-    const otherProfileDir = join(stateDir, 'agents', 'main', 'profile');
-    mkdirSync(otherProfileDir, { recursive: true });
-    writeFileSync(join(otherProfileDir, 'SOUL.md'), 'OTHER_AGENT_SOUL');
-    const outcome = await image(runId);
-    outcome.deliverables = [];
-    coordinator.captureOutcome(outcome);
-    coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'Finding: sunset. https://example.test/source' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(0);
-    const compose = vi.fn(async (packet: AssistantReplyPacket) => {
-      const prompt = buildAssistantReplyPrompt(packet);
-      expect(prompt).toContain('Ada');
-      expect(prompt).toContain('Tone: friendly and natural.');
-      expect(prompt).toContain('Draw sunset');
-      expect(prompt).toContain(PERSONAL_PERSONA_GUIDANCE);
-      expect(prompt).not.toContain('lead with the answer or the most relevant judgment');
-      expect(prompt).toContain('CUSTOM_PERSONAL_SOUL');
-      expect(prompt).not.toContain('OTHER_AGENT_SOUL');
-      expect(prompt).not.toContain('UNTRUSTED_LONG_WORKER_INSTRUCTIONS');
-      return parseAssistantReplyDraft('The sunset finding is ready.', packet);
-    });
-    await new AssistantReplyComposer(compose).drain(async () => { throw new Error('Disconnected'); });
-    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(1);
-    expect(readFileSync(join(profileDir, 'SOUL.md'), 'utf-8')).toBe(soul);
-    closeXopcDatabase(); resetXopcDatabaseSingletonForTest();
-    openXopcDatabase({ path: join(stateDir, 'xopc.db') });
-    getSqliteDatabase().prepare('UPDATE task_result_deliveries SET reply_next_attempt_at = 0').run();
-    const notify = vi.fn();
-    await new AssistantReplyComposer(compose).drain(notify);
-    await new AssistantReplyComposer(compose).drain(notify);
-    expect(compose).toHaveBeenCalledTimes(1);
-    expect(notify).toHaveBeenCalledTimes(1);
-    const detail = await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true });
-    expect(detail?.session.messages).toHaveLength(1);
-    expect(JSON.stringify(detail)).toContain('The sunset finding is ready.');
-    expect(JSON.stringify(detail)).not.toContain('https://example.test/source');
-    const stored = getSqliteDatabase().prepare('SELECT reply_payload_json FROM task_result_deliveries').get() as { reply_payload_json: string };
-    expect(JSON.parse(stored.reply_payload_json).report).toContain('https://example.test/source');
-  });
-
-  it('waits for foreground work and voice availability while artifacts still arrive', async () => {
-    const { main, coordinator, runId } = task();
-    markPersonal(main.key);
-    coordinator.captureOutcome(await image(runId));
-    coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Report' });
-    insertSessionInput({ id: 'foreground', conversationId: main.key, clientMessageId: 'foreground',
-      requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued', content: 'New question',
-      origin: { type: 'endpoint', endpointId: 'test' } });
-    claimNextSessionInput(main.key, 'foreground-run');
-    await new TaskResultDeliveryService().drain(vi.fn());
-    const compose = vi.fn(async () => 'Ready');
-    await new AssistantReplyComposer(compose).drain(vi.fn());
-    expect(compose).not.toHaveBeenCalled();
-    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(1);
-    finishSessionInputRun(main.key, 'foreground-run', 'completed');
-    await new AssistantReplyComposer(compose).drain(vi.fn(), () => false);
-    expect(compose).not.toHaveBeenCalled();
-    await new AssistantReplyComposer(compose).drain(vi.fn(), () => true);
-    expect(compose).toHaveBeenCalledTimes(1);
-    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(2);
-  });
-
-  it('holds the notification lease until asynchronous voice delivery completes', async () => {
-    const { main, coordinator, runId } = task();
-    markPersonal(main.key);
-    coordinator.captureOutcome(await image(runId));
-    coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Report' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    let complete!: () => void;
-    const notify = vi.fn(() => new Promise<void>(resolve => { complete = resolve; }));
-    const composer = new AssistantReplyComposer(async () => 'Ready');
-    vi.useFakeTimers();
-    const delivery = composer.drain(notify);
-    try {
-      await vi.advanceTimersByTimeAsync(0);
-      expect(notify).toHaveBeenCalledOnce();
-      expect(getSqliteDatabase().prepare('SELECT reply_notified_at FROM task_result_deliveries').get()?.reply_notified_at).toBeNull();
-      await vi.advanceTimersByTimeAsync(25_000);
-      await composer.drain(notify);
-      expect(notify).toHaveBeenCalledOnce();
-      complete();
-      await delivery;
-      expect(getSqliteDatabase().prepare('SELECT reply_notified_at FROM task_result_deliveries').get()?.reply_notified_at).toBeTypeOf('number');
-      expect(vi.getTimerCount()).toBe(0);
-    } finally {
-      complete?.();
-      await delivery;
-      vi.useRealTimers();
-    }
-  });
-
-  it('discards an old-context draft after new user input and composes again after the foreground turn', async () => {
-    const { main, coordinator, runId } = task();
-    markPersonal(main.key);
-    const outcome = await image(runId);
-    outcome.deliverables = [];
-    coordinator.captureOutcome(outcome);
-    coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Detailed report' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    const compose = vi.fn(async (): Promise<string> => {
-      if (compose.mock.calls.length === 1) {
-        insertSessionInput({ id: 'new-input', conversationId: main.key, clientMessageId: 'new-input',
-          requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued', content: 'Only the conclusion',
-          origin: { type: 'endpoint', endpointId: 'test' } });
-        return 'Stale detailed introduction';
-      }
-      return 'Latest concise conclusion';
-    });
-    const notify = vi.fn();
-    await new AssistantReplyComposer(compose).drain(notify);
-    expect(notify).not.toHaveBeenCalled();
-    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(0);
-    await new AssistantReplyComposer(compose).drain(notify);
-    expect(compose).toHaveBeenCalledTimes(1);
-    claimNextSessionInput(main.key, 'new-run');
-    finishSessionInputRun(main.key, 'new-run', 'completed');
-    await new AssistantReplyComposer(compose).drain(notify);
-    expect(compose).toHaveBeenCalledTimes(2);
-    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Latest concise conclusion');
-    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).not.toContain('Stale detailed introduction');
-    expect(getSqliteDatabase().prepare('SELECT reply_attempts FROM task_result_deliveries').get()).toMatchObject({ reply_attempts: 0 });
-  });
-
-  it('invalidates a draft when confirmed voice input arrives before a durable turn is committed', async () => {
-    const { main, coordinator, runId } = task();
-    markPersonal(main.key);
-    const outcome = await image(runId);
-    outcome.deliverables = [];
-    coordinator.captureOutcome(outcome);
-    coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Report' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    await new AssistantReplyComposer(async () => {
-      bumpSessionInputRevision(getSqliteDatabase(), main.key);
-      return 'Old voice context';
-    }).drain(vi.fn());
-    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(0);
-    await new AssistantReplyComposer(async () => 'Fresh voice context').drain(vi.fn());
-    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Fresh voice context');
-  });
-
-  it('delivers artifacts before composition and leases only one composer for the same reply', async () => {
-    const { main, coordinator, runId } = task();
-    markPersonal(main.key);
-    coordinator.captureOutcome(await image(runId));
-    coordinator.finalize({ status: 'succeeded', summary: 'Image ready', assistantText: 'Worker report.' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(1);
-    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).not.toContain('Worker report.');
-    let finish!: (value: string) => void;
-    const compose = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
-    const first = new AssistantReplyComposer(compose).drain(vi.fn());
-    await new AssistantReplyComposer(compose).drain(vi.fn());
-    expect(compose).toHaveBeenCalledTimes(1);
-    finish('Here is the sunset image you asked for.');
-    await first;
-    const detail = await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true });
-    expect(detail?.session.messages).toHaveLength(2);
-    expect((detail?.session.messages[1] as unknown as ClientHistoryMessage).metadata?.turnOutcome?.deliverables).toEqual([]);
-  });
-
-  it('keeps artifact and reply retries independent in one outbox row', async () => {
-    const { main, coordinator, runId } = task();
-    markPersonal(main.key);
-    coordinator.captureOutcome(await image(runId));
-    coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Recorded report' });
-    await new TaskResultDeliveryService().drain(() => { throw new Error('Artifact push disconnected'); });
-    const compose = vi.fn(async () => 'Here is your image.');
-    await new AssistantReplyComposer(compose).drain(vi.fn());
-    const db = getSqliteDatabase();
-    expect(db.prepare(`SELECT status, attempts, notified_at, reply_status, reply_attempts,
-      reply_notified_at FROM task_result_deliveries`).all()).toEqual([
-      { status: 'delivered', attempts: 1, notified_at: null, reply_status: 'delivered',
-        reply_attempts: 0, reply_notified_at: expect.any(Number) },
-    ]);
-    db.prepare('UPDATE task_result_deliveries SET next_attempt_at = 0').run();
-    await new TaskResultDeliveryService().drain(vi.fn());
-    await new AssistantReplyComposer(compose).drain(vi.fn());
-    expect(compose).toHaveBeenCalledTimes(1);
-    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(2);
-  });
-
-  it.each(['cancel', 'reassign', 'edit', 'delete'] as const)('discards a composed late reply after %s', async change => {
-    const { main, coordinator, runId, taskId } = task();
-    markPersonal(main.key);
-    const outcome = await image(runId);
-    outcome.deliverables = [];
-    coordinator.captureOutcome(outcome);
-    coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'Original result' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    const compose = vi.fn(async () => {
-      const db = getSqliteDatabase();
-      if (change === 'cancel') db.prepare("UPDATE tasks SET phase = 'closed', resolution = 'cancelled' WHERE task_id = ?").run(taskId);
-      if (change === 'reassign') db.prepare('UPDATE task_conversation_state SET assignment_epoch = assignment_epoch + 1 WHERE task_id = ?').run(taskId);
-      if (change === 'edit') db.prepare('UPDATE tasks SET version = version + 1 WHERE task_id = ?').run(taskId);
-      if (change === 'delete') db.prepare('DELETE FROM sessions WHERE conversation_id = ?').run(main.key);
-      return 'Late result';
-    });
-    const notify = vi.fn();
-    await new AssistantReplyComposer(compose).drain(notify);
-    expect(notify).not.toHaveBeenCalled();
-    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(0);
-  });
-
-  it('recovers expired generation leases and uses a complete fallback when composition times out', async () => {
-    const { main, coordinator, runId } = task();
-    markPersonal(main.key);
-    const outcome = await image(runId);
-    outcome.deliverables = [];
-    coordinator.captureOutcome(outcome);
-    coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'Full result with an important limitation.' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    getSqliteDatabase().prepare("UPDATE task_result_deliveries SET reply_status = 'generating', reply_lease_until = 0").run();
-    const compose = vi.fn((_packet: AssistantReplyPacket, signal: AbortSignal) => new Promise<string>((_resolve, reject) => {
-      signal.addEventListener('abort', () => reject(new Error('Aborted')), { once: true });
-    }));
-    await new AssistantReplyComposer(compose, 10).drain(vi.fn());
-    expect(compose).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Full result with an important limitation.');
-  });
-
-  it('preserves code exactly while composing its explanation', async () => {
-    const { main, coordinator, runId } = task();
-    markPersonal(main.key);
-    const outcome = await image(runId);
-    outcome.deliverables = [];
-    coordinator.captureOutcome(outcome);
-    const code = '```ts\nconst unchanged = 42;\n```';
-    coordinator.finalize({ status: 'succeeded', summary: 'Code ready', assistantText: code });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    await new AssistantReplyComposer(async packet => {
-      expect(packet.preservedText).toBe(code);
-      return 'The code is ready.';
-    }).drain(vi.fn());
-    const page = await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true });
-    expect(page?.session.messages[0]?.content).toBe(`The code is ready.\n\n${code}`);
-  });
-
-  it('uses a short reported conclusion with its uncertainty when artifact composition fails', async () => {
-    const { main, coordinator, runId } = task();
-    markPersonal(main.key);
-    const outcome = await image(runId);
-    outcome.status = 'partial';
-    coordinator.captureOutcome(outcome);
-    coordinator.finalize({ status: 'succeeded', summary: '报价待核实',
-      assistantText: '结论：方案 A 可能更省，报价尚未核实。\n\n# Details\n' + 'Detailed analysis.\n'.repeat(2000) });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    await new AssistantReplyComposer(async () => { throw new Error('Fixed format failure'); }).drain(vi.fn());
-    const text = (await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true }))!.session.messages.at(-1)!.content;
-    expect(text).toContain('Only part of the request');
-    expect(text).toContain('可能更省，报价尚未核实');
-    expect(text).not.toContain('full result and limitations');
-    expect(text).not.toContain('Detailed analysis');
-    expect(text.length).toBeLessThan(120);
-  });
-
-  it('uses the original user request to preserve exact prose even when the Task objective omits that requirement', async () => {
-    const { main, coordinator, runId, taskId } = task();
-    markPersonal(main.key);
-    insertSessionInput({ id: 'original-request', conversationId: main.key, clientMessageId: 'original-request',
-      requestedDelivery: 'next', effectiveDelivery: 'next', status: 'completed', content: '请原样输出正文',
-      origin: { type: 'endpoint', endpointId: 'test' } });
-    getSqliteDatabase().prepare('UPDATE task_origin_links SET request_input_id = ? WHERE task_id = ?').run('original-request', taskId);
-    const outcome = await image(runId);
-    outcome.deliverables = [];
-    coordinator.captureOutcome(outcome);
-    coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Exact original prose.' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    await new AssistantReplyComposer(async packet => {
-      expect(packet.preservedText).toBe('Exact original prose.');
-      expect(buildAssistantReplyPrompt(packet)).toContain('请原样输出正文');
-      return '正文在下面。';
-    }).drain(vi.fn());
-    const page = await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true });
-    expect(page?.session.messages[0]?.content).toBe('正文在下面。\n\nExact original prose.');
-  });
-
-  it('accepts omitted acknowledgement fields without appending report URLs', () => {
-    const packet = { report: Array.from({ length: 12 }, (_, index) => `https://example.test/source-${index}`).join('\n') } as AssistantReplyPacket;
-    expect(parseAssistantReplyDraft('Done', packet)).toBe('Done');
-    expect(() => parseAssistantReplyDraft('https://invented.test', packet)).toThrow('invented');
-    expect(() => parseAssistantReplyDraft(JSON.stringify({ text: 'Done', limitationIds: [] }), packet)).toThrow('plain text');
-  });
-
-  it('preserves selected source and deliverable links without adding unused sources', () => {
-    const packet = { report: '[Paper](https://example.test/paper) https://example.test/unused',
-      preservedText: '[Download](https://example.test/download)' } as AssistantReplyPacket;
-    const text = 'Finding remains uncertain. [Paper](https://example.test/paper) [Download](https://example.test/download)';
-    expect(parseAssistantReplyDraft(text, packet)).toBe(text);
-  });
-
-  it('rejects fabricated links and drafts that omit the result contract', () => {
-    const packet = { report: 'https://example.test/source' } as AssistantReplyPacket;
-    expect(() => parseAssistantReplyDraft('https://invented.test', packet)).toThrow('invented');
-    expect(() => parseAssistantReplyDraft(JSON.stringify({ text: 'Done', sourceIds: [], limitationIds: ['status'] }), packet)).toThrow('plain text');
-  });
-
-  it('delivers deterministically with zero LLM calls by default and falls back cleanly on an invalid custom composer draft', async () => {
-    const { main, coordinator, runId } = task();
-    markPersonal(main.key);
-    const outcome = await image(runId);
-    outcome.deliverables = [];
-    coordinator.captureOutcome(outcome);
-    coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'Grounded result.' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    const complete = vi.spyOn(modelCalls, 'completeWithResolvedCredentials');
-    await new AssistantReplyComposer().drain(vi.fn());
-    expect(complete).not.toHaveBeenCalled();
-    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Grounded result.');
-  });
-
-  it('falls back to the grounded result when an injected custom composer returns malformed JSON', async () => {
-    const { main, coordinator, runId } = task();
-    markPersonal(main.key);
-    const outcome = await image(runId); outcome.deliverables = [];
-    coordinator.captureOutcome(outcome);
-    coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'Grounded result.' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    await new AssistantReplyComposer(async () => '{"text":').drain(vi.fn());
-    expect(loadTranscriptRowsForSession(main.key).at(-1)).toMatchObject({ content: 'Grounded result.' });
-  });
-
-  it('regenerates instead of publishing old-context prose when reset happens during composition', async () => {
-    const { main, coordinator, runId } = task();
-    markPersonal(main.key);
-    const outcome = await image(runId);
-    outcome.deliverables = [];
-    coordinator.captureOutcome(outcome);
-    coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'Recorded result.' });
-    await new TaskResultDeliveryService().drain(vi.fn());
-    await new AssistantReplyComposer(async () => {
-      resetSessionRecord(main.key, stateDir);
-      return 'Old context';
-    }).drain(vi.fn());
-    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(0);
-    await new AssistantReplyComposer(async () => 'Fresh reply').drain(vi.fn());
-    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Fresh reply');
-    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).not.toContain('Old context');
   });
 
   it('delivers image-only outcomes while main is busy, with no notification model', async () => {
@@ -1426,10 +867,9 @@ describe('background task result delivery', () => {
     coordinator.finalize({ status: 'succeeded', summary: 'Ready' });
     const reset = resetSessionRecord(main.key, stateDir)!;
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new AssistantReplyComposer(async () => 'Here is the image you requested.').drain(vi.fn());
     const db = getSqliteDatabase();
     expect(db.prepare('SELECT transcript_id FROM transcript_entries WHERE role = ?').all('custom'))
-      .toEqual([{ transcript_id: reset.transcriptId }, { transcript_id: reset.transcriptId }]);
+      .toEqual([{ transcript_id: reset.transcriptId }]);
     const store = new SessionStore(stateDir);
     const token = 'task-result-test-auth-token';
     const app = createHonoApp({ service: {
@@ -1451,8 +891,6 @@ describe('background task result delivery', () => {
       const historyBody = await history.json();
       expect(historyBody.session.messages[0]).toMatchObject({ startsNewBubble: true,
         metadata: { taskResultDelivery: { taskRunId: runId }, turnOutcome: { deliverables: [{ kind: 'image' }] } } });
-      expect(historyBody.session.messages[1]).toMatchObject({ content: 'Here is the image you requested.', startsNewBubble: true,
-        metadata: { taskResultDelivery: { deliveryId: expect.stringMatching(/^reply:/) }, turnOutcome: { deliverables: [] } } });
       const query = `/api/media/read?uri=${encodeURIComponent(outcome.deliverables[0]!.uri!)}&conversationId=`;
       expect((await fetch(base + query + main.key)).status).toBe(401);
       const media = await fetch(base + query + main.key, { headers });

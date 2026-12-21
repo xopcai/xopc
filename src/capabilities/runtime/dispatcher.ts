@@ -75,7 +75,7 @@ export function defineExternalCapability<I extends z.ZodType, O extends z.ZodTyp
 }
 
 type CapabilityDefinition<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> = ReadCapability<I, O> | AtomicCapability<I, O> | ExternalCapability<I, O>;
-type McpProjection = { input?: z.ZodType; output: z.ZodType; description?: string };
+type McpProjection = { input?: z.ZodType; output?: z.ZodType; description?: string };
 
 type CapabilityEntry = {
   definition: CapabilityDefinition;
@@ -152,7 +152,7 @@ export class CapabilityDispatcher {
         effect: definition.effect,
         surfaces: ['mcp' as const],
         inputSchema: z.toJSONSchema(mcp.input ?? definition.input, { io: 'input' }),
-        outputSchema: z.toJSONSchema(mcp.output, { io: 'output' }),
+        outputSchema: z.toJSONSchema(mcp.output ?? definition.output, { io: 'output' }),
       };
       entry.mcpDescriptor = {
         ...descriptor,

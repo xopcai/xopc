@@ -11,7 +11,6 @@ import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { TaskRepository } from '../../../tasks/task-repository.js';
 import { TaskOriginRepository } from '../../../tasks/task-origin-repository.js';
 import { TaskApplicationService } from '../../../tasks/task-application-service.js';
-import { TaskAllocationDispatcher } from '../../../tasks/task-allocation-service.js';
 import { TaskCollaborationDelivery } from '../../../tasks/task-collaboration-delivery.js';
 import { TaskCollaborationRepository } from '../../../tasks/task-collaboration-repository.js';
 import { TaskConversationRepository } from '../../../tasks/task-conversation-repository.js';
@@ -53,14 +52,6 @@ describe('Personal AI durable delegation', () => {
       description: 'Read the complete /workspace/reports/full.pdf and cite the source.',
       requiredSkills: ['research'], idempotencyKey: 'explicit-research-request' };
     await tool.execute('submit', input);
-    await new TaskAllocationDispatcher({
-      context: () => ({
-        ownAgentId: agentId,
-        getAgentSkillAvailability: skillLookup,
-        getAgentToolAvailability: (_id, name) => ({ condition: `tool:${name}`, state: 'verified', reasonCode: 'registered' }),
-      }),
-      wake: dispatchTaskRuns,
-    }).drain();
     const tasks = new TaskRepository().list();
     expect(tasks).toHaveLength(1);
     expect(tasks[0]).toMatchObject({ delegateAgentId: 'researcher', phase: 'active' });
@@ -97,7 +88,7 @@ describe('Personal AI durable delegation', () => {
     expect(JSON.parse(stateText).revisionBaseline).toBeUndefined();
     expect(stateText).toContain('follow_up');
     const direction = await tool.execute('new-direction', {command:'follow_up',taskId:tasks[0].id,instruction:'Also retain the original units.'});
-    expect((direction.content[0] as {text:string}).text).toContain('updated_allocation');
+    expect((direction.content[0] as {text:string}).text).toContain('steered_running');
     expect(new TaskRepository().list()).toHaveLength(1);
 
   });
@@ -174,13 +165,6 @@ describe('Personal AI durable delegation', () => {
 
     const title = '调研最近有趣的新闻并用简体中文简要汇总';
     await tool.execute('news-task', { command: 'submit', requirements: { requestedAgentId: 'researcher' }, objective: title, description: '附可靠来源和发布日期。' });
-    await new TaskAllocationDispatcher({
-      context: () => ({
-        ownAgentId: agentId,
-        getAgentToolAvailability: (_id, name) => ({ condition: `tool:${name}`, state: 'verified', reasonCode: 'registered' }),
-      }),
-      wake: vi.fn(),
-    }).drain();
     const [{ id: taskId }] = tasks.list(conversation.key, 1).items;
     const run = new TaskRunRepository().getActiveRoot(taskId)!;
     const worker = createConversation({ agentId: 'researcher' }, '/tmp');

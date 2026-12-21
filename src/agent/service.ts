@@ -80,7 +80,6 @@ import {
 import type { SkillMarkdownPreviewPayload } from './skills/types.js';
 import type { AgentCapabilityCatalogEntry } from './capabilities/index.js';
 import type { AgentServiceConfig, StreamHandle } from './service.types.js';
-import { TaskJudgeService } from './tasks/task-judge-service.js';
 import { parseNoteAttachmentTarget } from '../notes/attachment-ref.js';
 import { pullSkillFromSource } from './skills/hub-pull.js';
 import { installSkillFromZip } from './skills/managed-store.js';
@@ -172,8 +171,6 @@ export class AgentService {
    * TUI, CLI, and automations do not need to thread every call through `AgentService`.
    */
   readonly turnDispatcher: TurnDispatcher;
-  /** Independent acceptance review for the active Task after an agent turn. */
-  readonly taskJudge: TaskJudgeService;
   /**
    * Per-session config writes (model / thinking / reasoning / working directory).
    * Public so REST endpoints and CLI flows can hit it without going through a
@@ -311,7 +308,6 @@ export class AgentService {
       getBrowserVault: config.getBrowserVault,
       getMcpSetupService: config.getMcpSetupService,
       getSelfConfigService: config.getSelfConfigService,
-      getSetupSceneService: config.getSetupSceneService,
       getCapabilityChannelState: config.getCapabilityChannelState,
       canConfigureEndpoint: config.canConfigureEndpoint,
       deliverOutbound: config.deliverOutbound,
@@ -438,12 +434,6 @@ export class AgentService {
       this.lifecycleManager
     );
 
-    this.taskJudge = new TaskJudgeService({
-      sessionStore: this.sessionStore,
-      modelManager: this.modelManager,
-      getConfig: () => this.effectiveAppConfig(),
-    });
-
     this.sessionConfig = new SessionConfigService({
       sessionStore: this.sessionStore,
       sessionConfigStore: this.sessionConfigStore,
@@ -467,7 +457,6 @@ export class AgentService {
       hookHandler: this.hookHandler,
       streamManager: this.streamManager,
       getLastAssistantPlainText: (sk) => this.getLastAssistantPlainText(sk),
-      reviewTaskTurn: (payload) => this.taskJudge.reviewTurn(payload),
     });
 
     this.turnDispatcher = new TurnDispatcher({

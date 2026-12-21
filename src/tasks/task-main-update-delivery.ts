@@ -6,7 +6,6 @@ import { getTaskNotificationPreference } from './task-notification-preference.js
 import { isCurrentTaskDelayNotice, isTaskDelayNotice } from './task-delay-notice.js';
 import { taskConversationSummary } from './task-conversation-summary.js';
 import { TaskResultDeliveryRepository } from './task-result-delivery-repository.js';
-import { TaskAllocationRepository } from './task-allocation-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
 import { isAssistantConversation } from '../assistant/repository.js';
 import {
@@ -56,20 +55,7 @@ export class TaskMainUpdateDelivery {
         delivered += 1;
         continue;
       }
-      const allocation = new TaskAllocationRepository().get(entry.taskId);
       const run = runs.getLatestRoot(entry.taskId);
-      // An old allocation failure is obsolete after confirmed allocation and execution admission.
-      if (personal && entry.kind === 'failure'
-        && entry.authorKind === 'system' && entry.authorId === 'task-allocator'
-        && allocation?.status === 'assigned' && allocation.updated_at >= entry.createdAt
-        && run && ['queued', 'running', 'succeeded'].includes(run.status)
-        && !runs.listActiveWaits(entry.taskId).length
-        && !this.#entries.hasSubmittedMainUpdate(entry.id)) {
-        this.#entries.decideMainUpdate(entry.id, 'silent', 'Internal allocation failure recovered');
-        this.#entries.markMainUpdateDelivered(entry.id);
-        delivered += 1;
-        continue;
-      }
       const results = new TaskResultDeliveryRepository();
       if (personal && entry.kind === 'failure' && entry.authorId === 'task-run' && entry.taskRunId
         && results.hasForRun(entry.taskRunId) && !this.#entries.hasSubmittedMainUpdate(entry.id)) {
@@ -179,9 +165,6 @@ export class TaskMainUpdateDelivery {
           `Current Task facts: ${JSON.stringify(facts)}.`,
           'Worker publication and visual inspection do not confirm file delivery. Only host file delivery status=delivered with availableFileCount>0 confirms artifact cards in this chat. Otherwise never say the user has received, can see or download the file, or emit a filename/path as a substitute. Describe only the confirmed progress when useful; final artifacts return automatically after completion. Do not request regeneration or republication merely because final delivery is still pending.',
           'Acknowledge events describe receipt and intended adoption, not completed verification. Read their cited instruction and final receipt before claiming the requested change was completed.',
-          allocation
-            ? 'This Task uses background allocation. Resolve router questions or supply missing context on the existing Task with delegate_task(command="follow_up", taskId, instruction). Do not create a replacement Task or automatically rerun a failed execution without checking prior effects.'
-            : '',
           `Your private notification decision: ${JSON.stringify(verdict.reason)}.`,
           'Use the current Task facts for simple progress, or delegate_task(command="get", taskId) when more detail is needed. If this is a worker question, first answer it from the Task brief or conversation with delegate_task(command="follow_up", taskId, instruction) when available; ask the user only for a genuinely missing fact. For failures, inspect the actual blocker and try a suitable alternative within the user’s authorization before reporting an impasse. If recovery is confirmed and no user action or final failure remains, return NO_REPLY. Otherwise tell the user only the remaining impact or required action concisely in the active Response Language without exposing internal triggers.',
           'For a missing input, recover the exact authorized source with delegate_task(command="read_result", ...) or the appropriate read tool. Answer only with a substantive resolution the worker can use. If the input is genuinely missing, leave the question open and ask the user once. A direction to wait, an acknowledgement, or a restatement of the missing input is not an answer and must not resume execution.',

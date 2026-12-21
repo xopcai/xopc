@@ -15,7 +15,8 @@ import {
 } from '@xopcai/gateway-contract';
 
 import type { AgentSourceContext } from '../agent/source-context/types.js';
-import { computeNextScheduleRunAtMs, timerDelayUntil } from '../automations/domain/schedule.js';
+import { computeNextScheduleRunAtMs } from '../automations/domain/schedule.js';
+import { ScheduleTimerLoop } from '../infra/schedule-timer.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import {
@@ -37,8 +38,6 @@ import { ChatScheduleError, type ChatScheduleServiceDeps } from './types.js';
 import { composeWatchedDispatchContent, type WatcherEvaluationResult } from './watcher-runner.js';
 
 const log = createLogger('ChatScheduleService');
-
-type TimerHandle = ReturnType<typeof setTimeout> & { unref?: () => void };
 
 function normalizeScheduleRule(rule: ChatScheduleRule, nowMs: number): ChatScheduleRule {
   if (rule.kind === 'interval') {
@@ -149,9 +148,15 @@ export function describeScheduleRule(rule: ChatScheduleRule): string {
 
 export class ChatScheduleService {
   private deps: ChatScheduleServiceDeps | null = null;
-  private timer: TimerHandle | null = null;
-  private stopped = true;
-  private ticking = false;
+  private readonly schedulerTimer = new ScheduleTimerLoop({
+    getNextRunAtMs: () => listActiveChatSchedules().find((s) => s.nextRunAtMs != null)?.nextRunAtMs ?? null,
+    onTick: () => this.runDueSchedules(),
+    now: () => this.now(),
+    onError: (err) => {
+      const em = err instanceof Error ? err.message : String(err);
+      log.error({ err, phase: 'timer_tick' }, `Chat schedule timer tick failed: ${em}`);
+    },
+  });
   private readonly inflightTriggers = new Set<string>();
 
   setDeps(deps: ChatScheduleServiceDeps): void {
@@ -170,7 +175,6 @@ export class ChatScheduleService {
   }
 
   initialize(): void {
-    this.stopped = false;
     const nowMs = this.now();
     for (const run of listRunningChatScheduleRuns()) {
       saveChatScheduleRun({
@@ -194,16 +198,12 @@ export class ChatScheduleService {
         });
       }
     }
-    this.armTimer();
+    this.schedulerTimer.start();
     log.info('Chat schedule service initialized');
   }
 
   stop(): void {
-    this.stopped = true;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
+    this.schedulerTimer.stop();
     log.info('Chat schedule service stopped');
   }
 
@@ -246,6 +246,46 @@ export class ChatScheduleService {
     return listChatSchedulesOverview(options);
   }
 
+  private buildScheduleRecord(params: {
+    conversationId: string;
+    transcriptId: string;
+    input: CreateChatScheduleInput;
+    status: 'draft' | 'active';
+    scheduleRule: ChatScheduleRule;
+    expiresAtMs: number | null;
+    nextRunAtMs: number | null;
+    nowMs: number;
+  }): ChatSchedule {
+    const { conversationId, transcriptId, input, status, scheduleRule, expiresAtMs, nextRunAtMs, nowMs } = params;
+    const isDirect = input.mode === 'direct';
+    return {
+      id: `cs_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+      conversationId,
+      transcriptId,
+      mode: input.mode ?? 'watch',
+      status,
+      prompt: input.prompt,
+      watchPrompt: isDirect ? undefined : (input.watchPrompt?.trim() || undefined),
+      watcherState: isDirect ? undefined : (input.initialWatcherState?.trim() || undefined),
+      watcherAgentId: isDirect ? undefined : (input.watcherAgentId?.trim() || undefined),
+      watcherModel: isDirect ? undefined : (input.watcherModel?.trim() || undefined),
+      schedule: scheduleRule,
+      stopCondition: input.stopCondition?.trim() || undefined,
+      busyPolicy: input.busyPolicy ?? 'skip',
+      maxRuns: resolveDefaultMaxRuns(input),
+      runCount: 0,
+      skipCount: 0,
+      consecutiveFailures: 0,
+      maxConsecutiveFailures: input.maxConsecutiveFailures ?? DEFAULT_CHAT_SCHEDULE_MAX_FAILURES,
+      expiresAtMs,
+      nextRunAtMs,
+      lastRunAtMs: null,
+      lastRunStatus: null,
+      createdAtMs: nowMs,
+      updatedAtMs: nowMs,
+    };
+  }
+
   proposeDraft(conversationId: string, rawInput: CreateChatScheduleInput): ChatSchedule {
     const deps = this.requireDeps();
     const session = deps.getSession(conversationId);
@@ -256,32 +296,16 @@ export class ChatScheduleService {
     const expiresAtMs = resolveExpiresAtMs(input, nowMs, true);
 
     const draft = runSqliteWriteTransaction(() => {
-      const created: ChatSchedule = {
-        id: `cs_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+      const created = this.buildScheduleRecord({
         conversationId,
         transcriptId: session.transcriptId,
-        mode: input.mode ?? 'watch',
+        input,
         status: 'draft',
-        prompt: input.prompt,
-        watchPrompt: input.mode === 'direct' ? undefined : (input.watchPrompt?.trim() || undefined),
-        watcherState: input.mode === 'direct' ? undefined : (input.initialWatcherState?.trim() || undefined),
-        watcherAgentId: input.mode === 'direct' ? undefined : (input.watcherAgentId?.trim() || undefined),
-        watcherModel: input.mode === 'direct' ? undefined : (input.watcherModel?.trim() || undefined),
-        schedule: scheduleRule,
-        stopCondition: input.stopCondition?.trim() || undefined,
-        busyPolicy: input.busyPolicy ?? 'skip',
-        maxRuns: resolveDefaultMaxRuns(input),
-        runCount: 0,
-        skipCount: 0,
-        consecutiveFailures: 0,
-        maxConsecutiveFailures: input.maxConsecutiveFailures ?? DEFAULT_CHAT_SCHEDULE_MAX_FAILURES,
+        scheduleRule,
         expiresAtMs,
         nextRunAtMs: null,
-        lastRunAtMs: null,
-        lastRunStatus: null,
-        createdAtMs: nowMs,
-        updatedAtMs: nowMs,
-      };
+        nowMs,
+      });
       saveChatSchedule(created);
       return created;
     });
@@ -375,32 +399,16 @@ export class ChatScheduleService {
     }
 
     const created = runSqliteWriteTransaction(() => {
-      const record: ChatSchedule = {
-        id: `cs_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+      const record = this.buildScheduleRecord({
         conversationId,
         transcriptId: session.transcriptId,
-        mode: input.mode ?? 'watch',
+        input,
         status: 'active',
-        prompt: input.prompt,
-        watchPrompt: input.mode === 'direct' ? undefined : (input.watchPrompt?.trim() || undefined),
-        watcherState: input.mode === 'direct' ? undefined : (input.initialWatcherState?.trim() || undefined),
-        watcherAgentId: input.mode === 'direct' ? undefined : (input.watcherAgentId?.trim() || undefined),
-        watcherModel: input.mode === 'direct' ? undefined : (input.watcherModel?.trim() || undefined),
-        schedule: scheduleRule,
-        stopCondition: input.stopCondition?.trim() || undefined,
-        busyPolicy: input.busyPolicy ?? 'skip',
-        maxRuns: resolveDefaultMaxRuns(input),
-        runCount: 0,
-        skipCount: 0,
-        consecutiveFailures: 0,
-        maxConsecutiveFailures: input.maxConsecutiveFailures ?? DEFAULT_CHAT_SCHEDULE_MAX_FAILURES,
+        scheduleRule,
         expiresAtMs,
         nextRunAtMs,
-        lastRunAtMs: null,
-        lastRunStatus: null,
-        createdAtMs: nowMs,
-        updatedAtMs: nowMs,
-      };
+        nowMs,
+      });
       saveChatSchedule(record);
       return record;
     });
@@ -723,41 +731,16 @@ export class ChatScheduleService {
   }
 
   private armTimer(): void {
-    if (this.stopped) return;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    const next = listActiveChatSchedules().find((s) => s.nextRunAtMs != null);
-    if (!next?.nextRunAtMs) return;
-    const delay = timerDelayUntil(next.nextRunAtMs, this.now());
-    this.timer = setTimeout(() => {
-      void this.onTimer();
-    }, delay) as TimerHandle;
-    this.timer.unref?.();
+    this.schedulerTimer.arm();
   }
 
-  private async onTimer(): Promise<void> {
-    if (this.stopped) return;
-    if (this.ticking) {
-      this.armTimer();
-      return;
-    }
-    this.ticking = true;
-    try {
-      const nowMs = this.now();
-      const due = listDueChatSchedules(nowMs);
-      for (const schedule of due) {
-        if (this.stopped) break;
-        if (this.inflightTriggers.has(schedule.id)) continue;
-        await this.executeTrigger(schedule.id, { manual: false });
-      }
-    } catch (err) {
-      const em = err instanceof Error ? err.message : String(err);
-      log.error({ err, phase: 'timer_tick' }, `Chat schedule timer tick failed: ${em}`);
-    } finally {
-      this.ticking = false;
-      this.armTimer();
+  private async runDueSchedules(): Promise<void> {
+    const nowMs = this.now();
+    const due = listDueChatSchedules(nowMs);
+    for (const schedule of due) {
+      if (this.schedulerTimer.isStopped()) break;
+      if (this.inflightTriggers.has(schedule.id)) continue;
+      await this.executeTrigger(schedule.id, { manual: false });
     }
   }
 
@@ -1049,140 +1032,142 @@ export class ChatScheduleService {
 
         // decision === 'dispatch': atomically deliver to the main chat if still idle.
         // If main chat became busy during the check, do NOT advance watcherState so next round retries!
-        const dispatchContent = composeWatchedDispatchContent(refreshed, watchResult.dispatchMessage);
-        const clientMessageId = `chat-schedule:${refreshed.id}:${roundNumber}:${runId}`;
-        const sourceContexts = [buildChatScheduleSourceContext(refreshed, roundNumber, watchResult.summary)];
-
-        let submitted;
-        try {
-          submitted = await deps.submitScheduledInputIfIdle({
-            conversationId: refreshed.conversationId,
-            expectedTranscriptId: session.transcriptId,
-            clientMessageId,
-            content: dispatchContent,
-            sourceContexts,
-            busyPolicy: refreshed.busyPolicy,
-          });
-        } catch (err) {
-          const em = err instanceof Error ? err.message : String(err);
-          const failedRun = this.recordFailedRun(refreshed, runId, roundNumber, em, postNextRunAtMs, settledNowMs);
-          return { triggered: false, run: failedRun };
-        }
-
-        if (!submitted.ok) {
-          const skippedRun = this.recordSkippedRun(
-            refreshed,
-            runId,
-            roundNumber,
-            submitted.skipReason,
-            postNextRunAtMs,
-            settledNowMs,
-            { decision: 'dispatch', watcherSummary: watchResult.summary },
-          );
-          return { triggered: false, run: skippedRun, skipReason: submitted.skipReason };
-        }
-
-        const runningRun: ChatScheduleRun = {
-          id: runId,
-          scheduleId: refreshed.id,
-          conversationId: refreshed.conversationId,
-          roundNumber,
-          status: 'running',
-          decision: 'dispatch',
-          sessionInputId: submitted.sessionInputId,
-          agentRunId: submitted.agentRunId,
-          stoppedSchedule: false,
-          watcherSummary: watchResult.summary,
-          triggeredAtMs: nowMs,
-        };
-        const dispatchedSchedule: ChatSchedule = {
-          ...refreshed,
+        return await this.dispatchToMainChat({
+          deps,
+          schedule: refreshed,
           transcriptId: session.transcriptId,
-          watcherState: watchResult.nextState ?? refreshed.watcherState,
-          runCount: roundNumber,
-          consecutiveFailures: 0,
+          runId,
+          roundNumber,
+          content: composeWatchedDispatchContent(refreshed, watchResult.dispatchMessage),
           nextRunAtMs: postNextRunAtMs,
-          lastRunAtMs: settledNowMs,
-          lastRunStatus: 'running',
-          updatedAtMs: settledNowMs,
-        };
-        runSqliteWriteTransaction(() => {
-          saveChatScheduleRun(runningRun);
-          saveChatSchedule(dispatchedSchedule);
+          triggeredAtMs: nowMs,
+          settledAtMs: settledNowMs,
+          watcherSummary: watchResult.summary,
+          nextWatcherState: watchResult.nextState,
+          resetConsecutiveFailures: true,
         });
-        log.info(
-          { conversationId: refreshed.conversationId, scheduleId: refreshed.id, roundNumber, sessionInputId: submitted.sessionInputId },
-          `Sidecar watcher dispatched round #${roundNumber} to main chat`,
-        );
-        this.emitUpdated(refreshed.conversationId, runningRun, dispatchedSchedule);
-        return { triggered: true, run: runningRun };
       }
 
       // Direct mode: submit directly to the main chat if idle.
-      const clientMessageId = `chat-schedule:${current.id}:${roundNumber}:${runId}`;
-      const sourceContexts = [buildChatScheduleSourceContext(current, roundNumber)];
-
-      let submitted;
-      try {
-        submitted = await deps.submitScheduledInputIfIdle({
-          conversationId: current.conversationId,
-          expectedTranscriptId: session.transcriptId,
-          clientMessageId,
-          content: current.prompt,
-          sourceContexts,
-          busyPolicy: current.busyPolicy,
-        });
-      } catch (err) {
-        const em = err instanceof Error ? err.message : String(err);
-        log.warn(
-          { err, conversationId: current.conversationId, scheduleId: current.id },
-          `Failed to submit scheduled chat input: ${em}`,
-        );
-        const failedRun = this.recordFailedRun(current, runId, roundNumber, em, nextRunAtMs, nowMs);
-        return { triggered: false, run: failedRun };
-      }
-
-      if (!submitted.ok) {
-        const skippedRun = this.recordSkippedRun(current, runId, roundNumber, submitted.skipReason, nextRunAtMs, nowMs);
-        return { triggered: false, run: skippedRun, skipReason: submitted.skipReason };
-      }
-
-      const runningRun: ChatScheduleRun = {
-        id: runId,
-        scheduleId: current.id,
-        conversationId: current.conversationId,
-        roundNumber,
-        status: 'running',
-        decision: 'dispatch',
-        sessionInputId: submitted.sessionInputId,
-        agentRunId: submitted.agentRunId,
-        stoppedSchedule: false,
-        triggeredAtMs: nowMs,
-      };
-      const dispatchedSchedule: ChatSchedule = {
-        ...current,
+      return await this.dispatchToMainChat({
+        deps,
+        schedule: current,
         transcriptId: session.transcriptId,
-        runCount: roundNumber,
+        runId,
+        roundNumber,
+        content: current.prompt,
         nextRunAtMs,
-        lastRunAtMs: nowMs,
-        lastRunStatus: 'running',
-        updatedAtMs: nowMs,
-      };
-      runSqliteWriteTransaction(() => {
-        saveChatScheduleRun(runningRun);
-        saveChatSchedule(dispatchedSchedule);
+        triggeredAtMs: nowMs,
+        settledAtMs: nowMs,
       });
-
-      log.info(
-        { conversationId: current.conversationId, scheduleId: current.id, roundNumber, sessionInputId: submitted.sessionInputId },
-        `Triggered direct chat schedule round #${roundNumber}`,
-      );
-      this.emitUpdated(current.conversationId, runningRun, dispatchedSchedule);
-      return { triggered: true, run: runningRun };
     } finally {
       this.inflightTriggers.delete(scheduleId);
       this.armTimer();
     }
+  }
+
+  private async dispatchToMainChat(params: {
+    deps: ChatScheduleServiceDeps;
+    schedule: ChatSchedule;
+    transcriptId: string;
+    runId: string;
+    roundNumber: number;
+    content: string;
+    nextRunAtMs: number | null;
+    triggeredAtMs: number;
+    settledAtMs: number;
+    watcherSummary?: string;
+    nextWatcherState?: string;
+    resetConsecutiveFailures?: boolean;
+  }): Promise<{ triggered: boolean; run: ChatScheduleRun; skipReason?: ChatScheduleSkipReason }> {
+    const {
+      deps,
+      schedule,
+      transcriptId,
+      runId,
+      roundNumber,
+      content,
+      nextRunAtMs,
+      triggeredAtMs,
+      settledAtMs,
+      watcherSummary,
+      nextWatcherState,
+      resetConsecutiveFailures,
+    } = params;
+    const clientMessageId = `chat-schedule:${schedule.id}:${roundNumber}:${runId}`;
+    const sourceContexts = [buildChatScheduleSourceContext(schedule, roundNumber, watcherSummary)];
+
+    let submitted;
+    try {
+      submitted = await deps.submitScheduledInputIfIdle({
+        conversationId: schedule.conversationId,
+        expectedTranscriptId: transcriptId,
+        clientMessageId,
+        content,
+        sourceContexts,
+        busyPolicy: schedule.busyPolicy,
+      });
+    } catch (err) {
+      const em = err instanceof Error ? err.message : String(err);
+      if (!watcherSummary) {
+        log.warn(
+          { err, conversationId: schedule.conversationId, scheduleId: schedule.id },
+          `Failed to submit scheduled chat input: ${em}`,
+        );
+      }
+      const failedRun = this.recordFailedRun(schedule, runId, roundNumber, em, nextRunAtMs, settledAtMs);
+      return { triggered: false, run: failedRun };
+    }
+
+    if (!submitted.ok) {
+      const skippedRun = this.recordSkippedRun(
+        schedule,
+        runId,
+        roundNumber,
+        submitted.skipReason,
+        nextRunAtMs,
+        settledAtMs,
+        watcherSummary !== undefined ? { decision: 'dispatch', watcherSummary } : undefined,
+      );
+      return { triggered: false, run: skippedRun, skipReason: submitted.skipReason };
+    }
+
+    const runningRun: ChatScheduleRun = {
+      id: runId,
+      scheduleId: schedule.id,
+      conversationId: schedule.conversationId,
+      roundNumber,
+      status: 'running',
+      decision: 'dispatch',
+      sessionInputId: submitted.sessionInputId,
+      agentRunId: submitted.agentRunId,
+      stoppedSchedule: false,
+      ...(watcherSummary !== undefined ? { watcherSummary } : {}),
+      triggeredAtMs,
+    };
+    const dispatchedSchedule: ChatSchedule = {
+      ...schedule,
+      transcriptId,
+      ...(nextWatcherState !== undefined ? { watcherState: nextWatcherState } : {}),
+      runCount: roundNumber,
+      ...(resetConsecutiveFailures ? { consecutiveFailures: 0 } : {}),
+      nextRunAtMs,
+      lastRunAtMs: settledAtMs,
+      lastRunStatus: 'running',
+      updatedAtMs: settledAtMs,
+    };
+    runSqliteWriteTransaction(() => {
+      saveChatScheduleRun(runningRun);
+      saveChatSchedule(dispatchedSchedule);
+    });
+    log.info(
+      { conversationId: schedule.conversationId, scheduleId: schedule.id, roundNumber, sessionInputId: submitted.sessionInputId },
+      watcherSummary !== undefined
+        ? `Sidecar watcher dispatched round #${roundNumber} to main chat`
+        : `Triggered direct chat schedule round #${roundNumber}`,
+    );
+    this.emitUpdated(schedule.conversationId, runningRun, dispatchedSchedule);
+    return { triggered: true, run: runningRun };
   }
 
   private emitUpdated(

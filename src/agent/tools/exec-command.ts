@@ -22,29 +22,32 @@ import { redactSensitiveOutput } from '../../utils/logger/redact.js';
 const DEFAULT_MAX_OUTPUT_CHARS = 50_000;
 
 const ExecCommandSchema = Type.Object({
-  cmd: Type.String({ description: 'Command for the default platform shell: /bin/sh on Unix and in Docker; cmd.exe on Windows hosts. Commands start in the workspace; use cwd instead of cd. For verification, invoke the existing test runner directly without shell chains, pipes, or output filters so its exit status and evidence remain unambiguous. Use maxOutputChars to limit output.' }),
-  tty: Type.Optional(Type.Boolean({ description: 'Allocate a terminal for interactive programs. Use managed_job stdin/resize and TUI /terminal to interact.' })),
-  cwd: Type.Optional(
-    Type.String({
-      description: 'Working directory. Relative paths are resolved under the agent workspace.',
-    }),
-  ),
-  timeoutMs: Type.Optional(
-    Type.Number({
-      description: 'Command timeout in milliseconds. Defaults to 1800000 (30m) and is capped at 14400000 (4h).',
-    }),
-  ),
-  maxOutputChars: Type.Optional(
-    Type.Number({
-      description: 'Maximum characters returned to the model. UI streaming still receives output deltas.',
-    }),
-  ),
-  yieldTimeMs: Type.Optional(Type.Number({ minimum: 0, maximum: 60000, description: 'Return a running job after this wait; manage it with managed_job. Omit to wait for completion or a user steer. Cannot be combined with outputs, which require waiting through publication.' })),
-  reuseVerification: Type.Optional(Type.Boolean({ description: 'Publish outputs using this exact command and cwd from a prior successful check at the identical workspace revision, without executing again. Requires outputs. Fails closed if no matching evidence; omit when a fresh execution is required.' })),
+  action: Type.Optional(Type.Union([
+    Type.Literal('run'),
+    Type.Literal('status'),
+    Type.Literal('wait'),
+    Type.Literal('stdin'),
+    Type.Literal('resize'),
+    Type.Literal('list'),
+    Type.Literal('cancel'),
+  ], { description: 'Default "run" (execute cmd). Other actions manage running/yielded jobs.' })),
+  cmd: Type.Optional(Type.String({ description: 'Shell command for action="run" (/bin/sh on Unix, cmd.exe on Windows). Starts in workspace; use cwd instead of cd.' })),
+  tty: Type.Optional(Type.Boolean({ description: 'Allocate a PTY for interactive programs.' })),
+  cwd: Type.Optional(Type.String({ description: 'Working directory (relative paths resolve under workspace).' })),
+  timeoutMs: Type.Optional(Type.Number({ description: 'Timeout in ms (default 1800000, max 14400000).' })),
+  maxOutputChars: Type.Optional(Type.Number({ description: 'Max characters returned to the model.' })),
+  yieldTimeMs: Type.Optional(Type.Number({ minimum: 0, maximum: 60000, description: 'Yield running job after wait ms (0 = immediate background). Cannot combine with outputs.' })),
+  jobId: Type.Optional(Type.String({ description: 'Job ID for status/wait/stdin/resize/cancel.' })),
+  waitMs: Type.Optional(Type.Number({ minimum: 0, maximum: 60000, description: 'Max wait ms for action="wait".' })),
+  chars: Type.Optional(Type.String({ maxLength: 65536, description: 'Input characters for action="stdin".' })),
+  end: Type.Optional(Type.Boolean({ description: 'Close stdin after writing (action="stdin").' })),
+  cols: Type.Optional(Type.Integer({ minimum: 2, maximum: 1000, description: 'Terminal columns (action="resize").' })),
+  rows: Type.Optional(Type.Integer({ minimum: 2, maximum: 1000, description: 'Terminal rows (action="resize").' })),
+  reuseVerification: Type.Optional(Type.Boolean({ description: 'Publish outputs from an identical prior passing check without rerunning.' })),
   outputs: Type.Optional(
     Type.Array(Type.String({ minLength: 1 }), {
       maxItems: 50,
-      description: 'Final user-facing files to persist after this command succeeds, including files written earlier in the task. Put all final paths on the final verification command to verify and publish in one call. Relative paths resolve under the effective cwd.',
+      description: 'Final user-facing files to persist after command succeeds (relative to cwd).',
     }),
   ),
 });
@@ -92,6 +95,7 @@ export interface CreateExecCommandToolOptions {
 }
 
 type ExecCommandParams = {
+  action?: 'run' | 'status' | 'wait' | 'stdin' | 'resize' | 'list' | 'cancel';
   cmd?: string;
   tty?: boolean;
   cwd?: string;
@@ -100,6 +104,12 @@ type ExecCommandParams = {
   outputs?: string[];
   yieldTimeMs?: number;
   reuseVerification?: boolean;
+  jobId?: string;
+  waitMs?: number;
+  chars?: string;
+  end?: boolean;
+  cols?: number;
+  rows?: number;
 };
 
 function clampMaxOutputChars(raw: unknown): number {
@@ -188,6 +198,48 @@ export function createExecCommandTool(
       onUpdate?: AgentToolUpdateCallback<ExecCommandUpdateDetails>,
     ): Promise<AgentToolResult<ExecCommandDetails>> {
       const owner = options?.getConversationId?.() ?? workspaceCwd;
+      const action = params.action ?? 'run';
+      if (action !== 'run') {
+        const registry = commandRegistry();
+        const jsonResult = (value: unknown) => ({
+          content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }],
+          details: (Array.isArray(value) ? { jobs: value } : value) as unknown as ExecCommandDetails,
+        });
+        if (action === 'list') return jsonResult(registry.list(owner));
+        const jobId = params.jobId?.trim();
+        if (!jobId) return jsonResult({ status: 'failed', error: `jobId is required for action="${action}"` });
+        if (action === 'resize') {
+          if (typeof params.cols !== 'number' || typeof params.rows !== 'number') {
+            return jsonResult({ status: 'failed', error: 'cols and rows are required for action="resize"' });
+          }
+          if (!registry.resize(owner, jobId, params.cols, params.rows)) throw new Error('Terminal job not found');
+        }
+        if (action === 'stdin') {
+          if (typeof params.chars !== 'string') {
+            return jsonResult({ status: 'failed', error: 'chars is required for action="stdin"' });
+          }
+          if (!registry.write(owner, jobId, params.chars, params.end)) {
+            return jsonResult({ status: 'failed', error: 'Job is unavailable or stdin is closed' });
+          }
+        }
+        const releaseConsumer = action === 'wait' || action === 'cancel'
+          ? asyncHandleRegistry().beginConsuming(owner, [jobId])
+          : undefined;
+        let job;
+        try {
+          job = action === 'wait'
+            ? await registry.wait(owner, jobId, params.waitMs, signal, getEmbeddedCommandYieldSignal())
+            : action === 'cancel'
+              ? await registry.cancel(owner, jobId)
+              : registry.get(owner, jobId);
+          if (job && job.status !== 'running') {
+            asyncHandleRegistry().acknowledge(owner, [jobId]);
+          }
+        } finally {
+          releaseConsumer?.();
+        }
+        return jsonResult(job ?? { status: 'failed', error: 'Managed job not found' });
+      }
       const interaction = getSessionInteractionPolicy(owner);
       if ((interaction.mode === 'plan' || interaction.access === 'read-only') && (params.outputs?.length || params.reuseVerification)) throw new Error('Artifact publishing is disabled in Plan and read-only modes.');
       const command = (params.cmd ?? '').trim();
@@ -319,7 +371,7 @@ export function createExecCommandTool(
       let resultText = formatted.text;
       if (details.status === 'running') {
         asyncHandleRegistry().trackCommand(owner, commandResult, { detached: true });
-        resultText += `\n\nCommand is running (jobId: ${details.id}). Use wait_async to wait for completion (you will also be notified when it finishes), or managed_job wait/status/stdin/cancel.`;
+        resultText += `\n\nCommand is running (jobId: ${details.id}). Use wait_async to wait for completion (you will also be notified when it finishes), or exec_command(action="status"|"wait"|"stdin"|"resize"|"cancel", jobId=${JSON.stringify(details.id)}).`;
       }
       if (details.logPath) resultText += `\n\nLog: ${details.logPath}${details.logTruncated ? ' (truncated)' : ''}`;
       if (details.status === 'success' && !isolation) {

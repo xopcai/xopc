@@ -430,7 +430,7 @@ export function createImageGenerateTool(options: {
         const lines: string[] = [
           `Generated and published ${paths.length} image(s) with ${result.provider}/${result.model}.`,
           ...(deliveredToChannel ? [`Delivered ${paths.length} image(s) directly to ${deliveredToChannel}.`] : []),
-          'In a Task, select the returned artifact IDs in publish_task_result.finalArtifactIds for final delivery. Publication alone does not confirm delivery to the originating chat.',
+          'In a Task, published artifacts are attached automatically when the run completes.',
           ...paths.map((p) => `Saved: ${p}`),
         ];
 

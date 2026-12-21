@@ -1,9 +1,8 @@
 import { isXopcDatabaseOpen } from '../storage/sqlite/index.js';
 import { listCollaborationRules } from '../storage/sqlite/collaboration-rule-repository.js';
 import { memoryFingerprint, isMemorySuppressed } from '../user-context/memory-suppression.js';
-import { USER_MODEL_PRINCIPAL_ID } from '../user-model/domain.js';
+import { USER_MODEL_PRINCIPAL_ID, type CaptureScopeContext } from '../user-model/domain.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
-import type { CaptureScopeContext } from '../user-model/capture/executor.js';
 
 /** A later source-specific read request does not authorize saving forgotten facts again. */
 export function explicitlyReadsOriginalHistory(text: string): boolean {

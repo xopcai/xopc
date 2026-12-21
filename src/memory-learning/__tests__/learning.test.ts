@@ -2,16 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { ConfigSchema } from '../../config/schema.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
-import { ensureSessionRecord, resetSessionRecord } from '../../storage/sqlite/session-repository.js';
+import { ensureSessionRecord } from '../../storage/sqlite/session-repository.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
-import { listKnowledgeItems, deleteKnowledgeItem, canUseKnowledge } from '../../knowledge-memory/index.js';
 import { MemoryLearningService } from '../service.js';
 import { bindOwnerIdentity } from '../../user-context/identity-bindings.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import { claimLearningJob, enqueueConversationLearning, failLearningJob, finishLearningJob, PERSONAL_UNDERSTANDING_VERSION } from '../repository.js';
-import { applyWorkCandidates, type WorkCandidate } from '../work-capture.js';
 
 const id = '4dffa204-0300-4d2d-89ce-55305490c550';
 const config = ConfigSchema.parse({});
@@ -21,9 +19,6 @@ function seed(source = 'webchat'): void {
   appendTranscriptEntry(id, { role: 'user', content: 'Atlas 使用 SQLite，因为需要本地部署。', timestamp: Date.now() });
   appendTranscriptEntry(id, { role: 'assistant', content: '已实现。', timestamp: Date.now(), stopReason: 'stop' } as never);
 }
-const candidate: WorkCandidate = { kind: 'decision', topicKey: 'atlas', predicate: 'storage.choice',
-  statement: 'Atlas 使用 SQLite，因为需要本地部署。', scope: 'workspace', confidence: 0.8, importance: 0.8,
-  evidence: [{ ref: 'user-1', quote: '使用 SQLite' }] };
 
 describe('persistent memory learning', () => {
   beforeEach(() => { resetXopcDatabaseSingletonForTest(); openXopcDatabase({ path: ':memory:' }); });
@@ -147,51 +142,5 @@ describe('persistent memory learning', () => {
     expect(resolveUserContextSessionAccess(config, id).enabled).toBe(true);
     setSessionConfig(id, { userContextMode: 'temporary' }, '/tmp');
     expect(enqueueConversationLearning(config, id, '/workspace', true)).toBeUndefined();
-  });
-
-  it('admits grounded decisions, retains scope, and cannot recreate deleted knowledge', () => {
-    const input = { candidates: [candidate], evidence: [{ ref: 'user-1', role: 'user' as const,
-      text: 'Atlas 使用 SQLite，因为需要本地部署。', createdAt: Date.now() }], conversationId: id, agentId: 'main',
-      workspaceId: '/workspace', processingPolicy: 'remote_allowed' as const, runId: 'run-1' };
-    expect(applyWorkCandidates(input)[0]?.outcome).toBe('created');
-    const memory = listKnowledgeItems()[0]!;
-    expect(memory).toMatchObject({ status: 'active', scope: { type: 'workspace', id: '/workspace' } });
-    deleteKnowledgeItem(memory.id);
-    expect(applyWorkCandidates(input)[0]?.outcome).toBe('rejected');
-  });
-
-  it('idempotently links multiple valid quotes from one source on create and update', () => {
-    const input = { candidates: [{ ...candidate, evidence: [
-      { ref: 'user-1', quote: '使用 SQLite' }, { ref: 'user-1', quote: '本地部署' }] }],
-      evidence: [{ ref: 'user-1', role: 'user' as const, text: 'Atlas 使用 SQLite，因为需要本地部署。', createdAt: Date.now() }],
-      conversationId: id, agentId: 'main', workspaceId: '/workspace', processingPolicy: 'remote_allowed' as const, runId: 'test' };
-    expect(applyWorkCandidates(input)[0].outcome).toBe('created');
-    expect(applyWorkCandidates(input)[0].outcome).toBe('deduplicated');
-    expect(getSqliteDatabase().prepare('SELECT COUNT(*) AS n FROM knowledge_evidence_links').get()).toEqual({ n: 1 });
-    expect(listKnowledgeItems()[0].source.evidenceQuotes).toEqual(input.candidates[0].evidence);
-    expect(applyWorkCandidates({ ...input, candidates: [{ ...input.candidates[0], topicKey: 'different', evidence: [
-      ...input.candidates[0].evidence, { ref: 'user-1', quote: 'invented' }] }] })[0].outcome).toBe('rejected');
-    expect(listKnowledgeItems()).toHaveLength(1);
-  });
-
-  it('keeps assistant-only claims tentative and rejects invented quotes', () => {
-    const input = { candidates: [candidate], evidence: [{ ref: 'user-1', role: 'assistant' as const,
-      text: '使用 SQLite', createdAt: Date.now() }], conversationId: id, agentId: 'main', workspaceId: '/workspace',
-      processingPolicy: 'remote_allowed' as const, runId: 'run-1' };
-    applyWorkCandidates(input);
-    expect(listKnowledgeItems()[0]).toMatchObject({ status: 'candidate', verification: 'tentative' });
-    expect(applyWorkCandidates({ ...input, candidates: [{ ...candidate, evidence: [{ ref: 'user-1', quote: 'invented' }] }] })[0]?.outcome).toBe('rejected');
-  });
-
-  it('stops recalling derived channel knowledge immediately after an owner binding is revoked', () => {
-    seed('telegram');
-    bindOwnerIdentity({ channel: 'telegram', accountId: 'default', peerId: 'owner' });
-    applyWorkCandidates({ candidates: [candidate], evidence: [{ ref: 'user-1', role: 'user', text: '使用 SQLite', createdAt: Date.now() }],
-      conversationId: id, agentId: 'main', workspaceId: '/workspace', processingPolicy: 'remote_allowed', runId: 'test' });
-    const memory = listKnowledgeItems()[0]!;
-    const context = { agentId: 'main', workspaceId: '/workspace', conversationId: id };
-    expect(canUseKnowledge(memory, context)).toBe(true);
-    getSqliteDatabase().prepare('UPDATE owner_identity_bindings SET revoked_at = ?').run(Date.now());
-    expect(canUseKnowledge(memory, context)).toBe(false);
   });
 });

@@ -56,9 +56,8 @@ export {
   type FindToolDetails,
 } from './find.js';
 
-export { createWebSearchTool, createWebFetchTool } from './web.js';
+export { createWebSearchTool, createWebFetchTool, type WebFetchDeps } from './web.js';
 export {
-  createWebExtractTool,
   stripHtmlBoilerplate,
   DEFAULT_WEB_EXTRACT_MAX_LENGTH,
   MAX_RAW_HTML_CHARS_FOR_WEB_EXTRACT,
@@ -68,8 +67,6 @@ export { createMessageTool } from './communication.js';
 
 export { createSendMediaTool } from './send-media.js';
 export { createPublishArtifactsTool } from './publish-artifacts.js';
-export { createTaskResultTool } from './task-result-tool.js';
-export { createReadMediaTool } from './media-read-tool.js';
 
 export {
   createCreateShareTool,
@@ -125,10 +122,9 @@ export {
   type MarketplaceSkillInstallToolOptions,
   type MarketplaceSkillInstallToolResult,
 } from './skill-manage-tool.js';
-export { createManagedJobTool } from './managed-job-tool.js';
 export { createWaitAsyncTool, type CreateWaitAsyncToolOptions, type WaitAsyncInput } from './wait-async-tool.js';
 
-export { createImageTool, resolveImageModelConfigForTool } from './image-tool.js';
+export { resolveImageModelConfigForTool } from '../image/tool-model-config.js';
 export { createImageGenerateTool, resolveImageGenerationModelConfigForTool } from './image-generate-tool.js';
 export { createImageGenerationTool, type ImageGenerationToolDeps } from './image-generation-tool.js';
 

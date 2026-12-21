@@ -10,7 +10,6 @@ import { archiveSpaceTaskDelivery } from '../../space/ingest.js';
 import { getSpaceItem } from '../../space/repository.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/connection.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
-import type { AssistantReplyPacket } from '../reply-composer.js';
 import {
   hasAvailableReportDeliverable,
   INLINE_REPORT_LIMIT,
@@ -18,9 +17,10 @@ import {
   prepareAssistantReplyResult,
   releaseAssistantReplyResult,
   STRUCTURED_REPORT_LIMIT,
+  type AssistantReplyResultInput,
 } from '../reply-result.js';
 
-function makePacket(overrides: Partial<AssistantReplyPacket> & { report: string }): AssistantReplyPacket {
+function makePacket(overrides: Partial<AssistantReplyResultInput> & { report: string }): AssistantReplyResultInput {
   const now = Date.now();
   return {
     objective: '帮我整理本周试点发布风险',

@@ -34,7 +34,7 @@ describe('buildSupportInvestigationPrompt', () => {
     expect(prompt).toContain('main agent');
     expect(prompt).toContain('第一轮只能执行只读排查');
     expect(prompt).toContain('Markdown Issue 草稿');
-    expect(prompt).toContain('read_media');
+    expect(prompt).toContain('read_file');
     expect(prompt).toContain('<user_problem_untrusted>\nno reply\n</user_problem_untrusted>');
     expect(prompt).not.toContain('# diagnostic evidence');
   });
