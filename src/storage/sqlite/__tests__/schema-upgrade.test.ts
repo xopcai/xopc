@@ -973,3 +973,53 @@ it('defaults missing requiredTools or requiredSkills to empty arrays when retiri
     });
   } finally { db.close(); }
 });
+
+it('upgrades v329 to v330 backfilling unified global_search and transcript_search FTS indexes', () => {
+  const db = historicalDatabase(329, ':memory:', true);
+  try {
+    db.exec(`
+      INSERT INTO projects(project_id, name, slug, description, status, created_at, updated_at)
+        VALUES ('proj-zh', '智能助手桌面端开发', 'proj-zh', '全局检索与性能优化', 'active', 10, 20);
+      INSERT INTO calendar_events(event_id, title, start_at_ms, end_at_ms, all_day, timezone, status, category, notes, source, created_by, revision, created_at_ms, updated_at_ms)
+        VALUES ('evt-1', '架构评审会议', 1000, 2000, 0, 'UTC', 'confirmed', 'meeting', '讨论检索延迟', 'manual', 'user', 1, 10, 20);
+      INSERT INTO transcript_fts(content, conversation_id, transcript_id, entry_id)
+        VALUES ('我们需要排查 Cmd+K 全局检索延迟问题', 'conversation-1', 'transcript-1', 'entry-1');
+    `);
+
+    ensureXopcDatabaseSchema(db);
+    expectPreserved(db);
+
+    // Backfilled records should be searchable via both CJK bigram FTS and trigram FTS.
+    const projFts = db.prepare(`
+      SELECT d.entity_id FROM global_search_fts
+      JOIN global_search_docs d ON d.doc_id = global_search_fts.rowid
+      WHERE global_search_fts MATCH '"桌面" AND "面端"' AND d.kind = 'project'
+    `).all();
+    expect(projFts).toEqual([{ entity_id: 'proj-zh' }]);
+
+    const projTri = db.prepare(`
+      SELECT d.entity_id FROM global_search_trigram
+      JOIN global_search_docs d ON d.doc_id = global_search_trigram.rowid
+      WHERE global_search_trigram MATCH '"桌面端"' AND d.kind = 'project'
+    `).all();
+    expect(projTri).toEqual([{ entity_id: 'proj-zh' }]);
+
+    const calFts = db.prepare(`
+      SELECT d.entity_id FROM global_search_fts
+      JOIN global_search_docs d ON d.doc_id = global_search_fts.rowid
+      WHERE global_search_fts MATCH '"评审"' AND d.kind = 'calendar_event'
+    `).all();
+    expect(calFts).toEqual([{ entity_id: 'evt-1' }]);
+
+    const trFts = db.prepare(`
+      SELECT conversation_id FROM transcript_search_fts WHERE transcript_search_fts MATCH '"检索"'
+    `).all();
+    expect(trFts).toEqual([{ conversation_id: 'conversation-1' }]);
+
+    // Verify FTS5 external-content integrity after backfill and live mutations.
+    db.exec(`UPDATE projects SET name = '智能助手桌面端 v2' WHERE project_id = 'proj-zh'`);
+    db.exec(`DELETE FROM calendar_events WHERE event_id = 'evt-1'`);
+    expect(() => db.exec(`INSERT INTO global_search_fts(global_search_fts) VALUES ('integrity-check')`)).not.toThrow();
+    expect(() => db.exec(`INSERT INTO global_search_trigram(global_search_trigram) VALUES ('integrity-check')`)).not.toThrow();
+  } finally { db.close(); }
+});

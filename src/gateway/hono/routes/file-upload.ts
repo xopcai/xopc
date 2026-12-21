@@ -7,6 +7,7 @@ import type { FileResource } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
 import { FileServiceError, fileResourceFromPath, type ResolvedFileSpace } from '../../../files/file-service.js';
+import { invalidateWorkspaceFileCache } from '../../workspace-file-search.js';
 import { MAX_FILE_SPACE_UPLOAD_BYTES } from '../../chat-limits.js';
 
 const chunkBytes = 256 * 1024;
@@ -116,6 +117,7 @@ export class FileUploadBuffer {
         await copyFile(temporary, target, constants.COPYFILE_EXCL);
       }
       const resource = await fileResourceFromPath(space, target);
+      invalidateWorkspaceFileCache(space.root);
       if (this.receipts.size >= 1024) this.receipts.delete(this.receipts.keys().next().value!);
       this.receipts.set(operation, { expires: Date.now() + lifetime, key, resource });
       return { offset: size, resource };

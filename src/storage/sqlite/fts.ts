@@ -43,3 +43,69 @@ export function fts5RankToScore(rank: number, bestRank: number, worstRank: numbe
   const normalized = (worstRank - rank) / (worstRank - bestRank);
   return 0.5 + 0.5 * Math.max(0, Math.min(1, normalized));
 }
+
+const GLOBAL_SEARCH_HAN_RE = /^\p{Script=Han}+$/u;
+const GLOBAL_SEARCH_TOKEN_RE = /[\p{L}\p{N}_]+/gu;
+
+/**
+ * Extract normalized word tokens for global search (preserving single-char CJK
+ * and splitting punctuation like hyphens into separate tokens).
+ */
+export function globalSearchTokens(raw: string): string[] {
+  const normalized = raw.normalize('NFKC').toLowerCase().trim();
+  if (!normalized) return [];
+  const matches = normalized.match(GLOBAL_SEARCH_TOKEN_RE);
+  if (!matches?.length) return [];
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const token of matches) {
+    if (seen.has(token)) continue;
+    seen.add(token);
+    unique.push(token);
+    if (unique.length >= 10) break;
+  }
+  return unique;
+}
+
+/**
+ * Build a syntax-safe FTS5 query against `xopc_memory_search_text(...)` indexed
+ * `unicode61` virtual tables (`global_search_fts`, `transcript_search_fts`).
+ *
+ * - Han tokens: 1-char exact unigram, 2-char exact bigram, 3+-char overlapping bigrams joined with AND.
+ * - Non-Han tokens: prefix wildcard `"token"*` so incremental typing matches immediately.
+ */
+export function buildGlobalSearchFtsQuery(raw: string, mode: 'and' | 'or' = 'and'): string {
+  const tokens = globalSearchTokens(raw);
+  if (tokens.length === 0) return '';
+
+  const clauses: string[] = [];
+  for (const token of tokens) {
+    if (GLOBAL_SEARCH_HAN_RE.test(token)) {
+      const chars = Array.from(token);
+      if (chars.length === 1) {
+        clauses.push(escapeFts5Query(token));
+      } else {
+        const bigrams: string[] = [];
+        for (let i = 0; i < chars.length - 1 && bigrams.length < 12; i += 1) {
+          bigrams.push(escapeFts5Query(chars[i]! + chars[i + 1]!));
+        }
+        const uniqueBigrams = [...new Set(bigrams)];
+        clauses.push(uniqueBigrams.length === 1 ? uniqueBigrams[0]! : `(${uniqueBigrams.join(' AND ')})`);
+      }
+    } else {
+      clauses.push(`${escapeFts5Query(token)}*`);
+    }
+  }
+
+  return clauses.join(mode === 'and' ? ' AND ' : ' OR ');
+}
+
+/**
+ * Build a syntax-safe FTS5 query for `tokenize='trigram'` virtual tables.
+ * SQLite trigram FTS5 only indexes substrings of length >= 3 Unicode characters.
+ */
+export function buildTrigramSearchQuery(raw: string): string {
+  const tokens = globalSearchTokens(raw).filter((token) => Array.from(token).length >= 3);
+  if (tokens.length === 0) return '';
+  return tokens.slice(0, 6).map(escapeFts5Query).join(' AND ');
+}

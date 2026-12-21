@@ -205,9 +205,11 @@ export function replaceLatestSessionTurnAndQueueInput(
     const remainingRows = remainingEntries.map(transcriptEntryRowToStoredRow);
 
     const deleteFts = db.prepare(`DELETE FROM transcript_fts WHERE entry_id = ?`);
+    const deleteSearchFts = db.prepare(`DELETE FROM transcript_search_fts WHERE entry_id = ?`);
     const deleteEntry = db.prepare(`DELETE FROM transcript_entries WHERE entry_id = ?`);
     for (const entry of deleteEntries) {
       deleteFts.run(entry.entry_id);
+      deleteSearchFts.run(entry.entry_id);
       deleteEntry.run(entry.entry_id);
     }
 

@@ -190,6 +190,27 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
       keywords: ['telegram', 'pairing', 'approve', 'dm'],
     },
     {
+      id: 'route:notes',
+      title: language === 'zh' ? '笔记' : 'Notes',
+      subtitle: language === 'zh' ? '查看、检索和编辑全部笔记与语音记录' : 'Browse, search, and edit notes and voice captures',
+      path: '/notes',
+      keywords: ['note', 'notes', 'memo', 'voice', 'writing', 'doc', '笔记', '记录', '备忘', '语音'],
+    },
+    {
+      id: 'route:calendar',
+      title: language === 'zh' ? '日历与日程' : 'Calendar',
+      subtitle: language === 'zh' ? '查看日程安排、会议与待办时间线' : 'View schedule, meetings, and upcoming events',
+      path: '/calendar',
+      keywords: ['calendar', 'schedule', 'event', 'events', 'meeting', 'agenda', '日历', '日程', '会议', '行程'],
+    },
+    {
+      id: 'route:space',
+      title: language === 'zh' ? '空间与产物' : 'Space',
+      subtitle: language === 'zh' ? '查看和检索会话、任务与自动化产出的文件与成果' : 'Browse deliverables and artifacts from chats, tasks, and automations',
+      path: '/space',
+      keywords: ['space', 'artifact', 'artifacts', 'deliverable', 'files', 'library', '空间', '产物', '成果', '文件库'],
+    },
+    {
       id: 'route:tasks',
       title: language === 'zh' ? '任务' : 'Tasks',
       subtitle: language === 'zh' ? '查看、筛选和管理全部任务' : 'Browse, filter, and manage all tasks',
@@ -205,10 +226,10 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
     },
     {
       id: 'route:automations',
-      title: 'Automations',
-      subtitle: 'Triggers, actions, and run history',
+      title: language === 'zh' ? '自动化' : 'Automations',
+      subtitle: language === 'zh' ? '管理触发器、定时任务与运行历史' : 'Triggers, actions, and run history',
       path: '/tasks/automations',
-      keywords: ['automation', 'automations', 'schedule', 'history', 'scheduler'],
+      keywords: ['automation', 'automations', 'schedule', 'history', 'scheduler', 'cron', '自动化', '定时', '触发器', '调度'],
     },
     {
       id: 'route:settings',

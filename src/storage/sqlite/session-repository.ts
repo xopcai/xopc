@@ -19,7 +19,7 @@ import { optionalTimestampToMs } from './timestamps.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from './transaction.js';
 import { SESSION_PURPOSE_SQL, SESSION_SOURCE_SQL } from './session-identity-sql.js';
 
-import { buildFts5SearchQuery, sessionHanSearchTerms, escapeSqlLike } from './fts.js';
+import { buildFts5SearchQuery, buildGlobalSearchFtsQuery, buildTrigramSearchQuery } from './fts.js';
 import { getSessionMetadata, readSessionRow, SESSION_COLUMNS, SESSION_FROM_JOIN } from './session-read-repository.js';
 
 export { getSessionMetadata } from './session-read-repository.js';
@@ -241,20 +241,43 @@ function sessionListFilter(query: SessionListQuery): { where: string; params: Ar
 
   if (query.search?.trim()) {
     const rawSearch = query.search.trim();
-    const like = `%${rawSearch.toLowerCase()}%`;
-    // Keep FTS selection inside SQLite so filtering/counting covers all matches,
-    // without a pre-pagination cap or SQLite's bound-parameter limit.
-    const hanTerms = sessionHanSearchTerms(rawSearch);
-    conditions.push(`(s.conversation_id IN (
-      SELECT conversation_id FROM transcript_fts WHERE transcript_fts MATCH ?
-    ) ${hanTerms.length ? `OR s.conversation_id IN (
-      SELECT conversation_id FROM transcript_fts WHERE ${hanTerms.map(() => "content LIKE ? ESCAPE '\\'").join(' OR ')}
-    )` : ''} OR LOWER(s.conversation_id) LIKE ?
-      OR LOWER(COALESCE(s.name, '')) LIKE ?
-      OR LOWER(s.source_channel) LIKE ?
-      OR LOWER(s.source_chat_id) LIKE ?
-      OR LOWER(s.tags_json) LIKE ?)`);
-    params.push(buildFts5SearchQuery(rawSearch), ...hanTerms.map(term => `%${escapeSqlLike(term)}%`), like, like, like, like, like);
+    const ftsOrQuery = buildGlobalSearchFtsQuery(rawSearch, 'or');
+    const legacyFtsQuery = buildFts5SearchQuery(rawSearch);
+    const trigramQuery = buildTrigramSearchQuery(rawSearch);
+    const matchClauses: string[] = [];
+    if (ftsOrQuery) {
+      matchClauses.push(
+        `s.conversation_id IN (SELECT conversation_id FROM transcript_search_fts WHERE transcript_search_fts MATCH ?)`,
+      );
+      params.push(ftsOrQuery);
+      matchClauses.push(
+        `s.conversation_id IN (SELECT d.entity_id FROM global_search_fts JOIN global_search_docs d ON d.doc_id = global_search_fts.rowid WHERE global_search_fts MATCH ? AND d.kind = 'session')`,
+      );
+      params.push(ftsOrQuery);
+    }
+    if (legacyFtsQuery) {
+      matchClauses.push(
+        `s.conversation_id IN (SELECT conversation_id FROM transcript_fts WHERE transcript_fts MATCH ?)`,
+      );
+      params.push(legacyFtsQuery);
+    }
+    if (trigramQuery) {
+      matchClauses.push(
+        `s.conversation_id IN (SELECT d.entity_id FROM global_search_trigram JOIN global_search_docs d ON d.doc_id = global_search_trigram.rowid WHERE global_search_trigram MATCH ? AND d.kind = 'session')`,
+      );
+      params.push(trigramQuery);
+    }
+    if (matchClauses.length > 0) {
+      conditions.push(`(${matchClauses.join(' OR ')})`);
+    } else {
+      const like = `%${rawSearch.toLowerCase()}%`;
+      conditions.push(`(LOWER(s.conversation_id) LIKE ?
+        OR LOWER(COALESCE(s.name, '')) LIKE ?
+        OR LOWER(s.source_channel) LIKE ?
+        OR LOWER(s.source_chat_id) LIKE ?
+        OR LOWER(s.tags_json) LIKE ?)`);
+      params.push(like, like, like, like, like);
+    }
   }
 
   return { where: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '', params };
@@ -599,6 +622,7 @@ export function deleteSessionRecord(conversationId: string): boolean {
     ).run(now, existing.active_transcript_id);
 
     cancelConnectionObjective(conversationId);
+    db.prepare(`DELETE FROM transcript_search_fts WHERE conversation_id = ?`).run(conversationId);
     db.prepare(`DELETE FROM sessions WHERE conversation_id = ?`).run(conversationId);
     return true;
   });

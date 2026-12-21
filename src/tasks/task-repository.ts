@@ -16,6 +16,7 @@ import type {
   TaskChangeSource,
 } from '@xopcai/gateway-contract';
 
+import { buildGlobalSearchFtsQuery, buildTrigramSearchQuery } from '../storage/sqlite/fts.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { resourceScopePredicate, type ResourceRestriction } from '../storage/sqlite/resource-scope.js';
 import { delegatedRunText } from './delegated-run-result.js';
@@ -41,11 +42,31 @@ function taskListFilter(input: TaskListQuery): { where: string; params: Array<st
     if (value) { clauses.push(`${column} = ?`); params.push(value); }
   }
   if (input.search?.trim()) {
-    clauses.push(`(instr(lower(title), lower(?)) > 0
-      OR EXISTS (SELECT 1 FROM task_contracts c WHERE c.task_id = tasks.task_id
-        AND c.version = tasks.latest_contract_version
-        AND (instr(lower(c.objective), lower(?)) > 0 OR instr(lower(coalesce(c.brief, '')), lower(?)) > 0)))`);
-    params.push(input.search.trim(), input.search.trim(), input.search.trim());
+    const rawSearch = input.search.trim();
+    const ftsQuery = buildGlobalSearchFtsQuery(rawSearch, 'and');
+    const trigramQuery = buildTrigramSearchQuery(rawSearch);
+    const matchClauses: string[] = [];
+    if (ftsQuery) {
+      matchClauses.push(
+        `tasks.task_id IN (SELECT d.entity_id FROM global_search_fts JOIN global_search_docs d ON d.doc_id = global_search_fts.rowid WHERE global_search_fts MATCH ? AND d.kind = 'task')`,
+      );
+      params.push(ftsQuery);
+    }
+    if (trigramQuery) {
+      matchClauses.push(
+        `tasks.task_id IN (SELECT d.entity_id FROM global_search_trigram JOIN global_search_docs d ON d.doc_id = global_search_trigram.rowid WHERE global_search_trigram MATCH ? AND d.kind = 'task')`,
+      );
+      params.push(trigramQuery);
+    }
+    if (matchClauses.length > 0) {
+      clauses.push(`(${matchClauses.join(' OR ')})`);
+    } else {
+      clauses.push(`(instr(lower(title), lower(?)) > 0
+        OR EXISTS (SELECT 1 FROM task_contracts c WHERE c.task_id = tasks.task_id
+          AND c.version = tasks.latest_contract_version
+          AND (instr(lower(c.objective), lower(?)) > 0 OR instr(lower(coalesce(c.brief, '')), lower(?)) > 0)))`);
+      params.push(rawSearch, rawSearch, rawSearch);
+    }
   }
   return { where: clauses.length ? ` WHERE ${clauses.join(' AND ')}` : '', params };
 }

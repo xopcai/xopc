@@ -8,7 +8,7 @@ import type { XopcUseToolDeps } from './xopc-use-shared.js';
 
 const schema = Type.Object({
   query: Type.String({ minLength: 1, maxLength: 500, description: 'Search terms or an exact title. Use concise keywords from the request.' }),
-  kinds: Type.Optional(Type.Array(Type.Union(PRODUCT_SEARCH_KINDS.map(kind => Type.Literal(kind))), { minItems: 1, maxItems: 5, uniqueItems: true })),
+  kinds: Type.Optional(Type.Array(Type.Union(PRODUCT_SEARCH_KINDS.map(kind => Type.Literal(kind))), { minItems: 1, maxItems: PRODUCT_SEARCH_KINDS.length, uniqueItems: true })),
   projectId: Type.Optional(Type.String({ minLength: 1, maxLength: 512, description: 'Limit to an identified project when the user specifies one.' })),
 });
 

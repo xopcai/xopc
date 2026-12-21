@@ -28,10 +28,10 @@ export function buildAutomationActionHits(
     {
       kind: 'action',
       id: 'action:automation:create',
-      title: 'Create automation',
-      subtitle: 'Open automations to create a trigger and action',
+      title: language === 'zh' ? '创建自动化' : 'Create automation',
+      subtitle: language === 'zh' ? '打开自动化页面并新建触发器与执行动作' : 'Open automations to create a trigger and action',
       groupLabel,
-      keywords: ['automation', 'schedule', 'trigger', 'action', 'timer'],
+      keywords: ['automation', 'schedule', 'trigger', 'action', 'timer', 'cron', '自动化', '创建自动化', '定时任务', '触发器'],
       run: () => {
         closePalette();
         navigate('/tasks/automations?action=create');
@@ -40,10 +40,10 @@ export function buildAutomationActionHits(
     {
       kind: 'action',
       id: 'action:automation:manage',
-      title: 'Manage automations',
-      subtitle: 'View automations and run history',
+      title: language === 'zh' ? '管理自动化' : 'Manage automations',
+      subtitle: language === 'zh' ? '查看所有自动化规则与运行记录' : 'View automations and run history',
       groupLabel,
-      keywords: ['automation', 'schedule', 'tasks', 'runs'],
+      keywords: ['automation', 'schedule', 'tasks', 'runs', '自动化', '管理自动化', '运行记录'],
       run: () => {
         closePalette();
         navigate('/tasks/automations');

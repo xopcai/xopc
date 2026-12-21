@@ -6,6 +6,10 @@ export type GlobalHitKind =
   | 'task'
   | 'session'
   | 'note'
+  | 'calendar_event'
+  | 'automation'
+  | 'local_app'
+  | 'agent'
   | 'file'
   | 'command'
   | 'skill'
@@ -17,6 +21,10 @@ export type GlobalHit = {
   id: string;
   title: string;
   subtitle?: string;
+  /** Optional compact status badge (e.g. task phase, automation enabled/paused). */
+  status?: string;
+  /** Optional epoch ms timestamp for recency display. */
+  updatedAt?: number;
   /** Lower is better. */
   rank: number;
   groupLabel: string;

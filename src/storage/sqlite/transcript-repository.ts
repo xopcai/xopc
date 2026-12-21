@@ -112,6 +112,10 @@ function insertEntry(
       `INSERT INTO transcript_fts (content, conversation_id, transcript_id, entry_id)
        VALUES (?, ?, ?, ?)`,
     ).run(content, params.conversationId, params.transcriptId, entryId);
+    db.prepare(
+      `INSERT INTO transcript_search_fts (search_text, conversation_id, transcript_id, entry_id)
+       VALUES (xopc_memory_search_text(?), ?, ?, ?)`,
+    ).run(content, params.conversationId, params.transcriptId, entryId);
   }
 
   return {
@@ -574,6 +578,7 @@ export function replaceTranscriptRows(
     }
 
     db.prepare(`DELETE FROM transcript_fts WHERE transcript_id = ?`).run(transcriptId);
+    db.prepare(`DELETE FROM transcript_search_fts WHERE transcript_id = ?`).run(transcriptId);
     db.prepare(`DELETE FROM transcript_entries WHERE transcript_id = ?`).run(transcriptId);
 
     for (const row of rows) {
@@ -620,6 +625,7 @@ export function archiveFailedModelAttempts(
       db.prepare(`UPDATE transcript_entries SET role = NULL, entry_kind = 'custom', payload_json = ?
         WHERE transcript_id = ? AND entry_id = ?`).run(JSON.stringify(archived), transcriptId, row.entry_id);
       db.prepare('DELETE FROM transcript_fts WHERE transcript_id = ? AND entry_id = ?').run(transcriptId, row.entry_id);
+      db.prepare('DELETE FROM transcript_search_fts WHERE transcript_id = ? AND entry_id = ?').run(transcriptId, row.entry_id);
     }
     const messages = buildSessionContextForLlm(loadTranscriptRowsForSession(conversationId));
     db.prepare('UPDATE sessions SET message_count = ?, estimated_tokens = ? WHERE conversation_id = ?')
@@ -956,6 +962,7 @@ export function restoreBeforeCompactionBoundary(conversationId: string, compacti
       .all(transcriptId, boundary.seq) as Array<{ entry_id: string }>;
     for (const entry of removedEntryIds) {
       db.prepare(`DELETE FROM transcript_fts WHERE entry_id = ?`).run(entry.entry_id);
+      db.prepare(`DELETE FROM transcript_search_fts WHERE entry_id = ?`).run(entry.entry_id);
     }
     db.prepare(`DELETE FROM transcript_entries WHERE transcript_id = ? AND seq >= ?`)
       .run(transcriptId, boundary.seq);
