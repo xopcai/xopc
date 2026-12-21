@@ -1,14 +1,12 @@
 import type { ProductNotification } from '@xopcai/gateway-contract';
 
-import { hasCoveringOneShotFollowUp } from '../proactive-hub/proactivity/one-shot-coverage.js';
-import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
+import { shouldSuppressTaskNeedsInputNotification } from '../proactive-hub/delivery-policy.js';
 import {
   findDeliveredAssistantReplyRow,
   getAssistantByConversation,
   hasDelegatedOriginRun,
   hasAssistantWorkerSession,
   isAssistantOriginTask,
-  resolveAssistantOwnerId,
 } from './repository.js';
 
 export function allowsAssistantTaskNotification(
@@ -17,8 +15,7 @@ export function allowsAssistantTaskNotification(
   if (notification.target.kind === 'task') {
     if (notification.type === 'task.needs_input') {
       const waitId = notification.payload?.waitId;
-      return !isXopcDatabaseOpen() || !hasCoveringOneShotFollowUp(
-        resolveAssistantOwnerId(),
+      return !shouldSuppressTaskNeedsInputNotification(
         notification.target.taskId,
         typeof waitId === 'string' ? waitId : undefined,
       );

@@ -34,6 +34,7 @@ import {
 import { NavItemIcon } from '@/features/navigation/nav-item-icon';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { interpolateTemplate } from '@/lib/format-template';
 import { preloadRouteForPath } from '@/lib/route-preload';
 import {
   FLAT_SIDEBAR_NAV_ENTRIES,
@@ -76,9 +77,7 @@ function rowClass(collapsed: boolean, active: boolean): string {
   );
 }
 
-function formatCopy(template: string, vars: Record<string, string | number>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(vars[key] ?? ''));
-}
+const formatCopy = interpolateTemplate;
 
 export function SidebarNavItems({
   collapsed = false,

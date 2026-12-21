@@ -556,4 +556,10 @@ export function registerProjectsRoutes(authenticated: Hono, deps: AuthenticatedR
     return c.json({ ok: true, knowledge: record.item }, 201);
   });
 
+  authenticated.get('/api/projects/:projectId/operating-view', (c) => {
+    const view = operatingViews.get(c.req.param('projectId'));
+    return view
+      ? c.json({ ok: true, view })
+      : c.json({ ok: false, error: 'Project not found' }, 404);
+  });
 }

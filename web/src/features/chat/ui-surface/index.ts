@@ -15,7 +15,6 @@ export {
   type InlinePreviewHostTheme,
 } from './inline-surface-shell';
 export { UiSurfaceHostEffectsLayer } from './ui-surface-host-effects-layer';
-export { UiSurfaceSidepaneHost } from './ui-surface-sidepane-host';
 export {
   getUiSurfaceSidepaneRenderer,
   hydrateConversationUiSurfaces,

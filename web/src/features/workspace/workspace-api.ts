@@ -9,6 +9,7 @@ import {
 
 import { MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '@/features/chat/constants';
 import { readLocalSessionDraft } from '@/features/chat/session/local-session-drafts';
+import { SessionManager } from '@/features/chat/session/session-manager';
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useGatewayStore } from '@/stores/gateway-store';
@@ -100,7 +101,6 @@ async function resolveSpace(options?: WorkspaceEditorRequestOptions, signal?: Ab
       // already have their workspace resolved and should not pay an extra /input-state RTT.
       const draft = await readLocalSessionDraft(options.conversationId).catch(() => undefined);
       if (draft) {
-        const { SessionManager } = await import('@/features/chat/session/session-manager');
         await new SessionManager().materialize(options.conversationId, 'session_resources');
       }
     }

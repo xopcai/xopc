@@ -39,7 +39,7 @@ import { syncElectronLocaleAfterHydration, useLocaleStore } from '@/stores/local
 import { subscribeSystemTheme, syncThemeAfterHydration, useThemeStore } from '@/stores/theme-store';
 
 const TracingSettingsPage = lazy(() => import('@/features/tracing/tracing-settings-page').then(m => ({ default: m.TracingSettingsPage })));
-const WorkbenchPage = lazy(() => import('@/features/workbench/workbench-page').then(m => ({ default: m.WorkbenchPage })));
+const WorkbenchPage = lazy(() => import('@/features/debug-workbench/workbench-page').then(m => ({ default: m.WorkbenchPage })));
 const UsageSettingsPage = lazy(() => loadUsagePage().then((m) => ({ default: m.UsageSettingsPage })));
 const AutomationsPage = lazy(() => loadAutomationsPage().then((m) => ({ default: m.AutomationsPage })));
 const CalendarPage = lazy(() => loadCalendarPage().then((m) => ({ default: m.CalendarPage })));

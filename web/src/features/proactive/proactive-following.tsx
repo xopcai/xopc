@@ -15,8 +15,8 @@ import { formatOneShotFollowUpStatus, OneShotFollowUpDialog } from './one-shot-f
 import {
   assistantFocusRuleCreatePrompt,
   assistantFollowUpAdjustPrompt,
-} from '../assistant/assistant-chat-handoff';
-import { formatAssistantScheduleTime } from '../assistant/assistant-task-time';
+} from '@/features/chat/composer/assistant-chat-handoff';
+import { formatScheduleDateTime as formatAssistantScheduleTime } from '@/lib/date-formatters';
 
 export type ProactiveMatterBinding =
   | { kind: 'web_url'; watchId: string; url: string; label: string }

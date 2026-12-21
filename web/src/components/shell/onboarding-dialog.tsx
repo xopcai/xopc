@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 import { deriveOnboardingExperienceState } from '@/features/onboarding/onboarding-experience-state';
 import { useNeedsModelSetup } from '@/features/onboarding/use-needs-model-setup';
-import { useCloudOnboarding } from '@/features/onboarding/cloud-onboarding';
+import { useCloudOnboarding } from '@/features/onboarding/use-cloud-onboarding';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { isElectron } from '@/lib/electron-env';

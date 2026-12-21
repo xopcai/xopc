@@ -5,7 +5,7 @@ import { useLocation } from 'react-router-dom';
 
 import { FileIcon } from '@/features/file-tree/file-icon';
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
-import { useBrowserEvents } from '@/features/browser/browser-tab';
+import { useBrowserEvents } from '@/features/browser/use-browser-events';
 import { closeEmbeddedBrowser, useEmbeddedBrowserStore } from '@/features/browser/browser-store';
 import { WorkspaceColumn } from '@/components/shell/workspace-column';
 import { beginAssistantAvatarFlight, completePendingAssistantAvatarFlight } from '@/features/assistant/assistant-avatar-flight';

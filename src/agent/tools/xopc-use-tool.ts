@@ -31,32 +31,56 @@ import {
 
 export type { XopcUseMode, XopcUseToolDeps, XopcUseToolInput } from './xopc-use-shared.js';
 
-const XopcUseToolSchema = Type.Object({
-  mode: Type.Unsafe<XopcUseMode>(Type.String({ enum: [...XOPC_USE_MODES] })),
-  command: Type.String({
-    description:
-      'Subcommand for mode: ' +
-      'project (list|get|create|update|pin|unpin|delete|resolve_workspace|list_milestones|create_milestone|update_milestone|delete_milestone|list_updates|create_update|list_context|save_context|remove_context), ' +
-      'automation (list|get|create|update|delete|run|rerun|pause|resume|history|draft|repair_draft|simulate|cancel|read|read_all), ' +
-      'note (list|get|project_summaries|history|snapshot|create|append|update|preview_edit|delete), ' +
-      'calendar (agenda|list|search|get|create|upsert|batch_upsert|update|delete|check_conflicts|find_free_slots), ' +
-      'task (list|get|create|update_dependencies|add_context|remove_context|command|delete), ' +
-      'task_run (list|get|cancel|feedback), ' +
-      'agent (list|get|create|update|patch_profile|set_default|disable|delete|purge), ' +
-      'local_app (list|get|create|validate|record_acceptance|layout_get|layout_patch|records_collections|records_list|records_upsert|records_delete|records_review|store_search|store_install), ' +
-      'chat_preview (create|revise|get), ' +
-      'settings (open|inspect|patch|set_avatar|delete_avatar|rollback|changes), ' +
-      'setup (inspect|start|get|recheck|verify|cancel), ' +
-      'mcp_setup (inspect|start|reauth|get|advance|cancel|set_enabled|remove; prefer mcp_setup tool; never pass raw credentials), ' +
-      'context (resolve). Mutating updates take expectedRevision/expectedVersion and optional idempotencyKey.',
-  }),
-  args: Type.Optional(Type.Record(Type.String(), Type.Any())),
-  dryRun: Type.Optional(Type.Boolean({
-    description: 'Validate and preview the action without mutating xopc state.',
-  })),
-});
+const XOPC_USE_MODE_DOCS: Record<XopcUseMode, string> = {
+  project: 'project (list|get|create|update|pin|unpin|delete|resolve_workspace|list_milestones|create_milestone|update_milestone|delete_milestone|list_updates|create_update|list_context|save_context|remove_context)',
+  automation: 'automation (list|get|create|update|delete|run|rerun|pause|resume|history|draft|repair_draft|simulate|cancel|read|read_all)',
+  note: 'note (list|get|project_summaries|history|snapshot|create|append|update|preview_edit|delete)',
+  calendar: 'calendar (agenda|list|search|get|create|upsert|batch_upsert|update|delete|check_conflicts|find_free_slots)',
+  task: 'task (list|get|create|update_dependencies|add_context|remove_context|command|delete)',
+  task_run: 'task_run (list|get|cancel|feedback)',
+  agent: 'agent (list|get|create|update|patch_profile|set_default|disable|delete|purge)',
+  local_app: 'local_app (list|get|create|validate|record_acceptance|layout_get|layout_patch|records_collections|records_list|records_upsert|records_delete|records_review|store_search|store_install)',
+  chat_preview: 'chat_preview (create|revise|get)',
+  settings: 'settings (open|inspect|patch|set_avatar|delete_avatar|rollback|changes)',
+  setup: 'setup (inspect|start|get|recheck|verify|cancel)',
+  browser_setup: 'browser_setup (inspect|start|get|recheck|verify|cancel)',
+  mcp_setup: 'mcp_setup (inspect|start|reauth|get|advance|cancel|set_enabled|remove; prefer mcp_setup tool; never pass raw credentials)',
+  context: 'context (resolve)',
+};
 
-export function createXopcUseTool(deps: XopcUseToolDeps, options?: { typed?: boolean }): AgentTool<typeof XopcUseToolSchema, XopcUseDetails> {
+function buildXopcUseSchema(activeModes: readonly XopcUseMode[]) {
+  const activeSet = new Set(activeModes);
+  const modeDocOrder: readonly XopcUseMode[] = [
+    'project', 'automation', 'note', 'calendar', 'task', 'task_run',
+    'agent', 'local_app', 'chat_preview', 'settings', 'setup', 'browser_setup', 'mcp_setup', 'context',
+  ];
+  const commandDocs = modeDocOrder
+    .filter(mode => activeSet.has(mode))
+    .map(mode => XOPC_USE_MODE_DOCS[mode])
+    .join(', ');
+  return Type.Object({
+    mode: Type.Unsafe<XopcUseMode>(Type.String({ enum: [...activeModes] })),
+    command: Type.String({
+      description: `Subcommand for mode: ${commandDocs}. Mutating updates take expectedRevision/expectedVersion and optional idempotencyKey.`,
+    }),
+    args: Type.Optional(Type.Record(Type.String(), Type.Any())),
+    dryRun: Type.Optional(Type.Boolean({
+      description: 'Validate and preview the action without mutating xopc state.',
+    })),
+  });
+}
+
+const XopcUseToolSchema = buildXopcUseSchema(XOPC_USE_MODES);
+
+export function createXopcUseTool(
+  deps: XopcUseToolDeps,
+  options?: { typed?: boolean; supersededModes?: readonly XopcUseMode[] },
+): AgentTool<typeof XopcUseToolSchema, XopcUseDetails> {
+  const suppressed = new Set(options?.supersededModes ?? []);
+  const advertisedModes = suppressed.size > 0
+    ? XOPC_USE_MODES.filter(mode => !suppressed.has(mode))
+    : XOPC_USE_MODES;
+  const schema = suppressed.size > 0 ? buildXopcUseSchema(advertisedModes) : XopcUseToolSchema;
   let ownDispatcher: CapabilityDispatcher | undefined;
   const getCapabilities = (): CapabilityDispatcher => {
     if (deps.getDispatcher && !deps.createTask) return deps.getDispatcher();
@@ -72,18 +96,30 @@ export function createXopcUseTool(deps: XopcUseToolDeps, options?: { typed?: boo
     }));
   };
 
+  const dedicatedHints: string[] = [];
+  if (suppressed.has('agent')) dedicatedHints.push('`xopc_agent`');
+  if (suppressed.has('settings')) dedicatedHints.push('`xopc_settings`');
+  if (suppressed.has('mcp_setup')) dedicatedHints.push('`mcp_setup`');
+  if (suppressed.has('automation')) dedicatedHints.push('`automation`');
+  const descriptionParts = [
+    'Operate first-class xopc workspace objects (projects, notes, calendar, tasks, TaskRuns, chat previews, local apps, guided setup, and context resolution) through one safe entry point.',
+    ...(!suppressed.has('task') ? [
+      'To delegate immediate work: mode task, command create, args {title, objective, body, createMode:"start", agentId:"coder"}; omitting createMode creates a backlog task.',
+      'To start an existing Task: mode task, command command, args {taskId, type:"start", expectedVersion, commandArgs:{executor:{kind:"agent",agentId:"main"}}}.',
+      'Use task delegated_tasks / collaboration / collaboration_post for delegated coordination.',
+    ] : []),
+    'Use project save_context / list_context to record or look up high-value links (GitHub PR/review, Slack threads, docs), key code entry files, or concise decisions so the user can open them quickly from Session Info.',
+    'Use chat_preview for lightweight interactive HTML/CSS/JS previews in the current conversation (command create, pass complete {title, markup, styles, script, preferredHeight?: 220..720} in one call; keep surrounding reply to 1-2 short sentences without listing controls, prices, or visual effects already visible in the preview); create a Local App only when asked for a durable app.',
+    dedicatedHints.length > 0
+      ? `Use dedicated typed tools (${dedicatedHints.join(', ')}) directly for those domains.`
+      : 'Prefer dedicated typed tools (`xopc_agent`, `xopc_settings`, `mcp_setup`, `automation`, `delegate_task`) when available.',
+  ];
+
   return {
     name: 'xopc_use',
     label: 'XOPC Use',
-    description:
-      'Operate first-class xopc objects (Agents, projects, automations, notes, tasks, TaskRuns, chat previews, local apps, guided setup, and settings jump targets) through one safe entry point. ' +
-      'To delegate immediate work: mode task, command create, args {title, objective, body, createMode:"start", agentId:"coder"}; omitting createMode creates a backlog task. ' +
-      'To start an existing Task: mode task, command command, args {taskId, type:"start", expectedVersion, commandArgs:{executor:{kind:"agent",agentId:"main"}}}. ' +
-      'Use task delegated_tasks / collaboration / collaboration_post for delegated coordination. ' +
-      'Use project save_context / list_context to record or look up high-value links (GitHub PR/review, Slack threads, docs), key code entry files, or concise decisions so the user can open them quickly from Session Info. ' +
-      'Use chat_preview for lightweight interactive HTML/CSS/JS previews in the current conversation (command create, pass complete {title, markup, styles, script, preferredHeight?: 220..720} in one call; keep surrounding reply to 1-2 short sentences without listing controls, prices, or visual effects already visible in the preview); create a Local App only when asked for a durable app. ' +
-      'Prefer dedicated typed tools (`xopc_agent`, `xopc_settings`, `mcp_setup`, `automation`, `delegate_task`) when available.',
-    parameters: XopcUseToolSchema,
+    description: descriptionParts.join(' '),
+    parameters: schema,
     mutatesWorkspace: true,
     mutationScope: 'external',
     requiresExclusiveWorkspaceLock: true,

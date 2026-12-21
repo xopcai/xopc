@@ -41,7 +41,7 @@ import {
   saveProactiveItem,
   type Gate1AdmissionResult,
 } from './repository.js';
-import { hasCoveringOneShotFollowUp } from './proactivity/one-shot-follow-up.js';
+import { shouldSuppressProactiveTaskItem } from './delivery-policy.js';
 import {
   computeProactiveDisruptionPenalty,
   preTriageSignalDeterministically,
@@ -598,7 +598,7 @@ export class ProactiveHubService {
 
     for (const item of dueItems) {
       if (item.provenance.matchedTaskId
-        && hasCoveringOneShotFollowUp(ownerId, item.provenance.matchedTaskId, item.provenance.matchedWaitId)) {
+        && shouldSuppressProactiveTaskItem(ownerId, item.provenance.matchedTaskId, item.provenance.matchedWaitId)) {
         retireCoveredProactiveItems(ownerId, item.provenance.matchedTaskId, item.provenance.matchedWaitId, now);
         continue;
       }

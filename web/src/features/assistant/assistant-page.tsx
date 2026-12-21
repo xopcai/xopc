@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import * as Popover from '@radix-ui/react-popover';
 import { Phone, Settings2, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { VoiceCallPreferences } from '@xopcai/realtime-protocol/voice';
 
 import { Skeleton } from '@/components/ui/skeleton';
 import { fetchConfiguredModelsCached } from '@/features/chat/api/registry-api';
@@ -10,13 +9,17 @@ import { ChatPage } from '@/features/chat/chat-page';
 import type { ComposerContextRef } from '@/features/chat/composer/composer.types';
 import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
 import { useVoiceCall } from '@/features/voice/realtime/voice-call-context';
-import { fetchJson } from '@/lib/fetch';
 import { isElectron } from '@/lib/electron-env';
-import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 import { ASSISTANT_TASKS_TAB_ID, useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { AssistantAvatar, type AssistantAppearance, type AssistantAvatarActivity } from './assistant-avatar';
+import {
+  createAssistant,
+  fetchAssistant,
+  notifyAssistantUpdated,
+  type AssistantRecord,
+} from './assistant-api';
 import {
   AssistantAvatarFlightOverlay,
   beginAssistantAvatarFlight,
@@ -117,21 +120,8 @@ function PersonalHeaderIdentityButton({
   );
 }
 
-export type AssistantRecord = {
-  agentId: string;
-  conversationId: string;
-  transcriptId?: string;
-  state: 'provisioning' | 'ready' | 'error';
-  displayName: string;
-  userCallName?: string | null;
-  appearance: AssistantAppearance;
-  voiceCallPreferences?: VoiceCallPreferences;
-  messageReactionsEnabled?: boolean;
-  revision: number;
-  errorMessage: string | null;
-};
+export type { AssistantRecord } from './assistant-api';
 type ModelOption = { id: string; name: string };
-type ApiResult<T> = { ok: boolean; payload: T };
 export function AssistantPage() {
   const navigate = useNavigate();
   const routerLocation = useLocation();
@@ -233,23 +223,20 @@ export function AssistantPage() {
   const refresh = useCallback(async () => {
     try {
       const [personal, configuredModels] = await Promise.all([
-        fetchJson<ApiResult<AssistantRecord | null>>(apiUrl('/api/assistant')),
+        fetchAssistant(),
         fetchConfiguredModelsCached().catch(() => []),
       ]);
       let nextRecord = personal.payload;
       if (!nextRecord && isElectron() && configuredModels.length > 0) {
         try {
-          const created = await fetchJson<ApiResult<AssistantRecord>>(apiUrl('/api/assistant'), {
-            method: 'POST',
-            body: JSON.stringify({ displayName: 'Ada', appearance: 'loopi' }),
-          });
+          const created = await createAssistant({ displayName: 'Ada', appearance: 'loopi' });
           nextRecord = created.payload;
         } catch {
           // Fall back to manual onboarding if auto-provisioning fails.
         }
       }
       setRecord(nextRecord);
-      window.dispatchEvent(new CustomEvent('assistant-updated', { detail: nextRecord }));
+      notifyAssistantUpdated(nextRecord);
       if (nextRecord) window.dispatchEvent(new Event('session-updated'));
       setModels(configuredModels.map(model => ({ id: `${model.provider}/${model.id}`, name: model.name })));
     } catch (cause) {

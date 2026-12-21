@@ -1,46 +1,19 @@
+import { listTasks } from '@/features/tasks/task-api';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
-import type { TaskCommand, TaskPhase } from '@xopcai/gateway-contract';
+import type {
+  AutomationAction,
+  AutomationRunStatus,
+  AutomationTrigger,
+  TaskPhase,
+} from '@xopcai/gateway-contract';
 
-export type AutomationSchedule =
-  | { kind: 'once'; at: string }
-  | { kind: 'interval'; everyMs: number; anchorMs?: number }
-  | { kind: 'cron'; expr: string; tz?: string };
-
-export type AutomationTrigger =
-  | { kind: 'manual' }
-  | { kind: 'schedule'; schedule: AutomationSchedule }
-  | { kind: 'webhook'; secretId?: string }
-  | {
-      kind: 'event';
-      eventType: string;
-      source?: string;
-      payloadMatch?: Record<string, string | number | boolean | null>;
-    };
-
-export type AutomationAction =
-  {
-      kind: 'agent';
-      agentId?: string;
-      instruction: string;
-      mcpSourceId?: string;
-      workingDirectory?: string;
-      model?: string;
-      timeoutSeconds?: number;
-    } | {
-      kind: 'assistant_task';
-      conversationId: string;
-      agentId: string;
-      instruction: string;
-      locale: 'zh' | 'en';
-    } | {
-      kind: 'task_command';
-      taskId: string;
-      command: TaskCommand;
-    } | {
-      kind: 'system';
-      capability: 'memory.temporal_sweep' | 'memory.daily_reconciliation' | 'memory.weekly_knowledge';
-    };
+export type {
+  AutomationAction,
+  AutomationRunStatus,
+  AutomationSchedule,
+  AutomationTrigger,
+} from '@xopcai/gateway-contract';
 
 export interface AutomationTaskOption {
   id: string;
@@ -108,7 +81,7 @@ export interface AutomationRun {
   id: string;
   automationId: string;
   automationName: string;
-  status: 'queued' | 'running' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled' | 'timeout';
+  status: AutomationRunStatus;
   triggerSnapshot: AutomationTrigger;
   actionSnapshot: AutomationAction;
   manual: boolean;
@@ -262,9 +235,10 @@ export const automationApi = {
   get: (id: string) => fetchJson<{ automation: Automation }>(apiUrl(`/api/automations/${encodeURIComponent(id)}`)),
   configuration: (conversationId: string) => fetchJson<{ automation: Automation | null; deleted: boolean }>(apiUrl(`/api/automations/configuration-conversations/${encodeURIComponent(conversationId)}`)),
   openConfiguration: (input: { automationId?: string; projectId?: string; runId?: string }) => fetchJson<{ conversationId: string }>(apiUrl('/api/automations/configuration-conversations'), { method: 'POST', body: JSON.stringify(input) }),
-  tasks: () => fetchJson<{
-    items: Array<{ task: AutomationTaskOption }>;
-  }>(apiUrl('/api/tasks?limit=200')),
+  tasks: async () => {
+    const response = await listTasks({ limit: 200 });
+    return { items: response.items as unknown as Array<{ task: AutomationTaskOption }> };
+  },
   list: (input?: { projectId?: string }) => {
     const params = new URLSearchParams();
     if (input?.projectId) params.set('projectId', input.projectId);

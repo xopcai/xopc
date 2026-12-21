@@ -20,11 +20,10 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
 import { cn } from '@/lib/cn';
-import { formatMediumDateTime } from '@/lib/date-formatters';
+import { formatMediumDateTime, formatScheduleDateTime as formatAssistantScheduleTime } from '@/lib/date-formatters';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import type { ProactiveMatterItem } from './proactive-following';
-import { formatAssistantScheduleTime } from '../assistant/assistant-task-time';
 
 function matterStatusBadge(status: ProactiveMatterItem['status'], zh: boolean): { label: string; className: string } {
   switch (status) {
