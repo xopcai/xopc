@@ -3,9 +3,9 @@ import { createHashRouter, Link, Navigate, RouterProvider, useLocation, useParam
 
 import { AppShell } from '@/components/shell/app-shell';
 import { RouteErrorFallback } from '@/components/errors/app-error-boundary';
+import { SecondaryRouteFallback } from '@/components/shell/route-fallbacks';
 import { SettingsPageLayout } from '@/components/shell/settings-page-layout';
 import { SettingsSheet } from '@/components/shell/settings-sheet';
-import { Skeleton } from '@/components/ui/skeleton';
 import { pendingChatHistory } from '@/features/chat/session/session-prefetch';
 import { ChatRouteLayout } from '@/features/chat/chat-route-layout';
 import { CHAT_SESSION_ROUTE_PATH } from '@/features/chat/chat-session-route';
@@ -15,6 +15,7 @@ import {
   loadAgentBrowserSettingsPage,
   loadAutomationsPage,
   loadCalendarPage,
+  loadTasksPage,
   loadTaskDetailPage,
   loadProjectDetailPage,
   loadProjectsPage,
@@ -44,7 +45,7 @@ const AutomationsPage = lazy(() => loadAutomationsPage().then((m) => ({ default:
 const CalendarPage = lazy(() => loadCalendarPage().then((m) => ({ default: m.CalendarPage })));
 const SetupInteractionPage = lazy(() => import('@/features/settings/setup-interaction-page').then(m => ({ default: m.SetupInteractionPage })));
 const McpConversationSetupPage = lazy(() => import('@/features/connectors/mcp/mcp-conversation-setup-page').then(m => ({ default: m.McpConversationSetupPage })));
-const TasksPage = lazy(() => import('@/pages/tasks-page').then((m) => ({ default: m.TasksPage })));
+const TasksPage = lazy(() => loadTasksPage().then((m) => ({ default: m.TasksPage })));
 const TaskDetailPage = lazy(() => loadTaskDetailPage().then((m) => ({ default: m.TaskDetailPage })));
 const ProjectsPage = lazy(() => loadProjectsPage().then((m) => ({ default: m.ProjectsPage })));
 const ProjectDetailPage = lazy(() => loadProjectDetailPage().then((m) => ({ default: m.ProjectDetailPage })));
@@ -94,50 +95,6 @@ function RoutedShell() {
 }
 const TaskChatPage = lazy(() => import('@/features/chat/task/task-chat-page').then((m) => ({ default: m.TaskChatPage })));
 const AssistantPage = lazy(() => import('@/features/assistant/assistant-page').then(m => ({ default: m.AssistantPage })));
-
-function SecondaryRouteFallback({ className = '' }: { className?: string }) {
-  return (
-    <div className={`flex min-h-0 flex-1 flex-col ${className}`} aria-busy>
-      <div className="flex w-full flex-col gap-5 px-3 py-6 sm:px-5 xl:px-6">
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0 space-y-2">
-            <Skeleton className="h-5 w-44" />
-            <Skeleton className="h-3 w-64 max-w-full" />
-          </div>
-          <Skeleton className="h-9 w-24 shrink-0 rounded-lg" />
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-20 rounded-lg" />
-          ))}
-        </div>
-        <div className="grid gap-3 lg:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="h-36 rounded-lg" />
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-
-
-function SettingsRouteFallback() {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col" aria-busy>
-      <div className="w-full flex-1 px-3 py-8 sm:px-5 xl:px-6">
-        <Skeleton className="h-8 w-48 max-w-full" />
-        <Skeleton className="mt-6 h-36 rounded-xl" />
-        <Skeleton className="mt-4 h-24 rounded-xl" />
-        <div className="mt-6 grid gap-3 sm:grid-cols-2">
-          <Skeleton className="h-20 rounded-xl" />
-          <Skeleton className="h-20 rounded-xl" />
-        </div>
-      </div>
-    </div>
-  );
-}
 
 function LegacyTasksSubrouteRedirect({ target }: { target: '/tasks/automations' | '/tasks/calendar' }) {
   const { search, hash, state } = useLocation();
@@ -189,36 +146,19 @@ const router = createHashRouter([
     element: <RoutedShell />,
     errorElement: <RouteErrorFallback />,
     children: [
-      { path: 'configuration/:scene/:setupId', element: <Suspense fallback={<SecondaryRouteFallback />}><SetupInteractionPage /></Suspense> },
-      { path: 'mcp-setup/:setupId', element: <Suspense fallback={<SecondaryRouteFallback />}><McpConversationSetupPage /></Suspense> },
-      {
-        path: 'assistant',
-        element: <Suspense fallback={<SecondaryRouteFallback />}><AssistantPage /></Suspense>,
-      },
-      {
-        path: 'open',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <ProductOpenPage />
-          </Suspense>
-        ),
-      },
+      { path: 'configuration/:scene/:setupId', element: <SetupInteractionPage /> },
+      { path: 'mcp-setup/:setupId', element: <McpConversationSetupPage /> },
+      { path: 'assistant', element: <AssistantPage /> },
+      { path: 'open', element: <ProductOpenPage /> },
       {
         path: 'chat',
         element: <ChatRouteLayout />,
         children: [
-          { path: 'task/:taskId', element: <Suspense fallback={<SecondaryRouteFallback />}><TaskChatPage /></Suspense> },
-          { path: CHAT_SESSION_ROUTE_PATH, element: <Suspense fallback={<SecondaryRouteFallback />}><ChatPage /></Suspense> },
+          { path: 'task/:taskId', element: <TaskChatPage /> },
+          { path: CHAT_SESSION_ROUTE_PATH, element: <ChatPage /> },
         ],
       },
-      {
-        path: 'debug',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <WorkbenchPage />
-          </Suspense>
-        ),
-      },
+      { path: 'debug', element: <WorkbenchPage /> },
       {
         path: 'automations',
         element: <LegacyTasksSubrouteRedirect target="/tasks/automations" />,
@@ -227,136 +167,35 @@ const router = createHashRouter([
         path: 'calendar',
         element: <LegacyTasksSubrouteRedirect target="/tasks/calendar" />,
       },
-      {
-        path: 'user-model',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <UserModelPage />
-          </Suspense>
-        ),
-      },
-      {
-        path: 'tasks',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <TasksPage />
-          </Suspense>
-        ),
-      },
-      {
-        path: 'tasks/automations',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <AutomationsPage />
-          </Suspense>
-        ),
-      },
-      {
-        path: 'tasks/calendar',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <CalendarPage />
-          </Suspense>
-        ),
-      },
-      {
-        path: 'tasks/:taskId',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <TaskDetailPage />
-          </Suspense>
-        ),
-      },
-      {
-        path: 'projects',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <ProjectsPage />
-          </Suspense>
-        ),
-      },
+      { path: 'user-model', element: <UserModelPage /> },
+      { path: 'tasks', element: <TasksPage /> },
+      { path: 'tasks/automations', element: <AutomationsPage /> },
+      { path: 'tasks/calendar', element: <CalendarPage /> },
+      { path: 'tasks/:taskId', element: <TaskDetailPage /> },
+      { path: 'projects', element: <ProjectsPage /> },
       {
         // Keep a single route instance across project tabs and notes so switching tabs or
         // opening a note never unmounts ProjectDetailPage or drops pending actions.
         path: 'projects/:projectId/*',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <ProjectDetailPage />
-          </Suspense>
-        ),
+        element: <ProjectDetailPage />,
       },
-      {
-        path: 'space',
-        element: <Suspense fallback={<SecondaryRouteFallback />}><SpacePage /></Suspense>,
-      },
+      { path: 'space', element: <SpacePage /> },
       {
         path: 'notes',
         children: [
-          {
-            index: true,
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <NotesPage />
-              </Suspense>
-            ),
-          },
-          {
-            path: ':noteId',
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <NotesPage />
-              </Suspense>
-            ),
-          },
+          { index: true, element: <NotesPage /> },
+          { path: ':noteId', element: <NotesPage /> },
         ],
       },
-      {
-        path: 'capabilities/:section?/:detailId?',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <CapabilitiesPage />
-          </Suspense>
-        ),
-      },
-      {
-        path: 'settings/connector-service',
-        element: <Suspense fallback={<SecondaryRouteFallback />}><ConnectorServicePage /></Suspense>,
-      },
+      { path: 'capabilities/:section?/:detailId?', element: <CapabilitiesPage /> },
+      { path: 'settings/connector-service', element: <ConnectorServicePage /> },
       {
         path: 'apps',
         children: [
-          {
-            index: true,
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <LocalAppsPage />
-              </Suspense>
-            ),
-          },
-          {
-            path: 'run/:extensionId',
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <ExtensionPage />
-              </Suspense>
-            ),
-          },
-          {
-            path: 'run/:extensionId/:pageId',
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <ExtensionPage />
-              </Suspense>
-            ),
-          },
-          {
-            path: ':appId',
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <LocalAppWorkbenchPage />
-              </Suspense>
-            ),
-          },
+          { index: true, element: <LocalAppsPage /> },
+          { path: 'run/:extensionId', element: <ExtensionPage /> },
+          { path: 'run/:extensionId/:pageId', element: <ExtensionPage /> },
+          { path: ':appId', element: <LocalAppWorkbenchPage /> },
         ],
       },
       {
@@ -373,22 +212,8 @@ const router = createHashRouter([
           { path: ':appId', element: <LegacyAppsRedirect /> },
         ],
       },
-      {
-        path: 'extensions/:extensionId',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <ExtensionPage />
-          </Suspense>
-        ),
-      },
-      {
-        path: 'extensions/:extensionId/:pageId',
-        element: (
-          <Suspense fallback={<SecondaryRouteFallback />}>
-            <ExtensionPage />
-          </Suspense>
-        ),
-      },
+      { path: 'extensions/:extensionId', element: <ExtensionPage /> },
+      { path: 'extensions/:extensionId/:pageId', element: <ExtensionPage /> },
       {
         path: 'settings',
         element: (
@@ -398,67 +223,15 @@ const router = createHashRouter([
         ),
         children: [
           { index: true, element: <Navigate to="overview" replace /> },
-          { path: 'imports', element: <Suspense fallback={<SettingsRouteFallback />}><ImportsPage /></Suspense> },
-          {
-            path: 'tracing',
-            element: <Suspense fallback={<SettingsRouteFallback />}><TracingSettingsPage /></Suspense>,
-          },
-          {
-            path: 'usage',
-            element: (
-              <Suspense fallback={<SettingsRouteFallback />}>
-                <UsageSettingsPage />
-              </Suspense>
-            ),
-          },
-          {
-            path: 'logs',
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <LogsPage />
-              </Suspense>
-            ),
-          },
-          {
-            path: 'agent-browser',
-            element: (
-              <Suspense fallback={<SettingsRouteFallback />}>
-                <AgentBrowserSettingsPage />
-              </Suspense>
-            ),
-          },
-          {
-            path: 'capabilities/:capability',
-            element: (
-              <Suspense fallback={<SettingsRouteFallback />}>
-                <CapabilitiesSettingsPanel />
-              </Suspense>
-            ),
-          },
-          {
-            path: 'ext/:extensionId',
-            element: (
-              <Suspense fallback={<SettingsRouteFallback />}>
-                <ExtensionSettingsPage />
-              </Suspense>
-            ),
-          },
-          {
-            path: 'ext/:extensionId/:panelId',
-            element: (
-              <Suspense fallback={<SettingsRouteFallback />}>
-                <ExtensionSettingsPage />
-              </Suspense>
-            ),
-          },
-          {
-            path: ':section',
-            element: (
-              <Suspense fallback={<SettingsRouteFallback />}>
-                <SettingsPage />
-              </Suspense>
-            ),
-          },
+          { path: 'imports', element: <ImportsPage /> },
+          { path: 'tracing', element: <TracingSettingsPage /> },
+          { path: 'usage', element: <UsageSettingsPage /> },
+          { path: 'logs', element: <LogsPage /> },
+          { path: 'agent-browser', element: <AgentBrowserSettingsPage /> },
+          { path: 'capabilities/:capability', element: <CapabilitiesSettingsPanel /> },
+          { path: 'ext/:extensionId', element: <ExtensionSettingsPage /> },
+          { path: 'ext/:extensionId/:panelId', element: <ExtensionSettingsPage /> },
+          { path: ':section', element: <SettingsPage /> },
         ],
       },
       { path: '*', element: <NotFoundRoute /> },
