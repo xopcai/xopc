@@ -59,8 +59,8 @@ export class MemoryLearningService {
       }
 
       const dayStart = Date.now() - (Date.now() % 86_400_000);
-      const batches = getSqliteDatabase().prepare(`SELECT COUNT(*) AS n FROM context_extraction_runs
-        WHERE extractor_id IN ('transcript-synthesis', 'source-work-synthesis') AND started_at >= ?`).get(dayStart) as { n: number };
+      const batches = getSqliteDatabase().prepare(`SELECT COUNT(*) AS n FROM memory_learning_jobs
+        WHERE state IN ('succeeded', 'failed', 'running', 'retry_wait') AND updated_at >= ?`).get(dayStart) as { n: number };
       const remaining = Math.max(0, (config.userContext.knowledgeMemory.learning?.maxDailyBatches ?? 100) - batches.n);
 
       for (let n = 0; n < Math.min(3, remaining) && !this.stopped; n += 1) {

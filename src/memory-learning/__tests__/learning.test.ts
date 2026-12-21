@@ -135,6 +135,23 @@ describe('persistent memory learning', () => {
     expect(getSqliteDatabase().prepare('SELECT state FROM memory_learning_jobs').get()).toMatchObject({ state: 'retry_wait' });
   });
 
+  it('counts current learning jobs against the daily budget and ignores retired review options', async () => {
+    const limited = ConfigSchema.parse({ userContext: {
+      userModel: { maintenance: { enabled: true }, extraction: { crossSessionObservations: true } },
+      knowledgeMemory: { learning: { evidenceReview: true, maxDailyBatches: 1 } },
+    } });
+    expect(limited.userContext.userModel).not.toHaveProperty('maintenance');
+    expect(limited.userContext.knowledgeMemory.learning).not.toHaveProperty('evidenceReview');
+    seed();
+    enqueueConversationLearning(limited, id, '/workspace', true);
+    finishLearningJob(claimLearningJob()!, () => {});
+    enqueueConversationLearning(limited, id, '/workspace', true);
+    const service = new MemoryLearningService({ getConfig: () => limited, workspaceForSession: () => '/workspace',
+      execute: async job => { finishLearningJob(job, () => {}); } });
+    await service.runNow();
+    expect(claimLearningJob()).toBeDefined();
+  });
+
   it('requires explicit owner binding for channel direct messages and preserves temporary mode', () => {
     seed('telegram');
     expect(resolveUserContextSessionAccess(config, id).enabled).toBe(false);

@@ -91,9 +91,6 @@ export async function applyMiscPatch(config: Config, body: any): Promise<PatchRe
         ...(raw.extraction && typeof raw.extraction === 'object'
           ? { extraction: { ...config.userContext.userModel.extraction, ...raw.extraction } }
           : {}),
-        ...(raw.maintenance && typeof raw.maintenance === 'object'
-          ? { maintenance: { ...config.userContext.userModel.maintenance, ...raw.maintenance } }
-          : {}),
       });
       if (!parsed.success) {
         return patchError(parsed.error.issues.map((issue) => issue.message).join('; '));

@@ -148,8 +148,7 @@ export function hasPendingAssistantTaskReply(
       `SELECT 1
        FROM task_result_deliveries
        WHERE conversation_id = ?
-         AND reply_status IN ('pending', 'generating', 'ready')
-         AND reply_attempts < 8
+         AND status = 'pending' AND attempts < 8
        LIMIT 1`,
     ).get(conversationId),
   );

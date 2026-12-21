@@ -1,11 +1,16 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ConfigSchema } from '../../config/schema.js';
+import { extractMarkdownMemoryFromTranscript } from '../background-extractor.js';
+import { runMemoryJsonCompletion } from '../llm-helper.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/index.js';
 import { inferMemorySensitivity } from '../../agent/memory/sensitivity.js';
 import { MemoryFileStore, resetMemoryFileStoreForTest } from '../index.js';
+
+vi.mock('../llm-helper.js', () => ({ runMemoryJsonCompletion: vi.fn() }));
 
 describe('MemoryFileStore (Markdown-first + SQLite FTS5 shadow index)', () => {
   let tempDir: string;
@@ -23,6 +28,38 @@ describe('MemoryFileStore (Markdown-first + SQLite FTS5 shadow index)', () => {
     resetMemoryFileStoreForTest();
     closeXopcDatabase();
     rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('persists learned Markdown only for allowed targets and the active project', async () => {
+    const config = ConfigSchema.parse({});
+    const input = {
+      store, config, agentId: 'main', conversationId: 'conv-learn', projectId: 'xopc',
+      turns: [{ role: 'user' as const, text: '周报先写结论。xopc 使用 stable 分支。' }],
+    };
+    const patches = [
+      { target: 'profile', action: 'add', content: '周报先写结论' },
+      { target: 'project:xopc', action: 'add', content: 'xopc 使用 stable 分支' },
+      { target: 'project:other', action: 'add', content: '无关项目' },
+    ];
+    vi.mocked(runMemoryJsonCompletion).mockResolvedValue({ patches });
+    config.userContext.userModel.writePolicy = 'deny';
+    const learned = await extractMarkdownMemoryFromTranscript(input);
+    expect(learned.receipts.map(r => r.docId)).toEqual(['project-xopc']);
+    expect(store.search('stable', { projectSlug: 'xopc' })[0].sourceRef).toBe('xopc://chat/conv-learn');
+    expect(store.readProfile().rawMarkdown).not.toContain('周报先写结论');
+
+    config.userContext.userModel.writePolicy = 'allow';
+    config.userContext.knowledgeMemory.writePolicy = 'deny';
+    let allowed = true;
+    vi.mocked(runMemoryJsonCompletion).mockImplementationOnce(async () => {
+      allowed = false;
+      return { patches };
+    });
+    const revoked = await extractMarkdownMemoryFromTranscript({ ...input, canWrite: () => allowed });
+    expect(revoked.receipts).toEqual([]);
+    expect(store.readProfile().rawMarkdown).not.toContain('周报先写结论');
+    const resumed = await extractMarkdownMemoryFromTranscript(input);
+    expect(resumed.receipts.map(r => r.docId)).toEqual(['profile']);
   });
 
   it('initializes PROFILE.md and INDEX.md cleanly and exposes tree metadata', () => {
@@ -102,6 +139,10 @@ describe('MemoryFileStore (Markdown-first + SQLite FTS5 shadow index)', () => {
       { actor: 'background_learn' },
     );
     expect(suppressed.status).toBe('suppressed');
+    const replacement = await store.patchDoc(addReceipt.docId, {
+      action: 'replace', match: 'other fact', content: '发布必须统一走 release 分支，禁止直接推 main',
+    }, { actor: 'background_learn' });
+    expect(replacement.status).toBe('suppressed');
   });
 
   it('builds Tier 0 stable context (PROFILE + INDEX) and Tier 1 dynamic recall with bound project + FTS5', async () => {

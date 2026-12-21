@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resolveModel } from '../../providers/index.js';
+import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
@@ -13,7 +15,7 @@ const extractMarkdown = vi.hoisted(() => vi.fn());
 vi.mock('../../providers/index.js', () => ({
   getDefaultModelSync: () => 'test/model',
   getApiKeySync: () => 'test',
-  resolveModel: () => ({ provider: 'test', id: 'model', baseUrl: 'http://localhost:1234', contextWindow: 10000, api: 'test' }),
+  resolveModel: vi.fn(() => ({ provider: 'test', id: 'model', baseUrl: 'http://localhost:1234', contextWindow: 10000, api: 'test' })),
 }));
 vi.mock('../../providers/extension-stream-bridge.js', () => ({ createExtensionAwareStreamFn: () => vi.fn() }));
 vi.mock('../../memory-store/index.js', () => ({
@@ -55,6 +57,34 @@ describe('learning worker integration (Memory 2.0 single-extractor)', () => {
     expect(getSqliteDatabase().prepare('SELECT state FROM memory_learning_jobs').get()).toMatchObject({
       state: 'succeeded',
     });
+  });
+
+  it('rejects remote models for local-only learning', async () => {
+    ensureSessionRecord(id, '/workspace', { agentId: 'main', sourceChannel: 'webchat', sessionType: 'chat' });
+    appendTranscriptEntry(id, { role: 'user', content: 'Use SQLite for local deployments.', timestamp: Date.now() });
+    appendTranscriptEntry(id, { role: 'assistant', content: 'OK', timestamp: Date.now() } as never);
+    const config = ConfigSchema.parse({ userContext: { userModel: { processingPolicy: 'local_only' } } });
+    enqueueConversationLearning(config, id, '/workspace', true);
+    vi.mocked(resolveModel).mockReturnValueOnce({ baseUrl: 'https://remote.example' } as never);
+    await runPersistentLearningJob(claimLearningJob()!, () => config);
+    expect(extractMarkdown).not.toHaveBeenCalled();
+    expect(getSqliteDatabase().prepare('SELECT state, error_code FROM memory_learning_jobs').get())
+      .toMatchObject({ state: 'canceled', error_code: 'processing_policy' });
+  });
+
+  it('rechecks the session permission before saving a pending model response', async () => {
+    ensureSessionRecord(id, '/workspace', { agentId: 'main', sourceChannel: 'webchat', sessionType: 'chat' });
+    appendTranscriptEntry(id, { role: 'user', content: 'Use SQLite for local deployments.', timestamp: Date.now() });
+    appendTranscriptEntry(id, { role: 'assistant', content: 'OK', timestamp: Date.now() } as never);
+    const config = ConfigSchema.parse({});
+    enqueueConversationLearning(config, id, '/workspace', true);
+    extractMarkdown.mockImplementationOnce(({ canWrite }) => {
+      expect(canWrite()).toBe(true);
+      setSessionConfig(id, { userContextMode: 'temporary' }, '/tmp');
+      expect(canWrite()).toBe(false);
+    });
+    await runPersistentLearningJob(claimLearningJob()!, () => config);
+    expect(getSqliteDatabase().prepare('SELECT state FROM memory_learning_jobs').get()?.state).toBe('canceled');
   });
 
   it('skips non-eligible jobs cleanly without invoking extraction', async () => {

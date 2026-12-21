@@ -264,7 +264,6 @@ export function registerUserModelRoutes(authenticated: Hono, deps: Authenticated
       goals,
       priorities,
       rules: listCollaborationRules(),
-      ruleSuggestions: [],
       profile,
       sources,
       suggestedCallName: profile.callName || machineCallName(),

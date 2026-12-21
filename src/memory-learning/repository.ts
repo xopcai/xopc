@@ -41,8 +41,7 @@ export function learningPolicyHash(config: Config): string {
       extraction: u.userModel.extraction },
     knowledge: { enabled: u.knowledgeMemory.enabled, writePolicy: u.knowledgeMemory.writePolicy,
       readScopes: u.knowledgeMemory.readScopes, contentSources: u.knowledgeMemory.contentSources,
-      maxBatchChars: u.knowledgeMemory.learning?.maxBatchChars ?? 30000,
-      evidenceReview: u.knowledgeMemory.learning?.evidenceReview ?? true },
+      maxBatchChars: u.knowledgeMemory.learning?.maxBatchChars ?? 30000 },
     defaultAgent: settings?.default_agent_id, models: routes(settings ? JSON.parse(settings.defaults_json).models : {}), agents };
   return createHash('sha256').update(JSON.stringify(stablePolicy(policy))).digest('hex');
 }
@@ -170,9 +169,8 @@ export function failLearningJob(job: LearningJob, errorCode: string, canceled = 
 export function learningStatus(config?: Config): { jobs: unknown[]; coverage: unknown[] } {
   const db = getSqliteDatabase();
   return {
-    jobs: db.prepare(`SELECT state, error_code AS errorCode, COUNT(*) AS count FROM (
-      SELECT state, error_code, policy_hash FROM memory_learning_jobs UNION ALL SELECT state, error_code, policy_hash FROM memory_source_learning_jobs
-    ) ${config ? 'WHERE policy_hash = ?' : ''} GROUP BY state, error_code`).all(...(config ? [learningPolicyHash(config)] : [])),
+    jobs: db.prepare(`SELECT state, error_code AS errorCode, COUNT(*) AS count FROM memory_learning_jobs
+      ${config ? 'WHERE policy_hash = ?' : ''} GROUP BY state, error_code`).all(...(config ? [learningPolicyHash(config)] : [])),
     coverage: db.prepare('SELECT record_class AS recordClass, status, verification, COUNT(*) AS count FROM knowledge_items GROUP BY record_class, status, verification').all(),
   };
 }

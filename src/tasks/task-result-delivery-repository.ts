@@ -253,17 +253,6 @@ export class TaskResultDeliveryRepository {
     return row ? { deliveryId: row.delivery_id, payloadJson: row.payload_json } : undefined;
   }
 
-  markTaskRepliesStale(
-    taskId: string,
-    db: DatabaseSync = getSqliteDatabase(),
-  ): void {
-    db.prepare(
-      `UPDATE task_result_deliveries SET reply_status = 'stale'
-       WHERE task_run_id IN (SELECT run_id FROM task_runs WHERE task_id = ?)
-         AND reply_status IN ('pending', 'generating', 'ready')`,
-    ).run(taskId);
-  }
-
   getStatus(
     deliveryId: string,
     db: DatabaseSync = getSqliteDatabase(),
