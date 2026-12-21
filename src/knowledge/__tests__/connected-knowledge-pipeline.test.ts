@@ -13,6 +13,9 @@ import {
   upsertKnowledgeSourceItems,
 } from '../../storage/sqlite/index.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
+import { grantUnderstandingConsent } from '../../user-context/sources/consent-repository.js';
+import { upsertUnderstandingSourceGrant } from '../../user-context/sources/repository.js';
+import { startConnectedKnowledgeCoordinator } from '../coordinator.js';
 import { ConnectedKnowledgePipeline } from '../connected-knowledge-pipeline.js';
 
 describe('ConnectedKnowledgePipeline', () => {
@@ -78,7 +81,7 @@ describe('ConnectedKnowledgePipeline', () => {
     const sourceInstanceId = 'composio:gmail:retention';
     upsertKnowledgeSourceItems([{
       sourceInstanceId, collectionScope: 'messages', externalId: 'old-message', itemType: 'gmail:message',
-      occurredAt: '2026-06-01T08:00:00.000Z', contentHash: 'old-hash',
+      occurredAt: new Date(Date.now() - 8 * 86_400_000).toISOString(), contentHash: 'old-hash',
       normalizedText: 'Old bounded content.', metadata: { connectorId: 'gmail' },
       synthesisPipeline: 'connected_knowledge',
     }]);
@@ -88,8 +91,30 @@ describe('ConnectedKnowledgePipeline', () => {
       VALUES ('retention-revision', ?, 'Old raw revision.', '{}', ?)`).run(processed.recordIds[0]!, Date.now());
     db.prepare(`UPDATE context_evidence SET redacted_excerpt = 'Old raw quote.'
       WHERE source_instance_id = ?`).run(sourceInstanceId);
-    const result = pipeline.pruneBoundedRetention(sourceInstanceId, Date.parse('2026-07-01T00:00:00.000Z'));
-    expect(result).toEqual({ rawDeleted: 1, derivedDeleted: 1 });
+    const grant = upsertUnderstandingSourceGrant({
+      sourceKey: 'gmail:retention', adapterId: 'connector:gmail', category: 'mail', platform: 'all',
+      displayName: 'Mail', accessMode: 'continuous', retentionPolicy: 'bounded_raw',
+      processingPolicy: 'local_only', config: { sourceInstanceId },
+    });
+    grantUnderstandingConsent({
+      grantId: grant.id, purposes: ['work_assistance'], allowedDomains: ['goals'], deniedDomains: [],
+      allowedFields: ['content'], accessMode: 'continuous', lookbackDays: 30, rawRetentionDays: 7,
+      processingPolicy: 'local_only', disclosureVersion: 'test',
+    });
+    upsertKnowledgeSourceItems([{
+      sourceInstanceId: 'other', collectionScope: 'messages', externalId: 'other', itemType: 'gmail:message',
+      occurredAt: '2026-06-01T08:00:00.000Z', contentHash: 'hash', normalizedText: 'Other account.',
+      metadata: { connectorId: 'gmail' }, synthesisPipeline: 'connected_knowledge',
+    }]);
+    const coordinator = startConnectedKnowledgeCoordinator({
+      resolvePipelineOptions: () => ({ agentId: 'main', workspaceId: '/workspace' }),
+    });
+    try {
+      await coordinator.runNow();
+    } finally {
+      coordinator.stop();
+    }
+    expect(listKnowledgeSourceItems({ sourceInstanceId: 'other' })).toHaveLength(1);
     expect(listKnowledgeSourceItems({ sourceInstanceId })).toEqual([]);
     expect(getKnowledgeItem(processed.recordIds[0]!)).toBeUndefined();
     expect(getSqliteDatabase().prepare('SELECT 1 FROM knowledge_revisions WHERE knowledge_id = ?')

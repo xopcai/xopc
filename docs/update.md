@@ -82,6 +82,10 @@ Stop other xopc/Gateway processes using the same database before starting the up
 
 Back up the entire state directory and external workspaces as described in [Back up and restore](./backup.md); the automatic SQLite snapshot contains only the database. Keep enough free disk space for the snapshot and migration. Do not replace a live database with a backup or mix it with unrelated WAL/SHM files.
 
+### Missing agents after upgrading through v327
+
+Run `xopc doctor --deep` to compare specialist IDs against the most recent pre-v327 catalog backup. A warning identifies candidates only. The check never restores data. If a profile is missing, stop the Gateway and back up current state first. Inspect a separate copy of the indicated snapshot in read-only mode. Compare the agent profile, workspace, overrides, bindings and defaults with current settings. Recreate only confirmed missing agents and reselect their intended routes. Preserve any newer agent using the same ID and review affected session assignments separately. Without a backup the original settings cannot be inferred from an ID.
+
 ### Recover a v180 database
 
 1. Quit xopc and stop any standalone Gateway using the same state directory. Back up the entire state directory, including `xopc.json`, `xopc.db`, and any SQLite WAL/SHM files. Back up external workspaces separately.

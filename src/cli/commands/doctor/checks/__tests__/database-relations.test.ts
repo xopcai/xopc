@@ -43,6 +43,28 @@ describe('checkDatabaseRelations', () => {
     }
   });
 
+  it('identifies missing specialists without replacing a current agent or writing to the catalog', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'xopc-doctor-v327-'));
+    const configPath = join(stateDir, 'xopc.json');
+    try {
+      await writeFile(configPath, '{}');
+      openXopcDatabase({ path: join(stateDir, 'xopc.db') });
+      const db = getSqliteDatabase();
+      db.exec(`INSERT INTO agents (id, enabled, overrides_json, provisioning_state, revision, created_at, updated_at)
+        VALUES ('writer', 1, '{}', 'ready', 1, 1, 1), ('creative', 1, '{}', 'ready', 1, 1, 1)`);
+      db.prepare('VACUUM INTO ?').run(join(stateDir, 'xopc.db.pre-upgrade-v326-abc.bak'));
+      db.exec("DELETE FROM agents WHERE id='writer'");
+      const result = await checkDatabaseRelations({
+        configPath, stateDir, options: { fix: true, json: false, deep: true, security: false },
+      });
+      expect(result.hints.join(' ')).toContain('Possible v327 agent loss (writer)');
+      expect(db.prepare("SELECT 1 FROM agents WHERE id='writer'").get()).toBeUndefined();
+    } finally {
+      closeXopcDatabase();
+      await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
   it('skips the relation scan outside deep mode', async () => {
     const result = await checkDatabaseRelations({
       configPath: 'unused',

@@ -1,3 +1,4 @@
+import { ConnectedKnowledgePipeline } from '../knowledge/connected-knowledge-pipeline.js';
 import type { Config } from '../config/schema.js';
 import {
   getSqliteDatabase,
@@ -10,7 +11,6 @@ import {
   getConnectorSyncPolicyForConnection,
   recoverStaleConnectorLearningJobs,
   reconcileConnectorAccount,
-  pruneBoundedKnowledgeSourceItems,
   setConnectorLearningPaused,
   updateConnectorLearningJob,
   upsertConnectorConnection,
@@ -411,21 +411,7 @@ export function startConnectorLearningCoordinator(options: {
     if (job.mode === 'bootstrap' || job.idempotencyKey.startsWith('understanding-refresh:')) {
       scheduleCrossSourceSynthesis(job.mode === 'bootstrap' ? 'bootstrap' : 'refresh');
     }
-    const sourceGrant = getUnderstandingSourceGrant(sourceRun.grantId);
-    const activeConsent = getActiveUnderstandingConsent(sourceRun.grantId);
-    const rawRetentionDays = sourceGrant?.retentionPolicy === 'bounded_raw'
-      ? activeConsent?.rawRetentionDays ?? 7
-      : 0;
-    const retention = {
-      rawDeleted: pruneBoundedKnowledgeSourceItems(
-        job.sourceInstanceId,
-        rawRetentionDays === 0 ? Date.now() + 1 : Date.now() - rawRetentionDays * 86_400_000,
-      ),
-      derivedDeleted: 0,
-    };
-    if (retention.rawDeleted || retention.derivedDeleted) {
-      log.info({ jobId: job.id, sourceInstanceId: job.sourceInstanceId, ...retention }, 'Connected source retention pruned');
-    }
+    ConnectedKnowledgePipeline.pruneExpiredSources(job.sourceInstanceId);
     const syncPolicy = getConnectorSyncPolicyForConnection(job.connectionId);
     if (syncPolicy?.scanEnabled !== true) return;
     const intervalMinutes = syncPolicy?.intervalMinutes ?? plan.intervalMinutes;

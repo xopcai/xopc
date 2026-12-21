@@ -17,11 +17,17 @@ export function startConnectedKnowledgeCoordinator(options: {
   let timer: NodeJS.Timeout | null = null;
   let running = false;
   let stopped = false;
+  let nextSweepAt = 0;
 
   async function runNow(): Promise<void> {
     if (running || stopped) return;
     running = true;
     try {
+      const now = Date.now();
+      if (now >= nextSweepAt) {
+        ConnectedKnowledgePipeline.pruneExpiredSources(undefined, now);
+        nextSweepAt = now + 3_600_000;
+      }
       const pipeline = new ConnectedKnowledgePipeline(options.resolvePipelineOptions());
       let processed = 0;
       for (let batch = 0; batch < 5; batch += 1) {

@@ -866,7 +866,7 @@ it('upgrades v325 to v326 dropping work_discovery tables, local_app_shares, and 
   } finally { db.close(); }
 });
 
-it('upgrades v326 to v327 retiring built-in specialist agents and repointing references to main', () => {
+it('preserves installed specialists and their routes across v327 regardless of provenance', () => {
   const db = historicalDatabase(326, ':memory:', true);
   try {
     db.exec(`
@@ -885,25 +885,22 @@ it('upgrades v326 to v327 retiring built-in specialist agents and repointing ref
       VALUES ('b1', 'researcher', 0, '{}', 1, 100, 100);
       INSERT INTO agent_surface_defaults (surface, agent_id, revision, updated_at)
       VALUES ('web', 'writer', 1, 100);
+      UPDATE agents SET customized = 1, enabled = 0 WHERE id = 'data-analyst';
       UPDATE sessions SET agent_id = 'researcher' WHERE conversation_id = 'conversation-1';
     `);
 
     ensureXopcDatabaseSchema(db);
     expectPreserved(db);
 
-    const remainingAgents = (
-      db.prepare('SELECT id, source_kind FROM agents ORDER BY id').all() as Array<{ id: string; source_kind: string }>
+    expect(db.prepare('SELECT id FROM agents').all().map(row => row.id)).toEqual(
+      expect.arrayContaining(['main', 'coder', 'creative', 'conductor', 'researcher', 'writer', 'data-analyst']),
     );
-    expect(remainingAgents.map((r) => r.id)).toEqual(expect.arrayContaining(['coder', 'creative', 'main']));
-    expect(remainingAgents.map((r) => r.id)).not.toContain('conductor');
-    expect(remainingAgents.map((r) => r.id)).not.toContain('researcher');
-    expect(remainingAgents.map((r) => r.id)).not.toContain('writer');
-    expect(remainingAgents.map((r) => r.id)).not.toContain('data-analyst');
-
-    expect(db.prepare('SELECT default_agent_id FROM agent_catalog_settings WHERE singleton_id = 1').get()).toEqual({ default_agent_id: 'main' });
-    expect(db.prepare("SELECT agent_id FROM agent_bindings WHERE id = 'b1'").get()).toEqual({ agent_id: 'main' });
-    expect(db.prepare("SELECT agent_id FROM agent_surface_defaults WHERE surface = 'web'").get()).toEqual({ agent_id: 'main' });
-    expect(db.prepare("SELECT agent_id FROM sessions WHERE conversation_id = 'conversation-1'").get()).toEqual({ agent_id: 'main' });
+    expect(db.prepare("SELECT enabled, customized FROM agents WHERE id = 'data-analyst'").get())
+      .toEqual({ enabled: 0, customized: 1 });
+    expect(db.prepare('SELECT default_agent_id FROM agent_catalog_settings WHERE singleton_id = 1').get()?.default_agent_id).toBe('conductor');
+    expect(db.prepare("SELECT agent_id FROM agent_bindings WHERE id = 'b1'").get()?.agent_id).toBe('researcher');
+    expect(db.prepare("SELECT agent_id FROM agent_surface_defaults WHERE surface = 'web'").get()?.agent_id).toBe('writer');
+    expect(db.prepare("SELECT agent_id FROM sessions WHERE conversation_id = 'conversation-1'").get()?.agent_id).toBe('researcher');
   } finally { db.close(); }
 });
 
