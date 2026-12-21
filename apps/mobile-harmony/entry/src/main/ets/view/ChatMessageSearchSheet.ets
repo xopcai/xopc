@@ -25,15 +25,21 @@ export struct XopcChatMessageSearchSheet {
   @Local category: string = 'messages';
   private searchInput: TextInputController = new TextInputController();
   private alive: boolean = true;
+  private focusTimer: number = -1;
 
   @Local colors: XopcThemeColors = appThemeColors;
 
   aboutToDisappear(): void {
     this.alive = false;
+    if (this.focusTimer !== -1) clearTimeout(this.focusTimer);
+    this.focusTimer = -1;
     this.searchInput.stopEditing();
   }
 
   private close(): void {
+    this.alive = false;
+    if (this.focusTimer !== -1) clearTimeout(this.focusTimer);
+    this.focusTimer = -1;
     this.searchInput.stopEditing();
     this.onClose();
   }
@@ -131,7 +137,9 @@ export struct XopcChatMessageSearchSheet {
     .backgroundColor(this.colors.surface)
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     .onAppear((): void => {
-      setTimeout((): void => {
+      if (this.focusTimer !== -1) clearTimeout(this.focusTimer);
+      this.focusTimer = setTimeout((): void => {
+        this.focusTimer = -1;
         if (this.alive) this.getUIContext().getFocusController().requestFocus('chat-message-search-input');
       }, 50);
     })

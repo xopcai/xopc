@@ -14,8 +14,21 @@ export struct XopcChatImageEditorSheet {
   @Local aspect: string = 'original';
   @Local busy: boolean = false;
   @Local errorMessage: string = '';
+  private alive: boolean = true;
 
   @Local colors: XopcThemeColors = appThemeColors;
+
+  aboutToDisappear(): void {
+    this.alive = false;
+  }
+
+  @Monitor('targetIndex')
+  onTargetIndexChange(): void {
+    this.rotation = 0;
+    this.aspect = 'original';
+    this.busy = false;
+    this.errorMessage = '';
+  }
 
   private async applyEdit(): Promise<void> {
     const index = this.targetIndex;
@@ -28,6 +41,7 @@ export struct XopcChatImageEditorSheet {
     this.errorMessage = '';
     try {
       const edited = await editChatImageAttachment(this.attachments[index], this.rotation, this.aspect);
+      if (!this.alive || this.targetIndex !== index || index >= this.attachments.length) return;
       validateAttachmentSize(
         edited.size,
         this.attachments.filter((_file: XopcChatAttachment, i: number): boolean => i !== index),
@@ -35,9 +49,9 @@ export struct XopcChatImageEditorSheet {
       this.onApply(index, edited);
       this.onClose();
     } catch (error) {
-      this.errorMessage = (error as Error).message;
+      if (this.alive) this.errorMessage = (error as Error).message;
     } finally {
-      this.busy = false;
+      if (this.alive) this.busy = false;
     }
   }
 

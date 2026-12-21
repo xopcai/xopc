@@ -1,6 +1,7 @@
-import PhotosUI
+// swiftlint:disable file_length
 import SwiftUI
 
+// swiftlint:disable:next type_body_length
 struct AssistantView<Dock: View>: View {
     @Environment(\.mobileTheme) var mobileTheme
     let configuration: GatewayConfiguration

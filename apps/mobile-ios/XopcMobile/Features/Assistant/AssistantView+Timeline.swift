@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import SwiftUI
 
 extension AssistantView {
@@ -222,7 +223,7 @@ extension AssistantView {
     }
 
     func timelineContent(cards: [String: [GeneratedMediaCard]], maximumMessageWidth: CGFloat,
-                                 viewportHeight: CGFloat, scroller: ScrollViewProxy) -> some View
+                         viewportHeight: CGFloat, scroller: ScrollViewProxy) -> some View
     {
         // Lazy height estimates can leave SwiftUI in a layout loop on long Markdown rows.
         VStack(spacing: ChatAppearance.messageSpacing) {
@@ -237,7 +238,7 @@ extension AssistantView {
     }
 
     @ViewBuilder func timelineRows(cards: [String: [GeneratedMediaCard]], maximumMessageWidth: CGFloat,
-                                           viewportHeight: CGFloat, scroller: ScrollViewProxy) -> some View
+                                   viewportHeight: CGFloat, scroller: ScrollViewProxy) -> some View
     {
         let layout = TimelineLayout(messageWidth: maximumMessageWidth, viewportHeight: viewportHeight,
                                     headerClearance: chatHeaderClearance,
@@ -403,9 +404,9 @@ extension AssistantView {
     }
 
     func timelineMessageRow(_ message: TimelineMessage, media: [GeneratedMediaCard],
-                                    browserStatus: BrowserPreviewStatus?,
-                                    separator: (label: String, topPadding: CGFloat)?,
-                                    layout: TimelineLayout) -> some View
+                            browserStatus: BrowserPreviewStatus?,
+                            separator: (label: String, topPadding: CGFloat)?,
+                            layout: TimelineLayout) -> some View
     {
         let readingScope = layout.readingScope
         return VStack(spacing: 0) {

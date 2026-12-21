@@ -298,12 +298,15 @@ extension UIArchitectureGuardTests {
         )
         #expect(segmented.contains(".background(theme.panel, in: Capsule())"), "MobilePageTitleMenu must render inside a capsule pill")
 
-        let assistant = try String(
-            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/AssistantView.swift"),
-            encoding: .utf8
-        )
-        #expect(!assistant.contains("mobileTheme.canvas.ignoresSafeArea(edges: .top)"), "AssistantView floating header must remain transparent")
-        #expect(assistant.contains("ChatComposerContextDock("), "AssistantView must dock context chips above the composer")
+        let assistantSources = try [
+            "Features/Assistant/AssistantView.swift",
+            "Features/Assistant/AssistantView+Lifecycle.swift",
+            "Features/Assistant/AssistantView+HeaderAndComposer.swift"
+        ].map {
+            try String(contentsOf: Self.iosSourceRoot.appendingPathComponent($0), encoding: .utf8)
+        }.joined(separator: "\n")
+        #expect(!assistantSources.contains("mobileTheme.canvas.ignoresSafeArea(edges: .top)"), "AssistantView floating header must remain transparent")
+        #expect(assistantSources.contains("ChatComposerContextDock("), "AssistantView must dock context chips above the composer")
 
         let taskDetail = try String(
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Progress/TaskDetailView.swift"),

@@ -1,4 +1,4 @@
-import PhotosUI
+// swiftlint:disable file_length
 import SwiftUI
 
 extension AssistantView {
