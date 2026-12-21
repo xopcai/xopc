@@ -51,6 +51,10 @@ describe('research delegation resume', () => {
     const first = await tool().execute('first', { goal: 'Research Vendor', maxAttempts: 1 });
     const input = { goal: 'Research Vendor', resumeId: first.details.resumeId };
     expect((await tool(conversationId, ['memory_search']).execute('resume', input)).details.status).toBe('success');
+    const denied = await tool(conversationId, []).execute('denied', input);
+    expect(denied.details).toMatchObject({ status: 'failed', stopReason: 'parent_policy' });
+    expect(denied.details).not.toHaveProperty('checkpoint');
+    expect(JSON.stringify(denied.content)).not.toContain('Contact sales');
     expect((await tool().execute('again', input)).details.status).toBe('success');
     expect(embedded.child).toHaveBeenCalledTimes(2);
     await expect(tool('other-conversation').execute('foreign', input)).rejects.toThrow('not found');

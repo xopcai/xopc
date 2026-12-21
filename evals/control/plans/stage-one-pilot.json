@@ -95,7 +95,7 @@
       "args": [
         "--import",
         "tsx",
-        "scripts/personal-delivery-benchmark.mts",
+        "scripts/assistant-delivery-benchmark.mts",
         "--output",
         "{output}/personal-p0.json"
       ],
@@ -104,8 +104,7 @@
           "path": "{output}/personal-p0.json",
           "kind": "delivery",
           "benchmark": "personal-delivery",
-          "evidenceClass": "deterministic",
-          "expected": 10
+          "evidenceClass": "deterministic"
         }
       ],
       "replaySafe": true

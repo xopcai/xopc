@@ -10,6 +10,27 @@ WHERE a.status IN ('pending', 'selecting', 'blocked') AND t.phase <> 'closed'
   AND NOT EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id = t.task_id)
   AND NOT EXISTS (SELECT 1 FROM task_waits w WHERE w.task_id = t.task_id AND w.status = 'active');
 
+-- Keep explicit worker constraints on the same paths used by new tasks.
+UPDATE tasks AS t SET delegate_agent_id = (
+  SELECT nullif(trim(json_extract(a.requirements_json, '$.requestedAgentId')), '')
+  FROM task_allocations a JOIN task_waits w ON w.wait_id = 'retired-allocation:' || a.id
+  WHERE a.task_id = t.task_id AND json_valid(a.requirements_json)
+    AND json_type(a.requirements_json, '$.requestedAgentId') = 'text'
+) WHERE t.delegate_agent_id IS NULL AND t.task_id IN (
+  SELECT task_id FROM task_allocations WHERE status IN ('pending', 'selecting', 'blocked')
+);
+
+INSERT OR IGNORE INTO context_edges(edge_id, owner_kind, owner_id, target_kind, target_id,
+  role, pinned, metadata_json, created_by_json, created_at, updated_at)
+SELECT 'retired-worker:' || a.id, 'task', a.task_id, 'source', 'worker_requirements', 'constraint', 1,
+  json_object('kind', 'worker_requirements', 'requiredTools', json_extract(a.requirements_json, '$.requiredTools'),
+    'requiredSkills', json_extract(a.requirements_json, '$.requiredSkills')),
+  '{"kind":"system"}', a.updated_at, a.updated_at
+FROM task_allocations a JOIN task_waits w ON w.wait_id = 'retired-allocation:' || a.id
+WHERE a.status IN ('pending','selecting','blocked') AND json_valid(a.requirements_json)
+  AND (json_array_length(a.requirements_json, '$.requiredTools') > 0
+    OR json_array_length(a.requirements_json, '$.requiredSkills') > 0);
+
 UPDATE task_allocations SET status = 'cancelled', lease_token = NULL, lease_expires_at = NULL,
   reason_code = 'allocation_retired'
 WHERE status IN ('pending', 'selecting', 'blocked');

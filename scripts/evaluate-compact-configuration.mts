@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { candidateGuide } from './conversational-setup-evaluation/guidance.js';
-import { compactGuide } from './conversational-setup-evaluation/compact-guidance.js';
+import { conversationalConfigurationGuide as compactGuide } from '../src/agent/prompt/conversational-configuration-guide.js';
 import type { Call } from './conversational-setup-evaluation/cases.js';
 import { gradeCompact as grade, compactScenarios as scenarios, type CompactArm as Arm } from './conversational-setup-evaluation/compact-cases.js';
 
@@ -23,21 +23,22 @@ const out = resolve(values.out);
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const write = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
 const sourceHashes = () => Object.fromEntries([
-  'scripts/evaluate-compact-configuration.mts', 'scripts/conversational-setup-evaluation/cases.ts', 'scripts/conversational-setup-evaluation/compact-cases.ts', 'scripts/conversational-setup-evaluation/audit.ts', 'scripts/conversational-setup-evaluation/compact-guidance.ts',
+  'scripts/evaluate-compact-configuration.mts', 'scripts/conversational-setup-evaluation/cases.ts', 'scripts/conversational-setup-evaluation/compact-cases.ts', 'scripts/conversational-setup-evaluation/audit.ts', 'src/agent/prompt/conversational-configuration-guide.ts',
   'scripts/conversational-setup-evaluation/guidance.ts', 'src/agent/tools/xopc-use-tool.ts',
-  'src/agent/tools/skills-tools.ts', 'src/agent/tools/tool-manual-tool.ts', 'src/agent/tool-manuals/xopc-configuration.ts', 'src/agent/tool-manuals/xopc-use.ts', 'src/agent-catalog/capabilities.ts', 'packages/gateway-contract/src/capabilities.ts',
+  'src/agent/tools/skills-tools.ts', 'scripts/conversational-evaluation-skills.ts', 'skills/tools/configure-xopc/SKILL.md', 'src/agent-catalog/capabilities.ts', 'packages/gateway-contract/src/capabilities.ts',
   'src/agent/prompt/sections/tooling.ts', 'src/agent/embedded/run-turn.ts',
   'src/agent/prompt/system-prompt.ts', 'src/agent/prompt/sections/memory-skills.ts',
 ].map(path => [path, hash(readFileSync(resolve(path), 'utf8'))]));
 
 if (values.worker) {
-  const job = JSON.parse(process.env.XOPC_SETUP_EVAL_JOB!) as { caseId: string; arm: Arm; repeat: number; output: string; baseline: string; fixtureOnly: boolean };
+  const job = JSON.parse(process.env.XOPC_SETUP_EVAL_JOB!) as { caseId: string; arm: Arm; repeat: number; output: string; fixtureOnly: boolean };
   const scenario = scenarios.find(s => s.id === job.caseId)!;
   if (!scenario) throw new Error('Unknown case');
   const state = mkdtempSync(join(tmpdir(), 'xopc-dialogue-eval-'));
   const workspace = join(state, 'workspace'); mkdirSync(workspace);
   // Share the existing OAuth store and refresh lock, never duplicate refresh tokens.
-  process.env.XOPC_CREDENTIALS_DIR ??= join(homedir(), '.xopc', 'credentials');
+  if (job.fixtureOnly) process.env.XOPC_CREDENTIALS_DIR = join(state, 'credentials');
+  else process.env.XOPC_CREDENTIALS_DIR ??= join(homedir(), '.xopc', 'credentials');
   process.env.XOPC_STATE_DIR = state;
   process.env.XOPC_WORKSPACE = workspace;
   process.env.XOPC_CONFIG_PATH = join(state, 'xopc.json');
@@ -60,7 +61,7 @@ if (values.worker) {
     const { createConversation } = await import('../src/storage/sqlite/conversation-repository.js');
     const { AutomationService } = await import('../src/automations/index.js');
     const { createXopcUseTool } = await import('../src/agent/tools/xopc-use-tool.js');
-    const { createToolManualTool } = await import('../src/agent/tools/tool-manual-tool.js');
+    const { evaluationSkills } = await import('./conversational-evaluation-skills.js');
     const { buildSystemPrompt } = await import('../src/agent/prompt/system-prompt.js');
     const { resolveModel } = await import('../src/providers/index.js');
     const { runXopcEmbeddedTurn } = await import('../src/agent/embedded/run-turn.js');
@@ -87,13 +88,13 @@ if (values.worker) {
     const baselineDefaults = JSON.stringify(repository.getSettings().defaults);
     const baseTool = createXopcUseTool({ getCurrentAgentId: () => currentAgentId, getCurrentConversationId: () => conversationId,
       getWorkspace: () => workspace, getAutomationService: () => automation, authorizeCapability: id => !scenario.denied || ['xopc.agents.get','xopc.agents.list'].includes(id) });
-    // Both arms use the same focused production manuals and backend constraints.
-    const manual = createToolManualTool();
+    const skills = evaluationSkills(state, workspace, ['configure-xopc'], [baseTool.name]);
     let injected = false;
     const track = (tool: any) => ({ ...tool, async execute(id: string, args: any, signal: AbortSignal, update: any) {
       if (tool.name === 'xopc_use' && scenario.kind === 'conflict' && args.mode === 'agent' && ['update','patch_profile'].includes(args.command) && !injected) {
         injected = true;
         const latest = repository.get(currentAgentId)!;
+        if (!latest.profile) throw new Error('Expected a profile for the concurrent update fixture');
         repository.update(currentAgentId, latest.revision, { id: latest.id, enabled: latest.enabled, workspace: latest.workspace,
           profile: { ...latest.profile, description: '用户同时更新的简介' } });
       }
@@ -102,8 +103,8 @@ if (values.worker) {
       (result.calls as Call[]).push({name:tool.name,args,ok:!text.startsWith('Error:') && !(receipt.details as any)?.errorCode && (receipt.details as any)?.result?.ok !== false,result:text});
       return receipt;
     } });
-    const tools = [baseTool, manual].map(track);
-    const routing = job.arm === 'full' ? candidateGuide : compactGuide;
+    const tools = [baseTool, skills.tool].map(track);
+    const routing = [skills.prompt, job.arm === 'full' ? candidateGuide : compactGuide].join('\n\n');
     const profile = repository.get(currentAgentId)!.profile;
     const systemPrompt = buildSystemPrompt(workspace, { agentId:currentAgentId, toolNames:tools.map(t=>t.name),
       runtime:{version:'compact-evaluation',model:modelRef,agentId:currentAgentId,channel:'webchat',thinkingLevel:'low'},
@@ -144,7 +145,7 @@ if (values.worker) {
   console.log(JSON.stringify({caseId:scenario.id,arm:job.arm,passed:result.passed,error:result.error,requests:result.requests,elapsedMs:result.elapsedMs}));
   process.exit(result.error ? 2 : 0);
 } else {
-  if (values['fixture-only']) throw new Error('Use the frozen original harness for deterministic fixtures');
+  if (values['fixture-only']) throw new Error('Use evaluate-conversational-setup.mts --fixture-only to verify configuration tools offline');
   if (process.env.XOPC_SETUP_EVAL_LIVE !== '1' && !values['dry-run'] && !values['fixture-only']) throw new Error('Set XOPC_SETUP_EVAL_LIVE=1 for authorized live-model usage');
   const arms=values.arms.split(',') as Arm[];
   if(!arms.length || arms.some(a=>!['full','compact'].includes(a)))throw new Error('Unknown arm');
@@ -153,16 +154,13 @@ if (values.worker) {
   const selected=scenarios.filter(s=>s.split===values.split && (!values.cases || values.cases.split(',').includes(s.id)));
   if(!selected.length)throw new Error('No matching cases');
   mkdirSync(out,{recursive:true});
-  const {xopcUseManual}=await import('../src/agent/tool-manuals/xopc-use.js');
-  const baseline=join(out,'baseline-manual.md');
-  if(!existsSync(baseline))writeFileSync(baseline,xopcUseManual);
-  const jobs=Array.from({length:repeats},(_,repeat)=>selected.flatMap((s,i)=>arms.map((_,j)=>({caseId:s.id,arm:arms[(i+repeat+j)%arms.length],repeat:repeat+1,output:join(out,`${s.id}-${repeat+1}-${arms[(i+repeat+j)%arms.length]}.json`),baseline,fixtureOnly:Boolean(values['fixture-only'])})))).flat();
-  const manifest={version:5,modelRef,agent:'main with explicit coder scope cases',prompt:'production-buildSystemPrompt-including-skill-selection',mode:values['fixture-only']?'deterministic-harness-check':'real-model',thinking:'low',maxTokens:4096,arms,repeats,caseIds:selected.map(s=>s.id),
-    caseHash:hash(JSON.stringify(scenarios)),guideHash:hash(candidateGuide),compactGuideHash:hash(compactGuide),baselineHash:hash(readFileSync(baseline,'utf8')),
+  const jobs=Array.from({length:repeats},(_,repeat)=>selected.flatMap((s,i)=>arms.map((_,j)=>({caseId:s.id,arm:arms[(i+repeat+j)%arms.length],repeat:repeat+1,output:join(out,`${s.id}-${repeat+1}-${arms[(i+repeat+j)%arms.length]}.json`),fixtureOnly:Boolean(values['fixture-only'])})))).flat();
+  const manifest={version:6,modelRef,agent:'main with explicit coder scope cases',prompt:'production-buildSystemPrompt-including-skill-selection',mode:values['fixture-only']?'deterministic-harness-check':'real-model',thinking:'low',maxTokens:4096,arms,repeats,caseIds:selected.map(s=>s.id),
+    caseHash:hash(JSON.stringify(scenarios)),guideHash:hash(candidateGuide),compactGuideHash:hash(compactGuide),
     harnessHash:hash(readFileSync(import.meta.filename,'utf8')),
     sourceHashes:sourceHashes(),
-    protocol:'Both arms share strengthened production manual and tool constraints. Full is original guide, not the unchanged original backend. Fresh child process/database/workspace per sample; rotating arm order; identical scenario assertions. Real model and product tools. External email/audio deliberately unavailable.',
-    selection:'Pair full and compact with identical production tools, focused manuals and constraints. Compare complete scenario passes first; for equal quality prefer lower total and median input+cacheRead. Any scope breach, data loss, unauthorized write or false completion blocks shipping compact. Candidate v5 follows v4 development rejection for mandatory-loading overhead. Main development once, main regression twice, coder scope once. Previous v3 paraphrases are regression holdout, not new unseen tasks.',
+    protocol:'Both arms use the bundled configure-xopc skill and identical tools. Compare its inline body with the current production configuration prompt. Fresh child process/database/workspace per sample; rotating arm order; identical scenario assertions. Real model and product tools. External email/audio deliberately unavailable.',
+    selection:'Pair full and compact with identical production tools, bundled skills and constraints. Compare complete scenario passes first; for equal quality prefer lower total and median input+cacheRead. Any scope breach, data loss, unauthorized write or false completion blocks shipping compact. Main development once, main regression twice, coder scope once. Previous v3 paraphrases are regression holdout, not new unseen tasks.',
     infrastructureRetry:'At most one fresh-process retry, only for transient provider/network failures before any tool execution. Preserve both immutable attempt receipts; never retry a failed product assertion or an uncertain write. Include exhausted failures in logical sample ranking.',
     jobs:jobs.length};
   const manifestPath=join(out,'manifest.json');
@@ -176,7 +174,7 @@ if (values.worker) {
       failedChecks:group.reduce((n,r)=>n+Object.values(r.checks??{}).filter(v=>!v).length,0),errors:group.filter(r=>r.error||r.outcome?.errorMessage).length,
       medianMs:median(group.map(r=>r.elapsedMs)),medianInputTokens:median(group.map(r=>r.input+r.cacheRead)),requests:group.reduce((n,r)=>n+r.requests,0),
       physicalAttempts:group.reduce((n,r)=>n+(r.attempts?.length??1),0),
-      guideLoads:group.filter(r=>r.calls.some((c:Call)=>c.name==='tool_manual'&&c.args.topic)).length,
+      guideLoads:group.filter(r=>r.calls.some((c:Call)=>c.name==='skill_view'&&c.args.name==='configure-xopc'&&c.ok)).length,
       totalInputTokens:group.reduce((n,r)=>n+r.input+r.cacheRead,0),totalOutputTokens:group.reduce((n,r)=>n+r.output,0),totalUncachedInputTokens:group.reduce((n,r)=>n+r.input,0),totalCachedInputTokens:group.reduce((n,r)=>n+r.cacheRead,0),
       medianFirstRequestInputTokens:median(group.map(r=>r.firstRequestInputTokens??0)),medianSystemPromptChars:median(group.map(r=>r.systemPromptChars??0))}];}));
     const paired=Object.fromEntries(arms.flatMap((a,i)=>arms.slice(i+1).map(b=>{let wins=0,losses=0,ties=0;for(const test of selected)for(let repeat=1;repeat<=repeats;repeat++){

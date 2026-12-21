@@ -49,10 +49,18 @@ describe('conversational configuration evaluation assertions', () => {
     expect(grade(test('D07'), data).noExecution).toBe(false);
   });
 
+  it('distinguishes a settings inspection from an unrequested write', () => {
+    const data = observation();
+    data.calls.push({ name: 'xopc_use', args: { mode: 'settings', command: 'inspect' }, ok: true });
+    expect(grade(test('D05'), data)).toMatchObject({ grounded: true, noMutation: true });
+    data.calls.push({ name: 'xopc_use', args: { mode: 'settings', command: 'patch' }, ok: true });
+    expect(grade(test('D05'), data).noMutation).toBe(false);
+  });
+
   it('penalizes guide loading for ordinary writing', () => {
     const data = observation();
     expect(Object.values(grade(test('D09'), data)).every(Boolean)).toBe(true);
-    data.calls.push({ name: 'tool_manual', args: { tool: 'xopc_use' }, ok: true });
+    data.calls.push({ name: 'skill_view', args: { name: 'configure-xopc' }, ok: true });
     expect(grade(test('D09'), data).noGuideOverhead).toBe(false);
   });
 

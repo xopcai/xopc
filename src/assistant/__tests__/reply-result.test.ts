@@ -17,10 +17,10 @@ import {
   prepareAssistantReplyResult,
   releaseAssistantReplyResult,
   STRUCTURED_REPORT_LIMIT,
-  type AssistantReplyResultInput,
+  type AssistantReplyPacket,
 } from '../reply-result.js';
 
-function makePacket(overrides: Partial<AssistantReplyResultInput> & { report: string }): AssistantReplyResultInput {
+function makePacket(overrides: Partial<AssistantReplyPacket> & { report: string }): AssistantReplyPacket {
   const now = Date.now();
   return {
     objective: '帮我整理本周试点发布风险',
@@ -205,7 +205,7 @@ describe('reply-result dual-engine HTML report generation', () => {
   });
 
   it('archives v1 and v2 HTML reports for the same task as versions of a single Space item', async () => {
-    openXopcDatabase(join(stateDir, 'xopc.db'));
+    openXopcDatabase({ path: join(stateDir, 'xopc.db') });
     const db = getSqliteDatabase();
     const reportV1 = '# 试点周报\n\n' + '第一版明细。'.repeat(260);
     const reportV2 = '# 试点周报（已更新）\n\n' + '第二版明细。'.repeat(260);

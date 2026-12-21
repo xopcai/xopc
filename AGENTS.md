@@ -72,7 +72,7 @@ Examples: `pnpm run dev -- agent -i` · `pnpm run dev -- agent -m "Hello"`
 |------|------|
 | `agent/` | `AgentService`, tools, memory, orchestration (core entry files at root; helpers grouped under `context/`, `lifecycle/`, `prompt/`, `transcript/` — transcript hygiene, thinking-level types, etc.) |
 | `agent/mcp/` | Outbound MCP configuration projection into pi createMcpExtension; no host-owned MCP runtime |
-| `mcp/` | Inbound channel bridge (`xopc mcp capabilities`) — stdio MCP server + gateway REST/realtime client |
+| `mcp/` | Inbound Gateway capabilities via local grants and `xopc mcp serve --stdio` or remote OAuth |
 | `channels/` | `ChannelPlugin`, manager, inbound/outbound, `attachments/`, `plugins/bundled.ts` |
 | `gateway/` | HTTP + realtime WebSocket server, API for UI; `heartbeat/` keep-alive service |
 | `cli/` | Commands (self-registration via `registry`) |
@@ -204,7 +204,7 @@ import { DraftStreamManager } from '@xopcai/xopc/channels/telegram/draft-stream.
 | New channel plugin | `ChannelPlugin` + optional `defineChannelPluginEntry` → `bundled.ts` if shipping in core |
 | New gateway console screen | `web/src/pages/<name>.tsx` or `web/src/features/<area>/`; register route in `web/src/app.tsx`; follow [Web UI](#web-ui). |
 | New authenticated Gateway API | Add the handler to its route module, then **always** add or verify its matcher in `src/gateway/hono/routes/lazy-bundles.ts` and add a mapping assertion in `src/gateway/hono/routes/__tests__/lazy-bundles.test.ts`. |
-| MCP servers / channel bridge | Config: `mcp.servers` in `xopc.json`; outbound pi projection `src/agent/mcp/`; inbound `src/mcp/` + `xopc mcp capabilities`; UI capability center connectors; native OAuth/diagnostics via `xopc mcp login/logout/list`. See [docs/cli/mcp.md](./docs/cli/mcp.md). |
+| MCP servers and Gateway capabilities | Config: `mcp.servers` in `xopc.json`; outbound pi projection `src/agent/mcp/`; inbound `src/mcp/` + `xopc mcp grant` and `xopc mcp serve --stdio`; UI capability center connectors; native OAuth/diagnostics via `xopc mcp login/logout/list`. See [docs/cli/mcp.md](./docs/cli/mcp.md). |
 | Dependencies | **`pnpm` only** — never commit `package-lock.json` (use `pnpm-lock.yaml`). |
 | GitHub issues / PRs | Templates under `.github/ISSUE_TEMPLATE/`; process in **[CONTRIBUTING.md](./CONTRIBUTING.md)**; sync labels with `./scripts/sync-github-labels.sh` |
 | Electron desktop | Packaged app: `pnpm run build && pnpm run electron:build`. The **main process** keeps Electron shell data in `userData`, but xopc config/state/workspace use the shared `~/.xopc` root (`XOPC_STATE_DIR`, `XOPC_CONFIG_PATH`, `XOPC_WORKSPACE`). First-time shared config init uses **Zod (`ConfigSchema`) only** via `initWorkspace({ skipChannelPluginValidation: true })` so it does not load bundled channel plugins. **Channel plugin `configSchema.validate`** still runs when the **gateway subprocess** (`out/server/index.js`) starts. |
@@ -218,21 +218,17 @@ import { DraftStreamManager } from '@xopcai/xopc/channels/telegram/draft-stream.
 | Section | Purpose |
 |---------|---------|
 | `providers` | LLM API keys |
-| `agents.default` | Default agent id for routing/session creation |
-| `agents.defaults` | One global model, skill, tool, and runtime policy inherited by every agent |
 | `userContext` | Global user understanding, memory, privacy, provider routing, and dreaming settings shared by every agent |
-| `agents.list` | Agent ids, personality, workspace, and optional capability overrides |
 | `channels` | Telegram and other channel configs |
 | `gateway` | HTTP + realtime WebSocket |
 | `mcp` | Outbound MCP server registry (`mcp.servers`); execution and OAuth owned by pi |
 | `extensions` | Enable/disable extensions |
 
-### Multiple agents (`agents.list`)
+### Multiple agents
 
-Runtime configuration has exactly two layers: **`agents.defaults`**, then the matching entry in **`agents.list`**. The selected conversation metadata agent id resolves to one enabled entry; its explicitly configured fields override or merge with the global defaults according to that field's schema. There is no preset graph, generic recursive merge, lock, or compatibility layer. Default agent id: **`agents.default`**, else the first enabled entry, else **`main`**. On-disk paths (`~/.xopc/agents/<id>/` including profile Markdown and Markdown workspace roots) resolve via **`src/agent/agent-scope.ts`**.
+SQLite stores Agent definitions and shared defaults. Use `src/agent-catalog/` for persistence and `src/agent-config/` to resolve the stored defaults and per-Agent overrides. Use the conversation metadata to identify the selected Agent. Respect explicit tool restrictions and avoid recursive config merging.
 
-
-Use **`xopc agents list`**, **`xopc agents add`**, **`xopc agents delete`** to manage `agents.list` and initialize directories — there is no separate agent registry outside config.
+Use `xopc agents list`, `xopc agents add`, `xopc agents default` and `xopc agents delete` to manage the catalog. Resolve workspaces with `src/agent/agent-scope.ts`.
 
 ### Telegram (multi-account sketch)
 
@@ -375,7 +371,7 @@ cd web && pnpm run build                  # → ../dist/gateway/static/root (gat
 | Telegram silent | Token, BotFather, policies |
 | No logs in console | `XOPC_LOG_LEVEL`, file logging flags |
 | Automation idle | Check `#/automations`, `/api/automations/metrics`, and gateway logs |
-| `browser_use` tool error at first use | Set `agents.defaults.tools.browser_use.mode` (or the agent override) to `allow`; install Chromium once with `npx playwright install chromium` (`playwright-core` does not ship browsers) |
+| `browser` unavailable | Check the Agent tool policy, `browser.enabled` and `browser.driver.kind`. Use Browser settings to check extension pairing, Playwright or CDP as configured. |
 
 ---
 
@@ -392,7 +388,7 @@ cd web && pnpm run build                  # → ../dist/gateway/static/root (gat
 ### Session transcript (LLM vs on-disk rows)
 
 - **Conversation identity:** Stable UUID `conversationId`; Agent and channel routing come from stored metadata, never ID parsing. `sessions.active_transcript_id` points to the current `transcriptId`; reset preserves the conversation UUID. Create through `src/storage/sqlite/conversation-repository.ts`.
-- **Database upgrades:** Fresh databases initialize directly at v302. Installed databases at v202–v301 (covering releases starting from 2026-09-24) upgrade through the bundled `src/storage/sqlite/upgrades/` SQL chain. Before an on-disk upgrade, stop other database owners and create a WAL-consistent, fsynced `xopc.db.pre-upgrade-v<version>-<uuid>.bak` snapshot. Apply the complete chain in one transaction, validate foreign keys/integrity, and update the version only on success; roll back on failure. Preserve historical installed data/columns without restoring retired runtime features. Keep migration assets in Node and Electron packages and test every supported starting version, including the consolidated v217 baseline. Do not raise the minimum version or remove this upgrade chain during feature cleanup without a tested replacement upgrade path covering supported installations. Pre-v202 databases and historical key conversion remain unsupported; report recovery guidance without asking users to delete their database.
+- **Database upgrades:** Fresh databases initialize directly at v329. Installed databases at v202–v328 (covering releases starting from 2026-09-24) upgrade through the bundled `src/storage/sqlite/upgrades/` SQL chain. Before an on-disk upgrade, stop other database owners and create a WAL-consistent, fsynced `xopc.db.pre-upgrade-v<version>-<uuid>.bak` snapshot. Apply the complete chain in one transaction, validate foreign keys/integrity, and update the version only on success; roll back on failure. Preserve historical installed data/columns without restoring retired runtime features. Keep migration assets in Node and Electron packages and test every supported starting version, including the consolidated v217 baseline. Do not raise the minimum version or remove this upgrade chain during feature cleanup without a tested replacement upgrade path covering supported installations. Pre-v202 databases and historical key conversion remain unsupported; report recovery guidance without asking users to delete their database.
 - **Authoritative storage:** `~/.xopc/xopc.db` (SQLite). Session metadata, transcripts, per-session config, compaction checkpoints, and FTS5 search all live in `src/storage/sqlite/`. Gateway opens the DB on start via `openXopcDatabase()`.
 - **Runtime write path:** Gateway, channels, and CLI turns use `runXopcEmbeddedTurn` → `openSqliteHydratingSessionManager` (in-memory pi `SessionManager` hydrated from SQLite) → `guardSessionManager` appends → `emitSessionTranscriptUpdate` → `SessionStore.syncEmbeddedTranscriptUpdate` → `appendTranscriptEntry` (SQLite). Do **not** add turn-end `SessionStore.save` / `saveMessages` on agent paths.
 - **Index:** `SessionIndex` (`src/session/manager.ts`) delegates to `SessionStore`; `onSessionTranscriptUpdate` bumps counts after appends.
@@ -424,7 +420,7 @@ Do not introduce `personal-*` or `personal_*` module, table, route, tool, or typ
 
 - **Primary resident assistant:** `assistant` (`src/assistant/`, `/api/assistant/*`, `/assistant`, `assistant-<hash>` agent IDs, `sessions.custom_data.assistant`, `assistant_onboarding`, `assistant_requests`). Never hardcode the default display name `ada` as a data model field or unread domain.
 - **Proactive attention, follow-ups, and outreach:** `proactivity` / `proactive` (`src/proactive-hub/`, `/api/proactivity/*`, `proactive_*` tables, `proactive_message`).
-- **Task delegation and result reading:** `tasks` / capability-based tool names (`src/tasks/result-reader/`, `task_result_*` tables, tools `delegate_task`, `read_task_result`, `follow_up`, `inbox`).
+- **Task delegation and result reading:** `tasks` / capability-based tool names (`src/tasks/result-reader/`, `task_result_*` tables, `delegate_task` commands `read_result` and `follow_up`).
 - **User profile, goals, assertions, and memory:** `userModel` / `userContext` / `me` (`/api/user-model/*`, mobile `UserModelRepository` / `MeScreen` / `UserProfile`).
 - **Private device data tools and endpoint sensitivity:** `private` sensitivity (`'public' | 'private'`), `device.*` policy IDs, `DEVICE_DATA_TOOL_NAMES`, and mobile `DeviceDataTools`.
 
@@ -432,4 +428,4 @@ Only external protocol enums (`'oauth-personal'`), standard calendar categories 
 
 ---
 
-_Last updated: 2026-12-04_
+_Last updated: 2026-12-21_

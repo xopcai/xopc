@@ -35,24 +35,6 @@ const modelRef = values.model;
 const outDir = resolve(values.out);
 const writeJson = (path: string, value: unknown) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 
-function readSkillDescriptor(skillDir: string, name: string) {
-  const filePath = join(skillDir, 'SKILL.md');
-  const content = readFileSync(filePath, 'utf8');
-  const descMatch = content.match(/^description:\s*(.+)$/m);
-  const description = descMatch?.[1]?.trim() ?? name;
-  return {
-    name,
-    description,
-    filePath,
-    baseDir: skillDir,
-    source: 'builtin' as const,
-    origin: { kind: 'builtin' as const },
-    disableModelInvocation: false,
-    metadata: { name, description },
-    content,
-  };
-}
-
 async function runDeterministicMultiTurnFixture(
   episode: MultiTurnUiEpisode,
   toolsByName: Map<string, any>,
@@ -233,7 +215,8 @@ if (values.worker) {
   const stateDir = mkdtempSync(join(tmpdir(), 'xopc-ui-mt-eval-'));
   const workspace = join(stateDir, 'workspace');
   mkdirSync(workspace, { recursive: true });
-  process.env.XOPC_CREDENTIALS_DIR ??= join(homedir(), '.xopc', 'credentials');
+  if (job.fixtureOnly) process.env.XOPC_CREDENTIALS_DIR = join(stateDir, 'credentials');
+  else process.env.XOPC_CREDENTIALS_DIR ??= join(homedir(), '.xopc', 'credentials');
   process.env.XOPC_STATE_DIR = stateDir;
   process.env.XOPC_WORKSPACE = workspace;
   process.env.XOPC_CONFIG_PATH = join(stateDir, 'xopc.json');
@@ -258,9 +241,7 @@ if (values.worker) {
     const { createClarifyTool } = await import('../src/agent/tools/clarify-tool.js');
     const { createRequestSecretTool } = await import('../src/agent/tools/request-secret-tool.js');
     const { createXopcUseTool } = await import('../src/agent/tools/xopc-use-tool.js');
-    const { createToolManualTool } = await import('../src/agent/tools/tool-manual-tool.js');
-    const { createSkillViewTool } = await import('../src/agent/tools/skills-tools.js');
-    const { formatSkillsForPrompt } = await import('../src/agent/skills/format-skills-prompt.js');
+    const { evaluationSkills } = await import('./conversational-evaluation-skills.js');
     const { buildSystemPrompt } = await import('../src/agent/prompt/system-prompt.js');
     const { resolveModel } = await import('../src/providers/index.js');
     const { runXopcEmbeddedTurn } = await import('../src/agent/embedded/run-turn.js');
@@ -289,14 +270,6 @@ if (values.worker) {
     createConversation({ agentId: 'main', sourceChannel: 'webchat', name: `UI MultiTurn ${episode.id}` }, stateDir, conversationId);
 
     const chatPreviews = new ChatPreviewService();
-    const richUiSkill = readSkillDescriptor(resolve('skills/creative/rich-ui'), 'rich-ui');
-    const chatChartsSkill = readSkillDescriptor(resolve('skills/creative/chat-charts'), 'chat-charts');
-    const evalSkills = [richUiSkill, chatChartsSkill];
-    const skillManager = {
-      findSkill: (name: string) => evalSkills.find((s) => s.name === name),
-      getEnabledSkillsForAgentSession: () => evalSkills,
-    };
-
     let currentTurnCalls: RecordedToolCall[] = [];
     const rawTools = [
       createEmitA2uiSurfaceTool({
@@ -320,11 +293,10 @@ if (values.worker) {
         getChatPreviewService: () => chatPreviews,
         authorizeCapability: () => true,
       }),
-      createToolManualTool(),
-      createSkillViewTool({ getSkillManager: () => skillManager as any }),
     ];
 
-    const trackedTools = rawTools.map((tool: any) => ({
+    const skills = evaluationSkills(stateDir, workspace, ['rich-ui', 'chat-charts'], rawTools.map(tool => tool.name));
+    const trackedTools = [...rawTools, skills.tool].map((tool: any) => ({
       ...tool,
       async execute(id: string, args: Record<string, unknown>, signal: AbortSignal, onUpdate: any) {
         const receipt = await tool.execute(id, args, signal, onUpdate);
@@ -345,9 +317,7 @@ if (values.worker) {
     }));
 
     const toolsByName = new Map(trackedTools.map((t: any) => [t.name, t]));
-    const skillsPrompt = formatSkillsForPrompt(evalSkills as any, undefined, {
-      registeredToolNames: trackedTools.map((t: any) => t.name),
-    });
+    const skillsPrompt = skills.prompt;
 
     const systemPrompt = buildSystemPrompt(workspace, {
       agentId: 'main',

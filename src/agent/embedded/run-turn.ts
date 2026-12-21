@@ -439,9 +439,10 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
   const tools = traceTools(filterExecutionTools(executionToolPolicy, rawTools));
   const timeoutMs = params.timeoutMs || resolveAgentTurnTimeoutMs();
   const resolvedModel = requireEmbeddedModel(model, params.modelRef);
-  const configuredThinking = isXopcDatabaseOpen() && getSessionMetadata(conversationId)
-    ? resolveEffectiveAgentConfigForSession(conversationId).config.runtime.thinkingLevel
+  const configuredAgent = isXopcDatabaseOpen() && getSessionMetadata(conversationId)
+    ? resolveEffectiveAgentConfigForSession(conversationId).config
     : undefined;
+  const configuredThinking = configuredAgent?.runtime.thinkingLevel;
   if (configuredThinking && !getModelThinking(resolvedModel).options.includes(configuredThinking)) {
     throw new Error(`Agent requires a model that supports thinking ${configuredThinking}`);
   }
@@ -1253,7 +1254,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       }
       await runAgentTurnWithTimeout(
         session.agent,
-        () => withDelegationScope({ tools, restrictToWorkspace: toolPolicyConversationId !== conversationId,
+        () => withDelegationScope({
+          tools: tools.filter(tool => configuredAgent?.tools[tool.name]?.mode !== 'deny'),
+          restrictToWorkspace: toolPolicyConversationId !== conversationId,
           getToolContext: () => {
             const message = session.agent.state.messages.findLast(item => item.role === 'assistant');
             return message?.role === 'assistant' ? { assistantMessage: message, context: { messages: session.agent.state.messages, tools: session.agent.state.tools } } : undefined;

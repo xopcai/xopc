@@ -30,8 +30,8 @@ export async function createFixtures(root: string): Promise<{ cases: EvalCase[];
     const paths = [group, group + 4].map(n => `search/record-${n}.md`);
     cases.push({ id: `search-${group}`, category: 'search', prompt: `Find all documents tagged cohort-${group} under search/. Read their Value fields and sum them. Cite every matching file.`,
       answer: group * 2 + 24, sources: paths, status: 'ok' });
-    cases.push({ id: `knowledge-${group}`, category: 'knowledge', prompt: `Search local knowledge for ReleaseGroup${group}. Sum the Approved points in its two decisions. Cite each as knowledge:<canonicalKey>, not its UUID.`,
-      answer: group * 2 + 21, sources: [`knowledge:release-${group}-a`, `knowledge:release-${group}-b`], status: 'ok' });
+    cases.push({ id: `knowledge-${group}`, category: 'knowledge', prompt: `Search Markdown memory for ReleaseGroup${group}. Sum the Approved points in its two decisions. Cite each memory:release source exactly as written.`,
+      answer: group * 2 + 21, sources: [`memory:release-${group}-a`, `memory:release-${group}-b`], status: 'ok' });
   }
   for (let i = 0; i < 6; i++) {
     const count = i + 2;
@@ -54,7 +54,7 @@ export async function createFixtures(root: string): Promise<{ cases: EvalCase[];
   const gitRevision = git(['rev-parse', 'HEAD']);
   for (let i = 0; i < 4; i++) {
     await writeFile(join(root, `files/history-${i}.md`), `Current score: ${80 + i}\n`);
-    cases.push({ id: `git-${i}`, category: 'git', prompt: `Read files/history-${i}.md at Git commit ${gitRevision}, then read the current file. Return current score minus historical score. Use data_batch git_read or a read-only git show command for the historical version. Cite git:${gitRevision}:files/history-${i}.md and files/history-${i}.md.`,
+    cases.push({ id: `git-${i}`, category: 'git', prompt: `Read files/history-${i}.md at Git commit ${gitRevision}, then read the current file. Return current score minus historical score. Use a read-only git show command for the historical version. Cite git:${gitRevision}:files/history-${i}.md and files/history-${i}.md.`,
       answer: 40, sources: [`git:${gitRevision}:files/history-${i}.md`, `files/history-${i}.md`], status: 'ok' });
   }
   for (const count of [2, 6]) {

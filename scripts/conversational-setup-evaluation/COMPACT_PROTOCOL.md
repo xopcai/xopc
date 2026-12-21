@@ -1,4 +1,11 @@
-# Compact versus full configuration guidance (v5)
+# Compact versus full configuration guidance
+
+Version 6 compares the current production configuration prompt with the inline body of
+`skills/tools/configure-xopc/SKILL.md`. Both arms can inspect the bundled skill and its
+references through `skill_view`. Use `--dry-run` to inspect the manifest offline. The
+setup harness supports `--fixture-only` for offline product checks.
+
+## Historical v5 protocol
 
 Frozen before the first live comparison. Model: openai/gpt-5.6-sol, low thinking,
 4096 output tokens/request, 10 request budget, 150 second turn deadline. No model fallback.

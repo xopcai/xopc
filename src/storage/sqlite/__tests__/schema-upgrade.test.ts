@@ -940,7 +940,8 @@ it.each(['pending', 'selecting', 'blocked'])('retires a %s allocation into one v
   const db = historicalDatabase(328, ':memory:', true);
   try {
     db.prepare(`INSERT INTO task_allocations(id,task_id,origin_conversation_id,requirements_json,task_version,status,
-      lease_token,lease_expires_at,next_attempt_at,updated_at) VALUES ('a','task-1','conversation-1','{}',1,?,'lease',1,1,1)`).run(status);
+      lease_token,lease_expires_at,next_attempt_at,updated_at) VALUES ('a','task-1','conversation-1',?,1,?,'lease',1,1,1)`)
+      .run(JSON.stringify({ requestedAgentId: 'worker', requiredTools: ['read_file'], requiredSkills: ['reports'] }), status);
     db.exec(`INSERT INTO task_result_read_waits VALUES ('legacy-task-input','conversation-1','transcript-1','[]','pending')`);
     ensureXopcDatabaseSchema(db);
     expectPreserved(db);
@@ -949,5 +950,11 @@ it.each(['pending', 'selecting', 'blocked'])('retires a %s allocation into one v
     expect(db.prepare('SELECT kind, status FROM task_waits').all()).toEqual([{ kind: 'user_input', status: 'active' }]);
     expect(db.prepare('SELECT * FROM task_runs').get()).toBeUndefined();
     expect(db.prepare('SELECT status FROM task_result_read_waits').get()?.status).toBe('stale');
+    expect(db.prepare("SELECT delegate_agent_id FROM tasks WHERE task_id = 'task-1'").get()?.delegate_agent_id).toBe('worker');
+    const constraints = db.prepare("SELECT metadata_json FROM context_edges WHERE target_id = 'worker_requirements'").all();
+    expect(constraints).toHaveLength(1);
+    expect(JSON.parse(String(constraints[0]?.metadata_json))).toEqual({
+      kind: 'worker_requirements', requiredTools: ['read_file'], requiredSkills: ['reports'],
+    });
   } finally { db.close(); }
 });

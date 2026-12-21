@@ -7,15 +7,14 @@ continue truncated reads using the returned `next` position.
 | `budgetTier` | Tool calls | Cumulative tokens | Time |
 | --- | ---: | ---: | ---: |
 | `light` | 15 | 50,000 | 2 minutes |
-| `standard` (default) | 30 | 100,000 | 5 minutes |
-| `deep` | 60 | 200,000 | 10 minutes |
+| `standard` (default outside browser mode) | 30 | 100,000 | 5 minutes |
+| `deep` (browser default) | 80 | 350,000 | 15 minutes |
 
-`maxIterations` overrides only the tool-call limit (1–60). Each tier also allows
+`maxIterations` overrides only the tool-call limit (1–80). Each tier also allows
 one more model turn than its resolved tool-call limit and five cumulative tool
 failures. Tokens sum usage across model requests, including repeated input;
 they are not the model context-window size. Tool-call usage counts budgeted
-authorization attempts, including each underlying `data_batch` operation, rather
-than just executed wrapper calls. Model turns count completed turn-policy checks.
+authorization attempts. Model turns count completed turn-policy checks.
 
 At tool admission when 80% of wall time is used, or after a tool-bearing turn
 reaches 80% of any limit, the child stops admitting new
@@ -163,26 +162,6 @@ Other configured providers and the existing region-aware HTML fallback remain
 within the existing `web_search` permission. Every transport has a 10-second
 ceiling and retains any stricter caller deadline.
 
-`data_batch` coordinates its authorized `web_search` items through a host-only
-batch method. It preserves each operation id, exact query, count, success/error
-and original capture time. Duplicate queries are fetched once, and unfinished
-queries use sequential singles. The built-in search providers currently expose
-single-query transports; the coordinator uses those directly. A host adapter may
-optionally implement `SearchProvider.searchBatch` and return successes/errors by
-id. No unsupported external batch endpoint is guessed or added.
-
-A native batch failure permits individual fallback only when it is transient,
-unsupported, or explicitly classified by the host adapter as **batch-only**.
-An ambiguous 403, provider-wide refusal or denied individual query does not
-permit splitting that refused access. A provider-wide refusal also stops the
-remaining uncached queries instead of repeating denied requests. Explicit
-query-level refusals affect only that query. Successful native batch items are retained;
-only missing or retryable items are fetched again. Caller cancellation stops all
-further requests. Existing approval and call-limit policies still see every
-underlying operation, and live read permission is checked before reads, cached
-responses and fallback dispatches. Denial of the `data_batch` tool itself does
-not invoke its optimization or silently run another tool.
-
 Successful query results (including genuine empty results) are saved under the
 same research checkpoint lease in `checkpoint.searches`. Errors are not query
 cache entries. Reuse is limited to the owning research task, exact query/count,
@@ -203,14 +182,10 @@ counts actual search-provider attempts, including retries, and excludes cache
 hits. A batch with a denied or failed item must still be treated as an incomplete
 research result even when other items succeeded.
 
-## Gateway acceptance
+## Local verification
 
-Run `node --import tsx/esm scripts/verify-research-gateway.mjs` after `pnpm run build:node`
-for authenticated HTTP/realtime acceptance with isolated SQLite and controlled HTTP
-upstreams. The full run uses the unchanged light deadline; the search-only run
-(`XOPC_RESEARCH_GATEWAY_SEARCH_ONLY=1`) also verifies the query quota boundary.
+Run `pnpm vitest run src/agent/tools/__tests__/research-delegation.test.ts src/agent/orchestration/__tests__/delegation-budget.test.ts` to check checkpoint handling and budget enforcement.
 
-Delegated `data_batch` is a composite wrapper. Its executor is restricted to the
-child's underlying tool set, including when inherited from the parent. Parent
-authorization evaluates the wrapper and every operation; forwarding an already
-expanded batch through another policy does not charge the operations twice.
+After `pnpm run build:node`, run `node --import tsx/esm scripts/verify-research-gateway.mjs`
+for authenticated Gateway and realtime checks against local HTTP fixtures.
+Set `XOPC_RESEARCH_GATEWAY_SEARCH_ONLY=1` to skip the long timeout and restart cases.

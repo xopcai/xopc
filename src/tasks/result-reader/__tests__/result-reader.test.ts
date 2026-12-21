@@ -145,7 +145,7 @@ describe('Personal result continuity', () => {
   }, 15000);
 
   it('returns the displayed result baseline for an implicit follow-up even with other open work', async () => {
-    seedTestAgentCatalog({ agents: [{ id: 'worker' }] });
+    seedTestAgentCatalog({ agents: [{ id: 'worker', enabled: true }] });
     const prior = await result('Retained report');
     const tool = createDelegateTaskTool({ getCurrentConversationId: () => prior.conversationId,
       getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });

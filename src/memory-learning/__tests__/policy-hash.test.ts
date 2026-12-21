@@ -10,11 +10,11 @@ describe('learning policy identity', () => {
   afterEach(() => { closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); });
   it('preserves pending work across gateway, display, profile and unrelated model changes', () => {
     const config = ConfigSchema.parse({}); const before = learningPolicyHash(config);
-    config.gateway.port += 1;
+    config.gateway.port = (config.gateway.port ?? 8080) + 1;
     config.userContext.userModel.showMemoryReferences = !config.userContext.userModel.showMemoryReferences;
     expect(learningPolicyHash(config)).toBe(before);
     const catalog = seedTestAgentCatalog(); const main = catalog.get('main')!;
-    catalog.update('main', main.revision, { id: 'main', profile: { name: 'Renamed assistant' } });
+    catalog.update('main', main.revision, { id: 'main', enabled: true, profile: { name: 'Renamed assistant' } });
     const settings = catalog.getSettings();
     catalog.updateDefaults({ ...settings.defaults, models: { ...settings.defaults.models,
       intents: { ...settings.defaults.models.intents, coding: { primary: 'test/coder', fallbacks: [] } } } }, settings.revision);
@@ -27,8 +27,8 @@ describe('learning policy identity', () => {
     if (kind === 'processing') config.userContext.userModel.processingPolicy = 'local_only';
     if (kind === 'sources') config.userContext.knowledgeMemory.contentSources = [];
     const catalog = seedTestAgentCatalog(); const main = catalog.get('main')!;
-    if (kind === 'workspace') catalog.update('main', main.revision, { id: 'main', workspace: '/different' });
-    if (kind === 'model') catalog.update('main', main.revision, { id: 'main', models: { intents: { understanding: { primary: 'test/reviewer', fallbacks: [] } } } });
+    if (kind === 'workspace') catalog.update('main', main.revision, { id: 'main', enabled: true, workspace: '/different' });
+    if (kind === 'model') catalog.update('main', main.revision, { id: 'main', enabled: true, models: { intents: { understanding: { primary: 'test/reviewer', fallbacks: [] } } } });
     expect(learningPolicyHash(config)).not.toBe(before);
   });
 });

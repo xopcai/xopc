@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { UserModelConfigSchema } from '../../user-context/config.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { ensureSessionRecord } from '../../storage/sqlite/session-repository.js';
@@ -141,6 +142,8 @@ describe('persistent memory learning', () => {
       knowledgeMemory: { learning: { evidenceReview: true, maxDailyBatches: 1 } },
     } });
     expect(limited.userContext.userModel).not.toHaveProperty('maintenance');
+    expect(UserModelConfigSchema.toJSONSchema().properties).not.toHaveProperty('maintenance');
+    expect(ConfigSchema.safeParse({ userContext: { userModel: { maintenance: {}, writePolcy: 'deny' } } }).success).toBe(false);
     expect(limited.userContext.knowledgeMemory.learning).not.toHaveProperty('evidenceReview');
     seed();
     enqueueConversationLearning(limited, id, '/workspace', true);

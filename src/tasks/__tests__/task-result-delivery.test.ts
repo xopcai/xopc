@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 
-import { resultReferenceVersion, taskCheckId, type TurnOutcome } from '@xopcai/gateway-contract';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resultReferenceVersion, taskCheckId, TaskDetailResponseSchema, type TurnOutcome } from '@xopcai/gateway-contract';
+import { z } from 'zod';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { serve } from '@hono/node-server';
 
 import { seedTestDatabase } from '../../../test/sqlite-fixture.js';
@@ -17,7 +18,7 @@ import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqli
 import { readSchemaVersion, setSchemaVersion, XOPC_DB_SCHEMA_VERSION } from '../../storage/sqlite/schema.js';
 import { readSqliteAsset } from '../../storage/sqlite/sql-assets.js';
 import { appendTranscriptEntry, loadTranscriptRowsForSession } from '../../storage/sqlite/transcript-repository.js';
-import { buildSessionContextForLlm } from '../../session/session-context-for-llm.js';
+import { buildSessionContextForLlm, isTranscriptCustomMessageEntry } from '../../session/session-context-for-llm.js';
 import { createDelegateTaskTool } from '../../agent/tools/delegate-task-tool.js';
 import { TaskReadModelProjector } from '../task-read-model-projector.js';
 import { TaskRepository } from '../task-repository.js';
@@ -57,6 +58,8 @@ describe('background task result delivery', () => {
   beforeEach(() => {
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-task-result-'));
     vi.stubEnv('XOPC_STATE_DIR', stateDir);
+    vi.stubEnv('XOPC_CONFIG_PATH', join(stateDir, 'xopc.json'));
+    vi.stubEnv('XOPC_WORKSPACE', join(stateDir, 'workspace'));
     resetXopcDatabaseSingletonForTest();
     seedTestDatabase(join(stateDir, 'xopc.db'));
     openXopcDatabase({ path: join(stateDir, 'xopc.db') });
@@ -101,9 +104,9 @@ describe('background task result delivery', () => {
     const repository = new AgentCatalogRepository();
     repository.ensureInitialized();
     repository.markProvisioned('main');
-    repository.create({ id: 'worker' }, { ready: true });
+    repository.create({ id: 'worker', enabled: true }, { ready: true });
     const agentId = assistantAgentId('local-owner');
-    repository.create({ id: agentId, models: { chat: { primary: 'test/personal', fallbacks: [] } }, profile: { name: 'Ada', style: 'Natural and clear' } }, { ready: true });
+    repository.create({ id: agentId, enabled: true, models: { chat: { primary: 'test/personal', fallbacks: [] } }, profile: { name: 'Ada', style: 'Natural and clear' } }, { ready: true });
     getSqliteDatabase().prepare("UPDATE sessions SET agent_id = ?, custom_data_json = json_set(COALESCE(custom_data_json, '{}'), '$.assistant', 1) WHERE conversation_id = ?")
       .run(agentId, conversationId);
   }
@@ -117,7 +120,9 @@ describe('background task result delivery', () => {
     const runs = new TaskRunRepository();
     expect(runs.getReceipt(runId)).toMatchObject({ status: 'succeeded', completionVerdict: 'partial',
       remainingWork: [criterion], verification: { status: 'unverified', checks: [{ evidenceTitles: [] }] } });
-    expect(runs.require(runId).policySnapshot.continuation).toBeUndefined();
+    const { policySnapshot } = runs.require(runId);
+    assert.isDefined(policySnapshot);
+    expect(policySnapshot.continuation).toBeUndefined();
     expect(new TaskRepository().require(taskId).phase).toBe('review');
   });
 
@@ -204,7 +209,9 @@ describe('background task result delivery', () => {
     } });
     expect(result).toMatchObject({ ok: true, model: { task: { phase: 'active' }, presentation: { status: 'needsUser' } } });
     if (!result.ok) throw new Error('Expected final task state');
-    expect(runs.require(runId).policySnapshot.continuation).toBeUndefined();
+    const { policySnapshot } = runs.require(runId);
+    assert.isDefined(policySnapshot);
+    expect(policySnapshot.continuation).toBeUndefined();
     const waits = runs.listActiveWaits(taskId);
     expect(waits).toMatchObject([{ condition: { type: 'run_decision', operation: { toolName: 'send_message' } } }]);
     const event = getSqliteDatabase().prepare(`SELECT payload_json FROM domain_outbox
@@ -322,6 +329,7 @@ describe('background task result delivery', () => {
     const tool = createDelegateTaskTool({ getCurrentConversationId: () => main.key,
       getCurrentAgentId: () => assistantAgentId('local-owner') });
     const status = await tool.execute('compact-status', { command: 'get', taskId, section: 'status' });
+    assert(status.content[0].type === 'text');
     expect(JSON.parse(status.content[0].text).summary.lastDeliveredUpdate)
       .toEqual({ entryId: progress.id, text: 'The sketch is ready.' });
     const submitAndConfirm = vi.fn();
@@ -339,12 +347,14 @@ describe('background task result delivery', () => {
     expect(new AssistantPromptContext().build(undefined, main.key)).toContain('"fileDelivery":{"status":"not_delivered"');
     const tool = createDelegateTaskTool({ getCurrentConversationId: () => main.key, getCurrentAgentId: () => assistantAgentId('local-owner') });
     const read = await tool.execute('delivery-status', { command: 'get', taskId, section: 'receipts' });
+    assert(read.content[0].type === 'text');
     expect(JSON.parse(read.content[0].text).fileDelivery).toEqual(initial);
 
     const board = new TaskCollaborationRepository();
     board.append({ taskId, taskRunId: runId, authorKind: 'worker_agent', authorId: 'worker', kind: 'progress',
       body: 'The image is published and attached to the chat.', idempotencyKey: 'published-progress' });
     const status = await tool.execute('compact-status', { command: 'get', taskId, section: 'status' });
+    assert(status.content[0].type === 'text');
     expect(JSON.parse(status.content[0].text)).toMatchObject({ summary: {
       operationalState: 'running', fileDelivery: initial, workerProgress: { text: 'The image is published and attached to the chat.' },
     } });
@@ -482,7 +492,7 @@ describe('background task result delivery', () => {
     const notify = vi.fn();
     expect(await new TaskResultDeliveryService().drain(notify)).toBe(1);
     expect(notify).toHaveBeenCalledWith(main.key, expect.any(String));
-    const detail = await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true });
+    const detail = await new SessionStore({ config: ConfigSchema.parse({}) }).getMessagePage(main.key, { includeContextRows: true });
     expect(detail?.session.messages).toHaveLength(1);
     expect(detail?.session.messages[0]).toMatchObject({ role: 'assistant', startsNewBubble: true,
       metadata: { turnOutcome: { deliverables: [{ artifactId: outcome.deliverables[0]!.artifactId,
@@ -507,7 +517,7 @@ describe('background task result delivery', () => {
     coordinator.captureOutcome(outcome);
     coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: '## Findings\n\nA useful report.' });
     expect(await new TaskResultDeliveryService().drain(vi.fn())).toBe(1);
-    const detail = await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true });
+    const detail = await new SessionStore({ config: ConfigSchema.parse({}) }).getMessagePage(main.key, { includeContextRows: true });
     expect(JSON.stringify(detail?.session.messages)).toContain('A useful report.');
     expect((detail?.session.messages[0] as unknown as ClientHistoryMessage)?.metadata?.turnOutcome?.status).toBe('succeeded');
     const decide = vi.fn();
@@ -532,7 +542,7 @@ describe('background task result delivery', () => {
     expect(delivery.outcome.summary).toBe(summary);
     expect(delivery.taskTitle).toBe(title);
     expect(await new TaskResultDeliveryService().drain(vi.fn())).toBe(1);
-    const detail = await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true });
+    const detail = await new SessionStore({ config: ConfigSchema.parse({}) }).getMessagePage(main.key, { includeContextRows: true });
     const message = detail?.session.messages[0] as unknown as ClientHistoryMessage;
     expect(JSON.stringify(message)).toContain('Report end');
     expect(message.metadata?.turnOutcome?.summary).toBe(summary);
@@ -554,7 +564,7 @@ describe('background task result delivery', () => {
     expect(JSON.parse(row.outcome_json).summary).toBe(summaryFields.summary);
     coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'A useful news report.' });
     expect(await new TaskResultDeliveryService().drain(vi.fn())).toBe(1);
-    const detail = await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true });
+    const detail = await new SessionStore({ config: ConfigSchema.parse({}) }).getMessagePage(main.key, { includeContextRows: true });
     expect(JSON.stringify(detail?.session.messages)).toContain('A useful news report.');
     expect((detail?.session.messages[0] as unknown as ClientHistoryMessage)?.metadata?.turnOutcome?.status).toBe('succeeded');
   });
@@ -793,7 +803,7 @@ describe('background task result delivery', () => {
     expect(await new TaskMainUpdateDelivery().drain(updateOptions)).toBe(1);
     expect(await new TaskMainUpdateDelivery().drain(updateOptions)).toBe(0);
     expect(submit).not.toHaveBeenCalled();
-    const store = new SessionStore(stateDir);
+    const store = new SessionStore({ config: ConfigSchema.parse({}) });
     const token = 'task-cutover-test-auth-token';
     const app = createHonoApp({ service: {
       currentConfig: ConfigSchema.parse({ gateway: { auth: { mode: 'token', token } } }),
@@ -812,7 +822,8 @@ describe('background task result delivery', () => {
       expect((await fetch(url)).status).toBe(401);
       const response = await fetch(url, { headers });
       expect(response.status).toBe(200);
-      const detail = await response.json();
+      const detail = TaskDetailResponseSchema.parse(await response.json());
+      assert.isDefined(detail.acceptanceTarget);
       expect(detail.presentation).toEqual({ status: 'needsUser', reason: decision, primaryAction: { type: 'inspect_run', runId } });
       expect(detail.acceptanceTarget).toEqual({ id: expect.any(String), runId, canSignOff: false });
       expect(detail.acceptanceTarget.id).not.toBe(runId);
@@ -861,7 +872,8 @@ describe('background task result delivery', () => {
         const path = `/api/tasks/${candidate.taskId}`;
         const before = await mobile(path);
         expect(before.status, await before.clone().text()).toBe(200);
-        const selected = await before.json();
+        const selected = TaskDetailResponseSchema.parse(await before.json());
+        assert.isDefined(selected.acceptanceTarget);
         expect(selected.results.map((result: { version: number }) => result.version)).toEqual([3, 2, 1]);
         const resultId = selected.acceptanceTarget.id;
         expect(resultId).toBe(selected.results[0].id);
@@ -870,7 +882,7 @@ describe('background task result delivery', () => {
         expect((await mobile(check, 'PUT', { ...reviewBody, resultId: selected.results[1].id })).status).toBe(409);
         const accepted = await mobile(check, 'PUT', { ...reviewBody, resultId });
         expect(accepted.status, await accepted.clone().text()).toBe(200);
-        const { version } = await accepted.json();
+        const { version } = z.object({ version: z.number().int() }).parse(await accepted.json());
         const closed = await mobile(`${path}/commands`, 'POST', { expectedVersion: version, idempotencyKey: `sign-${platform}`,
           command: { type: 'signoff', resultId } });
         expect(closed.status, await closed.clone().text()).toBe(200);
@@ -883,7 +895,7 @@ describe('background task result delivery', () => {
     expect(await new TaskResultDeliveryService().drain(notify)).toBe(1);
     expect(await new TaskResultDeliveryService().drain(notify)).toBe(0);
     expect(notify).toHaveBeenCalledOnce();
-    expect(loadTranscriptRowsForSession(main.key).filter(row => row.customType === 'task_result_delivery')).toHaveLength(1);
+    expect(loadTranscriptRowsForSession(main.key).filter(row => isTranscriptCustomMessageEntry(row) && row.customType === 'task_result_delivery')).toHaveLength(1);
     expect(getSqliteDatabase().prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   });
 
@@ -961,7 +973,7 @@ describe('background task result delivery', () => {
     coordinator.captureOutcome(second);
     coordinator.finalize({ status: 'succeeded', summary: 'Ready' });
     await new TaskResultDeliveryService().drain(vi.fn());
-    const detail = await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true });
+    const detail = await new SessionStore({ config: ConfigSchema.parse({}) }).getMessagePage(main.key, { includeContextRows: true });
     expect((detail?.session.messages[0] as unknown as ClientHistoryMessage)?.metadata?.turnOutcome).toMatchObject({ status: 'partial',
       deliverables: [{ artifactId: first.deliverables[0]!.artifactId },
         { artifactId: second.deliverables[0]!.artifactId }, { artifactId: 'not-published', availability: 'failed', capabilities: [] }] });
@@ -990,7 +1002,7 @@ describe('background task result delivery', () => {
     const db = getSqliteDatabase();
     expect(db.prepare('SELECT transcript_id FROM transcript_entries WHERE role = ?').all('custom'))
       .toEqual([{ transcript_id: reset.transcriptId }]);
-    const store = new SessionStore(stateDir);
+    const store = new SessionStore({ config: ConfigSchema.parse({}) });
     const token = 'task-result-test-auth-token';
     const app = createHonoApp({ service: {
       currentConfig: ConfigSchema.parse({ gateway: { auth: { mode: 'token', token } } }),
@@ -1008,7 +1020,7 @@ describe('background task result delivery', () => {
       const headers = { Authorization: `Bearer ${token}` };
       const history = await fetch(`${base}/api/sessions/${main.key}/history?view=compact`, { headers });
       expect(history.status).toBe(200);
-      const historyBody = await history.json();
+      const historyBody = z.object({ session: z.object({ messages: z.array(z.unknown()) }) }).parse(await history.json());
       expect(historyBody.session.messages[0]).toMatchObject({ startsNewBubble: true,
         metadata: { taskResultDelivery: { taskRunId: runId }, turnOutcome: { deliverables: [{ kind: 'image' }] } } });
       const query = `/api/media/read?uri=${encodeURIComponent(outcome.deliverables[0]!.uri!)}&conversationId=`;

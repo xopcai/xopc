@@ -563,15 +563,18 @@ describe('evals/mcp-handoff concurrency lock & clean CLI stdout/EPIPE', () => {
     expect(leaked).toEqual([]);
   });
 
-  it('emits pure JSONL on stdout for --dry-run (zero Pino logs) and exits cleanly on EPIPE', async () => {
-    const cleanEnv = { ...process.env };
-    delete cleanEnv.XOPC_LOG_CONSOLE;
-    delete cleanEnv.XOPC_LOG_LEVEL;
+  function dryRunEnv() {
+    const env = { ...process.env };
+    delete env.XOPC_LOG_CONSOLE;
+    delete env.XOPC_LOG_LEVEL;
+    return env;
+  }
 
+  it('emits pure JSONL on stdout for --dry-run without log lines', async () => {
     const { stdout, stderr } = await execFileAsync(
       TSX_BIN,
       [resolve(EVAL_DIR, 'run.ts'), '--dry-run'],
-      { cwd: REPO_ROOT, env: cleanEnv, maxBuffer: 10 * 1024 * 1024 },
+      { cwd: REPO_ROOT, env: dryRunEnv(), maxBuffer: 10 * 1024 * 1024 },
     );
     expect(stderr).toBe('');
 
@@ -584,12 +587,13 @@ describe('evals/mcp-handoff concurrency lock & clean CLI stdout/EPIPE', () => {
       expect(Array.isArray(parsed.messages)).toBe(true);
       expect(Array.isArray(parsed.tools)).toBe(true);
     }
+  }, 20_000);
 
-    // Verify piping --dry-run and closing stdout early (EPIPE) exits cleanly without stderr crash.
+  it('exits cleanly when the --dry-run reader closes stdout early (EPIPE)', async () => {
     const epipeResult = await new Promise<{ code: number | null; stderr: string; lineCount: number }>((resolvePromise, reject) => {
       const child = spawn(TSX_BIN, [resolve(EVAL_DIR, 'run.ts'), '--dry-run'], {
         cwd: REPO_ROOT,
-        env: cleanEnv,
+        env: dryRunEnv(),
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let buf = '';

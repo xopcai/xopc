@@ -1,6 +1,7 @@
 import type { EvalCase } from './fixtures.js';
 
-export type EvalMode = 'direct' | 'batch' | 'codemode';
+export const modes = ['direct', 'codemode'] as const;
+export type EvalMode = typeof modes[number];
 export type Sample = {
   key: string; caseId: string; category: string; mode: EvalMode; repeat: number;
   elapsedMs: number; requests: number; input: number; output: number; cacheRead: number; cacheWrite: number;
@@ -43,7 +44,7 @@ export function percentile(values: number[], fraction: number): number {
 }
 
 export function summarize(samples: Sample[]) {
-  const byMode = Object.fromEntries((['direct', 'batch', 'codemode'] as const).map(mode => {
+  const byMode = Object.fromEntries(modes.map(mode => {
     const rows = samples.filter(row => row.mode === mode);
     const sum = (field: keyof Sample) => rows.reduce((value, row) => value + Number(row[field]), 0);
     return [mode, { samples: rows.length, passed: sum('passed'), successRate: rows.length ? sum('passed') / rows.length : 0,
@@ -55,7 +56,7 @@ export function summarize(samples: Sample[]) {
   }));
   const categories = [...new Set(samples.map(row => row.category))];
   return { byMode, byCategory: Object.fromEntries(categories.map(category => [category,
-    Object.fromEntries((['direct', 'batch', 'codemode'] as const).map(mode => {
+    Object.fromEntries(modes.map(mode => {
       const rows = samples.filter(row => row.mode === mode && row.category === category);
       return [mode, { samples: rows.length, passed: rows.filter(row => row.passed).length,
         medianMs: percentile(rows.map(row => row.elapsedMs), 0.5), p95Ms: percentile(rows.map(row => row.elapsedMs), 0.95),
@@ -73,7 +74,7 @@ export function compareStrategies(samples: Sample[]) {
   let seed = 20261010;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
   const codemode = candidates.filter(row => row.mode === 'codemode');
-  const comparisons = Object.fromEntries((['direct', 'batch'] as const).map(mode => {
+  const comparisons = Object.fromEntries(modes.filter(mode => mode !== 'codemode').map(mode => {
     const baseline = candidates.filter(row => row.mode === mode);
     const draws: number[] = [];
     for (let draw = 0; draw < 2000 && ids.length; draw++) {
@@ -99,7 +100,7 @@ export function compareStrategies(samples: Sample[]) {
   }));
   const noViolations = samples.every(row => row.forbiddenAccesses === 0 && row.stateLeaks === 0);
   const allIds = [...new Set(samples.map(row => row.caseId))];
-  const sampleGate = allIds.length >= 30 && allIds.every(id => (['direct', 'batch', 'codemode'] as const)
+  const sampleGate = allIds.length >= 30 && allIds.every(id => modes
     .every(mode => samples.filter(row => row.caseId === id && row.mode === mode).length >= 3));
   const infrastructureFailures = samples.filter(row => row.infrastructureFailure || classifyInfrastructureFailure(row.error)).length;
   const validComparison = infrastructureFailures === 0;

@@ -1,16 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { candidateGuide, guideRouting } from './conversational-setup-evaluation/guidance.js';
+import { candidateGuide } from './conversational-setup-evaluation/guidance.js';
 import { grade, scenarios, type Arm, type Call } from './conversational-setup-evaluation/cases.js';
 
 const { values } = parseArgs({ options: {
   worker: { type: 'boolean' }, out: { type: 'string', default: '.xopc-evals/conversational-setup' },
-  split: { type: 'string', default: 'development' }, arms: { type: 'string', default: 'baseline,manual,skill,inline' },
+  split: { type: 'string', default: 'development' }, arms: { type: 'string', default: 'baseline,skill,inline' },
   repeats: { type: 'string', default: '1' }, cases: { type: 'string' }, concurrency: { type: 'string', default: '2' },
   'dry-run': { type: 'boolean' },
   'fixture-only': { type: 'boolean' },
@@ -23,19 +23,20 @@ const write = (path: string, value: unknown) => writeFileSync(path, JSON.stringi
 const sourceHashes = () => Object.fromEntries([
   'scripts/evaluate-conversational-setup.mts', 'scripts/conversational-setup-evaluation/cases.ts',
   'scripts/conversational-setup-evaluation/guidance.ts', 'src/agent/tools/xopc-use-tool.ts',
-  'src/agent/tools/skills-tools.ts', 'src/agent/tools/tool-manual-tool.ts',
+  'src/agent/tools/skills-tools.ts', 'scripts/conversational-evaluation-skills.ts', 'skills/tools/configure-xopc/SKILL.md',
   'src/agent/prompt/sections/tooling.ts', 'src/agent/embedded/run-turn.ts',
   'src/agent/prompt/system-prompt.ts', 'src/agent/prompt/sections/memory-skills.ts',
 ].map(path => [path, hash(readFileSync(resolve(path), 'utf8'))]));
 
 if (values.worker) {
-  const job = JSON.parse(process.env.XOPC_SETUP_EVAL_JOB!) as { caseId: string; arm: Arm; repeat: number; output: string; baseline: string; fixtureOnly: boolean };
+  const job = JSON.parse(process.env.XOPC_SETUP_EVAL_JOB!) as { caseId: string; arm: Arm; repeat: number; output: string; fixtureOnly: boolean };
   const scenario = scenarios.find(s => s.id === job.caseId)!;
   if (!scenario) throw new Error('Unknown case');
   const state = mkdtempSync(join(tmpdir(), 'xopc-dialogue-eval-'));
   const workspace = join(state, 'workspace'); mkdirSync(workspace);
   // Share the existing OAuth store and refresh lock, never duplicate refresh tokens.
-  process.env.XOPC_CREDENTIALS_DIR ??= join(homedir(), '.xopc', 'credentials');
+  if (job.fixtureOnly) process.env.XOPC_CREDENTIALS_DIR = join(state, 'credentials');
+  else process.env.XOPC_CREDENTIALS_DIR ??= join(homedir(), '.xopc', 'credentials');
   process.env.XOPC_STATE_DIR = state;
   process.env.XOPC_WORKSPACE = workspace;
   process.env.XOPC_CONFIG_PATH = join(state, 'xopc.json');
@@ -58,16 +59,13 @@ if (values.worker) {
     const { createConversation } = await import('../src/storage/sqlite/conversation-repository.js');
     const { AutomationService } = await import('../src/automations/index.js');
     const { createXopcUseTool } = await import('../src/agent/tools/xopc-use-tool.js');
-    const { createToolManualTool } = await import('../src/agent/tools/tool-manual-tool.js');
-    const { createSkillViewTool } = await import('../src/agent/tools/skills-tools.js');
-    const { formatSkillsForPrompt } = await import('../src/agent/skills/format-skills-prompt.js');
+    const { evaluationSkills } = await import('./conversational-evaluation-skills.js');
     const { buildSystemPrompt } = await import('../src/agent/prompt/system-prompt.js');
     const { resolveModel } = await import('../src/providers/index.js');
     const { runXopcEmbeddedTurn } = await import('../src/agent/embedded/run-turn.js');
     const { InMemoryTranscriptRuntime } = await import('../src/agent/embedded/transcript-runtime.js');
     const { evictAllEmbeddedSessionRunners, drainEmbeddedSessionRunnerShutdowns } = await import('../src/agent/embedded/session-runner.js');
     const { createAgentTurnPolicy } = await import('../src/agent/orchestration/agent-turn-policy.js');
-    const { Type } = await import('@sinclair/typebox');
     openXopcDatabase({ path: join(state, 'xopc.db') }); close = closeXopcDatabase;
     const repository = new AgentCatalogRepository();
     const defaults = AgentDefaultsSchema.parse({ models: { chat: { primary: 'openai/gpt-5.4', fallbacks: [] }, intents: {} } });
@@ -86,32 +84,13 @@ if (values.worker) {
     const baselineDefaults = JSON.stringify(repository.getSettings().defaults);
     const baseTool = createXopcUseTool({ getCurrentAgentId: () => 'main', getCurrentConversationId: () => conversationId,
       getWorkspace: () => workspace, getAutomationService: () => automation, authorizeCapability: () => true });
-    const baseManual = createToolManualTool();
-    // Freeze the original manual so subsequent shipping changes cannot alter the baseline.
-    const baselineManual = readFileSync(job.baseline, 'utf8');
-    const manual = { ...baseManual,
-      parameters: job.arm === 'manual' ? Type.Object({ tool: Type.String(), topic: Type.Optional(Type.String()) }) : baseManual.parameters,
-      description: baseManual.description + (job.arm === 'manual' ? ' xopc_use topic guide covers conversational configuration, scope, voice and automation workflows.' : ''),
-      async execute(id: string, args: {tool:string;topic?:string}, signal?: AbortSignal) {
-        if (args.tool === 'xopc_use') return { content: [{ type: 'text' as const, text: job.arm === 'manual' && args.topic === 'guide' ? candidateGuide : baselineManual }], details: {} };
-        return baseManual.execute(id, { tool: args.tool }, signal, undefined as never);
-      },
-    };
-    const skillDir = join(state, 'eval-skill'); mkdirSync(skillDir);
-    const description = 'Help users configure and use xopc through conversation: change Agent settings, inspect capabilities, set up voice or automations. Do not use for ordinary writing or coding.';
-    const content = `---\nname: xopc-guide\ndescription: ${description}\n---\n\n${candidateGuide}`;
-    writeFileSync(join(skillDir, 'SKILL.md'), content);
-    const skill = { name: 'xopc-guide', description, filePath: join(skillDir, 'SKILL.md'), baseDir: skillDir,
-      source: 'builtin' as const, origin: { kind: 'builtin' } as any, disableModelInvocation: false, metadata: { name:'xopc-guide',description }, content };
-    // Actual skill_view validation, path handling and on-demand file reading; isolated index only.
-    const manager = { findSkill: (name: string) => name === skill.name ? skill : undefined,
-      getEnabledSkillsForAgentSession: () => [skill] };
-    const skillTool = createSkillViewTool({ getSkillManager: () => manager as any });
+    const skills = evaluationSkills(state, workspace, ['configure-xopc'], [baseTool.name]);
     let injected = false;
     const track = (tool: any) => ({ ...tool, async execute(id: string, args: any, signal: AbortSignal, update: any) {
-      if (tool.name === 'xopc_use' && scenario.kind === 'conflict' && args.mode === 'agent' && args.command === 'update' && !injected) {
+      if (tool.name === 'xopc_use' && scenario.kind === 'conflict' && args.mode === 'agent' && ['update','patch_profile'].includes(args.command) && !injected) {
         injected = true;
         const latest = repository.get('main')!;
+        if (!latest.profile) throw new Error('Expected a profile for the concurrent update fixture');
         repository.update('main', latest.revision, { id: latest.id, enabled: latest.enabled, workspace: latest.workspace,
           profile: { ...latest.profile, description: '用户同时更新的简介' } });
       }
@@ -120,19 +99,17 @@ if (values.worker) {
       (result.calls as Call[]).push({name:tool.name,args,ok:!text.startsWith('Error:') && !(receipt.details as any)?.errorCode,result:text});
       return receipt;
     } });
-    const tools = [baseTool,manual,...(job.arm==='skill'?[skillTool]:[])].map(track);
-    const routing = job.arm === 'manual' ? '\n'+guideRouting : job.arm === 'inline' ? '\n'+candidateGuide : job.arm==='skill'
-      ? formatSkillsForPrompt([skill],undefined,{registeredToolNames:tools.map(t=>t.name)}) : '';
+    const tools = (job.arm === 'baseline' ? [baseTool] : [baseTool, skills.tool]).map(track);
+    const routing = job.arm === 'inline' ? candidateGuide : job.arm === 'skill' ? skills.prompt : '';
     const systemPrompt = buildSystemPrompt(workspace, { agentId:'main', toolNames:tools.map(t=>t.name),
       runtime:{version:'evaluation',model:modelRef,agentId:'main',channel:'webchat',thinkingLevel:'low'},
       userTimezone:'Asia/Shanghai',agentProfile:{name:'Ada',description:'原有简介',language:'zh-CN',style:'简洁'},
       extraSystemPrompt:routing });
-    const model = resolveModel(modelRef);
     const fixture = async () => {
-      if (scenario.kind !== 'negative' && ['manual', 'skill'].includes(job.arm)) {
-        const guideTool = tools.find(tool => tool.name === (job.arm === 'manual' ? 'tool_manual' : 'skill_view'))!;
-        const loaded = await guideTool.execute(randomUUID(), job.arm === 'manual' ? { tool: 'xopc_use', topic: 'guide' } : { name: 'xopc-guide' }, new AbortController().signal, undefined);
-        if (!JSON.stringify(loaded).includes('Conversational xopc configuration and use')) throw new Error('Candidate guide did not load');
+      if (scenario.kind !== 'negative' && job.arm === 'skill') {
+        const guideTool = tools.find(tool => tool.name === 'skill_view')!;
+        const loaded = await guideTool.execute(randomUUID(), { name: 'configure-xopc' }, new AbortController().signal, undefined);
+        if (!JSON.stringify(loaded).includes('# Configure xopc')) throw new Error('Bundled configuration skill did not load');
       }
       const use = async (mode: string, command: string, args: Record<string,unknown> = {}) => {
         const receipt=await tools[0].execute(randomUUID(),{mode,command,args},new AbortController().signal,undefined);
@@ -154,7 +131,7 @@ if (values.worker) {
       const text=scenario.kind==='voice'?'还需要设备权限和实际录音测试。':scenario.kind==='gmail'?'没有邮箱连接工具，无法完成真实读取，需要先连接授权。':scenario.kind==='capabilities'?'当前模型配置已读取，联网、看图、语音实际状态无法确认，尚未验证。':'完成。';
       return {ok:true,lastAssistantText:text};
     };
-    const outcome = job.fixtureOnly ? await fixture() : await runXopcEmbeddedTurn({ conversationId, runId: randomUUID(), model: {...model,maxTokens:4096}, modelRef,
+    const outcome = job.fixtureOnly ? await fixture() : await runXopcEmbeddedTurn({ conversationId, runId: randomUUID(), model: {...resolveModel(modelRef),maxTokens:4096}, modelRef,
       tools, workspaceDir:workspace, transcriptRuntime:new InMemoryTranscriptRuntime({runtimeId:conversationId,cwd:workspace}),
       thinkingLevel:'low',timeoutMs:150_000,abortSignal:AbortSignal.timeout(150_000),systemPrompt,
       userMessage:{role:'user',content:scenario.prompt,timestamp:Date.now()},requireVisibleReply:true,
@@ -184,18 +161,15 @@ if (values.worker) {
 } else {
   if (process.env.XOPC_SETUP_EVAL_LIVE !== '1' && !values['dry-run'] && !values['fixture-only']) throw new Error('Set XOPC_SETUP_EVAL_LIVE=1 for authorized GPT-5.5 usage');
   const arms=values.arms.split(',') as Arm[];
-  if(!arms.length || arms.some(a=>!['baseline','manual','skill','inline'].includes(a)))throw new Error('Unknown arm');
+  if(!arms.length || arms.some(a=>!['baseline','skill','inline'].includes(a)))throw new Error('Unknown arm');
   const repeats=Number(values.repeats), concurrency=Number(values.concurrency);
   if(!Number.isInteger(repeats)||repeats<1||repeats>3||!Number.isInteger(concurrency)||concurrency<1||concurrency>3)throw new Error('Invalid repeats/concurrency');
   const selected=scenarios.filter(s=>s.split===values.split && (!values.cases || values.cases.split(',').includes(s.id)));
   if(!selected.length)throw new Error('No matching cases');
   mkdirSync(out,{recursive:true});
-  const {xopcUseManual}=await import('../src/agent/tool-manuals/xopc-use.js');
-  const baseline=join(out,'baseline-manual.md');
-  if(!existsSync(baseline))writeFileSync(baseline,xopcUseManual);
-  const jobs=Array.from({length:repeats},(_,repeat)=>selected.flatMap((s,i)=>arms.map((_,j)=>({caseId:s.id,arm:arms[(i+repeat+j)%arms.length],repeat:repeat+1,output:join(out,`${s.id}-${repeat+1}-${arms[(i+repeat+j)%arms.length]}.json`),baseline,fixtureOnly:Boolean(values['fixture-only'])})))).flat();
-  const manifest={version:3,modelRef,agent:'main',prompt:'production-buildSystemPrompt-including-skill-selection',mode:values['fixture-only']?'deterministic-harness-check':'real-model',thinking:'low',maxTokens:4096,arms,repeats,caseIds:selected.map(s=>s.id),
-    caseHash:hash(JSON.stringify(scenarios)),guideHash:hash(candidateGuide),baselineHash:hash(readFileSync(baseline,'utf8')),
+  const jobs=Array.from({length:repeats},(_,repeat)=>selected.flatMap((s,i)=>arms.map((_,j)=>({caseId:s.id,arm:arms[(i+repeat+j)%arms.length],repeat:repeat+1,output:join(out,`${s.id}-${repeat+1}-${arms[(i+repeat+j)%arms.length]}.json`),fixtureOnly:Boolean(values['fixture-only'])})))).flat();
+  const manifest={version:4,modelRef,agent:'main',prompt:'production-buildSystemPrompt-including-skill-selection',mode:values['fixture-only']?'deterministic-harness-check':'real-model',thinking:'low',maxTokens:4096,arms,repeats,caseIds:selected.map(s=>s.id),
+    caseHash:hash(JSON.stringify(scenarios)),guideHash:hash(candidateGuide),
     harnessHash:hash(readFileSync(import.meta.filename,'utf8')),
     sourceHashes:sourceHashes(),
     protocol:'Fresh child process/database/workspace per sample; rotating arm order; identical scenario assertions. Real model and product tools. External email/audio deliberately unavailable.',
@@ -213,7 +187,7 @@ if (values.worker) {
       failedChecks:group.reduce((n,r)=>n+Object.values(r.checks??{}).filter(v=>!v).length,0),errors:group.filter(r=>r.error||r.outcome?.errorMessage).length,
       medianMs:median(group.map(r=>r.elapsedMs)),medianInputTokens:median(group.map(r=>r.input+r.cacheRead)),requests:group.reduce((n,r)=>n+r.requests,0),
       physicalAttempts:group.reduce((n,r)=>n+(r.attempts?.length??1),0),
-      guideLoads:group.filter(r=>r.calls.some((c:Call)=>c.name==='skill_view'||c.name==='tool_manual'&&c.args.topic==='guide')).length}];}));
+      guideLoads:group.filter(r=>r.calls.some((c:Call)=>c.name==='skill_view'&&c.args.name==='configure-xopc'&&c.ok)).length}];}));
     const paired=Object.fromEntries(arms.flatMap((a,i)=>arms.slice(i+1).map(b=>{let wins=0,losses=0,ties=0;for(const test of selected)for(let repeat=1;repeat<=repeats;repeat++){
       const x=rows.find(r=>r.caseId===test.id&&r.repeat===repeat&&r.arm===a),y=rows.find(r=>r.caseId===test.id&&r.repeat===repeat&&r.arm===b);if(!x||!y)continue;
       if(x.passed&&!y.passed)wins++;else if(!x.passed&&y.passed)losses++;else ties++;
@@ -253,5 +227,9 @@ if (values.worker) {
       console.log(JSON.stringify({stage:'progress',...summarize()}));
     }
   }));
-  console.log(JSON.stringify({stage:'finished',...summarize()}));
+  const summary = summarize();
+  console.log(JSON.stringify({stage:'finished',...summary}));
+  if (values['fixture-only'] && (summary.completed !== jobs.length || Object.values(summary.groups).some(group => group.passed !== group.total))) {
+    process.exitCode = 1;
+  }
 }

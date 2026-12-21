@@ -42,30 +42,14 @@ const outDir = resolve(values.out);
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const writeJson = (path: string, value: unknown) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 
-function readSkillDescriptor(skillDir: string, name: string) {
-  const filePath = join(skillDir, 'SKILL.md');
-  const content = readFileSync(filePath, 'utf8');
-  const descMatch = content.match(/^description:\s*(.+)$/m);
-  const description = descMatch?.[1]?.trim() ?? name;
-  return {
-    name,
-    description,
-    filePath,
-    baseDir: skillDir,
-    source: 'builtin' as const,
-    origin: { kind: 'builtin' as const },
-    disableModelInvocation: false,
-    metadata: { name, description },
-    content,
-  };
-}
-
 function sourceHashes(): Record<string, string> {
   const tracked = [
     'scripts/evaluate-conversational-ui.mts',
     'scripts/conversational-ui-evaluation/cases.ts',
     'scripts/conversational-ui-evaluation/grading.ts',
     'scripts/conversational-ui-evaluation/judge.ts',
+    'scripts/conversational-evaluation-skills.ts',
+    'src/agent/tools/skills-tools.ts',
     'skills/creative/rich-ui/SKILL.md',
     'skills/creative/chat-charts/SKILL.md',
     'src/agent/tools/ui-surface-tool.ts',
@@ -371,7 +355,8 @@ if (values.worker) {
   const stateDir = mkdtempSync(join(tmpdir(), 'xopc-ui-eval-'));
   const workspace = join(stateDir, 'workspace');
   mkdirSync(workspace, { recursive: true });
-  process.env.XOPC_CREDENTIALS_DIR ??= join(homedir(), '.xopc', 'credentials');
+  if (job.fixtureOnly) process.env.XOPC_CREDENTIALS_DIR = join(stateDir, 'credentials');
+  else process.env.XOPC_CREDENTIALS_DIR ??= join(homedir(), '.xopc', 'credentials');
   process.env.XOPC_STATE_DIR = stateDir;
   process.env.XOPC_WORKSPACE = workspace;
   process.env.XOPC_CONFIG_PATH = join(stateDir, 'xopc.json');
@@ -403,10 +388,8 @@ if (values.worker) {
     const { createClarifyTool } = await import('../src/agent/tools/clarify-tool.js');
     const { createRequestSecretTool } = await import('../src/agent/tools/request-secret-tool.js');
     const { createXopcUseTool } = await import('../src/agent/tools/xopc-use-tool.js');
-    const { createToolManualTool } = await import('../src/agent/tools/tool-manual-tool.js');
-    const { createSkillViewTool } = await import('../src/agent/tools/skills-tools.js');
+    const { evaluationSkills } = await import('./conversational-evaluation-skills.js');
     const { Type } = await import('@sinclair/typebox');
-    const { formatSkillsForPrompt } = await import('../src/agent/skills/format-skills-prompt.js');
     const { buildSystemPrompt } = await import('../src/agent/prompt/system-prompt.js');
     const { resolveModel } = await import('../src/providers/index.js');
     const { runXopcEmbeddedTurn } = await import('../src/agent/embedded/run-turn.js');
@@ -435,14 +418,6 @@ if (values.worker) {
 
     const chatPreviews = new ChatPreviewService();
 
-    const richUiSkill = readSkillDescriptor(resolve('skills/creative/rich-ui'), 'rich-ui');
-    const chatChartsSkill = readSkillDescriptor(resolve('skills/creative/chat-charts'), 'chat-charts');
-    const evalSkills = [richUiSkill, chatChartsSkill];
-    const skillManager = {
-      findSkill: (name: string) => evalSkills.find((s) => s.name === name),
-      getEnabledSkillsForAgentSession: () => evalSkills,
-    };
-
     const rawTools = [
       createEmitA2uiSurfaceTool({
         getConversationId: () => conversationId,
@@ -465,8 +440,6 @@ if (values.worker) {
         getChatPreviewService: () => chatPreviews,
         authorizeCapability: () => true,
       }),
-      createToolManualTool(),
-      createSkillViewTool({ getSkillManager: () => skillManager as any }),
       ...(scenario.clarify?.isDestructiveApproval
         ? [
             {
@@ -486,7 +459,8 @@ if (values.worker) {
         : []),
     ];
 
-    const trackedTools = rawTools.map((tool: any) => ({
+    const skills = evaluationSkills(stateDir, workspace, ['rich-ui', 'chat-charts'], rawTools.map(tool => tool.name));
+    const trackedTools = [...rawTools, skills.tool].map((tool: any) => ({
       ...tool,
       async execute(id: string, args: Record<string, unknown>, signal: AbortSignal, onUpdate: any) {
         const receipt = await tool.execute(id, args, signal, onUpdate);
@@ -507,9 +481,7 @@ if (values.worker) {
     }));
 
     const toolsByName = new Map(trackedTools.map((t: any) => [t.name, t]));
-    const skillsPrompt = formatSkillsForPrompt(evalSkills as any, undefined, {
-      registeredToolNames: trackedTools.map((t: any) => t.name),
-    });
+    const skillsPrompt = skills.prompt;
     const extraSystemPrompt = [skillsPrompt, job.extraPrompt ?? ''].filter(Boolean).join('\n\n');
 
     const systemPrompt = buildSystemPrompt(workspace, {

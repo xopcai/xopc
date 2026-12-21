@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openXopcDatabase, closeXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { createCollaborationRule } from '../../storage/sqlite/collaboration-rule-repository.js';
 import { createSessionSearchTool } from '../../agent/tools/session-search-tool.js';
@@ -162,6 +162,7 @@ describe('forgotten original-history boundary', () => {
       canonicalKey: 'frozen-date', content: body, status: 'active', originClass: 'owner', confidence: 1, importance: 0.7 }).item;
     const snapshot = `base\n<user-context>\nRelevant knowledge:\n- ${body}\n- 松岭主持人沈宁。\n</user-context>\nOriginal read: ${body}`;
     expect(projectSuppressedMemoryBlocks(snapshot, context)).toBe(snapshot);
+    assert.isDefined(item);
     deleteKnowledgeItem(item.id);
     const projected = projectSuppressedMemoryBlocks(snapshot, context);
     expect(projected.split('</user-context>')[0]).not.toContain('10月8日');

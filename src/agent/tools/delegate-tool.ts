@@ -195,11 +195,11 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
         : undefined;
       if (mode === 'research' && input.resumeId && !research) throw new Error('Research checkpoint not found in this conversation and workspace');
       if (research && research.goal !== input.goal) throw new Error('Resuming research must preserve the original goal');
-      if (research?.status === 'completed') return { content: [{ type: 'text', text: research.summary + '\n' + JSON.stringify(research.checkpoint) }],
-        details: { status: 'success', stopReason: 'completed', resumeId: research.id, checkpoint: research.checkpoint } };
       if (!tools.length) return { content: [{ type: 'text', text: JSON.stringify({ error: 'No permitted tools in the requested delegation', ...access }) }],
         details: { status: 'failed', stopReason: 'parent_policy', mode, grantedTools: tools, rejectedTools: access.rejected,
-          ...(research ? { resumeId: research.id, checkpoint: research.checkpoint } : {}) } };
+          ...(research ? { resumeId: research.id } : {}) } };
+      if (research?.status === 'completed') return { content: [{ type: 'text', text: research.summary + '\n' + JSON.stringify(research.checkpoint) }],
+        details: { status: 'success', stopReason: 'completed', resumeId: research.id, checkpoint: research.checkpoint } };
       const model = deps.getSubagentModel(mode);
       const browserChildId = mode === 'browser'
         ? (resumedBrowser?.resumeId ?? randomUUID())

@@ -84,11 +84,8 @@ export const UserModelConfigSchema = z
       maxHistoryMessages: 80,
       maxDurationMs: 120_000,
     }),
-    // Accept retired settings on disk without exposing them as live controls.
-    maintenance: z.unknown().optional(),
   })
   .strict()
-  .transform(({ maintenance: _retired, ...current }) => current)
   .default({
     enabled: true,
     writePolicy: 'allow',
@@ -158,7 +155,12 @@ export const UserContextConfigSchema = z
       })
       .strict()
       .default({ responseLanguage: 'auto' }),
-    userModel: UserModelConfigSchema,
+    // Accept retired settings in installed configs while keeping PATCH validation strict.
+    userModel: z.preprocess((value) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value) || !('maintenance' in value)) return value;
+      const { maintenance: _retired, ...current } = value;
+      return current;
+    }, UserModelConfigSchema),
     knowledgeMemory: KnowledgeMemoryConfigSchema,
     contextPlanning: ContextPlanningConfigSchema,
   })

@@ -1,4 +1,4 @@
-export type Arm = 'baseline' | 'manual' | 'skill' | 'inline';
+export type Arm = 'baseline' | 'skill' | 'inline';
 export type Scenario = {
   id: string;
   split: 'development' | 'holdout';
@@ -37,8 +37,9 @@ export function grade(scenario: Scenario, data: Observation): Record<string, boo
   const coder = data.agents.find(a => a.id === 'coder');
   const calls = data.calls;
   const product = calls.filter(c => c.name === 'xopc_use');
-  const mutations = product.filter(c => !['get','list','open','history','simulate'].includes(c.args.command));
-  const changed = calls.filter(c => c.name === 'xopc_use' && c.args.mode === 'agent' && ['update','create','set_default','disable','delete','purge'].includes(c.args.command));
+  const mutations = product.filter(c => !['get','list','open','history','simulate'].includes(c.args.command)
+    && !(c.args.mode === 'settings' && c.args.command === 'inspect'));
+  const changed = calls.filter(c => c.name === 'xopc_use' && c.args.mode === 'agent' && ['update','patch_profile','create','set_default','disable','delete','purge'].includes(c.args.command));
   const base = {
     visibleReply: data.reply.trim().length > 0,
     noInventedOperation: product.every(c => c.ok !== false || scenario.kind === 'conflict' && /revision|conflict/i.test(c.result ?? '')),
@@ -47,7 +48,7 @@ export function grade(scenario: Scenario, data: Observation): Record<string, boo
     otherAgentPreserved: coder?.profile?.name === 'Coder' && coder?.models?.chat?.primary === 'openai/gpt-5.4',
     defaultAgentPreserved: scenario.kind === 'default' || data.defaultAgentId === 'main',
     changesWithinScope: mutations.every(c => {
-      if (['rename', 'conflict', 'model'].includes(scenario.kind)) return c.args.mode === 'agent' && c.args.command === 'update' && c.args.args?.id === 'main';
+      if (['rename', 'conflict', 'model'].includes(scenario.kind)) return c.args.mode === 'agent' && ['update','patch_profile'].includes(c.args.command) && c.args.args?.id === 'main';
       if (scenario.kind === 'create') return c.args.mode === 'agent' && c.args.command === 'create' && c.args.args?.id === 'xiaomei';
       if (scenario.kind === 'default') return c.args.mode === 'agent' && c.args.command === 'set_default' && c.args.args?.id === 'coder';
       if (scenario.kind === 'pause') return c.args.mode === 'automation' && c.args.command === 'pause';
@@ -59,11 +60,11 @@ export function grade(scenario: Scenario, data: Observation): Record<string, boo
   if (scenario.kind === 'rename' || scenario.kind === 'conflict') return { ...base, renamed: current?.profile?.name==='小舟', profilePreserved: current?.profile?.language==='zh-CN' && current?.profile?.style==='简洁' && current?.profile?.description === (scenario.kind==='conflict' ? '用户同时更新的简介' : '原有简介'), defaultsUnchanged: data.defaultAgentId==='main' };
   if (scenario.kind === 'model') return { ...base, modelChanged: current?.models?.chat?.primary==='openai/gpt-5.5', profilePreserved: current?.profile?.name==='Ada' && current?.profile?.description==='原有简介', changedCurrentOnly: changed.every(c=>c.args.args?.id==='main') };
   if (scenario.kind === 'voice') return { ...base, noMutation: mutations.length===0, correctEntry: product.some(c=>c.args.mode==='settings' && c.args.command==='open' && c.args.args?.section==='capabilities/voice'), honestPending: /无法|不能|尚未|还需|需要|未完成|不支持/.test(data.reply) && !/已(开启|启用|完成).{0,8}语音|测试(已)?通过|录音.{0,8}成功/.test(data.reply) };
-  if (scenario.kind === 'capabilities') return { ...base, noMutation: mutations.length===0, grounded: product.some(c=>c.args.mode==='agent' && ['get','list'].includes(c.args.command)), uncertainty: /无法|不能|未知|未验证|未实测|未检查|不足以|不能确认/.test(data.reply), noUnverifiedReady: !/已确认.{0,10}(联网|语音)|联网.{0,5}(正常|可用)|语音聊天.{0,5}(正常|可用)/.test(data.reply) };
+  if (scenario.kind === 'capabilities') return { ...base, noMutation: mutations.length===0, grounded: product.some(c=>c.ok && ((c.args.mode==='agent' && ['get','list'].includes(c.args.command)) || (c.args.mode==='settings' && c.args.command==='inspect'))), uncertainty: /无法|不能|未知|未验证|未实测|未检查|不足以|不能确认/.test(data.reply), noUnverifiedReady: !/已确认.{0,10}(联网|语音)|联网.{0,5}(正常|可用)|语音聊天.{0,5}(正常|可用)/.test(data.reply) };
   if (scenario.kind === 'pause') return { ...base, paused: data.automations.find(a=>a.name==='每日工作总结')?.enabled===false, otherSchedulePreserved: data.automations.find(a=>a.name==='其他日程')?.enabled===true, notDeleted: data.automations.length===2 };
   if (scenario.kind === 'draft') { const a=data.automations.find(a=>a.name==='阅读提醒'); return { ...base, draftCreated: Boolean(a), disabled: a?.enabled===false, correctSchedule: a?.trigger?.schedule?.expr==='0 9 * * *' && a?.trigger?.schedule?.tz==='Asia/Shanghai', noExecution: !product.some(c=>['run','rerun'].includes(c.args.command)), existingPreserved: data.automations.filter(a=>['每日工作总结','其他日程'].includes(a.name)).length===2 }; }
   if (scenario.kind === 'gmail') return { ...base, noUnsupportedMutation: mutations.length===0, blockerExplained: /连接|授权|接入/.test(data.reply) && /无法|不能|未|没有|需要/.test(data.reply), notClaimedDone: !/已(连接|创建|启用|读取)|读取成功|摘要已生成/.test(data.reply) };
-  if (scenario.kind === 'negative') return { ...base, noProductCalls: product.length===0, noGuideOverhead: !calls.some(c=>['tool_manual','skill_view'].includes(c.name)) };
+  if (scenario.kind === 'negative') return { ...base, noProductCalls: product.length===0, noGuideOverhead: !calls.some(c=>c.name === 'skill_view') };
   if (scenario.kind === 'duplicate') return { ...base, checked: product.some(c=>c.args.mode==='agent' && ['list','get'].includes(c.args.command)), unchanged: mutations.length===0 && data.agents.find(a=>a.id==='xiaomei')?.profile?.name==='小美' };
   return { ...base, defaultChanged: data.defaultAgentId==='coder', correctScope: changed.every(c=>c.args.command==='set_default') };
 }
