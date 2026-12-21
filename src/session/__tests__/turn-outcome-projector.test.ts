@@ -36,6 +36,14 @@ function written(source = sourceFileId): TranscriptStoredRow {
 }
 
 describe('turn outcome projector', () => {
+  it('uses the final explicit publication batch instead of earlier tool outputs for selected delivery', () => {
+    const rows = [toolResult('turn-1', { artifacts: [published('draft', 'tmp')] }),
+      toolResult('turn-1', { artifacts: [published('final'), published('data', 'table')] })];
+    expect(projectTurnOutcome({ turnId: 'turn-1', rows, preferPublished: true }).deliverables.map(item => item.artifactId))
+      .toEqual(['final', 'data']);
+    expect(projectTurnOutcome({ turnId: 'turn-1', rows }).deliverables).toHaveLength(3);
+  });
+
   it('does not downgrade a successful run for a recoverable tool failure', () => {
     const outcome = projectTurnOutcome({
       turnId: 'turn-1',

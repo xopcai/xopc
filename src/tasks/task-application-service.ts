@@ -24,11 +24,11 @@ import { delegatedRunText } from './delegated-run-result.js';
 import { enqueueTaskAttentionRequiredEvent, enqueueTaskChangedEvent } from './task-change-events.js';
 import { TaskDependencyService } from './task-dependency-service.js';
 import { TaskReadModelProjector, type TaskReadModel } from './task-read-model-projector.js';
-import { resolveDelegatedAgentId } from './task-agent-resolution.js';
+import { resolveDelegatedAgentId, type WorkerCapabilities } from './task-agent-resolution.js';
 import { resolveTaskResultReference } from './result-reader/result-reader.js';
 import { TaskOriginRepository } from './task-origin-repository.js';
 import type { TurnContextRef } from '../agent/source-context/types.js';
-import { captureTaskHandoff, captureWorkspaceFileHandoff, type WorkspaceFileInput } from './task-handoff.js';
+import { appendTaskHandoffReferences, captureTaskHandoff, captureWorkspaceFileHandoff, type WorkspaceFileInput } from './task-handoff.js';
 import { TaskRepository } from './task-repository.js';
 import { bindTaskVerification, mcpDelegatedRunPrincipal, TaskRunRepository } from './task-run-repository.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
@@ -111,6 +111,7 @@ export class TaskApplicationService {
     linkRunningOriginInput?: boolean;
     subscriptionReview?: boolean;
     resultPolicy?: TaskResultPolicy;
+    workerCapabilities?: WorkerCapabilities;
     workspaceHandoff?: { prompt: string; files: readonly WorkspaceFileInput[] };
   }): TaskApplicationResult {
     const existing = this.#tasks.getByIdempotencyKey(input.idempotencyKey);
@@ -127,7 +128,8 @@ export class TaskApplicationService {
         throw new Error('Allocation requires an origin and no preselected executor');
       }
       const resolvedAllocateAgentId = input.activation.mode === 'allocate'
-        ? resolveDelegatedAgentId(input.activation.requirements?.requestedAgentId)
+        ? resolveDelegatedAgentId(input.activation.requirements.requestedAgentId, input.projectId,
+          input.activation.requirements, options?.workerCapabilities)
         : undefined;
       const task = this.#tasks.create({
         idempotencyKey: input.idempotencyKey,
@@ -172,6 +174,11 @@ export class TaskApplicationService {
         this.#context.add({ taskId: task.id, ...edge, createdBy: actor });
       }
       if (input.originConversationId && input.activation.mode === 'allocate') {
+        const { requiredTools, requiredSkills } = input.activation.requirements;
+        if (requiredTools?.length || requiredSkills?.length) {
+          this.#context.add({ taskId: task.id, targetKind: 'source', targetId: 'worker_requirements',
+            role: 'constraint', pinned: true, metadata: { kind: 'worker_requirements', requiredSkills, requiredTools }, createdBy: actor });
+        }
         captureTaskHandoff(task.id, input.originConversationId, input.body ?? input.contract.objective);
       } else if (options?.workspaceHandoff?.files.length) {
         captureWorkspaceFileHandoff(task.id, options.workspaceHandoff.prompt, options.workspaceHandoff.files);
@@ -318,7 +325,7 @@ export class TaskApplicationService {
       this.#conversations.supersedeExecutionSessionAndResetState(task.id, now, db);
       this.#tasks.authorizeAutomaticPhase(task.id, db);
       this.#deliveries.markTaskRepliesStale(task.id, db);
-      const agentId = current.delegateAgentId ?? resolveDelegatedAgentId();
+      const agentId = resolveDelegatedAgentId(current.delegateAgentId, current.projectId);
       const started = this.start(task.id, current.version, { kind: 'agent', agentId }, {
         idempotencyKey: `revision-start:${input.idempotencyKey}`,
         actor,
@@ -354,8 +361,8 @@ export class TaskApplicationService {
     if (!task || !this.#origins.owns(task.id, input.conversationId)) {
       return { ok: false, reason: 'not_found' };
     }
-    const instruction = input.instruction?.trim() ?? '';
-    if ((!instruction && !input.sourceRefs?.length) || instruction.length > 8000 || !input.idempotencyKey.trim()) {
+    const instruction = input.instruction?.trim() || (input.sourceRefs?.length ? 'Read the additional selected task inputs in the current handoff.' : '');
+    if (!instruction || instruction.length > 8000 || !input.idempotencyKey.trim()) {
       throw new Error('Follow-up requires a bounded instruction and idempotency key');
     }
     const hash = requestHash(input);
@@ -403,11 +410,16 @@ export class TaskApplicationService {
         };
       };
 
+      if (activeRun && input.requestedAgentId && resolveDelegatedAgentId(input.requestedAgentId) !== activeRun.executorRef.agentId) {
+        throw new Error('A running task cannot switch workers');
+      }
+      if (activeRun && input.sourceRefs?.length) appendTaskHandoffReferences(task.id, input.conversationId, input.sourceRefs);
       // 1. Active waits: respect non-bypassable host gates; auto-unblock collaboration/input/paused/decision waits.
       let appendedBoardEntry = false;
       if (waits.length > 0 && instruction) {
         const gateWaits = waits.filter(
-          w => w.condition.type === 'connection' || w.kind === 'approval' || w.kind === 'dependency',
+          w => w.condition.type === 'connection' || w.kind === 'approval' || w.kind === 'dependency'
+            || (!input.instruction?.trim() && ['run_decision', 'allocation_review'].includes(String(w.condition.type))),
         );
         const resolvableWaits = waits.filter(w => !gateWaits.includes(w));
         if (gateWaits.length > 0 && resolvableWaits.length === 0) {
@@ -509,7 +521,7 @@ export class TaskApplicationService {
         if (input.sourceRefs?.length) {
           captureTaskHandoff(task.id, input.conversationId, updated.body ?? task.title, input.sourceRefs);
         }
-        const resolvedAgentId = resolveDelegatedAgentId(input.requestedAgentId ?? updated.delegateAgentId);
+        const resolvedAgentId = resolveDelegatedAgentId(input.requestedAgentId ?? updated.delegateAgentId, updated.projectId);
         this.#tasks.authorizeAutomaticPhase(task.id, db);
         const started = this.start(task.id, updated.version, { kind: 'agent', agentId: resolvedAgentId }, {
           idempotencyKey: `follow-up-start:${input.idempotencyKey}`,
@@ -594,9 +606,8 @@ export class TaskApplicationService {
           if (!refs.some(item => item.kind === ref.kind && item.sourceId === ref.sourceId)) refs.push(ref);
         }
       }
-      if (refs.length <= 51) {
-        captureTaskHandoff(task.id, input.conversationId, nextBrief, refs.length ? refs : undefined);
-      }
+      if (refs.length > 56) throw new Error('Too many task sources');
+      captureTaskHandoff(task.id, input.conversationId, nextBrief, refs.length ? refs : undefined);
 
       this.#deliveries.markTaskRepliesStale(task.id, db);
 
@@ -653,7 +664,7 @@ export class TaskApplicationService {
       // Fallback when prior session was deleted or user requested switching to another Specialist.
       const now = Date.now();
       conversations.supersedeExecutionSessionAndResetState(task.id, now, db);
-      const nextAgentId = resolveDelegatedAgentId(input.requestedAgentId ?? current.delegateAgentId);
+      const nextAgentId = resolveDelegatedAgentId(input.requestedAgentId ?? current.delegateAgentId, current.projectId);
       const started = this.start(task.id, current.version, { kind: 'agent', agentId: nextAgentId }, {
         idempotencyKey: `follow-up-realloc:${input.idempotencyKey}`,
         actor,
@@ -726,7 +737,7 @@ export class TaskApplicationService {
             result = { ok: false, reason: 'invalid_transition', model };
             break;
           }
-          const agentId = task.delegateAgentId ?? resolveDelegatedAgentId();
+          const agentId = resolveDelegatedAgentId(task.delegateAgentId, task.projectId);
           result = this.start(task.id, task.version, { kind: 'agent', agentId }, {
             idempotencyKey: input.idempotencyKey,
             actor,

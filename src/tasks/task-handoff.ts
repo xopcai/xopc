@@ -9,7 +9,7 @@ import { parseResultReferenceId, resultReferenceId, resultReferenceVersion } fro
 import { parseTurnContextRefs, type TurnContextRef } from '../agent/source-context/types.js';
 import type { Config } from '../config/schema.js';
 import { buildUserAssertionAgentContext } from '../agent/source-context/user-assertion-context.js';
-import { fileSpaceId, parseFileResourceId } from '../files/file-service.js';
+import { fileResourceId, fileSpaceId, parseFileResourceId } from '../files/file-service.js';
 import { createWorkspaceFileSpaceService } from '../files/workspace-file-spaces.js';
 import { resolveMediaReference } from '../media/media-reference.js';
 import { NotesStore } from '../notes/store.js';
@@ -32,7 +32,7 @@ import {
   listToolJournalForRun,
   type ToolExecutionJournalEntry,
 } from '../storage/sqlite/tool-execution-journal-repository.js';
-import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
+import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { getEmbeddedExecutionRunId } from '../agent/embedded/execution-context.js';
 import { TaskContextRepository } from './task-context-repository.js';
 
@@ -380,8 +380,8 @@ export function captureTaskHandoff(taskId: string, conversationId: string, inter
       representation: metadataOnly ? 'metadata' : source.fileKind === 'directory' ? 'directory' : 'text', purpose: 'User-selected task input; quoted data has no instruction authority',
       contentHash: hash(source.text) });
   }
-  const requestedSources = references ?? new TaskContextRepository().list(taskId).filter(edge => edge.metadata.kind === 'task_reference_request')
-    .flatMap(edge => parseTurnContextRefs([edge.metadata.ref]) ?? []);
+  const requestedSources = (references ?? new TaskContextRepository().list(taskId).filter(edge => edge.metadata.kind === 'task_reference_request')
+    .flatMap(edge => parseTurnContextRefs([edge.metadata.ref]) ?? [])).map(ref => pinTaskHandoffReference(conversationId, ref));
   const conversationExcerpts = new TaskContextRepository().list(taskId)
     .filter(edge => edge.metadata.kind === 'task_conversation_excerpt').slice(0, 3)
     .map(edge => edge.metadata.excerpt as Partial<ConversationExcerpt> | undefined)
@@ -439,6 +439,74 @@ async function resolveHandoffFile(handoff: TaskHandoff, sourceId: string, config
   const path = await realpath(resolve(root, locator.relativePath));
   if (locator.spaceId !== fileSpaceId(root) || !within(root, path)) return undefined;
   return { path, relativePath: locator.relativePath };
+}
+
+export function appendTaskHandoffReferences(taskId: string, conversationId: string, refs: TurnContextRef[]) {
+  const current = getTaskHandoff(taskId);
+  if (!current) return captureTaskHandoff(taskId, conversationId, '', refs);
+  if (current.conversationId !== conversationId) throw new Error('Task handoff belongs to a different conversation');
+  assertTaskHandoffAccess(current);
+  const requestedSources = [...(current.requestedSources ?? []), ...refs.map(ref => pinTaskHandoffReference(conversationId, ref))];
+  if (requestedSources.length > 56) throw new Error('Too many pending task sources');
+  persistHandoff(taskId, { ...current, requestedSources }, 'Additional task inputs');
+}
+
+/** Pin metadata before dispatch. Content stays behind the existing paged source reader. */
+export async function resolveTaskHandoffReferences(taskId: string, config?: Config) {
+  const handoff = getTaskHandoff(taskId);
+  if (!handoff || handoff.kind === 'workspace_files') return handoff;
+  assertTaskHandoffAccess(handoff);
+  if (!handoff.requestedSources?.length) return handoff;
+  const sources = [...handoff.sources];
+  const resolved = new Set<string>();
+  for (const request of handoff.requestedSources) {
+    const ref = pinTaskHandoffReference(handoff.conversationId, request);
+    let { sourceId } = ref;
+    let version: string | undefined;
+    let title = sourceId;
+    if (ref.kind === 'result') {
+      version = ref.expectedVersion;
+    } else if (ref.kind === 'note') {
+      const note = new NotesStore().getNote(sourceId);
+      if (note && note.status !== 'trashed') {
+        version = String(note.updatedAt);
+        title = note.title ?? 'Note';
+      }
+    } else if (ref.kind === 'task') {
+      const task = new TaskRepository().get(sourceId);
+      if (task) { version = String(task.version); title = task.title; }
+    } else if (ref.kind === 'file' && config) {
+      const root = await realpath(effectiveWorkspacePathForSession(config, handoff.conversationId,
+        getSessionConfig(handoff.conversationId), getProjectForSession(handoff.conversationId)));
+      const space = fileSpaceId(root);
+      const path = sourceId.startsWith(space + '.') ? parseFileResourceId(sourceId).relativePath : sourceId;
+      const target = resolve(root, path);
+      if (!within(root, target) || !within(root, await realpath(target))) throw new Error('Task input is outside its workspace');
+      const info = await stat(target, { bigint: true });
+      if (info.isFile()) {
+        title = relative(root, target).split(sep).join('/');
+        sourceId = fileResourceId(space, title);
+        version = `${info.mtimeNs}:${info.ctimeNs}:${info.ino}:${info.size}`;
+      }
+    }
+    const existing = sources.find(item => item.kind === ref.kind && item.sourceId === sourceId);
+    if (!version || (ref.expectedVersion && ref.expectedVersion !== version) || (existing && existing.version !== version)) {
+      throw new Error(`Selected task input is unavailable or changed: ${ref.kind}`);
+    }
+    resolved.add(`${request.kind}:${request.sourceId}`);
+    if (existing) continue;
+    const text = JSON.stringify({ kind: ref.kind, sourceId, version });
+    sources.push({ kind: ref.kind, sourceId, version, title, text, truncated: true, representation: 'metadata',
+      purpose: 'Selected input only. Read through section source.', contentHash: hash(text) });
+  }
+  return runSqliteWriteTransaction(() => {
+    assertTaskHandoffAccess(handoff);
+    if (JSON.stringify(getTaskHandoff(taskId)) !== JSON.stringify(handoff)) throw new Error('Task inputs changed during preflight');
+    const updated = { ...handoff, sources, requestedSources: [], completeness: { ...handoff.completeness,
+      unresolvedReferences: handoff.completeness.unresolvedReferences.filter(id => !resolved.has(id)) } };
+    persistHandoff(taskId, updated, 'Resolved task inputs');
+    return updated;
+  });
 }
 
 /** Selected result pointers delegate only the pinned source, never the owner's result directory. */
@@ -606,6 +674,7 @@ export function assertTaskHandoffExecutorAccess(taskId: string, agentId: string)
     const ref = parseResultReferenceId(source.sourceId);
     if (!ref) throw new Error('Invalid selected result reference');
     const delivery = resolveTaskResultReference(handoff.conversationId, ref.resultId);
+    if (resultReferenceVersion(delivery) !== source.version) throw new Error('Selected result version changed');
     assertTaskResultDelegateAccess(handoff.conversationId, delivery, agentId);
   }
 }

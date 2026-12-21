@@ -85,9 +85,42 @@ export class TaskResultDeliveryRepository {
     });
   }
 
+  selection(runId: string, epoch: number, selected: boolean, hostArtifact?: { id: string; sha256?: string }) {
+    const rows = getSqliteDatabase().prepare(`SELECT outcome_json FROM task_run_outcomes
+      WHERE task_run_id = ? AND assignment_epoch = ? ORDER BY created_at DESC, rowid DESC LIMIT 100`)
+      .all(runId, epoch) as Array<{ outcome_json: string }>;
+    const outcomes = rows.map(row => TurnOutcomeSchema.parse(JSON.parse(row.outcome_json)))
+      .filter(outcome => outcome.status !== 'failed');
+    const latest = outcomes[0];
+    const manifest = outcomes.find(outcome => outcome.research?.finalArtifactIds !== undefined)?.research;
+    const ids = hostArtifact ? [hostArtifact.id] : manifest?.finalArtifactIds;
+    const files = new Map<string, TurnOutcomeDeliverable>();
+    // Without an explicit manifest, use the final publication turn.
+    const candidates = selected && !ids
+      ? outcomes.filter(outcome => outcome.deliverables.length).slice(0, 1)
+      : outcomes;
+    const published = (ids ? candidates : candidates.toReversed()).flatMap(outcome => outcome.deliverables);
+    const requested = ids ? ids.map(id => published.find(item => item.artifactId === id)) : published;
+    let incomplete = false;
+    for (const item of requested) {
+      if (!item || (hostArtifact?.sha256 && item.sha256 !== hostArtifact.sha256)
+        || ((selected || ids) && (item.availability !== 'available'
+          || (item.location !== 'artifact_store' && item.location !== 'external_host')))) {
+        incomplete = true;
+        continue;
+      }
+      const key = item.sourceFileId ?? item.artifactId;
+      if (!ids || !files.has(key)) files.set(key, item);
+    }
+    const deliverables = [...files.values()].slice(0, 50);
+    return { latest, deliverables, incomplete: incomplete || files.size > 50
+      || deliverables.some(item => item.availability !== 'available'),
+      finalText: (manifest ?? latest?.research)?.finalText?.trim() };
+  }
+
   /** Called inside the run completion transaction, after stale receipts are rejected. */
   enqueue(runId: string, summary: string, status: 'succeeded' | 'failed', resultText?: string,
-    _hostArtifact?: { id: string; sha256?: string }, incompleteWorkspace = false): boolean {
+    hostArtifact?: { id: string; sha256?: string }, incompleteRun = false): boolean {
     const db = getSqliteDatabase();
     const run = new TaskRunRepository().get(runId);
     if (!run || run.parentRunId) return false;
@@ -99,13 +132,11 @@ export class TaskResultDeliveryRepository {
         conversation_id: string; origin_transcript_id: string; request_input_id: string | null; title: string;
       } | undefined;
     if (!origin?.origin_transcript_id) return false;
-    const rows = db.prepare(`SELECT outcome_json FROM task_run_outcomes
-      WHERE task_run_id = ? AND assignment_epoch = ? ORDER BY created_at, rowid LIMIT 100`)
-      .all(runId, state.assignmentEpoch) as Array<{ outcome_json: string }>;
-    const outcomes = rows.map(row => TurnOutcomeSchema.parse(JSON.parse(row.outcome_json)));
     const task = new TaskRepository().require(run.taskId);
+    const selection = this.selection(runId, state.assignmentEpoch, task.contract?.resultPolicy === 'selected', hostArtifact);
+    const { deliverables } = selection;
     const rawText = resultText?.trim() && resultText.trim() !== 'NO_REPLY' ? resultText.trim() : undefined;
-    const latest = outcomes.at(-1) ?? (rawText && status === 'succeeded'
+    const latest = selection.latest ?? (rawText && status === 'succeeded'
       ? TurnOutcomeSchema.parse({
           version: 1,
           outcomeId: `inline:${runId}`,
@@ -120,13 +151,6 @@ export class TaskResultDeliveryRepository {
       : undefined);
     if (!latest) return false;
 
-    const artifacts = new Map<string, TurnOutcome['deliverables'][number]>();
-    for (const outcome of outcomes) {
-      for (const item of outcome.deliverables) {
-        artifacts.set(item.sourceFileId ?? item.artifactId, item);
-      }
-    }
-    const deliverables = [...artifacts.values()].slice(-50);
     const unpublishedFile = Boolean(rawText && hasTaskResultFileLinks(rawText)
       && !deliverables.some(item => item.availability === 'available'));
     const candidate = rawText ? sanitizeTaskResultFileLinks(rawText) : undefined;
@@ -139,13 +163,8 @@ export class TaskResultDeliveryRepository {
       evidence: [],
       changeSet: undefined,
       summary,
-      status: incompleteWorkspace
-        ? 'partial'
-        : latest.status === 'failed'
-          ? 'failed'
-          : status === 'failed' || latest.status === 'partial' || unpublishedFile || deliverables.some(item => item.availability !== 'available')
-            ? 'partial'
-            : 'succeeded',
+      status: incompleteRun || selection.incomplete || status === 'failed' || latest.status === 'partial' || unpublishedFile
+        ? 'partial' : 'succeeded',
     };
 
     const now = Date.now();

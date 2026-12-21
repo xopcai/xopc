@@ -110,9 +110,29 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
   });
 
   it('resolves delegated executors synchronously without any Router LLM round-trip', () => {
+    const catalog = new AgentCatalogRepository();
+    expect(resolveDelegatedAgentId()).toBe('coder');
+    expect(() => resolveDelegatedAgentId('main')).toThrow(/not ready/);
+    catalog.markProvisioned('main');
     expect(resolveDelegatedAgentId()).toBe('main');
+    catalog.setDefault('coder', catalog.getSettings().revision);
+    expect(resolveDelegatedAgentId()).toBe('coder');
+    getSqliteDatabase().exec(`INSERT INTO projects (project_id,name,slug,default_agent_id,created_at,updated_at)
+      VALUES ('p','p','p','main',1,1)`);
+    expect(resolveDelegatedAgentId(undefined, 'p')).toBe('main');
+    expect(resolveDelegatedAgentId('coder', 'p')).toBe('coder');
+    expect(() => resolveDelegatedAgentId('missing')).toThrow(/Unknown/);
+    expect(() => resolveDelegatedAgentId(ownerAgentId)).toThrow(/not ready/);
+    const caps = { getAgentToolAvailability: (id: string) => ({ state: id === 'main' ? 'verified' : 'blocked' }) };
+    expect(resolveDelegatedAgentId(undefined, undefined, { requiredTools: ['read_file'] }, caps)).toBe('main');
+    expect(() => resolveDelegatedAgentId('coder', undefined, { requiredTools: ['read_file'] }, caps)).toThrow(/read_file/);
+    expect(() => resolveDelegatedAgentId('coder', undefined, { requiredSkills: ['audit'] }, caps)).toThrow(/audit/);
     expect(resolveDelegatedAgentId('coder')).toBe('coder');
     expect(resolveDelegatedAgentId('Code Specialist')).toBe('coder');
+    catalog.create({ id: 'other', profile: { name: 'Code Specialist' } }, { ready: true });
+    expect(() => resolveDelegatedAgentId('code specialist')).toThrow(/ambiguous/);
+    catalog.create({ id: 'disabled', enabled: false }, { ready: true });
+    expect(() => resolveDelegatedAgentId('disabled')).toThrow(/disabled/);
   });
 
   it('runs ephemeral personal submits quietly without task card, routine allocation noise, or Router LLM', async () => {

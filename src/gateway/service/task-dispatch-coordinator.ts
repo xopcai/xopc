@@ -27,6 +27,8 @@ import { TaskMainUpdateDecisionService } from '../../tasks/task-main-update-deci
 import { TaskMainUpdateDelivery } from '../../tasks/task-main-update-delivery.js';
 import { submitAndConfirmTaskMainUpdate } from '../../tasks/task-main-update-input.js';
 import { TaskResultDeliveryService } from '../../tasks/task-result-delivery-service.js';
+import { resolveTaskHandoffReferences, assertTaskHandoffExecutorAccess } from '../../tasks/task-handoff.js';
+import { validateTaskWorker } from '../../tasks/task-agent-resolution.js';
 import { TaskRunDispatcher } from '../../tasks/task-run-dispatcher.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
 import { TaskSignalService } from '../../tasks/task-signal-service.js';
@@ -155,6 +157,12 @@ export function createGatewayTaskRunDispatcher(deps: GatewayTaskRunDispatcherDep
     ensureSession: async (taskId, runId, requestedAgentId) =>
       (await deps.ensureTaskConversation(taskId, { runId, requestedAgentId })).conversationId,
     preflightModel: (conversationId) => deps.getAgentService().preflightTaskModel(conversationId),
+    validateExecutor: async (taskId, agentId) => {
+      if (!agentId) throw new Error('No task worker selected');
+      await resolveTaskHandoffReferences(taskId, deps.getConfig());
+      validateTaskWorker(taskId, agentId, new TaskRepository().require(taskId).projectId, deps.getAgentService());
+      assertTaskHandoffExecutorAccess(taskId, agentId);
+    },
     runAgent: async (runId, conversationId, message) => {
       const clientMessageId = new TaskRunRepository().nextAgentInputClientMessageId(runId);
       const session = await deps.sessionIndex.getSessionMetadata(conversationId);

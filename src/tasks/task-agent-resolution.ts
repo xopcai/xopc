@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 
+import type { SpecialistTaskRequirements } from '@xopcai/gateway-contract';
+
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
-import { resolveDefaultAgentId } from '../agent/agent-scope.js';
+import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
+import { TaskContextRepository } from './task-context-repository.js';
 
 function isPersonalAgentId(id: string): boolean {
   return id.startsWith('assistant-') || id.startsWith('personal-');
@@ -23,42 +26,64 @@ export function selectionRequestHash(value: unknown): string {
   return createHash('sha256').update(canonicalJson(value)).digest('hex');
 }
 
-/**
- * Resolve the target worker agent synchronously without an async allocation queue.
- * Preference order: explicit requestedAgentId (exact id or unique case-insensitive id/name) ->
- * 'main' -> default configured agent -> first enabled non-personal agent -> 'main'.
- */
-export function resolveDelegatedAgentId(requestedAgentId?: string): string {
+type Requirements = Pick<SpecialistTaskRequirements, 'requiredSkills' | 'requiredTools'>;
+
+export interface WorkerCapabilities {
+  getAgentToolAvailability?: (agentId: string, tool: string) => { state: string };
+  getAgentSkillAvailability?: (agentId: string, projectId?: string) => {
+    skills: Array<{ name: string; availableForCurrentAgent: boolean }>;
+  };
+}
+
+function missingCapability(id: string, requirements: Requirements, capabilities: WorkerCapabilities, projectId?: string) {
+  for (const tool of requirements.requiredTools ?? []) {
+    if (capabilities.getAgentToolAvailability?.(id, tool).state !== 'verified') return `tool ${tool}`;
+  }
+  if (requirements.requiredSkills?.length) {
+    const skills = capabilities.getAgentSkillAvailability?.(id, projectId).skills;
+    for (const name of requirements.requiredSkills) {
+      if (!skills?.some(skill => skill.name.toLowerCase() === name.toLowerCase() && skill.availableForCurrentAgent)) return `Skill ${name}`;
+    }
+  }
+  return undefined;
+}
+
+export function resolveDelegatedAgentId(requestedAgentId?: string, projectId?: string,
+  requirements: Requirements = {}, capabilities?: WorkerCapabilities): string {
+  const catalog = new AgentCatalogRepository();
+  const agents = catalog.list();
   const requested = requestedAgentId?.trim();
-  let enabled: ReturnType<AgentCatalogRepository['list']>;
-  try {
-    enabled = new AgentCatalogRepository()
-      .list()
-      .filter((agent) => agent.enabled !== false && !isPersonalAgentId(agent.id));
-  } catch {
-    return requested || 'main';
-  }
-  const ready = enabled.filter((agent) => agent.provisioningState === 'ready');
-  const pool = ready.length > 0 ? ready : enabled;
-
+  const ready = (agent: typeof agents[number]) => agent.enabled !== false && agent.provisioningState === 'ready'
+    && !isPersonalAgentId(agent.id);
+  const missing = (id: string) => capabilities && missingCapability(id, requirements, capabilities, projectId);
   if (requested) {
-    const exact = pool.find((agent) => agent.id === requested) ?? enabled.find((agent) => agent.id === requested);
-    if (exact) return exact.id;
-    const lowered = requested.toLowerCase();
-    const matched = pool.filter(
-      (agent) => agent.id.toLowerCase() === lowered || agent.profile?.name?.trim().toLowerCase() === lowered,
-    );
-    if (matched.length === 1) return matched[0]!.id;
+    const name = requested.toLowerCase();
+    const exact = agents.find(agent => agent.id === requested);
+    const matches = exact ? [exact] : agents.filter(agent => agent.id.toLowerCase() === name
+      || agent.profile?.name?.trim().toLowerCase() === name);
+    if (matches.length !== 1) throw new Error(`Unknown or ambiguous worker: ${requested}`);
+    const agent = matches[0]!;
+    if (!ready(agent)) throw new Error(`Worker is disabled or not ready: ${requested}`);
+    const gap = missing(agent.id);
+    if (gap) throw new Error(`Worker ${agent.id} lacks required ${gap}`);
+    return agent.id;
   }
+  const projectDefault = projectId && getSqliteDatabase().prepare('SELECT default_agent_id FROM projects WHERE project_id = ?')
+    .get(projectId)?.default_agent_id;
+  const pool = agents.filter(ready);
+  if (pool.length) {
+    const order = new Set([projectDefault, catalog.getSettings().defaultAgentId, 'main', ...pool.map(agent => agent.id)]);
+    for (const id of order) {
+      if (typeof id === 'string' && pool.some(agent => agent.id === id) && !missing(id)) return id;
+    }
+  }
+  throw new Error('No ready worker meets the task requirements');
+}
 
-  const main = enabled.find((agent) => agent.id === 'main');
-  if (main) return main.id;
-
-  try {
-    const fallbackDefault = resolveDefaultAgentId();
-    const defaultAgent = pool.find((agent) => agent.id === fallbackDefault);
-    if (defaultAgent) return defaultAgent.id;
-  } catch { /* Fall back when catalog settings are not initialized in minimal tests. */ }
-
-  return pool[0]?.id ?? 'main';
+export function validateTaskWorker(taskId: string, id: string, projectId: string | undefined, capabilities: WorkerCapabilities) {
+  const agent = new AgentCatalogRepository().get(id);
+  if (!agent || agent.enabled === false || agent.provisioningState !== 'ready') throw new Error(`Worker is unavailable: ${id}`);
+  const edge = new TaskContextRepository().list(taskId).find(item => item.metadata.kind === 'worker_requirements');
+  const gap = missingCapability(id, edge?.metadata ?? {}, capabilities, projectId);
+  if (gap) throw new Error(`Worker ${id} lacks required ${gap}`);
 }

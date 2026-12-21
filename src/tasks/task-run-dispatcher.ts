@@ -33,7 +33,7 @@ export class TaskRunDispatcher {
     workerId: string;
     maxConcurrency?: number;
     ensureSession: (taskId: string, runId: string, agentId?: string) => Promise<string>;
-    validateExecutor?: (taskId: string, agentId?: string) => void;
+    validateExecutor?: (taskId: string, agentId?: string) => void | Promise<void>;
     preflightModel?: (conversationId: string) => Promise<void>;
     runAgent: (runId: string, conversationId: string, message: string) => Promise<void>;
   }) {}
@@ -119,6 +119,7 @@ export class TaskRunDispatcher {
             receipt: { status: 'cancelled', summary, changes: [], evidence: [],
               verification: { status: 'unverified', checks: [] }, remainingWork: [], needsUser: false } });
         };
+        let validatingExecutor = false;
         try {
           const executableRun = run.status === 'waiting'
             ? this.#runs.setStatus({
@@ -162,13 +163,16 @@ export class TaskRunDispatcher {
           try {
             await this.deps.preflightModel?.(conversationId);
             if (this.#stopped) return;
+            validatingExecutor = true;
+            await this.deps.validateExecutor?.(task.id, agentId);
+            validatingExecutor = false;
+            if (this.#stopped) return;
             const current = this.#runs.get(run.id);
             if (current?.version !== executableRun.version || current.leaseOwner !== workerId) continue;
             if (this.#tasks.get(task.id)?.latestContractVersion !== run.contractVersion) {
               retireSuperseded(current.version);
               continue;
             }
-            this.deps.validateExecutor?.(task.id, agentId);
             await this.deps.runAgent(run.id, conversationId,
               buildTaskRunMessage(task.contract?.objective ?? task.title, run.trigger, task.body, task.id));
           } finally {
@@ -187,19 +191,19 @@ export class TaskRunDispatcher {
           // Preserve the leased run for restart reconciliation after shutdown.
           if (this.#stopped) return;
           const current = this.#runs.get(run.id);
-          if (current?.status === 'waiting' && current.policySnapshot?.continuation && !(error instanceof TaskModelPreflightError)) continue;
+          if (current?.status === 'waiting' && current.policySnapshot?.continuation && !validatingExecutor && !(error instanceof TaskModelPreflightError)) continue;
           if (current?.leaseOwner === workerId && ['queued', 'running', 'waiting', 'verifying'].includes(current.status)) {
             if (error instanceof TaskModelPreflightError && this.#tasks.get(task.id)?.latestContractVersion !== run.contractVersion) {
               retireSuperseded(current.version);
               continue;
             }
             const preflight = error instanceof TaskModelPreflightError ? error : undefined;
-            const code = preflight?.code ?? 'dispatch_failed';
+            const code = preflight?.code ?? (validatingExecutor ? 'executor_preflight_failed' : 'dispatch_failed');
             const diagnostic = error instanceof Error ? error.message : String(error);
             const summary = preflight ? JSON.stringify({
               kind: code, code, provider: preflight.provider, modelRef: preflight.modelRef,
               deepLink: '/settings/capabilities/models', message: diagnostic,
-            }) : zh ? '任务执行调度失败' : 'TaskRun dispatch failed';
+            }) : validatingExecutor ? diagnostic : zh ? '任务执行调度失败' : 'TaskRun dispatch failed';
             this.#application.completeRun({
               runId: current.id,
               expectedRunVersion: current.version,
@@ -214,7 +218,9 @@ export class TaskRunDispatcher {
                 remainingWork: [task.contract?.objective ?? task.title],
                 needsUser: false,
                 completionVerdict: 'not_achieved',
-                failure: { code, phase: preflight ? 'preflight' : 'dispatch', recoveryAction: preflight
+                failure: { code, phase: preflight || validatingExecutor ? 'preflight' : 'dispatch', recoveryAction: validatingExecutor
+                  ? zh ? '检查执行者能力和资料权限后重试' : 'Check worker capabilities and selected inputs before retrying'
+                  : preflight
                   ? zh ? '在模型设置中检查执行模型及凭证后重试' : 'Check the execution model and its credentials in Model Settings, then retry'
                   : zh ? '重试任务执行' : 'Retry the task run' },
               },

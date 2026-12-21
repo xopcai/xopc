@@ -85,6 +85,17 @@ describe('TaskRunDispatcher', () => {
     expect(runAgent).toHaveBeenCalledTimes(2);
   });
 
+  it('stops before worker input when asynchronous source validation fails', async () => {
+    const runId = queue('unavailable-input');
+    const runAgent = vi.fn(async () => {});
+    const dispatcher = new TaskRunDispatcher({ workerId: 'check', ensureSession: async () => 'execution-session',
+      validateExecutor: async () => { throw new Error('Input version changed'); }, runAgent });
+    await dispatcher.drain();
+    dispatcher.stop();
+    expect(runAgent).not.toHaveBeenCalled();
+    expect(new TaskRunRepository().getReceipt(runId)?.failure).toMatchObject({ code: 'executor_preflight_failed', phase: 'preflight' });
+  });
+
   it('records missing credentials before submitting an Agent input', async () => {
     const runId = queue('missing-credential', 'zh');
     const preflightModel = vi.fn(async () => { throw new TaskModelPreflightError('provider_setup_required', 'fixture/model', 'fixture'); });

@@ -22,6 +22,7 @@ import { TaskRunCoordinator } from '../../task-run-coordinator.js';
 import { buildSessionContextForLlm } from '../../../session/session-context-for-llm.js';
 import { appendTranscriptEntry, loadTranscriptRowsForSession } from '../../../storage/sqlite/transcript-repository.js';
 import { TaskResultDeliveryService } from '../../task-result-delivery-service.js';
+import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 import { assistantAgentId } from '../../../assistant/repository.js';
 import { extractResult } from '../result-extraction.js';
 import { listTaskResults, readTaskResult, resolveTaskResultReference } from '../result-reader.js';
@@ -123,6 +124,7 @@ describe('Personal result continuity', () => {
   }, 15000);
 
   it('returns the displayed result baseline for an implicit follow-up even with other open work', async () => {
+    seedTestAgentCatalog({ agents: [{ id: 'worker' }] });
     const prior = await result('Retained report');
     const tool = createDelegateTaskTool({ getCurrentConversationId: () => prior.conversationId,
       getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });

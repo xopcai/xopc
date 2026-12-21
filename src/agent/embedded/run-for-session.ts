@@ -46,6 +46,8 @@ import { materializeNativeExternalTools } from './external-tool-discovery.js';
 import { promptToolNames, resolveLoadedMcpAvailability } from './tool-availability.js';
 import { getXopcToolMetadata } from './tool-metadata.js';
 import { filterExecutionTools, resolveExecutionToolPolicy } from './execution-tool-policy.js';
+import { TaskRunRepository } from '../../tasks/task-run-repository.js';
+import { TaskRepository } from '../../tasks/task-repository.js';
 import { getTaskContinuation, getTaskExecutionDeadline } from '../../tasks/task-continuation.js';
 import { resolveTaskBudgetPolicyForSession } from '../../tasks/task-budget-policy.js';
 import { resolveTaskOutboxGuardForSession } from '../../tasks/task-outbox-guard.js';
@@ -177,7 +179,10 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
       }
       if (!hasTurn) return result;
 
+      const taskRunId = isXopcDatabaseOpen() && findSessionInputByRunId(conversationId, runId)?.taskRunId;
+      const taskRun = taskRunId ? new TaskRunRepository().get(taskRunId) : undefined;
       outcome = projectTurnOutcome({
+        preferPublished: taskRun && new TaskRepository().getContract(taskRun.taskId, taskRun.contractVersion)?.resultPolicy === 'selected',
         rows,
         turnId: runId,
         runStatus,
