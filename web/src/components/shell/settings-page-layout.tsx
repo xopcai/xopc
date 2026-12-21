@@ -1,12 +1,13 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, Menu, X } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { memo, Suspense, useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 
 import { APP_CHROME_DRAG_CLASS, APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { getShellChromeRuntime, resolveShellChromeLayout } from '@/components/shell/chrome-layout';
 import { useAssistantProfile } from '@/features/assistant/use-assistant-profile';
 import { SettingsScope } from '@/components/shell/settings-scope';
+import { SettingsRouteFallback } from '@/components/shell/route-fallbacks';
 import { SettingsModeToggle } from '@/components/shell/settings-mode-toggle';
 import { SettingsAdvancedSection } from '@/features/settings/settings-advanced-section';
 import { TabIcon } from '@/components/shell/tab-icons';
@@ -347,10 +348,12 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
             <Link to="/settings/overview" className="mt-4 inline-block text-sm text-accent-fg hover:underline">{language === 'zh' ? '返回设置总览' : 'Back to settings overview'}</Link>
           </div>
         ) : null}
-        <div key={location.pathname} hidden={settingsPathBlocked} className="settings-content-enter min-h-full">
-          <SettingsScope tab={activeSettingsTab} />
-          <Outlet />
-        </div>
+        <Suspense fallback={<SettingsRouteFallback />}>
+          <div key={location.pathname} hidden={settingsPathBlocked} className="settings-content-enter min-h-full">
+            <SettingsScope tab={activeSettingsTab} />
+            <Outlet />
+          </div>
+        </Suspense>
       </div>
     </div>
   );

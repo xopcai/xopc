@@ -38,6 +38,7 @@ export function LibrarySectionSwitcher({ active }: { active: LibrarySection }) {
               to={item.to}
               aria-current={selected ? 'page' : undefined}
               onMouseEnter={() => preloadRouteForPath(item.to)}
+              onPointerDown={() => preloadRouteForPath(item.to)}
               onFocus={() => preloadRouteForPath(item.to)}
               className={cn(
                 'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:px-3 sm:text-sm',

@@ -7,6 +7,7 @@ import { VoiceCallProvider } from '@/features/voice/realtime/voice-call-provider
 
 import { GatewayConnectLanding } from '@/components/shell/gateway-connect-landing';
 import { PrimaryAppHeader } from '@/components/shell/primary-app-header';
+import { SecondaryRouteFallback } from '@/components/shell/route-fallbacks';
 import { SidebarColumn } from '@/components/shell/sidebar-column';
 import { RightWorkspace } from '@/features/right-workspace/right-workspace';
 import { WorkspaceOwnerContext } from '@/features/right-workspace/workspace-context';
@@ -58,7 +59,27 @@ import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useSettingsNavigationOrigin } from '@/features/settings/use-settings-navigation-origin';
 
-const WORKBENCH_CANVAS_PATHS = new Set(['/projects', '/tasks', '/tasks/automations', '/space', '/apps', '/local-apps', '/automations']);
+const WORKBENCH_CANVAS_PATHS = new Set([
+  '/projects',
+  '/tasks',
+  '/tasks/automations',
+  '/tasks/calendar',
+  '/space',
+  '/apps',
+  '/local-apps',
+  '/automations',
+  '/calendar',
+]);
+
+function resolvePageTransitionKey(routeKey: string): string {
+  if (routeKey === 'tasks' || routeKey === 'projects' || routeKey === 'automations' || routeKey === 'calendar') {
+    return 'work';
+  }
+  if (routeKey === 'notes' || routeKey === 'space') {
+    return 'library';
+  }
+  return routeKey;
+}
 
 const ProductPreviewModal = lazy(() =>
   import('@/features/chat/product-preview/product-preview-modal').then((m) => ({ default: m.ProductPreviewModal })),
@@ -235,9 +256,11 @@ function AppShellContent() {
     );
   }
 
-  // Key for the content area — changes only on top-level route segment so sub-routes
-  // (e.g. /chat/new → /chat/:key) don't re-trigger the enter animation.
+  // Key for the content area — changes only when moving across top-level domains so
+  // sub-routes and sibling hub tabs (Work: tasks/projects/automations/calendar,
+  // Library: notes/space) don't re-trigger the enter animation or unmount the shell outlet.
   const routeKey = pathname.split('/')[1] || 'root';
+  const pageTransitionKey = resolvePageTransitionKey(routeKey);
   const usesWorkbenchCanvas = routeKey === 'capabilities' || WORKBENCH_CANVAS_PATHS.has(pathname.replace(/\/+$/, '') || '/');
   /** Routes that scroll inside the page (not on this shell wrapper). */
   const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'assistant' || routeKey === 'automations' || routeKey === 'calendar' || routeKey === 'tasks' || routeKey === 'user-model' || routeKey === 'debug' || pathname.startsWith('/projects/');
@@ -311,9 +334,9 @@ function AppShellContent() {
                 routeKey === 'space' && '@container/space-list [&:has(+[data-space-preview-host]>[data-space-preview-expanded])]:invisible @max-[58rem]/space:[&:has(+[data-space-preview-host]>*)]:invisible')} inert={assistantDetailsOverlay} data-app-chat-shell={routeKey === 'chat' || routeKey === 'assistant' ? '' : undefined}>
                 {!isSettingsRoute && !isCompactPopout ? <PrimaryAppHeader /> : null}
                 <main id="app-main-content" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                  {(
+                  <Suspense fallback={<SecondaryRouteFallback />}>
                     <div
-                      key={routeKey}
+                      key={pageTransitionKey}
                       className={cn(
                         'flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden',
                         routeKey !== 'settings' && routeKey !== 'chat' && 'page-enter',
@@ -327,7 +350,7 @@ function AppShellContent() {
                     >
                       <Outlet context={routeKey === 'space' ? spacePreviewHost : undefined} />
                     </div>
-                  )}
+                  </Suspense>
                 </main>
                 <GlobalReadAloudPlayer />
                 {!isSettingsRoute && !isCompactPopout && !pathname.startsWith('/chat') ? <MobilePrimaryNav /> : null}
