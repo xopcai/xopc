@@ -84,3 +84,23 @@ it('keeps connection retries quiet and hides raw diagnostics until recovery is e
   act(() => useGatewayRealtimeStore.setState({ connectionState: 'connected', error: null }));
   expect(container.textContent).toBe('');
 });
+
+it('still offers retry for failed unsent messages when committed turn rollback is unsupported', () => {
+  const retry = vi.fn();
+  const unsent: Message[] = [
+    { role: 'user', content: [{ type: 'text', text: 'aa' }], deliveryStatus: 'failed', clientSubmissionId: 'sub-1' },
+  ];
+  act(() => root.render(<MemoryRouter><MessageList messages={unsent} streaming={false} progress={null}
+    runError="Endpoint connection is not active" reasoningLevel="off" registerListContentRef={() => {}}
+    onRetryUserMessageRound={retry} allowCommittedTurnMutation={false} /></MemoryRouter>));
+  const retryButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === '再次尝试');
+  expect(retryButton).toBeDefined();
+  act(() => retryButton!.click());
+  expect(retry).toHaveBeenCalledWith(0);
+
+  // Committed rounds stay non-retryable when rollback is unsupported.
+  act(() => root.render(<MemoryRouter><MessageList messages={messages} streaming={false} progress={null}
+    runError={outcome.summary} reasoningLevel="off" registerListContentRef={() => {}}
+    onRetryUserMessageRound={retry} allowCommittedTurnMutation={false} /></MemoryRouter>));
+  expect(Array.from(container.querySelectorAll('button')).find(button => button.textContent === '再次尝试')).toBeUndefined();
+});

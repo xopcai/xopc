@@ -6,10 +6,11 @@ import { useSWRConfig } from 'swr';
 import { Button } from '@/components/ui/button';
 import { PopoverSelect, Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useVideoModelSettings, videoSettingsPath } from '@/features/video-generation/api';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
+import useSWR from 'swr';
 
+import { VIDEO_SETTINGS_PATH } from './models-hub-cache';
 import { ModelUseRow, ModelUseService, modelPickerTriggerClassName } from './model-use-layout';
 
 export function VideoModelSettingsPanel({ zh, disabled, onManage }: {
@@ -17,7 +18,7 @@ export function VideoModelSettingsPanel({ zh, disabled, onManage }: {
   disabled?: boolean;
   onManage: (providerId: VideoModelDefinition['provider']) => void;
 }) {
-  const { data, error, mutate } = useVideoModelSettings();
+  const { data, error, mutate } = useSWR<VideoModelSettings>(apiUrl(VIDEO_SETTINGS_PATH), fetchJson<VideoModelSettings>);
   const { mutate: mutateCache } = useSWRConfig();
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -33,7 +34,7 @@ export function VideoModelSettingsPanel({ zh, disabled, onManage }: {
     setSaving(true);
     setSaveError('');
     try {
-      const settings = await fetchJson<VideoModelSettings>(apiUrl(videoSettingsPath), {
+      const settings = await fetchJson<VideoModelSettings>(apiUrl(VIDEO_SETTINGS_PATH), {
         method, body: JSON.stringify(payload),
       });
       await mutate(settings, { revalidate: false });

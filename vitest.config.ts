@@ -25,11 +25,9 @@ const componentTests = [
   'src/local-apps/**/*.{test,spec}.{ts,tsx}',
   'src/notifications/**/*.{test,spec}.{ts,tsx}',
   'src/projects/**/*.{test,spec}.{ts,tsx}',
-  'src/scenes/**/*.{test,spec}.{ts,tsx}',
   'src/session/**/*.{test,spec}.{ts,tsx}',
   'src/storage/**/*.{test,spec}.{ts,tsx}',
   'src/tasks/**/*.{test,spec}.{ts,tsx}',
-  'src/work-discovery/**/*.{test,spec}.{ts,tsx}',
 ];
 
 export default defineConfig({

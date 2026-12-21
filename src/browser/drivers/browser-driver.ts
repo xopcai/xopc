@@ -13,7 +13,6 @@ import type {
   BrowserObserveInput,
   BrowserTabsInput,
   BrowserTarget,
-  BrowserVisual,
   ManagedBrowserTabSummary,
   ManagedDataChannelClientMessage,
   ManagedDataChannelServerMessage,
@@ -22,7 +21,6 @@ import type {
 } from '@xopcai/browser-control-contract';
 import type { BrowserPreviewIce, BrowserPreviewQuality, BrowserPreviewSignal } from '@xopcai/realtime-protocol';
 import type { BrowserActionApproval } from '../browser-approval.js';
-import type { PointTargetInspection } from './point-guard.js';
 
 export type BrowserPrimitiveInput = Exclude<
   BrowserActionInput,
@@ -158,14 +156,6 @@ export interface BrowserDriver {
   previewEndpoint?(sessionId: string): string | undefined;
   getLiveHandle?(sessionId: string): ManagedBrowserLiveHandle | undefined;
   setOverlayStatus?(sessionId: string, status: BrowserOverlayStatus, signal?: AbortSignal): Promise<void>;
-  /** Inspect the real DOM element at viewport coordinates `(x, y)` before dispatching a coordinate/visual click. */
-  inspectPoint?(
-    sessionId: string,
-    x: number,
-    y: number,
-    targetHint?: string,
-    signal?: AbortSignal,
-  ): Promise<PointTargetInspection | undefined>;
   prepareActionApproval?(sessionId: string, input: BrowserPrimitiveInput, observation: BrowserObservation, signal?: AbortSignal): Promise<{
     approval: BrowserActionApproval;
     execute: () => Promise<BrowserControlResult>;

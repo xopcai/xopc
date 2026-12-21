@@ -609,7 +609,7 @@ export function useChatSessionStreaming(deps: {
   }, [fq.stopSession, conversationIdRef, settleStoppedRun]);
 
   const deleteMessageRound = useCallback(
-    (messageIndex: number) => {
+    (messageIndex: number, options?: { failedOnly?: boolean }) => {
       const key = conversationIdRef.current;
       if (!key) return;
       if (sendingRef.current || streamingRef.current) return;
@@ -624,6 +624,7 @@ export function useChatSessionStreaming(deps: {
         store().updateSessionMessages(key, () => updated);
         return;
       }
+      if (options?.failedOnly) return;
 
       const userRoundIndex = userRoundIndexFromUiMessageIndex(messages, messageIndex);
       if (userRoundIndex === null) return;
@@ -643,7 +644,7 @@ export function useChatSessionStreaming(deps: {
   );
 
   const retryUserMessageRound = useCallback(
-    (messageIndex: number) => {
+    (messageIndex: number, options?: { failedOnly?: boolean }) => {
       const key = conversationIdRef.current;
       if (!key) return;
       if (sendingRef.current || streamingRef.current) return;
@@ -651,9 +652,11 @@ export function useChatSessionStreaming(deps: {
       const messages = getSessionMessages(key);
       const msg = messages[messageIndex];
       if (!msg || !isUiUserMessage(msg.role) || msg.pendingSteer) return;
+      const isFailedMessage = msg.deliveryStatus === 'failed';
+      if (options?.failedOnly && !isFailedMessage) return;
       for (let j = messageIndex + 1; j < messages.length; j++) {
         const nextMsg = messages[j];
-        if (nextMsg && isUiUserMessage(nextMsg.role)) return;
+        if (nextMsg && isUiUserMessage(nextMsg.role) && !(isFailedMessage && nextMsg.deliveryStatus === 'failed')) return;
       }
 
       const text = msg.userTurnDocument

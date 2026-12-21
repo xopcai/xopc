@@ -12,7 +12,7 @@ import {
   NOTE_STARTER_KIT_OPTIONS,
   NOTE_TASK_ITEM_OPTIONS,
   serializeNoteMarkdown,
-} from '@xopcai/note-editor-core';
+} from './note-markdown';
 
 import { cn } from '@/lib/cn';
 import type { EditorTextSelection } from '@/components/editor-text-selection';

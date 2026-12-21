@@ -137,53 +137,6 @@ export function resolveAgentAuthProfilesPath(agentId: string): string {
 }
 
 /**
- * Resolve the inbox directory for an agent
- */
-export function resolveInboxDir(agentId: string): string {
-  return join(resolveAgentDir(agentId), 'inbox');
-}
-
-/**
- * Resolve the pending inbox directory
- */
-export function resolveInboxPendingDir(agentId: string): string {
-  return join(resolveInboxDir(agentId), 'pending');
-}
-
-/**
- * Resolve the processed inbox directory
- */
-export function resolveInboxProcessedDir(agentId: string): string {
-  return join(resolveInboxDir(agentId), 'processed');
-}
-
-/**
- * Resolve a specific inbox message path
- */
-export function resolveInboxMessagePath(
-  messageId: string,
-  pending: boolean,
-  agentId: string,
-): string {
-  const dir = pending ? resolveInboxPendingDir(agentId) : resolveInboxProcessedDir(agentId);
-  return join(dir, `${messageId}.json`);
-}
-
-/**
- * Resolve the pid file path
- */
-export function resolvePidPath(agentId: string): string {
-  return join(resolveAgentDir(agentId), FILENAMES.PID);
-}
-
-/**
- * Resolve the status.json path
- */
-export function resolveStatusPath(agentId: string): string {
-  return join(resolveAgentDir(agentId), FILENAMES.STATUS);
-}
-
-/**
  * Resolve the Unix socket path
  */
 export function resolveSocketPath(agentId: string): string {
@@ -221,13 +174,6 @@ export function resolveSkillsDir(): string {
 }
 
 /**
- * Resolve a specific skill path
- */
-export function resolveSkillPath(skillId: string): string {
-  return join(resolveSkillsDir(), skillId, 'SKILL.md');
-}
-
-/**
  * Skills hub lock file (~/.xopc/skills-lock.json): install source + content hash per managed skill id.
  */
 export function resolveSkillsLockPath(): string {
@@ -235,66 +181,10 @@ export function resolveSkillsLockPath(): string {
 }
 
 /**
- * Resolve the logs directory
- */
-export function resolveLogsDir(): string {
-  return process.env[ENV_VARS.LOG_DIR] ?? join(resolveStateDir(), 'logs');
-}
-
-/**
- * Resolve a specific log file path
- */
-export function resolveLogPath(date: string): string {
-  return join(resolveLogsDir(), `xopc-${date}.log`);
-}
-
-/**
  * Resolve the bin directory
  */
 export function resolveBinDir(): string {
   return join(resolveStateDir(), 'bin');
-}
-
-/**
- * Resolve the xopc CLI path
- */
-export function resolveXopcBinPath(): string {
-  return join(resolveBinDir(), 'xopc');
-}
-
-/**
- * Resolve the tools directory
- */
-export function resolveToolsDir(): string {
-  return join(resolveStateDir(), 'tools');
-}
-
-/**
- * Resolve the Node.js tools directory
- */
-export function resolveNodeToolsDir(): string {
-  return join(resolveToolsDir(), 'node');
-}
-
-/**
- * Resolve the current Node.js bin directory
- */
-export function resolveNodeBinDir(): string {
-  return join(resolveNodeToolsDir(), 'current', 'bin');
-}
-
-/**
- * Resolve the node binary path
- */
-export function resolveNodeBinPath(): string {
-  return join(resolveNodeBinDir(), 'node');
-}
-
-/**
- * Resolve the npm binary path
- */
-export function resolveNpmBinPath(): string {
-  return join(resolveNodeBinDir(), 'npm');
 }
 
 /**
@@ -316,13 +206,6 @@ export function resolveWorkspaceStateDir(agentId: string): string {
  */
 export function resolveWorkspaceStatePath(agentId: string): string {
   return join(resolveWorkspaceStateDir(agentId), FILENAMES.WORKSPACE_STATE);
-}
-
-/**
- * Resolve the skills cache file path (internal agent state, under agent dir).
- */
-export function resolveSkillsCachePath(agentId: string): string {
-  return join(resolveAgentDir(agentId), 'state', FILENAMES.SKILLS_CACHE);
 }
 
 /**
@@ -424,31 +307,6 @@ export function resolveBundledSkillsDir(): string | null {
     return null;
   } catch {
     return null;
-  }
-}
-
-/**
- * Resolve the extension SDK source entry path.
- */
-export function resolveExtensionSdkPath(): string {
-  try {
-    const currentFile = fileURLToPath(import.meta.url);
-    const srcDir = dirname(currentFile);
-    const adjacent = join(srcDir, '..', 'extensions', 'sdk', 'index.ts');
-    if (existsSync(adjacent)) {
-      return adjacent;
-    }
-    const fromPackageRoot = join(srcDir, '..', '..', 'src', 'extensions', 'sdk', 'index.ts');
-    if (existsSync(fromPackageRoot)) {
-      return fromPackageRoot;
-    }
-    const cwd = join(process.cwd(), 'src', 'extensions', 'sdk', 'index.ts');
-    if (existsSync(cwd)) {
-      return cwd;
-    }
-    return adjacent;
-  } catch {
-    return join(process.cwd(), 'src', 'extensions', 'sdk', 'index.ts');
   }
 }
 

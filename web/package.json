@@ -58,7 +58,6 @@
     "@xopcai/extension-ui-sdk": "workspace:*",
     "@xopcai/gateway-contract": "workspace:*",
     "@xopcai/markdown-math": "workspace:*",
-    "@xopcai/note-editor-core": "workspace:*",
     "@xopcai/realtime-client": "workspace:*",
     "@xopcai/realtime-protocol": "workspace:*",
     "@xterm/addon-fit": "0.11.0",

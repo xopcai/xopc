@@ -17,16 +17,16 @@ module.exports = {
       name: 'l0-foundation-no-business-or-delivery-imports',
       severity: 'error',
       comment:
-        'L0 Foundation modules (utils, infra, errors, types, i18n, platform, config) must never depend upward on ' +
-        'L2 business orchestration domains (tasks, automations, work-discovery, proactive-hub, home-intelligence, ' +
-        'discussions, projects, space) or L3 delivery surfaces (cli, tui, gateway runtime surfaces).',
+        'L0 Foundation modules (utils, infra, types, i18n, platform, config) must never depend upward on ' +
+        'L2 business orchestration domains (tasks, automations, proactive-hub, projects, space) ' +
+        'or L3 delivery surfaces (cli, tui, gateway runtime surfaces).',
       from: {
-        path: '^src/(utils|infra|errors|types|i18n|platform|config)/',
+        path: '^src/(utils|infra|types|i18n|platform|config)/',
         // Legacy outbox-to-automation event publisher bridge; tracked leaf adapter.
         pathNot: '^src/infra/domain-outbox-dispatcher\\.ts$',
       },
       to: {
-        path: '^src/(tasks/|automations/|work-discovery/|proactive-hub/|home-intelligence/|discussions/|projects/|space/|cli/|tui/|gateway/(server|service|hono|chat-stream|side-chat|heartbeat))',
+        path: '^src/(tasks/|automations/|proactive-hub/|projects/|space/|cli/|tui/|gateway/(server|service|hono|chat-stream|side-chat|heartbeat))',
       },
     },
     {
@@ -76,13 +76,11 @@ module.exports = {
       name: 'task-application-service-uses-repositories',
       severity: 'error',
       comment:
-        'Core domain orchestration services (task-application-service and refactored services in tasks, home-intelligence, ' +
-        'and personal-agent) must access SQLite through typed *-repository.ts modules, never importing sqlite/connection.ts directly.',
+        'Core domain orchestration services (task-application-service and refactored services in tasks) ' +
+        'must access SQLite through typed *-repository.ts modules, never importing sqlite/connection.ts directly.',
       from: {
         path: [
-          '^src/tasks/(task-application-service|task-result-delivery-service|task-deletion-service|task-signal-service|task-allocation-service|task-retry-service)\\.ts$',
-          '^src/home-intelligence/',
-          '^src/personal-agent/',
+          '^src/tasks/(task-application-service|task-result-delivery-service|task-deletion-service|task-signal-service|task-retry-service)\\.ts$',
         ],
         pathNot: '(^|/|-)repository\\.ts$',
       },
@@ -96,13 +94,13 @@ module.exports = {
       severity: 'error',
       comment: 'Notification transport receives domain policy from its host, never loads business runtimes or upgrades.',
       from: { path: '^src/notifications/' },
-      to: { path: '^src/(proactive-hub/|work-discovery/|home-intelligence/|gateway/heartbeat/|storage/sqlite/upgrades/)' },
+      to: { path: '^src/(proactive-hub/|gateway/heartbeat/|storage/sqlite/upgrades/)' },
     },
     {
       name: 'foundation-no-upward-surface-imports',
       severity: 'error',
-      comment: 'Foundation layers (utils, infra, errors, types, i18n, platform, storage, config, session) must never depend upward on delivery surfaces (cli, tui, gateway server/service/routes).',
-      from: { path: '^src/(utils|infra|errors|types|i18n|platform|storage|config|session)/' },
+      comment: 'Foundation layers (utils, infra, types, i18n, platform, storage, config, session) must never depend upward on delivery surfaces (cli, tui, gateway server/service/routes).',
+      from: { path: '^src/(utils|infra|types|i18n|platform|storage|config|session)/' },
       to: { path: '^src/(cli/|tui/|gateway/(server|service|hono|chat-stream|side-chat|heartbeat))' },
     },
     {
@@ -411,21 +409,21 @@ module.exports = {
       name: 'no-tasks-to-proactive-islands',
       severity: 'error',
       comment:
-        'Core task execution (src/tasks/*) must never depend directly on proactive/discovery islands.',
+        'Core task execution (src/tasks/*) must never depend directly on proactive islands.',
       from: { path: '^src/tasks/' },
-      to: { path: '^src/(proactive-hub|work-discovery|home-intelligence)/' },
+      to: { path: '^src/proactive-hub/' },
     },
     {
       name: 'no-memory-layer-to-upper-domains',
       severity: 'error',
       comment:
         'Memory and user-context foundation modules must remain unidirectional and never ' +
-        'depend upward on tasks, personal-agent, proactive-hub, home-intelligence, or gateway.',
+        'depend upward on tasks, proactive-hub, or gateway.',
       from: {
-        path: '^src/(user-context|user-model|knowledge|knowledge-memory|memory-learning|memory-maintenance)/',
+        path: '^src/(user-context|user-model|knowledge|knowledge-memory|memory-learning|memory-store)/',
       },
       to: {
-        path: '^src/(tasks|personal-agent|proactive-hub|home-intelligence|gateway)/',
+        path: '^src/(tasks|proactive-hub|gateway)/',
       },
     },
   ],

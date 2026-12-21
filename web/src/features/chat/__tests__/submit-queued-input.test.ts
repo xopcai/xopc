@@ -102,4 +102,11 @@ describe('durable follow-up submission', () => {
     await expect(submitQueuedInput('conversation', command, () => true)).rejects.toThrow('Queue changed');
     expect(clearPendingSessionCommand).toHaveBeenCalledWith('conversation', 'original');
   });
+  it('clears the pending command when POST fails ambiguously and receipt lookup confirms NOT_RECEIVED', async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(Response.json({ error: 'Gateway timeout' }, { status: 504 }))
+      .mockResolvedValueOnce(Response.json({ error: { code: 'NOT_RECEIVED' } }, { status: 404 }));
+    await expect(submitQueuedInput('conversation', command, () => true)).rejects.toThrow('Gateway timeout');
+    expect(clearPendingSessionCommand).toHaveBeenCalledWith('conversation', 'original');
+  });
 });

@@ -84,28 +84,8 @@ export function preservesAnthropicThinkingSignatures(provider?: string | null): 
   return resolveProviderCapabilities(provider).preserveAnthropicThinkingSignatures;
 }
 
-export function requiresOpenAiCompatibleAnthropicToolPayload(provider?: string | null): boolean {
-  const capabilities = resolveProviderCapabilities(provider);
-  return (
-    capabilities.anthropicToolSchemaMode !== "native" ||
-    capabilities.anthropicToolChoiceMode !== "native"
-  );
-}
-
-export function usesOpenAiFunctionAnthropicToolSchema(provider?: string | null): boolean {
-  return resolveProviderCapabilities(provider).anthropicToolSchemaMode === "openai-functions";
-}
-
-export function usesOpenAiStringModeAnthropicToolChoice(provider?: string | null): boolean {
-  return resolveProviderCapabilities(provider).anthropicToolChoiceMode === "openai-string-modes";
-}
-
 export function supportsOpenAiCompatTurnValidation(provider?: string | null): boolean {
   return resolveProviderCapabilities(provider).openAiCompatTurnValidation;
-}
-
-export function sanitizesGeminiThoughtSignatures(provider?: string | null): boolean {
-  return resolveProviderCapabilities(provider).geminiThoughtSignatureSanitization;
 }
 
 function modelIncludesAnyHint(modelId: string | null | undefined, hints: string[]): boolean {

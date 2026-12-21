@@ -705,6 +705,15 @@ export function ChatPage({
     navigate,
   });
 
+  const handleDeleteMessageRound = useCallback(
+    (index: number) => stream.deleteMessageRound(index, { failedOnly: !canEditExternalTurns }),
+    [canEditExternalTurns, stream.deleteMessageRound],
+  );
+  const handleRetryUserMessageRound = useCallback(
+    (index: number) => stream.retryUserMessageRound(index, { failedOnly: !canEditExternalTurns }),
+    [canEditExternalTurns, stream.retryUserMessageRound],
+  );
+
   useChatRouteAutoSend({
     hasToken: auth.hasToken,
     autoSendQuery,
@@ -1144,8 +1153,9 @@ export function ChatPage({
                         welcomeSpotlight={displayWelcomeSpotlight}
                         welcomeOverlay={messageListWelcomeOverlay}
                         compactWelcome={embedded}
-                        onDeleteRound={taskId || !canEditExternalTurns ? undefined : stream.deleteMessageRound}
-                        onRetryUserMessageRound={taskId || !canEditExternalTurns ? undefined : stream.retryUserMessageRound}
+                        onDeleteRound={taskId ? undefined : handleDeleteMessageRound}
+                        onRetryUserMessageRound={taskId ? undefined : handleRetryUserMessageRound}
+                        allowCommittedTurnMutation={canEditExternalTurns}
                         deleteRoundDisabled={running}
                         onEditUserMessage={taskId || !canEditExternalTurns ? undefined : handleEditUserMessage}
                         onForkEditUserMessage={
