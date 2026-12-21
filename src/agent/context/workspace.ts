@@ -117,24 +117,6 @@ export interface ProfileMarkdownFile {
 }
 
 /**
- * Convert {@link ProfileMarkdownFile} to {@link WorkspaceProfileMarkdownFile} (adds required path field).
- * @param pathFallbackDir — used when `file.path` is absent (e.g. canonical `profile/` root).
- */
-export function toWorkspaceProfileMarkdownFile(file: ProfileMarkdownFile, pathFallbackDir: string): {
-  name: AgentProfileMarkdownFilename;
-  path: string;
-  content?: string;
-  missing: boolean;
-} {
-  return {
-    name: file.name,
-    path: file.path || join(pathFallbackDir, file.name),
-    content: file.missing ? undefined : file.content,
-    missing: file.missing ?? false,
-  };
-}
-
-/**
  * Load profile Markdown from `profileDir` (`agents/<agentId>/profile/`).
  */
 export function loadProfileMarkdownFiles(profileDir: string): ProfileMarkdownFile[] {
@@ -209,31 +191,4 @@ export function extractTextContent(
     .filter((c) => c.type === 'text')
     .map((c) => c.text || '')
     .join('');
-}
-
-const THINKING_BLOCK_TYPES = new Set(['thinking', 'thinking_delta', 'redacted_thinking']);
-
-/**
- * Concatenate thinking / reasoning content blocks from assistant message.content.
- * pi-ai may use `thinking` or `text` on `type: "thinking"` blocks.
- */
-export function extractThinkingContent(
-  content: Array<{ type: string; thinking?: string; text?: string }> | undefined
-): string {
-  if (!Array.isArray(content)) return '';
-  return content
-    .filter((c) => THINKING_BLOCK_TYPES.has(c.type))
-    .map((c) => (typeof c.thinking === 'string' ? c.thinking : c.text) || '')
-    .join('');
-}
-
-/**
- * Extended thinking on the assistant message (e.g. Anthropic reasoning / pi-ai reasoning_details).
- */
-export function extractThinkingFromAssistantMessage(
-  message: { role?: string; reasoning_details?: { thinking?: string } } | undefined
-): string {
-  if (!message || message.role !== 'assistant') return '';
-  const t = message.reasoning_details?.thinking;
-  return typeof t === 'string' ? t : '';
 }

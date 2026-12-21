@@ -1,9 +1,7 @@
-import type { AgentToolResult } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import type { Config } from '../../config/schema.js';
 import { extractTextContent } from '../context/workspace.js';
-import type { ImageAttempt } from './image-model-fallback.js';
-import { coerceToolModelConfig, type ToolModelConfig } from './tool-model-config.js';
+import type { ToolModelConfig } from './tool-model-config.js';
 
 export type ImageModelConfig = ToolModelConfig;
 
@@ -55,10 +53,6 @@ export function coerceImageAssistantText(params: {
   throw new Error(`Image model returned no text (${params.provider}/${params.model}).`);
 }
 
-export function coerceImageModelConfig(_cfg?: Config): ImageModelConfig {
-  return coerceToolModelConfig(undefined);
-}
-
 export function applyImageGenerationModelConfigDefaults(
   cfg: Config | undefined,
   imageGenerationModelConfig: ToolModelConfig,
@@ -71,32 +65,4 @@ export function applyImageGenerationModelConfigDefaults(
     return cfg;
   }
   return cfg;
-}
-
-export function resolvePromptAndModelOverride(
-  args: Record<string, unknown>,
-  defaultPrompt: string,
-): {
-  prompt: string;
-  modelOverride?: string;
-} {
-  const prompt =
-    typeof args.prompt === 'string' && args.prompt.trim() ? args.prompt.trim() : defaultPrompt;
-  const modelOverride =
-    typeof args.model === 'string' && args.model.trim() ? args.model.trim() : undefined;
-  return { prompt, modelOverride };
-}
-
-export function buildImageToolTextResult(
-  result: { text: string; provider: string; model: string; attempts: ImageAttempt[] },
-  extraDetails: Record<string, unknown>,
-): AgentToolResult<Record<string, unknown>> {
-  return {
-    content: [{ type: 'text', text: result.text }],
-    details: {
-      model: `${result.provider}/${result.model}`,
-      ...extraDetails,
-      attempts: result.attempts,
-    },
-  };
 }

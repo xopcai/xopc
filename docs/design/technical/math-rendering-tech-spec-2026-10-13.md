@@ -17,7 +17,7 @@
 | Web 聊天 | `web/src/features/chat/rendering/markdown/chat-markdown-renderer.tsx` | Streamdown 2.7.0，只注册 CJK 插件；分块、净化、逐字动画均需接入公式语义 |
 | 通用 Markdown | `web/src/components/markdown/parse-markdown.ts`、`markdown-view.tsx` | Marked 无数学 tokenizer；DOMPurify 禁止 style 且仅允许 HTML profile |
 | 笔记预览 | `web/src/features/notes/note-markdown-view.tsx` | 复用通用渲染器 |
-| 笔记编辑 | `web/src/components/block-editor/block-editor.tsx`、`packages/note-editor-core/src/index.ts` | Tiptap + tiptap-markdown，需增加数学节点与序列化规则 |
+| 笔记编辑 | `web/src/components/block-editor/block-editor.tsx`、`web/src/components/block-editor/note-markdown.ts` | Tiptap + tiptap-markdown，需增加数学节点与序列化规则 |
 | 浏览器侧栏 | `packages/browser-ext/src/sidepanel/markdown-content.tsx` | markdown-it 无数学规则 |
 | Android | `apps/mobile-android/app/src/main/java/ai/xopc/mobile/ui/main/MarkdownContent.kt` | commonmark-java + Compose，需数学 AST 与呈现组件 |
 | iOS | `apps/mobile-ios/XopcMobile/Core/Models/MarkdownBlocks.swift`、`Features/Assistant/MarkdownBodyView.swift` | 自有 MarkdownBlock 与 SwiftUI，需数学 block/span |
@@ -319,4 +319,4 @@ Android、iOS、鸿蒙先新增数学 AST 节点与 source 保留，按统一 fi
 - 移动 parser 以原有原生 Markdown 方言为基础，使用共享 host 排版；完整容器嵌套、选择复制和全部 fixture 的端到端一致性还需扩充设备测试。
 - 未发布客户端、未部署网关、未迁移历史数据。模型原始文本仍是权威数据；无法识别或不支持的公式保留源码。
 
-重现入口：根目录 `pnpm vitest run --project packages --project web packages/markdown-math web/src/components/markdown/__tests__ web/src/features/chat/rendering/markdown/__tests__ packages/note-editor-core`；`pnpm run harmony:verify --host-only`；iOS `XopcMobileTests/MathMarkdownTests`；Android `MathMarkdownTest` 与 `MathMarkdownViewTest`；鸿蒙 Hypium class `XopcMathMarkdown`。
+重现入口：根目录 `pnpm vitest run --project packages --project web packages/markdown-math web/src/components/markdown/__tests__ web/src/features/chat/rendering/markdown/__tests__ web/src/components/block-editor/__tests__`；`pnpm run harmony:verify --host-only`；iOS `XopcMobileTests/MathMarkdownTests`；Android `MathMarkdownTest` 与 `MathMarkdownViewTest`；鸿蒙 Hypium class `XopcMathMarkdown`。

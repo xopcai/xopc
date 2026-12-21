@@ -12,7 +12,7 @@ import {
   NOTE_STARTER_KIT_OPTIONS,
   NOTE_TASK_ITEM_OPTIONS,
   serializeNoteMarkdown,
-} from '@xopcai/note-editor-core';
+} from '@/components/block-editor/note-markdown';
 
 import {
   normalizeMemoryMarkdownBody,

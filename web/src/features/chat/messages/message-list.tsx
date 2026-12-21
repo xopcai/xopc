@@ -65,6 +65,7 @@ export const MessageList = memo(function MessageList({
   compactWelcome = false,
   onDeleteRound,
   onRetryUserMessageRound,
+  allowCommittedTurnMutation = true,
   deleteRoundDisabled,
   onSaveAssistantAsNote,
   allowSaveToSpace = true,
@@ -111,6 +112,8 @@ export const MessageList = memo(function MessageList({
   compactWelcome?: boolean;
   onDeleteRound?: (messageIndex: number) => void;
   onRetryUserMessageRound?: (messageIndex: number) => void;
+  /** When false (e.g. external runtimes without turn rollback), only failed optimistic messages can be retried or dismissed. */
+  allowCommittedTurnMutation?: boolean;
   deleteRoundDisabled?: boolean;
   onSaveAssistantAsNote?: (content: string) => Promise<{ id: string; href: string } | void> | void;
   allowSaveToSpace?: boolean;
@@ -226,9 +229,12 @@ export const MessageList = memo(function MessageList({
   const currentRound = list.slice(lastUserIndex + 1);
   const currentOutcome = currentRound.findLast(message => message.outcome)?.outcome;
   const running = streaming || sending;
+  const isLatestFailedOptimistic = lastUserIndex >= 0
+    && list[lastUserIndex].deliveryStatus === 'failed'
+    && Boolean(list[lastUserIndex].clientSubmissionId);
   const canRetryLatest = !running && Boolean(onRetryUserMessageRound) && lastUserIndex >= 0
     && !list[lastUserIndex].clarificationChoice
-    && Boolean(userMessageTurnTarget(list[lastUserIndex]) || (list[lastUserIndex].deliveryStatus === 'failed' && list[lastUserIndex].clientSubmissionId))
+    && Boolean((allowCommittedTurnMutation && userMessageTurnTarget(list[lastUserIndex])) || isLatestFailedOptimistic)
     && !currentRound.some(message => message.content.some(part => part.type === 'tool_use'));
   const retry = useMemo(
     () => (canRetryLatest && onRetryUserMessageRound ? () => onRetryUserMessageRound(lastUserIndex) : undefined),
@@ -327,6 +333,8 @@ export const MessageList = memo(function MessageList({
       ? (followUpTriggerFor(priorMessage, priorMessageIndex) || followUpAsyncHandleTriggerFor(priorMessage, priorMessageIndex)
         ? list[priorMessageIndex - 1]?.timestamp ?? priorMessage.timestamp : priorMessage.timestamp)
       : undefined;
+    const isFailedOptimistic = msg.role === 'user' && msg.deliveryStatus === 'failed' && Boolean(msg.clientSubmissionId);
+    const canMutateRow = allowCommittedTurnMutation || isFailedOptimistic;
     const key = messageRowKey(msg, index);
     const rowTimestamp = hasFollowUpTrigger ? precedingTask?.timestamp ?? msg.timestamp : msg.timestamp;
     const showTimeSeparator = shouldShowChatTimeSeparator(
@@ -373,9 +381,9 @@ export const MessageList = memo(function MessageList({
           progress={isStreamRow && !recovering ? progress : null}
           reasoningLevel={reasoningLevel}
           messageIndex={index}
-          onDeleteRound={msg.pendingSteer || msg.clarificationChoice ? undefined : onDeleteRound}
-          onRetryUserMessageRound={onRetryUserMessageRound}
-          userMessageCanRetry={Boolean(onRetryUserMessageRound) && isLastUserRow && !msg.clarificationChoice}
+          onDeleteRound={msg.pendingSteer || msg.clarificationChoice || !canMutateRow ? undefined : onDeleteRound}
+          onRetryUserMessageRound={canMutateRow ? onRetryUserMessageRound : undefined}
+          userMessageCanRetry={Boolean(onRetryUserMessageRound) && canMutateRow && isLastUserRow && !msg.clarificationChoice}
           // Streaming is only relevant to the active user round. Passing this
           // session-wide flag to every historical row defeats MessageBubble's memo.
           deleteRoundDisabled={Boolean(deleteRoundDisabled && isLastUserRow)}

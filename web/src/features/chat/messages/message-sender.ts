@@ -69,6 +69,80 @@ async function retryDelay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+type SessionInputReceiptPayload = {
+  conversationId?: string;
+  receipt?: { conversationId: string; clientMessageId: string; transcriptId: string; inputId?: string | null };
+  session?: { transcriptId?: string };
+  agentConfig?: SessionAgentConfig;
+  inputState?: { activeRunId?: string; activeInputId?: string; inputs?: Array<{ id: string; clientMessageId: string }> };
+  state?: { activeRunId?: string; activeInputId?: string; inputs?: Array<{ id: string; clientMessageId: string }> };
+};
+
+type ReceiptLookupResult =
+  | { status: 'confirmed'; payload: SessionInputReceiptPayload }
+  | { status: 'not_received' }
+  | { status: 'deleted' }
+  | { status: 'unknown' };
+
+async function lookupSessionInputReceipt(
+  chatId: string,
+  clientMessageId: string,
+  signal: AbortSignal,
+  timeoutMs = 3_000,
+): Promise<ReceiptLookupResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const abort = () => controller.abort();
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    const response = await apiFetch(
+      apiUrl(`/api/sessions/${encodeURIComponent(chatId)}/input-receipts/${encodeURIComponent(clientMessageId)}`),
+      { signal: controller.signal },
+    );
+    signal.throwIfAborted();
+    if (response.ok) {
+      const json = await response.json().catch(() => null) as { payload?: SessionInputReceiptPayload } | null;
+      const receipt = json?.payload?.receipt;
+      if (
+        receipt
+        && receipt.conversationId === chatId
+        && receipt.clientMessageId === clientMessageId
+        && json?.payload?.session?.transcriptId
+      ) {
+        return { status: 'confirmed', payload: json.payload };
+      }
+      return { status: 'unknown' };
+    }
+    const json = await response.json().catch(() => null) as { error?: { code?: string } } | null;
+    if (response.status === 404 && json?.error?.code === 'NOT_RECEIVED') return { status: 'not_received' };
+    if (response.status === 410 && json?.error?.code === 'SESSION_DELETED') return { status: 'deleted' };
+    return { status: 'unknown' };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return { status: 'unknown' };
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+async function clearUnreceivedSubmission(
+  chatId: string,
+  clientMessageId: string,
+  assertScope: () => void,
+): Promise<void> {
+  await clearPendingSessionCommand(chatId, clientMessageId);
+  assertScope();
+  const rejected = await readLocalSessionDraft(chatId);
+  assertScope();
+  if (rejected?.submission?.clientMessageId === clientMessageId) {
+    delete rejected.submission;
+    await saveLocalSessionDraft(rejected);
+    assertScope();
+  }
+  completeSubmission(chatId, clientMessageId);
+}
+
 async function postSessionInput(
   url: string,
   body: string,
@@ -483,7 +557,8 @@ export class MessageSender {
         ...(pendingBrowserGrant ? { browserGrantId: pendingBrowserGrant.grantId } : {}),
         interactionCapabilities: undefined as import('@xopcai/gateway-contract').InteractionCapabilities | undefined,
       };
-      let body: object;
+      let body: object | undefined;
+      let recoveredPayload: SessionInputReceiptPayload | undefined;
       if (taskId || replaceTurnId) {
         body = { clientMessageId, configVersion, delivery: 'next', ...input, thinking: thinkingLevel, origin,
           expectedTranscriptId: replaceTurnId ? await readSessionTranscript(chatId) : undefined, controlVersion: inputControl.version };
@@ -501,99 +576,163 @@ export class MessageSender {
           configVersion = agentConfig.configVersion;
           draft = await readLocalSessionDraft(chatId);
         }
-        const pending = await readPendingSessionCommand(chatId);
+        let pending = await readPendingSessionCommand(chatId);
         assertScope();
-        if (!pending && (draft ? (!draft.submission && !draft.creation.model.trim()) : configVersion === undefined)) {
-          const agentConfig = await new SessionManager().loadSessionAgentConfig(chatId);
+        const unresolved = pending ?? draft?.submission;
+        if (unresolved) {
+          const sameAsUnresolved = canonicalSessionCommand(unresolved.input) === canonicalSessionCommand({
+            ...input,
+            interactionCapabilities: unresolved.input.interactionCapabilities,
+          });
+          const lookedUp = await lookupSessionInputReceipt(chatId, unresolved.clientMessageId, controller.signal);
           controller.signal.throwIfAborted();
           assertScope();
-          patchSessionAgentConfigView(chatId, agentConfig);
-          configVersion = agentConfig.configVersion;
-          if (draft) {
+          if (lookedUp.status === 'confirmed') {
+            const confirmedTranscript = lookedUp.payload.session!.transcriptId!;
+            const receiptTranscript = lookedUp.payload.receipt!.transcriptId;
+            await confirmSessionCommand(chatId, confirmedTranscript);
+            assertScope();
+            completeSubmission(chatId, unresolved.clientMessageId);
+            if (lookedUp.payload.inputState) {
+              window.dispatchEvent(new CustomEvent('session-input-state', { detail: { ...lookedUp.payload.inputState, conversationId: chatId } }));
+            }
+            if (lookedUp.payload.agentConfig) {
+              patchSessionAgentConfigView(chatId, lookedUp.payload.agentConfig);
+              configVersion = lookedUp.payload.agentConfig.configVersion;
+            }
+            draft = await readLocalSessionDraft(chatId);
+            assertScope();
+            if (sameAsUnresolved) {
+              if (confirmedTranscript !== receiptTranscript) throw new Error('Conversation was reset; reload before sending');
+              clientMessageId = unresolved.clientMessageId;
+              recoveredPayload = lookedUp.payload;
+            } else {
+              if (unresolved.kind === 'append' && confirmedTranscript !== unresolved.expectedTranscriptId) {
+                throw new Error('Conversation was reset; reload before sending');
+              }
+              pending = undefined;
+            }
+          } else if (lookedUp.status === 'deleted') {
+            await clearUnreceivedSubmission(chatId, unresolved.clientMessageId, assertScope);
+            throw new Error('Conversation was deleted');
+          } else if (lookedUp.status === 'not_received' && !sameAsUnresolved) {
+            await clearUnreceivedSubmission(chatId, unresolved.clientMessageId, assertScope);
+            pending = undefined;
             draft = await readLocalSessionDraft(chatId);
             assertScope();
           }
         }
-        input.interactionCapabilities = pending ? pending.input.interactionCapabilities : draft?.submission ? draft.submission.input.interactionCapabilities : await readClarificationCapabilities();
-        if (pending) {
-          if (canonicalSessionCommand(pending.input) !== canonicalSessionCommand(input)) throw new Error('The previous input is awaiting confirmation');
-          clientMessageId = pending.clientMessageId;
-          body = sessionInputCommandSchema.parse({ ...pending, origin });
-        } else if (draft) {
-          if (!draft.submission && !draft.creation.model.trim()) throw new SessionModelRequiredError();
-          const proposed = { kind: 'start' as const, clientMessageId, creation: draft.creation, input };
-          if (draft.submission && canonicalSessionCommand(draft.submission.input) !== canonicalSessionCommand(input)) {
-            throw new Error('The first input is awaiting confirmation. Retry it before sending different content.');
+        if (!recoveredPayload) {
+          if (!pending && (draft ? (!draft.submission && !draft.creation.model.trim()) : configVersion === undefined)) {
+            const agentConfig = await new SessionManager().loadSessionAgentConfig(chatId);
+            controller.signal.throwIfAborted();
+            assertScope();
+            patchSessionAgentConfigView(chatId, agentConfig);
+            configVersion = agentConfig.configVersion;
+            if (draft) {
+              draft = await readLocalSessionDraft(chatId);
+              assertScope();
+            }
           }
-          body = sessionInputCommandSchema.parse({ ...(draft.submission ?? proposed), origin });
-          clientMessageId = draft.submission?.clientMessageId ?? clientMessageId;
-          draft.submission ??= proposed;
-          await saveLocalSessionDraft(draft);
-        } else {
-          body = sessionInputCommandSchema.parse({ kind: 'append', clientMessageId,
-            expectedTranscriptId: await readSessionTranscript(chatId), configVersion, delivery: 'next', input, origin,
-            controlVersion: inputControl.version, ...(inputControl.paused ? { execution: 'single' } : {}) });
+          input.interactionCapabilities = pending ? pending.input.interactionCapabilities : draft?.submission ? draft.submission.input.interactionCapabilities : await readClarificationCapabilities();
+          if (pending) {
+            if (canonicalSessionCommand(pending.input) !== canonicalSessionCommand(input)) throw new Error('The previous input is awaiting confirmation');
+            clientMessageId = pending.clientMessageId;
+            body = sessionInputCommandSchema.parse({ ...pending, origin });
+          } else if (draft) {
+            if (!draft.submission && !draft.creation.model.trim()) throw new SessionModelRequiredError();
+            const proposed = { kind: 'start' as const, clientMessageId, creation: draft.creation, input };
+            if (draft.submission && canonicalSessionCommand(draft.submission.input) !== canonicalSessionCommand(input)) {
+              throw new Error('The first input is awaiting confirmation. Retry it before sending different content.');
+            }
+            body = sessionInputCommandSchema.parse({ ...(draft.submission ?? proposed), origin });
+            clientMessageId = draft.submission?.clientMessageId ?? clientMessageId;
+            draft.submission ??= proposed;
+            await saveLocalSessionDraft(draft);
+          } else {
+            body = sessionInputCommandSchema.parse({ kind: 'append', clientMessageId,
+              expectedTranscriptId: await readSessionTranscript(chatId), configVersion, delivery: 'next', input, origin,
+              controlVersion: inputControl.version, ...(inputControl.paused ? { execution: 'single' } : {}) });
+          }
+          assertScope();
+          const { origin: _origin, ...durable } = sessionInputCommandSchema.parse(body);
+          await savePendingSessionCommand(chatId, durable);
         }
-        assertScope();
-        const { origin: _origin, ...durable } = sessionInputCommandSchema.parse(body);
-        await savePendingSessionCommand(chatId, durable);
       }
       assertScope();
       if (!taskId && !replaceTurnId) watch = watchSubmittedRun(chatId, clientMessageId, controller.signal);
-      const res = await postSessionInput(
-        apiUrl(taskId
-          ? `/api/tasks/${encodeURIComponent(taskId)}/inputs`
-          : replaceTurnId
-            ? `/api/sessions/${encodeURIComponent(chatId)}/turns/${encodeURIComponent(replaceTurnId)}/replace`
-            : `/api/sessions/${encodeURIComponent(chatId)}/inputs`),
-        JSON.stringify(body),
-        controller.signal,
-        taskId ? chatId : undefined,
-        () => markResponseSubmission(latency, 'postStartedMs'),
-      );
-      markResponseSubmission(latency, 'postResponseMs');
-      const receiptDuration = res.headers?.get('Server-Timing')?.match(/(?:^|,)\s*session_input;dur=(\d+(?:\.\d+)?)/)?.[1];
-      if (receiptDuration !== undefined) latency.gatewayInputReceiptMs = Number(receiptDuration);
+      let json: { payload?: SessionInputReceiptPayload };
+      if (recoveredPayload) {
+        json = { payload: recoveredPayload };
+      } else {
+        let res: Response | undefined;
+        try {
+          res = await postSessionInput(
+            apiUrl(taskId
+              ? `/api/tasks/${encodeURIComponent(taskId)}/inputs`
+              : replaceTurnId
+                ? `/api/sessions/${encodeURIComponent(chatId)}/turns/${encodeURIComponent(replaceTurnId)}/replace`
+                : `/api/sessions/${encodeURIComponent(chatId)}/inputs`),
+            JSON.stringify(body),
+            controller.signal,
+            taskId ? chatId : undefined,
+            () => markResponseSubmission(latency, 'postStartedMs'),
+          );
+          markResponseSubmission(latency, 'postResponseMs');
+          const receiptDuration = res.headers?.get('Server-Timing')?.match(/(?:^|,)\s*session_input;dur=(\d+(?:\.\d+)?)/)?.[1];
+          if (receiptDuration !== undefined) latency.gatewayInputReceiptMs = Number(receiptDuration);
 
-      if (!res.ok) {
-        assertScope();
-        if (!taskId && !replaceTurnId && res.status >= 400 && res.status < 500 && ![401, 408, 429].includes(res.status)) await clearPendingSessionCommand(chatId);
-        const body = (await res.json().catch(() => ({}))) as { error?: { message?: string; code?: string } };
-        if (!taskId && !replaceTurnId && res.status === 400 && body.error?.code === 'BAD_REQUEST') {
-          const rejected = await readLocalSessionDraft(chatId);
-          assertScope();
-          if (rejected?.submission?.clientMessageId === clientMessageId) {
-            delete rejected.submission;
-            await saveLocalSessionDraft(rejected);
+          if (!res.ok) {
+            assertScope();
+            const errBody = (await res.json().catch(() => ({}))) as { error?: { message?: string; code?: string } };
+            if (!taskId && !replaceTurnId && res.status >= 400 && res.status < 500 && res.status !== 408) {
+              await clearPendingSessionCommand(chatId, clientMessageId);
+              if (res.status === 400 && errBody.error?.code === 'BAD_REQUEST') {
+                await clearUnreceivedSubmission(chatId, clientMessageId, assertScope);
+              }
+            }
+            if (errBody.error?.code === 'CONFIG_CHANGED') window.dispatchEvent(new CustomEvent('session-model-config-stale', { detail: { conversationId: chatId } }));
+            throw new Error(formatApiHttpError(res.status, res.statusText, errBody.error?.message));
           }
-          completeSubmission(chatId, clientMessageId);
-        }
-        if (body.error?.code === 'CONFIG_CHANGED') window.dispatchEvent(new CustomEvent('session-model-config-stale', { detail: { conversationId: chatId } }));
-        throw new Error(formatApiHttpError(res.status, res.statusText, body.error?.message));
-      }
 
-      const json = await res.json() as {
-        payload?: {
-          conversationId?: string;
-          receipt?: { conversationId: string; clientMessageId: string; transcriptId: string; inputId?: string | null };
-          session?: { transcriptId?: string };
-          agentConfig?: SessionAgentConfig;
-          inputState?: { activeRunId?: string; activeInputId?: string; inputs?: Array<{ id: string; clientMessageId: string }> };
-          state?: { activeRunId?: string; activeInputId?: string; inputs?: Array<{ id: string; clientMessageId: string }> };
-        };
-      };
+          json = await res.json() as { payload?: SessionInputReceiptPayload };
+        } catch (error) {
+          if (!taskId && !replaceTurnId && !controller.signal.aborted && scope === useGatewayStore.getState().conversationId) {
+            const definitiveReject = Boolean(res && res.status >= 400 && res.status < 500 && res.status !== 408);
+            if (!definitiveReject) {
+              const lookedUp = await lookupSessionInputReceipt(chatId, clientMessageId, controller.signal);
+              controller.signal.throwIfAborted();
+              assertScope();
+              if (lookedUp.status === 'confirmed') {
+                json = { payload: lookedUp.payload };
+              } else {
+                if (lookedUp.status === 'not_received') {
+                  await clearUnreceivedSubmission(chatId, clientMessageId, assertScope);
+                }
+                throw error;
+              }
+            } else {
+              throw error;
+            }
+          } else {
+            throw error;
+          }
+        }
+      }
       controller.signal.throwIfAborted();
       assertScope();
       if (!taskId && !replaceTurnId) {
-        const receipt = json.payload?.receipt;
-        if (!receipt || receipt.conversationId !== chatId || receipt.clientMessageId !== clientMessageId) throw new Error('Invalid input receipt');
+        if (!recoveredPayload) {
+          const receipt = json.payload?.receipt;
+          if (!receipt || receipt.conversationId !== chatId || receipt.clientMessageId !== clientMessageId) throw new Error('Invalid input receipt');
+          if (json.payload?.session?.transcriptId !== receipt.transcriptId) throw new Error('Conversation was reset; reload before sending');
+          await confirmSessionCommand(chatId, receipt.transcriptId);
+          window.dispatchEvent(new CustomEvent('session-input-state', { detail: { ...json.payload?.inputState, conversationId: chatId } }));
+          if (json.payload?.agentConfig) patchSessionAgentConfigView(chatId, json.payload.agentConfig);
+        }
         if (pendingBrowserGrant) {
           useEmbeddedBrowserStore.getState().clearPendingGrant(chatId, pendingBrowserGrant.grantId);
         }
-        if (json.payload?.session?.transcriptId !== receipt.transcriptId) throw new Error('Conversation was reset; reload before sending');
-        await confirmSessionCommand(chatId, receipt.transcriptId);
-        window.dispatchEvent(new CustomEvent('session-input-state', { detail: { ...json.payload?.inputState, conversationId: chatId } }));
-        if (json.payload?.agentConfig) patchSessionAgentConfigView(chatId, json.payload.agentConfig);
       }
       completeSubmission(chatId, clientMessageId);
       markResponseSubmission(latency, 'inputAcceptedMs');

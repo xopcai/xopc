@@ -41,7 +41,7 @@ function resolveDocsTemplatesDirFromWalk(): string | null {
   return null;
 }
 
-/** Same convention as CLI `templates.ts`: env override, then docs tree, else null. */
+/** Resolve workspace templates directory: env override, then docs tree, else null. */
 function resolvePrimaryTemplatesBaseDir(): string | null {
   const envPath = process.env.XOPC_TEMPLATE_PATH?.trim();
   if (envPath && existsSync(envPath)) {

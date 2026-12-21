@@ -19,7 +19,7 @@ import {
 import type { RealtimeEventPayload } from '@xopcai/realtime-protocol';
 import { contextRefWireToken, sessionInputCommandSchema, type AppContextEnvelope } from '@xopcai/gateway-contract';
 import { SessionManager, SessionModelRequiredError } from '@/features/chat/session/session-manager';
-import { savePendingSessionCommand, readLocalSessionDraft, confirmSessionCommand, type LocalSessionDraft } from '@/features/chat/session/local-session-drafts';
+import { savePendingSessionCommand, readPendingSessionCommand, clearPendingSessionCommand, readLocalSessionDraft, confirmSessionCommand, type LocalSessionDraft } from '@/features/chat/session/local-session-drafts';
 
 const realtimeState = vi.hoisted(() => ({
   listener: undefined as undefined | {
@@ -903,5 +903,137 @@ describe('MessageSender terminal state', () => {
       explanation: undefined,
       items: [],
     });
+  });
+
+  it('reconciles an already-confirmed pending command before sending a new message', async () => {
+    const sender = new MessageSender();
+    vi.mocked(readPendingSessionCommand).mockResolvedValueOnce({
+      kind: 'append',
+      clientMessageId: 'prev-id',
+      expectedTranscriptId: 'transcript',
+      configVersion: 1,
+      delivery: 'next',
+      input: { content: 'previous message' },
+    });
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+      if (String(url).includes('/input-receipts/prev-id')) {
+        return acceptedInput(conversationId, 'prev-id');
+      }
+      if (String(url).endsWith('/inputs')) {
+        const submitted = JSON.parse(String(init?.body)) as { clientMessageId: string; input: { content: string } };
+        expect(submitted.input.content).toBe('aa');
+        expect(submitted.clientMessageId).not.toBe('prev-id');
+        return acceptedInput(conversationId, submitted.clientMessageId);
+      }
+      throw new Error(`Unexpected request: ${String(url)}`);
+    });
+
+    await expect(sender.send('aa', conversationId)).resolves.toBeUndefined();
+    expect(confirmSessionCommand).toHaveBeenCalledWith(conversationId, 'transcript');
+  });
+
+  it('clears a pending command confirmed NOT_RECEIVED before sending a different message', async () => {
+    const sender = new MessageSender();
+    vi.mocked(readPendingSessionCommand).mockResolvedValueOnce({
+      kind: 'append',
+      clientMessageId: 'stale-id',
+      expectedTranscriptId: 'transcript',
+      configVersion: 1,
+      delivery: 'next',
+      input: { content: 'failed message' },
+    });
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+      if (String(url).includes('/input-receipts/stale-id')) {
+        return Response.json({ error: { code: 'NOT_RECEIVED', message: 'Input has not been received' } }, { status: 404 });
+      }
+      if (String(url).endsWith('/inputs')) {
+        const submitted = JSON.parse(String(init?.body)) as { clientMessageId: string; input: { content: string } };
+        expect(submitted.input.content).toBe('aa');
+        return acceptedInput(conversationId, submitted.clientMessageId);
+      }
+      throw new Error(`Unexpected request: ${String(url)}`);
+    });
+
+    await expect(sender.send('aa', conversationId)).resolves.toBeUndefined();
+    expect(clearPendingSessionCommand).toHaveBeenCalledWith(conversationId, 'stale-id');
+  });
+
+  it('keeps the awaiting-confirmation guard when receipt lookup cannot confirm the previous input', async () => {
+    const sender = new MessageSender();
+    vi.mocked(clearPendingSessionCommand).mockClear();
+    vi.mocked(readPendingSessionCommand).mockResolvedValueOnce({
+      kind: 'append',
+      clientMessageId: 'unknown-id',
+      expectedTranscriptId: 'transcript',
+      configVersion: 1,
+      delivery: 'next',
+      input: { content: 'previous message' },
+    });
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('Gateway unreachable'));
+
+    await expect(sender.send('aa', conversationId)).rejects.toThrow('The previous input is awaiting confirmation');
+    expect(clearPendingSessionCommand).not.toHaveBeenCalled();
+  });
+
+  it('confirms an already-received input without reposting when retrying the same message', async () => {
+    const sender = new MessageSender();
+    const onInputAccepted = vi.fn();
+    vi.mocked(readPendingSessionCommand).mockResolvedValueOnce({
+      kind: 'append',
+      clientMessageId: 'same-id',
+      expectedTranscriptId: 'transcript',
+      configVersion: 1,
+      delivery: 'next',
+      input: { content: 'retry me' },
+    });
+    vi.mocked(apiFetch).mockImplementation(async (url) => {
+      if (String(url).includes('/input-receipts/same-id')) {
+        return acceptedInput(conversationId, 'same-id');
+      }
+      throw new Error(`Unexpected request: ${String(url)}`);
+    });
+
+    await expect(sender.send('retry me', conversationId, undefined, 'off', {
+      onInputAccepted, onStreamStart: vi.fn(), onToken: vi.fn(),
+      onThinking: vi.fn(), onThinkingEnd: vi.fn(), onToolStart: vi.fn(),
+      onToolEnd: vi.fn(), onProgress: vi.fn(), onResult: vi.fn(), onError: vi.fn(),
+    })).resolves.toBeUndefined();
+    expect(onInputAccepted).toHaveBeenCalledOnce();
+    expect(vi.mocked(apiFetch).mock.calls.some(([url]) => String(url).endsWith('/inputs'))).toBe(false);
+  });
+
+  it('recovers a committed input via receipt lookup when POST /inputs drops its response', async () => {
+    const sender = new MessageSender();
+    const onInputAccepted = vi.fn();
+    let submittedId = '';
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/inputs')) {
+        submittedId = JSON.parse(String(init?.body)).clientMessageId;
+        return new Response('{"payload":', { status: 202 });
+      }
+      if (String(url).includes(`/input-receipts/${submittedId}`)) {
+        return acceptedInput(conversationId, submittedId);
+      }
+      throw new Error(`Unexpected request: ${String(url)}`);
+    });
+
+    await expect(sender.send('hello', conversationId, undefined, 'off', {
+      onInputAccepted, onStreamStart: vi.fn(), onToken: vi.fn(),
+      onThinking: vi.fn(), onThinkingEnd: vi.fn(), onToolStart: vi.fn(),
+      onToolEnd: vi.fn(), onProgress: vi.fn(), onResult: vi.fn(), onError: vi.fn(),
+    })).resolves.toBeUndefined();
+    expect(onInputAccepted).toHaveBeenCalledOnce();
+    expect(confirmSessionCommand).toHaveBeenCalledWith(conversationId, 'transcript');
+  });
+
+  it('clears the pending command when POST /inputs returns 401 INVALID_ENDPOINT', async () => {
+    const sender = new MessageSender();
+    vi.mocked(clearPendingSessionCommand).mockClear();
+    vi.mocked(apiFetch).mockResolvedValueOnce(
+      Response.json({ error: { code: 'INVALID_ENDPOINT', message: 'Endpoint connection is not active' } }, { status: 401 }),
+    );
+
+    await expect(sender.send('hello', conversationId)).rejects.toThrow('Endpoint connection is not active');
+    expect(clearPendingSessionCommand).toHaveBeenCalledWith(conversationId, expect.any(String));
   });
 });

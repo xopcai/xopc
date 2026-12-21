@@ -6,7 +6,7 @@
 - 主动采集：[记忆主动采集与漏学修复（2026-11-10）](./memory-acquisition-2026-11-10.md)
 - 范围：用户理解、工作记忆、文件与连接器知识、上下文召回、身份与来源归属
 - 基线：当前仓库源码；本机默认 `~/.xopc` 的只读统计仅作为故障样本，不代表所有安装实例
-- 关联：[现有架构](./memory-architecture.md)、[用户说明](../../user-understanding.md)、[数据获取](./agent-data-acquisition.md)
+- 关联：[现有架构](./memory-architecture.md)、[用户说明](../../user-understanding.md)
 
 ## 1. 目标与决策
 

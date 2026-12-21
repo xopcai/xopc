@@ -1,8 +1,13 @@
 import { invalidateConfiguredModelsCache } from '@/features/chat/api/registry-api';
-import { revalidateVideoModelSettings } from '@/features/video-generation/api';
 import { revalidateGatewayConfig } from '@/features/gateway/gateway-config-swr';
 import { apiUrl } from '@/lib/url';
 import { mutate } from 'swr';
+
+export const VIDEO_SETTINGS_PATH = '/api/video-generation/settings';
+
+export function revalidateVideoModelSettings() {
+  return mutate(apiUrl(VIDEO_SETTINGS_PATH));
+}
 
 /** SWR key for GET /api/models-json in the models hub. */
 export const MODELS_JSON_SWR_KEY = 'models-json-config';

@@ -559,8 +559,7 @@ html[data-nav-more-open="true"] iframe {
   animation: xopc-onboarding-dialog-in 420ms cubic-bezier(.22, 1, .36, 1) backwards;
 }
 
-.xopc-onboarding-experience,
-.xopc-work-discovery-experience {
+.xopc-onboarding-experience {
   isolation: isolate;
   background-image: var(--app-chrome-bg);
   background-position: left top;
@@ -679,10 +678,6 @@ html[data-nav-more-open="true"] iframe {
 
 .xopc-onboarding-stage {
   animation: xopc-onboarding-stage-in 220ms cubic-bezier(.22, 1, .36, 1) both;
-}
-
-.xopc-work-discovery-stage {
-  animation: xopc-onboarding-stage-in 240ms cubic-bezier(.22, 1, .36, 1) both;
 }
 
 .xopc-onboarding-scroll {
@@ -1008,7 +1003,6 @@ html[data-nav-more-open="true"] iframe {
   .xopc-loop-logo__liquid-front,
   .xopc-onboarding-stage,
   .xopc-onboarding-provider-options,
-  .xopc-work-discovery-stage,
   .xopc-focus-stage,
   .xopc-apple-stage,
   .xopc-apple-card,
@@ -1871,41 +1865,6 @@ html.dark .chat-messages::-webkit-scrollbar-thumb:hover {
 }
 .xopc-dialog-content-pane[data-state="closed"] {
   animation: xopc-dialog-pane-out 0.2s ease-in both;
-}
-
-/* Route-backed Work Discovery overlay. AppShell and the About You page stay mounted. */
-.xopc-work-discovery-dialog[data-state="open"] {
-  animation: xopc-dialog-content-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-
-.xopc-work-discovery-dialog[data-state="closed"] {
-  animation: xopc-dialog-content-out 0.16s cubic-bezier(0.4, 0, 1, 1) both;
-}
-
-.xopc-work-discovery-dialog[data-state="open"] .xopc-work-discovery-panel {
-  animation: xopc-work-discovery-panel-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-
-.xopc-work-discovery-dialog[data-state="closed"] .xopc-work-discovery-panel {
-  animation: xopc-work-discovery-panel-out 0.16s cubic-bezier(0.4, 0, 1, 1) both;
-}
-
-@keyframes xopc-work-discovery-panel-in {
-  from {
-    transform: translate3d(0, 8px, 0) scale(0.99);
-  }
-  to {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes xopc-work-discovery-panel-out {
-  from {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    transform: translate3d(0, 5px, 0) scale(0.992);
-  }
 }
 
 .xopc-drawer-right[data-state="open"] {

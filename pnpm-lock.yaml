@@ -770,12 +770,6 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
-  packages/note-editor-core:
-    devDependencies:
-      typescript:
-        specifier: ~6.0.3
-        version: 6.0.3
-
   packages/realtime-client:
     dependencies:
       '@xopcai/endpoint-tools-protocol':
@@ -936,9 +930,6 @@ importers:
       '@xopcai/markdown-math':
         specifier: workspace:*
         version: link:../packages/markdown-math
-      '@xopcai/note-editor-core':
-        specifier: workspace:*
-        version: link:../packages/note-editor-core
       '@xopcai/realtime-client':
         specifier: workspace:*
         version: link:../packages/realtime-client

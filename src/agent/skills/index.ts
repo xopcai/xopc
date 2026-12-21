@@ -698,10 +698,6 @@ export {
   type SkillConfigFile,
 } from './config.js';
 
-// `watcher.ts` re-exports removed — it imports `SkillLoader` from THIS file, so
-// re-exporting back here formed a circular cycle. External callers should
-// import directly from `./watcher.js`.
-
 export {
   FileSystemCognitiveSkillStore,
   InMemoryCognitiveSkillStore,

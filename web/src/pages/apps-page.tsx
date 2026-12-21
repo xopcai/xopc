@@ -17,7 +17,6 @@ import {
   CapabilityHeaderSearch,
   type CapabilityHeaderActionChange,
 } from '@/features/capabilities/capability-header-actions';
-import { parseAppsMainTab, type AppsMainTab } from '@/features/apps/apps-page.constants';
 import {
   useExtensions,
   useExtensionsLoading,
@@ -40,6 +39,12 @@ import { usePageHeaderStore } from '@/stores/page-header-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
 type ExtensionsPageCopy = MessageBundle['extensionsPage'];
+type AppsMainTab = 'marketplace' | 'builtin' | 'user';
+
+function parseAppsMainTab(raw: string | null): AppsMainTab {
+  if (raw === 'builtin' || raw === 'user') return raw;
+  return 'marketplace';
+}
 
 export function ExtensionsPage({ embedded = false, onHeaderActionChange }: { embedded?: boolean; onHeaderActionChange?: CapabilityHeaderActionChange }) {
   const navigate = useNavigate();

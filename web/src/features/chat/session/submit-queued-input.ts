@@ -34,13 +34,15 @@ export async function submitQueuedInput(id: string, proposed: AppendCommand, isC
     if (!payload?.inputState) throw new Error('Gateway returned an invalid input state');
     return payload.inputState;
   };
-  const lookupReceipt = async (signal?: AbortSignal) => {
+  const lookupReceipt = async (
+    signal?: AbortSignal,
+  ): Promise<{ status: 'confirmed'; state: unknown } | { status: 'not_received' }> => {
     const response = await apiFetch(apiUrl(`/api/sessions/${encodeURIComponent(id)}/input-receipts/${encodeURIComponent(command.clientMessageId)}`), { signal });
     const json = await response.json() as { payload?: ReceiptPayload; error?: { code?: string; message?: string } };
     assertScope();
-    if (response.ok) return validate(json.payload);
+    if (response.ok) return { status: 'confirmed', state: validate(json.payload) };
     if (response.status !== 404 || json.error?.code !== 'NOT_RECEIVED') throw new Error(json.error?.message ?? 'Input receipt lookup failed');
-    return undefined;
+    return { status: 'not_received' };
   };
   const confirm = async (state: unknown) => {
     assertScope();
@@ -49,8 +51,8 @@ export async function submitQueuedInput(id: string, proposed: AppendCommand, isC
     return state;
   };
   if (pending) {
-    const state = await lookupReceipt();
-    if (state !== undefined) return confirm(state);
+    const lookedUp = await lookupReceipt();
+    if (lookedUp.status === 'confirmed') return confirm(lookedUp.state);
   }
   const { origin: _origin, ...durable } = command;
   await savePendingSessionCommand(id, durable);
@@ -74,9 +76,17 @@ export async function submitQueuedInput(id: string, proposed: AppendCommand, isC
       throw error;
     }
     // The gateway may have committed the input before the POST response was lost.
-    state = await lookupReceipt(AbortSignal.timeout(3000)).catch(() => undefined);
+    const lookedUp = await lookupReceipt(AbortSignal.timeout(3000)).catch(() => undefined);
     assertScope();
-    if (state === undefined) throw error;
+    if (lookedUp?.status === 'confirmed') {
+      state = lookedUp.state;
+    } else {
+      if (lookedUp?.status === 'not_received') {
+        await clearPendingSessionCommand(id, command.clientMessageId);
+        assertScope();
+      }
+      throw error;
+    }
   }
   return confirm(state);
 }

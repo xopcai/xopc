@@ -7,7 +7,7 @@ import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { Markdown } from 'tiptap-markdown';
 import { parseMermaid } from 'beautiful-mermaid';
-import { NOTE_MARKDOWN_OPTIONS, serializeNoteMarkdown } from '@xopcai/note-editor-core';
+import { NOTE_MARKDOWN_OPTIONS, serializeNoteMarkdown } from '../note-markdown';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { NoteMarkdownView } from '@/features/notes/note-markdown-view';

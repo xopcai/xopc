@@ -12,7 +12,7 @@ import { MarkdownView } from '../markdown-view';
 import { ChatMarkdownRenderer } from '@/features/chat/rendering/markdown/chat-markdown-renderer';
 import { createChatBlockParser, parseChatMarkdownBlocks } from '@/features/chat/rendering/markdown/chat-math-blocks';
 import { BlockMath, InlineMath } from '@/components/block-editor/extensions/math-node';
-import { serializeNoteMarkdown, NOTE_MARKDOWN_OPTIONS } from '@xopcai/note-editor-core';
+import { serializeNoteMarkdown, NOTE_MARKDOWN_OPTIONS } from '@/components/block-editor/note-markdown';
 
 const disposers: Array<() => void> = [];
 afterEach(() => disposers.splice(0).forEach(dispose => act(dispose)));

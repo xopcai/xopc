@@ -9,7 +9,7 @@ import {
   NOTE_MARKDOWN_OPTIONS,
   NOTE_STARTER_KIT_OPTIONS,
   serializeNoteMarkdown,
-} from '@xopcai/note-editor-core';
+} from '../note-markdown';
 
 import { isLikelyAudioAttachment } from '../audio-block';
 import { AudioNode } from '../extensions/audio-node';
