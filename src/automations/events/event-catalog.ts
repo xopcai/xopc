@@ -56,12 +56,9 @@ for (const definition of [
   ['projects', 'project.deleted', 'project', 'A Project was deleted.'],
   ['discussions', 'discussion.completed', 'discussion', 'A Discussion completed.'],
   ['sessions', 'session.transcript.updated', 'session', 'A Session transcript changed.'],
-  ['local:folder', 'local.folder.batch_changed', 'folder', 'Authorized local folder files changed.'],
-  ['local:git', 'local.git.repo_state_changed', 'repository', 'Bound Git repository workspace state changed.'],
   ['endpoint:desktop', 'endpoint.desktop.context_shift', 'device', 'Authorized desktop context shifted.'],
   ['endpoint:desktop', 'endpoint.desktop.idle_window', 'device', 'Desktop entered an idle window suitable for background work.'],
   ['endpoint:browser', 'endpoint.browser.saved_item', 'bookmark', 'User saved or shared a browser resource.'],
-  ['temporal:calendar', 'temporal.meeting.upcoming', 'meeting', 'An authorized calendar event is approaching.'],
   ['temporal:pulse', 'temporal.pulse.window', 'digest', 'A scheduled morning or evening Pulse digest window opened.'],
 ] as const) {
   registerBusinessEvent({

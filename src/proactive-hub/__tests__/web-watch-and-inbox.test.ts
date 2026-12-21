@@ -19,13 +19,19 @@ import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest 
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { MatterInvestigatorService } from '../matter-investigator.js';
-import { createOrReuseMatter, getMatter, listMatters } from '../matters.js';
+import { createOrReuseMatter, getMatter, listMatters, patchMatter } from '../matters.js';
 import {
   listProactiveInboxItems,
   listProactiveSubscriptions,
   saveProactiveItem,
 } from '../repository.js';
 import { ProactiveHubService } from '../triage-service.js';
+
+const fetchPage = vi.hoisted(() => vi.fn<typeof fetch>());
+vi.mock('undici', async importOriginal => ({
+  ...await importOriginal<typeof import('undici')>(),
+  fetch: fetchPage,
+}));
 
 describe('Unified FollowUpMatter Loop and personal_inbox Tool', () => {
   let dir: string;
@@ -35,6 +41,7 @@ describe('Unified FollowUpMatter Loop and personal_inbox Tool', () => {
   const config = ConfigSchema.parse({});
 
   beforeEach(() => {
+    fetchPage.mockReset().mockImplementation(async () => new Response('周日 15:00 已满'));
     dir = mkdtempSync(join(tmpdir(), 'xopc-matter-inbox-'));
     resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: join(dir, 'xopc.db') });
@@ -52,7 +59,7 @@ describe('Unified FollowUpMatter Loop and personal_inbox Tool', () => {
 
     const catalog = new AgentCatalogRepository();
     catalog.ensureInitialized();
-    catalog.create({ id: assistantAgentId(ownerId), profile: { name: 'Ada' } }, { ready: true });
+    catalog.create({ id: assistantAgentId(ownerId), enabled: true, profile: { name: 'Ada' } }, { ready: true });
     createConversation({ agentId: assistantAgentId(ownerId), sourceChannel: 'webchat', customData: { assistant: true } }, '', conversationId);
     setSessionConfig(conversationId, { fixedModel: true }, dir);
   });
@@ -79,6 +86,8 @@ describe('Unified FollowUpMatter Loop and personal_inbox Tool', () => {
     }, now);
 
     expect(matter.bindings).toHaveLength(3);
+    expect(listProactiveSubscriptions(ownerId).map(item => item.sourcePattern))
+      .not.toContain('local:folder');
     const webBinding = matter.bindings.find(b => b.kind === 'web_url')!;
     const subBinding = matter.bindings.find(b => b.kind === 'event_source')!;
     expect(listProactiveSubscriptions(ownerId).find(s => s.id === subBinding.subscriptionId)?.enabled).toBe(true);
@@ -111,6 +120,7 @@ describe('Unified FollowUpMatter Loop and personal_inbox Tool', () => {
 
     // Pass 2: Page updates -> contact_with_action produces Inbox draft + Chat message + waiting_user
     now += 45 * 60_000;
+    fetchPage.mockImplementation(async () => new Response('周日 15:00 新增两个名额'));
     callModel.mockResolvedValueOnce(JSON.stringify({
       decision: 'contact_with_action',
       statusSummary: '周日 15:00 陶艺场次放出 2 个补位名额！',
@@ -123,24 +133,147 @@ describe('Unified FollowUpMatter Loop and personal_inbox Tool', () => {
     }));
     const afterCheck2 = await investigator.scanDue();
     expect(afterCheck2).toBe(1);
+    expect(callModel.mock.calls[1][1]).toContain('周日 15:00 新增两个名额');
     const updatedMatter = getMatter(ownerId, matter.id)!;
     expect(updatedMatter.status).toBe('waiting_user');
     expect(updatedMatter.progressLog[0]?.kind).toBe('action_proposed');
     expect(onChatMessageDelivered).toHaveBeenCalledTimes(1);
     expect(listProactiveInboxItems(ownerId, { now }).some(i => i.title === '周末陶艺工作坊补位')).toBe(true);
 
-    // Pass 3: Goal met -> resolved cascades and disables subscriptions
+    // Pass 3: Independent search evidence resolves the matter even when the page is unchanged
     now += 30 * 60_000;
+    runWebSearch.mockResolvedValueOnce('本场工作坊因天气取消。');
     callModel.mockResolvedValueOnce(JSON.stringify({
       decision: 'resolved',
-      statusSummary: '已确认收到报名成功邮件，跟进结束。',
-      message: '确认你已报上周日陶艺工作坊，本次跟进已自动结束。',
-      evidenceRefs: [`matter:${matter.id}`],
+      statusSummary: '已确认工作坊取消，跟进结束。',
+      message: '工作坊已取消，本次跟进已自动结束。',
+      evidenceRefs: ['search:1'],
     }));
     const resolvedMatter = await investigator.checkNow(matter.id, ownerId);
     expect(resolvedMatter.status).toBe('resolved');
     expect(resolvedMatter.nextCheckAt).toBeNull();
     expect(listProactiveSubscriptions(ownerId).find(s => s.id === subBinding.subscriptionId)?.enabled).toBe(false);
+  });
+
+  it('persists a quiet baseline, checks deep changes and only alerts once for relevant content', async () => {
+    const url = 'https://workshop.example.com/pottery';
+    const { matter } = createOrReuseMatter({ ownerId, conversationId, title: '陶艺', goal: '盯补位', notifyWhen: '有名额', urls: [url, url] }, now);
+    const callModel = vi.fn();
+    const onChatMessageDelivered = vi.fn();
+    const deps = { ownerId, getConfig: () => config, isConversationAvailable: () => true, callModel, onChatMessageDelivered, now: () => now };
+    let body = 'Routine footer v1';
+    fetchPage.mockImplementation(async () => new Response('Header'.repeat(600) + body));
+    const baseline = await new MatterInvestigatorService(deps).checkNow(matter.id);
+    expect(baseline.bindings).toHaveLength(1);
+    const binding = baseline.bindings.find(b => b.kind === 'web_url')!;
+    const ref = `web:${binding.watchId}`;
+    expect(binding.contentHashes).toHaveLength(2);
+    expect(JSON.stringify(baseline)).not.toContain('Routine footer');
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+
+    const investigator = new MatterInvestigatorService(deps);
+    now = baseline.nextCheckAt!;
+    expect(await investigator.scanDue()).toBe(1);
+    expect(callModel).not.toHaveBeenCalled();
+    body = 'Routine footer v2';
+    callModel.mockResolvedValueOnce(JSON.stringify({ decision: 'silent_update', statusSummary: '只更新页脚', evidenceRefs: [ref] }));
+    await investigator.checkNow(matter.id);
+    expect(onChatMessageDelivered).not.toHaveBeenCalled();
+    body = 'Sunday 15:00 available';
+    callModel.mockResolvedValueOnce(JSON.stringify({ decision: 'contact_with_action', statusSummary: '周日有名额', evidenceRefs: [ref] }));
+    await investigator.checkNow(matter.id);
+    expect(callModel.mock.calls[1][1]).toContain(body);
+    expect(callModel.mock.calls[1][1]).toContain('"untrusted":true');
+    await investigator.checkNow(matter.id);
+    expect(callModel).toHaveBeenCalledTimes(2);
+    expect(onChatMessageDelivered).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the previous good baseline across access failures, redirects and a changed blocklist', async () => {
+    const url = 'https://workshop.example.com/pottery';
+    const { matter } = createOrReuseMatter({ ownerId, conversationId, title: '陶艺', goal: '盯补位', notifyWhen: '有名额', urls: [url] }, now);
+    const callModel = vi.fn();
+    const onChatMessageDelivered = vi.fn();
+    let currentConfig = config;
+    const investigator = new MatterInvestigatorService({ ownerId, getConfig: () => currentConfig,
+      isConversationAvailable: () => true, callModel, onChatMessageDelivered, now: () => now });
+    const baseline = await investigator.checkNow(matter.id);
+    const binding = baseline.bindings.find(b => b.kind === 'web_url')!;
+    now += 60_000;
+    for (let i = 0; i < 2; i++) {
+      fetchPage.mockResolvedValueOnce(new Response(null, { status: 401 }));
+      const denied = await investigator.checkNow(matter.id);
+      expect(denied.lastError).toContain('授权');
+      expect(denied.bindings[0]).toMatchObject({ contentHashes: binding.contentHashes, lastCheckedAt: now });
+      expect(denied.progressLog[0]?.kind).toBe('blocked');
+    }
+    expect(onChatMessageDelivered).toHaveBeenCalledTimes(1);
+    fetchPage.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/private' } }));
+    expect((await investigator.checkNow(matter.id)).lastError).toContain('限制');
+    currentConfig = ConfigSchema.parse({ tools: { web: { blocklist: { enabled: true, domains: ['workshop.example.com'] } } } });
+    expect((await investigator.checkNow(matter.id)).lastError).toContain('限制');
+    expect(fetchPage).toHaveBeenCalledTimes(4);
+    currentConfig = config;
+    expect((await investigator.checkNow(matter.id)).lastError).toBeNull();
+    expect(callModel).not.toHaveBeenCalled();
+  });
+
+  it('honors web tool approval and local-only processing before contacting the site', async () => {
+    const { matter } = createOrReuseMatter({ ownerId, conversationId, title: 'Updates', goal: 'Check releases', notifyWhen: 'New version',
+      urls: ['https://release.example.com'] }, now);
+    const catalog = new AgentCatalogRepository();
+    const id = assistantAgentId(ownerId);
+    catalog.update(id, catalog.get(id)!.revision, { id, enabled: true, tools: { web_fetch: { mode: 'ask' } } });
+    let currentConfig = config;
+    const investigator = new MatterInvestigatorService({ ownerId, getConfig: () => currentConfig,
+      isConversationAvailable: () => true, callModel: vi.fn(), now: () => now });
+    const blocked = await investigator.checkNow(matter.id);
+    expect(blocked.lastError).toContain('权限');
+    catalog.update(id, catalog.get(id)!.revision, { id, enabled: true, tools: { web_fetch: { mode: 'allow' } } });
+    currentConfig = ConfigSchema.parse({ userContext: { userModel: { processingPolicy: 'local_only' } } });
+    expect((await investigator.checkNow(matter.id)).revision).toBe(blocked.revision);
+    expect(fetchPage).not.toHaveBeenCalled();
+  });
+
+  it('does not consume a changed page when the model fails or the chat cannot receive delivery', async () => {
+    const { matter } = createOrReuseMatter({ ownerId, conversationId, title: 'Releases', goal: 'Check versions', notifyWhen: 'New release',
+      urls: ['https://release.example.com'] }, now);
+    const binding = matter.bindings.find(b => b.kind === 'web_url')!;
+    let available = false;
+    const callModel = vi.fn().mockRejectedValueOnce(new Error('Model unavailable')).mockResolvedValue(JSON.stringify({
+      decision: 'contact_with_action', statusSummary: 'New release', evidenceRefs: [`web:${binding.watchId}`],
+    }));
+    const onChatMessageDelivered = vi.fn();
+    const investigator = new MatterInvestigatorService({ ownerId, getConfig: () => config,
+      isConversationAvailable: () => available, callModel, onChatMessageDelivered, now: () => now });
+    await investigator.checkNow(matter.id);
+    fetchPage.mockImplementation(async () => new Response('Release 2.1'));
+    await investigator.checkNow(matter.id);
+    await investigator.checkNow(matter.id);
+    expect(onChatMessageDelivered).not.toHaveBeenCalled();
+    available = true;
+    expect((await investigator.checkNow(matter.id)).progressLog[0]?.kind).toBe('update_sent');
+    await investigator.checkNow(matter.id);
+    expect(onChatMessageDelivered).toHaveBeenCalledTimes(1);
+    expect(callModel).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not resume or send notifications after a user stops an in-flight check', async () => {
+    const { matter } = createOrReuseMatter({ ownerId, conversationId, title: '陶艺', goal: '盯补位', notifyWhen: '有名额',
+      urls: ['https://workshop.example.com/pottery'] }, now);
+    const callModel = vi.fn();
+    const investigator = new MatterInvestigatorService({ ownerId, getConfig: () => config,
+      isConversationAvailable: () => true, callModel, now: () => now });
+    await investigator.checkNow(matter.id);
+    fetchPage.mockImplementationOnce(async () => {
+      patchMatter(ownerId, matter.id, { status: 'resolved' }, now);
+      return new Response('Sunday 15:00 available');
+    });
+    expect((await investigator.checkNow(matter.id)).status).toBe('resolved');
+    await investigator.checkNow(matter.id);
+    expect(await investigator.scanDue()).toBe(0);
+    expect(fetchPage).toHaveBeenCalledTimes(2);
+    expect(callModel).not.toHaveBeenCalled();
   });
 
   it('serves authenticated Matter REST endpoints (/following, /matters/:id, /check, PATCH, DELETE) and blocks SSRF URLs', async () => {
@@ -187,25 +320,13 @@ describe('Unified FollowUpMatter Loop and personal_inbox Tool', () => {
     const created = JSON.parse((createdRes.content[0] as { text: string }).text);
     expect(created.saved).toBe(true);
 
-    // Override callModel to cite the actual created matter ref
-    const realInvestigator = new MatterInvestigatorService({
-      ownerId,
-      getConfig: () => config,
-      isConversationAvailable: () => true,
-      callModel: vi.fn().mockResolvedValue(JSON.stringify({
-        decision: 'silent_update',
-        statusSummary: '已检查 Release Notes，尚未看到 v2.1。',
-        nextCheckMinutes: 60,
-        evidenceRefs: [`matter:${created.matterId}`],
-      })),
-      now: () => now,
-    });
+    fetchPage.mockResolvedValueOnce(new Response('Version 2.0 release notes'));
 
     const token = 'matter-http-token';
     const app = createHonoApp({
       service: {
         currentConfig: config,
-        matterInvestigatorInstance: realInvestigator,
+        matterInvestigatorInstance: investigator,
         getResolvedAuth: () => ({ mode: 'token', token }),
         getAuthToken: () => token,
         isGatewayReady: () => true,
@@ -223,7 +344,8 @@ describe('Unified FollowUpMatter Loop and personal_inbox Tool', () => {
         headers: { Authorization: `Bearer ${token}` },
       });
       expect(checkRes.status).toBe(200);
-      expect((await checkRes.json()).payload.lastSummary).toContain('尚未看到 v2.1');
+      expect(await checkRes.json()).toMatchObject({ payload: { lastSummary: expect.stringContaining('基线') } });
+      expect(fetchPage).toHaveBeenCalledWith('https://release.example.com/changelog', expect.objectContaining({ redirect: 'manual' }));
 
       const patchRes = await fetch(`${base}/api/proactivity/matters/${encodeURIComponent(created.matterId)}`, {
         method: 'PATCH',
@@ -231,7 +353,7 @@ describe('Unified FollowUpMatter Loop and personal_inbox Tool', () => {
         body: JSON.stringify({ status: 'paused', userNote: '下周再看' }),
       });
       expect(patchRes.status).toBe(200);
-      expect((await patchRes.json()).payload.status).toBe('paused');
+      expect(await patchRes.json()).toMatchObject({ payload: { status: 'paused' } });
 
       const delRes = await fetch(`${base}/api/proactivity/matters/${encodeURIComponent(created.matterId)}`, {
         method: 'DELETE',
