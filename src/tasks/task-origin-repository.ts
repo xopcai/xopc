@@ -32,16 +32,13 @@ const CLOSED_WORK = `task.phase = 'closed' AND (task.resolution IS NOT 'done' OR
 const PERSONAL_BACKGROUND_OUTCOME = `task.phase <> 'closed' AND NOT ${ACTIVE_WAIT}
   AND NOT EXISTS (SELECT 1 FROM task_runs run WHERE run.task_id = task.task_id AND run.parent_run_id IS NULL
     AND run.status IN ('queued', 'running', 'waiting', 'verifying'))
-  AND NOT EXISTS (SELECT 1 FROM task_allocations allocation WHERE allocation.task_id = task.task_id
-    AND (allocation.status IN ('pending', 'selecting') OR allocation.reason_code = 'needs_input'))
-  AND (COALESCE(latest.contract_version = task.latest_contract_version AND (
+  AND COALESCE(latest.contract_version = task.latest_contract_version AND (
     (latest.status = 'failed' AND NOT EXISTS (SELECT 1 FROM task_run_receipts receipt WHERE receipt.run_id = latest.run_id
       AND json_extract(receipt.failure_json, '$.phase') = 'preflight'))
     OR (task.phase = 'review' AND latest.status = 'succeeded' AND latest.manual_phase_revision = task.manual_phase_revision AND EXISTS (
       SELECT 1 FROM task_contracts contract WHERE contract.task_id = task.task_id AND contract.version = task.latest_contract_version
         AND contract.acceptance_policy = 'verified_auto'))
-  ), 0) OR EXISTS (SELECT 1 FROM task_allocations allocation WHERE allocation.task_id = task.task_id
-    AND allocation.status IN ('failed', 'blocked')))`;
+  ), 0)`;
 
 export class TaskOriginRepository {
   listCurrent(conversationId: string) {
@@ -165,28 +162,6 @@ export class TaskOriginRepository {
          request_input_id = (SELECT id FROM session_inputs WHERE conversation_id = ? AND status = 'running' ORDER BY created_at_ms DESC LIMIT 1)
        WHERE task_id = ?`,
     ).run(input.conversationId, input.conversationId, input.taskId);
-  }
-
-  setOriginRequestBinding(
-    input: { taskId: string; originTranscriptId: string; requestInputId: string },
-    db: DatabaseSync = getSqliteDatabase(),
-  ): void {
-    db.prepare(
-      'UPDATE task_origin_links SET origin_transcript_id = ?, request_input_id = ? WHERE task_id = ?',
-    ).run(input.originTranscriptId, input.requestInputId, input.taskId);
-  }
-
-  bindSelectionRecordOrigin(
-    taskId: string,
-    selectionRecordId: string,
-    db: DatabaseSync = getSqliteDatabase(),
-  ): void {
-    db.prepare(
-      `UPDATE agent_selection_records SET
-         transcript_id = (SELECT origin_transcript_id FROM task_origin_links WHERE task_id = ?),
-         input_id = (SELECT request_input_id FROM task_origin_links WHERE task_id = ?)
-       WHERE id = ?`,
-    ).run(taskId, taskId, selectionRecordId);
   }
 
   list(conversationId: string, limit = 20, options: { offset?: number; order?: 'active-first' | 'recent'; query?: string; excludeClosed?: boolean } = {}): { items: DelegatedTaskSummary[]; total: number } {

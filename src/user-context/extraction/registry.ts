@@ -7,12 +7,7 @@ import {
 } from '../../storage/sqlite/index.js';
 import type { UnderstandingKind } from '../domain.js';
 
-export type ExtractorId =
-  | 'turn-semantics'
-  | 'transcript-synthesis'
-  | 'source-work-synthesis'
-  | 'connector-semantic'
-  | 'connector-cross-source';
+export type ExtractorId = 'connector-semantic' | 'connector-cross-source';
 
 export type ExtractorDefinition = {
   id: ExtractorId;
@@ -31,19 +26,6 @@ const UNDERSTANDING_KINDS: UnderstandingKind[] = [
 ];
 
 const DEFINITIONS: Record<ExtractorId, ExtractorDefinition> = {
-  'source-work-synthesis': {
-    id: 'source-work-synthesis', version: '1', inputKinds: ['file', 'connector'], requiredProcessingPolicy: 'local_only',
-    authorityCeiling: 'external_untrusted', candidateKinds: ['project_context', 'task_lesson'],
-    maxAutomaticStatus: 'active', timeoutMs: 30_000,
-  },
-  'turn-semantics': {
-    id: 'turn-semantics', version: '2', inputKinds: ['conversation'], requiredProcessingPolicy: 'local_only',
-    authorityCeiling: 'user_explicit', candidateKinds: UNDERSTANDING_KINDS, maxAutomaticStatus: 'active', timeoutMs: 30_000,
-  },
-  'transcript-synthesis': {
-    id: 'transcript-synthesis', version: '2', inputKinds: ['conversation'], requiredProcessingPolicy: 'local_only',
-    authorityCeiling: 'system_inferred', candidateKinds: UNDERSTANDING_KINDS, maxAutomaticStatus: 'candidate', timeoutMs: 30_000,
-  },
   'connector-semantic': {
     id: 'connector-semantic', version: '1', inputKinds: ['connector', 'file'], requiredProcessingPolicy: 'remote_allowed',
     authorityCeiling: 'external_untrusted', candidateKinds: ['preference', 'routine'],

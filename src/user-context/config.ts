@@ -67,16 +67,6 @@ export const ContextCompactionPolicySchema = z
   .default(DEFAULT_CONTEXT_COMPACTION_POLICY);
 
 const WritePolicySchema = z.enum(['deny', 'confirm', 'allow']);
-const MaintenanceTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected time in HH:mm format');
-
-function isValidTimeZone(value: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: value }).format();
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export const UserModelConfigSchema = z
   .object({
@@ -86,41 +76,19 @@ export const UserModelConfigSchema = z
     showMemoryReferences: z.boolean().default(true),
     processingPolicy: z.enum(['local_only', 'remote_allowed']).default('remote_allowed'),
     extraction: z.object({
-      crossSessionObservations: z.boolean().default(true),
-      observationWindowDays: z.number().int().min(1).max(90).default(30),
-      maxObservationEvidence: z.number().int().min(1).max(12).default(6),
       reviewIntervalTurns: z.number().int().min(1).max(1_000).default(10),
       maxHistoryMessages: z.number().int().min(1).max(200).default(80),
       maxDurationMs: z.number().int().min(1_000).max(600_000).default(120_000),
-    }).strict().default({
-      crossSessionObservations: true, observationWindowDays: 30, maxObservationEvidence: 6,
+    }).strip().default({
       reviewIntervalTurns: 10,
       maxHistoryMessages: 80,
       maxDurationMs: 120_000,
     }),
-    maintenance: z.object({
-      enabled: z.boolean().default(true),
-      timezone: z.string().min(1).refine(isValidTimeZone, 'Invalid IANA timezone').optional(),
-      temporalSweepMinutes: z.number().int().min(15).max(60)
-        .refine((value) => 60 % value === 0, 'Must divide one hour evenly').default(60),
-      dailyTime: MaintenanceTimeSchema.default('03:00'),
-      weeklyDay: z.enum(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']).default('sun'),
-      weeklyTime: MaintenanceTimeSchema.default('04:00'),
-      evidenceThreshold: z.number().int().min(2).max(10).default(2),
-      limit: z.number().int().positive().max(10_000).default(1_000),
-      staleRetentionDays: z.number().int().min(1).max(3_650).default(30),
-    }).strict().default({
-      enabled: true,
-      temporalSweepMinutes: 60,
-      dailyTime: '03:00',
-      weeklyDay: 'sun',
-      weeklyTime: '04:00',
-      evidenceThreshold: 2,
-      limit: 1_000,
-      staleRetentionDays: 30,
-    }),
+    // Accept retired settings on disk without exposing them as live controls.
+    maintenance: z.unknown().optional(),
   })
   .strict()
+  .transform(({ maintenance: _retired, ...current }) => current)
   .default({
     enabled: true,
     writePolicy: 'allow',
@@ -128,20 +96,9 @@ export const UserModelConfigSchema = z
     showMemoryReferences: true,
     processingPolicy: 'remote_allowed',
     extraction: {
-      crossSessionObservations: true, observationWindowDays: 30, maxObservationEvidence: 6,
       reviewIntervalTurns: 10,
       maxHistoryMessages: 80,
       maxDurationMs: 120_000,
-    },
-    maintenance: {
-      enabled: true,
-      temporalSweepMinutes: 60,
-      dailyTime: '03:00',
-      weeklyDay: 'sun',
-      weeklyTime: '04:00',
-      evidenceThreshold: 2,
-      limit: 1_000,
-      staleRetentionDays: 30,
     },
   });
 
@@ -152,9 +109,8 @@ export const KnowledgeMemoryConfigSchema = z
     learning: z.object({
       idleFlushMs: z.number().int().min(1_000).max(600_000).default(60_000),
       maxBatchChars: z.number().int().min(4_000).max(120_000).default(30_000),
-      evidenceReview: z.boolean().default(true),
       maxDailyBatches: z.number().int().min(1).max(10_000).default(100),
-    }).strict().optional(),
+    }).strip().optional(),
     readScopes: z.array(z.enum(['global', 'agent', 'workspace', 'project', 'session']))
       .default(['global', 'agent', 'workspace', 'project', 'session']),
     contentSources: z.array(z.enum(['memory', 'local_import', 'connector']))

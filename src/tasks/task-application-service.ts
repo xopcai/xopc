@@ -324,7 +324,6 @@ export class TaskApplicationService {
       const now = Date.now();
       this.#conversations.supersedeExecutionSessionAndResetState(task.id, now, db);
       this.#tasks.authorizeAutomaticPhase(task.id, db);
-      this.#deliveries.markTaskRepliesStale(task.id, db);
       const agentId = resolveDelegatedAgentId(current.delegateAgentId, current.projectId);
       const started = this.start(task.id, current.version, { kind: 'agent', agentId }, {
         idempotencyKey: `revision-start:${input.idempotencyKey}`,
@@ -609,7 +608,6 @@ export class TaskApplicationService {
       if (refs.length > 56) throw new Error('Too many task sources');
       captureTaskHandoff(task.id, input.conversationId, nextBrief, refs.length ? refs : undefined);
 
-      this.#deliveries.markTaskRepliesStale(task.id, db);
 
       const priorSession = conversations.getActiveSession(task.id)
         ?? conversations.listSessions(task.id).find(session => session.role === 'execution');

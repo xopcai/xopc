@@ -583,7 +583,7 @@ export class MemoryFileStore {
       const sourceRef = op.sourceRef ?? (meta.conversationId ? `xopc://chat/${meta.conversationId}` : undefined);
 
       // Check suppression for automatic learning additions
-      if (op.action === 'add' && op.content && !meta.skipSuppressionCheck && meta.actor !== 'user') {
+      if ((op.action === 'add' || op.action === 'replace') && op.content && !meta.skipSuppressionCheck && meta.actor !== 'user') {
         const fp = memoryFingerprint(['memory_v2', op.content]);
         if (isXopcDatabaseOpen() && isMemorySuppressed(getSqliteDatabase(), [fp])) {
           return {

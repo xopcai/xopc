@@ -42,6 +42,7 @@ export async function extractMarkdownMemoryFromTranscript(input: {
   projectId?: string;
   turns: Array<{ role: 'user' | 'assistant'; text: string }>;
   store?: MemoryFileStore;
+  canWrite?: () => boolean;
   modelOverride?: Model<Api>;
 }): Promise<{ receipts: MemoryReceipt[]; batchId: string }> {
   const store = input.store ?? getMemoryFileStore();
@@ -53,8 +54,14 @@ export async function extractMarkdownMemoryFromTranscript(input: {
     return { receipts: [], batchId };
   }
 
-  const profile = store.readProfile();
-  const index = store.readIndex();
+  const policy = input.config?.userContext;
+  const allowProfile = policy?.userModel.enabled && policy.userModel.writePolicy === 'allow';
+  const allowKnowledge = policy?.knowledgeMemory.enabled && policy.knowledgeMemory.writePolicy === 'allow';
+  if (!policy?.enabled || (!allowProfile && !allowKnowledge) || input.canWrite?.() === false) {
+    return { receipts: [], batchId };
+  }
+  const profile = policy.userModel.enabled ? store.readProfile() : undefined;
+  const index = policy.knowledgeMemory.enabled ? store.readIndex() : '';
   const transcriptText = input.turns
     .map((t) => `[${t.role}]: ${t.text.slice(0, 1_500)}`)
     .join('\n')
@@ -65,7 +72,7 @@ Active project: ${input.projectId ?? 'none'}
 Active agent: ${input.agentId}
 
 Current PROFILE.md:
-${profile.rawMarkdown.slice(0, 2_500)}
+${profile?.rawMarkdown.slice(0, 2_500) ?? ''}
 
 Current INDEX.md:
 ${index.slice(0, 1_800)}
@@ -98,16 +105,17 @@ Rules:
     config: input.config,
     agentId: input.agentId,
     operation: 'memory_v2.extract',
+    timeoutMs: input.config?.userContext.userModel.extraction.maxDurationMs,
     systemPrompt: EXTRACTOR_SYSTEM_PROMPT,
     userPrompt,
     modelOverride: input.modelOverride,
   });
 
-  if (!payload) return { receipts: [], batchId };
+  if (!payload || input.canWrite?.() === false) return { receipts: [], batchId };
 
   const receipts: MemoryReceipt[] = [];
   const journalSummary = typeof payload.journalSummary === 'string' ? payload.journalSummary.trim() : '';
-  if (journalSummary && inferMemorySensitivity(journalSummary) === 'normal') {
+  if (allowKnowledge && journalSummary && inferMemorySensitivity(journalSummary) === 'normal') {
     const r = await store.patchTarget(
       'journal',
       {
@@ -128,15 +136,18 @@ Rules:
 
   const patches = Array.isArray(payload.patches) ? payload.patches.slice(0, 3) : [];
   for (const patch of patches) {
+    if (input.canWrite?.() === false) break;
     if (!patch || typeof patch.target !== 'string') continue;
     if (!['add', 'replace', 'remove'].includes(patch.action)) continue;
     const content = typeof patch.content === 'string' ? patch.content.trim() : undefined;
     if (content) {
       const sens = inferMemorySensitivity(content);
       if (sens === 'secret' || sens === 'regulated') continue;
+      if (sens === 'personal' && policy.userModel.sensitiveWritePolicy !== 'allow') continue;
     }
     const resolved = store.resolveTargetDocPath(patch.target);
     if (resolved.kind === 'archive') continue;
+    if (resolved.kind === 'profile' ? !allowProfile : !allowKnowledge) continue;
     if (resolved.scopeType === 'agent' && resolved.scopeId && resolved.scopeId !== input.agentId) {
       continue;
     }
@@ -147,8 +158,8 @@ Rules:
     ) {
       continue;
     }
-    // Never allow background extraction to remove explicit user rules or hard rules.
-    if (patch.action === 'remove') {
+    // Only the user can change an explicit or hard rule.
+    if (patch.action === 'remove' || patch.action === 'replace') {
       const existingDoc = store.readDocByPath(resolved.relPath);
       const matchQuery = typeof patch.match === 'string' ? patch.match.trim().toLowerCase() : '';
       const matchedEntry = existingDoc && matchQuery

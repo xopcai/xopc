@@ -113,7 +113,16 @@ async function runPersistentLearningJobInner(job: LearningJob, getConfig: () => 
     return;
   }
 
+  const canWrite = () => {
+    const current = getConfig();
+    return Boolean(current && learningPolicyHash(current) === job.policy_hash
+      && resolveUserContextSessionAccess(current, job.conversation_id).enabled
+      && db.prepare(`SELECT 1 FROM memory_learning_jobs WHERE job_id = ? AND state = 'running'
+        AND lease_token = ? AND lease_until >= ?`).get(job.job_id, job.lease_token, Date.now()));
+  };
+  if (!canWrite()) { failLearningJob(job, 'policy_changed', true); return; }
   await extractMarkdownMemoryFromTranscript({
+    canWrite,
     config,
     agentId,
     conversationId: job.conversation_id,
@@ -122,9 +131,7 @@ async function runPersistentLearningJobInner(job: LearningJob, getConfig: () => 
     modelOverride: model,
   });
 
-  const current = getConfig();
-  if (!current || learningPolicyHash(current) !== job.policy_hash
-    || !resolveUserContextSessionAccess(current, job.conversation_id).enabled) {
+  if (!canWrite()) {
     failLearningJob(job, 'policy_changed', true);
     return;
   }
