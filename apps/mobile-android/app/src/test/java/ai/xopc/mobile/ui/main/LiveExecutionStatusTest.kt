@@ -47,4 +47,19 @@ class LiveExecutionStatusTest {
       progress.liveDisplayLines(isAssistant = true, fallbackText = "正在思考…"),
     )
   }
+
+  @Test
+  fun recognizesBrowserAndLegacyBrowserUseInLiveActivityClassifier() {
+    for (toolName in listOf("browser", "browser_use")) {
+      val tool = LiveToolActivity(id = "t1", toolName = toolName)
+      assertEquals(
+        AssistantAmbientStatus("🌐", ai.xopc.mobile.R.string.assistant_ambient_browser),
+        AssistantLiveActivityClassifier.assistantAmbientStatus(tool),
+      )
+      assertEquals(
+        ai.xopc.mobile.R.string.agent_live_browser,
+        AssistantLiveActivityClassifier.agentStatusResId("running", tool),
+      )
+    }
+  }
 }

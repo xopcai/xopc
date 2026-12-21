@@ -217,6 +217,14 @@ struct AssistantTests {
         #expect(AssistantChatActivityPresentation.nextSlideID(after: "t-run", items: working) == "t-queue")
         #expect(AssistantChatActivityPresentation.nextSlideID(after: "t-queue", items: working) == "t-run")
     }
+
+    @Test func liveActivityClassifierRecognizesBrowserAndLegacyBrowserUse() {
+        for toolName in ["browser", "browser_use"] {
+            let tool = LiveToolActivity(id: "t1", toolName: toolName, category: nil, action: nil, status: "running")
+            #expect(AssistantLiveActivityClassifier.assistantAmbientStatus(for: tool) == .init(emoji: "🌐", labelKey: "正在浏览网页…"))
+            #expect(AssistantLiveActivityClassifier.agentStatusKey(phase: "running", runningTool: tool) == "正在浏览网页…")
+        }
+    }
 }
 
 private extension AssistantTests {

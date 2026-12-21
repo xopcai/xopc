@@ -287,3 +287,131 @@ describe('existing configuration after Workbench removal', () => {
     expect(() => readConfigFileSnapshot(invalidPath)).toThrow();
   });
 });
+
+describe('existing configuration after retired browser settings removal', () => {
+  it('loads and removes retired browser fields without changing current browser values', () => {
+    const path = configFile({
+      ...settings,
+      browser: {
+        enabled: true,
+        driver: { kind: 'extension' },
+        visualGrounder: { model: 'auto', coordinateSpace: 'auto' },
+        subagent: {
+          model: 'google/gemini-2.5-flash',
+          thinkingOverlay: false,
+          preferBatchScript: true,
+        },
+        limits: {
+          actionTimeoutMs: 45_000,
+          sessionTimeoutMs: 600_000,
+          maxSequenceLength: 10,
+        },
+      },
+    });
+
+    const config = loadConfig(path);
+    expect(config.browser.enabled).toBe(true);
+    expect(config.browser.driver).toEqual({ kind: 'extension' });
+    expect(config.browser.subagent).toEqual({
+      model: 'google/gemini-2.5-flash',
+      thinkingOverlay: false,
+    });
+    expect(config.browser.limits).toEqual({
+      actionTimeoutMs: 45_000,
+      sessionTimeoutMs: 600_000,
+    });
+    expect(config.browser).not.toHaveProperty('visualGrounder');
+    expect(config.browser.subagent).not.toHaveProperty('preferBatchScript');
+    expect(config.browser.limits).not.toHaveProperty('maxSequenceLength');
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+      ...settings,
+      browser: {
+        enabled: true,
+        driver: { kind: 'extension' },
+        subagent: {
+          model: 'google/gemini-2.5-flash',
+          thinkingOverlay: false,
+        },
+        limits: {
+          actionTimeoutMs: 45_000,
+          sessionTimeoutMs: 600_000,
+        },
+      },
+    });
+    loadConfig(path);
+    expect(writeTextAtomicSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets retired remote browser driver to the default local driver and persists once', () => {
+    const path = configFile({
+      ...settings,
+      browser: {
+        enabled: true,
+        driver: { kind: 'remote', provider: 'browserbase', apiKey: 'bb_key', projectId: 'proj_1' },
+      },
+    });
+
+    const config = loadConfig(path);
+    expect(config.browser.enabled).toBe(true);
+    expect(config.browser.driver).toEqual({ kind: 'playwright', headless: true });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+      ...settings,
+      browser: { enabled: true },
+    });
+    loadConfig(path);
+    expect(writeTextAtomicSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps strict validation for unknown browser keys alongside retired browser fields', () => {
+    expect(ConfigSchema.safeParse({ ...settings, browser: { driver: { kind: 'remote', provider: 'browserbase' } } }).success).toBe(false);
+    expect(ConfigSchema.safeParse({ ...settings, browser: { visualGrounder: { model: 'auto' } } }).success).toBe(false);
+    expect(ConfigSchema.safeParse({ ...settings, browser: { subagent: { preferBatchScript: true } } }).success).toBe(false);
+    expect(ConfigSchema.safeParse({ ...settings, browser: { limits: { maxSequenceLength: 10 } } }).success).toBe(false);
+
+    const path = configFile({
+      ...settings,
+      browser: {
+        driver: { kind: 'remote', provider: 'browserbase' },
+        visualGrounder: { model: 'auto' },
+        subagent: { preferBatchScript: true },
+        limits: { maxSequenceLength: 10 },
+        unknownBrowserKey: true,
+      },
+    });
+    const original = readFileSync(path, 'utf8');
+    expect(() => readConfigFileSnapshot(path)).toThrow();
+    expect(readFileSync(path, 'utf8')).toBe(original);
+    expect(writeTextAtomicSync).not.toHaveBeenCalled();
+  });
+});
+
+describe('existing configuration after retired MCP settings removal', () => {
+  it('loads and removes retired mcp.sessionIdleTtlMs without changing current MCP servers', () => {
+    const path = configFile({
+      ...settings,
+      mcp: {
+        ...settings.mcp,
+        sessionIdleTtlMs: 300_000,
+      },
+    });
+
+    const config = loadConfig(path);
+    expect(config.mcp?.servers?.example.command).toBe('example-server');
+    expect(config.mcp).not.toHaveProperty('sessionIdleTtlMs');
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(settings);
+    loadConfig(path);
+    expect(writeTextAtomicSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps strict validation for unknown mcp keys alongside retired sessionIdleTtlMs', () => {
+    expect(ConfigSchema.safeParse({ ...settings, mcp: { ...settings.mcp, sessionIdleTtlMs: 300_000 } }).success).toBe(false);
+    const path = configFile({
+      ...settings,
+      mcp: { ...settings.mcp, sessionIdleTtlMs: 300_000, unknownMcpKey: true },
+    });
+    const original = readFileSync(path, 'utf8');
+    expect(() => readConfigFileSnapshot(path)).toThrow();
+    expect(readFileSync(path, 'utf8')).toBe(original);
+    expect(writeTextAtomicSync).not.toHaveBeenCalled();
+  });
+});

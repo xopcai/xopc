@@ -80,6 +80,39 @@ function upgradeConfig(raw: unknown): unknown {
     }
   }
 
+  const { mcp } = current;
+  if (isRecord(mcp) && Object.hasOwn(mcp, 'sessionIdleTtlMs')) {
+    const nextMcp = { ...mcp };
+    delete nextMcp.sessionIdleTtlMs;
+    current = { ...current, mcp: nextMcp };
+  }
+
+  const { browser } = current;
+  if (isRecord(browser)) {
+    let nextBrowser: Record<string, unknown> = browser;
+    if (isRecord(nextBrowser.driver) && nextBrowser.driver.kind === 'remote') {
+      nextBrowser = { ...nextBrowser };
+      delete nextBrowser.driver;
+    }
+    if (Object.hasOwn(nextBrowser, 'visualGrounder')) {
+      nextBrowser = { ...nextBrowser };
+      delete nextBrowser.visualGrounder;
+    }
+    if (isRecord(nextBrowser.subagent) && Object.hasOwn(nextBrowser.subagent, 'preferBatchScript')) {
+      const nextSubagent = { ...nextBrowser.subagent };
+      delete nextSubagent.preferBatchScript;
+      nextBrowser = { ...nextBrowser, subagent: nextSubagent };
+    }
+    if (isRecord(nextBrowser.limits) && Object.hasOwn(nextBrowser.limits, 'maxSequenceLength')) {
+      const nextLimits = { ...nextBrowser.limits };
+      delete nextLimits.maxSequenceLength;
+      nextBrowser = { ...nextBrowser, limits: nextLimits };
+    }
+    if (nextBrowser !== browser) {
+      current = { ...current, browser: nextBrowser };
+    }
+  }
+
   return current;
 }
 

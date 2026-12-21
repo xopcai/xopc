@@ -42,6 +42,7 @@ import { fetchGlobalDefaults, updateGlobalDefaults } from '@/features/settings/g
 import { useUiExtensions } from '@/features/extensions/extension-provider';
 import { revalidateGatewayConfig } from '@/features/gateway/gateway-config-swr';
 import { dispatchConfigReload } from '@/features/gateway/dispatch-config-reload';
+import { isSkillCatalogConfigReload } from '@/features/gateway/config-reload-event';
 import { fetchJson } from '@/lib/fetch';
 import { useAsyncResource } from '@/lib/use-async-resource';
 import { apiUrl } from '@/lib/url';
@@ -278,13 +279,7 @@ function GlobalCommandPalettePanel({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     const onConfigReload = (event: Event) => {
-      const detail = (event as CustomEvent<unknown>).detail;
-      if (
-        detail &&
-        typeof detail === 'object' &&
-        'section' in detail &&
-        (detail as { section?: unknown }).section === 'skills'
-      ) {
+      if (isSkillCatalogConfigReload((event as CustomEvent<unknown>).detail)) {
         setSkillsVersion((v) => v + 1);
       }
       setConnectorsVersion((version) => version + 1);

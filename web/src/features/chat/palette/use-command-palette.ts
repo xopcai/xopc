@@ -10,6 +10,7 @@ import { listSkillNamesInWire } from '@/features/chat/composer/composer-editor-w
 import { CHAT_COMPOSER_CAPABILITIES, type ComposerCapabilities } from '@/features/chat/composer/composer-capabilities';
 import { ABORT_CLASS_NAMES } from '@/features/chat/composer/palette-item-handlers';
 import { fetchCommandsCached, getChatSkillsCached } from '@/features/chat/palette/command-palette-api';
+import { isSkillCatalogConfigReload } from '@/features/gateway/config-reload-event';
 import {
   agentListDisplayDescription,
   agentListDisplayName,
@@ -378,14 +379,7 @@ export function useCommandPalette(
 
   useEffect(() => {
     const onConfigReload = (event: Event) => {
-      const detail = (event as CustomEvent<unknown>).detail;
-      if (
-        detail &&
-        typeof detail === 'object' &&
-        'section' in detail &&
-        ((detail as { section?: unknown }).section === 'skills' ||
-          (detail as { section?: unknown }).section === 'agents')
-      ) {
+      if (isSkillCatalogConfigReload((event as CustomEvent<unknown>).detail)) {
         setSkillsVersion((v) => v + 1);
       }
     };

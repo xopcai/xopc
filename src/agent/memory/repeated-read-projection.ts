@@ -3,6 +3,9 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { CONTEXT_LIMIT_TRUNCATION_NOTICE } from '../embedded/tool-result-context-guard.js';
 
 type BrowserAnchor = { body: string; id: string; revision: number };
+type BrowserScriptAnchor = { body: string; id: string };
+
+const MIN_BROWSER_SCRIPT_DEDUP_CHARS = 512;
 
 // Ignore only the host revision in the header and final action hint. Never
 // normalize a page-supplied line, a preview of controls or a DOM query.
@@ -21,11 +24,39 @@ function withoutHostRevision(body: string, revision: string): string {
 export function projectUnchangedBrowserReads(messages: AgentMessage[], preservePrefix = false): AgentMessage[] {
   let previous: BrowserAnchor | undefined;
   let previousDom: BrowserAnchor | undefined;
+  let previousScript: BrowserScriptAnchor | undefined;
   let projected = messages;
   for (const [index, message] of messages.entries()) {
-    if (message.role === 'user') previous = previousDom = undefined;
+    if (message.role === 'user') previous = previousDom = previousScript = undefined;
     if (message.role !== 'toolResult') continue;
     const part = message.content[0];
+    if (message.toolName === 'browser') {
+      previous = previousDom = undefined;
+      if (
+        message.isError
+        || !message.toolCallId
+        || message.content.length !== 1
+        || part?.type !== 'text'
+        || !part.text.startsWith('[Browser')
+        || part.text.length < MIN_BROWSER_SCRIPT_DEDUP_CHARS
+        || part.text.includes(CONTEXT_LIMIT_TRUNCATION_NOTICE)
+        || part.text.includes('[Earlier browser result folded')
+      ) {
+        previousScript = undefined;
+        continue;
+      }
+      if (previousScript?.body !== part.text) {
+        previousScript = { body: part.text, id: message.toolCallId };
+        continue;
+      }
+      const header = part.text.split('\n', 1)[0]!;
+      const text = `${header}\nUnchanged browser result matching ${JSON.stringify(previousScript.id)}. (This alone does not verify whether a write took effect.)`;
+      if (text.length >= part.text.length) continue;
+      if (projected === messages) projected = [...messages];
+      projected[index] = { ...message, content: [{ type: 'text', text }] };
+      continue;
+    }
+    previousScript = undefined;
     if (message.toolName !== 'browser_use' || message.isError || !message.toolCallId
       || message.content.length !== 1 || part?.type !== 'text') {
       previous = previousDom = undefined;

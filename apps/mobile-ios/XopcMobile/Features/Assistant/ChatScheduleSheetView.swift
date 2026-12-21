@@ -104,6 +104,17 @@ struct ChatScheduleSheetView: View {
             .task(id: watcherAgentID) {
                 await loadModels()
             }
+            .task(id: configuration) {
+                do {
+                    let client = GatewayClient(configuration: configuration)
+                    for try await event in client.gatewayUpdates() {
+                        guard ComposerPaletteCachePolicy.shouldInvalidate(for: event) else { continue }
+                        if let palette = try? await client.fetchComposerPalette(language: locale.identifier), !Task.isCancelled {
+                            skills = palette.filter { $0.id.hasPrefix("skill:") }
+                        }
+                    }
+                } catch {}
+            }
             .alert("chat_schedule_delete_confirm_title", isPresented: $confirmDelete) {
                 Button("取消", role: .cancel) {}
                 Button("删除", role: .destructive) {

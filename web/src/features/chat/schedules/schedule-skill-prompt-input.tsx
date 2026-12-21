@@ -35,6 +35,7 @@ import type { ComposerCapabilities } from '@/features/chat/composer/composer-cap
 import { applyExternalLeadingToken, replaceRange } from '@/features/chat/composer/palette-item-handlers';
 import { syncComposerPlaceholderClass } from '@/features/chat/composer/use-composer-editor';
 import {
+  clearChatSkillsCache,
   getChatSkillsCached,
   type ChatSkillEntry,
 } from '@/features/chat/palette/command-palette-api';
@@ -48,6 +49,7 @@ import { skillWireTokenRe } from '@/features/chat/palette/skill-wire-pattern';
 import { detectSlashRange } from '@/features/chat/palette/use-command-palette';
 import { useSkillLabel } from '@/features/chat/palette/use-skill-label';
 import { parseLeadingSlashCommand } from '@/features/chat/session/slash-command-semantics';
+import { isSkillCatalogConfigReload } from '@/features/gateway/config-reload-event';
 import type { ExternalRuntimeCommand } from '@/features/settings/types/agent-gateway';
 import { cn } from '@/lib/cn';
 import { useResolvedPopoverPortalContainer } from '@/lib/settings-shell-layer-context';
@@ -341,11 +343,22 @@ export function ScheduleSkillPromptInput({
     [chatAgents?.items, normalizedAgentId],
   );
 
-  const { data: skillsPayload, isLoading: builtInSkillsLoading } = useSWR(
+  const { data: skillsPayload, isLoading: builtInSkillsLoading, mutate: mutateBuiltInSkills } = useSWR(
     externalAgent ? null : ['schedule-skill-picker', normalizedAgentId || 'main', conversationId],
     () => getChatSkillsCached(agentId, conversationId),
     { revalidateOnFocus: false, dedupingInterval: 30_000, shouldRetryOnError: false },
   );
+
+  useEffect(() => {
+    if (externalAgent) return;
+    const onConfigReload = (event: Event) => {
+      if (!isSkillCatalogConfigReload((event as CustomEvent<unknown>).detail)) return;
+      clearChatSkillsCache(agentId);
+      void mutateBuiltInSkills();
+    };
+    window.addEventListener('config-reload', onConfigReload);
+    return () => window.removeEventListener('config-reload', onConfigReload);
+  }, [agentId, externalAgent, mutateBuiltInSkills]);
 
   const { data: externalRuntimeData, isLoading: externalSkillsLoading } = useSWR(
     externalAgent ? agentRuntimeModelsSwrKey(externalAgent.id) : null,

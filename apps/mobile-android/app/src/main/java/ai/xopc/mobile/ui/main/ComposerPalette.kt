@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,19 +42,31 @@ internal fun composerSlashToken(value: TextFieldValue): ComposerSlashToken? {
   return ComposerSlashToken(start, caret, query)
 }
 
+internal fun isSkillCatalogConfigReloadSection(section: String?): Boolean {
+  val normalized = section?.trim().orEmpty()
+  return normalized.isEmpty() ||
+    normalized == "skills" ||
+    normalized == "agents" ||
+    normalized == "extensions" ||
+    normalized == "full"
+}
+
 @Composable
 internal fun ComposerPaletteSuggestions(value: TextFieldValue, focused: Boolean, gatewayId: String?,
-  locale: String, load: suspend (String) -> List<ComposerPaletteItem>, onChange: (TextFieldValue) -> Unit) {
+  locale: String, load: suspend (String) -> List<ComposerPaletteItem>, onChange: (TextFieldValue) -> Unit,
+  skillsRevision: Int = 0) {
   var dismissed by remember(gatewayId) { mutableStateOf<Pair<String, Int>?>(null) }
   val rawToken = if (focused) composerSlashToken(value) else null
   val token = rawToken?.takeUnless { dismissed == (value.text to value.selection.end) }
   var catalog by remember(gatewayId, locale) { mutableStateOf<List<ComposerPaletteItem>?>(null) }
   var cacheUntil by remember(gatewayId, locale) { mutableLongStateOf(0L) }
-  LaunchedEffect(gatewayId, locale, token != null) {
+  var loadedRevision by remember(gatewayId, locale) { mutableIntStateOf(-1) }
+  LaunchedEffect(gatewayId, locale, skillsRevision, token != null) {
     if (gatewayId == null || token == null) return@LaunchedEffect
-    if (catalog != null && System.currentTimeMillis() < cacheUntil) return@LaunchedEffect
+    if (catalog != null && loadedRevision == skillsRevision && System.currentTimeMillis() < cacheUntil) return@LaunchedEffect
     try {
       catalog = load(locale)
+      loadedRevision = skillsRevision
       cacheUntil = System.currentTimeMillis() + 60_000L
     } catch (error: CancellationException) {
       throw error

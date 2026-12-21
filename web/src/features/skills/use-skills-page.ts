@@ -56,7 +56,7 @@ import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api
 import { getChatSkillsCached } from '@/features/chat/palette/command-palette-api';
 import { useMarketplaceFeed } from '@/features/skills/use-marketplace-feed';
 import { messages } from '@/i18n/messages';
-import { configReloadSection } from '@/features/gateway/config-reload-event';
+import { configReloadSection, isSkillCatalogConfigReload } from '@/features/gateway/config-reload-event';
 import { useAsyncResource } from '@/lib/use-async-resource';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -223,7 +223,8 @@ export function useSkillsPage() {
 
   useEffect(() => {
     const onConfigReload = (event: Event) => {
-      const section = configReloadSection((event as CustomEvent<unknown>).detail);
+      const detail = (event as CustomEvent<unknown>).detail;
+      const section = configReloadSection(detail);
       if (section === 'skills') {
         if (skipNextSkillsReloadRef.current) {
           skipNextSkillsReloadRef.current = false;
@@ -231,6 +232,9 @@ export function useSkillsPage() {
         }
         setCatalogRefreshKey((k) => k + 1);
       } else {
+        if (isSkillCatalogConfigReload(detail)) {
+          setCatalogRefreshKey((k) => k + 1);
+        }
         setProvidersRefreshKey((k) => k + 1);
       }
     };

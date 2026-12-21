@@ -294,3 +294,97 @@ describe('cache-stable browser history', () => {
     expect(JSON.stringify(next[0])).not.toMatch(/xopc-e1|BASE64_IMG/);
   });
 });
+
+describe('browser script tool folding', () => {
+  function makeScriptResult(
+    id: number,
+    url: string,
+    body: string,
+    options: { withImage?: boolean; isError?: boolean } = {},
+  ): AgentMessage {
+    const text = `[Browser | Driver: Built-in Chromium | Tabs: 1 | URL: ${url} | Title: Page ${id}]\n${body}`;
+    return {
+      role: 'toolResult',
+      toolCallId: `script-${id}`,
+      toolName: 'browser',
+      isError: Boolean(options.isError),
+      timestamp: id,
+      content: options.withImage
+        ? [{ type: 'text', text }, { type: 'image', mimeType: 'image/png', data: `BASE64_${id}` }]
+        : [{ type: 'text', text }],
+    } as AgentMessage;
+  }
+
+  it('drops stale screenshots from older browser results while keeping only the latest screenshot and folding verbose older output', () => {
+    const verbose = '<script>snapshot</script> ' + 'line '.repeat(400);
+    const shortJson = '{"price":"$19"}';
+    const messages: AgentMessage[] = [
+      { role: 'user', content: 'check pages', timestamp: 0 } as AgentMessage,
+      makeScriptResult(1, 'https://a.example', verbose, { withImage: true }),
+      makeScriptResult(2, 'https://b.example', shortJson, { withImage: true }),
+      makeScriptResult(3, 'https://c.example', verbose, { withImage: true }),
+      makeScriptResult(4, 'https://d.example', verbose, { withImage: true }),
+      makeScriptResult(5, 'https://e.example', shortJson, { withImage: true }),
+    ];
+
+    const folded = foldOlderBrowserObservations(messages, 1, 3);
+
+    // 1 is outside window and verbose: folded and image dropped.
+    const r1 = folded[1] as Extract<AgentMessage, { role: 'toolResult' }>;
+    expect(r1.content).toHaveLength(1);
+    expect(r1.content[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('[Earlier browser result folded to save context]'),
+    });
+    expect(JSON.stringify(r1)).toContain('https://a.example');
+    expect(JSON.stringify(r1)).toContain('‹script›snapshot‹/script›');
+    expect(JSON.stringify(r1)).not.toContain('BASE64_1');
+
+    // 2 is outside window but short: preserves short JSON text while dropping stale image.
+    const r2 = folded[2] as Extract<AgentMessage, { role: 'toolResult' }>;
+    expect(r2.content).toHaveLength(1);
+    expect(r2.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining(shortJson) });
+    expect(JSON.stringify(r2)).not.toContain('BASE64_2');
+
+    // 3 and 4 are within window: preserve verbose text but drop stale images.
+    const r3 = folded[3] as Extract<AgentMessage, { role: 'toolResult' }>;
+    expect(r3.content).toHaveLength(1);
+    expect(r3.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('line '.repeat(400)) });
+    expect(JSON.stringify(r3)).not.toContain('BASE64_3');
+
+    const r4 = folded[4] as Extract<AgentMessage, { role: 'toolResult' }>;
+    expect(r4.content).toHaveLength(1);
+    expect(JSON.stringify(r4)).not.toContain('BASE64_4');
+
+    // 5 (latest): keeps both text and image intact.
+    const r5 = folded[5] as Extract<AgentMessage, { role: 'toolResult' }>;
+    expect(r5.content).toHaveLength(2);
+    expect(r5.content[1]).toMatchObject({ type: 'image', data: 'BASE64_5' });
+  });
+
+  it('keeps prefix stable in pair-fold cache mode for verbose browser script results', () => {
+    const verbose = 'snapshot '.repeat(250);
+    const rows = Array.from({ length: 7 }, (_, i) => makeScriptResult(i + 1, `https://example.org/${i}`, verbose));
+    for (const n of [4, 6]) {
+      const prefix = foldOlderBrowserObservations(rows.slice(0, n), 1, 3, true);
+      const next = foldOlderBrowserObservations(rows.slice(0, n + 1), 1, 3, true);
+      expect(JSON.stringify(next.slice(0, n))).toBe(JSON.stringify(prefix));
+    }
+  });
+
+  it('strips stale screenshots from older error results without folding their error text', () => {
+    const errBody = 'Error (SCRIPT_ERROR): ' + 'trace '.repeat(300);
+    const rows = [
+      makeScriptResult(1, 'https://err.example', errBody, { withImage: true, isError: true }),
+      makeScriptResult(2, 'https://a.example', 'ok'),
+      makeScriptResult(3, 'https://b.example', 'ok'),
+      makeScriptResult(4, 'https://c.example', 'ok'),
+      makeScriptResult(5, 'https://d.example', 'ok'),
+    ];
+    const folded = foldOlderBrowserObservations(rows, 1, 3);
+    const first = folded[0] as Extract<AgentMessage, { role: 'toolResult' }>;
+    expect(first.content).toHaveLength(1);
+    expect(first.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('Error (SCRIPT_ERROR)') });
+    expect(JSON.stringify(first)).not.toContain('BASE64_1');
+  });
+});

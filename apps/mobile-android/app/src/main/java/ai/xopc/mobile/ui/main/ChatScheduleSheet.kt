@@ -61,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -155,6 +156,7 @@ internal fun ChatScheduleSheet(
   models: List<ConversationModel>,
   onDismiss: () -> Unit,
   onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem>,
+  skillsRevision: Int = 0,
   onCreate: suspend (String, ChatScheduleMutationInput) -> ChatScheduleState,
   onUpdate: suspend (String, String, ChatScheduleMutationInput) -> ChatScheduleState,
   onDelete: suspend (String, String) -> ChatScheduleState,
@@ -448,6 +450,7 @@ internal fun ChatScheduleSheet(
             gatewayId = gatewayId,
             localeTag = localeTag,
             onLoadComposerPalette = onLoadComposerPalette,
+            skillsRevision = skillsRevision,
             onCancel = { subView = ScheduleSubView.Main },
             onSave = { updated ->
               when (editingField) {
@@ -1541,6 +1544,7 @@ private fun FocusedSchedulePromptEditor(
   onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem>,
   onCancel: () -> Unit,
   onSave: (String) -> Unit,
+  skillsRevision: Int = 0,
 ) {
   val scheme = MaterialTheme.colorScheme
   val focusRequester = remember { FocusRequester() }
@@ -1549,6 +1553,7 @@ private fun FocusedSchedulePromptEditor(
   }
   var catalog by remember(gatewayId, localeTag) { mutableStateOf<List<ComposerPaletteItem>?>(null) }
   var cacheUntil by remember(gatewayId, localeTag) { mutableLongStateOf(0L) }
+  var loadedRevision by remember(gatewayId, localeTag) { mutableIntStateOf(-1) }
   var dismissed by remember(gatewayId) { mutableStateOf<Pair<String, Int>?>(null) }
 
   val slashToken = if (supportsSlashSkills) {
@@ -1559,11 +1564,12 @@ private fun FocusedSchedulePromptEditor(
     runCatching { focusRequester.requestFocus() }
   }
 
-  LaunchedEffect(gatewayId, localeTag, slashToken != null) {
+  LaunchedEffect(gatewayId, localeTag, skillsRevision, slashToken != null) {
     if (!supportsSlashSkills || gatewayId == null || slashToken == null) return@LaunchedEffect
-    if (catalog != null && System.currentTimeMillis() < cacheUntil) return@LaunchedEffect
+    if (catalog != null && loadedRevision == skillsRevision && System.currentTimeMillis() < cacheUntil) return@LaunchedEffect
     try {
       catalog = onLoadComposerPalette(localeTag).filter { it.skill }
+      loadedRevision = skillsRevision
       cacheUntil = System.currentTimeMillis() + 60_000L
     } catch (error: CancellationException) {
       throw error

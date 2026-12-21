@@ -368,6 +368,23 @@ extension GatewayClient {
         }
     }
 
+    func gatewayUpdates() -> AsyncThrowingStream<RunStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                let host = await DeviceEndpointPool.shared.host(for: self)
+                do {
+                    try await Self.followGatewayUpdates(on: host, into: continuation)
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     private static func followRun(_ runID: String, on host: DeviceEndpointHost, into continuation: DeviceRunSubscriptions.Continuation) async throws {
         var sequence = 0
         var failedGeneration: Int?
@@ -428,6 +445,35 @@ extension GatewayClient {
                 return
             } catch where error is DeviceRunStreamError || error is URLError || (error as? GatewayClientError) == .transport {
                 failedGeneration = connectedGeneration
+            }
+        }
+    }
+
+    private static func followGatewayUpdates(
+        on host: DeviceEndpointHost,
+        into continuation: DeviceRunSubscriptions.Continuation
+    ) async throws {
+        var failedGeneration: Int?
+        var fromLive = false
+        while !Task.isCancelled {
+            let (_, connectedGeneration) = try await host.awaitConnectedOrigin(afterGeneration: failedGeneration)
+            do {
+                let subscribeLive = fromLive
+                fromLive = false
+                for try await event in try await host.subscribeToGatewayUpdates(fromLive: subscribeLive) {
+                    guard !Task.isCancelled, case .enqueued = continuation.yield(event) else { return }
+                }
+                return
+            } catch where error is DeviceRunStreamError || error is URLError || (error as? GatewayClientError) == .transport {
+                failedGeneration = connectedGeneration
+            } catch is GatewayClientError {
+                fromLive = true
+                let syntheticReload = RunStreamEvent(
+                    name: "config.reload", sequence: 0, messageId: nil, delta: nil,
+                    offset: nil, status: nil, errorMessage: nil, toolName: nil, stage: nil
+                )
+                guard !Task.isCancelled, case .enqueued = continuation.yield(syntheticReload) else { return }
+                try? await Task.sleep(for: .milliseconds(250))
             }
         }
     }
