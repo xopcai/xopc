@@ -59,12 +59,26 @@ export interface BlockEditorProps {
   onTextSelection?: (selection: EditorTextSelection | null) => void;
 }
 
-function isEmptyParagraphAtDocEdge(
-  editor: { state: { doc: { childCount: number; resolve: (pos: number) => { index: (depth: number) => number } } } },
+export function isEmptyParagraphAtDocEdge(
+  editor: {
+    state?: {
+      doc?: {
+        childCount: number;
+        content: { size: number };
+        resolve: (pos: number) => { depth: number; index: (depth: number) => number };
+      };
+    };
+  },
   pos: number,
 ): 'first' | 'last' | null {
-  const { doc } = editor.state;
+  const doc = editor.state?.doc;
+  if (!doc || !Number.isInteger(pos) || pos < 0 || pos > doc.content.size) {
+    return null;
+  }
   const $pos = doc.resolve(pos);
+  if ($pos.depth !== 0) {
+    return null;
+  }
   if ($pos.index(0) === 0) {
     return 'first';
   }
@@ -149,7 +163,7 @@ export function BlockEditor({
           }
           return '';
         },
-        includeChildren: true,
+        includeChildren: false,
       }),
       Link.configure({
         ...NOTE_LINK_OPTIONS,
@@ -179,11 +193,20 @@ export function BlockEditor({
       onChangeRef.current(markdownContent);
     },
     onSelectionUpdate: ({ editor: current }) => {
+      if (current.isDestroyed) return;
       const { from, to, empty } = current.state.selection;
       const text = current.state.doc.textBetween(from, to, '\n');
       if (empty || !text.trim() || !current.view.hasFocus()) { selectionCallback.current?.(null); return; }
       const document = current.state.doc;
-      const start = current.view.coordsAtPos(from); const end = current.view.coordsAtPos(to);
+      let start: { left: number; right: number; top: number; bottom: number };
+      let end: { left: number; right: number; top: number; bottom: number };
+      try {
+        start = current.view.coordsAtPos(from);
+        end = current.view.coordsAtPos(to);
+      } catch {
+        selectionCallback.current?.(null);
+        return;
+      }
       const resolved = document.resolve(to);
       const insertAt = resolved.depth ? resolved.after(1) : to;
       selectionCallback.current?.({ text,
@@ -204,6 +227,7 @@ export function BlockEditor({
         class: 'block-editor-content',
       },
       handlePaste: (_view, event) => {
+        if (!noteIdRef.current) return false;
         const items = event.clipboardData?.items;
         if (!items) return false;
 
@@ -225,6 +249,7 @@ export function BlockEditor({
         return true;
       },
       handleDrop: (_view, event) => {
+        if (!noteIdRef.current) return false;
         const files = event.dataTransfer?.files;
         if (!files?.length) return false;
 
@@ -245,12 +270,13 @@ export function BlockEditor({
 
   const handleImageUpload = useCallback(
     async (file: File) => {
-      if (!noteId || !editor) return;
+      if (!noteId || !editor || editor.isDestroyed) return;
 
       try {
         setImageUploading(true);
         setImageUploadError(null);
         const attachment = await uploadNoteMedia(noteId, file);
+        if (editor.isDestroyed || noteIdRef.current !== noteId) return;
         setLocalAttachments((prev) => [...prev, attachment]);
         onAttachmentUploaded?.(attachment);
         editor
@@ -260,9 +286,12 @@ export function BlockEditor({
           .run();
         focusAfterBlockInsert(editor);
       } catch (err) {
+        if (editor.isDestroyed || noteIdRef.current !== noteId) return;
         setImageUploadError(err instanceof Error ? err.message : notesLabels.imageUploadFailedHint);
       } finally {
-        setImageUploading(false);
+        if (!editor.isDestroyed && noteIdRef.current === noteId) {
+          setImageUploading(false);
+        }
       }
     },
     [editor, noteId, notesLabels.imageUploadFailedHint, onAttachmentUploaded],
@@ -270,7 +299,7 @@ export function BlockEditor({
 
   const handleAttachmentUpload = useCallback(
     async (file: File) => {
-      if (!noteId || !editor) return;
+      if (!noteId || !editor || editor.isDestroyed) return;
       if (file.type.startsWith('image/')) {
         await handleImageUpload(file);
         return;
@@ -279,6 +308,7 @@ export function BlockEditor({
         setImageUploading(true);
         setImageUploadError(null);
         const attachment = await uploadNoteMedia(noteId, file);
+        if (editor.isDestroyed || noteIdRef.current !== noteId) return;
         setLocalAttachments((prev) => [...prev, attachment]);
         onAttachmentUploaded?.(attachment);
         const href = noteAttachmentRef(noteId, attachment.id);
@@ -292,9 +322,12 @@ export function BlockEditor({
           .run();
         focusAfterBlockInsert(editor);
       } catch (err) {
+        if (editor.isDestroyed || noteIdRef.current !== noteId) return;
         setImageUploadError(err instanceof Error ? err.message : notesLabels.imageUploadFailedHint);
       } finally {
-        setImageUploading(false);
+        if (!editor.isDestroyed && noteIdRef.current === noteId) {
+          setImageUploading(false);
+        }
       }
     },
     [editor, handleImageUpload, noteId, notesLabels.imageUploadFailedHint, onAttachmentUploaded],

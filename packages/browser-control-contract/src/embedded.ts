@@ -598,6 +598,7 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
               },
             },
             screencastStarted: { type: 'boolean' },
+            cdpEndpoint: { type: 'string' },
             frame: { type: 'object', additionalProperties: true },
             viewport: { type: 'object', additionalProperties: true },
             error: { type: 'object', additionalProperties: true },

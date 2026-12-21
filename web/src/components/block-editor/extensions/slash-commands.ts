@@ -52,6 +52,12 @@ export const SlashCommands = Extension.create<SlashCommandsOptions, SlashCommand
         editor: this.editor,
         char: '/',
         allowedPrefixes: null,
+        allow: ({ state, range }) => {
+          if (range.from < 0 || range.from > state.doc.content.size) return false;
+          return state.doc.resolve(range.from).parent.type.name !== 'codeBlock';
+        },
+        shouldShow: ({ transaction }) =>
+          transaction.getMeta('paste') !== true && transaction.getMeta('uiEvent') !== 'paste',
         items: ({ query }) => filterSlashItems(query),
         command: ({ editor, range, props }) => {
           runSlashItem(props, editor, range, extension.options.getRuntime());

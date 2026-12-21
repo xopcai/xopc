@@ -205,7 +205,7 @@ export class GuardedPageController {
       const req = route.request();
       const rawUrl = req.url();
       if (isNonNetworkUrl(rawUrl)) {
-        await route.continue();
+        await route.continue().catch(() => {});
         return;
       }
       if (this.options.navigationOrigin && safeOrigin(rawUrl) !== this.options.navigationOrigin) {
@@ -223,7 +223,7 @@ export class GuardedPageController {
         return;
       }
 
-      if (req.isNavigationRequest() && req.frame() === this.activePage.mainFrame()) {
+      if (req.isNavigationRequest() && req.frame().parentFrame() === null) {
         const decision = evaluateDomainPolicy(rawUrl, this.options.config.security.domainPolicy);
         if (decision.decision === 'deny') {
           this.recordBlocked('route', decision.code, decision.reason, rawUrl);
@@ -244,7 +244,7 @@ export class GuardedPageController {
         }
       }
 
-      await route.continue();
+      await route.continue().catch(() => {});
     });
   }
 
@@ -327,23 +327,41 @@ export class GuardedPageController {
           waitUntil: (args.waitUntil as 'load' | 'domcontentloaded' | 'networkidle' | 'commit' | undefined) ?? 'domcontentloaded',
           timeout: timeoutMs,
         });
-        return this.ok({ url: redactBrowserUrl(this.safePageUrl()), title: await this.safePageTitle() });
+        const finalUrl = redactBrowserUrl(this.safePageUrl());
+        const title = await this.safePageTitle();
+        this.recordSuccess('navigate', 'read', finalUrl, title);
+        return this.ok({ url: finalUrl, title });
       }
 
       case 'page.reload':
         this.assertWritable('reload');
         await this.activePage.reload({ timeout: timeoutMs, waitUntil: 'domcontentloaded' });
-        return this.ok({ url: redactBrowserUrl(this.safePageUrl()), title: await this.safePageTitle() });
+        {
+          const finalUrl = redactBrowserUrl(this.safePageUrl());
+          const title = await this.safePageTitle();
+          this.recordSuccess('history', 'read', finalUrl, title);
+          return this.ok({ url: finalUrl, title });
+        }
 
       case 'page.goBack':
         this.assertWritable('goBack');
         await this.activePage.goBack({ timeout: timeoutMs, waitUntil: 'domcontentloaded' });
-        return this.ok({ url: redactBrowserUrl(this.safePageUrl()), title: await this.safePageTitle() });
+        {
+          const finalUrl = redactBrowserUrl(this.safePageUrl());
+          const title = await this.safePageTitle();
+          this.recordSuccess('history', 'read', finalUrl, title);
+          return this.ok({ url: finalUrl, title });
+        }
 
       case 'page.goForward':
         this.assertWritable('goForward');
         await this.activePage.goForward({ timeout: timeoutMs, waitUntil: 'domcontentloaded' });
-        return this.ok({ url: redactBrowserUrl(this.safePageUrl()), title: await this.safePageTitle() });
+        {
+          const finalUrl = redactBrowserUrl(this.safePageUrl());
+          const title = await this.safePageTitle();
+          this.recordSuccess('history', 'read', finalUrl, title);
+          return this.ok({ url: finalUrl, title });
+        }
 
       case 'page.waitForTimeout': {
         const ms = Math.max(0, Math.min(15_000, Number(args.timeout ?? 500)));
@@ -379,11 +397,15 @@ export class GuardedPageController {
 
       case 'page.screenshot': {
         const fullPage = Boolean(args.fullPage);
-        const buf = await this.activePage.screenshot({ type: 'jpeg', quality: 75, fullPage, timeout: timeoutMs });
+        // Extension relay shares a 256 KiB Realtime WS frame ceiling; use lower JPEG quality there.
+        const quality = this.options.driverKind === 'extension' ? 60 : 75;
+        const buf = await this.activePage.screenshot({ type: 'jpeg', quality, fullPage, timeout: timeoutMs });
         const b64 = buf.toString('base64');
+        const currentUrl = redactBrowserUrl(this.safePageUrl());
+        this.recordSuccess('observe', 'read', currentUrl);
         return {
-          value: { ok: true, bytes: buf.byteLength, url: redactBrowserUrl(this.safePageUrl()) },
-          url: redactBrowserUrl(this.safePageUrl()),
+          value: { ok: true, bytes: buf.byteLength, url: currentUrl },
+          url: currentUrl,
           image: { data: b64, mimeType: 'image/jpeg' },
         };
       }
@@ -591,6 +613,7 @@ export class GuardedPageController {
           });
         }
         await this.verifyPostActionUrl();
+        this.recordSuccess('click', 'draft', redactBrowserUrl(this.safePageUrl()));
         return this.ok(true);
       }
 
@@ -604,6 +627,7 @@ export class GuardedPageController {
         this.assertWritable(op);
         await this.emitOverlayForLocator(locator, 'Fill', false);
         await locator.fill(String(args.value ?? ''), { timeout: timeoutMs });
+        this.recordSuccess('fill', 'draft', redactBrowserUrl(this.safePageUrl()));
         return this.ok(true);
       }
 
@@ -1172,6 +1196,39 @@ export class GuardedPageController {
     if (this.networkLog.length > MAX_NETWORK_LOG) {
       this.networkLog.splice(0, this.networkLog.length - MAX_NETWORK_LOG);
     }
+  }
+
+  private recordSuccess(
+    action: 'navigate' | 'click' | 'fill' | 'observe' | 'history',
+    risk: 'read' | 'draft',
+    url: string,
+    title = '',
+  ): void {
+    const tabId = this.getActiveTabId() ?? 'tab-1';
+    this.options.hostFacts?.recordAction(this.options.taskKey, {
+      sessionId: this.options.sessionId,
+      driverKind: this.options.driverKind,
+      input: { action, ...(action === 'navigate' ? { url } : {}) } as never,
+      result: {
+        ok: true,
+        receipt: {
+          action,
+          risk,
+          durationMs: 0,
+          verified: true,
+          observation: {
+            sessionId: this.options.sessionId,
+            tabId,
+            revision: 1,
+            documentId: 'doc',
+            url,
+            title,
+            nodes: [],
+            changes: { added: [], changed: [], removed: [] },
+          },
+        },
+      },
+    });
   }
 
   private recordBlocked(action: string, code: string, message: string, url: string): void {

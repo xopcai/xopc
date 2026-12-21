@@ -14,12 +14,14 @@ import {
 import { buildEmbeddedDomScript, redactBrowserUrl } from './observe-script.js';
 
 describe('embedded browser contract', () => {
-  it('accepts managed tab and screencast replies under the Gateway output schema', () => {
+  it('accepts managed tab, screencast, and cdpEndpoint replies under the Gateway output schema', () => {
     const validate = new Ajv2020().compile(DESKTOP_MANAGED_BROWSER_DESCRIPTOR.outputSchema);
     const tabs = [{ id: 'tab-1', url: 'about:blank', title: 'Browser', active: true }];
     const reply = { version: 1, ok: true };
     expect(validate([{ type: 'json', value: { ...reply, tabs } }])).toBe(true);
     expect(validate([{ type: 'json', value: { ...reply, tabs, screencastStarted: true } }])).toBe(true);
+    expect(validate([{ type: 'json', value: { ...reply, tabs, cdpEndpoint: 'ws://127.0.0.1:9222/cdp?token=abc' } }])).toBe(true);
+    expect(validate([{ type: 'json', value: { ...reply, tabs, cdpEndpoint: 12345 } }])).toBe(false);
     expect(validate([{ type: 'json', value: { ...reply, tabs, screencastStarted: 'true' } }])).toBe(false);
   });
 

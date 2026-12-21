@@ -84,10 +84,13 @@ export class VirtualCdpServer {
   private readonly token = randomBytes(24).toString('hex');
   private readonly clients = new Set<WebSocket>();
   private readonly sessionToTab = new Map<string, string>();
-  private readonly tabToSession = new Map<string, string>();
+  private readonly tabToSessions = new Map<string, Set<string>>();
+  private readonly primarySessionByTab = new Map<string, string>();
+  private readonly browserSessions = new Set<string>();
   private readonly tabToTarget = new Map<string, string>();
   private readonly targetToTab = new Map<string, string>();
   private readonly tabInfoCache = new Map<string, CdpRelayTabInfo>();
+  private nextSessionSeq = 1;
   private unsubscribeEvents?: () => void;
   private port = 0;
 
@@ -117,8 +120,8 @@ export class VirtualCdpServer {
 
     this.unsubscribeEvents = this.backend.onEvent((event) => {
       if (this.constraint && event.tabId !== this.constraint.singleTabId) return;
-      const sessionId = this.tabToSession.get(event.tabId);
-      if (!sessionId) return;
+      const sessionIds = this.tabToSessions.get(event.tabId);
+      if (!sessionIds || sessionIds.size === 0) return;
       if (event.method === 'Page.frameNavigated') {
         const frame = (event.params as { frame?: { parentId?: string; url?: string } } | undefined)?.frame;
         if (frame && !frame.parentId && frame.url) {
@@ -126,11 +129,13 @@ export class VirtualCdpServer {
           if (cached) cached.url = frame.url;
         }
       }
-      this.broadcast({
-        sessionId,
-        method: event.method,
-        params: event.params ?? {},
-      });
+      for (const sessionId of sessionIds) {
+        this.broadcast({
+          sessionId,
+          method: event.method,
+          params: event.params ?? {},
+        });
+      }
     });
 
     this.wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
@@ -167,18 +172,24 @@ export class VirtualCdpServer {
 
   /** Notify connected Playwright clients when a tab closes out-of-band. */
   notifyTabClosed(tabId: string): void {
-    const sessionId = this.tabToSession.get(tabId);
-    if (!sessionId) return;
+    const sessionIds = this.tabToSessions.get(tabId);
+    if (!sessionIds || sessionIds.size === 0) return;
     const targetId = this.tabToTarget.get(tabId) ?? `page-${tabId}`;
-    this.tabToSession.delete(tabId);
-    this.sessionToTab.delete(sessionId);
+    const primarySessionId = this.primarySessionByTab.get(tabId);
+    this.tabToSessions.delete(tabId);
+    this.primarySessionByTab.delete(tabId);
     this.tabToTarget.delete(tabId);
     this.targetToTab.delete(targetId);
     this.tabInfoCache.delete(tabId);
-    this.broadcast({
-      method: 'Target.detachedFromTarget',
-      params: { sessionId, targetId },
-    });
+    for (const sessionId of sessionIds) {
+      this.sessionToTab.delete(sessionId);
+    }
+    if (primarySessionId) {
+      this.broadcast({
+        method: 'Target.detachedFromTarget',
+        params: { sessionId: primarySessionId, targetId },
+      });
+    }
     this.broadcast({
       method: 'Target.targetDestroyed',
       params: { targetId },
@@ -207,7 +218,7 @@ export class VirtualCdpServer {
     if (typeof id !== 'number' || !method) return;
 
     try {
-      const result = sessionId
+      const result = sessionId && !this.browserSessions.has(sessionId)
         ? await this.handleSessionCommand(sessionId, method, params)
         : await this.handleBrowserCommand(ws, method, params);
       this.send(ws, { id, ...(sessionId ? { sessionId } : {}), result });
@@ -283,13 +294,21 @@ export class VirtualCdpServer {
         return { targetInfo: await this.buildTargetInfo(match) };
       }
 
+      case 'Target.attachToBrowserTarget': {
+        const sessionId = `browser-sess-${this.nextSessionSeq++}`;
+        this.browserSessions.add(sessionId);
+        return { sessionId };
+      }
+
       case 'Target.attachToTarget': {
         const targetId = String(params.targetId ?? '');
         const tabs = await this.listAllowedTabs();
         const resolvedTabId = this.targetToTab.get(targetId);
         const match = tabs.find((tab) => tab.tabId === resolvedTabId || this.tabToTarget.get(tab.tabId) === targetId);
         if (!match) throw new Error(`Target not found: ${targetId}`);
-        const sessionId = await this.ensureSessionAndAttach(ws, match);
+        // Allocate a distinct secondary sessionId without emitting Target.attachedToTarget
+        // (Playwright's CRBrowser._onAttachedToTarget asserts no duplicate page targetId).
+        const sessionId = this.attachSecondarySession(match);
         return { sessionId };
       }
 
@@ -324,7 +343,32 @@ export class VirtualCdpServer {
         return { success: true };
       }
 
-      case 'Target.detachFromTarget':
+      case 'Target.detachFromTarget': {
+        const targetSessionId = typeof params.sessionId === 'string' ? params.sessionId : undefined;
+        if (targetSessionId) {
+          if (this.browserSessions.delete(targetSessionId)) {
+            return {};
+          }
+          const tabId = this.sessionToTab.get(targetSessionId);
+          this.sessionToTab.delete(targetSessionId);
+          if (tabId) {
+            const sessions = this.tabToSessions.get(tabId);
+            sessions?.delete(targetSessionId);
+            if (sessions && sessions.size === 0) {
+              this.tabToSessions.delete(tabId);
+            }
+            if (this.primarySessionByTab.get(tabId) === targetSessionId) {
+              this.primarySessionByTab.delete(tabId);
+              const targetId = this.tabToTarget.get(tabId) ?? `page-${tabId}`;
+              this.send(ws, {
+                method: 'Target.detachedFromTarget',
+                params: { sessionId: targetSessionId, targetId },
+              });
+            }
+          }
+        }
+        return {};
+      }
       case 'Browser.setDownloadBehavior':
       case 'Emulation.setFocusEmulationEnabled':
         return {};
@@ -401,12 +445,31 @@ export class VirtualCdpServer {
     return fallback;
   }
 
+  private attachSecondarySession(tab: CdpRelayTabInfo): string {
+    this.tabInfoCache.set(tab.tabId, tab);
+    let sessions = this.tabToSessions.get(tab.tabId);
+    if (!sessions) {
+      sessions = new Set<string>();
+      this.tabToSessions.set(tab.tabId, sessions);
+    }
+    const sessionId = `sess-${tab.tabId}-${this.nextSessionSeq++}`;
+    sessions.add(sessionId);
+    this.sessionToTab.set(sessionId, tab.tabId);
+    return sessionId;
+  }
+
   private async ensureSessionAndAttach(ws: WebSocket, tab: CdpRelayTabInfo): Promise<string> {
     this.tabInfoCache.set(tab.tabId, tab);
-    let sessionId = this.tabToSession.get(tab.tabId);
+    let sessions = this.tabToSessions.get(tab.tabId);
+    if (!sessions) {
+      sessions = new Set<string>();
+      this.tabToSessions.set(tab.tabId, sessions);
+    }
+    let sessionId = this.primarySessionByTab.get(tab.tabId);
     if (!sessionId) {
-      sessionId = `sess-${tab.tabId}`;
-      this.tabToSession.set(tab.tabId, sessionId);
+      sessionId = `sess-${tab.tabId}-${this.nextSessionSeq++}`;
+      this.primarySessionByTab.set(tab.tabId, sessionId);
+      sessions.add(sessionId);
       this.sessionToTab.set(sessionId, tab.tabId);
     }
     const targetInfo = await this.buildTargetInfo(tab);
