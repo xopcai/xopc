@@ -6,7 +6,7 @@ import type {
   NoteRecordingStreamTicketResponse,
 } from '@xopcai/gateway-contract';
 
-import { apiFetch, fetchJson } from '@/lib/fetch';
+import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
 export type {
@@ -76,12 +76,7 @@ export async function finishNoteRecording(
     if (input.transcriptText !== undefined) form.append('transcriptText', input.transcriptText);
     if (input.language) form.append('language', input.language);
     if (input.segments?.length) form.append('segmentsJson', JSON.stringify(input.segments));
-    const response = await apiFetch(url, { method: 'POST', body: form });
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      throw new Error(detail || `Failed to finish recording (${response.status})`);
-    }
-    return (await response.json()) as NoteRecording;
+    return fetchJson<NoteRecording>(url, { method: 'POST', body: form });
   }
 
   return fetchJson<NoteRecording>(url, {

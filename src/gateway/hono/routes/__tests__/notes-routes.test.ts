@@ -387,4 +387,83 @@ describe('notes routes', () => {
     const afterDel = (await (await app.request('/api/notes/rec-note-1/recordings')).json()) as { recordings: Array<{ clipIndex: number }> };
     expect(afterDel.recordings.map((r) => r.clipIndex)).toEqual([2]);
   });
+
+  it('spools multipart recording finish uploads to a temp file and cleans it up afterwards', async () => {
+    const { existsSync, readFileSync } = await import('node:fs');
+    const { NoteRecordingsService } = await import('../../../../notes/recordings/index.js');
+    requireXopcDatabase();
+    const storedNote = {
+      id: 'rec-note-stream',
+      title: 'Meeting Audio',
+      kind: 'thought' as const,
+      status: 'inbox' as const,
+      markdown: '',
+      createdAt: 100,
+      updatedAt: 100,
+      capturedVia: { channel: 'web' as const },
+    };
+    upsertNoteRecord(storedNote);
+
+    let capturedPath: string | undefined;
+    let capturedBytes: Buffer | undefined;
+    const mockNotesService = {
+      getNote: async (id: string) => (id === storedNote.id ? storedNote : null),
+      addAttachment: async (_noteId: string, file: { buffer: Buffer | { filePath: string }; name: string; mimeType: string }) => {
+        if (!Buffer.isBuffer(file.buffer)) {
+          capturedPath = file.buffer.filePath;
+          capturedBytes = readFileSync(file.buffer.filePath);
+        }
+        return {
+          id: 'att-stream',
+          type: 'audio' as const,
+          mimeType: file.mimeType,
+          fileName: file.name,
+          size: capturedBytes?.byteLength ?? 0,
+          relativePath: file.name,
+        };
+      },
+      removeAttachment: async () => true,
+      getAttachmentPath: async () => null,
+    };
+    const noteRecordings = new NoteRecordingsService({
+      notesService: mockNotesService as never,
+      getConfig: () => ({} as never),
+    });
+
+    const bundle = AUTHENTICATED_LAZY_ROUTE_BUNDLES.find((b) => b.match('/api/notes/rec-note-stream/recordings'));
+    const loaded = await bundle!.load();
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      setGatewayPrincipal(c, { kind: 'owner', principalId: 'test-owner', scopes: ['workspace.read', 'workspace.write'] });
+      await next();
+    });
+    loaded.register(app, {
+      service: {
+        notesServiceInstance: mockNotesService,
+        noteRecordings,
+        noteRecordingLiveStreams: { issue: () => ({}) },
+      },
+      strictRateLimitMiddleware: async (_c, next) => next(),
+    } as never);
+
+    const started = (await (await app.request('/api/notes/rec-note-stream/recordings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'web' }),
+    })).json()) as { id: string };
+
+    const form = new FormData();
+    form.append('file', new File([new Uint8Array([1, 2, 3, 4, 5])], 'meeting.webm', { type: 'audio/webm' }));
+    form.append('durationMs', '3600000');
+    form.append('transcriptText', 'Full meeting transcript');
+
+    const res = await app.request(`/api/notes/rec-note-stream/recordings/${started.id}/finish`, {
+      method: 'POST',
+      body: form,
+    });
+    expect(res.status).toBe(200);
+    expect(capturedPath).toBeTruthy();
+    expect(capturedBytes).toEqual(Buffer.from([1, 2, 3, 4, 5]));
+    expect(existsSync(capturedPath!)).toBe(false);
+  });
 });

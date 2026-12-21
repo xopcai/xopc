@@ -12,6 +12,7 @@ import {
 import { GlobalNoteRecorderHost } from '../recordings/global-note-recorder-host';
 import { NoteLiveRecorderBar } from '../recordings/note-live-recorder-bar';
 import {
+  NOTE_RECORDING_AUDIO_BITS_PER_SECOND,
   resetNoteRecorderSession,
   useNoteRecorderStore,
 } from '../recordings/note-recorder-store';
@@ -381,5 +382,105 @@ describe('GlobalNoteRecorderHost & NoteLiveRecorderBar', () => {
     expect(container.querySelector('[data-error]')?.getAttribute('data-error')).toBe(
       'Microphone permission denied',
     );
+  });
+
+  it('records with speech-optimized bitrate and preserves audio for retry/download if finish upload fails', async () => {
+    const micTrack = createFakeTrack('audio');
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue(new FakeMediaStream([micTrack])),
+        getDisplayMedia: vi.fn(),
+      },
+    });
+
+    const recordedOptions: Array<MediaRecorderOptions | undefined> = [];
+    class FakeMediaRecorder {
+      static isTypeSupported = vi.fn((mime: string) => mime === 'audio/webm;codecs=opus');
+      state: 'inactive' | 'recording' | 'paused' = 'inactive';
+      mimeType: string;
+      ondataavailable: ((event: { data: Blob }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      private stopListeners: Array<() => void> = [];
+
+      constructor(_stream: MediaStream, options?: MediaRecorderOptions) {
+        recordedOptions.push(options);
+        this.mimeType = options?.mimeType || 'audio/webm';
+      }
+      start() {
+        this.state = 'recording';
+        this.ondataavailable?.({ data: new Blob(['meeting-audio-chunk'], { type: this.mimeType }) });
+      }
+      stop() {
+        this.state = 'inactive';
+        for (const cb of this.stopListeners) cb();
+        this.stopListeners = [];
+      }
+      addEventListener(event: string, cb: () => void) {
+        if (event === 'stop') this.stopListeners.push(cb);
+      }
+    }
+    vi.stubGlobal('MediaRecorder', FakeMediaRecorder);
+
+    let finishAttempt = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/recordings') && init?.method === 'POST') {
+        return new Response(JSON.stringify(ACTIVE_REC), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/stream-ticket')) {
+        return new Response(JSON.stringify({
+          ticket: 't',
+          wsPath: '/ws',
+          protocol: 'p',
+          capabilities: { streaming: false, dualTrack: false, sampleRate: 16_000 },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.endsWith('/finish')) {
+        finishAttempt += 1;
+        if (finishAttempt === 1) {
+          return new Response(JSON.stringify({ error: 'Uploaded audio exceeds 256 MB limit' }), {
+            status: 413,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ ...ACTIVE_REC, status: 'ready', audioAttachmentId: 'att-saved' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const started = await useNoteRecorderStore.getState().start({ noteId: 'note-1', noteTitle: '周会' });
+    expect(started).toBe(true);
+    expect(recordedOptions[0]).toEqual({
+      mimeType: 'audio/webm;codecs=opus',
+      audioBitsPerSecond: NOTE_RECORDING_AUDIO_BITS_PER_SECOND,
+    });
+
+    const firstResult = await useNoteRecorderStore.getState().finish();
+    expect(firstResult).toBeNull();
+    expect(useNoteRecorderStore.getState().error).toBe('Uploaded audio exceeds 256 MB limit');
+    expect(useNoteRecorderStore.getState().hasPendingFinishRetry).toBe(true);
+    expect(useNoteRecorderStore.getState().hasPendingAudioBackup).toBe(true);
+
+    // Backup download should work while pending finish is preserved.
+    const createObjectURL = vi.fn(() => 'blob:meeting-backup');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    expect(useNoteRecorderStore.getState().downloadPendingAudio()).toBe(true);
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+
+    // Retrying finish uploads the preserved audio blob without losing it.
+    const retried = await useNoteRecorderStore.getState().retryFinish();
+    expect(retried?.status).toBe('ready');
+    expect(useNoteRecorderStore.getState().hasPendingFinishRetry).toBe(false);
+    expect(useNoteRecorderStore.getState().hasPendingAudioBackup).toBe(false);
+    expect(useNoteRecorderStore.getState().error).toBeNull();
   });
 });

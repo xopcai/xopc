@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import type { NoteRecording, NoteRecordingSegment, NoteRecordingSource } from '@xopcai/gateway-contract';
 
 import type { Config } from '../../config/schema.js';
@@ -150,12 +151,18 @@ export class NoteRecordingsService {
     language?: string;
     segments?: NoteRecordingSegment[];
     liveInterrupted?: boolean;
-    audio?: { buffer: Buffer; mimeType: string; fileName?: string };
+    audio?: { buffer?: Buffer; filePath?: string; mimeType: string; fileName?: string };
   }): Promise<NoteRecording> {
     const existing = getNoteRecording(input.recordingId, input.noteId);
     if (!existing) throw new NoteRecordingError('not_found', 'Recording not found');
 
-    if (!input.audio && !input.transcriptText?.trim() && !input.segments?.length && existing.status !== 'recording') {
+    const audioBuffer = input.audio?.buffer && input.audio.buffer.length > 0 ? input.audio.buffer : undefined;
+    const audioFilePath = !audioBuffer && input.audio?.filePath && (await stat(input.audio.filePath)).size > 0
+      ? input.audio.filePath
+      : undefined;
+    const audioPayload: Buffer | { filePath: string } | undefined = audioBuffer ?? (audioFilePath ? { filePath: audioFilePath } : undefined);
+
+    if (!audioPayload && !input.transcriptText?.trim() && !input.segments?.length && existing.status !== 'recording') {
       return this.withTranscriptionState(existing);
     }
     const previousAttachmentId = existing.audioAttachmentId;
@@ -163,11 +170,11 @@ export class NoteRecordingsService {
     let audioAttachmentId = existing.audioAttachmentId;
     let mimeType = input.audio?.mimeType || existing.mimeType;
 
-    if (input.audio && input.audio.buffer.length > 0) {
+    if (input.audio && audioPayload) {
       const ext = extensionForMime(input.audio.mimeType || 'audio/webm');
       const fileName = input.audio.fileName?.trim() || `note-recording-${existing.clipIndex}.${ext}`;
       const added = await this.deps.notesService.addAttachment(input.noteId, {
-        buffer: input.audio.buffer,
+        buffer: audioPayload,
         name: fileName,
         mimeType: input.audio.mimeType || 'audio/webm',
         duration: input.durationMs ? Math.max(1, Math.round(input.durationMs / 1000)) : undefined,
