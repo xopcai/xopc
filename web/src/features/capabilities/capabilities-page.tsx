@@ -24,7 +24,7 @@ const ConnectorsPage = lazy(() => import('@/features/connectors/connectors-page'
 const DeviceConnectionsPanel = lazy(() => import('@/features/endpoint-tools/device-connections-panel').then(module => ({ default: module.DeviceConnectionsPanel })));
 const ConnectDeviceButton = lazy(() => import('@/features/endpoint-tools/device-connections-panel').then(module => ({ default: module.ConnectDeviceButton })));
 const PluginDetailsDialog = lazy(() => import('@/features/extensions/plugin-details-dialog').then(module => ({ default: module.PluginDetailsDialog })));
-const ExtensionsPage = lazy(() => import('@/pages/apps-page').then(module => ({ default: module.ExtensionsPage })));
+const ExtensionsPage = lazy(() => import('@/features/extensions/extensions-page').then(module => ({ default: module.ExtensionsPage })));
 const AgentsPage = lazy(() => import('@/features/settings/agents').then(module => ({ default: module.AgentsSettingsPanel })));
 const ChannelsPage = lazy(() => import('@/features/settings/channels').then(module => ({ default: module.ChannelsSettingsPanel })));
 

@@ -7,6 +7,8 @@ import { assistantAgentId } from '../../../assistant/repository.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { updateSessionConfig } from '../../../storage/sqlite/config-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../storage/sqlite/index.js';
+import { parseMemoryDocument } from '../../../memory-store/markdown-parser.js';
+import { upsertDocIndex } from '../../../memory-store/index-store.js';
 import { notifyUserContextChange } from '../../../user-context/changes.js';
 import { applyUserProfilePatch } from '../../../user-model/profile.js';
 import { getUserAssertion, listUserAssertions, setAssertionStatus } from '../../../user-model/repository.js';
@@ -82,5 +84,132 @@ describe('bounded native voice memory', () => {
     expect(onChange).toHaveBeenCalledOnce();
     unsubscribe(); notifyUserContextChange({ kind: 'policy' }); await Promise.resolve();
     expect(onChange).toHaveBeenCalledOnce();
+  });
+
+  it('reads Memory V2 indexed entries first and invalidates when updated', () => {
+    const doc1 = parseMemoryDocument(
+      'topics/voice-prefs.md',
+      [
+        '---',
+        'id: topic:voice-prefs',
+        'title: Voice Preferences',
+        'kind: topic',
+        'scope: global',
+        'summary: User voice communication preferences',
+        '---',
+        '',
+        '## Style',
+        '- Keep voice answers brief and direct.',
+      ].join('\n'),
+      1_700_000_000_000,
+    );
+    upsertDocIndex(doc1, 1_700_000_000_000);
+
+    const snapshot = buildVoiceMemoryContext({
+      getConfig: () => ConfigSchema.parse({}),
+      conversationId,
+      workspaceId: '/workspace',
+      history: [{ role: 'user', content: 'How should voice answers be formatted?', timestamp: 1_700_000_000_000 }],
+      maxChars: 600,
+    })!;
+    expect(snapshot).toBeDefined();
+    expect(JSON.parse(snapshot.block).backgroundMemory.knowledge).toContain(
+      'Keep voice answers brief and direct.',
+    );
+    expect(snapshot.references.some((ref) => ref.kind === 'memory_v2')).toBe(true);
+    expect(snapshot.isCurrent()).toBe(true);
+
+    const doc2 = parseMemoryDocument(
+      'topics/voice-prefs.md',
+      [
+        '---',
+        'id: topic:voice-prefs',
+        'title: Voice Preferences',
+        'kind: topic',
+        'scope: global',
+        'summary: User voice communication preferences',
+        '---',
+        '',
+        '## Style',
+        '- Keep voice answers brief and direct.',
+        '- Prefer Mandarin for status summaries.',
+      ].join('\n'),
+      1_700_000_005_000,
+    );
+    upsertDocIndex(doc2, 1_700_000_005_000);
+    expect(snapshot.isCurrent()).toBe(false);
+  });
+
+  it('filters secrets and unrelated project docs while keeping profile entries even when newer topics exist', () => {
+    upsertDocIndex(
+      parseMemoryDocument(
+        'PROFILE.md',
+        [
+          '---',
+          'id: profile',
+          'title: Profile',
+          'kind: profile',
+          'scope: global',
+          'summary: Core profile',
+          '---',
+          '',
+          '## Preferences',
+          '- Prefer concise answers.',
+          '- Secret token sk-live-1234567890abcdef1234567890abcdef should never leak.',
+        ].join('\n'),
+        1_700_000_000_000,
+      ),
+      1_700_000_000_000,
+    );
+    upsertDocIndex(
+      parseMemoryDocument(
+        'projects/secret-proj.md',
+        [
+          '---',
+          'id: project:secret-proj',
+          'title: Secret Project',
+          'kind: project',
+          'scope: project:proj-secret',
+          'projectId: proj-secret',
+          'summary: Private project context',
+          '---',
+          '',
+          '## Rules',
+          '- [pinned] Never mention Project Secret outside its workspace.',
+        ].join('\n'),
+        1_700_000_010_000,
+      ),
+      1_700_000_010_000,
+    );
+    upsertDocIndex(
+      parseMemoryDocument(
+        'topics/recent-notes.md',
+        [
+          '---',
+          'id: topic:recent-notes',
+          'title: Recent Notes',
+          'kind: topic',
+          'scope: global',
+          'summary: Many newer unpinned items',
+          '---',
+          '',
+          '## Notes',
+          '- Unpinned topic note 1.',
+          '- Unpinned topic note 2.',
+          '- Unpinned topic note 3.',
+          '- Unpinned topic note 4.',
+          '- Unpinned topic note 5.',
+        ].join('\n'),
+        1_700_000_020_000,
+      ),
+      1_700_000_020_000,
+    );
+
+    const snapshot = build(800)!;
+    expect(snapshot).toBeDefined();
+    const bg = JSON.parse(snapshot.block).backgroundMemory;
+    expect(bg.confirmedFacts).toContain('Prefer concise answers.');
+    expect(JSON.stringify(bg)).not.toContain('sk-live-');
+    expect(JSON.stringify(bg)).not.toContain('Project Secret');
   });
 });

@@ -5,13 +5,12 @@ import useSWR, { mutate as revalidate, useSWRConfig } from 'swr';
 import useSWRSubscription from 'swr/subscription';
 
 import { Button } from '@/components/ui/button';
-import { DateTimePicker } from '@/components/ui/date-time-picker';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { TimePicker } from '@/components/ui/time-picker';
 import type { Automation, AutomationSchedule } from '@/features/automations/automation-api';
 import { automationNextRunLabel, automationTriggerLabel, isCompletedOneTimeTask } from '@/features/automations/automation-display';
 import { buildInput, formFromAutomation, initialForm, type FormState } from '@/features/automations/automation-form';
+import { AutomationScheduleFields } from '@/features/automations/automation-schedule-fields';
 import { refreshAutomationViews } from '@/features/automations/automation-task-card';
 import { subscribeRealtimeTopic } from '@/features/gateway/gateway-realtime';
 import { messages } from '@/i18n/messages';
@@ -277,19 +276,18 @@ export function AssistantScheduleDialog({ zh, schedule, onClose, onSaved }: {
                 {form.triggerMode === 'interval' ? <SelectOption value="interval">{zh ? '固定间隔' : 'Fixed interval'}</SelectOption> : null}
                 {form.triggerMode === 'cron' && !weekdays ? <SelectOption value="cron">{zh ? '自定义' : 'Custom'}</SelectOption> : null}
               </Select></label>
-              {mode === 'once' ? <DateTimePicker label={labels.form.onceAt} disabled={busy} value={form.onceAt} defaultTime={form.time} onChange={onceAt => update({ onceAt })} />
-                : mode === 'cron' ? <label className="grid gap-1.5 text-sm">{zh ? '定时规则' : 'Cron expression'}<input required className={fieldClass} value={form.cronExpr} onChange={e => update({ cronExpr: e.target.value })} /></label>
-                : mode === 'interval' ? <div className="grid grid-cols-2 gap-3">
-                  <label className="grid gap-1.5 text-sm">{zh ? '间隔' : 'Interval'}<input type="number" required min="1" className={fieldClass} value={form.intervalValue} onChange={e => update({ intervalValue: e.target.value })} /></label>
-                  <label className="grid gap-1.5 text-sm">{zh ? '单位' : 'Unit'}<Select value={form.intervalUnit} onChange={e => update({ intervalUnit: e.target.value as FormState['intervalUnit'] })}>
-                    <SelectOption value="minute">{zh ? '分钟' : 'Minutes'}</SelectOption><SelectOption value="hour">{zh ? '小时' : 'Hours'}</SelectOption>
-                    <SelectOption value="day">{zh ? '天' : 'Days'}</SelectOption><SelectOption value="week">{zh ? '周' : 'Weeks'}</SelectOption>
-                  </Select></label>
-                </div>
-                : <div className="grid gap-1.5 text-sm"><span>{labels.form.time}</span><TimePicker disabled={busy} value={form.time} onChange={time => update({ time })} ariaLabel={labels.form.time} /></div>}
-              {mode === 'weekly' ? <label className="grid gap-1.5 text-sm">{labels.form.day}<Select value={form.weekday} onChange={e => update({ weekday: e.target.value })}>
-                {(['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'] as const).map((day, i) => <SelectOption key={day} value={String(i)}>{labels.weekdays[day]}</SelectOption>)}
-              </Select></label> : null}
+              <AutomationScheduleFields
+                mode={mode}
+                value={form}
+                onChange={update}
+                labels={labels}
+                language={language}
+                layout="stacked"
+                disabled={busy}
+                required
+                cronLabel={zh ? '定时规则' : 'Cron expression'}
+                intervalLabel={zh ? '间隔' : 'Interval'}
+              />
               {mode !== 'interval' ? <p className="text-xs text-fg-muted">{mode === 'once' ? initialForm.timezone : form.timezone || initialForm.timezone}</p> : null}
             </fieldset>
             {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}

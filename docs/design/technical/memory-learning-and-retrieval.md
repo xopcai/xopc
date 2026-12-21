@@ -244,8 +244,8 @@ UI 复用现有理解/知识页面，只增加覆盖与处理状态、来源定�
 
 | 模块 | 修改 |
 | --- | --- |
-| src/user-context/access-policy.ts、owner.ts | 宿主身份绑定与统一 session/actor access |
-| src/user-context/extraction/registry.ts | work-synthesis、policy version 与能力/准入上限实际执行 |
+| src/user-context/access-policy.ts、identity-bindings.ts | 宿主身份绑定与统一 session/actor access |
+| src/connectors/extraction-registry.ts | work-synthesis、policy version 与能力/准入上限实际执行 |
 | src/agent/background-review/ | 改为提交持久化范围，复用用户理解解析，不再拥有唯一内存计数 |
 | src/memory-learning/（新增） | 队列、游标、worker、调度、工作候选解析与诊断 |
 | src/knowledge/ | chunks、source versions、增量清单、原文索引 |

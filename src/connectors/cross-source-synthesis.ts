@@ -9,10 +9,8 @@ import {
   type ContextExtractionOutput,
 } from '../storage/sqlite/index.js';
 import { createContextEvidence } from '../storage/sqlite/context-evidence-repository.js';
-import { claimRegisteredExtraction } from '../user-context/extraction/registry.js';
 import { getActiveUnderstandingConsent } from '../user-context/sources/consent-repository.js';
 import { consentFilteredText } from '../user-context/sources/consent-fields.js';
-import { allowsRemoteSourceProcessing } from '../user-context/sources/processing-policy.js';
 import { listUnderstandingSourceGrants } from '../user-context/sources/repository.js';
 import type { UnderstandingConsentReceipt, UnderstandingSourceItem } from '../user-context/sources/types.js';
 import {
@@ -23,17 +21,18 @@ import {
 } from '../user-model/index.js';
 import { createLogger } from '../utils/logger.js';
 import {
-  analyzeUnderstandingSources,
-  type CalibrationQuestion,
-  type WorkDiscoveryProfileCandidate,
-} from '../user-context/sources/understanding-analyzer.js';
-import {
   connectedItemsForUnderstanding,
   containsSensitivePii,
   persistConnectedWritingPreference,
   resolveUnderstandingLocale,
 } from './connected-source-understanding.js';
+import { allowsRemoteSourceProcessing, claimRegisteredExtraction } from './extraction-registry.js';
 import { buildConnectorSignalSummary } from './signal-summary.js';
+import {
+  analyzeUnderstandingSources,
+  type CalibrationQuestion,
+  type WorkDiscoveryProfileCandidate,
+} from './understanding-analyzer.js';
 
 const MAX_SCAN_PER_CONNECTOR = 500;
 const MAX_SAMPLE_ITEMS_PER_CONNECTOR = 12;

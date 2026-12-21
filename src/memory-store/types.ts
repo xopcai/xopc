@@ -168,6 +168,7 @@ export interface MemorySearchHit {
   relPath: string;
   scopeType: MemoryScopeType;
   scopeId: string;
+  projectId?: string;
   sectionTitle: string;
   entryDate?: string;
   pinned: boolean;
@@ -176,6 +177,7 @@ export interface MemorySearchHit {
   sourceRef?: string;
   cleanText: string;
   rawText: string;
+  updatedAt: number;
   bm25Score: number;
   recencyScore: number;
   frequencyScore: number;

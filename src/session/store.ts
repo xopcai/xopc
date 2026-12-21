@@ -36,19 +36,16 @@ import {
   getSessionConfig,
   getGlobalSessionStats,
   getSessionMetadata,
-  getTranscriptSyncState,
   findConversationIdByTranscriptId,
   listCompactionBoundaries,
   listSessionMetadata,
   listSessionsByAccount,
   listSessionsByAgent,
   listSessionsByPeer,
-  loadLlmMessagesForSession,
-  loadTranscriptDeltaMessages,
   listTaskUpdateRunIds,
   listTaskUpdateTriggers,
+  loadLlmMessagesForSession,
   loadCompactionSourceSnapshot,
-  paginateTranscriptMessages,
   loadTranscriptHistoryRowsForSession,
   loadTranscriptRowsForSession,
   patchSessionMetadata,
@@ -64,6 +61,7 @@ import {
   type SessionTranscriptReadResult,
 } from '../storage/sqlite/index.js';
 import type { TranscriptCompactionRecord, XopcSessionTranscriptV1 } from './transcript-format.js';
+import { transcriptRowsToClientHistory } from './client-history.js';
 import {
   buildSessionDisplayMessages,
   buildSessionContextForLlm,
@@ -91,13 +89,14 @@ import { SessionStatus } from './types.js';
 import type { Message } from './types.js';
 import type { SessionTranscriptUpdate } from './transcript-events.js';
 import { isAppendOnlyLlmTranscriptMessage } from './transcript-stats.js';
-import { transcriptRowsToClientHistory } from './client-history.js';
-import { compactHistory } from './compact-history.js';
 import { backfillStructuredTurnOutcomes } from './turn-outcome-projector.js';
 import { computeTranscriptUserRoundDeleteRange } from './user-round-delete.js';
 import type { SessionFindResult } from './session-find.js';
-import { ACCEPTANCE_REPAIR_READ_TOOLS, canResumeAfterModelFailure } from '../agent/orchestration/turn-recovery.js';
 import { archiveFailedModelAttempts } from '../storage/sqlite/transcript-repository.js';
+import { loadContextHistoryPage, type HistorySyncMode } from './history-page.js';
+import { planModelFallback } from './model-fallback-plan.js';
+
+export type { HistorySyncMode };
 
 const log = createLogger('SessionStore');
 
@@ -150,66 +149,10 @@ export interface CreateSessionFromRowsOptions {
   config?: SessionAgentConfig;
 }
 
-function isTranscriptMessageRole(row: TranscriptStoredRow | undefined, role: string): boolean {
-  return !!row && typeof row === 'object' && 'role' in row && row.role === role;
-}
-
-function isErrorAssistantRow(row: TranscriptStoredRow | undefined, includeAborted = false): boolean {
-  if (!isTranscriptMessageRole(row, 'assistant')) return false;
-  const stopReason = (row as { stopReason?: unknown }).stopReason;
-  return stopReason === 'error' || (includeAborted && stopReason === 'aborted');
-}
-
-function transcriptPrefixMatches(
-  expected: readonly TranscriptStoredRow[],
-  current: readonly TranscriptStoredRow[],
-): boolean {
-  if (current.length < expected.length) return false;
-  return expected.every((row, index) => JSON.stringify(row) === JSON.stringify(current[index]));
-}
-
 export interface PreparedCompaction {
   conversationId: string;
   snapshot: NonNullable<ReturnType<typeof loadCompactionSourceSnapshot>>;
   result: CompactionResult;
-}
-
-const COMPACT_HISTORY_MAX_RAW_ROWS = 400;
-const COMPACT_HISTORY_MAX_BYTES = 1_500_000;
-
-export type HistorySyncMode = 'snapshot' | 'delta' | 'unchanged';
-
-interface ParsedSyncToken {
-  transcriptId: string;
-  revision: number;
-  count: number;
-  bytes: number;
-  reactionStamp: string;
-}
-
-function formatHistorySyncToken(state: {
-  transcriptId: string;
-  revision: number;
-  count: number;
-  bytes: number;
-  reactionStamp: string;
-}): string {
-  return `v1:${state.transcriptId}:${state.revision}:${state.count}:${state.bytes}:${state.reactionStamp}`;
-}
-
-function parseHistorySyncToken(raw: string | undefined): ParsedSyncToken | null {
-  if (!raw || raw.length > 256 || !raw.startsWith('v1:')) return null;
-  const parts = raw.split(':');
-  if (parts.length !== 6) return null;
-  const [, transcriptId, revRaw, countRaw, bytesRaw, reactionStamp] = parts;
-  if (!transcriptId || !reactionStamp) return null;
-  const revision = Number(revRaw);
-  const count = Number(countRaw);
-  const bytes = Number(bytesRaw);
-  if (!Number.isSafeInteger(revision) || revision < 0
-    || !Number.isSafeInteger(count) || count < 0
-    || !Number.isSafeInteger(bytes) || bytes < 0) return null;
-  return { transcriptId, revision, count, bytes, reactionStamp };
 }
 
 export class SessionStore {
@@ -439,146 +382,18 @@ export class SessionStore {
     const hasBeforeCursor = parsedBefore !== undefined;
 
     if (options.includeContextRows) {
-      const startsNewBubbleTurnIds = listTaskUpdateRunIds(key);
-      const taskUpdateTriggers = listTaskUpdateTriggers(key);
-      const isAssistant = metadata.customData?.assistant === true;
-      const projectPage = (rows: TranscriptStoredRow[], rowNumberOffset: number) => {
-        const history = transcriptRowsToClientHistory(rows, {
-          rowNumberOffset,
-          startsNewBubbleTurnIds,
-          taskUpdateTriggers,
-        });
-        return options.compact ? compactHistory(history, isAssistant) : history;
-      };
-
-      const canDeltaSync = options.compact === true && !hasBeforeCursor && offset === 0;
-      const parsedToken = canDeltaSync ? parseHistorySyncToken(options.syncToken) : null;
-      const syncState = canDeltaSync
-        ? getTranscriptSyncState(key, {
-            includeContext: true,
-            upToSeq: parsedToken?.revision,
-          })
-        : null;
-      const currentSyncToken = syncState ? formatHistorySyncToken(syncState) : undefined;
-
-      if (
-        canDeltaSync &&
-        parsedToken &&
-        syncState &&
-        parsedToken.transcriptId === syncState.transcriptId &&
-        parsedToken.count === syncState.prefixCount &&
-        parsedToken.bytes === syncState.prefixBytes &&
-        parsedToken.reactionStamp === syncState.reactionStamp
-      ) {
-        if (parsedToken.revision === syncState.revision) {
-          return {
-            session: {
-              ...metadata,
-              messages: [],
-              ...(options.includeTranscriptRows ? { transcriptRows: await this.loadTranscriptRows(key) } : {}),
-            },
-            pagination: {
-              total: syncState.count,
-              limit,
-              offset,
-              hasMore: false,
-              revision: syncState.revision,
-              syncMode: 'unchanged',
-              syncToken: currentSyncToken,
-            },
-          };
-        }
-
-        if (syncState.revision > parsedToken.revision) {
-          const delta = loadTranscriptDeltaMessages(key, {
-            afterSeq: parsedToken.revision,
-            maxRows: COMPACT_HISTORY_MAX_RAW_ROWS,
-            includeContext: true,
-            excludeVoiceConversation: true,
-          });
-          if (delta.status === 'ok') {
-            const deltaMessages = projectPage(delta.rows, delta.visiblePrefixCount);
-            if (Buffer.byteLength(JSON.stringify(deltaMessages), 'utf8') <= COMPACT_HISTORY_MAX_BYTES) {
-              return {
-                session: {
-                  ...metadata,
-                  messages: deltaMessages as unknown as Message[],
-                  ...(options.includeTranscriptRows ? { transcriptRows: await this.loadTranscriptRows(key) } : {}),
-                },
-                pagination: {
-                  total: delta.total,
-                  limit,
-                  offset,
-                  hasMore: false,
-                  revision: delta.revision,
-                  syncMode: 'delta',
-                  syncToken: currentSyncToken,
-                },
-              };
-            }
-          }
-        }
-      }
-
-      const alignTailToUser = options.alignTailToUser === true && !options.compact && !hasBeforeCursor && offset === 0;
-      const page = paginateTranscriptMessages(key, {
+      return loadContextHistoryPage({
+        key,
+        metadata,
         limit,
-        offset: hasBeforeCursor ? undefined : offset,
-        beforeIndex: hasBeforeCursor ? parsedBefore : undefined,
-        includeContext: true,
-        excludeVoiceConversation: true,
-        userTurns: options.compact,
-        alignTailToUser,
-        maxRows: options.compact ? COMPACT_HISTORY_MAX_RAW_ROWS : (alignTailToUser ? 250 : undefined),
-        skipLlmMessages: true,
+        offset,
+        parsedBefore,
+        compact: options.compact,
+        alignTailToUser: options.alignTailToUser,
+        syncToken: options.syncToken,
+        includeTranscriptRows: options.includeTranscriptRows,
+        loadTranscriptRows: (sessionKey) => this.loadTranscriptRows(sessionKey),
       });
-      const endIndex = hasBeforeCursor
-        ? Math.min(page.total, Math.max(0, parsedBefore!))
-        : Math.max(0, page.total - offset);
-      let startIndex = Math.max(0, endIndex - page.rows.length);
-      let messages = projectPage(page.rows, startIndex);
-      if (
-        options.compact &&
-        page.rows.length > 1 &&
-        Buffer.byteLength(JSON.stringify(messages), 'utf8') > COMPACT_HISTORY_MAX_BYTES
-      ) {
-        let low = 1;
-        let high = page.rows.length - 1;
-        let bestTrim = high;
-        let bestMessages = projectPage(page.rows.slice(high), startIndex + high);
-        while (low <= high) {
-          const mid = (low + high) >> 1;
-          const candidate = projectPage(page.rows.slice(mid), startIndex + mid);
-          if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') <= COMPACT_HISTORY_MAX_BYTES) {
-            bestTrim = mid;
-            bestMessages = candidate;
-            high = mid - 1;
-          } else {
-            low = mid + 1;
-          }
-        }
-        startIndex += bestTrim;
-        messages = bestMessages;
-      }
-      const session: SessionDetail = {
-        ...metadata,
-        messages: messages as unknown as Message[],
-        ...(options.includeTranscriptRows ? { transcriptRows: await this.loadTranscriptRows(key) } : {}),
-      };
-      const nextBeforeCursor = startIndex > 0 ? String(startIndex) : undefined;
-      return {
-        session,
-        pagination: {
-          total: page.total,
-          limit,
-          offset,
-          hasMore: startIndex > 0,
-          ...(hasBeforeCursor ? { before: String(endIndex) } : {}),
-          ...(nextBeforeCursor ? { nextBeforeCursor } : {}),
-          revision: page.revision,
-          ...(canDeltaSync ? { syncMode: 'snapshot' as const, ...(currentSyncToken ? { syncToken: currentSyncToken } : {}) } : {}),
-        },
-      };
     }
 
     const displayMessages = await this.loadDisplayMessages(key);
@@ -654,63 +469,13 @@ export class SessionStore {
       runSqliteWriteTransaction(() => {
         requireXopcDatabase();
         const currentRows = loadTranscriptRowsForSession(key);
-        if (!transcriptPrefixMatches(rowsBeforeAttempt, currentRows)) {
-          return 'unsafe';
+        const plan = planModelFallback(rowsBeforeAttempt, currentRows, options);
+        if (plan.archiveFailedAttempts) {
+          archiveFailedModelAttempts(key, rowsBeforeAttempt.length, {
+            includeAborted: options?.allowProviderAborted === true,
+          });
         }
-
-        const includeAborted = options?.allowProviderAborted === true;
-        const recoveryOptions = {
-          allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS,
-          allowAcknowledgedFailedTools: true,
-          allowSupersededAbortedTurns: includeAborted,
-        };
-        const preparedRows = [...currentRows];
-        let removedError = false;
-        for (let index = preparedRows.length - 1; index >= rowsBeforeAttempt.length; index--) {
-          if (isErrorAssistantRow(preparedRows[index], includeAborted)) {
-            preparedRows.splice(index, 1);
-            removedError = true;
-          }
-        }
-
-        const appendedRows = preparedRows.slice(rowsBeforeAttempt.length);
-        const tail = preparedRows.findLast((row) => 'role' in row && ['user', 'assistant', 'toolResult'].includes(String(row.role)));
-        const onlyRecoveryMetadata = appendedRows.every((row) => 'type' in row && row.type === 'custom'
-          && ['coding_run_started', 'coding_verification', 'codemode-store', 'xopc-tool-discovery-state'].includes(String((row as XopcTranscriptCustomStateEntry).customType)));
-        if (removedError && options?.resumeTaskContinuation && onlyRecoveryMetadata
-          && canResumeAfterModelFailure(preparedRows, recoveryOptions)) {
-          archiveFailedModelAttempts(key, rowsBeforeAttempt.length, { includeAborted });
-          // Re-send the host's continuation, not the original user request or a completed assistant turn.
-          return 'prompt';
-        }
-        const canResume = (appendedRows.some((row) => isTranscriptMessageRole(row, 'user'))
-          && appendedRows.filter((row) => isTranscriptMessageRole(row, 'user')).length === 1
-          && (isTranscriptMessageRole(tail, 'user') || isTranscriptMessageRole(tail, 'toolResult'))
-          && canResumeAfterModelFailure(preparedRows, recoveryOptions)) || (
-          appendedRows.length === 1
-          && isTranscriptMessageRole(appendedRows[0], 'user')
-        ) || (
-          removedError
-          && appendedRows.length === 0
-          && isTranscriptMessageRole(preparedRows.at(-1), 'user')
-        ) || (
-          removedError && onlyRecoveryMetadata
-          && (isTranscriptMessageRole(tail, 'user') || isTranscriptMessageRole(tail, 'toolResult'))
-          && canResumeAfterModelFailure(preparedRows, recoveryOptions)
-        );
-
-        if (canResume) {
-          if (removedError) archiveFailedModelAttempts(key, rowsBeforeAttempt.length, { includeAborted });
-          return 'resume';
-        }
-        if (!removedError && appendedRows.length === 0) {
-          return 'prompt';
-        }
-        if (!removedError && appendedRows.every((row) => 'type' in row && row.type === 'custom'
-          && ['coding_run_started', 'coding_verification', 'codemode-store', 'xopc-tool-discovery-state'].includes(String((row as XopcTranscriptCustomStateEntry).customType)))) {
-          return 'prompt';
-        }
-        return 'unsafe';
+        return plan.action;
       }),
     );
   }
@@ -1463,7 +1228,7 @@ export class SessionStore {
     if (!targetKey) throw new Error('Target session key is required');
     if (!lastTurnId) throw new Error('lastTurnId is required');
 
-    return runSqliteWriteTransaction(() => {
+    return this.runStoreMutation(targetKey, () => runSqliteWriteTransaction(() => {
       const sourceMetadata = getSessionMetadata(sourceKey);
       if (!sourceMetadata) throw new Error(`Session not found: ${sourceKey}`);
       if (getSessionMetadata(targetKey)) {
@@ -1513,7 +1278,7 @@ export class SessionStore {
       if (sourceConfig) setSessionConfig(targetKey, sourceConfig, cwd);
 
       return { conversationId: targetKey, rowCount: selectedRows.length, lastTurnId };
-    });
+    }));
   }
 
   async getStats(): Promise<GlobalSessionStats> {

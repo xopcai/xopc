@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ConfigSchema, type Config } from '../../../config/schema.js';
 import { CredentialResolver } from '../../../auth/credentials.js';
-import { createMobileMcpSetup } from '../../../gateway/hono/routes/mobile-mcp-setup.js';
+import { createMobileMcpSetup } from '../../../gateway/hono/routes/mobile-capability-panels/mcp-setup/index.js';
 import { McpConnectionDrafts } from '../connection-drafts.js';
 import * as credentialStores from '../credential-store.js';
 import { createNativeMcpCredentials } from '../credential-store.js';

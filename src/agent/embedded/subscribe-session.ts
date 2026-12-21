@@ -86,7 +86,7 @@ export function subscribeEmbeddedSessionEvents(
   });
 }
 
-export function lastAssistantPlainText(session: AgentSession): string | undefined {
+export function lastAssistantPlainText(session: { agent: { state: { messages: AgentSession['agent']['state']['messages'] } } }): string | undefined {
   const messages = session.agent.state.messages;
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];

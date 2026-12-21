@@ -117,13 +117,13 @@ export function formatTaskRawStatus(
 }
 
 export function taskStatusBadgeTone(status: TaskStatusInput | undefined): string {
-  if (status === 'failed' || status === 'timeout') return 'bg-danger/10 text-danger';
-  if (status === 'needsUser' || status === 'blocked' || status === 'paused') return 'bg-warning/10 text-warning';
-  if (status === 'completed' || status === 'succeeded' || status === 'done') return 'bg-success-soft text-success';
+  if (status === 'failed' || status === 'timeout') return 'bg-danger-soft text-danger-fg';
+  if (status === 'needsUser' || status === 'blocked' || status === 'paused') return 'bg-warning-soft text-warning-fg';
+  if (status === 'completed' || status === 'succeeded' || status === 'done') return 'bg-success-soft text-success-fg';
   if (status === 'running' || status === 'verifying' || status === 'review' || status === 'active' || status === 'allocating' || status === 'queued') {
     return 'bg-accent-soft text-accent-fg';
   }
-  return 'bg-surface-hover text-fg-muted';
+  return 'bg-surface-inset text-fg-muted';
 }
 
 export function taskStatusDotTone(status: TaskStatusInput | undefined): string {

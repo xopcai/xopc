@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigSchema } from '../../../../config/schema.js';
 import { initializeTestAgentCatalog } from '../../../../agent-catalog/test-support.js';
-import { registerModelsRoutes } from '../models.js';
+import { registerImageGenerationSetupRoutes } from '../image-generation-setup-routes.js';
 import { getImageGenerationProvider } from '../../../../agent/image/generation/provider-registry.js';
 import { assertProviderUsage, getModelUsageOrigin } from '../../../../providers/model-usage.js';
 
@@ -19,7 +19,7 @@ describe('image generation routes', () => {
       return { images: [{ buffer: Buffer.from('test-image'), mimeType: 'image/png' }], model:'qwen-image-3.0-pro' };
     });
     const app = new Hono();
-    registerModelsRoutes(app, { service: {currentConfig:ConfigSchema.parse({}),getModelCatalogSync:()=>({})}, strictRateLimitMiddleware:async(_c,next)=>next() } as never);
+    registerImageGenerationSetupRoutes(app, { service: {currentConfig:ConfigSchema.parse({}),getModelCatalogSync:()=>({})}, strictRateLimitMiddleware:async(_c,next)=>next() } as never);
     const response = await app.request('/api/image-generation/providers/qwen-token-plan-cn/test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({modelId:'qwen-image-3.0-pro',prompt:'test'})});
     expect(response.status).toBe(200); expect(generate).toHaveBeenCalledOnce();
     expect(getModelUsageOrigin()).toBe('unknown');
@@ -34,7 +34,7 @@ describe('image generation routes', () => {
     } });
     const currentConfig = ConfigSchema.parse({});
     const app = new Hono();
-    registerModelsRoutes(app, {
+    registerImageGenerationSetupRoutes(app, {
       service: {
         currentConfig,
         getModelCatalogSync: () => ({ getStatus: () => ({}) }),

@@ -1,18 +1,9 @@
-import * as Dialog from '@radix-ui/react-dialog';
 import { CircleAlert, Clock, MessageSquare, Plus, Search, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import useSWR, { mutate as revalidate } from 'swr';
 
-import { Button } from '@/components/ui/button';
 import { RefreshButton } from '@/components/ui/refresh-button';
-import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
-import {
-  fetchAllChatSchedules,
-  formatScheduleCadence,
-  formatScheduleTimeShort,
-} from '@/features/chat/schedules/chat-schedule-api';
-import { fetchProjects } from '@/features/projects/api';
+import { formatScheduleTimeShort } from '@/features/chat/schedules/chat-schedule-api';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -31,13 +22,7 @@ import {
 import { AutomationConversation } from './automation-conversation';
 import { AutomationDetails } from './automation-details-panel';
 import { AutomationDiscovery } from './automation-discovery';
-import {
-  automationIntervalMs,
-  automationTriggerLabel,
-  isCompletedOneTimeTask,
-} from './automation-display';
-import { DraftPanel } from './automation-draft-panel';
-import { AutomationForm, ManagedScheduleForm } from './automation-editor-form';
+import { automationIntervalMs } from './automation-display';
 import { AutomationExecutionPanel } from './automation-execution-panel';
 import {
   buildAutomationEditInput,
@@ -50,22 +35,16 @@ import {
 import { AutomationListToolbar } from './automation-list-toolbar';
 import { isSystemManagedAutomation } from './automation-management';
 import { AutomationNavigation } from './automation-navigation';
-import { AutomationQuickCreate } from './automation-quick-create';
 import {
   automationExecutionIssueMarker,
-  automationHasExecutionIssue,
 } from './automation-result-state';
-import { RunDiagnosticsPanel } from './automation-run-diagnostics-panel';
 import { automationScenarios, type AutomationTemplate } from './automation-scenarios';
 import { AutomationSplitLayout } from './automation-split-layout';
-import { AutomationEditDialog } from './automation-task-card';
+import { AutomationWorkspaceDialogs } from './automation-workspace-dialogs';
 import {
-  automationTaskSummary,
   DISMISSED_EXECUTION_ISSUES_STORAGE_KEY,
   isActiveRun,
   readDismissedExecutionIssues,
-  sortRunsForOperations,
-  visibleAutomationDescription,
 } from './automation-workspace-helpers';
 import type {
   AutomationFilter,
@@ -80,7 +59,8 @@ import {
   chatScheduleStatusMeta,
   chatScheduleTitle,
 } from './chat-schedule-detail-panel';
-import { SchedulePreview, scheduledRunPreview } from './schedule-preview';
+import { scheduledRunPreview } from './schedule-preview';
+import { useAutomationsData } from './use-automations-data';
 
 export type { AutomationsWorkspaceProps } from './automation-workspace.types';
 
@@ -207,194 +187,63 @@ export function AutomationsWorkspace({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [dismissedExecutionIssues, setDismissedExecutionIssues] = useState(readDismissedExecutionIssues);
 
-  const automationsSwr = useSWR(
-    ['automations', projectIdParam],
-    () => automationApi.list(projectIdParam ? { projectId: projectIdParam } : undefined),
-    { keepPreviousData: true, refreshInterval: 15_000 },
-  );
-  const runsSwr = useSWR(
-    ['automation-runs', projectIdParam],
-    () => automationApi.runs(50, undefined, projectIdParam ? { projectId: projectIdParam } : undefined),
-    { keepPreviousData: true, refreshInterval: 10_000 },
-  );
-  const globalAutomationsSwr = useSWR(
-    projectIdParam ? 'automations-global-system-source' : null,
-    () => automationApi.list(),
-    { keepPreviousData: true, refreshInterval: 15_000 },
-  );
-  const globalRunsSwr = useSWR(
-    projectIdParam ? 'automation-runs-global-system-source' : null,
-    () => automationApi.runs(50),
-    { keepPreviousData: true, refreshInterval: 10_000 },
-  );
-  const selectedRunsSwr = useSWR(
-    selectedAutomationId ? ['automation-history', selectedAutomationId, projectIdParam] : null,
-    () => automationApi.runs(50, selectedAutomationId!, projectIdParam ? { projectId: projectIdParam } : undefined),
-    { refreshInterval: 10_000 },
-  );
-  const runEventsSwr = useSWR(
-    selectedRunId ? `automation-run-events:${selectedRunId}` : null,
-    () => automationApi.runEvents(selectedRunId!),
-    { refreshInterval: 5_000 },
-  );
-  const exactRunSwr = useSWR(
-    selectedRunId ? ['automation-exact-run', selectedRunId] : null,
-    () => automationApi.getRun(selectedRunId!),
-    { refreshInterval: 3000 },
-  );
-  const chatAgentsSwr = useSWR('automation-chat-agents', fetchChatAgents);
-  const chatSchedulesSwr = useSWR(
-    ['chat-schedules-overview', projectIdParam],
-    () => fetchAllChatSchedules(projectIdParam || undefined),
-    { keepPreviousData: true, refreshInterval: 15_000 },
-  );
-  const tasksSwr = useSWR('automation-tasks', automationApi.tasks);
-  const projectsSwr = useSWR('automation-projects', () => fetchProjects({ sortBy: 'name', sortOrder: 'asc', limit: 200 }));
-  const initialLoading =
-    (automationsSwr.isLoading && !automationsSwr.data) ||
-    (runsSwr.isLoading && !runsSwr.data) ||
-    (Boolean(projectIdParam) && globalAutomationsSwr.isLoading && !globalAutomationsSwr.data) ||
-    (Boolean(projectIdParam) && globalRunsSwr.isLoading && !globalRunsSwr.data);
-  const scopeLoading = !initialLoading && (
-    automationsSwr.isLoading ||
-    runsSwr.isLoading ||
-    globalAutomationsSwr.isLoading ||
-    globalRunsSwr.isLoading
-  );
-
-  const scopedAutomations = automationsSwr.data?.automations ?? [];
-  const globalAutomations = projectIdParam
-    ? globalAutomationsSwr.data?.automations ?? []
-    : scopedAutomations;
-  const runs = useMemo(() => sortRunsForOperations(runsSwr.data?.runs ?? []), [runsSwr.data?.runs]);
-  const globalRuns = useMemo(
-    () => projectIdParam
-      ? sortRunsForOperations(globalRunsSwr.data?.runs ?? [])
-      : runs,
-    [globalRunsSwr.data?.runs, projectIdParam, runs],
-  );
-  const userAutomations = useMemo(
-    () => scopedAutomations.filter((automation) => !isSystemManagedAutomation(automation)),
-    [scopedAutomations],
-  );
-  const systemAutomations = useMemo(
-    () => globalAutomations.filter(isSystemManagedAutomation),
-    [globalAutomations],
-  );
-  const availableAutomations = useMemo(
-    () => [...userAutomations, ...systemAutomations],
-    [systemAutomations, userAutomations],
-  );
-  const systemAutomationIds = useMemo(
-    () => new Set(systemAutomations.map((automation) => automation.id)),
-    [systemAutomations],
-  );
-  const userRuns = useMemo(
-    () => runs.filter((run) => !systemAutomationIds.has(run.automationId)),
-    [runs, systemAutomationIds],
-  );
-  const systemRuns = useMemo(
-    () => globalRuns.filter((run) => systemAutomationIds.has(run.automationId)),
-    [globalRuns, systemAutomationIds],
-  );
-  const availableRuns = useMemo(
-    () => projectIdParam ? [...runs, ...systemRuns] : runs,
-    [projectIdParam, runs, systemRuns],
-  );
-  const selectedRun = useMemo(
-    () => exactRunSwr.data?.run?.id === selectedRunId
-      ? exactRunSwr.data.run
-      : availableRuns.find((run) => run.id === selectedRunId) ?? selectedRunsSwr.data?.runs.find((run) => run.id === selectedRunId) ?? null,
-    [availableRuns, selectedRunId, selectedRunsSwr.data, exactRunSwr.data],
-  );
-  const selectedAutomation = useMemo(
-    () => availableAutomations.find((automation) => automation.id === selectedAutomationId) ?? null,
-    [availableAutomations, selectedAutomationId],
-  );
-  const editingAutomation = useMemo(
-    () => availableAutomations.find((automation) => automation.id === editingAutomationId) ?? null,
-    [availableAutomations, editingAutomationId],
-  );
-  const selectedAutomationRuns = useMemo(
-    () => [...(selectedRunsSwr.data?.runs ?? availableRuns)]
-      .filter((run) => run.automationId === selectedAutomationId)
-      .sort((a, b) => b.createdAtMs - a.createdAtMs),
-    [availableRuns, selectedAutomationId, selectedRunsSwr.data],
-  );
-  const runEvents = runEventsSwr.data?.events ?? [];
-  const unreadRuns = useMemo(
-    () => userRuns.filter((run) => !isActiveRun(run) && run.readAtMs == null),
-    [userRuns],
-  );
-  const unreadRunCount = userAutomations.reduce(
-    (count, automation) => count + (automationsSwr.data?.executionSummaries?.[automation.id]?.unreadCount ?? 0),
-    0,
-  );
-  const normalizedSearch = searchQuery.trim().toLocaleLowerCase();
-  const ownershipAutomations = ownership === 'system' ? systemAutomations : userAutomations;
-  const ownershipRuns = ownership === 'system' ? systemRuns : userRuns;
-  const runningAutomationIds = useMemo(
-    () => new Set(ownershipRuns.filter(isActiveRun).map((run) => run.automationId)),
-    [ownershipRuns],
-  );
-  const filteredAutomations = useMemo(() => ownershipAutomations.filter((automation) => {
-    if (filter === 'attention' && !automationHasExecutionIssue(automation, ownershipRuns)) return false;
-    if (filter === 'running' && !runningAutomationIds.has(automation.id)) return false;
-    if (filter === 'active' && !automation.enabled) return false;
-    if (filter === 'paused' && (automation.enabled || isCompletedOneTimeTask(automation))) return false;
-    if (filter === 'completed' && !isCompletedOneTimeTask(automation)) return false;
-    if (sourceFilter !== 'all' && automation.action.kind !== sourceFilter) return false;
-    if (!normalizedSearch) return true;
-    return [
-      automation.name,
-      visibleAutomationDescription(automation),
-      automationTaskSummary(automation, labels),
-      automationTriggerLabel(automation.trigger, labels, cronLabels, language),
-    ].some((value) => value.toLocaleLowerCase().includes(normalizedSearch));
-  }), [cronLabels, filter, labels, language, normalizedSearch, ownershipAutomations, ownershipRuns, runningAutomationIds, sourceFilter]);
-  const agentOptions = chatAgentsSwr.data?.items ?? [];
-  const taskOptions = useMemo(
-    () => (tasksSwr.data?.items ?? []).map((item) => item.task),
-    [tasksSwr.data],
-  );
-  const projects = projectsSwr.data?.items ?? [];
-  const chatSchedules = chatSchedulesSwr.data ?? [];
-  const filteredChatSchedules = useMemo(() => chatSchedules.filter((item) => {
-    if (filter === 'active' || filter === 'running') {
-      if (item.status !== 'active') return false;
-    } else if (filter === 'paused') {
-      if (item.status !== 'paused') return false;
-    } else if (filter === 'completed') {
-      if (item.status !== 'completed' && item.status !== 'expired') return false;
-    } else if (filter === 'attention') {
-      if (item.status !== 'draft' && item.status !== 'failed') return false;
-    }
-    if (!normalizedSearch) return true;
-    return [
-      chatScheduleTitle(item),
-      item.prompt,
-      item.watchPrompt ?? '',
-      item.conversationName ?? '',
-      item.conversationId,
-      formatScheduleCadence(item.schedule, language),
-    ].some((value) => value.toLocaleLowerCase().includes(normalizedSearch));
-  }), [chatSchedules, filter, language, normalizedSearch]);
-  const selectedChatSchedule = useMemo(() => {
-    if (chatScheduleParam) {
-      return filteredChatSchedules.find((item) => item.id === chatScheduleParam) ?? filteredChatSchedules[0] ?? null;
-    }
-    return filteredChatSchedules[0] ?? null;
-  }, [chatScheduleParam, filteredChatSchedules]);
-
-  useEffect(() => {
-    if (!chatScheduleParam || !chatSchedulesSwr.data) return;
-    if (chatSchedulesSwr.data.some((item) => item.id === chatScheduleParam)) return;
+  const clearMissingChatSchedule = useCallback(() => {
     setSearchParams((previous) => {
       const next = new URLSearchParams(previous);
       next.delete('chatSchedule');
       return next;
     }, { replace: true });
-  }, [chatScheduleParam, chatSchedulesSwr.data, setSearchParams]);
+  }, [setSearchParams]);
+
+  const {
+    automationsSwr,
+    runsSwr,
+    globalAutomationsSwr,
+    globalRunsSwr,
+    selectedRunsSwr,
+    runEventsSwr,
+    chatAgentsSwr,
+    chatSchedulesSwr,
+    tasksSwr,
+    initialLoading,
+    scopeLoading,
+    runs,
+    userAutomations,
+    availableAutomations,
+    userRuns,
+    selectedRun,
+    selectedAutomation,
+    editingAutomation,
+    selectedAutomationRuns,
+    runEvents,
+    unreadRuns,
+    unreadRunCount,
+    ownershipRuns,
+    filteredAutomations,
+    agentOptions,
+    taskOptions,
+    projects,
+    chatSchedules,
+    filteredChatSchedules,
+    selectedChatSchedule,
+    executionIssues,
+    reload,
+  } = useAutomationsData({
+    projectIdParam,
+    selectedAutomationId,
+    editingAutomationId,
+    selectedRunId,
+    chatScheduleParam,
+    ownership,
+    filter,
+    sourceFilter,
+    searchQuery,
+    labels,
+    cronLabels,
+    language,
+    onClearMissingChatSchedule: clearMissingChatSchedule,
+  });
+
   const managedTriggerEdit = Boolean(editingAutomation?.management?.editable.includes('trigger'));
   const managedTriggerValid = ['daily', 'weekly', 'interval', 'cron'].includes(form.triggerMode)
     && (!['daily', 'weekly'].includes(form.triggerMode) || /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(form.time))
@@ -417,10 +266,6 @@ export function AutomationsWorkspace({
   }
   const formCanSubmit = baseFormCanSubmit && scheduleValid;
   const templates = useMemo(() => automationScenarios(labels), [labels]);
-  const executionIssues = useMemo(
-    () => userAutomations.filter((automation) => automationHasExecutionIssue(automation, userRuns)),
-    [userAutomations, userRuns],
-  );
   const hasUndismissedExecutionIssues = executionIssues.some((automation) => {
     const marker = automationExecutionIssueMarker(automation, userRuns);
     return marker !== null && dismissedExecutionIssues[automation.id] !== marker;
@@ -452,27 +297,6 @@ export function AutomationsWorkspace({
     if (selectedAutomationId && filteredAutomations.some((automation) => automation.id === selectedAutomationId)) return;
     setSelectedAutomationId(null);
   }, [automationParam, filteredAutomations, newTaskView, scopeLoading, selectedAutomationId]);
-
-  const reload = useCallback(async () => {
-    await Promise.all([
-      automationsSwr.mutate(),
-      runsSwr.mutate(),
-      globalAutomationsSwr.mutate(),
-      globalRunsSwr.mutate(),
-      selectedRunsSwr.mutate(),
-      runEventsSwr.mutate(),
-      chatSchedulesSwr.mutate(),
-      revalidate((key) => Array.isArray(key) && key[0] === 'automation-navigation-runs'),
-    ]);
-  }, [automationsSwr.mutate, chatSchedulesSwr.mutate, globalAutomationsSwr.mutate, globalRunsSwr.mutate, runEventsSwr.mutate, runsSwr.mutate, selectedRunsSwr.mutate]);
-
-  useEffect(() => {
-    const onScheduleUpdated = () => {
-      void chatSchedulesSwr.mutate();
-    };
-    window.addEventListener('session-schedule-updated', onScheduleUpdated);
-    return () => window.removeEventListener('session-schedule-updated', onScheduleUpdated);
-  }, [chatSchedulesSwr.mutate]);
 
   const selectProject = useCallback((nextProjectId: string) => {
     if (projectLocked) {
@@ -1265,165 +1089,65 @@ export function AutomationsWorkspace({
         )}
       </div>
 
-      {simpleCreateOpen ? (
-        <AutomationEditDialog
-          language={language}
-          projectId={projectIdParam}
-          onClose={() => setSimpleCreateOpen(false)}
-          onCreated={(automation) => { setOwnership('user'); clearListFilters(); openAutomationDetails(automation.id); }}
-        />
-      ) : null}
-      {simpleEditing ? <AutomationEditDialog automation={simpleEditing} language={language} onClose={() => setSimpleEditing(null)} /> : null}
-      <Dialog.Root
-        open={createOpen}
-        onOpenChange={(open) => {
+      <AutomationWorkspaceDialogs
+        language={language}
+        labels={labels}
+        cronLabels={cronLabels}
+        projectIdParam={projectIdParam}
+        projectLocked={projectLocked}
+        projects={projects}
+        agentOptions={agentOptions}
+        agentsLoading={chatAgentsSwr.isLoading}
+        defaultAgentId={chatAgentsSwr.data?.defaultId ?? ''}
+        taskOptions={taskOptions}
+        tasksLoading={tasksSwr.isLoading}
+        templates={templates}
+        simpleCreateOpen={simpleCreateOpen}
+        onCloseSimpleCreate={() => setSimpleCreateOpen(false)}
+        onSimpleCreated={(automation) => { setOwnership('user'); clearListFilters(); openAutomationDetails(automation.id); }}
+        simpleEditing={simpleEditing}
+        onCloseSimpleEditing={() => setSimpleEditing(null)}
+        createOpen={createOpen}
+        onCreateOpenChange={(open) => {
           setCreateOpen(open);
           if (!open) {
             setEditingAutomationId(null);
             setEditingDraft(false);
           }
         }}
-      >
-        <Dialog.Portal>
-          <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-65 bg-scrim" />
-          <Dialog.Content className="xopc-dialog-content fixed inset-0 z-66 m-auto flex h-[min(760px,calc(100vh-2rem))] w-[min(100%-2rem,64rem)] flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-popover outline-none">
-            <div className="flex items-center justify-between gap-3 border-b border-edge px-5 py-4">
-              <div className="min-w-0">
-                <Dialog.Title className="text-base font-semibold text-fg">
-                  {createMode === 'draft'
-                    ? labels.draft.title
-                    : editingAutomation
-                      ? labels.editTitle
-                      : editingDraft
-                        ? labels.draft.editTitle
-                        : labels.createTitle}
-                </Dialog.Title>
-                <p className="mt-1 text-xs text-fg-muted">
-                  {createMode === 'draft' ? labels.draft.subtitle : labels.form.createFlowHint}
-                </p>
-              </div>
-              <Dialog.Close asChild>
-                <Button variant="ghost" aria-label={labels.close}>
-                  <X className="size-4" />
-                </Button>
-              </Dialog.Close>
-            </div>
-            {error ? <p role="alert" className="px-5 py-2 text-sm text-red-700 dark:text-red-300">{error}</p> : null}
-            {createMode === 'draft' ? (
-              <div className="min-h-0 flex-1 overflow-y-auto p-5">
-                <DraftPanel
-                  labels={labels}
-                  prompt={draftPrompt}
-                  draft={draft}
-                  loading={draftLoading}
-                  approved={draftApproved}
-                  publishBusy={busyAction === 'draft:publish'}
-                  testBusy={busyAction === 'draft:test'}
-                  templates={templates}
-                  projects={projects}
-                  projectId={draftProjectId}
-                  conversationMode={draftConversationMode}
-                  notificationPolicy={draftNotificationPolicy}
-                  onPromptChange={setDraftPrompt}
-                  onGenerate={generateDraft}
-                  onEdit={openDraftEditor}
-                  onPublish={publishDraft}
-                  onTest={testDraft}
-                  onProjectChange={setDraftProjectId}
-                  onConversationModeChange={setDraftConversationMode}
-                  onNotificationPolicyChange={setDraftNotificationPolicy}
-                  projectLocked={projectLocked}
-                  onApprovedChange={setDraftApproved}
-                  onDiscard={() => {
-                    setDraft(null);
-                    setDraftApproved(false);
-                  }}
-                  onTemplateSelect={(template) => {
-                    selectTemplate(template);
-                    setForm({ ...template.form, projectId: draftProjectId });
-                  }}
-                  onOpenAdvanced={() => {
-                    setForm({
-                      ...initialForm,
-                      projectId: draftProjectId,
-                      conversationMode: draftConversationMode,
-                      notificationPolicy: draftNotificationPolicy,
-                    });
-                    setCreateMode('blank');
-                  }}
-                />
-              </div>
-            ) : (
-              <>
-                {managedTriggerEdit ? (
-                  <ManagedScheduleForm form={form} setForm={setForm} labels={labels} />
-                ) : createMode === 'quick' && quickTemplate ? (
-                  <AutomationQuickCreate
-                    form={form}
-                    setForm={setForm}
-                    labels={labels}
-                    projects={projects}
-                    projectLocked={projectLocked}
-                    source={quickTemplate.source}
-                    requiresProject={quickTemplate.requiresProject}
-                  />
-                ) : (
-                  <AutomationForm
-                    form={form}
-                    labels={labels}
-                    setForm={setForm}
-                    projects={projects}
-                    agentOptions={agentOptions}
-                    agentsLoading={chatAgentsSwr.isLoading}
-                    defaultAgentId={chatAgentsSwr.data?.defaultId ?? ''}
-                    taskOptions={taskOptions}
-                    tasksLoading={tasksSwr.isLoading}
-                    language={language}
-                    projectLocked={projectLocked}
-                  />
-                )}
-                {managedTriggerEdit || createMode === 'quick' ? (
-                  <div className="max-h-40 shrink-0 overflow-y-auto px-5 pb-4">
-                    <SchedulePreview form={form} onChange={(patch) => setForm((previous) => ({ ...previous, ...patch }))} language={language} />
-                  </div>
-                ) : null}
-                <div className="flex flex-wrap justify-end gap-2 border-t border-edge px-5 py-4">
-                  {createMode === 'quick' ? <Button variant="ghost" onClick={() => setCreateMode('blank')}>{labels.draft.advancedCreate}</Button> : null}
-                  {editingDraft ? (
-                    <Button
-                      variant="ghost"
-                      onClick={() => {
-                        setEditingDraft(false);
-                        setCreateMode('draft');
-                      }}
-                    >
-                      {labels.cancel}
-                    </Button>
-                  ) : (
-                    <Dialog.Close asChild>
-                      <Button variant="ghost">{labels.cancel}</Button>
-                    </Dialog.Close>
-                  )}
-                  <Button
-                    variant="primary"
-                    onClick={submitForm}
-                    disabled={!formCanSubmit || Boolean(busyAction) || (createMode === 'quick' && Boolean(quickTemplate?.requiresProject) && !form.projectId)}
-                  >
-                    {busyAction === 'automation:create' || busyAction === 'draft:edit' || (editingAutomation && busyAction === `automation:${editingAutomation.id}:edit`)
-                      ? labels.feedback.working
-                      : editingAutomation || editingDraft
-                        ? labels.save
-                        : labels.experience.createEnabled}
-                  </Button>
-                </div>
-              </>
-            )}
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-      <Dialog.Root
-        open={runDetailOpen && Boolean(selectedRun)}
-        onOpenChange={(open) => {
+        createMode={createMode}
+        setCreateMode={setCreateMode}
+        editingAutomation={editingAutomation}
+        editingDraft={editingDraft}
+        setEditingDraft={setEditingDraft}
+        managedTriggerEdit={managedTriggerEdit}
+        quickTemplate={quickTemplate}
+        form={form}
+        setForm={setForm}
+        formCanSubmit={formCanSubmit}
+        error={error}
+        busyAction={busyAction}
+        draftPrompt={draftPrompt}
+        setDraftPrompt={setDraftPrompt}
+        draft={draft}
+        setDraft={setDraft}
+        draftLoading={draftLoading}
+        draftApproved={draftApproved}
+        setDraftApproved={setDraftApproved}
+        draftProjectId={draftProjectId}
+        setDraftProjectId={setDraftProjectId}
+        draftConversationMode={draftConversationMode}
+        setDraftConversationMode={setDraftConversationMode}
+        draftNotificationPolicy={draftNotificationPolicy}
+        setDraftNotificationPolicy={setDraftNotificationPolicy}
+        onGenerateDraft={generateDraft}
+        onOpenDraftEditor={openDraftEditor}
+        onPublishDraft={publishDraft}
+        onTestDraft={testDraft}
+        onSelectTemplate={selectTemplate}
+        onSubmitForm={submitForm}
+        runDetailOpen={runDetailOpen}
+        onRunDetailOpenChange={(open) => {
           setRunDetailOpen(open);
           if (open || executionView) return;
           setSearchParams((previous) => {
@@ -1432,41 +1156,16 @@ export function AutomationsWorkspace({
             return next;
           }, { replace: true });
         }}
-      >
-        <Dialog.Portal>
-          <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-65 bg-scrim" />
-          <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-66 flex h-[min(85vh,40rem)] w-[min(100%-2rem,32rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-popover outline-none">
-            <div className="flex items-center justify-between gap-3 border-b border-edge px-4 py-3">
-              <Dialog.Title className="truncate text-base font-semibold text-fg">
-                {selectedRun?.automationName ?? labels.dashboard.result}
-              </Dialog.Title>
-              <Dialog.Close asChild>
-                <Button variant="ghost" aria-label={labels.close}>
-                  <X className="size-4" />
-                </Button>
-              </Dialog.Close>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <RunDiagnosticsPanel
-                className="rounded-none border-0"
-                run={selectedRun}
-                events={runEvents}
-                labels={labels}
-                cronLabels={cronLabels}
-                language={language}
-                loading={runEventsSwr.isLoading}
-                repairDraft={repairDraft}
-                repairLoading={repairLoading}
-                repairApproved={repairApproved}
-                busyAction={busyAction}
-                onRepairApprovedChange={setRepairApproved}
-                onSuggestRepair={generateRepairDraft}
-                onApplyRepair={applyRepairDraft}
-              />
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+        selectedRun={selectedRun}
+        runEvents={runEvents}
+        runEventsLoading={runEventsSwr.isLoading}
+        repairDraft={repairDraft}
+        repairLoading={repairLoading}
+        repairApproved={repairApproved}
+        setRepairApproved={setRepairApproved}
+        onGenerateRepairDraft={generateRepairDraft}
+        onApplyRepairDraft={applyRepairDraft}
+      />
     </div>
   );
 }

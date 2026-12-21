@@ -1,6 +1,5 @@
 import { AgentPluginStore } from '../extensions/agent-plugins/store.js';
 import { pluginRuntimeAccessKey } from '../extensions/agent-plugins/capability-access.js';
-import { connectorArgumentsPreview } from '../connectors/approval.js';
 import { MemoryLearningService } from '../memory-learning/service.js';
 import { enqueueConversationLearning } from '../memory-learning/repository.js';
 import { runPersistentLearningJob } from './background-review/run-background-review.js';
@@ -12,9 +11,7 @@ import { traceTools } from '../observability/runtime.js';
  * and concurrent processing across sessions.
  */
 
-import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { type ApprovalCommand } from '@xopcai/gateway-contract';
 
 import {
   Agent,
@@ -27,7 +24,7 @@ import type { Model, Api } from '@earendil-works/pi-ai';
 import type { AgentInstanceGateway } from './agent-instance-gateway.js';
 import { type Config, getAgentDefaultModelRef } from '../config/schema.js';
 import { applyConfigOverrides } from '../config/runtime-overrides.js';
-import { listAgentEntries, resolveAgentProfileDir } from './agent-scope.js';
+import { resolveAgentProfileDir } from './agent-scope.js';
 import {
   type EffectiveAgentProfile,
   resolveEffectiveAgentProfile,
@@ -35,13 +32,13 @@ import {
 } from '../config/agent-profile.js';
 import { expandWorkspacePathString } from '../config/workspace-path.js';
 import type { ModelManager } from './models/manager.js';
-import { createLogger, redactSensitiveOutput } from '../utils/logger.js';
+import { createLogger } from '../utils/logger.js';
 import { resolveProviderApiKeySync } from '../auth/sync-provider-auth.js';
 import { resolveModel, getDefaultModelSync, getApiKeySync } from '../providers/index.js';
 import { createExtensionAwareStreamFn } from '../providers/extension-stream-bridge.js';
 import { continuesAfterTool, trackAiUsageStream } from '../usage/recorder.js';
 import { CredentialResolver } from '../auth/credentials.js';
-import { resolveBundledSkillsDir, resolveStateDir } from '../config/paths.js';
+import { resolveBundledSkillsDir } from '../config/paths.js';
 import { extractTextContent } from './context/workspace.js';
 import { AssistantPromptContext } from '../assistant/prompt-context.js';
 import { promptToolNames, resolveConfiguredMcpAvailability } from './embedded/tool-availability.js';
@@ -64,7 +61,6 @@ import {
   type AgentCapabilitySessionState,
 } from './capabilities/index.js';
 import {
-  getEmbeddedExecutionRunId,
   getEmbeddedExecutionSession,
   getEmbeddedSecretConversationId,
   type EmbeddedSecretConsumer,
@@ -74,7 +70,6 @@ import { evictAllEmbeddedSessionRunners, evictEmbeddedSessionRunner } from './em
 import { abortEmbeddedRun, isEmbeddedRunActive } from './embedded/runs.js';
 import type { GatewayClarifyRequestFn } from './tools/clarify-tool.js';
 import type { GatewaySecretRequestFn } from './tools/request-secret-tool.js';
-import { consumeClarificationApproval } from '../storage/sqlite/clarification-wait-repository.js';
 import type { ExtensionRegistryImpl as ExtensionRegistry } from '../extensions/index.js';
 import type { MessageBus } from '../infra/bus/index.js';
 import type { AutomationService } from '../automations/index.js';
@@ -89,120 +84,40 @@ import {
 import { isValidSkillEnvVarName } from './skills/required-env-vars.js';
 import { sortToolsForPromptCache } from './tools/cache-stability.js';
 import type { SessionContext } from './session/session-context.js';
-import type {
-  Skill,
-  SkillDiagnostic,
-  SkillMarkdownPreviewPayload,
-  SkillRuntimeStatus,
-} from './skills/types.js';
-import { createSkillConfigManager, isSkillEnabled, resolveSkillConfig } from './skills/config.js';
-import { isUnderManagedSkillsDir } from './skills/managed-store.js';
-import { loadSkillsLock, type SkillHubLockEntry, type SkillsLockFile } from './skills/hub-lock.js';
-import { basename, resolve, sep } from 'node:path';
+import type { SkillMarkdownPreviewPayload } from './skills/types.js';
 
 import { getSessionConfig } from '../storage/sqlite/config-repository.js';
 import { createRecallQueryPlanner } from './context/deep-recall.js';
 import { ExecutionContextCoordinator, type ExecutionContextPlan } from './context/coordinator.js';
 import { resolveUserContextSessionAccess } from '../user-context/access-policy.js';
-import {
-  looksLikeReviewerDirective,
-  resolveFastReviewerModel,
-  runAutoReview,
-  shouldInvokeAutoReview,
-} from './authorization/auto-reviewer.js';
-import {
-  isSessionApprovalRemembered,
-  rememberSessionApproval,
-} from './authorization/approval-memory.js';
-import {
-  classifyToolAction,
-  evaluateAuthorizationDecision,
-  readShellAction,
-  type RiskClassification,
-} from './authorization/risk-classifier.js';
-import { buildApprovalCommandPresentation } from './authorization/command-presentation.js';
-import {
-  getSessionInteractionPolicy,
-  resolveEffectiveApprovalTier,
-} from './session/interaction-policy-state.js';
-import { evaluateToolGate } from './context/execution-context.js';
+import { createAgentTurnToolPolicy } from './authorization/tool-authorizer.js';
 import { WorkspaceRuntimeRegistry, type WorkspaceRuntime } from './workspace-runtime/registry.js';
-import { maybeRequestChannelExecApproval } from '../channels/exec-approval-runtime.js';
-import { SkillFilesystemWatcher } from './skills/filesystem-watcher.js';
-import { resolveWorkspaceSkillsDir, resolveWorkspaceSkillsLockPath } from './skills/workspace-skills-dir.js';
-import { ProjectTrustStore, hasTrustRequiringProjectResources, isProjectWorkspaceTrusted } from '../project-trust/trust-store.js';
 import { replaceAgentSystemPrompt } from './prompt/agent-system-prompt.js';
 import type { SystemPromptBuildOptions } from './prompt/service-prompt-builder.js';
+import type { AgentTurnPolicy } from './orchestration/agent-turn-policy.js';
 import {
-  createAgentTurnPolicy as buildAgentTurnPolicy,
-  toolPolicyIds,
-  type AgentTurnPolicy,
-} from './orchestration/agent-turn-policy.js';
+  materializeSkillAllowlist,
+  SkillCatalogCoordinator,
+  type AgentSkillAvailabilityEntry,
+  type AgentSkillAvailabilityPayload,
+  type AgentSkillUnavailableReason,
+  type SkillCatalogEntry,
+  type SkillCatalogRuntimeMeta,
+  type SkillCatalogSnapshot,
+  type WorkspaceTrustState,
+} from './skills/skill-catalog-coordinator.js';
+
+export type {
+  AgentSkillAvailabilityEntry,
+  AgentSkillAvailabilityPayload,
+  AgentSkillUnavailableReason,
+  SkillCatalogEntry,
+  SkillCatalogRuntimeMeta,
+  SkillCatalogSnapshot,
+  WorkspaceTrustState,
+};
 
 const log = createLogger('AgentManager');
-
-export interface SkillCatalogEntry {
-  plugin?: { id: string; name: string; title?: string; authorizationStatus: string; active: boolean; readiness: string };
-  directoryId: string;
-  name: string;
-  description: string;
-  localizations?: Skill['localizations'];
-  category?: string;
-  source: Skill['source'];
-  origin: Skill['origin']['id'];
-  path: string;
-  managed: boolean;
-  writable: boolean;
-  /** User toggle in ~/.xopc/skills.json (`entries[name].enabled`). Default true. */
-  enabled: boolean;
-  /** When true, skill is never injected into `<available_skills>` (SKILL.md frontmatter). */
-  disableModelInvocation: boolean;
-  /** Hub install provenance when under ~/.xopc/skills and listed in skills-lock.json. */
-  hub?: SkillHubLockEntry;
-}
-
-export interface SkillCatalogRuntimeMeta {
-  version: string;
-  loadedAt: number;
-  diagnostics: SkillDiagnostic[];
-  status: SkillRuntimeStatus;
-}
-
-export interface SkillCatalogSnapshot extends SkillCatalogRuntimeMeta {
-  catalog: SkillCatalogEntry[];
-}
-
-export type AgentSkillUnavailableReason =
-  | 'agent-denied'
-  | 'disabled'
-  | 'requirements-unmet'
-  | 'model-invocation-disabled'
-  | 'tool-gated';
-
-export interface AgentSkillAvailabilityEntry extends SkillCatalogEntry {
-  availableForCurrentAgent: boolean;
-  unavailableReason: AgentSkillUnavailableReason | null;
-}
-
-export interface AgentSkillAvailabilityPayload {
-  agentId: string;
-  workspacePath: string;
-  version: string;
-  loadedAt: number;
-  diagnostics: SkillDiagnostic[];
-  status: SkillRuntimeStatus;
-  defaultsAllowlist?: string[];
-  agentAllowlist?: string[];
-  effectiveAllowlist?: string[];
-  skills: AgentSkillAvailabilityEntry[];
-}
-
-export interface WorkspaceTrustState {
-  workspacePath: string;
-  required: boolean;
-  decision: boolean | null;
-  trusted: boolean;
-}
 
 export interface AgentManagerConfig {
   workspace: string;
@@ -358,30 +273,54 @@ export class AgentManager implements AgentInstanceGateway {
   private workspaceRuntimes: WorkspaceRuntimeRegistry;
   private executionContext: ExecutionContextCoordinator;
   private memoryLearning: MemoryLearningService;
-  private skillFilesystemWatcher: SkillFilesystemWatcher;
-  private skillDiskRefreshInProgress = false;
-  private skillDiskRefreshPending = false;
-  private lastExplicitSkillDiskRefreshAt = 0;
-  private skillsUpdatedTimer: NodeJS.Timeout | undefined;
-  private pendingSkillsUpdatedReason: 'disk' | 'config' | undefined;
-  private projectTrustStore = new ProjectTrustStore();
+  private skillCatalog: SkillCatalogCoordinator;
 
   constructor(config: AgentManagerConfig) {
     this.config = config;
     this.baseWorkspacePath = this.computeBaseWorkspacePath();
-    this.skillFilesystemWatcher = new SkillFilesystemWatcher({
-      onChange: (event) => {
-        log.info({ changedPath: event.changedPath }, 'Skill filesystem changed; refreshing skills');
-        this.refreshSkillsAfterDiskChange('watch');
+    this.skillCatalog = new SkillCatalogCoordinator({
+      getBaseWorkspacePath: () => this.baseWorkspacePath,
+      getWorkspaceRuntimes: () => this.workspaceRuntimes,
+      getCurrentWorkspaceRuntime: () => this.getCurrentWorkspaceRuntime(),
+      getToolsFactory: () => this.toolsFactory,
+      getCurrentConversationId: () => this.config.getCurrentContext?.()?.conversationId,
+      getResolvedWorkspaceForSession: (conversationId) => this.getResolvedWorkspaceForSession(conversationId),
+      projectIdForSession: (conversationId) => this.projectIdForSession(conversationId),
+      isWorkspaceTrustedOverride: this.config.isWorkspaceTrusted,
+      onSkillsConfigRefreshed: () => {
+        for (const instance of this.agents.values()) {
+          instance.activeProjectContext = this.buildExecutionScopeContext(instance.conversationId);
+          replaceAgentSystemPrompt(instance.agent, this.buildSystemPromptForInstance(instance));
+        }
+        log.info({ agents: this.agents.size }, 'Skill toggles applied; system prompt updated');
       },
+      onSkillsDiskRefreshed: () => {
+        for (const instance of this.agents.values()) {
+          const resolvedWorkspacePath = this.getResolvedWorkspaceForSession(instance.conversationId);
+          const rt = this.workspaceRuntime(
+            resolvedWorkspacePath,
+            instance.effectiveProfile.agentId,
+            instance.conversationId,
+          );
+          if (instance.effectiveProfile.skillsDenylist.length) {
+            instance.effectiveProfile = materializeSkillAllowlist({ ...instance.effectiveProfile, skillsAllowlist: undefined }, rt);
+          }
+          instance.activeProjectContext = this.buildExecutionScopeContext(instance.conversationId);
+          replaceAgentSystemPrompt(
+            instance.agent,
+            this.buildSystemPromptForInstance(instance, undefined, undefined, { rebuild: true }),
+          );
+        }
+        log.info({ agents: this.agents.size }, 'Skills refreshed; system prompt updated');
+      },
+      onSkillsUpdated: (payload) => this.config.onSkillsUpdated?.(payload),
     });
-    this.skillFilesystemWatcher.refreshPrimaryWorkspace(this.baseWorkspacePath);
     this.workspaceRuntimes = new WorkspaceRuntimeRegistry({
       getConfig: () => this.config.config!,
       bundledSkillsDir: resolveBundledSkillsDir(),
       isWorkspaceTrusted: (resolvedPath) => this.isProjectWorkspaceTrusted(resolvedPath),
       onRuntimeCreated: (resolvedPath) => {
-        this.skillFilesystemWatcher.watchWorkspace(resolvedPath);
+        this.skillCatalog.watchWorkspace(resolvedPath);
       },
     });
     this.executionContext = new ExecutionContextCoordinator({
@@ -506,7 +445,7 @@ export class AgentManager implements AgentInstanceGateway {
     this.config.model = ref;
     this.defaultModel = ref || getDefaultModelSync(config);
     this.baseWorkspacePath = this.computeBaseWorkspacePath();
-    this.skillFilesystemWatcher.refreshPrimaryWorkspace(this.baseWorkspacePath);
+    this.skillCatalog.refreshPrimaryWorkspace();
     if (resetBrowser) void this.toolsFactory.shutdownBrowser();
     void this.workspaceRuntimes.clearAll();
   }
@@ -821,31 +760,11 @@ export class AgentManager implements AgentInstanceGateway {
 
   /** Structured SKILL.md preview for the gateway console. */
   getSkillMarkdownSource(skillName: string): SkillMarkdownPreviewPayload | null {
-    const skill = this.getCurrentWorkspaceRuntime().skillManager.findSkill(skillName);
-    if (!skill) return null;
-
-    return {
-      name: skill.name,
-      description: skill.description,
-      bodyMarkdown: skill.content,
-      disableModelInvocation: skill.disableModelInvocation,
-      metadata: skill.metadata,
-      toolConditions: skill.toolConditions,
-      requiredEnvVarNames: skill.requiredEnvVarNames,
-    };
+    return this.skillCatalog.getSkillMarkdownSource(skillName);
   }
 
   isProjectWorkspaceTrusted(workspaceDir: string): boolean {
-    try {
-      return isProjectWorkspaceTrusted(workspaceDir, {
-        trustStore: this.projectTrustStore,
-        isWorkspaceTrusted: this.config.isWorkspaceTrusted,
-      });
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : String(err);
-      log.warn({ err, workspaceDir, errorMessage }, `Workspace trust override failed: ${errorMessage}`);
-      return false;
-    }
+    return this.skillCatalog.isProjectWorkspaceTrusted(workspaceDir);
   }
 
   private resolveContextFilesForSession(
@@ -864,149 +783,19 @@ export class AgentManager implements AgentInstanceGateway {
     return contextFiles;
   }
 
-  private skillCatalogEntryFromSkill(
-    s: Skill,
-    skillsConfig = createSkillConfigManager(resolveStateDir()).load(),
-    lock = loadSkillsLock(),
-    workspaceLock?: SkillsLockFile,
-    workspaceDir?: string,
-  ): SkillCatalogEntry {
-    const base = resolve(s.baseDir);
-    const workspaceRoot = workspaceDir ? resolveWorkspaceSkillsDir(workspaceDir) : '';
-    const workspaceManaged = workspaceRoot ? s.source === 'workspace' && base.startsWith(resolve(workspaceRoot) + sep) : false;
-    const globalManaged = isUnderManagedSkillsDir(s.baseDir);
-    const managed = s.origin.managed && (globalManaged || workspaceManaged);
-    const writable = managed && s.origin.writable;
-    const directoryId = base.split(sep).filter(Boolean).pop() || s.name;
-    const enabled = !(skillsConfig.entries?.[s.name]?.enabled === false);
-    const hubKey = managed ? basename(base) : '';
-    const sourceLock = workspaceManaged ? workspaceLock : lock;
-    const hub = managed && hubKey ? sourceLock?.entries[hubKey] : undefined;
-
-    return {
-      directoryId,
-      name: s.name,
-      description: s.description,
-      ...(s.localizations ? { localizations: s.localizations } : {}),
-      category: s.category,
-      source: s.source,
-      origin: s.origin.id,
-      path: s.baseDir,
-      managed,
-      writable,
-      enabled,
-      disableModelInvocation: s.disableModelInvocation,
-      ...(hub ? { hub } : {}),
-    };
-  }
-
   getSkillCatalog(): SkillCatalogEntry[] {
     return this.getSkillCatalogSnapshot().catalog;
   }
 
   getSkillCatalogSnapshot(): SkillCatalogSnapshot {
-    const skillsConfig = createSkillConfigManager(resolveStateDir()).load();
-    const lock = loadSkillsLock();
-    const conversationId = this.config.getCurrentContext?.()?.conversationId;
-    const workspaceDir = conversationId ? this.getResolvedWorkspaceForSession(conversationId) : this.baseWorkspacePath;
-    const workspaceLock = loadSkillsLock(resolveWorkspaceSkillsLockPath(workspaceDir));
-    const rt = this.getCurrentWorkspaceRuntime();
-    return {
-      catalog: rt.skillManager
-        .getSkills()
-        .map((s) => this.skillCatalogEntryFromSkill(s, skillsConfig, lock, workspaceLock, workspaceDir)),
-      version: rt.skillManager.getVersion(),
-      loadedAt: rt.skillManager.getLoadedAt(),
-      diagnostics: rt.skillManager.getDiagnostics(),
-      status: rt.skillManager.getStatus(),
-    };
-  }
-
-  private buildAgentSkillAvailability(
-    unresolvedProfile: EffectiveAgentProfile,
-    workspaceDir: string,
-    registeredToolNames?: string[],
-    conversationId?: string,
-    projectId = this.projectIdForSession(conversationId),
-  ): AgentSkillAvailabilityPayload {
-    const rt = this.workspaceRuntimes.getOrCreate(workspaceDir, unresolvedProfile.agentId, projectId);
-    const profile = this.materializeSkillAllowlist(unresolvedProfile, rt);
-    const entry = listAgentEntries().find(
-      (agent) => agent.enabled !== false && agent.id.toLowerCase() === profile.agentId.toLowerCase(),
-    );
-    const skillsConfig = createSkillConfigManager(resolveStateDir()).load();
-    const lock = loadSkillsLock();
-    const workspaceLock = loadSkillsLock(resolveWorkspaceSkillsLockPath(workspaceDir));
-    const allow = profile.skillsAllowlist === undefined ? undefined : new Set(profile.skillsAllowlist.map((s) => s.toLowerCase()));
-    const tools = registeredToolNames ?? this.toolsFactory.createAllTools({
-      conversationId,
-      workspace: workspaceDir,
-      profileMarkdownRoot: resolveAgentProfileDir(profile.agentId),
-      agentId: profile.agentId,
-      disabledTools: profile.tools.denied,
-      toolAllowlist: profile.config.toolAllowlist,
-      inspectOnly: true,
-      getSkillManager: () => rt.skillManager,
-    }).map((tool) => tool.name);
-    const visibleSkillNames = new Set(rt.skillManager.selectSkillsForAgentIndexing({
-      skillAllowlist: profile.skillsAllowlist,
-      registeredToolNames: tools,
-    }).map((skill) => skill.name));
-
-    const skills = rt.skillManager.getSkills().map((s) => {
-      let unavailableReason: AgentSkillUnavailableReason | null = null;
-      const skillConfig = resolveSkillConfig(s, skillsConfig);
-      if (skillConfig.enabled === false) {
-        unavailableReason = 'disabled';
-      } else if (s.disableModelInvocation) {
-        unavailableReason = 'model-invocation-disabled';
-      } else if (!isSkillEnabled(s, skillsConfig)) {
-        unavailableReason = 'requirements-unmet';
-      } else if (allow !== undefined && !allow.has(s.name.toLowerCase())) {
-        unavailableReason = 'agent-denied';
-      } else if (!visibleSkillNames.has(s.name)) {
-        unavailableReason = 'tool-gated';
-      }
-
-      return {
-        ...this.skillCatalogEntryFromSkill(
-          s,
-          skillsConfig,
-          lock,
-          workspaceLock,
-          workspaceDir,
-        ),
-        availableForCurrentAgent: unavailableReason === null,
-        unavailableReason,
-      };
-    });
-
-    return {
-      agentId: profile.agentId,
-      workspacePath: workspaceDir,
-      version: rt.skillManager.getVersion(),
-      loadedAt: rt.skillManager.getLoadedAt(),
-      diagnostics: rt.skillManager.getDiagnostics(),
-      status: rt.skillManager.getStatus(),
-      ...(entry?.skills?.mode === 'replace' ? { agentAllowlist: [...entry.skills.include] } : {}),
-      ...(profile.skillsAllowlist !== undefined ? { effectiveAllowlist: [...profile.skillsAllowlist] } : {}),
-      skills,
-    };
+    return this.skillCatalog.getSkillCatalogSnapshot();
   }
 
   private materializeSkillAllowlist(
     profile: EffectiveAgentProfile,
     runtime: WorkspaceRuntime,
   ): EffectiveAgentProfile {
-    if (profile.skillsAllowlist !== undefined || profile.skillsDenylist.length === 0) return profile;
-    const denied = new Set(profile.skillsDenylist.map((name) => name.toLowerCase()));
-    return {
-      ...profile,
-      skillsAllowlist: runtime.skillManager
-        .getSkills()
-        .map((skill) => skill.name)
-        .filter((name) => !denied.has(name.toLowerCase())),
-    };
+    return materializeSkillAllowlist(profile, runtime);
   }
 
   getAgentToolAvailability(agentId: string, name: string) {
@@ -1019,12 +808,12 @@ export class AgentManager implements AgentInstanceGateway {
 
   getAgentSkillAvailability(agentId: string, projectId?: string): AgentSkillAvailabilityPayload {
     const profile = resolveEffectiveAgentProfile(agentId);
-    return this.buildAgentSkillAvailability(profile, profile.resolvedWorkspacePath, undefined, '', projectId);
+    return this.skillCatalog.buildAgentSkillAvailability(profile, profile.resolvedWorkspacePath, undefined, '', projectId);
   }
 
   getSessionSkillAvailability(conversationId: string): AgentSkillAvailabilityPayload {
     const profile = resolveEffectiveAgentProfileForSession(conversationId);
-    return this.buildAgentSkillAvailability(
+    return this.skillCatalog.buildAgentSkillAvailability(
       profile,
       this.getResolvedWorkspaceForSession(conversationId),
       this.agents.get(conversationId)?.registeredToolNames,
@@ -1037,14 +826,7 @@ export class AgentManager implements AgentInstanceGateway {
   }
 
   getWorkspaceTrust(workspacePath: string): WorkspaceTrustState {
-    const required = hasTrustRequiringProjectResources(workspacePath);
-    const decision = required ? this.projectTrustStore.get(workspacePath) : null;
-    return {
-      workspacePath,
-      required,
-      decision,
-      trusted: required && this.isProjectWorkspaceTrusted(workspacePath),
-    };
+    return this.skillCatalog.getWorkspaceTrust(workspacePath);
   }
 
   setSessionWorkspaceTrust(conversationId: string, trusted: boolean): WorkspaceTrustState {
@@ -1052,27 +834,14 @@ export class AgentManager implements AgentInstanceGateway {
   }
 
   setWorkspaceTrust(workspacePath: string, trusted: boolean): WorkspaceTrustState {
-    if (!hasTrustRequiringProjectResources(workspacePath)) {
-      return { workspacePath, required: false, decision: null, trusted: false };
-    }
-    this.projectTrustStore.set(workspacePath, trusted);
-    this.refreshSkillsAfterTrustChange();
-    return this.getWorkspaceTrust(workspacePath);
+    return this.skillCatalog.setWorkspaceTrust(workspacePath, trusted);
   }
 
   /**
    * After ~/.xopc/skills.json changes (enable/disable), refresh `<available_skills>` on active agents.
    */
   refreshSkillsAfterSkillConfigChange(): void {
-    for (const rt of this.workspaceRuntimes.values()) {
-      rt.skillManager.refreshPromptFromConfig();
-    }
-    for (const instance of this.agents.values()) {
-      instance.activeProjectContext = this.buildExecutionScopeContext(instance.conversationId);
-      replaceAgentSystemPrompt(instance.agent, this.buildSystemPromptForInstance(instance));
-    }
-    log.info({ agents: this.agents.size }, 'Skill toggles applied; system prompt updated');
-    this.scheduleSkillsUpdated('config');
+    this.skillCatalog.refreshSkillsAfterSkillConfigChange();
   }
 
   refreshActionTrustPolicy(): void {
@@ -1093,80 +862,11 @@ export class AgentManager implements AgentInstanceGateway {
    * Reload skills from disk and refresh system prompt on all active Agent instances.
    */
   refreshSkillsAfterDiskChange(source: 'explicit' | 'watch' | 'trust' = 'explicit'): void {
-    const now = Date.now();
-    if (source === 'watch' && now - this.lastExplicitSkillDiskRefreshAt < 2500) {
-      log.debug({ changedWithinMs: now - this.lastExplicitSkillDiskRefreshAt }, 'Ignoring skill watcher echo after explicit refresh');
-      return;
-    }
-    if (source === 'explicit') {
-      this.lastExplicitSkillDiskRefreshAt = now;
-    }
-
-    // skills.json may have changed since startup; keep compatibility-source watchers in sync.
-    this.skillFilesystemWatcher.refreshPrimaryWorkspace(this.baseWorkspacePath);
-
-    if (this.skillDiskRefreshInProgress) {
-      this.skillDiskRefreshPending = true;
-      return;
-    }
-
-    this.skillDiskRefreshInProgress = true;
-    let refreshed = false;
-    try {
-      do {
-        this.skillDiskRefreshPending = false;
-        this.applySkillsAfterDiskChange(source === 'trust' ? 'trust' : 'disk');
-        refreshed = true;
-      } while (this.skillDiskRefreshPending);
-    } finally {
-      this.skillDiskRefreshInProgress = false;
-    }
-
-    if (refreshed) {
-      this.scheduleSkillsUpdated('disk');
-    }
+    this.skillCatalog.refreshSkillsAfterDiskChange(source);
   }
 
   refreshSkillsAfterTrustChange(): void {
-    this.refreshSkillsAfterDiskChange('trust');
-  }
-
-  private scheduleSkillsUpdated(reason: 'disk' | 'config'): void {
-    this.pendingSkillsUpdatedReason = reason === 'disk' ? 'disk' : this.pendingSkillsUpdatedReason ?? 'config';
-    if (this.skillsUpdatedTimer) clearTimeout(this.skillsUpdatedTimer);
-    this.skillsUpdatedTimer = setTimeout(() => {
-      const nextReason = this.pendingSkillsUpdatedReason ?? reason;
-      this.pendingSkillsUpdatedReason = undefined;
-      this.skillsUpdatedTimer = undefined;
-      this.config.onSkillsUpdated?.({ reason: nextReason });
-    }, 250);
-  }
-
-  private applySkillsAfterDiskChange(reason: 'disk' | 'trust' = 'disk'): void {
-    // Reload every workspace SkillManager first. When there are no active agent sessions
-    // (e.g. gateway UI only), the loop below runs zero times — without this, `getSkillCatalog()`
-    // and delete flows still see stale in-memory skills after ~/.xopc/skills changes.
-    for (const rt of this.workspaceRuntimes.values()) {
-      rt.skillManager.reload(reason);
-    }
-
-    for (const instance of this.agents.values()) {
-      const resolvedWorkspacePath = this.getResolvedWorkspaceForSession(instance.conversationId);
-      const rt = this.workspaceRuntime(
-        resolvedWorkspacePath,
-        instance.effectiveProfile.agentId,
-        instance.conversationId,
-      );
-      if (instance.effectiveProfile.skillsDenylist.length) {
-        instance.effectiveProfile = this.materializeSkillAllowlist({ ...instance.effectiveProfile, skillsAllowlist: undefined }, rt);
-      }
-      instance.activeProjectContext = this.buildExecutionScopeContext(instance.conversationId);
-      replaceAgentSystemPrompt(
-        instance.agent,
-        this.buildSystemPromptForInstance(instance, undefined, undefined, { rebuild: true }),
-      );
-    }
-    log.info({ agents: this.agents.size }, 'Skills refreshed; system prompt updated');
+    this.skillCatalog.refreshSkillsAfterDiskChange('trust');
   }
 
   /**
@@ -1421,8 +1121,7 @@ export class AgentManager implements AgentInstanceGateway {
    * Dispose all agents
    */
   dispose(): void {
-    if (this.skillsUpdatedTimer) clearTimeout(this.skillsUpdatedTimer);
-    this.skillFilesystemWatcher.dispose();
+    this.skillCatalog.dispose();
     void this.toolsFactory.shutdownBrowser();
     evictAllEmbeddedSessionRunners('agent_manager_dispose');
     this.memoryLearning.stop();
@@ -1598,229 +1297,20 @@ export class AgentManager implements AgentInstanceGateway {
     profile: EffectiveAgentProfile,
     fixedAgentId?: string,
   ): AgentTurnPolicy {
-    const currentProfile = () => fixedAgentId
-      ? resolveEffectiveAgentProfile(fixedAgentId)
-      : resolveEffectiveAgentProfileForSession(conversationId);
-    return buildAgentTurnPolicy({
-      maxTurns: profile.config.runtime.maxTurns,
-      maxToolFailures: profile.config.runtime.maxToolFailuresPerTurn,
-      resolveToolLimit: (toolName, args) => {
-        const policies = currentProfile().config.tools;
-        return toolPolicyIds(toolName, args).flatMap(id => {
-          const maxCalls = policies[id]?.maxCallsPerTurn;
-          return maxCalls ? [{ id, maxCalls }] : [];
-        });
+    return createAgentTurnToolPolicy(
+      {
+        executionContext: this.executionContext,
+        getResolvedWorkspaceForSession: (id) => this.getResolvedWorkspaceForSession(id),
+        resolveApiKeyWithCache: (provider) => this.resolveApiKeyWithCache(provider),
+        getCurrentContext: () => this.config.getCurrentContext(),
+        getMergedConfig: () => this.mergedConfig(),
+        requestClarification: this.config.gatewayClarify?.requestClarification,
+        hookRunner: this.config.hookRunner,
       },
-      authorizeToolCall: async ({ toolCall, args }) => {
-        const toolName = toolCall.name;
-        const shell = readShellAction(toolName, args);
-        const operation = shell ? 'command_execute' : ({
-          message: 'external_send',
-          send_media: 'external_send',
-          exec_command: 'command_execute',
-          write_file: 'filesystem_write',
-          apply_patch: 'filesystem_write',
-          xopc_tool_execute: 'external_tool',
-        } as Record<string, string>)[toolName] ?? toolName;
-        const executionGate = this.executionContext.getCurrent(conversationId);
-        if (executionGate) {
-          const decision = evaluateToolGate(executionGate, operation);
-          if (!decision.allowed) {
-            return { block: true, terminate: true, reason: decision.reason ?? 'Blocked by collaboration rule.' };
-          }
-        }
-        const activeProfile = currentProfile();
-        const policy = this.resolveToolPolicy(activeProfile, toolName, args);
-        const workspaceRoot = this.getResolvedWorkspaceForSession(conversationId);
-        const interaction = getSessionInteractionPolicy(conversationId);
-        const approvalTier = resolveEffectiveApprovalTier(interaction);
-        const classification = classifyToolAction({
-          toolName,
-          args,
-          workspaceRoot,
-        });
-        const remembered = Boolean(
-          classification.rememberScope
-          && isSessionApprovalRemembered({
-            conversationId,
-            signature: classification.rememberScope.signature,
-          }),
-        );
-        const decision = evaluateAuthorizationDecision({
-          approvalTier,
-          mode: interaction.mode,
-          access: interaction.access,
-          classification,
-          explicitToolMode: policy?.mode,
-          remembered,
-        });
-        if (decision.outcome === 'deny') {
-          return { block: true, reason: decision.reason ?? `${policy?.id ?? toolName} is denied by policy.` };
-        }
-        const detail = JSON.stringify(args ?? {});
-        const approvalToolId = policy?.id ?? toolName;
-        const approvalKey = createHash('sha256').update(`${approvalToolId}\0${detail}`).digest('hex');
-        const priorDecision = consumeClarificationApproval(conversationId, approvalKey);
-        if (priorDecision === 'denied') {
-          return { block: true, terminate: true, reason: `User did not approve ${approvalToolId}.` };
-        }
-
-        let confirmation = classification;
-        let allowedDecisions = decision.allowedDecisions;
-        if (priorDecision !== 'approved' && decision.outcome === 'allow'
-          && approvalTier === 'auto' && !remembered && shell && shouldInvokeAutoReview(classification, toolName, args)) {
-          const reviewerModel = resolveFastReviewerModel([
-            activeProfile.config.models.intents.fast?.primary,
-            activeProfile.config.models.background?.primary,
-          ]);
-          const reviewerApiKey = reviewerModel && this.resolveApiKeyWithCache(reviewerModel.provider);
-          const review = looksLikeReviewerDirective(shell.command)
-            ? { decision: 'deny', risk: 'high', rationale: 'Action contains instructions targeting the safety reviewer.' } as const
-            : reviewerModel && reviewerApiKey
-              ? await runAutoReview(
-                { toolName, command: shell.command, cwd: shell.cwd ?? workspaceRoot, workspaceRoot },
-                { model: reviewerModel, apiKey: reviewerApiKey },
-              )
-              : { decision: 'ask', risk: 'unknown', rationale: 'Automatic safety check unavailable; please confirm before running.' } as const;
-          if (review.decision === 'deny') {
-            return { block: true, reason: `Safety review blocked command (${review.risk} risk): ${review.rationale}` };
-          }
-          if (review.decision === 'ask') {
-            const canRemember = (review.risk === 'low' || review.risk === 'medium') && Boolean(classification.rememberScope);
-            allowedDecisions = canRemember ? ['approve', 'approve_session', 'deny'] : ['approve', 'deny'];
-            confirmation = {
-              ...classification,
-              tier: review.risk === 'high' ? 'tier3_high_risk' : classification.tier,
-              rationale: review.rationale,
-              ...('summary' in review && review.summary ? { reviewerSummary: review.summary } : {}),
-            };
-          }
-        }
-        if (priorDecision !== 'approved' && allowedDecisions) {
-          const approved = await this.requestToolConfirmation(
-            conversationId, approvalKey, approvalToolId, detail, confirmation, allowedDecisions,
-            shell, workspaceRoot,
-          );
-          if (!approved) {
-            return { block: true, terminate: true, reason: `User did not approve ${approvalToolId}.` };
-          }
-        }
-
-        if (shell) {
-          const ctx = this.config.getCurrentContext();
-          const cfg = this.mergedConfig();
-          if (ctx && cfg) {
-            const command = shell.command;
-            const accountId =
-              typeof ctx.metadata?.accountId === 'string' ? ctx.metadata.accountId : undefined;
-            const approval = await maybeRequestChannelExecApproval({
-              cfg,
-              payload: {
-                conversationId: ctx.conversationId,
-                channel: ctx.channel,
-                chatId: ctx.chatId,
-                accountId,
-                toolName,
-                summary: command.slice(0, 500),
-                details: { command: command.slice(0, 2000) },
-              },
-            });
-            if (approval.required && !approval.approved) {
-              return {
-                block: true,
-                reason: approval.reason ?? 'Exec approval denied or timed out.',
-              };
-            }
-          }
-        }
-
-        if (!this.config.hookRunner) {
-          return undefined;
-        }
-        const hookResult = await this.config.hookRunner.runBeforeToolCall(
-          toolName,
-          (args ?? {}) as Record<string, unknown>,
-          {
-            conversationId,
-          },
-        );
-        if (!hookResult.allowed) {
-          return { block: true, reason: hookResult.reason ?? 'Tool call blocked by policy hook.' };
-        }
-        return undefined;
-      },
-    });
-  }
-
-  private resolveToolPolicy(
-    profile: EffectiveAgentProfile,
-    toolName: string,
-    args: unknown,
-  ): ({ id: string; mode: 'allow' | 'ask' | 'deny'; maxCallsPerTurn?: number; timeoutMs?: number }) | undefined {
-    const policies = toolPolicyIds(toolName, args).flatMap(id => {
-      const rule = profile.config.tools[id];
-      return rule ? [{ id, ...rule }] : [];
-    });
-    return policies.find(rule => rule.mode === 'deny') ?? policies.find(rule => rule.mode === 'ask') ?? policies.at(-1);
-  }
-
-  private async requestToolConfirmation(
-    conversationId: string,
-    approvalKey: string,
-    toolName: string,
-    detail: string,
-    classification: RiskClassification,
-    allowedDecisions: ReadonlyArray<'approve' | 'approve_session' | 'deny'>,
-    shell: ReturnType<typeof readShellAction>,
-    workspaceRoot: string,
-  ): Promise<boolean> {
-    const request = this.config.gatewayClarify?.requestClarification;
-    if (!request) return false;
-    const runId = getEmbeddedExecutionRunId();
-    if (!runId) return false;
-    const argumentsPreview = connectorArgumentsPreview(JSON.parse(detail));
-    const operation = redactSensitiveOutput(classification.summary || toolName).slice(0, 1_000);
-    const target = classification.target && redactSensitiveOutput(classification.target).slice(0, 2_000);
-    const rationale = classification.rationale && redactSensitiveOutput(classification.rationale).slice(0, 1_000);
-    const rememberScope = classification.rememberScope;
-    let command: ApprovalCommand | undefined;
-    if (shell?.command.trim()) {
-      command = buildApprovalCommandPresentation({
-        command: shell.command,
-        cwd: shell.cwd,
-        workspaceRoot,
-        classification,
-        reviewerSummary: classification.reviewerSummary,
-      });
-    }
-    const canRemember = allowedDecisions.includes('approve_session') && Boolean(rememberScope);
-    const result = await request({ conversationId, runId, toolCallId: `approval:${approvalKey}` }, {
-      kind: 'approval',
-      approval: {
-        operation,
-        ...(target ? { target } : {}),
-        ...(classification.impact ? { impact: classification.impact } : {}),
-        argumentsPreview,
-        ...(command ? { command } : {}),
-        riskTier: classification.tier === 'tier3_high_risk' ? 'tier3' : 'tier2',
-        ...(rationale ? { rationale } : {}),
-        allowedDecisions: canRemember ? ['approve', 'approve_session', 'deny'] : ['approve', 'deny'],
-        ...(canRemember && rememberScope ? { rememberScope } : {}),
-      },
-      question: rationale ? `${operation}\n${rationale}` : `Allow ${operation}?`,
-      approvalKey,
-    }).catch(() => ({ status: 'answered' as const, answer: 'deny' }));
-    if (result.status !== 'answered') return false;
-    if (result.answer === 'approve_session' && canRemember && rememberScope) {
-      rememberSessionApproval({
-        conversationId,
-        signature: rememberScope.signature,
-        label: rememberScope.label,
-        toolName,
-      });
-      return true;
-    }
-    return result.answer === 'approve';
+      conversationId,
+      profile,
+      fixedAgentId,
+    );
   }
 
   private refreshDynamicContextIfChanged(instance: AgentInstance, force = false): void {

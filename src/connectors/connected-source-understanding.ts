@@ -12,20 +12,19 @@ import {
 } from '../storage/sqlite/index.js';
 import { createContextEvidence } from '../storage/sqlite/context-evidence-repository.js';
 import { reconcileAssertion } from '../user-model/index.js';
-import { claimRegisteredExtraction } from '../user-context/extraction/registry.js';
 import { getActiveUnderstandingConsent } from '../user-context/sources/consent-repository.js';
 import { getUnderstandingSourceRun } from '../user-context/sources/repository.js';
 import type { UnderstandingConsentReceipt, UnderstandingSourceItem } from '../user-context/sources/types.js';
-import { allowsRemoteSourceProcessing } from '../user-context/sources/processing-policy.js';
+import { createLogger } from '../utils/logger.js';
+import { recordConnectedSourceObservations } from './connected-source-observations.js';
+import { allowsRemoteSourceProcessing, claimRegisteredExtraction } from './extraction-registry.js';
+import { buildConnectorSignalSummary } from './signal-summary.js';
 import {
   analyzeUnderstandingSources,
   type CalibrationQuestion,
   type WorkDiscoveryProfileCandidate,
   type WritingStyleCandidate,
-} from '../user-context/sources/understanding-analyzer.js';
-import { createLogger } from '../utils/logger.js';
-import { recordConnectedSourceObservations } from './connected-source-observations.js';
-import { buildConnectorSignalSummary } from './signal-summary.js';
+} from './understanding-analyzer.js';
 
 const MAX_CONNECTED_ITEMS = 300;
 const MAX_SUMMARY_SCAN_ITEMS = 500;

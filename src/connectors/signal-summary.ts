@@ -1,6 +1,6 @@
 import type { KnowledgeSourceItem } from '../knowledge/types.js';
-import { clusterUnderstandingSignals, type UnderstandingSignal } from '../user-context/sources/signal-clustering.js';
 import type { UnderstandingConsentReceipt, UnderstandingSourceItem } from '../user-context/sources/types.js';
+import { clusterUnderstandingSignals, type UnderstandingSignal } from './signal-clustering.js';
 
 const DAY_MS = 86_400_000;
 const CALENDAR_PAST_WINDOW_DAYS = 180;

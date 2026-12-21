@@ -95,3 +95,60 @@ it('registers its title and create action in the primary page header instead of 
     vi.unstubAllGlobals();
   }
 });
+
+it('groups open tasks by stage with collapsible sections and flattens single-stage tabs', async () => {
+  const now = Date.now();
+  const items = [
+    {
+      task: {
+        id: 'task-attn', title: 'Review deployment checklist', phase: 'active', priority: 'high',
+        source: 'api', version: 1, latestContractVersion: 1, createdAt: now, updatedAt: now,
+      },
+      operationalState: 'waiting',
+      attention: [],
+      presentation: { status: 'needsUser', reason: 'Waiting for confirmation' },
+    },
+    {
+      task: {
+        id: 'task-ready', title: 'Prepare weekly digest', phase: 'ready', priority: 'normal',
+        source: 'api', version: 1, latestContractVersion: 1, createdAt: now, updatedAt: now,
+      },
+      operationalState: 'idle',
+      attention: [],
+      presentation: { status: 'ready' },
+    },
+  ];
+  vi.mocked(fetchJson).mockImplementation(async () => ({ ok: true, items, total: items.length }));
+
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(
+      <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false }}>
+        <MemoryRouter><TasksPage /></MemoryRouter>
+      </SWRConfig>,
+    ));
+    await vi.waitFor(() => expect(container.textContent).toContain('Review deployment checklist'));
+    expect(container.textContent).toContain('Prepare weekly digest');
+
+    const groupToggles = [...container.querySelectorAll<HTMLButtonElement>('section button[aria-expanded]')];
+    expect(groupToggles.map((button) => button.textContent)).toEqual(['Needs attention1', 'Ready & Backlog1']);
+
+    await act(async () => groupToggles[0].click());
+    expect(groupToggles[0].getAttribute('aria-expanded')).toBe('false');
+    expect(container.textContent).not.toContain('Review deployment checklist');
+    expect(container.textContent).toContain('Prepare weekly digest');
+
+    const needsTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find((tab) => tab.textContent?.includes('Needs attention'))!;
+    await act(async () => needsTab.click());
+    expect(container.querySelectorAll('section button[aria-expanded]')).toHaveLength(0);
+    expect(container.textContent).toContain('Review deployment checklist');
+    expect(container.textContent).not.toContain('Prepare weekly digest');
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});

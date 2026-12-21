@@ -5,8 +5,8 @@ import { startTransition, useCallback, useEffect, useRef, useState, type Compone
 import { TaskDetailSkeleton } from '@/features/tasks/task-detail-skeleton';
 import { TaskHeaderTitle } from '@/features/tasks/task-header-title';
 import { useTaskDetailQuery } from '@/features/tasks/use-task-detail';
-import { loadTaskDetailPage } from '@/lib/route-preload';
-import type { TaskDetailView, TaskHeaderState } from '@/pages/task-detail-page';
+import { loadTaskDetailView } from '@/lib/route-preload';
+import type { TaskDetailView, TaskHeaderState } from '@/features/tasks/task-detail-view';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
 
@@ -22,7 +22,7 @@ function TaskDetailModalBody({ contentRef, ...props }: ComponentProps<typeof Tas
     let mounted = true;
     // Cancellation also releases the body when the user enables reduced motion mid-animation.
     const finished = entrance?.finished.catch(() => undefined);
-    void Promise.all([loadTaskDetailPage(), finished]).then(
+    void Promise.all([loadTaskDetailView(), finished]).then(
       ([{ TaskDetailView: View }]) => {
         if (mounted) startTransition(() => setBody({ View }));
       },

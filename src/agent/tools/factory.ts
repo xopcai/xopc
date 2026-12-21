@@ -15,7 +15,6 @@ import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.
 
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { Model, Api } from '@earendil-works/pi-ai';
-import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
 import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
@@ -89,14 +88,11 @@ import { createVideoDraftTool } from './video-draft-tool.js';
 import { createImageGenerateTool } from './image-generate-tool.js';
 import { isAsyncMediaChatChannel, isAsyncMediaChatSession } from '../../media/async-chat-session.js';
 import {
-  BrowserNotReadyError,
   BrowserSessionManager,
   checkBrowserReadiness,
-  findDesktopManagedBrowserEndpoint,
 } from '../../browser/index.js';
-import { getBrowserTabBinding } from '../../storage/sqlite/browser-tab-binding-repository.js';
+import { BrowserRuntimeHost } from './browser/runtime-host.js';
 import { createBrowserTool } from './browser/tool/browser-tool.js';
-import { createBrowserActionApproval, createBrowserNavigationApproval } from './browser/tool/navigation-approval.js';
 import { createDeviceUseTool } from './device-use-tool.js';
 import { createWorktreeDeliveryTool } from './worktree-delivery-tool.js';
 import { createDelegateTool, DELEGATE_SUBAGENT_TOOL_ID } from './delegate-tool.js';
@@ -258,7 +254,7 @@ export class AgentToolsFactory {
       candidate.toolAllowlist ?? null,
       candidate.tools,
       cfg?.browser?.enabled ?? null,
-      this.hasBrowserEndpoint(),
+      this.browserHost.hasBrowserEndpoint(),
       this.hasSandboxEndpoint(),
       this.hasArtifactCapableEndpoint(),
       skillVersion,
@@ -298,16 +294,11 @@ export class AgentToolsFactory {
       detail: registration.candidate.tools[name]?.mode === 'ask' ? 'Runtime approval is still required' : 'Registration checked; execution environment is checked by the tool' };
   }
 
-  private browserSessionManager: BrowserSessionManager | null = null;
-  /** Cached readiness probe keyed by the active driver configuration. */
-  private browserReadinessCache: {
-    key: string;
-    expiresAt: number;
-    inflight?: Promise<BrowserNotReadyError | null>;
-    result?: BrowserNotReadyError | null;
-  } | null = null;
+  private readonly browserHost: BrowserRuntimeHost;
 
-  constructor(private deps: ToolFactoryDeps) {}
+  constructor(private deps: ToolFactoryDeps) {
+    this.browserHost = new BrowserRuntimeHost(deps);
+  }
 
   private prepareRuntimeEnv = async (baseEnv: Record<string, string>): Promise<Record<string, string>> => {
     const config = this.deps.getConfig?.();
@@ -326,23 +317,6 @@ export class AgentToolsFactory {
     })).env;
   };
 
-  private desktopManagedBrowserEndpointId(): string | undefined {
-    return findDesktopManagedBrowserEndpoint(this.deps.endpointTools);
-  }
-
-  private browserReadinessKey(): string {
-    return JSON.stringify({
-      driver: this.deps.getConfig?.()?.browser.driver ?? null,
-      extensionConnected: this.hasBrowserEndpoint(),
-      desktopManagedEndpointId: this.desktopManagedBrowserEndpointId() ?? null,
-    });
-  }
-
-  private hasBrowserEndpoint(): boolean {
-    return this.deps.endpointTools?.registry.list().some((endpoint) => endpoint.kind === 'browser'
-      && endpoint.tools.some((tool) => tool.descriptor.name === BROWSER_CONTROL_ENDPOINT_TOOL_NAME)) ?? false;
-  }
-
   private hasSandboxEndpoint(conversationId?: string): boolean {
     const rt = this.deps.endpointTools;
     if (!rt) return false;
@@ -360,165 +334,33 @@ export class AgentToolsFactory {
     );
   }
 
-  private async checkBrowserReadinessCached(): Promise<BrowserNotReadyError | null> {
-    const key = this.browserReadinessKey();
-    const now = Date.now();
-    const cached = this.browserReadinessCache;
-    if (cached && cached.key === key && cached.expiresAt > now && cached.inflight === undefined) {
-      return cached.result ?? null;
-    }
-    if (cached && cached.key === key && cached.inflight) {
-      return cached.inflight;
-    }
-    const inflight = checkBrowserReadiness(this.deps.getConfig?.(), {
-      extensionConnected: this.hasBrowserEndpoint(),
-      checkExtensionInstall: false,
-      desktopManagedConnected: Boolean(this.desktopManagedBrowserEndpointId()),
-      allowElectronFallback: true,
-      preferConnectedExtension: true,
-    });
-    this.browserReadinessCache = { key, expiresAt: now + 30_000, inflight };
-    try {
-      const result = await inflight;
-      this.browserReadinessCache = { key, expiresAt: Date.now() + 30_000, result };
-      return result;
-    } catch (e) {
-      // Probe should never throw, but if it does we just bypass the cache.
-      this.browserReadinessCache = null;
-      log.warn({ err: e }, 'browserReadiness probe failed');
-      return null;
-    }
-  }
-
   /** Invalidate the readiness cache (config hot-reload, settings-page save, etc.). */
   invalidateBrowserReadinessCache(): void {
-    this.browserReadinessCache = null;
     this.candidateRegistrationCache.clear();
-    void this.browserSessionManager?.reloadDriverIfIdle();
-  }
-
-  private hasExplicitExtensionBinding(conversationId: string | undefined): boolean {
-    if (!conversationId) return false;
-    try {
-      if (getBrowserTabBinding(conversationId)) return true;
-    } catch {
-      // SQLite may be closed in lightweight unit tests without DB initialization.
-    }
-    const endpointBinding = this.deps.endpointTools?.targets.get(conversationId);
-    if (!endpointBinding || endpointBinding.capabilityTool) return false;
-    const endpoint = this.deps.endpointTools?.registry.get(endpointBinding.endpointId);
-    return endpoint?.kind === 'browser';
+    this.browserHost.invalidateReadinessCache();
   }
 
   getBrowserRuntime(): BrowserSessionManager {
-    return this.ensureBrowserSessionManager();
-  }
-
-  private ensureBrowserSessionManager(): BrowserSessionManager {
-    if (this.deps.sharedBrowserSessionManager) {
-      return this.deps.sharedBrowserSessionManager.sessionManager;
-    }
-    if (!this.browserSessionManager) {
-      const actionApprovalFn = this.deps.gatewayClarify
-        ? createBrowserActionApproval(this.deps.gatewayClarify.requestClarification)
-        : undefined;
-      const navApprovalFn = this.deps.gatewayClarify
-        ? createBrowserNavigationApproval(this.deps.gatewayClarify.requestClarification)
-        : undefined;
-      const manager: BrowserSessionManager = new BrowserSessionManager({
-        getConfig: () => {
-          const config = this.deps.getConfig?.();
-          if (!config) throw new Error('Browser configuration is unavailable');
-          return config.browser;
-        },
-        endpointTools: this.deps.endpointTools,
-        getVault: () => this.deps.getBrowserVault?.(),
-        allowedUploadRoots: () => [this.deps.workspace],
-        liveSink: {
-          setSource: (conversationId, source) => {
-            this.deps.emitBrowserEvent?.('browser.managed.live', {
-              conversationId,
-              source,
-              runtime: manager,
-            });
-          },
-          clearSource: (conversationId) => {
-            this.deps.emitBrowserEvent?.('browser.managed.live', {
-              conversationId,
-              source: undefined,
-            });
-          },
-          notifyNeedsUser: (conversationId) => {
-            this.deps.emitBrowserEvent?.('browser.assistance.required', { conversationId });
-          },
-        },
-        requestApproval: actionApprovalFn
-          ? async (conversationId, approval) => {
-              const res = await actionApprovalFn(conversationId, {
-                sessionId: manager.getSessionId(conversationId) ?? 'active',
-                tabId: 'active',
-                documentId: approval.destination,
-                revision: 1,
-                url: approval.destination,
-                title: '',
-                nodes: [],
-                changes: { added: [], changed: [], removed: [] },
-              }, approval);
-              return res === 'approved';
-            }
-          : undefined,
-        requestCrossDomainApproval: navApprovalFn
-          ? async (conversationId, fromOrigin, toUrl) => {
-              const res = await navApprovalFn(conversationId, {
-                sessionId: manager.getSessionId(conversationId) ?? 'active',
-                tabId: 'active',
-                documentId: fromOrigin,
-                revision: 1,
-                url: fromOrigin,
-                title: '',
-                nodes: [],
-                changes: { added: [], changed: [], removed: [] },
-              }, toUrl);
-              return res === 'approved';
-            }
-          : undefined,
-      });
-      this.browserSessionManager = manager;
-    }
-    return this.browserSessionManager;
-  }
-
-  private builtinConfig(config: Config): Config['browser'] {
-    return config.browser.driver.kind === 'playwright' ? config.browser
-      : { ...config.browser, driver: { kind: 'playwright', headless: true } };
+    return this.browserHost.ensureSessionManager();
   }
 
   /** Describe existing targets without creating sessions or acquiring device leases. */
   getBrowserRuntimeContext(owner: string): string | undefined {
-    const config = this.deps.getConfig?.();
-    if (!config?.browser.enabled) return undefined;
-    return this.browserSessionManager?.getRuntimeContext(owner)
-      ?? (this.hasExplicitExtensionBinding(owner)
-        ? this.ensureBrowserSessionManager().getRuntimeContext(owner)
-        : undefined);
+    return this.browserHost.getRuntimeContext(owner);
   }
 
   hasBrowserSessions(): boolean {
-    return Boolean(this.browserSessionManager?.hasSessions());
+    return this.browserHost.hasSessions();
   }
 
   /** Close every independent resource even when one cannot confirm stop. */
   async shutdownBrowser(): Promise<void> {
-    this.browserReadinessCache = null;
-    if (this.browserSessionManager) {
-      await this.browserSessionManager.shutdown();
-      this.browserSessionManager = null;
-    }
+    await this.browserHost.shutdown();
   }
 
   /** Drop the tab for a session when its agent instance is removed. */
   async closeBrowserPageForSession(conversationId: string): Promise<void> {
-    await this.browserSessionManager?.closeTaskSession(conversationId);
+    await this.browserHost.closePageForSession(conversationId);
   }
 
   createCoreTools(options?: CreateCoreToolsOptions): AgentTool<any, any>[] {
@@ -989,7 +831,7 @@ export class AgentToolsFactory {
       ...(browserEnabled
         ? [
             createBrowserTool({
-              sessionManager: this.ensureBrowserSessionManager(),
+              sessionManager: this.browserHost.ensureSessionManager(),
               getTaskId: () => this.deps.sharedBrowserSessionManager?.taskKey
                 ?? options?.conversationId
                 ?? this.deps.getCurrentContext()?.conversationId
@@ -998,18 +840,18 @@ export class AgentToolsFactory {
                 const chosen = preferredTarget && preferredTarget !== 'auto' ? preferredTarget : 'auto';
                 if (chosen === 'builtin') {
                   const cfg = this.deps.getConfig?.();
-                  return checkBrowserReadiness(cfg ? { ...cfg, browser: this.builtinConfig(cfg) } : cfg, {
-                    desktopManagedConnected: Boolean(this.desktopManagedBrowserEndpointId()), checkExtensionInstall: false,
+                  return checkBrowserReadiness(cfg ? { ...cfg, browser: this.browserHost.builtinConfig(cfg) } : cfg, {
+                    desktopManagedConnected: Boolean(this.browserHost.desktopManagedBrowserEndpointId()), checkExtensionInstall: false,
                   });
                 }
-                if (chosen === 'chrome' || this.hasExplicitExtensionBinding(this.deps.sharedBrowserSessionManager?.taskKey ?? currentConversationId())) {
+                if (chosen === 'chrome' || this.browserHost.hasExplicitExtensionBinding(this.deps.sharedBrowserSessionManager?.taskKey ?? currentConversationId())) {
                   const cfg = this.deps.getConfig?.();
                   return checkBrowserReadiness(
                     cfg ? { ...cfg, browser: { ...cfg.browser, driver: { kind: 'extension' } } } : cfg,
-                    { extensionConnected: this.hasBrowserEndpoint(), checkExtensionInstall: false },
+                    { extensionConnected: this.browserHost.hasBrowserEndpoint(), checkExtensionInstall: false },
                   );
                 }
-                return this.checkBrowserReadinessCached();
+                return this.browserHost.checkReadinessCached();
               },
             }),
           ]
@@ -1056,28 +898,28 @@ export class AgentToolsFactory {
               },
               beginBrowserHostAudit: (conversationId) => {
                 try {
-                  this.ensureBrowserSessionManager().beginHostAudit(conversationId);
+                  this.browserHost.ensureSessionManager().beginHostAudit(conversationId);
                 } catch {
                   // Ignore if browser config is unavailable when starting audit.
                 }
               },
               getBrowserHostFacts: (conversationId) => {
                 try {
-                  return this.browserSessionManager?.getHostFacts(conversationId);
+                  return this.browserHost.getSessionManagerIfCreated()?.getHostFacts(conversationId);
                 } catch {
                   return undefined;
                 }
               },
               getBrowserProfile: (conversationId) => {
                 try {
-                  return this.ensureBrowserSessionManager().describeProfile(conversationId);
+                  return this.browserHost.ensureSessionManager().describeProfile(conversationId);
                 } catch {
                   return undefined;
                 }
               },
               setBrowserOverlayStatus: async (conversationId, status) => {
                 try {
-                  await this.browserSessionManager?.setOverlayStatus(conversationId, status);
+                  await this.browserHost.getSessionManagerIfCreated()?.setOverlayStatus(conversationId, status);
                 } catch {
                   // Overlay updates are strictly best-effort.
                 }
@@ -1108,7 +950,7 @@ export class AgentToolsFactory {
                   ...(parentConversationId
                     ? {
                         sharedBrowserSessionManager: {
-                          sessionManager: this.ensureBrowserSessionManager(),
+                          sessionManager: this.browserHost.ensureSessionManager(),
                           taskKey: parentConversationId,
                         },
                       }

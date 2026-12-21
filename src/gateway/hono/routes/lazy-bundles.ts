@@ -938,8 +938,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
       resourceSubpaths('/api/agents', ['image-generation', 'image-generation/setup']),
     ),
     load: async () => {
-      const { registerModelsRoutes } = await import('./models.js');
-      return { register: registerModelsRoutes };
+      const { registerImageGenerationSetupRoutes } = await import('./image-generation-setup-routes.js');
+      return { register: registerImageGenerationSetupRoutes };
     },
   },
   {
@@ -1412,9 +1412,9 @@ export const APP_LAZY_ROUTE_BUNDLES: readonly AppLazyRouteBundle[] = [
   },
   {
     id: 'shares-public',
-    prefixes: ['/s'],
-    samplePaths: ['/s/sample-token'],
-    match: prefixPaths('/s'),
+    prefixes: ['/s', '/site'],
+    samplePaths: ['/s/sample-token', '/site/sample-token/thumbnail'],
+    match: anyOfMatchers(prefixPaths('/s'), routeTemplates('/site/:token/thumbnail')),
     load: async () => {
       const { registerSharePublicRoutes } = await import('./shares.js');
       return { registerOnApp: registerSharePublicRoutes };

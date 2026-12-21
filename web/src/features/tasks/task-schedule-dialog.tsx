@@ -4,11 +4,10 @@ import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
-import { DateTimePicker } from '@/components/ui/date-time-picker';
 import { Select, SelectOption } from '@/components/ui/popover-select';
-import { TimePicker } from '@/components/ui/time-picker';
 import { automationApi, type Automation } from '@/features/automations/automation-api';
 import { buildAutomationEditInput, buildInput, formFromAutomation, initialForm, type FormState } from '@/features/automations/automation-form';
+import { AutomationScheduleFields } from '@/features/automations/automation-schedule-fields';
 import { SchedulePreview } from '@/features/automations/schedule-preview';
 import { messages } from '@/i18n/messages';
 
@@ -99,13 +98,18 @@ export function TaskScheduleDialog({ taskId, taskTitle, projectId, executorAgent
                 {editing?.trigger.kind === 'schedule' && editing.trigger.schedule.kind === 'cron' ? <SelectOption value="cron">{zh ? '自定义规则' : 'Custom schedule'}</SelectOption> : null}
                 <SelectOption value="once">{labels.trigger.once}</SelectOption><SelectOption value="daily">{labels.trigger.daily}</SelectOption><SelectOption value="weekly">{labels.trigger.weekly}</SelectOption>
               </Select></label>
-              {form.triggerMode === 'once' ? <DateTimePicker label={labels.form.onceAt} disabled={busy} value={form.onceAt} defaultTime={form.time} onChange={onceAt => update({ onceAt })} />
-                : ['daily', 'weekly'].includes(form.triggerMode) ? <div className="grid gap-2 text-sm text-fg"><span>{labels.form.time}</span><TimePicker disabled={busy} value={form.time} onChange={(time) => update({ time })} ariaLabel={labels.form.time} /></div> : null}
-              {form.triggerMode === 'weekly' ? <label className="grid gap-2 text-sm text-fg">{labels.form.day}<Select value={form.weekday} onChange={(event) => update({ weekday: event.target.value })}>
-                {(['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'] as const).map((day, index) => <SelectOption key={day} value={String(index)}>{labels.weekdays[day]}</SelectOption>)}
-              </Select></label> : null}
-              {form.triggerMode === 'cron' ? <label className="grid gap-2 text-sm text-fg">{zh ? '定时规则' : 'Cron expression'}<input required className={inputClass} value={form.cronExpr} onChange={(event) => update({ cronExpr: event.target.value })} /></label> : null}
-              {form.triggerMode === 'interval' ? <div className="grid grid-cols-2 gap-3"><label className="grid gap-2 text-sm text-fg">{zh ? '执行间隔' : 'Interval'}<input required type="number" min="1" className={inputClass} value={form.intervalValue} onChange={(event) => update({ intervalValue: event.target.value })} /></label><label className="grid gap-2 text-sm text-fg">{zh ? '单位' : 'Unit'}<Select value={form.intervalUnit} onChange={(event) => update({ intervalUnit: event.target.value as FormState['intervalUnit'] })}><SelectOption value="minute">{zh ? '分钟' : 'Minutes'}</SelectOption><SelectOption value="hour">{zh ? '小时' : 'Hours'}</SelectOption><SelectOption value="day">{zh ? '天' : 'Days'}</SelectOption><SelectOption value="week">{zh ? '周' : 'Weeks'}</SelectOption></Select></label></div> : null}
+              <AutomationScheduleFields
+                mode={form.triggerMode}
+                value={form}
+                onChange={update}
+                labels={labels}
+                language={language}
+                layout="stacked"
+                disabled={busy}
+                required
+                cronLabel={zh ? '定时规则' : 'Cron expression'}
+                intervalLabel={zh ? '执行间隔' : 'Interval'}
+              />
               <SchedulePreview form={form} onChange={update} language={language} />
               <label className="grid gap-2 text-sm text-fg">{labels.draft.notifications}<Select disabled={Boolean(editing?.management)} value={form.notificationPolicy} onChange={(event) => update({ notificationPolicy: event.target.value as FormState['notificationPolicy'] })}>
                 <SelectOption value="attention">{labels.draft.notifyAttention}</SelectOption><SelectOption value="all">{labels.draft.notifyAll}</SelectOption><SelectOption value="none">{labels.draft.notifyNone}</SelectOption>

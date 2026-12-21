@@ -12,7 +12,7 @@ function List() {
   useEffect(() => { state.mounts++; }, []);
   return <p>Original filtered list</p>;
 }
-vi.mock('@/pages/apps-page', () => ({ ExtensionsPage: () => <List /> }));
+vi.mock('@/features/extensions/extensions-page', () => ({ ExtensionsPage: () => <List /> }));
 vi.mock('@/features/skills/skills-page', () => ({ SkillsPage: () => <List /> }));
 vi.mock('@/features/connectors/connectors-page', () => ({ ConnectorsPage: () => <List /> }));
 vi.mock('@/features/extensions/plugin-details-dialog', () => ({

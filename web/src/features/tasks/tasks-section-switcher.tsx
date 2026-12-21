@@ -1,6 +1,7 @@
 import { Calendar, FolderKanban, Target, Workflow } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
+import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { cn } from '@/lib/cn';
 import { preloadRouteForPath } from '@/lib/route-preload';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -27,8 +28,10 @@ export function TasksSectionSwitcher({ active }: { active: TasksHubSection }) {
   return (
     <div className="flex min-w-0 max-w-full items-center">
       <h1 className="sr-only">{zh ? activeItem.zh : activeItem.en}</h1>
-      <nav
+      <SlidingTabList
+        as="nav"
         aria-label={zh ? '事项视图' : 'Work views'}
+        indicatorClassName="rounded-md bg-surface-panel shadow-surface"
         className="inline-flex min-w-0 max-w-full items-center overflow-x-auto rounded-lg bg-surface-inset p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {SECTIONS.map((item) => {
@@ -45,7 +48,7 @@ export function TasksSectionSwitcher({ active }: { active: TasksHubSection }) {
               className={cn(
                 'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:px-3 sm:text-sm',
                 selected
-                  ? 'bg-surface-panel text-fg shadow-xs'
+                  ? 'bg-surface-panel text-fg shadow-surface'
                   : 'text-fg-muted hover:text-fg',
               )}
             >
@@ -54,7 +57,7 @@ export function TasksSectionSwitcher({ active }: { active: TasksHubSection }) {
             </Link>
           );
         })}
-      </nav>
+      </SlidingTabList>
     </div>
   );
 }

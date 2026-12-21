@@ -16,7 +16,7 @@ const pendingModule = vi.hoisted(() => {
 
 vi.mock('@/features/capabilities/capability-header-actions', () => ({ CapabilityHeaderActions: () => null }));
 vi.mock('@/features/skills/skills-page', () => ({ SkillsPage: () => <p>Skills content</p> }));
-vi.mock('@/pages/apps-page', async () => {
+vi.mock('@/features/extensions/extensions-page', async () => {
   await pendingModule.promise;
   return { ExtensionsPage: () => <p>Extensions content</p> };
 });

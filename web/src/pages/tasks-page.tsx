@@ -1,43 +1,44 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import type { TaskPriority } from '@xopcai/gateway-contract';
-import { AlertCircle, CheckCircle2, Clock, FolderKanban, Plus, Search, Target, X } from 'lucide-react';
+import { AlertCircle, ChevronDown, Plus, RotateCcw, Search, Target, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import useSWR from 'swr';
 import useSWRInfinite from 'swr/infinite';
 
 import { Button } from '@/components/ui/button';
+import { PageTabs, type PageTabItem } from '@/components/ui/page-tabs';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { fetchProjects } from '@/features/projects/api';
 import { createTask, listTasks, type TaskListItem } from '@/features/tasks/home-api';
 import { taskCopy } from '@/features/tasks/task-copy';
-import { taskDetailModalHref } from '@/features/tasks/task-detail-route';
+import { TaskListRow } from '@/features/tasks/task-list-row';
 import { TasksSectionSwitcher } from '@/features/tasks/tasks-section-switcher';
 import {
-  formatTaskPresentationStatus,
   formatTaskStage,
   taskPresentationStage,
-  taskStatusBadgeTone,
-  taskStatusDotTone,
   type TaskPresentationStage,
 } from '@/features/tasks/task-status';
 import { cn } from '@/lib/cn';
-import { formatMediumDateTime } from '@/lib/date-formatters';
 import { showActivity } from '@/stores/activity-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 
 type TaskStageFilter = 'open' | 'needs_user' | 'in_progress' | 'review' | 'ready' | 'closed' | 'all';
+type TaskGroupKey = 'needs_user' | 'review' | 'in_progress' | 'ready' | 'closed';
 
 const TASK_PAGE_SIZE = 100;
 
-const PRIORITY_TONES: Record<TaskPriority, string> = {
-  low: 'text-fg-subtle',
-  normal: 'text-fg-muted',
-  high: 'text-warning',
-  critical: 'text-danger font-medium',
+const GROUP_ORDER: readonly TaskGroupKey[] = ['needs_user', 'review', 'in_progress', 'ready', 'closed'];
+
+const GROUP_DOT_TONES: Record<TaskGroupKey, string> = {
+  needs_user: 'bg-warning-solid',
+  review: 'bg-accent',
+  in_progress: 'bg-accent',
+  ready: 'bg-fg-subtle',
+  closed: 'bg-success-solid',
 };
 
 function matchesStageFilter(item: TaskListItem, filter: TaskStageFilter): boolean {
@@ -48,6 +49,43 @@ function matchesStageFilter(item: TaskListItem, filter: TaskStageFilter): boolea
   if (filter === 'ready') return stage === 'ready' || stage === 'backlog';
   return stage === filter;
 }
+
+function groupKeyForStage(stage: TaskPresentationStage): TaskGroupKey {
+  if (stage === 'needs_user') return 'needs_user';
+  if (stage === 'review') return 'review';
+  if (stage === 'in_progress') return 'in_progress';
+  if (stage === 'completed' || stage === 'ended') return 'closed';
+  return 'ready';
+}
+
+function TasksListSkeleton() {
+  return (
+    <div className="space-y-5" aria-busy="true">
+      <div>
+        <div className="mb-2 flex items-center gap-2 px-1">
+          <Skeleton className="h-3.5 w-16 rounded-md" />
+          <Skeleton className="h-3.5 w-6 rounded-md" />
+        </div>
+        <div className="divide-y divide-edge-subtle overflow-hidden rounded-xl bg-surface-panel">
+          {[0, 1, 2, 3, 4, 5].map((index) => (
+            <div key={index} className="flex items-center gap-3.5 px-4 py-3.5">
+              <Skeleton className="size-4 shrink-0 rounded-full" />
+              <div className="min-w-0 flex-1 space-y-2">
+                <Skeleton className="h-4 w-2/5 max-w-xs rounded-md" />
+                <Skeleton className="h-3 w-3/5 max-w-md rounded-md" />
+              </div>
+              <Skeleton className="hidden h-5 w-16 shrink-0 rounded-md sm:block" />
+              <Skeleton className="hidden h-3.5 w-12 shrink-0 rounded-md sm:block" />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const modalInputClass =
+  'w-full rounded-lg border border-edge bg-surface-inset px-3 text-sm text-fg placeholder:text-fg-subtle transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:ring-1 focus-visible:ring-accent';
 
 export function TasksPage() {
   const language = useLocaleStore((state) => state.language);
@@ -62,6 +100,7 @@ export function TasksPage() {
   const [search, setSearch] = useState('');
   const [projectId, setProjectId] = useState('');
   const [priority, setPriority] = useState<TaskPriority | ''>('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Partial<Record<TaskGroupKey, boolean>>>({});
   const [createOpen, setCreateOpen] = useState(false);
 
   // Create form state
@@ -125,6 +164,7 @@ export function TasksPage() {
   }, [data]);
   const total = data?.[0]?.total ?? 0;
   const hasMore = (data?.length ?? 0) * TASK_PAGE_SIZE < total;
+  const hasActiveSecondaryFilters = Boolean(search.trim() || projectId || priority);
 
   const counts = useMemo(() => {
     const map: Record<TaskStageFilter, number> = {
@@ -165,15 +205,64 @@ export function TasksPage() {
     return [...list].sort((a, b) => rank(a) - rank(b) || b.task.updatedAt - a.task.updatedAt);
   }, [allItems, filter]);
 
-  const tabs: Array<{ id: TaskStageFilter; label: string }> = [
-    { id: 'open', label: zh ? '进行中与待办' : 'Open' },
-    { id: 'needs_user', label: formatTaskStage('needs_user', language) },
-    { id: 'in_progress', label: formatTaskStage('in_progress', language) },
-    { id: 'review', label: formatTaskStage('review', language) },
-    { id: 'ready', label: zh ? '待开始' : 'Ready & Backlog' },
-    { id: 'closed', label: zh ? '已关闭' : 'Closed' },
-    { id: 'all', label: zh ? '全部' : 'All' },
-  ];
+  const groupLabels: Record<TaskGroupKey, string> = useMemo(() => ({
+    needs_user: formatTaskStage('needs_user', language),
+    review: formatTaskStage('review', language),
+    in_progress: formatTaskStage('in_progress', language),
+    ready: zh ? '待开始' : 'Ready & Backlog',
+    closed: zh ? '已关闭' : 'Closed',
+  }), [language, zh]);
+
+  const shouldGroup = filter === 'open' || filter === 'all';
+
+  const groupedItems = useMemo(() => {
+    if (!shouldGroup) return [];
+    const buckets: Record<TaskGroupKey, TaskListItem[]> = {
+      needs_user: [],
+      review: [],
+      in_progress: [],
+      ready: [],
+      closed: [],
+    };
+    for (const item of filteredItems) {
+      const key = groupKeyForStage(taskPresentationStage(item.presentation.status));
+      buckets[key].push(item);
+    }
+    return GROUP_ORDER
+      .filter((key) => buckets[key].length > 0)
+      .map((key) => ({ key, label: groupLabels[key], items: buckets[key] }));
+  }, [filteredItems, groupLabels, shouldGroup]);
+
+  const tabItems = useMemo<PageTabItem<TaskStageFilter>[]>(() => {
+    const definitions: Array<{ id: TaskStageFilter; label: string }> = [
+      { id: 'open', label: zh ? '进行中与待办' : 'Open' },
+      { id: 'needs_user', label: formatTaskStage('needs_user', language) },
+      { id: 'in_progress', label: formatTaskStage('in_progress', language) },
+      { id: 'review', label: formatTaskStage('review', language) },
+      { id: 'ready', label: zh ? '待开始' : 'Ready & Backlog' },
+      { id: 'closed', label: zh ? '已关闭' : 'Closed' },
+      { id: 'all', label: zh ? '全部' : 'All' },
+    ];
+    return definitions.map((tab) => {
+      const count = counts[tab.id];
+      const showCount = !hasMore && (count > 0 || filter === tab.id);
+      return {
+        id: tab.id,
+        label: tab.label,
+        count: showCount ? count : undefined,
+      };
+    });
+  }, [counts, filter, hasMore, language, zh]);
+
+  const clearSecondaryFilters = () => {
+    setSearch('');
+    setProjectId('');
+    setPriority('');
+  };
+
+  const toggleGroup = (key: TaskGroupKey) => {
+    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -244,214 +333,257 @@ export function TasksPage() {
     return () => clearPageHeader();
   }, [clearPageHeader, headerEnd, setPageHeader]);
 
+  const now = new Date();
+
   return (
     <div className="workbench-content-width flex min-h-0 flex-1 flex-col pt-3 lg:pt-4">
-      {/* Filter tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-edge-subtle pb-3" role="tablist" aria-label={zh ? '任务状态筛选' : 'Task status filter'}>
-        {tabs.map((tab) => {
-          const active = filter === tab.id;
-          const count = counts[tab.id];
-          return (
-            <button
-              key={tab.id}
+      {/* Unified filter & search toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+        <PageTabs
+          items={tabItems}
+          activeTab={filter}
+          onChange={setFilter}
+          ariaLabel={zh ? '任务状态筛选' : 'Task status filter'}
+          scrollActiveIntoView
+          className="min-w-0 max-w-full py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          buttonClassName="px-2.5 py-1.5 text-xs"
+          selectedClassName="bg-surface-panel text-fg shadow-surface"
+          unselectedClassName="text-fg-muted hover:bg-surface-hover/70 hover:text-fg"
+          countClassName="bg-transparent px-0 py-0 text-[11px] font-normal text-fg-subtle"
+        />
+
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
+          <div className="relative min-w-0 flex-1 sm:w-52 sm:flex-none lg:w-60">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" aria-hidden />
+            <input
+              type="text"
+              role="searchbox"
+              autoComplete="off"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder={zh ? '搜索任务…' : 'Search tasks…'}
+              aria-label={zh ? '搜索任务标题或目标' : 'Search tasks by title or objective'}
+              className="h-9 w-full rounded-lg border border-edge bg-surface-panel pl-8 pr-7 text-xs text-fg placeholder:text-fg-subtle transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:ring-1 focus-visible:ring-accent sm:text-sm"
+            />
+            {search ? (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label={zh ? '清除搜索' : 'Clear search'}
+                className="absolute right-1.5 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            ) : null}
+          </div>
+
+          <Select
+            value={projectId}
+            onChange={(event) => setProjectId(event.target.value)}
+            aria-label={zh ? '按项目筛选' : 'Filter by project'}
+            triggerClassName="h-9 min-w-[7.5rem] max-w-[11rem] rounded-lg border border-edge bg-surface-panel px-2.5 text-xs font-medium text-fg hover:border-edge-strong"
+            contentClassName="min-w-44"
+            align="end"
+          >
+            <SelectOption value="">{zh ? '全部项目' : 'All projects'}</SelectOption>
+            {(projectsData?.items ?? []).map((project) => (
+              <SelectOption key={project.id} value={project.id}>{project.name}</SelectOption>
+            ))}
+          </Select>
+
+          <Select
+            value={priority}
+            onChange={(event) => setPriority(event.target.value as TaskPriority | '')}
+            aria-label={zh ? '按优先级筛选' : 'Filter by priority'}
+            triggerClassName="h-9 min-w-[6.75rem] rounded-lg border border-edge bg-surface-panel px-2.5 text-xs font-medium text-fg hover:border-edge-strong"
+            contentClassName="min-w-36"
+            align="end"
+          >
+            <SelectOption value="">{zh ? '全部优先级' : 'All priorities'}</SelectOption>
+            <SelectOption value="critical">{copy.priorityLabels.critical}</SelectOption>
+            <SelectOption value="high">{copy.priorityLabels.high}</SelectOption>
+            <SelectOption value="normal">{copy.priorityLabels.normal}</SelectOption>
+            <SelectOption value="low">{copy.priorityLabels.low}</SelectOption>
+          </Select>
+
+          {hasActiveSecondaryFilters ? (
+            <Button
               type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setFilter(tab.id)}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
-                active
-                  ? 'bg-surface-active text-fg'
-                  : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
-              )}
+              variant="ghost"
+              className="h-9 shrink-0 px-2.5 text-xs"
+              onClick={clearSecondaryFilters}
             >
-              <span>{tab.label}</span>
-              {!hasMore && <span className={cn(
-                'rounded-full px-1.5 py-0.5 text-[11px]',
-                active ? 'bg-surface-panel text-fg' : 'bg-surface-inset text-fg-subtle',
-              )}>
-                {count}
-              </span>}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Search & secondary filters */}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[14rem] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" aria-hidden />
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder={zh ? '搜索任务标题或目标…' : 'Search tasks by title or objective…'}
-            className="h-9 w-full rounded-lg border border-edge bg-surface-panel pl-9 pr-3 text-sm text-fg placeholder:text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          />
+              <RotateCcw className="size-3.5" aria-hidden />
+              {zh ? '重置' : 'Reset'}
+            </Button>
+          ) : null}
         </div>
-        <Select
-          value={projectId}
-          onChange={(event) => setProjectId(event.target.value)}
-          aria-label={zh ? '按项目筛选' : 'Filter by project'}
-          triggerClassName="h-9 min-w-[9.5rem] rounded-lg border border-edge bg-surface-panel px-2.5 text-xs text-fg"
-        >
-          <SelectOption value="">{zh ? '全部项目' : 'All projects'}</SelectOption>
-          {(projectsData?.items ?? []).map((project) => (
-            <SelectOption key={project.id} value={project.id}>{project.name}</SelectOption>
-          ))}
-        </Select>
-        <Select
-          value={priority}
-          onChange={(event) => setPriority(event.target.value as TaskPriority | '')}
-          aria-label={zh ? '按优先级筛选' : 'Filter by priority'}
-          triggerClassName="h-9 min-w-[8rem] rounded-lg border border-edge bg-surface-panel px-2.5 text-xs text-fg"
-        >
-          <SelectOption value="">{zh ? '全部优先级' : 'All priorities'}</SelectOption>
-          <SelectOption value="critical">{copy.priorityLabels.critical}</SelectOption>
-          <SelectOption value="high">{copy.priorityLabels.high}</SelectOption>
-          <SelectOption value="normal">{copy.priorityLabels.normal}</SelectOption>
-          <SelectOption value="low">{copy.priorityLabels.low}</SelectOption>
-        </Select>
       </div>
 
-      {/* List */}
+      {/* Task list canvas */}
       <div className="mt-4 min-h-0 flex-1 overflow-y-auto pb-8">
         {isLoading ? (
-          <div className="space-y-2.5" aria-busy="true">
-            {[0, 1, 2, 3, 4].map((index) => (
-              <Skeleton key={index} className="h-16 w-full rounded-xl" />
-            ))}
-          </div>
+          <TasksListSkeleton />
         ) : error ? (
-          <div className="flex items-center justify-between rounded-xl border border-edge bg-surface-panel p-4 text-sm text-fg-muted">
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-xl border border-danger/25 bg-danger-soft px-4 py-3 text-sm text-danger-fg"
+          >
             <span className="inline-flex items-center gap-2">
-              <AlertCircle className="size-4 text-danger" aria-hidden />
+              <AlertCircle className="size-4 shrink-0" aria-hidden />
               {zh ? '加载任务列表失败' : 'Failed to load tasks'}
             </span>
-            <button
-              type="button"
-              onClick={() => void mutate()}
-              className="rounded-lg border border-edge px-3 py-1.5 text-xs font-medium text-fg hover:bg-surface-hover"
-            >
+            <Button type="button" variant="ghost" className="h-8 px-2.5 text-xs" onClick={() => void mutate()}>
               {zh ? '重试' : 'Retry'}
-            </button>
+            </Button>
           </div>
         ) : filteredItems.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-edge py-14 text-center">
-            <Target className="size-8 text-fg-subtle" aria-hidden />
-            <p className="mt-3 text-sm font-medium text-fg">
+          <div className="flex flex-col items-center justify-center rounded-xl bg-surface-panel px-6 py-16 text-center">
+            {hasActiveSecondaryFilters ? (
+              <Search className="size-10 text-fg-disabled" strokeWidth={1.5} aria-hidden />
+            ) : (
+              <Target className="size-10 text-fg-disabled" strokeWidth={1.5} aria-hidden />
+            )}
+            <p className="mt-4 text-base font-semibold text-fg">
               {hasMore
-                ? (zh ? '已加载的任务中没有匹配项' : 'No matching tasks in the loaded results')
-                : search.trim()
-                ? (zh ? '没有匹配的任务' : 'No matching tasks')
-                : (zh ? '当前筛选下暂无任务' : 'No tasks in this view')}
+                ? (zh ? '已加载的任务中没有匹配项' : 'No matching tasks in loaded results')
+                : hasActiveSecondaryFilters
+                  ? (zh ? '没有匹配的任务' : 'No matching tasks')
+                  : (zh ? '当前视图下暂无任务' : 'No tasks in this view')}
             </p>
-            <p className="mt-1 text-xs text-fg-muted">
-              {zh ? '点击右上角“新建任务”，或在对话中直接交办给智能体。' : 'Create a task above or delegate one directly in chat.'}
+            <p className="mt-1.5 max-w-sm text-sm text-fg-muted">
+              {hasActiveSecondaryFilters
+                ? (zh ? '试试更换关键词，或清除当前的项目与优先级筛选。' : 'Try a different keyword or clear the active filters.')
+                : (zh ? '点击右上角“新建任务”，或在对话中直接交办给智能体。' : 'Create a task above or delegate one directly in chat.')}
             </p>
+            <div className="mt-5 flex items-center gap-2">
+              {hasActiveSecondaryFilters ? (
+                <Button type="button" variant="secondary" onClick={clearSecondaryFilters}>
+                  {zh ? '清除筛选' : 'Clear filters'}
+                </Button>
+              ) : !hasMore ? (
+                <Button type="button" variant="tonal" onClick={() => setCreateOpen(true)}>
+                  <Plus className="size-4" aria-hidden />
+                  {zh ? '新建任务' : 'New task'}
+                </Button>
+              ) : null}
+            </div>
           </div>
-        ) : (
-          <ul className="space-y-2">
-            {filteredItems.map((item) => {
-              const status = item.presentation.status;
-              const statusLabel = formatTaskPresentationStatus(status, language);
-              const projectName = item.task.projectId ? projectNames.get(item.task.projectId) : undefined;
-              const isCompleted = status === 'completed';
+        ) : shouldGroup ? (
+          <div className="space-y-5">
+            {groupedItems.map((group) => {
+              const collapsed = Boolean(collapsedGroups[group.key]);
               return (
-                <li key={item.task.id}>
-                  <Link
-                    to={taskDetailModalHref(returnTo, item.task.id)}
-                    className="group flex items-start gap-3 rounded-xl border border-edge bg-surface-panel px-4 py-3 transition-colors hover:border-edge-strong hover:bg-surface-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                <section key={group.key} aria-label={group.label}>
+                  <button
+                    type="button"
+                    aria-expanded={!collapsed}
+                    onClick={() => toggleGroup(group.key)}
+                    className="mb-2 inline-flex items-center gap-2 rounded-md px-1 py-0.5 text-xs font-medium text-fg-muted transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
-                    <span className={cn('mt-1.5 size-2 shrink-0 rounded-full', taskStatusDotTone(status))} aria-hidden />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className={cn('truncate text-sm font-medium text-fg', isCompleted && 'text-fg-muted line-through')}>
-                          {item.task.title}
-                        </span>
-                        <span className={cn('inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium', taskStatusBadgeTone(status))}>
-                          {isCompleted ? <CheckCircle2 className="mr-1 size-3" aria-hidden /> : null}
-                          {statusLabel}
-                        </span>
-                      </div>
-                      {item.presentation.reason || item.attention[0]?.summary ? (
-                        <p className="mt-1 line-clamp-1 text-xs text-fg-muted">
-                          {item.presentation.reason ?? item.attention[0]?.summary}
-                        </p>
-                      ) : null}
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-subtle">
-                        {projectName ? (
-                          <span className="inline-flex items-center gap-1">
-                            <FolderKanban className="size-3" aria-hidden />
-                            {projectName}
-                          </span>
-                        ) : null}
-                        {item.task.priority !== 'normal' ? (
-                          <span className={PRIORITY_TONES[item.task.priority]}>
-                            {copy.priorityLabels[item.task.priority]}
-                          </span>
-                        ) : null}
-                        {item.task.dueAt ? (
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="size-3" aria-hidden />
-                            {new Date(item.task.dueAt).toLocaleDateString(zh ? 'zh-CN' : 'en-US')}
-                          </span>
-                        ) : null}
-                        <span>{formatMediumDateTime(item.task.updatedAt, language)}</span>
-                      </div>
-                    </div>
-                  </Link>
-                </li>
+                    <ChevronDown
+                      className={cn(
+                        'size-3.5 text-fg-subtle transition-transform duration-150 motion-reduce:transition-none',
+                        collapsed && '-rotate-90',
+                      )}
+                      aria-hidden
+                    />
+                    <span className={cn('size-1.5 rounded-full', GROUP_DOT_TONES[group.key])} aria-hidden />
+                    <span>{group.label}</span>
+                    <span className="tabular-nums text-fg-subtle">{group.items.length}</span>
+                  </button>
+
+                  {!collapsed ? (
+                    <ul className="divide-y divide-edge-subtle overflow-hidden rounded-xl bg-surface-panel">
+                      {group.items.map((item) => (
+                        <TaskListRow
+                          key={item.task.id}
+                          item={item}
+                          projectName={item.task.projectId ? projectNames.get(item.task.projectId) : undefined}
+                          language={language}
+                          returnTo={returnTo}
+                          now={now}
+                        />
+                      ))}
+                    </ul>
+                  ) : null}
+                </section>
               );
             })}
+          </div>
+        ) : (
+          <ul className="divide-y divide-edge-subtle overflow-hidden rounded-xl bg-surface-panel">
+            {filteredItems.map((item) => (
+              <TaskListRow
+                key={item.task.id}
+                item={item}
+                projectName={item.task.projectId ? projectNames.get(item.task.projectId) : undefined}
+                language={language}
+                returnTo={returnTo}
+                now={now}
+              />
+            ))}
           </ul>
         )}
-        {!error && hasMore && (
-          <div className="mt-4 flex justify-center">
-            <button
+
+        {!error && hasMore ? (
+          <div className="mt-5 flex justify-center">
+            <Button
               type="button"
+              variant="secondary"
+              className="h-9 text-xs"
               disabled={isValidating}
               onClick={() => void setSize(size + 1)}
-              className="rounded-lg border border-edge px-3 py-1.5 text-xs font-medium text-fg hover:bg-surface-hover disabled:opacity-50"
             >
               {zh ? `加载更多（${allItems.length}/${total}）` : `Load more (${allItems.length}/${total})`}
-            </button>
+            </Button>
           </div>
-        )}
+        ) : null}
       </div>
 
       {/* Create Task Dialog */}
       <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex h-[min(36rem,calc(100dvh-2rem))] w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-panel shadow-popover">
-            <div className="flex shrink-0 items-center justify-between border-b border-edge-subtle px-5 py-3.5">
-              <Dialog.Title className="text-sm font-semibold text-fg">
-                {zh ? '新建任务' : 'New task'}
-              </Dialog.Title>
+          <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[80] bg-scrim" />
+          <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-[90] flex h-[min(37rem,calc(100dvh-2rem))] w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-float focus:outline-none">
+            <div className="flex shrink-0 items-center justify-between border-b border-edge px-5 py-4">
+              <div>
+                <Dialog.Title className="text-base font-semibold text-fg">
+                  {zh ? '新建任务' : 'New task'}
+                </Dialog.Title>
+                <Dialog.Description className="sr-only">
+                  {zh ? '创建一个新任务并指定目标、项目和验收标准。' : 'Create a new task with objective, project, and acceptance criteria.'}
+                </Dialog.Description>
+              </div>
               <Dialog.Close asChild>
-                <button type="button" className="rounded-lg p-1 text-fg-muted hover:bg-surface-hover hover:text-fg" aria-label={zh ? '关闭' : 'Close'}>
-                  <X className="size-4" />
-                </button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="size-8 p-0"
+                  aria-label={zh ? '关闭' : 'Close'}
+                >
+                  <X className="size-4" aria-hidden />
+                </Button>
               </Dialog.Close>
             </div>
             <form onSubmit={(event) => void handleCreate(event)} className="flex min-h-0 flex-1 flex-col">
               <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-fg-muted" htmlFor="new-task-title">
+                  <label className="mb-1.5 block text-xs font-medium text-fg-muted" htmlFor="new-task-title">
                     {zh ? '标题' : 'Title'}
                   </label>
                   <input
                     id="new-task-title"
                     required
+                    autoComplete="off"
                     value={newTitle}
                     onChange={(event) => setNewTitle(event.target.value)}
                     placeholder={zh ? '要完成什么目标？' : 'What needs to get done?'}
-                    className="h-9 w-full rounded-lg border border-edge bg-surface-base px-3 text-sm text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    className={cn(modalInputClass, 'h-9')}
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-fg-muted" htmlFor="new-task-body">
+                  <label className="mb-1.5 block text-xs font-medium text-fg-muted" htmlFor="new-task-body">
                     {zh ? '说明与背景（可选）' : 'Details (optional)'}
                   </label>
                   <textarea
@@ -459,28 +591,28 @@ export function TasksPage() {
                     rows={3}
                     value={newBody}
                     onChange={(event) => setNewBody(event.target.value)}
-                    placeholder={zh ? '补充上下文、交付要求或约束条件' : 'Background, scope, or delivery notes'}
-                    className="w-full resize-y rounded-lg border border-edge bg-surface-base px-3 py-2 text-sm text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    placeholder={zh ? '补充上下文、交付要求或约束条件…' : 'Background, scope, or delivery notes…'}
+                    className={cn(modalInputClass, 'resize-y py-2')}
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <span className="mb-1 block text-xs font-medium text-fg-muted">{zh ? '初始阶段' : 'Initial stage'}</span>
+                    <span className="mb-1.5 block text-xs font-medium text-fg-muted">{zh ? '初始阶段' : 'Initial stage'}</span>
                     <Select
                       value={newPhase}
                       onChange={(event) => setNewPhase(event.target.value as 'backlog' | 'ready')}
-                      triggerClassName="h-9 w-full rounded-lg border border-edge bg-surface-base px-2.5 text-sm text-fg"
+                      triggerClassName="h-9 w-full rounded-lg border border-edge bg-surface-inset px-2.5 text-sm text-fg"
                     >
                       <SelectOption value="ready">{zh ? '就绪（待开始）' : 'Ready'}</SelectOption>
                       <SelectOption value="backlog">{zh ? '待规划' : 'Backlog'}</SelectOption>
                     </Select>
                   </div>
                   <div>
-                    <span className="mb-1 block text-xs font-medium text-fg-muted">{copy.priority}</span>
+                    <span className="mb-1.5 block text-xs font-medium text-fg-muted">{copy.priority}</span>
                     <Select
                       value={newPriority}
                       onChange={(event) => setNewPriority(event.target.value as TaskPriority)}
-                      triggerClassName="h-9 w-full rounded-lg border border-edge bg-surface-base px-2.5 text-sm text-fg"
+                      triggerClassName="h-9 w-full rounded-lg border border-edge bg-surface-inset px-2.5 text-sm text-fg"
                     >
                       <SelectOption value="low">{copy.priorityLabels.low}</SelectOption>
                       <SelectOption value="normal">{copy.priorityLabels.normal}</SelectOption>
@@ -489,11 +621,11 @@ export function TasksPage() {
                     </Select>
                   </div>
                   <div>
-                    <span className="mb-1 block text-xs font-medium text-fg-muted">{zh ? '所属项目' : 'Project'}</span>
+                    <span className="mb-1.5 block text-xs font-medium text-fg-muted">{zh ? '所属项目' : 'Project'}</span>
                     <Select
                       value={newProjectId}
                       onChange={(event) => setNewProjectId(event.target.value)}
-                      triggerClassName="h-9 w-full rounded-lg border border-edge bg-surface-base px-2.5 text-sm text-fg"
+                      triggerClassName="h-9 w-full rounded-lg border border-edge bg-surface-inset px-2.5 text-sm text-fg"
                     >
                       <SelectOption value="">{zh ? '无（独立任务）' : 'None (standalone)'}</SelectOption>
                       {(projectsData?.items ?? []).map((project) => (
@@ -502,11 +634,11 @@ export function TasksPage() {
                     </Select>
                   </div>
                   <div>
-                    <span className="mb-1 block text-xs font-medium text-fg-muted">{copy.executorLabel}</span>
+                    <span className="mb-1.5 block text-xs font-medium text-fg-muted">{copy.executorLabel}</span>
                     <Select
                       value={newAgentId}
                       onChange={(event) => setNewAgentId(event.target.value)}
-                      triggerClassName="h-9 w-full rounded-lg border border-edge bg-surface-base px-2.5 text-sm text-fg"
+                      triggerClassName="h-9 w-full rounded-lg border border-edge bg-surface-inset px-2.5 text-sm text-fg"
                     >
                       <SelectOption value="">{copy.unassigned}</SelectOption>
                       {(agentsData?.items ?? []).map((agent) => (
@@ -516,7 +648,7 @@ export function TasksPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-fg-muted" htmlFor="new-task-criteria">
+                  <label className="mb-1.5 block text-xs font-medium text-fg-muted" htmlFor="new-task-criteria">
                     {zh ? '验收标准（每行一条，可选）' : 'Acceptance criteria (one per line, optional)'}
                   </label>
                   <textarea
@@ -525,23 +657,19 @@ export function TasksPage() {
                     value={newCriteriaText}
                     onChange={(event) => setNewCriteriaText(event.target.value)}
                     placeholder={zh ? '例如：\n输出结构化对比表格\n附带原始来源链接' : 'e.g.\nStructured comparison table\nIncludes source links'}
-                    className="w-full resize-y rounded-lg border border-edge bg-surface-base px-3 py-2 text-sm text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    className={cn(modalInputClass, 'resize-y py-2')}
                   />
                 </div>
               </div>
-              <div className="flex shrink-0 items-center justify-end gap-2 border-t border-edge-subtle px-5 py-3">
+              <div className="flex shrink-0 items-center justify-end gap-2 border-t border-edge px-5 py-3.5">
                 <Dialog.Close asChild>
-                  <button type="button" className="h-9 rounded-lg border border-edge px-3.5 text-sm text-fg-muted hover:bg-surface-hover">
+                  <Button type="button" variant="ghost">
                     {zh ? '取消' : 'Cancel'}
-                  </button>
+                  </Button>
                 </Dialog.Close>
-                <button
-                  type="submit"
-                  disabled={!newTitle.trim() || creating}
-                  className="h-9 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50"
-                >
+                <Button type="submit" variant="primary" disabled={!newTitle.trim() || creating}>
                   {creating ? (zh ? '创建中…' : 'Creating…') : (zh ? '创建任务' : 'Create task')}
-                </button>
+                </Button>
               </div>
             </form>
           </Dialog.Content>

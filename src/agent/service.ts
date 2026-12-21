@@ -1141,15 +1141,16 @@ export class AgentService {
       resolveUri: async (uri, attachment) => {
         const target = parseNoteAttachmentTarget(uri);
         if (!target) return null;
-        const notesService = (this as unknown as {
-          notesServiceInstance?: {
-            getAttachmentPath(noteId: string, attachmentId: string): Promise<{
-              filePath: string;
-              mimeType?: string;
-              fileName?: string;
-            } | null>;
-          };
-        }).notesServiceInstance;
+        const notesService = this.config.getNotesService?.()
+          ?? (this as unknown as {
+            notesServiceInstance?: {
+              getAttachmentPath(noteId: string, attachmentId: string): Promise<{
+                filePath: string;
+                mimeType?: string;
+                fileName?: string;
+              } | null>;
+            };
+          }).notesServiceInstance;
         if (!notesService) return null;
         const located = await notesService.getAttachmentPath(target.noteId, target.attachmentId);
         if (!located) return null;

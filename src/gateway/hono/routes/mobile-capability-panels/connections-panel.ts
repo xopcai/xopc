@@ -29,7 +29,7 @@ import { listConnectorConnections } from '../../../../storage/sqlite/connector-r
 import { getGatewayPrincipal } from '../../../security/gateway-principal.js';
 import type { GatewayService } from '../../../service.js';
 import { withGatewayConfigWriteLock } from '../../lib/config-write-lock.js';
-import { assertMobileStdioAllowed, createMobileMcpSetup } from '../mobile-mcp-setup.js';
+import { assertMobileStdioAllowed, createMobileMcpSetup } from './mcp-setup/index.js';
 import {
   safeLink,
   safePanelLinks,
