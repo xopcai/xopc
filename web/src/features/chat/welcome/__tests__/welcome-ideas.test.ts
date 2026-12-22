@@ -3,6 +3,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  buildProjectBriefDraft,
+  buildUserProfileBriefPrompt,
   buildWorkspaceBriefPrompt,
   extractWelcomeReadinessResponse,
   loadDismissedWelcomeIdeaKeys,
@@ -35,7 +37,7 @@ describe('welcome-ideas', () => {
     localStorage.clear();
   });
 
-  it('extracts authoritative readiness from /api/chat/welcome-readiness payload', () => {
+  it('extracts authoritative readiness including profile and recent project from /api/chat/welcome-readiness payload', () => {
     const readiness = extractWelcomeReadinessResponse({
       ok: true,
       payload: {
@@ -49,6 +51,8 @@ describe('welcome-ideas', () => {
         hasNotes: false,
         hasLocalApps: false,
         hasProjects: true,
+        hasUserProfile: true,
+        recentProject: { id: 'proj-1', name: 'xopc' },
         agentCount: 2,
       },
     });
@@ -65,6 +69,8 @@ describe('welcome-ideas', () => {
       hasNotes: false,
       hasLocalApps: false,
       hasProjects: true,
+      hasUserProfile: true,
+      recentProject: { id: 'proj-1', name: 'xopc' },
       agentCount: 2,
     });
   });
@@ -80,11 +86,40 @@ describe('welcome-ideas', () => {
     expect(items.some((item) => item.id.startsWith('setup:'))).toBe(false);
   });
 
-  it('never recommends web search setup when web search is already configured (e.g. XOPC Cloud)', () => {
+  it('focuses cold-start users without a user profile on building memory understanding first', () => {
+    const items = selectWelcomeIdeas({
+      language: 'zh',
+      surface: 'chat',
+      canPickWorkspace: true,
+      readiness: makeReadiness({ hasUserProfile: false }),
+    });
+
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({
+      id: 'context:understand-me',
+      dismissKey: 'context:understand-me',
+      category: 'context',
+      submitMode: 'send',
+    });
+    expect(items[0].prompt).toContain(`/skill:${WORKSPACE_BRIEF_SKILL_NAME} `);
+    expect(items[1]).toMatchObject({
+      id: 'context:pick-workspace',
+      submitMode: 'pick_workspace',
+    });
+    expect(items[2].id).toBe('setup:connect-mcp');
+  });
+
+  it('prioritizes recent active project and drops generic setup ads for warm users with memory', () => {
     const readiness = makeReadiness({
-      hasConnectedTools: true,
-      hasChannels: true,
-      hasWebSearch: true,
+      hasUserProfile: true,
+      hasProjects: true,
+      recentProject: { id: 'proj-1', name: 'xopc' },
+      hasConnectedTools: false,
+      hasChannels: false,
+      hasWebSearch: false,
+      hasCustomSkills: false,
+      hasBrowser: false,
+      hasVoice: false,
     });
 
     const items = selectWelcomeIdeas({
@@ -94,58 +129,66 @@ describe('welcome-ideas', () => {
     });
 
     expect(items).toHaveLength(3);
-    expect(items.map((item) => item.id)).not.toContain('setup:web-search');
-    expect(items[2].id).toBe('setup:discover-skills');
-    expect(items[2].submitMode).toBe('navigate');
-    expect(items[2].navigateTo).toBe('/capabilities/skills');
+    expect(items[0]).toMatchObject({
+      id: 'context:recent-project:proj-1',
+      category: 'context',
+      submitMode: 'navigate',
+    });
+    expect(items[0].navigateTo).toContain('/chat/new?projectId=proj-1');
+    expect(items.some((item) => item.category === 'setup')).toBe(false);
   });
 
-  it('prioritizes unexplored capabilities ahead of already-used ones', () => {
+  it('still surfaces host-detected external coding runtimes even for warm users', () => {
     const readiness = makeReadiness({
-      hasConnectedTools: true,
-      hasChannels: true,
-      hasWebSearch: true,
-      hasNotes: true,
-      hasAutomations: true,
-      hasLocalApps: false,
-      hasProjects: false,
-    });
-
-    const items = selectWelcomeIdeas({
-      language: 'zh',
-      surface: 'chat',
-      readiness,
-    });
-
-    expect(items.map((item) => item.id)).toEqual([
-      'idea:interactive-app',
-      'idea:start-project',
-      'setup:discover-skills',
-    ]);
-  });
-
-  it('omits setup ideas altogether once every guided setup area is already configured', () => {
-    const allReady = makeReadiness({
-      hasConnectedTools: true,
-      hasChannels: true,
-      hasWebSearch: true,
-      hasCustomSkills: true,
-      hasBrowser: true,
-      hasVoice: true,
-      agentCount: 2,
+      hasUserProfile: true,
+      hasProjects: true,
+      recentProject: { id: 'proj-1', name: 'xopc' },
+      hasExternalAgents: false,
+      detectedExternalRuntimes: ['claude', 'codex'],
     });
 
     const items = selectWelcomeIdeas({
       language: 'zh',
       surface: 'home',
-      readiness: allReady,
+      readiness,
+    });
+
+    expect(items).toHaveLength(3);
+    expect(items[0].id).toBe('context:recent-project:proj-1');
+    expect(items[2]).toMatchObject({
+      id: 'setup:connect-detected-external-agent',
+      category: 'setup',
+      icon: 'externalAgent',
+      submitMode: 'navigate',
+      navigateTo: '/capabilities/agents?tab=external',
+    });
+    expect(items[2].title).toContain('Claude Code');
+    expect(items[2].title).toContain('Codex');
+  });
+
+  it('never suggests legacy noisy setup ads (search, skills, browser, voice, customize)', () => {
+    const readiness = makeReadiness({
+      hasConnectedTools: true,
+      hasChannels: true,
+      hasWebSearch: false,
+      hasCustomSkills: false,
+      hasBrowser: false,
+      hasVoice: false,
+      agentCount: 1,
+    });
+
+    const items = selectWelcomeIdeas({
+      language: 'zh',
+      surface: 'chat',
+      readiness,
     });
 
     expect(items).toHaveLength(3);
     expect(items.every((item) => item.category === 'capability')).toBe(true);
+    expect(items.some((item) => item.id.startsWith('setup:'))).toBe(false);
   });
 
-  it('places an explicit contextual recommendation in slot 1 followed by capability and setup', () => {
+  it('places an explicit contextual recommendation in slot 1 followed by capability and quiet setup on cold start', () => {
     const items = selectWelcomeIdeas({
       language: 'zh',
       surface: 'chat',
@@ -169,10 +212,12 @@ describe('welcome-ideas', () => {
     });
     expect(items[0].dismissKey).toBeUndefined();
     expect(items[1].category).toBe('capability');
-    expect(items[2].category).toBe('setup');
-    expect(items[2].id).toBe('setup:connect-mcp');
-    expect(items[2].submitMode).toBe('navigate');
-    expect(items[2].navigateTo).toBe('/capabilities/connectors');
+    expect(items[2]).toMatchObject({
+      id: 'setup:connect-mcp',
+      category: 'setup',
+      submitMode: 'navigate',
+      navigateTo: '/capabilities/connectors',
+    });
   });
 
   it('respects dismissed keys and persists them in localStorage', () => {
@@ -194,57 +239,6 @@ describe('welcome-ideas', () => {
     expect(items[2].id).toBe('setup:connect-channel');
     expect(items[2].submitMode).toBe('navigate');
     expect(items[2].navigateTo).toBe('/capabilities/channels');
-  });
-
-  it('prioritizes detected unconnected host external runtimes ahead of generic setup items', () => {
-    const readiness = makeReadiness({
-      hasExternalAgents: false,
-      detectedExternalRuntimes: ['claude', 'codex'],
-    });
-
-    const items = selectWelcomeIdeas({
-      language: 'zh',
-      surface: 'home',
-      readiness,
-    });
-
-    expect(items).toHaveLength(3);
-    expect(items[2]).toMatchObject({
-      id: 'setup:connect-detected-external-agent',
-      category: 'setup',
-      icon: 'externalAgent',
-      submitMode: 'navigate',
-      navigateTo: '/capabilities/agents?tab=external',
-    });
-    expect(items[2].title).toContain('Claude Code');
-    expect(items[2].title).toContain('Codex');
-  });
-
-  it('suggests connecting external coding agents when all earlier setup items are configured and none are connected', () => {
-    const readiness = makeReadiness({
-      hasConnectedTools: true,
-      hasChannels: true,
-      hasWebSearch: true,
-      hasCustomSkills: true,
-      hasBrowser: true,
-      hasVoice: true,
-      agentCount: 2,
-      hasExternalAgents: false,
-      detectedExternalRuntimes: [],
-    });
-
-    const items = selectWelcomeIdeas({
-      language: 'zh',
-      surface: 'chat',
-      readiness,
-    });
-
-    expect(items[2]).toMatchObject({
-      id: 'setup:connect-external-agent',
-      category: 'setup',
-      icon: 'externalAgent',
-      navigateTo: '/capabilities/agents?tab=external',
-    });
   });
 
   it('places pick-workspace quick start in slot 1 when chat can pick a folder without active project or workspace', () => {
@@ -287,12 +281,16 @@ describe('welcome-ideas', () => {
     expect(items[0].prompt).toContain('"xopc"');
   });
 
-  it('omits /skill token from workspace-brief prompt for external runtimes', () => {
+  it('omits /skill token from workspace-brief and user-profile prompts for external runtimes', () => {
     const builtIn = buildWorkspaceBriefPrompt({ folderName: 'demo', language: 'zh', useSkillToken: true });
     const external = buildWorkspaceBriefPrompt({ folderName: 'demo', language: 'zh', useSkillToken: false });
+    const profileExternal = buildUserProfileBriefPrompt({ language: 'en', useSkillToken: false });
+    const projectBrief = buildProjectBriefDraft({ projectName: 'xopc', workspaceRoot: '/repo', language: 'zh' });
 
     expect(builtIn.startsWith(`/skill:${WORKSPACE_BRIEF_SKILL_NAME} `)).toBe(true);
     expect(external.startsWith('/skill:')).toBe(false);
     expect(external).toContain('demo');
+    expect(profileExternal.startsWith('/skill:')).toBe(false);
+    expect(projectBrief).toContain('xopc');
   });
 });

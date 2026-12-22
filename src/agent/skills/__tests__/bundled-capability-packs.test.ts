@@ -35,6 +35,7 @@ describe('bundled capability packs', () => {
       'chat-charts',
       'configure-xopc',
       'define-task',
+      'design-agent',
       'doc-coauthoring',
       'docx',
       'find-skills',
@@ -44,6 +45,8 @@ describe('bundled capability packs', () => {
       'xlsx',
     ]));
     expect(byName.get('configure-xopc')?.toolConditions?.requiresTools).toEqual(['xopc_use']);
+    expect(byName.get('design-agent')?.toolConditions?.requiresTools).toEqual(['xopc_agent']);
+    expect(byName.get('design-agent')?.description.length).toBeLessThanOrEqual(150);
     expect(byName.get('workspace-brief')?.toolConditions?.requiresTools).toEqual([
       'read_file',
       'list_dir',

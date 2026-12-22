@@ -1,7 +1,7 @@
 import type { TaskPriority } from '@xopcai/gateway-contract';
 import { AlertCircle, ChevronDown, Plus, RotateCcw, Search, Target, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 import useSWRInfinite from 'swr/infinite';
 
@@ -11,7 +11,10 @@ import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { fetchProjects } from '@/features/projects/api';
-import { CreateTaskDialog } from '@/features/tasks/create-task-dialog';
+import {
+  buildDefineTaskChatHref,
+  CreateTaskDialog,
+} from '@/features/tasks/create-task-dialog';
 import { listTasks, type TaskListItem } from '@/features/tasks/home-api';
 import { taskCopy } from '@/features/tasks/task-copy';
 import { TaskListRow } from '@/features/tasks/task-list-row';
@@ -90,6 +93,7 @@ export function TasksPage() {
   const setPageHeader = usePageHeaderStore((state) => state.setPageHeader);
   const clearPageHeader = usePageHeaderStore((state) => state.clearPageHeader);
   const location = useLocation();
+  const navigate = useNavigate();
   const returnTo = `${location.pathname}${location.search}`;
 
   const [filter, setFilter] = useState<TaskStageFilter>('open');
@@ -483,6 +487,9 @@ export function TasksPage() {
         defaultProjectId={projectId}
         onCreated={async () => {
           await mutate();
+        }}
+        onDefineInChat={(draft) => {
+          navigate(buildDefineTaskChatHref(draft, language), { state: { forceNewChat: true } });
         }}
       />
     </div>

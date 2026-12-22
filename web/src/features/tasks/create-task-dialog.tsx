@@ -12,6 +12,7 @@ import {
   SignalHigh,
   SignalLow,
   SignalMedium,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
@@ -26,9 +27,60 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { showActivity } from '@/stores/activity-store';
 
+export const DEFINE_TASK_SKILL_NAME = 'define-task';
+
 export interface CreateTaskProjectOption {
   id: string;
   name: string;
+}
+
+export interface DefineTaskChatDraft {
+  title: string;
+  body: string;
+  projectId?: string;
+  projectName?: string;
+  priority: TaskPriority;
+  criteria: string[];
+}
+
+export function buildDefineTaskChatHref(draft: DefineTaskChatDraft, language: 'zh' | 'en'): string {
+  const zh = language === 'zh';
+  const params = new URLSearchParams();
+  if (draft.projectId?.trim()) {
+    params.set('projectId', draft.projectId.trim());
+  } else {
+    params.set('projectScope', 'none');
+  }
+  params.set('skill', DEFINE_TASK_SKILL_NAME);
+
+  const parts: string[] = [];
+  if (draft.title.trim()) {
+    parts.push(zh ? `标题：${draft.title.trim()}` : `Title: ${draft.title.trim()}`);
+  }
+  if (draft.body.trim()) {
+    parts.push(zh ? `说明：${draft.body.trim()}` : `Details: ${draft.body.trim()}`);
+  }
+  if (draft.priority !== 'normal') {
+    parts.push(zh ? `优先级：${draft.priority}` : `Priority: ${draft.priority}`);
+  }
+  if (draft.criteria.length > 0) {
+    parts.push(
+      zh
+        ? `已有验收想法：${draft.criteria.join('；')}`
+        : `Initial criteria: ${draft.criteria.join('; ')}`,
+    );
+  }
+
+  const prompt = parts.length > 0
+    ? (zh
+      ? `帮我把这个想法完善成一个可验证的任务（补齐目标、边界和验收标准）再创建：${parts.join('｜')}`
+      : `Help refine this into a verifiable task with clear scope and acceptance criteria before creating it: ${parts.join(' | ')}`)
+    : (zh
+      ? '帮我通过对话梳理一个新任务的目标、约束条件与验收标准，确认后再创建。'
+      : 'Help me define a new task in chat with a clear goal, constraints, and acceptance criteria before creating it.');
+
+  params.set('draft', prompt);
+  return `/chat/new?${params.toString()}`;
 }
 
 export interface CreateTaskDialogProps {
@@ -39,6 +91,7 @@ export interface CreateTaskDialogProps {
   agents: readonly ChatAgentOption[];
   defaultProjectId?: string;
   onCreated: () => Promise<void> | void;
+  onDefineInChat?: (draft: DefineTaskChatDraft) => void;
 }
 
 const CHIP_TRIGGER_BASE =
@@ -90,6 +143,7 @@ export function CreateTaskDialog({
   agents,
   defaultProjectId = '',
   onCreated,
+  onDefineInChat,
 }: CreateTaskDialogProps) {
   const zh = language === 'zh';
   const copy = taskCopy(language);
@@ -231,6 +285,22 @@ export function CreateTaskDialog({
   const openCriteriaSection = () => {
     setCriteriaOpen(true);
     window.setTimeout(() => criterionInputRef.current?.focus(), 20);
+  };
+
+  const handleDefineInChat = () => {
+    if (!onDefineInChat || creating) return;
+    const allCriteria = [...criteriaItems, ...parseCriteriaLines(criterionDraft)];
+    const payload: DefineTaskChatDraft = {
+      title: title.trim(),
+      body: body.trim(),
+      ...(projectId ? { projectId } : {}),
+      ...(selectedProjectName ? { projectName: selectedProjectName } : {}),
+      priority,
+      criteria: allCriteria,
+    };
+    resetForm(defaultProjectId);
+    onOpenChange(false);
+    onDefineInChat(payload);
   };
 
   const submitCreate = async () => {
@@ -429,17 +499,29 @@ export function CreateTaskDialog({
                 />
               </div>
 
-              {/* Progressive disclosure: structured acceptance criteria */}
+              {/* Progressive disclosure: structured acceptance criteria or conversational define-task handoff */}
               <div className="mt-4 border-t border-edge-subtle pt-3">
                 {!criteriaOpen && criteriaItems.length === 0 ? (
-                  <button
-                    type="button"
-                    onClick={openCriteriaSection}
-                    className="-ml-1.5 inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                  >
-                    <Plus className="size-3.5" aria-hidden />
-                    <span>{zh ? '添加验收标准' : 'Add acceptance criteria'}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={openCriteriaSection}
+                      className="-ml-1.5 inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      <Plus className="size-3.5" aria-hidden />
+                      <span>{zh ? '添加验收标准' : 'Add acceptance criteria'}</span>
+                    </button>
+                    {onDefineInChat ? (
+                      <button
+                        type="button"
+                        onClick={handleDefineInChat}
+                        className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-accent-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      >
+                        <Sparkles className="size-3.5" aria-hidden />
+                        <span>{zh ? '复杂任务？在对话中完善' : 'Define with AI in chat'}</span>
+                      </button>
+                    ) : null}
+                  </div>
                 ) : (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -451,15 +533,27 @@ export function CreateTaskDialog({
                           </span>
                         ) : null}
                       </span>
-                      {criteriaItems.length === 0 && !criterionDraft.trim() ? (
-                        <button
-                          type="button"
-                          onClick={() => setCriteriaOpen(false)}
-                          className="rounded px-1.5 py-0.5 text-[11px] text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg"
-                        >
-                          {zh ? '收起' : 'Hide'}
-                        </button>
-                      ) : null}
+                      <div className="flex items-center gap-2">
+                        {onDefineInChat ? (
+                          <button
+                            type="button"
+                            onClick={handleDefineInChat}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-accent-fg transition-colors hover:bg-surface-hover"
+                          >
+                            <Sparkles className="size-3" aria-hidden />
+                            <span>{zh ? '交给对话补全' : 'Refine in chat'}</span>
+                          </button>
+                        ) : null}
+                        {criteriaItems.length === 0 && !criterionDraft.trim() ? (
+                          <button
+                            type="button"
+                            onClick={() => setCriteriaOpen(false)}
+                            className="rounded px-1.5 py-0.5 text-[11px] text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg"
+                          >
+                            {zh ? '收起' : 'Hide'}
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
 
                     {criteriaItems.length > 0 ? (

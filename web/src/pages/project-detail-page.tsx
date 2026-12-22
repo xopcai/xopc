@@ -723,6 +723,7 @@ export function ProjectDetailPage() {
           <Suspense fallback={<ProjectTabFallback />}>
             <ProjectTaskBoard
               ref={setTaskBoardHandle}
+              projectId={project.id}
               tasks={operatingView?.tasks ?? []}
               dependencyEdges={operatingView?.dependencyEdges ?? []}
               returnTo={projectTabHref('tasks')}

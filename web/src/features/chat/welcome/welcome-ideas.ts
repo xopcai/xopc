@@ -43,6 +43,35 @@ export function buildWorkspaceBriefPrompt(options: {
   return options.useSkillToken !== false ? `/skill:${WORKSPACE_BRIEF_SKILL_NAME} ${body}` : body;
 }
 
+export function buildUserProfileBriefPrompt(options: {
+  language: StoredLanguage;
+  useSkillToken?: boolean;
+}): string {
+  const zh = options.language === 'zh';
+  const body = zh
+    ? '先了解一下我的工作环境、常用工具、当前关注的项目与协作偏好，帮我建立初始记忆画像。'
+    : 'Get to know my working environment, primary tools, active projects, and collaboration preferences, and build my initial memory profile.';
+  return options.useSkillToken !== false ? `/skill:${WORKSPACE_BRIEF_SKILL_NAME} ${body}` : body;
+}
+
+export function buildProjectBriefDraft(options: {
+  projectName: string;
+  workspaceRoot?: string | null;
+  language: StoredLanguage;
+}): string {
+  const zh = options.language === 'zh';
+  const cleanName = options.projectName.trim();
+  const hasDir = Boolean(options.workspaceRoot?.trim());
+  if (hasDir) {
+    return zh
+      ? `帮我快速熟悉项目「${cleanName}」绑定的工作目录，整理项目背景、技术栈与关键约定并沉淀到项目上下文，再给出 2-3 个可以立刻推进的下一步。`
+      : `Familiarize yourself with the working directory bound to "${cleanName}", save the project background, stack, and key conventions into project context, and suggest 2-3 concrete next steps.`;
+  }
+  return zh
+    ? `帮我梳理项目「${cleanName}」的目标、关键背景与阶段重点，并沉淀到项目上下文。`
+    : `Help outline the goals, key context, and priorities for "${cleanName}" and save them into project context.`;
+}
+
 export interface WelcomeIdeaItem {
   id: string;
   /** Persistent dismissal key stored in localStorage. Omit for session-only dismissal (e.g. live blockers). */
@@ -71,6 +100,8 @@ export interface WelcomeConfigReadiness {
   hasNotes: boolean;
   hasLocalApps: boolean;
   hasProjects: boolean;
+  hasUserProfile?: boolean;
+  recentProject?: { id: string; name: string };
   agentCount: number;
   hasExternalAgents?: boolean;
   detectedExternalRuntimes?: ExternalAgentKind[];
@@ -124,6 +155,8 @@ interface CapabilityIdeaDefinition {
 interface SetupIdeaDefinition {
   id: string;
   icon: WelcomeIdeaIcon;
+  /** High-signal host-detected setup (shown even for warm users); false for quiet fallback setups. */
+  highSignal?: boolean;
   /** Only recommended when readiness is loaded and this predicate confirms the setup is still missing. */
   when: (readiness: WelcomeConfigReadiness) => boolean;
   /** Real settings/capability page where the user can configure this feature directly. */
@@ -153,16 +186,16 @@ const CORE_CAPABILITY_IDEAS: readonly CapabilityIdeaDefinition[] = [
     },
   },
   {
-    id: 'idea:automation-briefing',
-    icon: 'schedule',
-    unexplored: (readiness) => !readiness.hasAutomations,
+    id: 'idea:start-project',
+    icon: 'project',
+    unexplored: (readiness) => !readiness.hasProjects,
     zh: {
-      title: '建一个自动化，每天早 8 点发行业简报',
-      prompt: '帮我创建一个自动化：每天早上 8:00 整理 3 条核心行业动态发给我。',
+      title: '为一个持续推进的目标建项目并拆解步骤',
+      prompt: '帮我围绕一个持续推进的目标创建一个项目，梳理背景并拆解成清晰的可执行任务。',
     },
     en: {
-      title: 'Set up a daily 8 AM industry briefing',
-      prompt: 'Set up a recurring automation to send me a concise 3-bullet industry briefing every morning at 8:00 AM.',
+      title: 'Create a project and break down a goal into tasks',
+      prompt: 'Help me create a project around an ongoing goal, capture the context, and break it into clear tasks.',
     },
   },
   {
@@ -179,19 +212,6 @@ const CORE_CAPABILITY_IDEAS: readonly CapabilityIdeaDefinition[] = [
     },
   },
   {
-    id: 'idea:start-project',
-    icon: 'project',
-    unexplored: (readiness) => !readiness.hasProjects,
-    zh: {
-      title: '为一个持续推进的目标建项目并拆解步骤',
-      prompt: '帮我围绕一个持续推进的目标创建一个项目，梳理背景并拆解成清晰的可执行任务。',
-    },
-    en: {
-      title: 'Create a project and break down a goal into tasks',
-      prompt: 'Help me create a project around an ongoing goal, capture the context, and break it into clear tasks.',
-    },
-  },
-  {
     id: 'idea:calendar-focus',
     icon: 'calendar',
     zh: {
@@ -205,10 +225,15 @@ const CORE_CAPABILITY_IDEAS: readonly CapabilityIdeaDefinition[] = [
   },
 ];
 
+/**
+ * Only genuinely high-leverage setup prompts remain here — we intentionally avoid
+ * advertising unconfigured features one by one when the user already has live context.
+ */
 const GUIDED_SETUP_IDEAS: readonly SetupIdeaDefinition[] = [
   {
     id: 'setup:connect-detected-external-agent',
     icon: 'externalAgent',
+    highSignal: true,
     when: (readiness) =>
       readiness.loaded
       && (readiness.detectedExternalRuntimes?.length ?? 0) > 0,
@@ -246,81 +271,6 @@ const GUIDED_SETUP_IDEAS: readonly SetupIdeaDefinition[] = [
       title: 'Connect WeChat or Telegram to message on mobile',
     },
   },
-  {
-    id: 'setup:web-search',
-    icon: 'search',
-    when: (readiness) => readiness.loaded && !readiness.hasWebSearch,
-    navigateTo: '/settings/capabilities/search',
-    zh: {
-      title: '配置联网搜索，让助手实时查阅资料',
-    },
-    en: {
-      title: 'Set up live web search for real-time research',
-    },
-  },
-  {
-    id: 'setup:discover-skills',
-    icon: 'skills',
-    when: (readiness) => readiness.loaded && !readiness.hasCustomSkills,
-    navigateTo: '/capabilities/skills',
-    zh: {
-      title: '发现并安装适合你工作流的 Skills',
-    },
-    en: {
-      title: 'Find and install Skills for your workflow',
-    },
-  },
-  {
-    id: 'setup:browser',
-    icon: 'browser',
-    when: (readiness) => readiness.loaded && !readiness.hasBrowser,
-    navigateTo: '/settings/agent-browser',
-    zh: {
-      title: '开启浏览器协助，让助手帮你查阅和操作网页',
-    },
-    en: {
-      title: 'Enable browser assistance to read and act on web pages',
-    },
-  },
-  {
-    id: 'setup:voice',
-    icon: 'voice',
-    when: (readiness) => readiness.loaded && !readiness.hasVoice,
-    navigateTo: '/settings/capabilities/models?configure=speech',
-    zh: {
-      title: '开启语音输入或朗读，边说边协作',
-    },
-    en: {
-      title: 'Enable voice input and read-aloud in chat',
-    },
-  },
-  {
-    id: 'setup:connect-external-agent',
-    icon: 'externalAgent',
-    when: (readiness) =>
-      readiness.loaded
-      && readiness.hasExternalAgents === false
-      && (readiness.detectedExternalRuntimes?.length ?? 0) === 0,
-    navigateTo: '/capabilities/agents?tab=external',
-    zh: {
-      title: '接入 Claude Code / Codex / Antigravity，复用你的编程 Agent 订阅',
-    },
-    en: {
-      title: 'Connect Claude Code, Codex, or Antigravity to reuse your coding subscriptions',
-    },
-  },
-  {
-    id: 'setup:personalize-assistant',
-    icon: 'customize',
-    when: (readiness) => readiness.loaded && readiness.agentCount <= 1,
-    navigateTo: '/capabilities/agents',
-    zh: {
-      title: '调整助手偏好、模型或创建专属角色',
-    },
-    en: {
-      title: 'Customize preferences, models, or a dedicated agent',
-    },
-  },
 ];
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -343,6 +293,15 @@ export function extractWelcomeReadinessResponse(response: unknown): WelcomeConfi
       )
     : [];
 
+  const rawRecentProject = asRecord(payload.recentProject);
+  const recentProject =
+    typeof rawRecentProject?.id === 'string'
+    && rawRecentProject.id.trim().length > 0
+    && typeof rawRecentProject.name === 'string'
+    && rawRecentProject.name.trim().length > 0
+      ? { id: rawRecentProject.id.trim(), name: rawRecentProject.name.trim() }
+      : undefined;
+
   return {
     loaded: true,
     hasWebSearch: payload.hasWebSearch === true,
@@ -355,6 +314,8 @@ export function extractWelcomeReadinessResponse(response: unknown): WelcomeConfi
     hasNotes: payload.hasNotes === true,
     hasLocalApps: payload.hasLocalApps === true,
     hasProjects: payload.hasProjects === true,
+    ...(typeof payload.hasUserProfile === 'boolean' ? { hasUserProfile: payload.hasUserProfile } : {}),
+    ...(recentProject ? { recentProject } : {}),
     agentCount: typeof payload.agentCount === 'number' && Number.isFinite(payload.agentCount)
       ? payload.agentCount
       : 1,
@@ -395,12 +356,16 @@ function localizeSetupIdea(
   };
 }
 
-function buildContextIdea(input: SelectWelcomeIdeasInput): WelcomeIdeaItem | null {
+function buildContextIdeas(
+  input: SelectWelcomeIdeasInput,
+  readiness: WelcomeConfigReadiness,
+): WelcomeIdeaItem[] {
   const { language, surface, recommendation, projectName, workspaceName } = input;
   const zh = language === 'zh';
+  const items: WelcomeIdeaItem[] = [];
 
   if (recommendation) {
-    return {
+    items.push({
       id: `context:${recommendation.id}`,
       category: 'context',
       icon: 'context',
@@ -409,12 +374,13 @@ function buildContextIdea(input: SelectWelcomeIdeasInput): WelcomeIdeaItem | nul
       prompt: recommendation.prompt,
       submitMode: 'prefill',
       suggestionId: recommendation.id,
-    };
+    });
+    return items;
   }
 
   if (surface === 'chat' && projectName?.trim()) {
     const cleanProject = projectName.trim();
-    return {
+    items.push({
       id: `context:project-overview:${cleanProject}`,
       category: 'context',
       icon: 'folder',
@@ -423,12 +389,13 @@ function buildContextIdea(input: SelectWelcomeIdeasInput): WelcomeIdeaItem | nul
         ? `帮我梳理项目「${cleanProject}」的当前进展和关键上下文，并给出接下来最值得先推进的 3 步。`
         : `Review the current status and key context of "${cleanProject}", then propose the top 3 concrete next steps.`,
       submitMode: 'prefill',
-    };
+    });
+    return items;
   }
 
   if (surface === 'chat' && workspaceName?.trim()) {
     const cleanWorkspace = workspaceName.trim();
-    return {
+    items.push({
       id: `context:workspace-explore:${cleanWorkspace}`,
       category: 'context',
       icon: 'folder',
@@ -439,11 +406,47 @@ function buildContextIdea(input: SelectWelcomeIdeasInput): WelcomeIdeaItem | nul
         useSkillToken: input.useSkillToken,
       }),
       submitMode: 'send',
-    };
+    });
+    return items;
+  }
+
+  // Cold-start focus: when the user has not built a memory profile yet, guide them to let AI learn first.
+  if (readiness.loaded && readiness.hasUserProfile === false) {
+    items.push({
+      id: 'context:understand-me',
+      dismissKey: 'context:understand-me',
+      category: 'context',
+      icon: 'skills',
+      title: zh ? '让 AI 先了解你的工作环境与协作偏好' : 'Let AI learn your workflow and preferences',
+      prompt: buildUserProfileBriefPrompt({
+        language,
+        useSkillToken: input.useSkillToken,
+      }),
+      submitMode: 'send',
+    });
+  } else if (readiness.recentProject) {
+    // Warm returning user: offer a direct jump back into their most recently active project.
+    const recentName = readiness.recentProject.name;
+    const draft = zh
+      ? `帮我梳理项目「${recentName}」的当前进展和待办，给出接下来最值得推进的 2-3 步。`
+      : `Review the latest status and open work in "${recentName}" and suggest the top 2-3 next steps.`;
+    const params = new URLSearchParams({
+      projectId: readiness.recentProject.id,
+      draft,
+    });
+    items.push({
+      id: `context:recent-project:${readiness.recentProject.id}`,
+      category: 'context',
+      icon: 'project',
+      title: zh ? `继续推进项目「${recentName}」并梳理下一步` : `Continue "${recentName}" and outline next steps`,
+      prompt: '',
+      submitMode: 'navigate',
+      navigateTo: `/chat/new?${params.toString()}`,
+    });
   }
 
   if (surface === 'chat' && input.canPickWorkspace) {
-    return {
+    items.push({
       id: 'context:pick-workspace',
       dismissKey: 'context:pick-workspace',
       category: 'context',
@@ -453,10 +456,10 @@ function buildContextIdea(input: SelectWelcomeIdeasInput): WelcomeIdeaItem | nul
         : 'Choose or drop a working folder to familiarize and save context',
       prompt: '',
       submitMode: 'pick_workspace',
-    };
+    });
   }
 
-  return null;
+  return items;
 }
 
 export function selectWelcomeIdeas(input: SelectWelcomeIdeasInput): WelcomeIdeaItem[] {
@@ -482,11 +485,12 @@ export function selectWelcomeIdeas(input: SelectWelcomeIdeasInput): WelcomeIdeaI
     return true;
   };
 
-  // Slot 1: Live context (project/task recommendation or active workspace), else unexplored capability.
-  const contextIdea = buildContextIdea(input);
-  pushUnique(contextIdea);
+  // Slot 1 (+ optional Slot 2 on cold start): Real active context, cold-start understanding, or workspace pick.
+  for (const contextItem of buildContextIdeas(input, readiness)) {
+    if (selected.length >= Math.min(limit, 2)) break;
+    pushUnique(contextItem);
+  }
 
-  // Prioritize capabilities the user has not tried yet when readiness is loaded.
   const orderedCapabilities = readiness.loaded
     ? [
         ...CORE_CAPABILITY_IDEAS.filter((def) => def.unexplored?.(readiness) === true),
@@ -498,29 +502,34 @@ export function selectWelcomeIdeas(input: SelectWelcomeIdeasInput): WelcomeIdeaI
     .map((def) => localizeCapabilityIdea(def, input.language))
     .filter(isVisible);
 
-  // Only recommend setup items verified as genuinely unconfigured once readiness has loaded.
-  const setupItems = GUIDED_SETUP_IDEAS
-    .filter((def) => def.when(readiness))
+  const highSignalSetupItems = GUIDED_SETUP_IDEAS
+    .filter((def) => def.highSignal === true && def.when(readiness))
     .map((def) => localizeSetupIdea(def, input.language, readiness))
     .filter(isVisible);
 
-  // Fill capability slots (leave 1 slot for truthful setup guidance when applicable).
-  const targetBeforeSetup = Math.max(0, Math.min(limit - (setupItems.length > 0 ? 1 : 0), 2));
+  const fallbackSetupItems = GUIDED_SETUP_IDEAS
+    .filter((def) => def.highSignal !== true && def.when(readiness))
+    .map((def) => localizeSetupIdea(def, input.language, readiness))
+    .filter(isVisible);
+
+  // Reserve 1 slot for a host-detected external agent, or for quiet setup only when the user is still cold-starting.
+  const isWarmUser = readiness.hasUserProfile === true || readiness.hasProjects === true;
+  const activeSetupItems = highSignalSetupItems.length > 0
+    ? highSignalSetupItems
+    : (!isWarmUser ? fallbackSetupItems : []);
+
+  const targetBeforeSetup = Math.max(0, Math.min(limit - (activeSetupItems.length > 0 ? 1 : 0), 2));
   for (const item of capabilityItems) {
     if (selected.length >= targetBeforeSetup) break;
     pushUnique(item);
   }
 
-  // Slot 3: Truthful guided setup item (only if something genuinely still needs setup).
-  if (selected.length < limit) {
-    for (const item of setupItems) {
-      if (selected.length >= limit) break;
-      if (pushUnique(item)) break;
-    }
+  if (selected.length < limit && activeSetupItems.length > 0) {
+    pushUnique(activeSetupItems[0]);
   }
 
-  // Backfill any remaining capacity from capabilities first, then additional setup items.
-  for (const item of [...capabilityItems, ...setupItems]) {
+  // Backfill any remaining capacity from capabilities first, then remaining setup items.
+  for (const item of [...capabilityItems, ...highSignalSetupItems, ...fallbackSetupItems]) {
     if (selected.length >= limit) break;
     pushUnique(item);
   }

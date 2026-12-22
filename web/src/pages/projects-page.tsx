@@ -10,14 +10,19 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
+import {
+  buildProjectBriefDraft,
+  WORKSPACE_BRIEF_SKILL_NAME,
+} from '@/features/chat/welcome/welcome-ideas';
 import { useDirectoryPicker } from '@/features/fs/use-directory-picker';
 import { WorkingDirectoryPickerModal } from '@/features/fs/working-directory-picker-modal';
 import {
@@ -139,7 +144,9 @@ function ProjectCard({
 }
 
 export function ProjectsPage() {
+  const navigate = useNavigate();
   const language = useLocaleStore((state) => state.language);
+  const zh = language === 'zh';
   const msg = messages(language);
   const t = msg.projectsPage;
   const management = t.management;
@@ -159,6 +166,7 @@ export function ProjectsPage() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [workspaceRoot, setWorkspaceRoot] = useState('');
+  const [briefAfterCreate, setBriefAfterCreate] = useState(true);
   const workspacePicker = useDirectoryPicker({
     initialPath: workspaceRoot,
     onPicked: setWorkspaceRoot,
@@ -236,12 +244,25 @@ export function ProjectsPage() {
       setWorkspaceRoot('');
       setCreateOpen(false);
       window.dispatchEvent(new CustomEvent('project-updated', { detail: { id: project.id } }));
+      if (trimmedWorkspaceRoot && briefAfterCreate) {
+        const params = new URLSearchParams({
+          projectId: project.id,
+          skill: WORKSPACE_BRIEF_SKILL_NAME,
+          draft: buildProjectBriefDraft({
+            projectName: project.name,
+            workspaceRoot: trimmedWorkspaceRoot,
+            language,
+          }),
+          autoSend: '1',
+        });
+        navigate(`/chat/new?${params.toString()}`, { state: { forceNewChat: true } });
+      }
     } catch (cause) {
       setCreateError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setCreating(false);
     }
-  }, [creating, description, name, workspaceRoot]);
+  }, [briefAfterCreate, creating, description, language, name, navigate, workspaceRoot]);
 
   const mutateProject = useCallback(async (project: Project, action: 'pin' | 'archive') => {
     setBusyProjectId(project.id);
@@ -346,6 +367,25 @@ export function ProjectsPage() {
                     </span>
                   </button>
                   <p className="text-xs font-normal text-fg-muted">{t.workspaceSelectionHint}</p>
+                  {workspaceRoot.trim() ? (
+                    <label className="mt-1.5 flex cursor-pointer items-start gap-2.5 rounded-lg border border-edge-subtle bg-surface-panel px-3 py-2.5 text-xs font-normal text-fg">
+                      <input
+                        type="checkbox"
+                        checked={briefAfterCreate}
+                        onChange={(event) => setBriefAfterCreate(event.target.checked)}
+                        className="mt-0.5 size-3.5 shrink-0 accent-[var(--color-accent)]"
+                      />
+                      <span className="min-w-0 leading-5">
+                        <span className="inline-flex items-center gap-1 font-medium text-fg">
+                          <Sparkles className="size-3 text-accent-fg" aria-hidden />
+                          {zh ? '创建后让 AI 熟悉此目录并沉淀项目背景' : 'Let AI familiarize this folder & save project context'}
+                        </span>
+                        <span className="mt-0.5 block text-fg-muted">
+                          {zh ? '自动发起一次工作区熟悉对话，避免留下空壳项目。' : 'Opens a project chat with workspace-brief so the project starts with real context.'}
+                        </span>
+                      </span>
+                    </label>
+                  ) : null}
                 </div>
                 {createError ? (
                   <p className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">{createError}</p>
@@ -354,7 +394,11 @@ export function ProjectsPage() {
               <div className="flex shrink-0 justify-end gap-2 border-t border-edge px-5 py-4">
                 <Dialog.Close asChild><Button type="button" variant="ghost">{t.cancel}</Button></Dialog.Close>
                 <Button type="submit" variant="primary" disabled={creating || !name.trim()}>
-                  {creating ? t.creating : t.create}
+                  {creating
+                    ? t.creating
+                    : (workspaceRoot.trim() && briefAfterCreate
+                      ? (zh ? '创建并熟悉目录' : 'Create & brief')
+                      : t.create)}
                 </Button>
               </div>
             </form>
