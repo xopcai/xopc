@@ -508,6 +508,7 @@ struct AppRootView: View {
                 }
             }
             .modifier(ChatSidebarPresentation(isOpen: sidebarPresented && !linkedProjectChat, canOpenBySwipe: canDragSidebar,
+                                              isMenuOpen: sidebarMenuConversationID != nil,
                                               onSetOpen: setSidebar) { sidebar })
             .background(mobileTheme.canvas.ignoresSafeArea())
             .coordinateSpace(name: UnreadSwipeClearGeometry.coordinateSpaceName)

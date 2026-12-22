@@ -3299,8 +3299,8 @@ internal fun MainContent(
         canDelete = { row ->
           val live = connection.conversationUnreadById[row.id]
           val active = live?.hasActiveRun ?: (!connection.conversationUnreadSummaryLoaded && row.hasActiveRun)
-          !active && !connection.sending && !connection.batchConversationBusy && connection.pendingDeleteId == null &&
-            (row.id != connection.selectedConversationId || (connection.activeRunId == null && connection.pendingInput == null))
+          !active && !connection.batchConversationBusy && connection.pendingDeleteId == null &&
+            (row.id != connection.selectedConversationId || (!connection.sending && connection.activeRunId == null && connection.pendingInput == null))
         },
         onConversationAction = { action, row ->
           when (action) {

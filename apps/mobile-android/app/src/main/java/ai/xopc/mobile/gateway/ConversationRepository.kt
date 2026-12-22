@@ -1167,29 +1167,41 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     }
   }
 
+  private fun isUuidConversationId(conversationId: String): Boolean =
+    conversationId.matches(Regex("[0-9a-fA-F-]{36}"))
+
+  private fun encodedSessionKey(conversationId: String): String {
+    require(
+      conversationId.isNotEmpty() && conversationId.length <= 512 &&
+        conversationId != "." && conversationId != ".." &&
+        conversationId.none { it.code < 0x20 || it.code == 0x7f || it == '\\' || it == '/' }
+    ) { "INVALID_CONVERSATION_ID" }
+    return encode(conversationId)
+  }
+
   fun rename(conversationId: String, name: String) {
-    require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
+    val encodedKey = encodedSessionKey(conversationId)
     val normalized = name.trim()
     require(normalized.isNotEmpty() && normalized.length <= 200) { "INVALID_NAME" }
-    require(draft(conversationId) == null) { "LOCAL_DRAFT" }
-    val response = JSONObject(gateway.request("/api/sessions/$conversationId/rename", "POST",
+    if (isUuidConversationId(conversationId)) require(draft(conversationId) == null) { "LOCAL_DRAFT" }
+    val response = JSONObject(gateway.request("/api/sessions/$encodedKey/rename", "POST",
       JSONObject().put("name", normalized).toString()))
     require(response.optBoolean("renamed")) { "RENAME_FAILED" }
   }
 
   fun setPinned(conversationId: String, pinned: Boolean) {
-    require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
-    require(draft(conversationId) == null) { "LOCAL_DRAFT" }
+    val encodedKey = encodedSessionKey(conversationId)
+    if (isUuidConversationId(conversationId)) require(draft(conversationId) == null) { "LOCAL_DRAFT" }
     val action = if (pinned) "pin" else "unpin"
-    val response = JSONObject(gateway.request("/api/sessions/$conversationId/$action", "POST"))
+    val response = JSONObject(gateway.request("/api/sessions/$encodedKey/$action", "POST"))
     require(response.optBoolean(if (pinned) "pinned" else "unpinned")) { "PIN_FAILED" }
   }
 
   fun setArchived(conversationId: String, archived: Boolean) {
-    require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
-    require(draft(conversationId) == null) { "LOCAL_DRAFT" }
+    val encodedKey = encodedSessionKey(conversationId)
+    if (isUuidConversationId(conversationId)) require(draft(conversationId) == null) { "LOCAL_DRAFT" }
     val action = if (archived) "archive" else "unarchive"
-    val response = JSONObject(gateway.request("/api/sessions/$conversationId/$action", "POST"))
+    val response = JSONObject(gateway.request("/api/sessions/$encodedKey/$action", "POST"))
     require(response.optBoolean(if (archived) "archived" else "unarchived")) { "ARCHIVE_FAILED" }
   }
 
@@ -1258,10 +1270,12 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
   }
 
   fun delete(conversationId: String) {
-    require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
-    require(draft(conversationId) == null) { "LOCAL_DRAFT" }
-    require(pendingInput(conversationId) == null) { "INPUT_PENDING" }
-    val response = JSONObject(gateway.request("/api/sessions/$conversationId", "DELETE"))
+    val encodedKey = encodedSessionKey(conversationId)
+    if (isUuidConversationId(conversationId)) {
+      require(draft(conversationId) == null) { "LOCAL_DRAFT" }
+      require(pendingInput(conversationId) == null) { "INPUT_PENDING" }
+    }
+    val response = JSONObject(gateway.request("/api/sessions/$encodedKey", "DELETE"))
     require(response.optBoolean("deleted")) { "DELETE_FAILED" }
     gateway.currentProfile()?.gatewayId?.let {
       invalidateAppendConfig(it, conversationId)

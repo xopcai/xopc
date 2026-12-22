@@ -283,25 +283,34 @@ extension GatewayClient {
         }
     }
 
+    private func encodedSessionPathSegment(_ id: String) -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/")
+        return id.addingPercentEncoding(withAllowedCharacters: allowed) ?? id
+    }
+
     func renameConversation(id: String, name: String) async throws {
         let body = try encoder.encode(RenameConversationCommand(name: name))
+        let encodedID = encodedSessionPathSegment(id)
         let _: IgnoredResponse = try await request(
-            path: "/api/sessions/\(id)/rename",
+            path: "/api/sessions/\(encodedID)/rename",
             method: "POST",
             body: body
         )
     }
 
     func mutateConversation(id: String, action: ConversationMutation) async throws {
+        let encodedID = encodedSessionPathSegment(id)
         let _: IgnoredResponse = try await request(
-            path: "/api/sessions/\(id)/\(action.rawValue)",
+            path: "/api/sessions/\(encodedID)/\(action.rawValue)",
             method: "POST",
             body: encoder.encode(EmptyCommand())
         )
     }
 
     func deleteConversation(id: String) async throws {
-        let response: ConversationDeleteResponse = try await request(path: "/api/sessions/\(id)", method: "DELETE")
+        let encodedID = encodedSessionPathSegment(id)
+        let response: ConversationDeleteResponse = try await request(path: "/api/sessions/\(encodedID)", method: "DELETE")
         guard response.deleted else { throw GatewayClientError.server("无法删除对话") }
         await historyCacheStore?.removeConversation(id, scope: historyCacheScope)
     }

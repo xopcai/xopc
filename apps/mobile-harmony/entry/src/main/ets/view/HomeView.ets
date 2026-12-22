@@ -1234,20 +1234,24 @@ export struct XopcHomeView {
   private async mutateSidebarConversation(item: XopcSessionItem, action: string): Promise<void> {
     const sessions = this.sidebarSessions;
     const inRecent = sessions.items.some((row: XopcSessionItem): boolean => row.key === item.key);
-    if (action === 'unarchive' || (!inRecent && action !== 'delete')) {
+    if (action === 'unarchive' || !inRecent) {
       const ok = await this.sidebarDisplay.performDirectAction(item, action);
       if (!this.disposed && !ok && this.sidebarDisplay.mutationError) {
         xopcToast(this.getUIContext(), userErrorMessage(this.sidebarDisplay.mutationError, 'save'));
         return;
       }
       if (!this.disposed && ok) {
-        void this.loadSidebarRecents();
-        if (this.sidebarDisplay.groupBy === 'projects' && !this.sidebarDisplay.archivedOnly) {
-          void this.sidebarDisplay.loadProjects(
-            this.visibleConversationId,
-            this.currentAssistantConversationId(),
-            this.sidebarSessions.items,
-          );
+        if (action === 'delete') {
+          this.onSessionDeleted(item.key);
+        } else {
+          void this.loadSidebarRecents();
+          if (this.sidebarDisplay.groupBy === 'projects' && !this.sidebarDisplay.archivedOnly) {
+            void this.sidebarDisplay.loadProjects(
+              this.visibleConversationId,
+              this.currentAssistantConversationId(),
+              this.sidebarSessions.items,
+            );
+          }
         }
       }
       return;

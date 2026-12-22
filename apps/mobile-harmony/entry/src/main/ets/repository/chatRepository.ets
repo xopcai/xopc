@@ -953,7 +953,7 @@ export class XopcChatRepository {
     gatewaySession.assertConnection(connection);
     try {
       const raw = await gatewaySession.request(action === 'delete' ? path : path + '/' + action,
-        action === 'delete' ? 'DELETE' : 'POST', '{}');
+        action === 'delete' ? 'DELETE' : 'POST', action === 'delete' ? '' : '{}');
       gatewaySession.assertConnection(connection);
       if (action === 'delete' && (JSON.parse(raw) as XopcConversationDeleteResponse).deleted !== true) {
         throw new Error('DELETE_FAILED');

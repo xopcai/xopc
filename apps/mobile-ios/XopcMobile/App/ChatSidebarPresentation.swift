@@ -4,6 +4,7 @@ struct ChatSidebarPresentation<Sidebar: View>: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let isOpen: Bool
     let canOpenBySwipe: Bool
+    var isMenuOpen: Bool = false
     let onSetOpen: (Bool) -> Void
     @ViewBuilder let sidebar: () -> Sidebar
 
@@ -14,7 +15,7 @@ struct ChatSidebarPresentation<Sidebar: View>: ViewModifier {
                 GeometryReader { geometry in
                     let width = min(350, geometry.size.width * 0.84)
                     ChatSidebarLayer(width: width, isOpen: isOpen, canOpenBySwipe: canOpenBySwipe,
-                                     reduceMotion: reduceMotion,
+                                     isMenuOpen: isMenuOpen, reduceMotion: reduceMotion,
                                      onSetOpen: onSetOpen, sidebar: sidebar())
                 }
                 .accessibilityHidden(!isOpen)
@@ -54,6 +55,7 @@ private struct ChatSidebarLayer<Sidebar: View>: View {
     let width: CGFloat
     let isOpen: Bool
     let canOpenBySwipe: Bool
+    let isMenuOpen: Bool
     let reduceMotion: Bool
     let onSetOpen: (Bool) -> Void
     let sidebar: Sidebar
@@ -92,7 +94,7 @@ private struct ChatSidebarLayer<Sidebar: View>: View {
                     sidebar
                         .frame(width: width)
                         .background {
-                            if isOpen {
+                            if isOpen, !isMenuOpen {
                                 HorizontalSwipeCapture(leftOnly: true,
                                                        onDrag: drag,
                                                        onEnd: { finish($0, velocity: $1, opening: false) })
