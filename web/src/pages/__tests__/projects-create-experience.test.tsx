@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), pickPath: '' }));
 vi.mock('@/features/projects/api', () => ({ fetchProjects: api.list, createProject: api.create, archiveProject: vi.fn(), pinProject: vi.fn(), restoreProject: vi.fn(), unpinProject: vi.fn() }));
@@ -14,15 +15,47 @@ vi.mock('@/features/fs/use-directory-picker', () => ({
 }));
 import { ProjectsPage } from '../projects-page';
 import { useLocaleStore } from '@/stores/locale-store';
+import { useGatewayStore } from '@/stores/gateway-store';
 let container: HTMLDivElement; let root: ReturnType<typeof createRoot>;
 function LocationEcho() {
   const loc = useLocation();
   return <output data-location="">{`${loc.pathname}${loc.search}`}</output>;
 }
-beforeEach(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); api.pickPath = ''; api.list.mockResolvedValue({ items: [], total: 0 }); api.create.mockReturnValue(new Promise(() => {})); useLocaleStore.setState({ language: 'zh' }); container = document.createElement('div'); document.body.append(container); root = createRoot(container); });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.clearAllMocks(); });
+let previousConversationId: ReturnType<typeof useGatewayStore.getState>['conversationId'];
+
+async function renderProjects() {
+  await act(async () => root.render(
+    <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false }}>
+      <MemoryRouter initialEntries={['/projects']}>
+        <ProjectsPage />
+        <LocationEcho />
+      </MemoryRouter>
+    </SWRConfig>,
+  ));
+}
+
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  api.pickPath = '';
+  api.list.mockResolvedValue({ items: [], total: 0 });
+  api.create.mockReturnValue(new Promise(() => {}));
+  useLocaleStore.setState({ language: 'zh' });
+  previousConversationId = useGatewayStore.getState().conversationId;
+  useGatewayStore.setState({ conversationId: 'fixture-session' });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  useGatewayStore.setState({ conversationId: previousConversationId });
+  container.remove();
+  vi.clearAllMocks();
+});
+
 it('creates an organizational project from its name without sending a directory or starting project analysis', async () => {
-  await act(async () => root.render(<MemoryRouter><ProjectsPage /></MemoryRouter>));
+  await renderProjects();
   expect(container.textContent).toContain('创建第一个项目');
   await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === '创建')!.click());
   const form = document.querySelector('form')!;
@@ -36,7 +69,7 @@ it('creates an organizational project from its name without sending a directory 
 it('hands off to workspace-brief chat automatically when creating a project with a working directory', async () => {
   api.pickPath = '/Users/dev/xopc';
   api.create.mockResolvedValueOnce({ id: 'proj-new', name: 'xopc', status: 'active', workspaceRoot: '/Users/dev/xopc', version: 1, updatedAt: Date.now() });
-  await act(async () => root.render(<MemoryRouter initialEntries={['/projects']}><ProjectsPage /><LocationEcho /></MemoryRouter>));
+  await renderProjects();
   await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === '创建')!.click());
   const form = document.querySelector('form')!;
   const name = form.querySelector<HTMLInputElement>('input[type="text"], input:not([type])')!;
@@ -56,7 +89,7 @@ it('hands off to workspace-brief chat automatically when creating a project with
 
 it('does not claim this is the first project when the list failed to load', async () => {
   api.list.mockRejectedValueOnce(new Error('Service unavailable'));
-  await act(async () => root.render(<MemoryRouter><ProjectsPage /></MemoryRouter>));
-  expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  await renderProjects();
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Service unavailable');
   expect(container.textContent).not.toContain('创建第一个项目');
 });
