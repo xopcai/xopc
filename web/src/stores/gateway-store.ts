@@ -6,6 +6,87 @@ export type BrowserSession = {
   realtimeCursors: Record<'gateway' | 'sessions' | 'resources:automations', number>;
 };
 
+export function expectedDevGatewayId(): string | undefined {
+  const configured =
+    typeof __XOPC_DEV_EXPECTED_GATEWAY_ID__ === 'string'
+      ? __XOPC_DEV_EXPECTED_GATEWAY_ID__.trim()
+      : '';
+  return configured || undefined;
+}
+
+export function extractGatewayIdFromSession(conversationId: string | undefined): string | undefined {
+  if (!conversationId) return undefined;
+  const separator = conversationId.indexOf(':');
+  return separator > 0 ? conversationId.slice(0, separator) : undefined;
+}
+
+export function checkExpectedDevGatewayIdentity(actualGatewayId: string | undefined): string | null {
+  const expected = expectedDevGatewayId();
+  if (!expected) return null;
+  if (!actualGatewayId || actualGatewayId !== expected) {
+    return `Connected Gateway (${actualGatewayId ?? 'unknown'}) does not match expected xopc-dev Gateway (${expected}).`;
+  }
+  return null;
+}
+
+export async function verifyDevGatewayIdentityChallenge(signal?: AbortSignal): Promise<string | null> {
+  const expected = expectedDevGatewayId();
+  if (!expected) return null;
+  const nonceBytes = new Uint8Array(24);
+  crypto.getRandomValues(nonceBytes);
+  const nonce = btoa(String.fromCharCode(...nonceBytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+  let response: Response;
+  try {
+    response = await fetch('/api/gateway-identity/challenge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      redirect: 'error',
+      body: JSON.stringify({ nonce }),
+      signal: signal ?? AbortSignal.timeout(4_000),
+    });
+  } catch {
+    // Dev Gateway is unreachable; let the standard unreachable/retry flow handle it.
+    return null;
+  }
+  if (response.status >= 500) {
+    // Vite dev proxy returns 500/502/503/504 when the local dev Gateway is stopped.
+    return null;
+  }
+  if (!response.ok) {
+    return `Dev Gateway identity challenge failed (HTTP ${response.status}).`;
+  }
+  const body = (await response.json().catch(() => null)) as { signedPayload?: unknown } | null;
+  if (typeof body?.signedPayload !== 'string') {
+    return 'Dev Gateway identity challenge returned an invalid payload.';
+  }
+  try {
+    const base64 = body.signedPayload.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const parsed = JSON.parse(atob(padded)) as {
+      purpose?: unknown;
+      nonce?: unknown;
+      gatewayId?: unknown;
+      expiresAt?: unknown;
+    };
+    if (
+      parsed.purpose !== 'gateway-route-v1'
+      || parsed.nonce !== nonce
+      || typeof parsed.gatewayId !== 'string'
+      || typeof parsed.expiresAt !== 'number'
+      || parsed.expiresAt <= Date.now()
+    ) {
+      return 'Dev Gateway identity challenge claims are invalid or expired.';
+    }
+    return checkExpectedDevGatewayIdentity(parsed.gatewayId);
+  } catch {
+    return 'Dev Gateway identity challenge payload could not be decoded.';
+  }
+}
+
 export type GatewayState = {
   realtimeCursors?: BrowserSession['realtimeCursors'];
   baseUrl: string;
@@ -13,9 +94,11 @@ export type GatewayState = {
   conversationId: string | undefined;
   tokenDialogOpen: boolean;
   tokenExpired: boolean;
+  gatewayIdentityError: string | null;
   tunnelBrowser: boolean;
   credentialModeKnown: boolean;
   setBrowserSession: (conversationId: string, realtimeCursors?: BrowserSession['realtimeCursors']) => void;
+  setGatewayIdentityError: (message: string | null) => void;
   clearBrowserSession: () => void;
   openTokenDialog: () => void;
   closeTokenDialog: () => void;
@@ -23,11 +106,37 @@ export type GatewayState = {
 };
 export const useGatewayStore = create<GatewayState>((set) => ({
   baseUrl: typeof window !== 'undefined' ? window.location.origin : '',
-  conversationId: undefined, tokenDialogOpen: false, tokenExpired: false, tunnelBrowser: false, credentialModeKnown: false,
+  conversationId: undefined,
+  tokenDialogOpen: false,
+  tokenExpired: false,
+  gatewayIdentityError: null,
+  tunnelBrowser: false,
+  credentialModeKnown: false,
   setBrowserSession: (conversationId, realtimeCursors) => {
-    set({ conversationId, realtimeCursors, tokenDialogOpen: false, tokenExpired: false });
+    const mismatch = checkExpectedDevGatewayIdentity(extractGatewayIdFromSession(conversationId));
+    if (mismatch) {
+      set({
+        conversationId: undefined,
+        realtimeCursors: undefined,
+        tokenDialogOpen: false,
+        gatewayIdentityError: mismatch,
+      });
+      return;
+    }
+    set({
+      conversationId,
+      realtimeCursors,
+      tokenDialogOpen: false,
+      tokenExpired: false,
+      gatewayIdentityError: null,
+    });
     window.dispatchEvent(new CustomEvent('gateway-authenticated'));
   },
+  setGatewayIdentityError: (message) =>
+    set({
+      gatewayIdentityError: message,
+      ...(message ? { conversationId: undefined, realtimeCursors: undefined } : {}),
+    }),
   clearBrowserSession: () => {
     void fetch('/api/browser-session', { method: 'DELETE', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(8_000) }).catch(() => {});
     set({ conversationId: undefined, realtimeCursors: undefined });
@@ -55,6 +164,12 @@ export async function establishBrowserSession(credential: string): Promise<Respo
 
 export async function initGatewayFromWindow(): Promise<void> {
   try {
+    const identityMismatch = await verifyDevGatewayIdentityChallenge();
+    if (identityMismatch) {
+      useGatewayStore.getState().setGatewayIdentityError(identityMismatch);
+      return;
+    }
+    useGatewayStore.getState().setGatewayIdentityError(null);
     const response = await fetch('/api/browser-session', { credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(8_000) });
     if (response.ok) {
       const body = await response.json() as BrowserSession;

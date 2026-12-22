@@ -8,10 +8,34 @@ import react from '@vitejs/plugin-react-swc';
 import { defineConfig } from 'electron-vite';
 
 import { dependencyInventoryPlugin } from './scripts/electron-dependency-inventory.mjs';
+import {
+  readDevGatewayIdentityFromDb,
+  resolveDevGatewayTarget,
+} from './scripts/dev-env.mjs';
 
 import webPkg from './web/package.json' with { type: 'json' };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+function resolveElectronDevProxyAndIdentity(command: 'serve' | 'build'): {
+  gatewayTarget: string;
+  expectedGatewayId: string;
+} {
+  if (command !== 'serve') {
+    return { gatewayTarget: '', expectedGatewayId: '' };
+  }
+  const envTarget = process.env['VITE_XOPC_GATEWAY_TARGET']?.trim();
+  const envExpectedId = process.env['VITE_XOPC_DEV_EXPECTED_GATEWAY_ID']?.trim();
+  if (envTarget) {
+    return { gatewayTarget: envTarget, expectedGatewayId: envExpectedId ?? '' };
+  }
+  const target = resolveDevGatewayTarget();
+  const identity = readDevGatewayIdentityFromDb(target.stateDir);
+  return {
+    gatewayTarget: target.origin,
+    expectedGatewayId: envExpectedId ?? identity?.gatewayId ?? '',
+  };
+}
 
 const ELECTRON_ESM_CJS_SHIM = `
 // -- CommonJS Shims --
@@ -32,7 +56,11 @@ function tryGitSha(): string {
 /** Packaged Electron loads the embedded gateway URL; renderer build is dev/preview-only. */
 const skipRenderer = process.env['ELECTRON_VITE_SKIP_RENDERER'] === '1';
 
-export default defineConfig({
+export default defineConfig(({ command }) => {
+  const { gatewayTarget, expectedGatewayId } = skipRenderer
+    ? { gatewayTarget: '', expectedGatewayId: '' }
+    : resolveElectronDevProxyAndIdentity(command);
+  return {
   main: {
     plugins: [dependencyInventoryPlugin(__dirname), {
       name: 'xopc:explicit-esm-shim',
@@ -112,6 +140,7 @@ export default defineConfig({
             __XOPC_WEB_BUILD_TIME__: JSON.stringify(
               process.env['VITE_XOPC_WEB_BUILD_TIME'] ?? new Date().toISOString(),
             ),
+            __XOPC_DEV_EXPECTED_GATEWAY_ID__: JSON.stringify(expectedGatewayId),
           },
           plugins: [react(), tailwindcss()],
           resolve: {
@@ -127,29 +156,42 @@ export default defineConfig({
             emptyOutDir: true,
           },
           server: {
+            host: '127.0.0.1',
             port: 5173,
             // Same-origin API calls use `window.location.origin` (this dev server). Mirror `web/vite.config.ts`
-            // so `/api/*` reaches the xopc gateway — required for Electron dev (renderer loads from :5173).
-            proxy: {
-              '/api': {
-                target: 'http://localhost:18790',
-                changeOrigin: true,
-                ws: true,
-              },
-              '/health': {
-                target: 'http://localhost:18790',
-                changeOrigin: true,
-              },
-              '/status': {
-                target: 'http://localhost:18790',
-                changeOrigin: true,
-              },
-              '/favicon.ico': {
-                target: 'http://localhost:18790',
-                changeOrigin: true,
-              },
-            },
+            // so `/api/*` reaches the xopc-dev gateway — required for Electron dev (renderer loads from :5173).
+            proxy: gatewayTarget
+              ? {
+                  '^/s(?:/|$)': {
+                    target: gatewayTarget,
+                    changeOrigin: true,
+                  },
+                  '/api': {
+                    target: gatewayTarget,
+                    // Phone tickets bind to the browser-facing origin, including the dev proxy port.
+                    changeOrigin: false,
+                    ws: true,
+                  },
+                  '/health': {
+                    target: gatewayTarget,
+                    changeOrigin: true,
+                  },
+                  '/api/health': {
+                    target: gatewayTarget,
+                    changeOrigin: true,
+                  },
+                  '/status': {
+                    target: gatewayTarget,
+                    changeOrigin: true,
+                  },
+                  '/favicon.ico': {
+                    target: gatewayTarget,
+                    changeOrigin: true,
+                  },
+                }
+              : undefined,
           },
         },
       }),
+  };
 });

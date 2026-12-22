@@ -272,7 +272,10 @@ export class LidAwakeManager {
     this.delayFn = deps.delay ?? defaultDelay;
     this.onStateChanged = deps.onStateChanged;
 
-    const supported = this.platform === 'darwin' || this.platform === 'win32';
+    const sleepHelperDisabled =
+      process.env['XOPC_ELECTRON_DISABLE_SLEEP_HELPER'] === '1'
+      || (process.env['XOPC_ENV'] === 'dev' && process.env['XOPC_DEV_ENABLE_SLEEP_HELPER'] !== '1');
+    const supported = !sleepHelperDisabled && (this.platform === 'darwin' || this.platform === 'win32');
     this.state = {
       supported,
       preferred: false,

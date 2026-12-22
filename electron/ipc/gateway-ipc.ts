@@ -336,6 +336,20 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
         gatewayConnectionError = error instanceof Error ? error.message : String(error);
       }
     }
+    const devUrl = process.env['ELECTRON_RENDERER_URL'];
+    if (devUrl && !app.isPackaged && !shouldEmbedGateway() && desktopGatewayData?.mode !== 'remote') {
+      try {
+        setTrustedDesktopOrigin(new URL(devUrl).origin);
+      } catch {
+        setTrustedDesktopOrigin(desktopTransport!.origin);
+      }
+      return {
+        kind: 'url',
+        href: devUrl,
+        openDevTools: true,
+      };
+    }
+    setTrustedDesktopOrigin(desktopTransport!.origin);
     return {
       kind: 'url',
       href: desktopTransport!.origin + '/?gateway=' + gatewayRevision + '#/chat',
@@ -347,6 +361,17 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     setTimeout(() => {
       const mainWindow = deps.getMainWindow();
       if (mainWindow && !mainWindow.isDestroyed() && desktopTransport) {
+        const devUrl = process.env['ELECTRON_RENDERER_URL'];
+        if (devUrl && !app.isPackaged && !shouldEmbedGateway() && desktopGatewayData?.mode !== 'remote') {
+          try {
+            setTrustedDesktopOrigin(new URL(devUrl).origin);
+          } catch {
+            setTrustedDesktopOrigin(desktopTransport.origin);
+          }
+          void deps.loadMainWindowUrl(mainWindow, devUrl);
+          return;
+        }
+        setTrustedDesktopOrigin(desktopTransport.origin);
         void deps.loadMainWindowUrl(
           mainWindow,
           desktopTransport.origin + '/?gateway=' + gatewayRevision + '#/chat',
@@ -448,6 +473,16 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
         mainWindow: deps.getMainWindow(),
         expectedOrigins: [desktopTransport?.origin, devRendererOrigin],
       });
+      if (devRendererOrigin) {
+        try {
+          const senderUrl = event.senderFrame?.url || event.sender.getURL();
+          if (senderUrl && new URL(senderUrl).origin === devRendererOrigin) {
+            return getGatewayCredential();
+          }
+        } catch {
+          /* fall through to desktopTransport credential */
+        }
+      }
       return desktopTransport?.credential ?? getGatewayCredential();
     });
 

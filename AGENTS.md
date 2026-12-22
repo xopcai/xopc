@@ -41,13 +41,21 @@
 
 ```bash
 pnpm install
-pnpm run dev -- <command>    # no build required for dev CLI
+pnpm run dev:init            # initialize ~/.xopc-dev (default port 18791)
+pnpm run dev:gateway         # foreground dev Gateway (isolated from ~/.xopc)
+pnpm run dev -- <command>    # dev CLI targeting ~/.xopc-dev (no build required)
+pnpm run dev:web             # browser console (127.0.0.1:3000 -> dev Gateway)
+pnpm run electron:dev        # Electron dev shell -> dev Gateway
+pnpm run dev:start -- <cmd>  # built CLI targeting ~/.xopc-dev
+pnpm run dev:exec -- <file>  # run ad-hoc Node/TS script in dev context
 pnpm run build               # Node: tsdown (`tsdown.config.ts`) + web; types: `pnpm run typecheck`
 pnpm test                    # fast unit suite
 pnpm run test:all            # complete regression suite
 ```
 
-Examples: `pnpm run dev -- agent -i` · `pnpm run dev -- agent -m "Hello"`
+Dev commands (`dev*`, `electron:dev`) route through `scripts/dev-launcher.mjs` using `~/.xopc-dev` (override with `XOPC_DEV_STATE_DIR` for parallel agents/worktrees), block pointing at `~/.xopc` or reserved port `18790`, suppress root `.env` reload, and disable external side effects (channels, automations, push, auto-tunnel, browser native host install) by default. Use `pnpm run start` or installed `xopc` for production verification. See [docs/design/technical/xopc-dev-environment-plan.md](./docs/design/technical/xopc-dev-environment-plan.md).
+
+Examples: `pnpm run dev -- gateway status` · `pnpm run dev -- agent -m "Hello"`
 
 ---
 

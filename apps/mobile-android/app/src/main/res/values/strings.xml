@@ -28,6 +28,7 @@
     <string name="brand_loading">Loading…</string>
     <string name="app_name">xopc</string>
     <string name="app_name_beta">xopc Beta</string>
+    <string name="app_name_dev">xopc Dev</string>
     <string name="p0_tab_assistant">Ada</string>
     <string name="tab_assistant">Ada</string>
     <string name="tab_conversations">Chats</string>

@@ -7,7 +7,8 @@ import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
-import { homedir } from "os";
+
+import { resolveStateDir } from "../config/paths-state.js";
 
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_POLL_INTERVAL_MS = 100;
@@ -41,9 +42,9 @@ export class GatewayLockError extends Error {
   }
 }
 
-// Get lock file directory
+// Get lock file directory under the active state directory
 function resolveLockDir(): string {
-  return path.join(homedir(), ".xopc", "locks");
+  return path.join(resolveStateDir(), "locks");
 }
 
 // Generate lock file path based on config path

@@ -131,6 +131,19 @@ let lastGatewayConsoleHref: string | null = null;
 
 const debugWindowLifecycle = process.env['XOPC_ELECTRON_DEBUG_LIFECYCLE'] === '1';
 const openBrowserOnRendererCrash = process.env['XOPC_ELECTRON_OPEN_BROWSER_ON_CRASH'] === '1';
+const isDevElectronInstance =
+  process.env['XOPC_ENV'] === 'dev' || process.env['XOPC_PROFILE'] === 'dev';
+const skipProtocolRegistration =
+  process.env['XOPC_ELECTRON_SKIP_PROTOCOL_REGISTRATION'] === '1'
+  || (isDevElectronInstance && process.env['XOPC_DEV_ENABLE_DEEP_LINK'] !== '1');
+const protocolScheme = isDevElectronInstance ? 'xopc-dev' : 'xopc';
+const disableGlobalHotkeys =
+  process.env['XOPC_ELECTRON_DISABLE_GLOBAL_HOTKEYS'] === '1'
+  || (isDevElectronInstance && process.env['XOPC_DEV_ENABLE_HOTKEYS'] !== '1');
+const disableAutoUpdater =
+  isDevElectronInstance
+  || process.env['XOPC_DISABLE_UPDATE_CHECK'] === '1'
+  || process.env['XOPC_DISABLE_UPDATE_CHECK'] === 'true';
 
 const assertMainRenderer = createMainRendererGuard(() => mainWindow);
 
@@ -163,7 +176,7 @@ function startLocalCrashReporter(): void {
     crashReporter.start({
       uploadToServer: false,
       globalExtra: {
-        product: 'xopc',
+        product: isDevElectronInstance ? 'xopc-dev' : 'xopc',
         platform: process.platform,
         packaged: String(app.isPackaged),
       },
@@ -239,10 +252,12 @@ const win32DisableRendererCodeIntegrity =
 const win32DisableNativeWinOcclusion =
   process.env['XOPC_ELECTRON_DISABLE_NATIVE_WIN_OCCLUSION'] === '1' || win32StabilityMode;
 
-if (process.platform === 'linux' && !app.isPackaged) app.setDesktopName('ai.xopc.xopc.desktop');
+if (process.platform === 'linux' && !app.isPackaged) {
+  app.setDesktopName(isDevElectronInstance ? 'ai.xopc.xopc.dev.desktop' : 'ai.xopc.xopc.desktop');
+}
 
 if (process.platform === 'win32') {
-  app.setAppUserModelId('ai.xopc.xopc');
+  app.setAppUserModelId(isDevElectronInstance ? 'ai.xopc.xopc.dev' : 'ai.xopc.xopc');
   // Keep the default Windows renderer close to macOS/Linux. The broad software-rendering
   // fallback below is useful on some locked-down hosts. Leave it opt-in instead
   // of changing the normal UI/security model.
@@ -342,12 +357,14 @@ if (!gotTheLock || installerQuitRequested) {
   app.quit();
 }
 
-if (process.defaultApp) {
-  if (process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient('xopc', process.execPath, [process.argv[1]!]);
+if (!skipProtocolRegistration) {
+  if (process.defaultApp) {
+    if (process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient(protocolScheme, process.execPath, [process.argv[1]!]);
+    }
+  } else {
+    app.setAsDefaultProtocolClient(protocolScheme);
   }
-} else {
-  app.setAsDefaultProtocolClient('xopc');
 }
 
 function handleDeepLink(url: string): boolean {
@@ -396,7 +413,9 @@ if (gotTheLock) {
       return;
     }
     receiveExternalFiles(intakePaths(commandLine.slice(1), workingDirectory));
-    const url = commandLine.find((arg) => arg.startsWith('xopc://'));
+    const url = commandLine.find(
+      (arg) => arg.startsWith(`${protocolScheme}://`) || (!isDevElectronInstance && arg.startsWith('xopc://')),
+    );
     if (url) handleDeepLink(url);
 
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -532,6 +551,7 @@ function createWindow(): void {
   const isDark = nativeTheme.shouldUseDarkColors;
   const win = new BrowserWindow({
     ...initialWindowState.bounds,
+    title: isDevElectronInstance ? 'xopc Dev' : 'xopc',
     minWidth: MAIN_WINDOW_MIN_WIDTH,
     minHeight: MAIN_WINDOW_MIN_HEIGHT,
     /** Allows renderer `Element.requestFullscreen()` (file preview) like Chromium. */
@@ -630,12 +650,15 @@ function createWindow(): void {
       },
     },
     menuMessages,
+    { tooltip: isDevElectronInstance ? 'xopc Dev' : 'xopc' },
   );
 
-  void import('./update-preferences.js').then(async ({ automaticDesktopUpdatesEnabled }) => {
-    const automaticUpdates = await automaticDesktopUpdatesEnabled();
-    if (!win.isDestroyed()) initAutoUpdater(win, { automaticUpdates });
-  });
+  if (!disableAutoUpdater) {
+    void import('./update-preferences.js').then(async ({ automaticDesktopUpdatesEnabled }) => {
+      const automaticUpdates = await automaticDesktopUpdatesEnabled();
+      if (!win.isDestroyed()) initAutoUpdater(win, { automaticUpdates });
+    });
+  }
 
   attachMainWindowDiagnostics(win, {
     debugWindowLifecycle,
@@ -799,33 +822,35 @@ app.whenReady().then(async () => {
   gatewayCoordinator.registerGatewayIpc(ipcMain);
 
   registerTunnelPowerMonitor();
-  startVoiceInputHotkey(handleVoiceInputSystemHotkey);
+  if (!disableGlobalHotkeys) {
+    startVoiceInputHotkey(handleVoiceInputSystemHotkey);
 
-  const hotkey = process.platform === 'darwin' ? 'Command+Shift+Space' : 'Control+Shift+Space';
-  updateTrayShortcuts({ toggleWindowAccelerator: hotkey });
-  const registered = globalShortcut.register(hotkey, () => {
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      createWindow();
-      return;
+    const hotkey = process.platform === 'darwin' ? 'Command+Shift+Space' : 'Control+Shift+Space';
+    updateTrayShortcuts({ toggleWindowAccelerator: hotkey });
+    const registered = globalShortcut.register(hotkey, () => {
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        createWindow();
+        return;
+      }
+      if (mainWindow.isVisible() && mainWindow.isFocused()) {
+        mainWindow.hide();
+      } else {
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    });
+
+    if (!registered) {
+      console.warn(`[main] Failed to register global shortcut: ${hotkey}`);
     }
-    if (mainWindow.isVisible() && mainWindow.isFocused()) {
-      mainWindow.hide();
-    } else {
-      mainWindow.show();
-      mainWindow.focus();
+
+    const devToolsHotkey = devToolsGlobalShortcutAccelerator();
+    const devToolsRegistered = globalShortcut.register(devToolsHotkey, () => {
+      toggleMainWindowDevTools(mainWindow);
+    });
+    if (!devToolsRegistered) {
+      console.warn(`[main] Failed to register global shortcut: ${devToolsHotkey}`);
     }
-  });
-
-  if (!registered) {
-    console.warn(`[main] Failed to register global shortcut: ${hotkey}`);
-  }
-
-  const devToolsHotkey = devToolsGlobalShortcutAccelerator();
-  const devToolsRegistered = globalShortcut.register(devToolsHotkey, () => {
-    toggleMainWindowDevTools(mainWindow);
-  });
-  if (!devToolsRegistered) {
-    console.warn(`[main] Failed to register global shortcut: ${devToolsHotkey}`);
   }
 
   screenshotManager = new ScreenshotManager({
@@ -838,14 +863,16 @@ app.whenReady().then(async () => {
   });
   screenshotManager.registerIpc();
 
-  stopScreenshotShortcut = registerScreenshotShortcut(
-    () => mainWindow,
-    assertMainRenderer,
-    () => screenshotManager?.startCapture(),
-    (accelerator) => {
-      updateTrayShortcuts({ screenshotAccelerator: accelerator });
-    },
-  );
+  if (!disableGlobalHotkeys) {
+    stopScreenshotShortcut = registerScreenshotShortcut(
+      () => mainWindow,
+      assertMainRenderer,
+      () => screenshotManager?.startCapture(),
+      (accelerator) => {
+        updateTrayShortcuts({ screenshotAccelerator: accelerator });
+      },
+    );
+  }
 
   appendElectronStartupLog(
     `app ready platform=${process.platform} packaged=${app.isPackaged} ` +
@@ -872,7 +899,9 @@ app.whenReady().then(async () => {
 
   createWindow();
 
-  const startupLink = process.argv.find((arg) => arg.startsWith('xopc://'));
+  const startupLink = process.argv.find(
+    (arg) => arg.startsWith(`${protocolScheme}://`) || (!isDevElectronInstance && arg.startsWith('xopc://')),
+  );
   if (startupLink) handleDeepLink(startupLink);
 });
 

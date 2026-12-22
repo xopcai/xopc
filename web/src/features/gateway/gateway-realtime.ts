@@ -15,7 +15,7 @@ import { REALTIME_PROTOCOL_VERSION, type BrowserPreviewClientMessage, type Brows
 
 import { dispatchGatewayRealtimeEvent } from '@/features/gateway/dispatch-realtime-event';
 import { apiUrl } from '@/lib/url';
-import { useGatewayStore } from '@/stores/gateway-store';
+import { useGatewayStore, verifyDevGatewayIdentityChallenge } from '@/stores/gateway-store';
 import { setRealtimeConnectionState } from '@/stores/gateway-realtime-store';
 
 type TopicListener = {
@@ -90,12 +90,23 @@ export function startGatewayRealtime(): () => void {
           cache: 'no-store',
           signal,
         });
-        return response.ok;
+        if (!response.ok) return false;
+        const mismatch = await verifyDevGatewayIdentityChallenge(signal);
+        if (mismatch) {
+          useGatewayStore.getState().setGatewayIdentityError(mismatch);
+          return false;
+        }
+        return true;
       } catch {
         return false;
       }
     },
     issueTicket: async (signal) => {
+      const mismatch = await verifyDevGatewayIdentityChallenge(signal);
+      if (mismatch) {
+        useGatewayStore.getState().setGatewayIdentityError(mismatch);
+        throw new RealtimeConnectionError(mismatch, false, 'configuration');
+      }
       const response = await fetch(apiUrl('/api/realtime/tickets'), {
         method: 'POST',
         headers: {

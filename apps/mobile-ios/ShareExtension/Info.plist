@@ -3,7 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>xopc</string>
+	<string>$(XOPC_SHARE_DISPLAY_NAME)</string>
+	<key>XopcAppGroupID</key>
+	<string>$(XOPC_APP_GROUP_ID)</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

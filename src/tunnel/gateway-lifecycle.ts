@@ -122,6 +122,10 @@ export async function maybeAutoStartTunnelFromConfig(
   config: Config,
   gatewayToken: string | undefined,
 ): Promise<void> {
+  if (process.env.XOPC_DISABLE_AUTO_TUNNEL === '1' || process.env.XOPC_DISABLE_AUTO_TUNNEL === 'true') {
+    log.info({ phase: 'tunnel_autostart' }, 'tunnel.autoStart skipped (XOPC_DISABLE_AUTO_TUNNEL)');
+    return;
+  }
   if (!config.tunnel?.autoStart) return;
 
   if (!hasValidTunnelConsent(config)) {

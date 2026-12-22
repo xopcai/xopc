@@ -1,5 +1,10 @@
 name: XopcMobile
 
+configs:
+  Debug: debug
+  Dev: debug
+  Release: release
+
 options:
   bundleIdPrefix: ai.xopc
   xcodeVersion: "14.3"
@@ -63,6 +68,8 @@ targets:
         PROVISIONING_PROFILE_SPECIFIER: $(XOPC_MAIN_PROFILE_UUID)
         CODE_SIGN_ENTITLEMENTS: $(XOPC_APP_ENTITLEMENTS)
         XOPC_APP_ENTITLEMENTS: XopcMobile/XopcMobile.entitlements
+        XOPC_APP_GROUP_ID: group.ai.xopc.xopc
+        XOPC_URL_SCHEME: xopc
         XOPC_APNS_ENTITLEMENT: production
         XOPC_APNS_ENVIRONMENT: disabled
         MARKETING_VERSION: 0.0.230
@@ -90,6 +97,12 @@ targets:
       configs:
         Debug:
           XOPC_APNS_ENTITLEMENT: development
+        Dev:
+          PRODUCT_BUNDLE_IDENTIFIER: ai.xopc.xopc.dev
+          INFOPLIST_KEY_CFBundleDisplayName: xopc Dev
+          XOPC_APP_GROUP_ID: group.ai.xopc.xopc.dev
+          XOPC_URL_SCHEME: xopc-dev
+          XOPC_APNS_ENTITLEMENT: development
         Release:
           "CODE_SIGN_STYLE[sdk=iphoneos*]": $(XOPC_IOS_CODE_SIGN_STYLE)
           "CODE_SIGN_IDENTITY[sdk=iphoneos*]": $(XOPC_IOS_CODE_SIGN_IDENTITY)
@@ -105,6 +118,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: ai.xopc.xopc.share
         PROVISIONING_PROFILE_SPECIFIER: $(XOPC_SHARE_PROFILE_UUID)
         CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
+        XOPC_APP_GROUP_ID: group.ai.xopc.xopc
+        XOPC_SHARE_DISPLAY_NAME: xopc
         GENERATE_INFOPLIST_FILE: true
         INFOPLIST_FILE: ShareExtension/Info.plist
         APPLICATION_EXTENSION_API_ONLY: true
@@ -112,6 +127,10 @@ targets:
         MARKETING_VERSION: 0.0.230
         CURRENT_PROJECT_VERSION: 1
       configs:
+        Dev:
+          PRODUCT_BUNDLE_IDENTIFIER: ai.xopc.xopc.dev.share
+          XOPC_APP_GROUP_ID: group.ai.xopc.xopc.dev
+          XOPC_SHARE_DISPLAY_NAME: xopc Dev
         Release:
           "CODE_SIGN_STYLE[sdk=iphoneos*]": $(XOPC_IOS_CODE_SIGN_STYLE)
           "CODE_SIGN_IDENTITY[sdk=iphoneos*]": $(XOPC_IOS_CODE_SIGN_IDENTITY)
@@ -151,3 +170,23 @@ schemes:
       targets:
         - XopcMobileTests
         - XopcMobileUITests
+  XopcMobileDev:
+    build:
+      buildArchitectures: useTargetSettings
+      targets:
+        XopcMobile: all
+        XopcMobileTests: [test]
+        XopcMobileUITests: [test]
+    run:
+      config: Dev
+    test:
+      config: Dev
+      targets:
+        - XopcMobileTests
+        - XopcMobileUITests
+    profile:
+      config: Dev
+    analyze:
+      config: Dev
+    archive:
+      config: Dev

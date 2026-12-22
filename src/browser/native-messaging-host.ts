@@ -4,7 +4,9 @@ import { browserPairingInvitationPayloadSchema, formatBrowserPairingInvitation }
 
 import { loadConfig } from '../config/loader.js';
 import { browserEnrollmentPublicKeyThumbprint } from './enrollment.js';
-import { BROWSER_EXTENSION_ID } from './extension-identity.js';
+import {
+  resolveBrowserExtensionId,
+} from './extension-identity.js';
 import { closeXopcDatabase, openXopcDatabase } from '../storage/sqlite/connection.js';
 import { createDevicePairingSetup } from '../storage/sqlite/device-pairing-repository.js';
 import {
@@ -12,7 +14,13 @@ import {
   getOrCreateGatewayIdentity,
 } from '../storage/sqlite/gateway-identity-repository.js';
 
-export { BROWSER_EXTENSION_ID, BROWSER_NATIVE_HOST_NAME } from './extension-identity.js';
+export {
+  BROWSER_EXTENSION_ID,
+  BROWSER_NATIVE_HOST_NAME,
+  DEV_BROWSER_NATIVE_HOST_NAME,
+  resolveBrowserExtensionId,
+  resolveBrowserNativeHostName,
+} from './extension-identity.js';
 
 export type BrowserNativeBootstrap = {
   type: 'bootstrap';
@@ -53,12 +61,22 @@ export function createBrowserNativeBootstrap(
   configPath: string,
   request: Omit<BrowserNativeBootstrap, 'type'>,
 ): BrowserNativeBootstrapResult {
-  if (request.extensionId !== BROWSER_EXTENSION_ID) throw new Error('Browser extension identity is not trusted');
+  const expectedExtensionId = resolveBrowserExtensionId();
+  if (request.extensionId !== expectedExtensionId) {
+    throw new Error('Browser extension identity is not trusted');
+  }
   if (!/^[A-Za-z0-9_-]{24,160}$/.test(request.nonce)) throw new Error('Browser enrollment nonce is invalid');
   const publicKeyThumbprint = browserEnrollmentPublicKeyThumbprint(request.publicKeyJwk);
   if (request.publicKeyThumbprint !== publicKeyThumbprint) throw new Error('Browser enrollment key does not match');
   const config = loadConfig(configPath);
-  const gatewayUrl = gatewayLoopbackUrl(config.gateway.port ?? 18790);
+  const configuredPort = config.gateway.port;
+  if (
+    (process.env.XOPC_ENV === 'dev' || process.env.XOPC_ALLOW_GATEWAY_FALLBACK === '0')
+    && (typeof configuredPort !== 'number' || configuredPort === 18790)
+  ) {
+    throw new Error('Dev Gateway port is not configured; run `pnpm run dev:init`.');
+  }
+  const gatewayUrl = gatewayLoopbackUrl(configuredPort ?? 18790);
   openXopcDatabase();
   try {
     const route = { id: 'local-browser', kind: 'local-browser' as const, url: gatewayUrl };

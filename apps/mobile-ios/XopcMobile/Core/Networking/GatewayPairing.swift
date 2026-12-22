@@ -412,7 +412,7 @@ enum StaggeredRouteRace {
 final class GatewayPairingService {
     static let shared = GatewayPairingService()
 
-    private let keychainService = "ai.xopc.xopc.device-pairing"
+    private let keychainService = "\(Bundle.main.bundleIdentifier ?? "ai.xopc.xopc").device-pairing"
     private let linkTransport = XopcLinkTransport()
     private var proofOffsets: [String: Int] = [:]
     private var proofTokens: [String: String] = [:]

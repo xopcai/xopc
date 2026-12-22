@@ -32,7 +32,10 @@ import { resolvePackageRoot } from '../../infra/update-check.js';
 import { writeTextAtomic } from '../../infra/write-file-atomic.js';
 import { createLogger } from '../../utils/logger.js';
 import { assertCacheDir } from '../cache-dir-policy.js';
-import { BROWSER_EXTENSION_ID, BROWSER_NATIVE_HOST_NAME } from '../native-messaging-host.js';
+import {
+  resolveBrowserExtensionId,
+  resolveBrowserNativeHostName,
+} from '../native-messaging-host.js';
 
 const log = createLogger('BrowserExtInstall');
 
@@ -466,19 +469,25 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-const WINDOWS_NATIVE_HOST_KEYS = [
+const WINDOWS_NATIVE_HOST_BROWSERS = [
   'Google\\Chrome',
   'Chromium',
   'Microsoft\\Edge',
   'BraveSoftware\\Brave-Browser',
-].map((browser) => `HKCU\\Software\\${browser}\\NativeMessagingHosts\\${BROWSER_NATIVE_HOST_NAME}`);
+] as const;
+
+function windowsNativeHostKeys(hostName: string): string[] {
+  return WINDOWS_NATIVE_HOST_BROWSERS.map(
+    (browser) => `HKCU\\Software\\${browser}\\NativeMessagingHosts\\${hostName}`,
+  );
+}
 
 function runNativeHostRegistry(args: string[]): string {
   return execFileSync('reg.exe', args, { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-function windowsRegisteredNativeManifests(): string[] {
-  return [...new Set(WINDOWS_NATIVE_HOST_KEYS.flatMap((key) => {
+function windowsRegisteredNativeManifests(hostName: string): string[] {
+  return [...new Set(windowsNativeHostKeys(hostName).flatMap((key) => {
     try {
       const output = runNativeHostRegistry(['query', key, '/ve', '/reg:32']);
       const path = output.match(/REG_SZ\s+([^\r\n]+)/)?.[1]?.trim();
@@ -524,6 +533,8 @@ export function browserNativeHostDoctor(
   platform: NodeJS.Platform = process.platform,
   home = process.env.HOME || process.env.USERPROFILE || '',
 ): BrowserNativeHostInstallResult {
+  const hostName = resolveBrowserNativeHostName();
+  const extensionId = resolveBrowserExtensionId();
   const directories = browserNativeManifestDirectories(platform, home);
   if (platform !== 'win32' && directories.length === 0) {
     return {
@@ -533,8 +544,8 @@ export function browserNativeHostDoctor(
     };
   }
   const candidates = platform === 'win32'
-    ? windowsRegisteredNativeManifests()
-    : directories.map((directory) => join(directory, `${BROWSER_NATIVE_HOST_NAME}.json`));
+    ? windowsRegisteredNativeManifests(hostName)
+    : directories.map((directory) => join(directory, `${hostName}.json`));
   const manifestPaths = candidates
     .filter((manifestPath) => {
       try {
@@ -544,11 +555,11 @@ export function browserNativeHostDoctor(
           allowed_origins?: unknown;
         };
         if (typeof manifest.path === 'string' && platform !== 'win32') accessSync(manifest.path, constants.X_OK);
-        return manifest.name === BROWSER_NATIVE_HOST_NAME
+        return manifest.name === hostName
           && typeof manifest.path === 'string'
           && existsSync(manifest.path)
           && Array.isArray(manifest.allowed_origins)
-          && manifest.allowed_origins.includes(`chrome-extension://${BROWSER_EXTENSION_ID}/`);
+          && manifest.allowed_origins.includes(`chrome-extension://${extensionId}/`);
       } catch {
         return false;
       }
@@ -613,23 +624,25 @@ export async function installBrowserNativeMessagingHost(opts?: {
   await writeTextAtomic(hostPath, wrapper);
   if (platform !== 'win32') chmodSync(hostPath, 0o755);
 
+  const hostName = resolveBrowserNativeHostName();
+  const extensionId = resolveBrowserExtensionId();
   const manifest = JSON.stringify({
-    name: BROWSER_NATIVE_HOST_NAME,
+    name: hostName,
     description: 'xopc local browser pairing bootstrap',
     path: hostPath,
     type: 'stdio',
-    allowed_origins: [`chrome-extension://${BROWSER_EXTENSION_ID}/`],
+    allowed_origins: [`chrome-extension://${extensionId}/`],
   }, null, 2);
   const manifestPaths: string[] = [];
   for (const directory of platform === 'win32' ? [dirname(hostPath)] : directories) {
     mkdirSync(directory, { recursive: true });
-    const manifestPath = join(directory, `${BROWSER_NATIVE_HOST_NAME}.json`);
+    const manifestPath = join(directory, `${hostName}.json`);
     await writeTextAtomic(manifestPath, manifest);
     manifestPaths.push(manifestPath);
   }
   if (platform === 'win32') {
     try {
-      for (const key of WINDOWS_NATIVE_HOST_KEYS) {
+      for (const key of windowsNativeHostKeys(hostName)) {
         runNativeHostRegistry(['add', key, '/ve', '/t', 'REG_SZ', '/d', manifestPaths[0]!, '/f', '/reg:32']);
       }
     } catch (error) {
@@ -643,6 +656,13 @@ export async function installBrowserNativeMessagingHost(opts?: {
 export async function ensureBrowserExtensionOnStartup(config: Config | undefined): Promise<void> {
   if (config?.browser.enabled === false || config?.browser.driver.kind !== 'extension') return;
   await ensureBrowserExtensionArtifacts();
+  if (
+    process.env.XOPC_SKIP_BROWSER_NATIVE_HOST_INSTALL === '1'
+    || (process.env.XOPC_ENV === 'dev' && process.env.XOPC_DEV_ENABLE_BROWSER_NATIVE_HOST !== '1')
+  ) {
+    log.info('Skipping browser native enrollment host registration in dev mode');
+    return;
+  }
   const nativeHost = await installBrowserNativeMessagingHost();
   if (!nativeHost.installed) {
     log.warn({ reason: nativeHost.reason }, 'Browser native enrollment host was not installed');

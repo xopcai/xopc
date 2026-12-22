@@ -1,6 +1,6 @@
 import { dirname, join } from 'node:path';
-import { config as loadDotenv } from 'dotenv';
 
+import { loadDotenvIfAllowed } from '../../../config/loader.js';
 import { installProcessDiagnostics } from '../../../infra/process-diagnostics.js';
 import { FIRST_RUN_COMMAND } from '../../setup-guidance.js';
 
@@ -52,7 +52,7 @@ export async function runGatewayFromCliOptions(
 ): Promise<void> {
   installProcessDiagnostics(process.env.XOPC_GATEWAY_DIAGNOSTIC_PATH
     ?? join(process.env.XOPC_LOG_DIR ?? join(dirname(ctx.configPath), 'logs'), 'gateway-process.log'));
-  loadDotenv({ quiet: true });
+  loadDotenvIfAllowed();
 
   const tailscaleModes = new Set(['off', 'serve', 'funnel']);
   const tailscaleRaw =
@@ -107,7 +107,19 @@ export async function runGatewayFromCliOptions(
     bindOverride: bindFromFlag,
   });
   const bindHost = listenPlan.bindHost;
-  const port = explicitPort ?? effectiveConfig.gateway.port ?? 18790;
+  const configuredPort = effectiveConfig.gateway.port;
+  if (
+    explicitPort === undefined
+    && (process.env.XOPC_ALLOW_GATEWAY_FALLBACK === '0' || process.env.XOPC_ENV === 'dev')
+    && (typeof configuredPort !== 'number' || configuredPort === 18790)
+  ) {
+    console.error(
+      `Gateway refused to start in dev mode: gateway.port in ${ctx.configPath} must be a non-production port. `
+      + 'Run `pnpm run dev:init`.',
+    );
+    process.exit(1);
+  }
+  const port = explicitPort ?? configuredPort ?? 18790;
   const [{ resolveGatewayAuth, assertGatewayAuthConfigured }, { assertGatewayRuntimeConfig }] = await Promise.all([
     import('../../../gateway/auth.js'),
     import('../../../gateway/runtime-config.js'),
