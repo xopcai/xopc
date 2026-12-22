@@ -270,7 +270,7 @@ private extension BrowserVaultSettingsView {
         } catch {
             canManage = false
             permissionDenied = false
-            errorMessage = String(localized: "无法连接网关加载密码本，请检查网络后重试。")
+            errorMessage = String(localized: "暂时连不上电脑端，请检查网络后重试。")
         }
     }
 

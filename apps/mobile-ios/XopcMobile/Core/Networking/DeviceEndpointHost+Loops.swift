@@ -207,6 +207,8 @@ extension DeviceEndpointHost {
     func startLoops(_ socket: URLSessionWebSocketTask) {
         reader = Task { await readLoop(socket) }
         heartbeat = Task {
+            var wasForeground = true
+            var resumedAt: Date?
             while !Task.isCancelled {
                 do {
                     try await Task.sleep(for: .seconds(5))
@@ -214,8 +216,17 @@ extension DeviceEndpointHost {
                     guard self.socket === socket else { break }
                     let foreground = await MainActor.run { UIApplication.shared.applicationState == .active }
                     guard self.socket === socket, !Task.isCancelled else { break }
-                    let activeTimeout = foreground ? foregroundTimeoutSeconds : backgroundTimeoutSeconds
-                    let waitingForProbe = probeTask != nil && Date().timeIntervalSince(lastPingSentAt) < 5
+                    if foreground && !wasForeground {
+                        resumedAt = Date()
+                    }
+                    wasForeground = foreground
+                    let inResumeGrace = foreground && (resumedAt.map {
+                        $0 > lastReceivedAt && Date().timeIntervalSince($0) < foregroundTimeoutSeconds
+                    } ?? false)
+                    let activeTimeout = (foreground && !inResumeGrace)
+                        ? foregroundTimeoutSeconds
+                        : max(foregroundTimeoutSeconds, backgroundTimeoutSeconds)
+                    let waitingForProbe = probeTask != nil
                     if !waitingForProbe, Date().timeIntervalSince(lastReceivedAt) > activeTimeout {
                         teardownLiveSocket(error: GatewayClientError.transport, failedProbe: false, closeCode: nil, errorCode: nil)
                         break

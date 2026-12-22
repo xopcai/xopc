@@ -97,7 +97,7 @@ struct ExternalAgentProjectPickerView: View {
                 ContentUnavailableView {
                     Label("需要先绑定项目目录", systemImage: "folder.badge.questionmark")
                 } description: {
-                    Text("\(agent.localizedName(locale)) 运行在电脑宿主机，请在电脑端为至少一个项目绑定本地工作目录后再使用。")
+                    Text("\(agent.localizedName(locale)) 运行在电脑端，请先在电脑端为至少一个项目绑定本地目录后再使用。")
                 }
             } else {
                 Section {

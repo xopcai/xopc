@@ -68,6 +68,7 @@ export class XopcRealtimeClient {
   private connectedAtMs: number = 0;
   private inboundFrames: number = 0;
   private backgroundedAt: number = 0;
+  private foregroundResumedAtMs: number = 0;
   private suspendedFromBackground: boolean = false;
   private activeProbeSeq: number = 0;
   private activeProbeDeadlineMs: number = 0;
@@ -279,6 +280,7 @@ export class XopcRealtimeClient {
     const hiddenMs = this.backgroundedAt > 0 ? Date.now() - this.backgroundedAt : 0;
     const wasSuspended = this.suspendedFromBackground;
     this.backgroundedAt = 0;
+    this.foregroundResumedAtMs = Date.now();
     this.suspendedFromBackground = false;
     const reason: WakeupReason = (wasSuspended || hiddenMs >= LONG_BACKGROUND_AFTER_MS)
       ? 'application-active-long'
@@ -833,14 +835,18 @@ export class XopcRealtimeClient {
         if (generation !== this.generation || this.stopped) return;
         const current = Date.now();
         const foreground = gatewaySession.isForeground();
-        const activeTimeout = foreground ? this.foregroundTimeoutMs : this.backgroundTimeoutMs;
+        const inResumeGrace = foreground && this.foregroundResumedAtMs > this.lastReceived
+          && current - this.foregroundResumedAtMs < this.foregroundTimeoutMs;
+        const activeTimeout = (foreground && !inResumeGrace)
+          ? this.foregroundTimeoutMs
+          : Math.max(this.foregroundTimeoutMs, this.backgroundTimeoutMs);
         if (this.probeTimer === -1 && current - this.lastReceived > (this.ready ? activeTimeout : 10000)) {
           this.retry(generation);
           return;
         }
         if (this.ready) {
           const pingInterval = foreground ? 15000 : 25000;
-          if (foreground && this.probeTimer === -1 && this.lastPingSent > this.lastReceived
+          if (foreground && !inResumeGrace && this.probeTimer === -1 && this.lastPingSent > this.lastReceived
             && current - this.lastReceived >= 20000 && current - this.lastPingSent >= 5000) {
             this.probeRoute('application-active-probe');
           } else if (current - this.lastPingSent >= pingInterval) {

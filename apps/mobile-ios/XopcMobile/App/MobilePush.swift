@@ -133,7 +133,7 @@ private struct MobilePushResponse: Decodable {
                 requested.remove(scope)
                 enabled.remove(scope)
                 registration[scope] = nil
-            } catch { errors[scope] = AppLocalization.resolve("未能关闭通知，请检查 Gateway 连接后重试。") }
+            } catch { errors[scope] = AppLocalization.resolve("未能关闭通知，请检查电脑端连接后重试。") }
         }
     }
 
@@ -214,7 +214,7 @@ private struct MobilePushResponse: Decodable {
             enabled.remove(scope)
             registration[scope] = nil
             errors[scope] = "请在系统设置中允许通知。"
-        } catch { errors[scope] = "未能同步通知权限，请检查 Gateway 连接后重试。" }
+        } catch { errors[scope] = "未能同步通知权限，请检查电脑端连接后重试。" }
     }
 
     func enqueue(_ route: String) {

@@ -214,6 +214,10 @@ export class XopcChatViewModel {
     const previous = this.connection;
     this.connection = state;
     if (state === 'connecting' || state === 'reconnecting' || state === 'network_offline') {
+      if (typeof gatewaySession.isForeground === 'function' && !gatewaySession.isForeground()) {
+        this.clearConnectionNotice();
+        return;
+      }
       if (previous === 'network_offline' && state === 'reconnecting' && this.connectionNotice) {
         this.showConnectionProgress();
       } else if (!this.connectionNotice && this.connectionNoticeTimer === -1) {

@@ -19,7 +19,7 @@ struct NoteAudioPlayerView: View {
             HStack(spacing: 10) {
                 Group {
                     if isLoading {
-                        ProgressView().controlSize(.small)
+                        ProgressView().controlSize(.small).tint(mobileTheme.action)
                     } else {
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                             .font(.subheadline.weight(.semibold))

@@ -80,7 +80,7 @@ export struct XopcBrowserVaultSettingsView {
         this.permissionDenied = true;
         this.errorText = '当前设备暂未开启全局密码本管理权限，接管网页时仍可正常安全填入与保存账号。';
       } else {
-        this.errorText = '无法连接网关加载密码本，请检查网络后重试。';
+        this.errorText = '暂时连不上电脑端，请检查网络后重试。';
       }
     } finally {
       this.loading = false;

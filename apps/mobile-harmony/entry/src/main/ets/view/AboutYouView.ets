@@ -645,7 +645,7 @@ export struct XopcAboutYouView {
         .backgroundColor(this.colors.input).fontColor(this.colors.foreground)
         .onChange((val: string): void => { this.entryText = val; })
       Row({ space: 12 }) {
-        Text('置顶（永不衰减）').fontSize(14).fontColor(this.colors.foreground).layoutWeight(1)
+        Text('置顶（长期记住）').fontSize(14).fontColor(this.colors.foreground).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.entryPinned })
           .onChange((val: boolean): void => { this.entryPinned = val; })
       }.width('100%')

@@ -473,6 +473,9 @@ export struct XopcCapabilityPanelView {
         Row({ space: 12 }) {
           Text(field.label).layoutWeight(1).fontColor(this.colors.foreground)
           Toggle({ type: ToggleType.Switch, isOn: this.values.get(field.id) === 'true' })
+            .selectedColor(this.colors.accent)
+            .switchPointColor(this.colors.onAccent)
+            .switchStyle({ unselectedColor: this.colors.active })
             .accessibilityText(field.label).enabled(!this.busy)
             .onChange((enabled: boolean): void => { this.set(field.id, String(enabled)); })
         }.width('100%').padding(12).backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
