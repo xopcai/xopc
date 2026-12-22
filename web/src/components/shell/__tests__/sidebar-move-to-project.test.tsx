@@ -230,8 +230,8 @@ describe('sidebar move conversation to project', () => {
     const inboxSession = makeSession({ key: 'sess-inbox', name: 'Unbound Chat' });
     const boundSession = makeSession({ key: 'sess-bound', name: 'Bound Chat', projectId: projectA.id });
 
-    const projects = Promise.withResolvers<Awaited<ReturnType<typeof fetchProjects>>>();
-    vi.mocked(fetchProjects).mockReturnValue(projects.promise);
+    let resolveProjects!: (response: Awaited<ReturnType<typeof fetchProjects>>) => void;
+    vi.mocked(fetchProjects).mockReturnValue(new Promise((resolve) => { resolveProjects = resolve; }));
     vi.mocked(fetchSidebarChatList).mockResolvedValue({
       ok: true,
       projects: {
@@ -274,7 +274,7 @@ describe('sidebar move conversation to project', () => {
       moveMenuItem!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     });
     await act(async () => {
-      projects.resolve({ ok: true, items: [projectA, projectB], total: 2 });
+      resolveProjects({ ok: true, items: [projectA, projectB], total: 2 });
     });
 
     const betaOption = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
