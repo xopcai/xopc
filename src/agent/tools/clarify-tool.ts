@@ -5,30 +5,30 @@ import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 
 const ChoiceSchema = Type.Object({
   id: Type.String(),
-  label: Type.String({ description: 'Short, scannable option title (aim for 2–10 characters / 1–4 words).' }),
-  description: Type.Optional(Type.String({ description: 'Optional 1-phrase trade-off or detail (<= 25 chars). Omit when the label is already clear.' })),
+  label: Type.String(),
+  description: Type.Optional(Type.String()),
 }, { additionalProperties: false });
 const QuestionSchema = Type.Union([
   Type.Object({
     id: Type.String(),
-    header: Type.String({ description: 'Short 1–3 word topic tag (2–6 Chinese chars) for step navigation.' }),
-    question: Type.String({ description: 'One direct, concise question (<= 35 Chinese chars / <= 18 words). Do not list options in the question.' }),
+    header: Type.String(),
+    question: Type.String(),
     type: Type.Literal('text'),
   }, { additionalProperties: false }),
   Type.Object({
     id: Type.String(),
-    header: Type.String({ description: 'Short 1–3 word topic tag (2–6 Chinese chars) for step navigation.' }),
-    question: Type.String({ description: 'One direct, concise question (<= 35 Chinese chars / <= 18 words). Do not repeat choices inside the question.' }),
+    header: Type.String(),
+    question: Type.String(),
     type: Type.Literal('single_choice'),
-    choices: Type.Array(ChoiceSchema, { minItems: 2, maxItems: 10, description: 'Prefer 2–4 distinct choices. Do not include an "Other/Custom" choice; the UI provides custom input natively.' }),
+    choices: Type.Array(ChoiceSchema, { minItems: 2, maxItems: 10 }),
     recommendedChoiceId: Type.Optional(Type.String()),
   }, { additionalProperties: false }),
   Type.Object({
     id: Type.String(),
-    header: Type.String({ description: 'Short 1–3 word topic tag (2–6 Chinese chars) for step navigation.' }),
-    question: Type.String({ description: 'One direct, concise question (<= 35 Chinese chars / <= 18 words). Do not repeat choices inside the question.' }),
+    header: Type.String(),
+    question: Type.String(),
     type: Type.Literal('multi_choice'),
-    choices: Type.Array(ChoiceSchema, { minItems: 2, maxItems: 10, description: '2–10 non-exclusive choices the user can toggle together before submitting. Do not include an "Other/Custom" choice; the UI provides custom input natively.' }),
+    choices: Type.Array(ChoiceSchema, { minItems: 2, maxItems: 10 }),
     recommendedChoiceIds: Type.Optional(Type.Array(Type.String(), { minItems: 1, maxItems: 10 })),
   }, { additionalProperties: false }),
 ]);
@@ -110,6 +110,7 @@ export function createClarifyTool(deps: ClarifyToolDeps): AgentTool {
       '- Keep each question to one crisp sentence (aim for <= 35 Chinese chars or <= 18 words); never repeat options inside the question\n' +
       '- Use 2–4 distinct, mutually exclusive decision choices for `single_choice`; use schemaVersion=2 `multi_choice` whenever the user should be able to pick multiple non-exclusive items at once (e.g. selecting data sources, sections, or targets); keep labels short (2–10 chars / 1–4 words)\n' +
       '- Never fabricate pseudo-choices that merely ask the user to type information (e.g. "Provide path" vs "Share scope"); when free-form input is needed, use a schemaVersion=2 `text` question and pair it with a separate `single_choice` question for real decision branches\n' +
+      '- Use a 1–3 word topic header (2–6 Chinese characters) for each question in schemaVersion=2\n' +
       '- Add choice descriptions only when the label alone is ambiguous (<= 1 short phrase)\n' +
       '- Never include an "Other / Custom" choice — the UI natively provides custom input\n' +
       '- Set recommendedChoiceId when one option is clearly the best default\n' +

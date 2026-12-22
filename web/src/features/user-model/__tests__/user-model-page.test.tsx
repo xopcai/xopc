@@ -187,7 +187,7 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
     container.remove();
   });
 
-  it('renders dual-pane Modified Option A with AI portrait, quick-correction box, card view, and 1-click Markdown toggle', async () => {
+  it('renders memory cards and opens the Markdown source from the visual editor', async () => {
     await act(async () => {
       root.render(
         <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
@@ -204,11 +204,14 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
     expect(container.textContent).toContain('技术讨论先给结论再给代码');
     expect(container.textContent).toContain('xopc 项目');
 
-    const mdBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('Markdown 源码'));
-    expect(mdBtn).toBeTruthy();
-    await act(async () => {
-      mdBtn!.click();
-    });
+    const editButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === '编辑原文');
+    expect(editButton).toBeTruthy();
+    await act(async () => { editButton!.click(); });
+    await flush();
+
+    const markdownButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Markdown');
+    expect(markdownButton).toBeTruthy();
+    await act(async () => { markdownButton!.click(); });
     await flush();
     const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown source editor"]');
     expect(textarea?.value).toContain('id: profile');
@@ -227,7 +230,7 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
     await flush();
 
     // Switch to Visual Editor: frontmatter is hidden from the visual body.
-    const visualBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('可视化编辑'));
+    const visualBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '编辑原文');
     expect(visualBtn).toBeTruthy();
     await act(async () => { visualBtn!.click(); });
     await flush();
@@ -246,7 +249,7 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
       visualEditor!.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    const mdBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('Markdown 源码'));
+    const mdBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Markdown');
     await act(async () => { mdBtn!.click(); });
     await flush();
 
@@ -301,6 +304,7 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
     const execCommandDescriptor = Object.getOwnPropertyDescriptor(document, 'execCommand');
     const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const electronApiDescriptor = Object.getOwnPropertyDescriptor(window, 'electronAPI');
+    const previousMode = useSettingsModeStore.getState().mode;
     const electronWriteText = vi.fn().mockResolvedValue(true);
 
     Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false });
@@ -314,10 +318,11 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
     });
 
     try {
+      useSettingsModeStore.getState().setMode('advanced');
       await act(async () => {
         root.render(
           <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-            <MemoryRouter initialEntries={['/user-model']}>
+            <MemoryRouter initialEntries={['/user-model?pane=settings']}>
               <UserModelPage />
             </MemoryRouter>
           </SWRConfig>,
@@ -335,8 +340,9 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
       await flush();
 
       expect(electronWriteText).toHaveBeenCalledWith('/Users/tester/.xopc/memory');
-      expect(container.textContent).toContain('已复制目录路径');
+      expect(container.textContent).toContain('已复制路径');
     } finally {
+      useSettingsModeStore.getState().setMode(previousMode);
       if (execCommandDescriptor) Object.defineProperty(document, 'execCommand', execCommandDescriptor);
       else Reflect.deleteProperty(document, 'execCommand');
       if (clipboardDescriptor) Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);

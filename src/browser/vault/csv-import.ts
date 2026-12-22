@@ -1,5 +1,6 @@
+import { browserVaultOrigin } from '@xopcai/gateway-contract';
+
 import { parseTotpSecret } from './totp.js';
-import { normalizeVaultOrigin } from './browser-vault.js';
 
 export interface ParsedCsvVaultRow {
   origin: string;
@@ -65,10 +66,8 @@ export function parsePasswordManagerCsv(rawCsv: string): CsvVaultParseResult {
       continue;
     }
 
-    let origin: string;
-    try {
-      origin = normalizeVaultOrigin(rawUrl);
-    } catch {
+    const origin = browserVaultOrigin(rawUrl, true);
+    if (!origin) {
       skipped.invalidUrl += 1;
       continue;
     }

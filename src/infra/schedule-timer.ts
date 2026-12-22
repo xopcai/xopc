@@ -1,4 +1,4 @@
-import { timerDelayUntil } from '../automations/domain/schedule.js';
+import { timerDelayUntil } from './schedule-rule.js';
 
 type TimerHandle = ReturnType<typeof setTimeout> & { unref?: () => void };
 
