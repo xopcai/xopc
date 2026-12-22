@@ -3,13 +3,26 @@ import SwiftUI
 extension AgentSummary {
     // swiftlint:disable:next large_tuple
     private static let builtIns: [String: (names: [String], descriptions: [String], label: String)] = [
-        "main": (["Main", "Assistant", "Smart Assistant", "General agent", "通用助手", "通用智能体"], ["General assistant", "General-purpose personal assistant.",
-                                               "Your personal intelligent assistant for answering questions, handling everyday tasks, and chatting with you anytime."], "assistant"),
+        "main": (
+            ["Main", "Assistant", "Smart Assistant", "General agent", "通用助手", "通用智能体"],
+            [
+                "General assistant",
+                "General-purpose personal assistant.",
+                "Your personal intelligent assistant for answering questions, handling everyday tasks, and chatting with you anytime."
+            ],
+            "assistant"
+        ),
         "conductor": (["Conductor"], ["Talks with the user, delegates complex work to specialist Agents, and delivers verified results.",
                                       "User-facing coordination Agent for task planning, delegation, progress, verification, and reporting to the user."], "conductor"),
         "task-router": (["Task Router"], ["Selects one suitable specialist for a delegated task."], "task_router"),
-        "coder": (["Coder", "Coding Expert", "Coding agent", "编程助手", "编程智能体", "编程专家"], ["Software development, debugging, refactoring, and tests.",
-                                               "Software engineering agent for repository understanding, implementation, debugging, refactoring, tests, and review."], "coding"),
+        "coder": (
+            ["Coder", "Coding Expert", "Coding agent", "编程助手", "编程智能体", "编程专家"],
+            [
+                "Software development, debugging, refactoring, and tests.",
+                "Software engineering agent for repository understanding, implementation, debugging, refactoring, tests, and review."
+            ],
+            "coding"
+        ),
         "writer": (["Writer", "Writing Assistant"], ["Drafting, editing, rewriting, and audience-aware content."], "writing"),
         "researcher": (["Researcher", "Research Assistant"], ["Deep research, source comparison, and fact synthesis."], "research"),
         "data-analyst": (["Data Analyst"], ["Data cleaning, analysis, visualization, and reproducible reports."], "data"),
