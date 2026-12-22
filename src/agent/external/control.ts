@@ -182,7 +182,7 @@ export async function rollbackExternalSession(
     if (hasActiveExternalTurn(conversationId)) {
       throw new ExternalRollbackNotAppliedError(`Cannot roll back while ${driver.label} is running in this session.`);
     }
-    await driver.rollbackSession({
+    const result = await driver.rollbackSession({
       conversationId,
       execution: agent.execution,
       cwd: identity.cwd,
@@ -191,7 +191,16 @@ export async function rollbackExternalSession(
       numTurns: Math.max(1, Math.trunc(numTurns)),
       signal: options?.signal,
     });
-    clearExternalSessionLastInputEntry(identity.transcriptId);
+    if (result.nativeSessionId && result.nativeSessionId !== binding.nativeSessionId) {
+      bindExternalSession(identity, {
+        nativeSessionId: result.nativeSessionId,
+        inputEntryId: null,
+        resumeCursor: result.resumeCursor,
+        allowSessionRotation: true,
+      });
+    } else {
+      clearExternalSessionLastInputEntry(identity.transcriptId);
+    }
   }
   return true;
 }

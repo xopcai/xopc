@@ -532,6 +532,129 @@ function buildCodexTurnInput(
   return items;
 }
 
+function isCodexUnknownMethodError(error: unknown, method: string): boolean {
+  if (!(error instanceof CodexRpcError)) return false;
+  if (error.code === -32601) return true;
+  const escaped = method.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`unknown variant [\`'"]?${escaped}[\`'"]?|unknown method|method not found`, 'i').test(error.message);
+}
+
+function isCodexRevertRequiresPaginatedError(error: unknown): boolean {
+  return error instanceof CodexRpcError && /only supports paginated threads/i.test(error.message);
+}
+
+function extractCodexTurnIds(rawTurns: unknown): string[] {
+  if (!Array.isArray(rawTurns)) return [];
+  const ids: string[] = [];
+  for (const rawTurn of rawTurns) {
+    const id = text(record(rawTurn)?.id).trim();
+    if (id) ids.push(id);
+  }
+  return ids;
+}
+
+async function listRecentCodexTurnIdsDesc(
+  server: CodexAppServer,
+  threadId: string,
+  count: number,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const turnIds: string[] = [];
+  let cursor: string | undefined;
+  const seenCursors = new Set<string>();
+  const maxPages = Math.max(4, Math.ceil(count / 50) + 2);
+  for (let page = 0; page < maxPages && turnIds.length < count; page += 1) {
+    const remaining = count - turnIds.length;
+    const response = await server.request('thread/turns/list', {
+      threadId,
+      limit: Math.min(Math.max(remaining, 1), 100),
+      sortDirection: 'desc',
+      itemsView: 'notLoaded',
+      ...(cursor ? { cursor } : {}),
+    }, signal);
+    const pageIds = extractCodexTurnIds(response.data);
+    for (const id of pageIds) {
+      if (!turnIds.includes(id)) turnIds.push(id);
+      if (turnIds.length >= count) break;
+    }
+    const nextCursor = text(response.nextCursor).trim();
+    if (!nextCursor || seenCursors.has(nextCursor) || pageIds.length === 0) break;
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+  return turnIds;
+}
+
+async function resolveCodexRollbackBeforeTurnId(params: {
+  server: CodexAppServer;
+  threadId: string;
+  resumed: CodexRecord;
+  historyMode: string;
+  numTurns: number;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const { server, threadId, resumed, historyMode, numTurns, signal } = params;
+  const resumedTurnIds = extractCodexTurnIds(record(resumed.thread)?.turns);
+
+  if (historyMode === 'paginated' || resumedTurnIds.length === 0) {
+    try {
+      const descTurnIds = await listRecentCodexTurnIdsDesc(server, threadId, numTurns, signal);
+      if (descTurnIds.length >= numTurns) {
+        return descTurnIds[numTurns - 1]!;
+      }
+      if (descTurnIds.length > 0 && resumedTurnIds.length < numTurns) {
+        throw new ExternalRollbackNotAppliedError('Codex thread does not have enough turns to roll back.');
+      }
+    } catch (error) {
+      if (error instanceof ExternalRollbackNotAppliedError) throw error;
+      if (!(error instanceof CodexRpcError)) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new ExternalRollbackNotAppliedError(message, { cause: error });
+      }
+    }
+  }
+
+  if (resumedTurnIds.length === 0) {
+    throw new ExternalRollbackNotAppliedError('Codex thread has no turns to roll back.');
+  }
+  if (resumedTurnIds.length < numTurns) {
+    throw new ExternalRollbackNotAppliedError('Codex thread does not have enough turns to roll back.');
+  }
+  return resumedTurnIds[resumedTurnIds.length - numTurns]!;
+}
+
+async function forkCodexThreadBeforeTurn(params: {
+  server: CodexAppServer;
+  context: ExternalSessionControlContext;
+  beforeTurnId: string;
+  signal?: AbortSignal;
+}): Promise<{ rolledBack: boolean; nativeSessionId: string }> {
+  const { server, context, beforeTurnId, signal } = params;
+  let forked: CodexRecord;
+  try {
+    forked = await server.request('thread/fork', {
+      threadId: context.nativeSessionId,
+      cwd: context.cwd,
+      beforeTurnId,
+      ephemeral: false,
+      ...(context.instructions ? { developerInstructions: context.instructions } : {}),
+    }, signal);
+  } catch (error) {
+    // thread/fork never mutates the existing bound thread, so any failure leaves rollback unapplied.
+    const message = error instanceof Error ? error.message : String(error);
+    throw new ExternalRollbackNotAppliedError(message, { cause: error });
+  }
+  const newThreadId = text(record(forked.thread)?.id).trim();
+  if (!newThreadId) {
+    throw new ExternalRollbackNotAppliedError('Codex did not return a forked thread ID during rollback.');
+  }
+  log.info(
+    { conversationId: context.conversationId, previousThreadId: context.nativeSessionId, threadId: newThreadId, beforeTurnId },
+    `Rolled back legacy Codex thread ${context.nativeSessionId} via thread/fork to ${newThreadId}`,
+  );
+  return { rolledBack: true, nativeSessionId: newThreadId };
+}
+
 export const codexExternalDriver: ExternalAgentDriver = {
   kind: 'codex',
   label: 'Codex',
@@ -1412,7 +1535,7 @@ export const codexExternalDriver: ExternalAgentDriver = {
 
   async rollbackSession(
     context: ExternalSessionControlContext & { numTurns: number },
-  ): Promise<{ rolledBack: boolean }> {
+  ): Promise<{ rolledBack: boolean; nativeSessionId?: string; resumeCursor?: string }> {
     const codexConfig = codexOptionsFromExecution(context.execution);
     const abortController = new AbortController();
     const signal = context.signal ? AbortSignal.any([context.signal, abortController.signal]) : abortController.signal;
@@ -1433,13 +1556,14 @@ export const codexExternalDriver: ExternalAgentDriver = {
       throw new ExternalRollbackNotAppliedError(message, { cause: error });
     }
     try {
+      let resumed: CodexRecord;
       try {
         await server.request('initialize', {
           clientInfo: { name: 'xopc', title: 'xopc', version: '1' },
           capabilities: { experimentalApi: true },
         }, signal);
         server.notify('initialized');
-        await resumeCodexThreadWithRetry({
+        resumed = await resumeCodexThreadWithRetry({
           server,
           conversationId: context.conversationId,
           threadId: context.nativeSessionId,
@@ -1456,18 +1580,75 @@ export const codexExternalDriver: ExternalAgentDriver = {
         const message = error instanceof Error ? error.message : String(error);
         throw new ExternalRollbackNotAppliedError(message, { cause: error });
       }
+      const requestedTurns = Math.max(1, Math.trunc(context.numTurns));
+      const historyMode = text(record(resumed.thread)?.historyMode).trim();
+
+      if (historyMode === 'paginated') {
+        const beforeTurnId = await resolveCodexRollbackBeforeTurnId({
+          server,
+          threadId: context.nativeSessionId,
+          resumed,
+          historyMode,
+          numTurns: requestedTurns,
+          signal,
+        });
+        try {
+          await server.request('thread/revert', {
+            threadId: context.nativeSessionId,
+            beforeTurnId,
+          }, signal);
+          return { rolledBack: true };
+        } catch (error) {
+          if (isCodexUnknownMethodError(error, 'thread/revert')) {
+            try {
+              await server.request('thread/rollback', {
+                threadId: context.nativeSessionId,
+                numTurns: requestedTurns,
+              }, signal);
+              return { rolledBack: true };
+            } catch (rollbackError) {
+              if (isCodexUnknownMethodError(rollbackError, 'thread/rollback')) {
+                return await forkCodexThreadBeforeTurn({ server, context, beforeTurnId, signal });
+              }
+              if (rollbackError instanceof CodexRpcError) {
+                throw new ExternalRollbackNotAppliedError(rollbackError.message, { cause: rollbackError });
+              }
+              throw rollbackError;
+            }
+          }
+          if (isCodexRevertRequiresPaginatedError(error)) {
+            return await forkCodexThreadBeforeTurn({ server, context, beforeTurnId, signal });
+          }
+          if (error instanceof CodexRpcError) {
+            throw new ExternalRollbackNotAppliedError(error.message, { cause: error });
+          }
+          throw error;
+        }
+      }
+
       try {
         await server.request('thread/rollback', {
           threadId: context.nativeSessionId,
-          numTurns: Math.max(1, Math.trunc(context.numTurns)),
+          numTurns: requestedTurns,
         }, signal);
+        return { rolledBack: true };
       } catch (error) {
+        if (isCodexUnknownMethodError(error, 'thread/rollback')) {
+          const beforeTurnId = await resolveCodexRollbackBeforeTurnId({
+            server,
+            threadId: context.nativeSessionId,
+            resumed,
+            historyMode,
+            numTurns: requestedTurns,
+            signal,
+          });
+          return await forkCodexThreadBeforeTurn({ server, context, beforeTurnId, signal });
+        }
         if (error instanceof CodexRpcError) {
           throw new ExternalRollbackNotAppliedError(error.message, { cause: error });
         }
         throw error;
       }
-      return { rolledBack: true };
     } finally {
       clearTimeout(timer);
       await server.close(false);

@@ -1407,3 +1407,181 @@ it('emits tool_execution_update with enriched args when external tool args arriv
     args: { path: 'src/main.ts' },
   });
 });
+
+it('rolls back paginated Codex threads via thread/revert and falls back to thread/rollback on older servers', async () => {
+  const { CodexRpcError } = await import('../drivers/codex/app-server.js');
+  root = mkdtempSync(join(tmpdir(), 'xopc-codex-revert-paginated-'));
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  initializeTestAgentCatalog({
+    defaults: {
+      models: { chat: { primary: 'openai/gpt-5', fallbacks: [] }, intents: {} },
+      skills: { mode: 'all-enabled', exclude: [] },
+      tools: {},
+      runtime: {},
+    },
+    agents: [
+      { id: 'main', enabled: true, profile: { name: 'Main' } },
+      { id: 'codex-rev', enabled: true, execution: { kind: 'codex' }, profile: { name: 'Codex Revert' } },
+    ],
+  });
+  const project = new ProjectStore().create({ name: 'Codex Revert', workspaceRoot: root });
+  const session = createConversation({ agentId: 'codex-rev', projectId: project.id }, root);
+
+  await Array.fromAsync(runExternalProjectTurn({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    agentId: 'codex-rev',
+    execution: { kind: 'codex' },
+    runId: 'turn-1',
+    content: 'First turn',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  }));
+  await disposeAllPooledExternalSessions(true);
+  requests.mockClear();
+
+  // 1. Codex 0.179+ paginated thread: resolves beforeTurnId via thread/turns/list (desc) and calls thread/revert.
+  onRequestOverride.fn = (method, params) => {
+    if (method === 'thread/resume') {
+      return { thread: { id: 'native-thread', historyMode: 'paginated', turns: [] } };
+    }
+    if (method === 'thread/turns/list') {
+      if (!params.cursor) {
+        return { data: [{ id: 'codex-turn-3' }], nextCursor: 'cursor-page-2' };
+      }
+      return { data: [{ id: 'codex-turn-2' }, { id: 'codex-turn-1' }], nextCursor: null };
+    }
+    if (method === 'thread/revert') {
+      return { thread: { id: 'native-thread', historyMode: 'paginated', turns: [] }, turnsBackwardsCursor: null };
+    }
+    return undefined;
+  };
+
+  expect(await rollbackExternalSession(session.key, 2)).toBe(true);
+  expect(requests).toHaveBeenCalledWith('thread/revert', {
+    threadId: 'native-thread',
+    beforeTurnId: 'codex-turn-2',
+  });
+  expect(requests).not.toHaveBeenCalledWith('thread/rollback', expect.anything());
+  const bindingAfterRevert = readExternalSessionBinding({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    runtimeKind: 'codex',
+    agentId: 'codex-rev',
+    cwd: realpathSync(root),
+  });
+  expect(bindingAfterRevert?.nativeSessionId).toBe('native-thread');
+
+  // 2. Older Codex with paginated historyMode but without thread/revert falls back to thread/rollback.
+  requests.mockClear();
+  onRequestOverride.fn = (method) => {
+    if (method === 'thread/resume') {
+      return { thread: { id: 'native-thread', historyMode: 'paginated', turns: [{ id: 'codex-turn-1' }] } };
+    }
+    if (method === 'thread/turns/list') {
+      return { data: [{ id: 'codex-turn-1' }], nextCursor: null };
+    }
+    if (method === 'thread/revert') {
+      throw new CodexRpcError('Invalid request: unknown variant `thread/revert`, expected one of `initialize`', -32600);
+    }
+    return undefined;
+  };
+
+  expect(await rollbackExternalSession(session.key, 1)).toBe(true);
+  expect(requests).toHaveBeenCalledWith('thread/revert', {
+    threadId: 'native-thread',
+    beforeTurnId: 'codex-turn-1',
+  });
+  expect(requests).toHaveBeenCalledWith('thread/rollback', {
+    threadId: 'native-thread',
+    numTurns: 1,
+  });
+});
+
+it('falls back to thread/fork with beforeTurnId and rotates binding when legacy Codex thread hits removed thread/rollback', async () => {
+  const { isExternalRollbackNotAppliedError } = await import('../index.js');
+  const { CodexRpcError } = await import('../drivers/codex/app-server.js');
+  root = mkdtempSync(join(tmpdir(), 'xopc-codex-legacy-fork-rollback-'));
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  initializeTestAgentCatalog({
+    defaults: {
+      models: { chat: { primary: 'openai/gpt-5', fallbacks: [] }, intents: {} },
+      skills: { mode: 'all-enabled', exclude: [] },
+      tools: {},
+      runtime: {},
+    },
+    agents: [
+      { id: 'main', enabled: true, profile: { name: 'Main' } },
+      { id: 'codex-leg', enabled: true, execution: { kind: 'codex' }, profile: { name: 'Codex Legacy' } },
+    ],
+  });
+  const project = new ProjectStore().create({ name: 'Codex Legacy', workspaceRoot: root });
+  const session = createConversation({ agentId: 'codex-leg', projectId: project.id }, root);
+
+  await Array.fromAsync(runExternalProjectTurn({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    agentId: 'codex-leg',
+    execution: { kind: 'codex' },
+    runId: 'legacy-turn-1',
+    content: 'Legacy turn',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  }));
+  await disposeAllPooledExternalSessions(true);
+  requests.mockClear();
+
+  // 1. Legacy thread on Codex 0.179+ where thread/rollback was removed: falls back to thread/fork(beforeTurnId).
+  onRequestOverride.fn = (method) => {
+    if (method === 'thread/resume') {
+      return {
+        thread: {
+          id: 'native-thread',
+          historyMode: 'legacy',
+          turns: [{ id: 'legacy-t1' }, { id: 'legacy-t2' }],
+        },
+      };
+    }
+    if (method === 'thread/rollback') {
+      throw new CodexRpcError('Invalid request: unknown variant `thread/rollback`, expected one of `initialize`', -32600);
+    }
+    if (method === 'thread/fork') {
+      return { thread: { id: 'forked-after-rollback-1', turns: [{ id: 'legacy-t1' }] } };
+    }
+    return undefined;
+  };
+
+  expect(await rollbackExternalSession(session.key, 1)).toBe(true);
+  expect(requests).toHaveBeenCalledWith('thread/fork', expect.objectContaining({
+    threadId: 'native-thread',
+    beforeTurnId: 'legacy-t2',
+    ephemeral: false,
+  }));
+  const rotatedBinding = readExternalSessionBinding({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    runtimeKind: 'codex',
+    agentId: 'codex-leg',
+    cwd: realpathSync(root),
+  });
+  expect(rotatedBinding?.nativeSessionId).toBe('forked-after-rollback-1');
+
+  // 2. When no turns exist to roll back on a paginated thread, throws ExternalRollbackNotAppliedError.
+  requests.mockClear();
+  onRequestOverride.fn = (method) => {
+    if (method === 'thread/resume') {
+      return { thread: { id: 'forked-after-rollback-1', historyMode: 'paginated', turns: [] } };
+    }
+    if (method === 'thread/turns/list') {
+      return { data: [], nextCursor: null };
+    }
+    return undefined;
+  };
+  let caught: unknown;
+  try {
+    await rollbackExternalSession(session.key, 1);
+  } catch (err) {
+    caught = err;
+  }
+  expect(isExternalRollbackNotAppliedError(caught)).toBe(true);
+});
