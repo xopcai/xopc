@@ -212,21 +212,6 @@ export async function readWorkspaceFile(
   return { content: await response.text(), path: resource.relativePath, mtimeMs: resource.modifiedAt, revision: response.headers.get('ETag') ?? resource.revision, fileId: resource.id };
 }
 
-export async function readWorkspaceFileBase64(
-  path: string,
-  options?: WorkspaceEditorRequestOptions,
-): Promise<{ contentBase64: string; path: string; mtimeMs?: number; revision: string }> {
-  const resource = await resolveResource(path, options);
-  const response = await apiFetch(apiUrl(`/api/files/${encodeURIComponent(resource.id)}/content`));
-  if (!response.ok) throw await readApiError(response);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  let binary = '';
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-  }
-  return { contentBase64: btoa(binary), path: resource.relativePath, mtimeMs: resource.modifiedAt, revision: resource.revision };
-}
-
 export async function resolveWorkspaceFileReference(
   path: string,
   options?: WorkspaceEditorRequestOptions,

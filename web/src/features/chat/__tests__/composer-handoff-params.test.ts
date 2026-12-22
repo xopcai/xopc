@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildComposerDraftSeed,
-  newChatAutoSendHref,
   newChatHrefForProject,
   projectIntentForNewChatHandoff,
   searchParamsForComposerHandoff,
@@ -17,16 +16,6 @@ describe('composer handoff params', () => {
 
   it('keeps the draft when the skill id is invalid', () => {
     expect(buildComposerDraftSeed('invalid skill', 'Keep this request')).toBe('Keep this request');
-  });
-
-  it('builds a trimmed new-chat handoff that sends immediately', () => {
-    expect(newChatAutoSendHref('  Summarize this & suggest next steps  '))
-      .toBe('/chat/new?draft=Summarize+this+%26+suggest+next+steps&autoSend=1');
-    expect(newChatAutoSendHref('   ')).toBeNull();
-    expect(newChatAutoSendHref('  ', 'payload-1'))
-      .toBe('/chat/new?autoSend=1&attachmentsHandoff=payload-1');
-    expect(newChatAutoSendHref('Start from workbench', undefined, { projectScope: 'none' }))
-      .toBe('/chat/new?draft=Start+from+workbench&autoSend=1&projectScope=none');
   });
 
   it('keeps the skill discovery scene without enabling automatic sending', () => {
@@ -63,11 +52,5 @@ describe('composer handoff params', () => {
     expect(projectIntentForNewChatHandoff('')).toEqual({ kind: 'remember-last' });
     expect(newChatHrefForProject('project-1')).toBe('/chat/new?projectId=project-1');
     expect(newChatHrefForProject(null)).toBe('/chat/new?projectScope=none');
-  });
-
-  it('preserves an immediate-send attachment payload while resolving a new chat route', () => {
-    expect(
-      searchParamsForComposerHandoff('?attachmentsHandoff=payload-1&autoSend=1&projectId=project-1'),
-    ).toBe('?autoSend=1&attachmentsHandoff=payload-1');
   });
 });

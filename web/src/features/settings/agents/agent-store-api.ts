@@ -180,12 +180,3 @@ export async function upgradeStoreAgent(agentId: string, version?: string, local
   if (res.ok === false) throw new Error(res.error?.message ?? 'Failed to upgrade store agent');
   await revalidateAgentCaches();
 }
-
-export async function removeStoreAgent(agentId: string): Promise<void> {
-  const res = await fetchJson<{ ok?: boolean; error?: { message?: string } }>(
-    apiUrl(`/api/agents/${encodeURIComponent(agentId)}/store`),
-    { method: 'DELETE' },
-  );
-  if (res.ok === false) throw new Error(res.error?.message ?? 'Failed to uninstall store agent');
-  await revalidateAgentCaches();
-}

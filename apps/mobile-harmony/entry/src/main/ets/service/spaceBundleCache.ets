@@ -240,13 +240,6 @@ export function clearSpaceBundleMemoryCache(): void {
   syncMimeIndexCache.clear();
 }
 
-export async function clearAllSpaceBundles(context: common.Context): Promise<void> {
-  syncMimeIndexCache.clear();
-  if (!context.filesDir) return;
-  await fs.rmdir(context.filesDir + '/xopc-space-bundles').catch((): void => {});
-  await fs.rmdir(context.filesDir + '/xopc-space-grants').catch((): void => {});
-}
-
 export function readHarmonySpaceAssetSync(
   context: common.UIAbilityContext,
   scope: string,

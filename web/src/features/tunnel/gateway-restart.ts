@@ -21,30 +21,3 @@ export async function restartGatewayAfterConfigChange(): Promise<{ ok: boolean; 
   }
   return { ok: true };
 }
-
-export async function waitForGatewayApiReady(
-  conversationId: string,
-  params: { timeoutMs?: number; intervalMs?: number } = {},
-): Promise<boolean> {
-  const timeoutMs = params.timeoutMs ?? 90_000;
-  const intervalMs = params.intervalMs ?? 500;
-  if (!conversationId) throw new Error('Gateway session is unavailable');
-  const deadline = Date.now() + timeoutMs;
-
-  const pollOnce = async (): Promise<boolean> => {
-    if (Date.now() >= deadline) return false;
-    try {
-      const res = await fetch(apiUrl('/api/status'), {
-        credentials: 'same-origin',
-        redirect: 'error',
-      });
-      if (res.ok) return true;
-    } catch {
-      /* retry */
-    }
-    await new Promise((r) => setTimeout(r, intervalMs));
-    return pollOnce();
-  };
-
-  return pollOnce();
-}

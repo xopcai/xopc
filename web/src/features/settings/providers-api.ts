@@ -138,21 +138,3 @@ export async function revealProviderApiKey(providerId: string): Promise<RevealPr
   }
   return data.payload;
 }
-
-export type TestApiKeyResolutionPayload = {
-  type: 'literal' | 'env' | 'command';
-  resolved?: string;
-  error?: string;
-};
-
-export async function testProviderKeyResolution(value: string): Promise<TestApiKeyResolutionPayload> {
-  const data = await fetchJson<{ ok?: boolean; payload?: TestApiKeyResolutionPayload }>(
-    apiUrl('/api/models-json/test-api-key'),
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ value }),
-    },
-  );
-  return data.payload ?? { type: 'literal', error: 'No response' };
-}

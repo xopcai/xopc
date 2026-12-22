@@ -1,26 +1,14 @@
 {
   "capabilitiesHub": {
-    "tabSkills": "Skills",
-    "tabConnectors": "Connections",
-    "tabExtensions": "Plugins",
     "moreActions": "More actions",
     "discoverLoading": "Loading capabilities…",
     "searchPlaceholder": "Search skills, connections, and plugins",
     "searchLabel": "Search capabilities",
-    "filterAria": "Filter by capability type",
     "filterAll": "All",
     "partialResults": "Some sources are unavailable. Showing the remaining results.",
     "loadFailed": "Could not load the capability catalog.",
     "emptyTitle": "No matching capabilities",
-    "emptyBody": "Try a different search or filter.",
-    "statusAvailable": "Available",
-    "statusInstalled": "Installed",
-    "statusAttention": "Needs attention",
-    "kindSkill": "Skill",
-    "kindConnector": "Connection",
-    "kindExtension": "Plugin",
     "viewAction": "View",
-    "manageAction": "Manage",
     "noDescription": "No description"
   }
 }

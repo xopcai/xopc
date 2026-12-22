@@ -104,19 +104,6 @@ internal fun rememberTaskChatNavigation(connection: ConnectionUiState): TaskChat
   return navigation
 }
 
-@Composable
-internal fun TaskConversationChrome(connection: ConnectionUiState, navigation: TaskChatNavigation,
-  onConversation: (String) -> Unit, onTab: (HomeTab) -> Unit,
-  onReload: (String) -> Unit, onCommand: (String) -> Unit, onStart: (String) -> Unit,
-  onSave: (String, Int, ProgressTaskEdit) -> Unit, onProjects: () -> Unit,
-  onSearch: () -> Unit, onOptions: () -> Unit, detailsOpen: Boolean, onDismissDetails: () -> Unit) {
-  val taskId = connection.taskConversationTaskId ?: return
-  val title = connection.context?.task?.title ?: connection.taskWelcome?.taskTitle.orEmpty()
-  TaskChatChrome(taskId, title, connection.progress, { navigation.close(onConversation, onTab) },
-    { onReload(taskId) }, onCommand, onStart, onSave, onProjects, onSearch, onOptions, detailsOpen, onDismissDetails,
-    returnTab = navigation.returnTab)
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiState,

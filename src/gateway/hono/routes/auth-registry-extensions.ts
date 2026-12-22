@@ -38,39 +38,6 @@ function hasNonEmptyConfigSchema(schema: unknown): boolean {
 export function registerAuthRegistryExtensionsRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { service, strictRateLimitMiddleware } = deps;
 
-  // ========== Auth API (/api/auth) ==========
-
-  // GET /api/auth/token - Get current gateway token
-  authenticated.get('/api/auth/token', (c) => {
-    const authToken = service.getAuthToken();
-    return c.json({ 
-      ok: true, 
-      payload: { 
-        token: authToken,
-        mode: service.getAuthMode(),
-      } 
-    });
-  });
-
-  // POST /api/auth/token/refresh - Generate new gateway token
-  authenticated.post('/api/auth/token/refresh', async (c) => {
-    try {
-      const newToken = await service.refreshAuthToken();
-      return c.json({ 
-        ok: true, 
-        payload: { 
-          token: newToken,
-          message: 'Token refreshed successfully. Please update your client configuration.'
-        } 
-      });
-    } catch (err) {
-      return c.json({ 
-        ok: false, 
-        error: err instanceof Error ? err.message : 'Failed to refresh token' 
-      }, 500);
-    }
-  });
-
   // ========== OAuth API (/api/auth/oauth) ==========
   authenticated.route('/api/auth/oauth', createOAuthHandler(service));
 
@@ -604,30 +571,4 @@ export function registerAuthRegistryExtensionsRoutes(authenticated: Hono, deps: 
       );
     }
   });
-
-  // POST /api/registry/reload — reload gateway config and refresh model list for clients
-  authenticated.post('/api/registry/reload', async (c) => {
-    try {
-      // Reload config
-      await service.reloadConfig();
-      
-      const models = getAllModels();
-      
-      // Emit a realtime event to all connected clients.
-      service.emit('registry.updated', { modelCount: models.length });
-      
-      return c.json({
-        ok: true,
-        payload: {
-          message: 'Registry reloaded',
-          modelCount: models.length,
-        },
-      });
-    } catch (err) {
-      return c.json({
-        error: err instanceof Error ? err.message : 'Failed to reload registry',
-      }, 500);
-    }
-  });
-
 }

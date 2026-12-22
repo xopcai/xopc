@@ -3,7 +3,7 @@ import { z } from 'zod';
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const choice = z.strictObject({ id, label: z.string().trim().min(1).max(120), description: z.string().max(500).optional() });
 const common = { id, header: z.string().trim().min(1).max(24), question: z.string().trim().min(1).max(1000) };
-export const clarificationQuestionSchema = z.discriminatedUnion('type', [
+const clarificationQuestionSchema = z.discriminatedUnion('type', [
   z.strictObject({ ...common, type: z.literal('text') }),
   z.strictObject({ ...common, type: z.literal('single_choice'), choices: z.array(choice).min(2).max(10), recommendedChoiceId: id.optional() }),
 ]);
@@ -23,7 +23,6 @@ export const clarifyToolInputV2Schema = z.strictObject({ schemaVersion: z.litera
 export type ClarificationQuestionAnswer = z.infer<typeof clarificationAnswersSchema>[number];
 export const interactionCapabilitiesSchema = z.strictObject({ clarificationVersions: z.array(z.union([z.literal(1), z.literal(2)])).min(1).max(2) });
 export type InteractionCapabilities = z.infer<typeof interactionCapabilitiesSchema>;
-export const CLARIFICATION_VERSIONS = [1, 2] as const;
 
 export function assertClarificationSize(value: unknown): void {
   if (new TextEncoder().encode(JSON.stringify(value)).byteLength > 32 * 1024) throw new Error('Clarification exceeds 32 KiB');

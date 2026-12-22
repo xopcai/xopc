@@ -233,7 +233,6 @@ export function ChatPage({
     skillQuery,
     draftQuery,
     autoSendQuery,
-    attachmentsHandoffId,
     launchFile,
   } = useChatRouteComposerHandoff({
     hasToken: auth.hasToken,
@@ -719,7 +718,6 @@ export function ChatPage({
     autoSendQuery,
     draftQuery,
     skillQuery,
-    attachmentsHandoffId,
     showSessionLoading: session.showSessionLoading,
     sessionRoutePending: session.sessionRoutePending,
     conversationId: session.conversationId,

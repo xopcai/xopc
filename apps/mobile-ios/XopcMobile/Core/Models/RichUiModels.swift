@@ -352,15 +352,6 @@ struct ChatMcpAppSurface: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
-struct ChatMcpAppErrorPayload: Decodable, Equatable, Sendable {
-    let ok: Bool?
-    let code: String?
-    let error: String?
-    let serverName: String?
-    let toolName: String?
-    let destructiveHint: Bool?
-}
-
 enum ChatA2uiFormatting {
     static func formatReceiptTime(_ timestampMs: Int64, timeZone: TimeZone = .current) -> String {
         guard timestampMs > 0 else { return "" }

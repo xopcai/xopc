@@ -122,68 +122,6 @@ Sharp, direct, slightly nerdy. The kind of engineer you'd want on your team — 
   },
 ];
 
-/**
- * Strip YAML front matter (--- ... ---) from the beginning of Markdown content.
- */
-function stripFrontMatterForParsing(content: string): string {
-  const trimmed = content.trimStart();
-  if (!trimmed.startsWith('---')) {
-    return content;
-  }
-  const endIndex = trimmed.indexOf('---', 3);
-  if (endIndex === -1) {
-    return content;
-  }
-  return trimmed.slice(endIndex + 3).trimStart();
-}
-
-/**
- * Detect which soul template best matches the current content.
- * Falls back to 'custom' if no template matches closely.
- */
-export function detectSoulTemplate(content: string): SoulTemplateId {
-  const stripped = stripFrontMatterForParsing(content).trim();
-  if (!stripped) {
-    return 'professional'; // default for empty content
-  }
-
-  // Compare against known templates by checking key phrases
-  for (const template of SOUL_TEMPLATES) {
-    if (template.id === 'custom') {
-      continue;
-    }
-    // Check if the content closely matches the template
-    const templateStripped = template.content.trim();
-    if (stripped === templateStripped) {
-      return template.id;
-    }
-    // Fuzzy: check for unique key phrases in each template
-    const matchCount = countDistinctTemplatePhraseHits(stripped, template.id);
-    if (matchCount >= 2) return template.id;
-  }
-
-  return 'custom';
-}
-
-const SOUL_TEMPLATE_PHRASE_PATTERNS: Partial<Record<SoulTemplateId, RegExp>> = {
-  professional: /precise and efficient|Value the user's time|actionable answers/g,
-  casual: /good friend|corporate drone|a little playful/g,
-  geeky: /Precision over politeness|Go deep|slightly nerdy/g,
-};
-
-function countDistinctTemplatePhraseHits(text: string, templateId: SoulTemplateId): number {
-  const pattern = SOUL_TEMPLATE_PHRASE_PATTERNS[templateId];
-  if (!pattern) return 0;
-  const re = new RegExp(pattern.source, 'g');
-  const hits = new Set<string>();
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(text)) !== null) {
-    hits.add(match[0]);
-    if (hits.size >= 2) return hits.size;
-  }
-  return hits.size;
-}
-
 // ---------------------------------------------------------------------------
 // Creature presets
 // ---------------------------------------------------------------------------

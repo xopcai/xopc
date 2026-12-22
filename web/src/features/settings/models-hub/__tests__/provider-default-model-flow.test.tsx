@@ -14,7 +14,7 @@ vi.mock('@/features/settings/models-json-api', async importOriginal => ({
   ...await importOriginal<typeof import('@/features/settings/models-json-api')>(), saveModelsJson: mocks.save, discoverModels: mocks.discover,
 }));
 vi.mock('@/features/settings/provider-api-key-field', () => ({ ProviderApiKeyField: () => null }));
-vi.mock('@/features/settings/models/models-model-edit-dialog', () => ({ ModelEditDialogContent: ({ open, onSave, onOpenChange }: {
+vi.mock('@/features/settings/models-hub/models-model-edit-dialog', () => ({ ModelEditDialogContent: ({ open, onSave, onOpenChange }: {
   open: boolean; onSave: (model: CustomModel) => void; onOpenChange: (open: boolean) => void;
 }) => open ? <button onClick={() => { onSave(mocks.model); onOpenChange(false); }}>Save test model</button> : null }));
 vi.mock('../default-model-success-step', () => ({ DefaultModelSuccessStep: ({ target }: { target: { modelIds: string[] } }) =>

@@ -16,7 +16,7 @@ import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import type { ConfiguredModel } from '@/features/chat/api/registry-api';
-import { ModelEditDialogContent } from '@/features/settings/models/models-model-edit-dialog';
+import { ModelEditDialogContent } from '@/features/settings/models-hub/models-model-edit-dialog';
 import { ProviderApiKeyField } from '@/features/settings/provider-api-key-field';
 import {
   cancelOAuth,

@@ -478,23 +478,6 @@ export async function startConnectorAuthorization(connectorId: string, accountId
   return requirePayload(response, 'Could not start connector authorization.').authorization;
 }
 
-export async function waitForConnectorAuthorization(
-  instanceId: string,
-  timeoutMs = 120_000,
-): Promise<ConnectorInstance> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const instance = (await fetchConnectorInstances()).find((candidate) => candidate.instanceId === instanceId);
-    if (!instance) throw new Error('Connector installation is unavailable.');
-    if (instance.authStatus === 'connected') return instance;
-    if (instance.status === 'failed' || instance.connectionStatus === 'error') {
-      throw new Error(instance.lastError ?? 'Connector authorization failed.');
-    }
-    await new Promise((resolve) => window.setTimeout(resolve, 1_000));
-  }
-  throw new Error('Connector authorization timed out.');
-}
-
 export type ComposioSetupStatus = {
   configured: boolean;
   mode: 'managed' | 'byok';
@@ -707,14 +690,6 @@ export async function listComposioTriggerEvents(limit = 50): Promise<ComposioTri
   return requirePayload(response, 'Could not load Composio trigger events.').events;
 }
 
-export async function executeComposioTool(slug: string, args: unknown): Promise<unknown> {
-  const response = await fetchJson<ApiEnvelope<{ result: unknown }>>(
-    apiUrl(`/api/connectors/composio/tools/${encodeURIComponent(slug)}/execute`),
-    { method: 'POST', body: JSON.stringify({ arguments: args }) },
-  );
-  return requirePayload(response, 'Could not execute Composio tool.').result;
-}
-
 export async function startAccountLearning(accountId: string): Promise<ConnectorLearningJob> {
   const response = await fetchJson<ApiEnvelope<{ job: ConnectorLearningJob }>>(
     apiUrl(`/api/connectors/composio/accounts/${encodeURIComponent(accountId)}/learning`),
@@ -746,15 +721,6 @@ export async function updateConnectorSyncPolicy(
     { method: 'PATCH', body: JSON.stringify(patch) },
   );
   return requirePayload(response, 'Could not update connector sync policy.').policy;
-}
-
-export async function setAccountLearningPaused(accountId: string, paused: boolean): Promise<void> {
-  const action = paused ? 'pause' : 'resume';
-  const response = await fetchJson<ApiEnvelope<{ changed: number }>>(
-    apiUrl(`/api/connectors/composio/accounts/${encodeURIComponent(accountId)}/learning/${action}`),
-    { method: 'POST' },
-  );
-  requirePayload(response, `Could not ${action} connector learning.`);
 }
 
 export async function syncConnectorSource(connectorId: string): Promise<{ recordIds: string[] }> {

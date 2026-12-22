@@ -156,12 +156,6 @@ export function registerSessionDiscoveryAndConfigRoutes(authenticated: Hono, dep
     });
   });
 
-  // GET /api/sessions/stats - Get session stats (must be before /:key)
-  authenticated.get('/api/sessions/stats', async (c) => {
-    const result = await service.sessions.stats();
-    return c.json(result);
-  });
-
   // GET /api/sessions/chat-ids - Get unique chat IDs from sessions (must be before /:key)
   authenticated.get('/api/sessions/chat-ids', async (c) => {
     const channel = c.req.query('channel');

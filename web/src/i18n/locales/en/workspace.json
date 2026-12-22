@@ -2,7 +2,6 @@
   "workspace": {
     "openInBrowser": "Open in browser",
     "title": "Project files",
-    "currentWorkspace": "Current workspace",
     "openFiles": "Project files",
     "preview": "Preview",
     "download": "Download",
@@ -60,7 +59,6 @@
     "cancel": "Cancel",
     "shareLink": "Share link",
     "sharing": "Creating share…",
-    "shareFailed": "Failed to create share link",
     "editInNewChat": "Edit in a new chat",
     "editInNewChatFailed": "Could not add the file to a new chat"
   }

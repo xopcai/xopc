@@ -85,15 +85,6 @@ export {
 } from './collaboration-rule-repository.js';
 export { createContextEvidence, type ContextEvidence } from './context-evidence-repository.js';
 export {
-  getUserPerson,
-  getUserPeopleIndexState,
-  listUserPeople,
-  mergeUserPeople,
-  replaceUserPeopleIndex,
-  summarizeUserPeople,
-  updateUserPerson,
-} from './user-people-repository.js';
-export {
   cancelQueuedSessionInput,
   claimNextSessionInput,
   findSessionInput,
@@ -225,13 +216,6 @@ export {
   updateInteractionStateFromMessage,
   type InteractionState,
 } from './interaction-state-repository.js';
-export {
-  getSessionTaskPlan,
-  setSessionTaskPlan,
-  type SessionTaskPlan,
-  type SessionTaskPlanItem,
-  type SessionTaskPlanItemStatus,
-} from './session-task-plan-repository.js';
 export {
   buildDefaultSessionMetadata,
   type SessionMetadataSeed,

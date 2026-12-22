@@ -426,29 +426,6 @@ internal class RealtimeClient internal constructor(
     readySocket?.let { sendPing(it, false) }
   }
 
-  suspend fun probeOrReconnect(timeoutMs: Long = 1_500L, foreground: Boolean = true): Boolean {
-    appForeground = foreground
-    val deferred = CompletableDeferred<ProbeOutcome>()
-    val socket = synchronized(this) {
-      val current = readySocket ?: return false
-      pendingProbe?.complete(ProbeOutcome.FAILED)
-      pendingProbe = deferred
-      current
-    }
-    val sent = runCatching {
-      sendPing(socket, foreground)
-    }.getOrDefault(false)
-    if (!sent) {
-      synchronized(this) { if (pendingProbe === deferred) pendingProbe = null }
-      return false
-    }
-    return try {
-      withTimeoutOrNull(timeoutMs) { deferred.await() } == ProbeOutcome.ALIVE
-    } finally {
-      synchronized(this) { if (pendingProbe === deferred) pendingProbe = null }
-    }
-  }
-
   @Synchronized
   fun sendBrowserPreview(payload: JSONObject): Boolean =
     (browserPreviewSupported || browserManagedSupported) && readySocket?.send(frame("browser.preview", payload)) == true

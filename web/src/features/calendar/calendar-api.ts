@@ -3,7 +3,6 @@ import type {
   CalendarEventCategory,
   CalendarEventCreateInput,
   CalendarEventUpdateInput,
-  CalendarFreeSlot,
   CalendarOccurrence,
 } from '@xopcai/gateway-contract';
 
@@ -21,15 +20,6 @@ export interface CalendarOccurrencesPayload {
   sources: string[];
   rangeStart: string;
   rangeEnd: string;
-}
-
-export interface CalendarAgendaPayload {
-  timezone: string;
-  rangeStart: string;
-  rangeEnd: string;
-  total: number;
-  days: Array<{ date: string; occurrences: CalendarOccurrence[] }>;
-  conflicts: Array<{ a: string; b: string }>;
 }
 
 export function getBrowserTimezone(): string {
@@ -60,24 +50,6 @@ export async function fetchCalendarOccurrences(params: {
   if (params.includeCancelled) qs.set('includeCancelled', 'true');
   const res = await fetchJson<ApiSuccess<CalendarOccurrencesPayload>>(
     apiUrl(`/api/calendar/occurrences?${qs.toString()}`),
-  );
-  return res.payload;
-}
-
-export async function fetchCalendarAgenda(params: {
-  range?: 'today' | 'tomorrow' | 'this_week' | 'next_7_days';
-  start?: string;
-  end?: string;
-  timezone?: string;
-}): Promise<CalendarAgendaPayload> {
-  const qs = new URLSearchParams({
-    timezone: params.timezone || getBrowserTimezone(),
-  });
-  if (params.range) qs.set('range', params.range);
-  if (params.start) qs.set('start', params.start);
-  if (params.end) qs.set('end', params.end);
-  const res = await fetchJson<ApiSuccess<CalendarAgendaPayload>>(
-    apiUrl(`/api/calendar/agenda?${qs.toString()}`),
   );
   return res.payload;
 }
@@ -134,28 +106,6 @@ export async function deleteCalendarEvent(
   const res = await fetchJson<ApiSuccess<{ deleted: boolean; event?: CalendarEvent }>>(
     apiUrl(`/api/calendar/events/${encodeURIComponent(eventId)}${suffix}`),
     { method: 'DELETE' },
-  );
-  return res.payload;
-}
-
-export async function fetchCalendarFreeSlots(input: {
-  start: string;
-  end: string;
-  timezone?: string;
-  minDurationMinutes?: number;
-  workHoursStart?: string;
-  workHoursEnd?: string;
-}): Promise<{ slots: CalendarFreeSlot[] }> {
-  const res = await fetchJson<ApiSuccess<{ slots: CalendarFreeSlot[] }>>(
-    apiUrl('/api/calendar/free-slots'),
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...input,
-        timezone: input.timezone || getBrowserTimezone(),
-      }),
-    },
   );
   return res.payload;
 }

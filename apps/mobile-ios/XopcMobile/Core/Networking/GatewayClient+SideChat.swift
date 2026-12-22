@@ -180,16 +180,6 @@ extension GatewayClient {
         )
     }
 
-    func answerSideChatClarification(id: String, requestID: String, submission: Data) async throws {
-        let encodedID = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        let encodedReq = requestID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? requestID
-        let _: SideChatOKResponse = try await sideChatRequest(
-            path: "/api/side-chats/\(encodedID)/clarify/\(encodedReq)",
-            method: "POST",
-            body: submission
-        )
-    }
-
     func promoteSideChat(id: String) async throws -> SideChatPromoteResponse {
         let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         return try await sideChatRequest(

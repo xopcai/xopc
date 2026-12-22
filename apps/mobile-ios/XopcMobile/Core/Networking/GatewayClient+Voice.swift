@@ -94,11 +94,6 @@ extension GatewayClient {
         return text
     }
 
-    func fetchRealtimeVoiceStatus() async throws -> RealtimeVoiceStatus {
-        let result: VoicePayload<RealtimeVoiceStatus> = try await request(path: "/api/voice/realtime/status")
-        return result.payload
-    }
-
     func createRealtimeVoiceSession(conversationID: String, mode: RealtimeVoiceMode,
                                     openingGreeting: RealtimeVoiceSessionRequest.OpeningGreetingRequest? = nil) async throws -> RealtimeVoiceSession
     {

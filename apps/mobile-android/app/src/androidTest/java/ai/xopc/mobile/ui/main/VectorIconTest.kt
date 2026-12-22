@@ -37,7 +37,7 @@ class VectorIconTest {
     "right" to R.drawable.action_chevron_right, "left" to R.drawable.action_chevron_left,
     "down" to R.drawable.action_chevron_down, "jump" to R.drawable.action_arrow_down,
     "chats" to R.drawable.tab_conversations, "progress" to R.drawable.tab_progress,
-    "notes" to R.drawable.tab_notes, "me" to R.drawable.tab_me,
+    "notes" to R.drawable.tab_notes,
     "settings" to R.drawable.settings_sliders, "bookmark" to R.drawable.message_bookmark)
 
   @Test fun lightIconsKeepCompleteContoursAndTransparentCenters() = checkIcons(false)

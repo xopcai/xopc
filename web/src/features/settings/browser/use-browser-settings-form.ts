@@ -7,12 +7,11 @@ import {
   validateBrowserSettings,
   type BrowserSettingsState,
 } from '@/features/settings/config-api';
-import type { MessageBundle } from '@/i18n/messages';
 import { createFormDraftReducer, syncFormDraftFromParsed } from '@/lib/settings-form-draft';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useAutosave, type AutosaveStatus } from '@/lib/use-autosave';
 
-export type UseAgentDefaultsFormResult = {
+export type UseBrowserSettingsFormResult = {
   hasToken: boolean;
   loading: boolean;
   fetchError: string | null;
@@ -27,9 +26,9 @@ export type UseAgentDefaultsFormResult = {
 
 const browserSettingsFormReducer = createFormDraftReducer<BrowserSettingsState>();
 
-export function useAgentDefaultsForm(
-  a: MessageBundle['agentSettings'],
-): UseAgentDefaultsFormResult {
+export function useBrowserSettingsForm(
+  saveErrorFallback: string,
+): UseBrowserSettingsFormResult {
   const token = useGatewayStore((st) => st.conversationId);
   const hasToken = Boolean(token);
 
@@ -82,9 +81,9 @@ export function useAgentDefaultsForm(
         formRef.current && JSON.stringify(formRef.current) !== JSON.stringify(snapshot),
       );
     } catch (e) {
-      throw new Error(e instanceof Error ? e.message : a.saveError);
+      throw new Error(e instanceof Error ? e.message : saveErrorFallback);
     }
-  }, [a.saveError]);
+  }, [saveErrorFallback]);
 
   const autosave = useAutosave({ value: form, dirty, onSave: save, validate: validateBrowserSettings });
 

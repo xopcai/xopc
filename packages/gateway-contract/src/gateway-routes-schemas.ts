@@ -24,7 +24,7 @@ const optionalStringArrayFilterSchema = z
 
 // ── 1. Notes Route Schemas (`/api/notes/*`) ─────────────────────────────────
 
-export const noteCaptureChannelSchema = z.enum([
+const noteCaptureChannelSchema = z.enum([
   'app',
   'web',
   'electron',
@@ -33,12 +33,10 @@ export const noteCaptureChannelSchema = z.enum([
   'wechat',
   'feishu',
 ]);
-export type NoteCaptureChannel = z.infer<typeof noteCaptureChannelSchema>;
 
-export const noteCapturePlatformSchema = z.enum(['ios', 'android', 'harmonyos']);
-export type NoteCapturePlatform = z.infer<typeof noteCapturePlatformSchema>;
+const noteCapturePlatformSchema = z.enum(['ios', 'android', 'harmonyos']);
 
-export const noteKindRouteSchema = z.enum([
+const noteKindRouteSchema = z.enum([
   'thought',
   'todo',
   'voice',
@@ -48,13 +46,13 @@ export const noteKindRouteSchema = z.enum([
   'task',
 ]);
 
-export const noteStatusRouteSchema = z.enum(['inbox', 'processed', 'archived', 'trashed']);
+const noteStatusRouteSchema = z.enum(['inbox', 'processed', 'archived', 'trashed']);
 
-export const noteSnapshotTriggerSchema = z.enum(['edit', 'ai_edit', 'sync', 'restore']);
+const noteSnapshotTriggerSchema = z.enum(['edit', 'ai_edit', 'sync', 'restore']);
 
-export const noteTaskPrioritySchema = z.enum(['high', 'medium', 'low']);
+const noteTaskPrioritySchema = z.enum(['high', 'medium', 'low']);
 
-export const noteCatalysisFeedbackValueSchema = z.enum(['helpful', 'not_helpful', 'neutral'], {
+const noteCatalysisFeedbackValueSchema = z.enum(['helpful', 'not_helpful', 'neutral'], {
   message: 'Invalid feedback',
 });
 
@@ -66,9 +64,8 @@ export const noteQuickCaptureBodySchema = z.object({
   channel: noteCaptureChannelSchema.catch('web'),
   platform: noteCapturePlatformSchema.optional().catch(undefined),
 });
-export type NoteQuickCaptureBody = z.infer<typeof noteQuickCaptureBodySchema>;
 
-export const notePatchFieldsSchema = z.object({
+const notePatchFieldsSchema = z.object({
   title: z.string().optional().catch(undefined),
   markdown: z.string().optional().catch(undefined),
   kind: noteKindRouteSchema.optional().catch(undefined),
@@ -87,19 +84,16 @@ export const noteSyncBodySchema = notePatchFieldsSchema.extend({
     .min(1, 'Missing required field: noteId'),
   baseRemoteVersion: z.number().optional().catch(undefined),
 });
-export type NoteSyncBody = z.infer<typeof noteSyncBodySchema>;
 
 export const noteCatalysisFeedbackBodySchema = z.object({
   feedback: noteCatalysisFeedbackValueSchema,
 });
-export type NoteCatalysisFeedbackBody = z.infer<typeof noteCatalysisFeedbackBodySchema>;
 
 export const noteChatBodySchema = z.object({
   projectId: optionalTrimmedStringSchema,
   agentId: optionalTrimmedStringSchema,
   forceNew: z.boolean().optional().catch(undefined),
 });
-export type NoteChatBody = z.infer<typeof noteChatBodySchema>;
 
 export const noteAppendBodySchema = z.object({
   content: z
@@ -109,7 +103,6 @@ export const noteAppendBodySchema = z.object({
   heading: optionalTrimmedStringSchema,
   expectedRevision: z.unknown().optional(),
 });
-export type NoteAppendBody = z.infer<typeof noteAppendBodySchema>;
 
 export const noteShareCreateBodySchema = z.object({
   expectedNoteVersion: z.number().optional().catch(undefined),
@@ -118,19 +111,16 @@ export const noteShareCreateBodySchema = z.object({
   maxViews: z.union([z.number(), z.null()]).optional().catch(undefined),
   description: optionalTrimmedStringSchema,
 });
-export type NoteShareCreateBody = z.infer<typeof noteShareCreateBodySchema>;
 
 export const noteShareRefreshBodySchema = z.object({
   expectedNoteVersion: z.number().optional().catch(undefined),
   attachmentIds: optionalStringArrayFilterSchema,
 });
-export type NoteShareRefreshBody = z.infer<typeof noteShareRefreshBodySchema>;
 
 export const noteUpdateBodySchema = notePatchFieldsSchema.extend({
   trigger: noteSnapshotTriggerSchema.catch('edit'),
   expectedRevision: z.unknown().optional(),
 });
-export type NoteUpdateBody = z.infer<typeof noteUpdateBodySchema>;
 
 export const noteHistoryRestoreBodySchema = z.object({
   timestamp: z
@@ -138,7 +128,6 @@ export const noteHistoryRestoreBodySchema = z.object({
     .refine((value) => value !== 0, 'Missing required field: timestamp'),
   expectedRevision: z.unknown().optional(),
 });
-export type NoteHistoryRestoreBody = z.infer<typeof noteHistoryRestoreBodySchema>;
 
 export const noteTaskCreateBodySchema = z.object({
   title: z
@@ -153,12 +142,10 @@ export const noteTaskCreateBodySchema = z.object({
   sourceNoteId: z.string().optional().catch(undefined),
   groupId: z.string().optional().catch(undefined),
 });
-export type NoteTaskCreateBody = z.infer<typeof noteTaskCreateBodySchema>;
 
 export const noteMoveBodySchema = z.object({
   groupId: z.string().nullable().catch(null),
 });
-export type NoteMoveBody = z.infer<typeof noteMoveBodySchema>;
 
 export const noteCreateJsonBodySchema = z.object({
   title: optionalTrimmedStringSchema,
@@ -174,14 +161,13 @@ export const noteCreateJsonBodySchema = z.object({
   pinned: z.boolean().optional().catch(undefined),
   projectId: optionalTrimmedStringSchema,
 });
-export type NoteCreateJsonBody = z.infer<typeof noteCreateJsonBodySchema>;
 
 // ── 2. Commands & Skills Route Schemas (`/api/skills/*`, `/api/chat/*`) ─────
 
-export const skillInstallTargetRouteSchema = z.enum(['workspace', 'global'], {
+const skillInstallTargetRouteSchema = z.enum(['workspace', 'global'], {
   message: 'Expected target to be "workspace" or "global"',
 });
-export type SkillInstallTargetRoute = z.infer<typeof skillInstallTargetRouteSchema>;
+type SkillInstallTargetRoute = z.infer<typeof skillInstallTargetRouteSchema>;
 
 const optionalSkillTargetFieldSchema = z
   .unknown()
@@ -203,7 +189,6 @@ export const chatSkillsQuerySchema = z.object({
   conversationId: optionalTrimmedStringSchema,
   agentId: optionalTrimmedStringSchema,
 });
-export type ChatSkillsQuery = z.infer<typeof chatSkillsQuerySchema>;
 
 export const workspaceTrustQuerySchema = z.object({
   conversationId: z
@@ -211,7 +196,6 @@ export const workspaceTrustQuerySchema = z.object({
     .trim()
     .min(1, 'Missing conversationId'),
 });
-export type WorkspaceTrustQuery = z.infer<typeof workspaceTrustQuerySchema>;
 
 export const patchWorkspaceTrustBodySchema = z.object(
   {
@@ -223,7 +207,6 @@ export const patchWorkspaceTrustBodySchema = z.object(
   },
   { message: 'Expected { conversationId: string, trusted: boolean }' },
 );
-export type PatchWorkspaceTrustBody = z.infer<typeof patchWorkspaceTrustBodySchema>;
 
 export const patchSkillEnabledBodySchema = z.object(
   {
@@ -235,7 +218,6 @@ export const patchSkillEnabledBodySchema = z.object(
   },
   { message: 'Expected { skillName: string, enabled: boolean }' },
 );
-export type PatchSkillEnabledBody = z.infer<typeof patchSkillEnabledBodySchema>;
 
 export const skillsMarketplaceQuerySchema = z.object({
   q: optionalTrimmedStringSchema,
@@ -258,7 +240,6 @@ export const skillsMarketplaceQuerySchema = z.object({
   category: optionalTrimmedStringSchema,
   provider: optionalTrimmedStringSchema,
 });
-export type SkillsMarketplaceQuery = z.infer<typeof skillsMarketplaceQuerySchema>;
 
 export const installMarketplaceSkillBodySchema = z
   .object(
@@ -297,7 +278,6 @@ export const installMarketplaceSkillBodySchema = z
         ? (data.target as SkillInstallTargetRoute)
         : undefined,
   }));
-export type InstallMarketplaceSkillBody = z.infer<typeof installMarketplaceSkillBodySchema>;
 
 export const installHubSkillBodySchema = z.object(
   {
@@ -314,12 +294,10 @@ export const installHubSkillBodySchema = z.object(
   },
   { message: 'Expected { source: string }' },
 );
-export type InstallHubSkillBody = z.infer<typeof installHubSkillBodySchema>;
 
 export const deleteSkillQuerySchema = z.object({
   target: optionalSkillTargetFieldSchema,
 });
-export type DeleteSkillQuery = z.infer<typeof deleteSkillQuerySchema>;
 
 // ── 3. Channels Route Schemas (`/api/channels/*`) ───────────────────────────
 
@@ -329,7 +307,6 @@ export const channelActionBodySchema = z
     input: z.unknown().optional(),
   })
   .catch({ accountId: undefined, input: undefined });
-export type ChannelActionBody = z.infer<typeof channelActionBodySchema>;
 
 export const channelPairingQuerySchema = z.object({
   account: z
@@ -337,7 +314,6 @@ export const channelPairingQuerySchema = z.object({
     .optional()
     .transform((raw) => raw?.trim() || 'default'),
 });
-export type ChannelPairingQuery = z.infer<typeof channelPairingQuerySchema>;
 
 export const channelPairingApproveBodySchema = z
   .object({
@@ -351,7 +327,6 @@ export const channelPairingApproveBodySchema = z
       .catch(''),
   })
   .catch({ accountId: 'default', code: '' });
-export type ChannelPairingApproveBody = z.infer<typeof channelPairingApproveBodySchema>;
 
 export const channelPairingSenderBodySchema = z
   .object({
@@ -365,11 +340,10 @@ export const channelPairingSenderBodySchema = z
       .catch(''),
   })
   .catch({ accountId: 'default', senderId: '' });
-export type ChannelPairingSenderBody = z.infer<typeof channelPairingSenderBodySchema>;
 
 // ── 4. Site Shares & File/Session Shares Schemas (`/api/site-shares/*`, `/api/shares/*`) ──
 
-export const siteShareRewriteModeSchema = z.enum(['none', 'html-only', 'html-css']);
+const siteShareRewriteModeSchema = z.enum(['none', 'html-only', 'html-css']);
 
 export const siteShareCreateBodySchema = z.object(
   {
@@ -388,7 +362,6 @@ export const siteShareCreateBodySchema = z.object(
   },
   { message: "kind must be 'static' or 'proxy'" },
 );
-export type SiteShareCreateBody = z.infer<typeof siteShareCreateBodySchema>;
 
 export const shareBulkRevokeBodySchema = z
   .object({
@@ -405,7 +378,6 @@ export const shareBulkRevokeBodySchema = z
       });
     }
   });
-export type ShareBulkRevokeBody = z.infer<typeof shareBulkRevokeBodySchema>;
 
 export const siteSharePatchBodySchema = z.object(
   {
@@ -414,7 +386,6 @@ export const siteSharePatchBodySchema = z.object(
   },
   { message: 'Invalid JSON' },
 );
-export type SiteSharePatchBody = z.infer<typeof siteSharePatchBodySchema>;
 
 export const sessionShareCreateBodySchema = z.object(
   {
@@ -484,7 +455,6 @@ export const fileShareCreateBodySchema = z
       });
     }
   });
-export type FileShareCreateBody = z.infer<typeof fileShareCreateBodySchema>;
 
 export const autoShareCreateBodySchema = z
   .object(
@@ -522,7 +492,6 @@ export const autoShareCreateBodySchema = z
       });
     }
   });
-export type AutoShareCreateBody = z.infer<typeof autoShareCreateBodySchema>;
 
 export const fileSharePatchBodySchema = z.object(
   {
@@ -531,7 +500,6 @@ export const fileSharePatchBodySchema = z.object(
   },
   { message: 'Invalid JSON' },
 );
-export type FileSharePatchBody = z.infer<typeof fileSharePatchBodySchema>;
 
 export const hostedNotePublicationCreateBodySchema = z.object({
   expectedNoteVersion: z.number().optional().catch(undefined),
@@ -540,7 +508,6 @@ export const hostedNotePublicationCreateBodySchema = z.object({
   ttlMs: z.number().optional().catch(undefined),
   maxViews: z.union([z.number(), z.null()]).optional().catch(undefined),
 });
-export type HostedNotePublicationCreateBody = z.infer<typeof hostedNotePublicationCreateBodySchema>;
 
 export const hostedStaticSiteCreateBodySchema = z.object(
   {
@@ -555,7 +522,6 @@ export const hostedStaticSiteCreateBodySchema = z.object(
   },
   { message: 'Static site path is required' },
 );
-export type HostedStaticSiteCreateBody = z.infer<typeof hostedStaticSiteCreateBodySchema>;
 
 export const hostedPublicationRollbackBodySchema = z.object(
   {
@@ -564,30 +530,29 @@ export const hostedPublicationRollbackBodySchema = z.object(
   },
   { message: 'Expected and target revisions are required' },
 );
-export type HostedPublicationRollbackBody = z.infer<typeof hostedPublicationRollbackBodySchema>;
 
 // ── 5. Agents Route Schemas (`/api/agents/*`) ───────────────────────────────
 
-export const externalRuntimeKindRouteSchema = z.enum(['claude', 'codex', 'agy']);
-export const externalRuntimePermissionModeRouteSchema = z.enum([
+const externalRuntimeKindRouteSchema = z.enum(['claude', 'codex', 'agy']);
+const externalRuntimePermissionModeRouteSchema = z.enum([
   'ask',
   'auto_edit',
   'full_access',
 ]);
-export const externalRuntimeContextAccessRouteSchema = z.enum([
+const externalRuntimeContextAccessRouteSchema = z.enum([
   'off',
   'brief_only',
   'read_only',
   'read_write',
 ]);
-export const agyAuthMethodRouteSchema = z.enum([
+const agyAuthMethodRouteSchema = z.enum([
   'oauth-personal',
   'oauth-business',
   'gemini-api-key',
   'agent-platform',
 ]);
 
-export const quickSetupExternalRuntimeItemRouteSchema = z.strictObject({
+const quickSetupExternalRuntimeItemRouteSchema = z.strictObject({
   kind: externalRuntimeKindRouteSchema,
   name: z.string().trim().min(1).max(80).optional(),
   model: z.string().trim().min(1).max(200).optional(),
@@ -599,7 +564,6 @@ export const quickSetupExternalRuntimeItemRouteSchema = z.strictObject({
 export const quickSetupExternalRuntimesBodySchema = z.strictObject({
   items: z.array(quickSetupExternalRuntimeItemRouteSchema).min(1).max(10),
 });
-export type QuickSetupExternalRuntimesBody = z.infer<typeof quickSetupExternalRuntimesBodySchema>;
 
 export const externalRuntimesListQuerySchema = z.object({
   mode: z
@@ -615,7 +579,6 @@ export const externalRuntimesListQuerySchema = z.object({
       return Number.isFinite(n) && n >= 1_000 && n <= 60_000 ? n : undefined;
     }),
 });
-export type ExternalRuntimesListQuery = z.infer<typeof externalRuntimesListQuerySchema>;
 
 export const externalRuntimeAuthRespondBodySchema = z.object(
   {
@@ -625,7 +588,6 @@ export const externalRuntimeAuthRespondBodySchema = z.object(
   },
   { message: 'Sign-in code or callback URL is required' },
 );
-export type ExternalRuntimeAuthRespondBody = z.infer<typeof externalRuntimeAuthRespondBodySchema>;
 
 export const externalRuntimeAuthStartEnvelopeSchema = z.object(
   {
@@ -635,9 +597,6 @@ export const externalRuntimeAuthStartEnvelopeSchema = z.object(
   },
   { message: 'Invalid external runtime configuration' },
 );
-export type ExternalRuntimeAuthStartEnvelope = z.infer<
-  typeof externalRuntimeAuthStartEnvelopeSchema
->;
 
 export const externalRuntimeExecutionEnvelopeSchema = z.object(
   {
@@ -645,9 +604,6 @@ export const externalRuntimeExecutionEnvelopeSchema = z.object(
   },
   { message: 'Invalid external runtime configuration' },
 );
-export type ExternalRuntimeExecutionEnvelope = z.infer<
-  typeof externalRuntimeExecutionEnvelopeSchema
->;
 
 export const agentAvatarPutBodySchema = z.object(
   {
@@ -656,7 +612,6 @@ export const agentAvatarPutBodySchema = z.object(
   },
   { message: 'Invalid JSON' },
 );
-export type AgentAvatarPutBody = z.infer<typeof agentAvatarPutBodySchema>;
 
 export const agentProfileFilePutBodySchema = z.object(
   {
@@ -664,18 +619,15 @@ export const agentProfileFilePutBodySchema = z.object(
   },
   { message: 'Invalid JSON' },
 );
-export type AgentProfileFilePutBody = z.infer<typeof agentProfileFilePutBodySchema>;
 
 export const agentDeleteQuerySchema = z.object({
   purge: optionalBooleanLikeSchema.transform((v) => v === true),
   locale: optionalTrimmedStringSchema,
 });
-export type AgentDeleteQuery = z.infer<typeof agentDeleteQuerySchema>;
 
 export const agentRuntimeModelsQuerySchema = z.object({
   refresh: optionalBooleanLikeSchema.transform((v) => v === true),
 });
-export type AgentRuntimeModelsQuery = z.infer<typeof agentRuntimeModelsQuerySchema>;
 
 // ── 6. Side Chats Route Schemas (`/api/side-chats/*`, `/api/sessions/:parentConversationId/side-chats`) ──
 
@@ -702,7 +654,6 @@ export const sideChatConfigPatchBodySchema = z.object(
   },
   { message: 'Invalid side chat config patch' },
 );
-export type SideChatConfigPatchBody = z.infer<typeof sideChatConfigPatchBodySchema>;
 
 export const sideChatInputsBodySchema = z.object(
   {
@@ -714,7 +665,6 @@ export const sideChatInputsBodySchema = z.object(
   },
   { message: 'content or attachments are required' },
 );
-export type SideChatInputsBody = z.infer<typeof sideChatInputsBodySchema>;
 
 export const sideChatAbortBodySchema = z
   .object({
@@ -727,10 +677,8 @@ export type SideChatAbortBody = z.infer<typeof sideChatAbortBodySchema>;
 export const sideChatDisposeClientQuerySchema = z.object({
   clientInstanceId: z.string().optional(),
 });
-export type SideChatDisposeClientQuery = z.infer<typeof sideChatDisposeClientQuerySchema>;
 
 export const sideChatListQuerySchema = z.object({
   clientInstanceId: z.string().optional(),
   parentConversationId: z.string().optional(),
 });
-export type SideChatListQuery = z.infer<typeof sideChatListQuerySchema>;

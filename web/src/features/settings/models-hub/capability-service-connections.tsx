@@ -4,7 +4,7 @@ import useSWR from 'swr';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { modelsJsonPresetKeyForProviderId } from '@/features/settings/models/models-settings-lib';
+import { modelsJsonPresetKeyForProviderId } from '@/features/settings/models-hub/models-settings-lib';
 import { fetchVoiceProviders, fetchVoiceSttProviders } from '@/features/settings/voice-config-api';
 import type { StoredLanguage } from '@/lib/storage';
 

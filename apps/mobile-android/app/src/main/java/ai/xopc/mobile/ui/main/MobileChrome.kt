@@ -881,64 +881,6 @@ internal fun XopcButton(
   }
 }
 
-/** Unified borderless layered card surface. */
-@Composable
-internal fun XopcCard(
-  modifier: Modifier = Modifier,
-  containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-  onClick: (() -> Unit)? = null,
-  enabled: Boolean = true,
-  content: @Composable ColumnScope.() -> Unit,
-) {
-  val shape = themedCorners(XopcDesignTokens.RadiusMd)
-  if (onClick != null) {
-    Surface(
-      onClick = onClick,
-      enabled = enabled,
-      modifier = modifier.fillMaxWidth(),
-      shape = shape,
-      color = containerColor,
-    ) {
-      Column(Modifier.padding(XopcDesignTokens.CardPadding), content = content)
-    }
-  } else {
-    Surface(
-      modifier = modifier.fillMaxWidth(),
-      shape = shape,
-      color = containerColor,
-    ) {
-      Column(Modifier.padding(XopcDesignTokens.CardPadding), content = content)
-    }
-  }
-}
-
-/** Unified semantic status pill badge. */
-@Composable
-internal fun XopcBadge(
-  label: String,
-  modifier: Modifier = Modifier,
-  tone: XopcBannerTone = XopcBannerTone.Info,
-) {
-  val colors = MaterialTheme.colorScheme
-  val attention = LocalAttentionColors.current
-  val status = LocalStatusColors.current
-  val (bg, fg) = when (tone) {
-    XopcBannerTone.Info -> colors.primaryContainer to colors.primary
-    XopcBannerTone.Warning -> attention.fill to attention.foreground
-    XopcBannerTone.Danger -> status.dangerSoft to colors.error
-    XopcBannerTone.Success -> status.successSoft to status.success
-  }
-  Surface(modifier = modifier, shape = CircleShape, color = bg) {
-    Text(
-      text = label,
-      style = MaterialTheme.typography.labelSmall,
-      fontWeight = FontWeight.Medium,
-      color = fg,
-      modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-    )
-  }
-}
-
 /** Centralized short toast helper to avoid scattered Toast.makeText calls. */
 internal fun xopcShowToast(context: Context, @StringRes messageRes: Int) {
   Toast.makeText(context, messageRes, Toast.LENGTH_SHORT).show()

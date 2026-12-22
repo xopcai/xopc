@@ -269,61 +269,6 @@ export async function createProject(input: {
   return res.project;
 }
 
-export type ResolveWorkspaceProjectResult = {
-  ok: true;
-  project: Project | null;
-  reason?: 'exact' | 'contained' | 'auto_created';
-  created?: boolean;
-};
-
-export async function resolveWorkspaceProject(input: {
-  workspacePath: string;
-  autoCreate?: boolean;
-  projectKind?: ProjectKindSelection;
-  defaultAgentId?: string;
-}): Promise<ResolveWorkspaceProjectResult> {
-  return fetchJson<ResolveWorkspaceProjectResult>(apiUrl('/api/projects/resolve-workspace'), {
-    method: 'POST',
-    headers: { 'idempotency-key': crypto.randomUUID() },
-    body: JSON.stringify({
-      workspacePath: input.workspacePath,
-      autoCreate: input.autoCreate ?? true,
-      ...(input.projectKind ? { projectKind: input.projectKind } : {}),
-      ...(input.defaultAgentId ? { defaultAgentId: input.defaultAgentId } : {}),
-    }),
-  });
-}
-
-export async function inferProjectDefaults(input: {
-  name?: string;
-  description?: string;
-  workspaceRoot?: string;
-  projectKind?: ProjectKindSelection;
-}): Promise<{
-  inference: {
-    kind: ProjectKind;
-    confidence: number;
-    reasons: string[];
-  };
-  defaultAgentId?: string;
-  executionMode: ProjectExecutionMode;
-}> {
-  const res = await fetchJson<{
-    ok: true;
-    inference: {
-      kind: ProjectKind;
-      confidence: number;
-      reasons: string[];
-    };
-    defaultAgentId?: string;
-    executionMode: ProjectExecutionMode;
-  }>(apiUrl('/api/projects/infer-defaults'), {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-  return { inference: res.inference, defaultAgentId: res.defaultAgentId, executionMode: res.executionMode };
-}
-
 export async function updateProject(
   id: string,
   input: Partial<Pick<Project, 'name' | 'description' | 'status' | 'defaultAgentId' | 'workspaceRoot' | 'executionMode' | 'brief' | 'instructions' | 'outcome' | 'successCriteria' | 'scope' | 'nonGoals' | 'health' | 'ownerId' | 'targetAt'>> & {
@@ -426,13 +371,6 @@ export async function fetchProjectSessions(projectId: string): Promise<ProjectSe
     apiUrl(`/api/projects/${encodeURIComponent(projectId)}/sessions?limit=100`),
   );
   return res.sessions;
-}
-
-export async function summarizeProjectSession(projectId: string, conversationId: string): Promise<void> {
-  await fetchJson(apiUrl(`/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(conversationId)}/summary-knowledge`), {
-    method: 'POST',
-    body: JSON.stringify({}),
-  });
 }
 
 export async function saveProjectDigest(projectId: string): Promise<void> {

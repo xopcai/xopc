@@ -45,11 +45,6 @@ export type SetupDiagnosticSignal = {
   path?: string;
 };
 
-export type ScenarioStepState = {
-  done: boolean;
-  status: DoctorCheckStatus;
-};
-
 export type SetupStatusSnapshot = {
   gatewayConnected: boolean;
   providerConfigured: boolean;
@@ -453,26 +448,4 @@ export function buildSetupStatusSnapshot(input: {
 
 export function readOverviewBrowserDiagnosticsInput(config: unknown): { enabled: boolean; driverKind: string } {
   return readBrowserConfig(config);
-}
-
-export function scenarioStepState(
-  stepLabelKey: string,
-  snapshot: SetupStatusSnapshot,
-): ScenarioStepState {
-  if (stepLabelKey === 'stepProviders') {
-    return { done: snapshot.providerConfigured, status: statusFromDone(snapshot.providerConfigured) };
-  }
-  if (stepLabelKey === 'stepDefaultModel') {
-    return { done: snapshot.defaultModelConfigured, status: statusFromDone(snapshot.defaultModelConfigured) };
-  }
-  if (stepLabelKey === 'stepChannel') {
-    return { done: snapshot.channelConfigured, status: snapshot.channelConfigured ? 'pass' : 'warn' };
-  }
-  if (stepLabelKey === 'stepSkills') {
-    return { done: snapshot.skillInstalled, status: snapshot.skillInstalled ? 'pass' : 'warn' };
-  }
-  if (stepLabelKey === 'stepAutomation') {
-    return { done: true, status: 'pass' };
-  }
-  return { done: false, status: 'skip' };
 }

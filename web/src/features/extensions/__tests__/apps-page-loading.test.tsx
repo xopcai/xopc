@@ -16,7 +16,7 @@ vi.mock('@/features/extensions/extension-marketplace', () => ({
 }));
 vi.mock('@/features/extensions/agent-plugin-dialog', () => ({ AgentPluginDialog: () => null }));
 
-import { ExtensionsPage } from '@/pages/apps-page';
+import { ExtensionsPage } from '@/features/extensions/extensions-page';
 
 it('keeps tabs usable while installed extensions load', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

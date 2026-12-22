@@ -140,11 +140,9 @@ struct RealtimeRunReuseTests {
             return
         }
         for index in 0 ... fixture.pairs {
-            for reused in index.isMultiple(of: 2) ? [false, true] : [true, false] {
-                try await trial(client: client, model: fixture.model, reused: reused, index: index, disconnect: false)
-            }
+            try await trial(client: client, model: fixture.model, index: index, disconnect: false)
         }
-        try await trial(client: client, model: fixture.model, reused: true, index: 0, disconnect: true)
+        try await trial(client: client, model: fixture.model, index: 0, disconnect: true)
     }
 
     private struct ReceiptExecution: Decodable {
@@ -155,7 +153,7 @@ struct RealtimeRunReuseTests {
         let runId: String?
     }
 
-    private func trial(client: GatewayClient, model: String, reused: Bool, index: Int, disconnect: Bool) async throws {
+    private func trial(client: GatewayClient, model: String, index: Int, disconnect: Bool) async throws {
         let draft = ConversationSelection.draft(agentId: "main")
         let path = "/api/sessions/\(draft.id)"
         let body = try JSONSerialization.data(withJSONObject: [
@@ -166,7 +164,7 @@ struct RealtimeRunReuseTests {
         let created: GatewayEnvelope<SessionCommandResult> = try await client.request(path: path + "/materialize", method: "POST", body: body)
         let conversation = try draft.materialized(transcriptId: XCTUnwrap(created.payload?.receipt.transcriptId))
         do {
-            try await sendAndObserve(client: client, conversation: conversation, reused: reused, index: index, disconnect: disconnect)
+            try await sendAndObserve(client: client, conversation: conversation, index: index, disconnect: disconnect)
         } catch {
             _ = try? await client.request(path: path + "/archive", method: "POST") as IgnoredResponse
             throw error
@@ -174,7 +172,7 @@ struct RealtimeRunReuseTests {
         _ = try await client.request(path: path + "/archive", method: "POST") as IgnoredResponse
     }
 
-    private func sendAndObserve(client: GatewayClient, conversation: ConversationSelection, reused: Bool, index: Int, disconnect: Bool) async throws {
+    private func sendAndObserve(client: GatewayClient, conversation: ConversationSelection, index: Int, disconnect: Bool) async throws {
         let clock = ContinuousClock()
         let messageID = UUID().uuidString.lowercased()
         let prompt = disconnect
@@ -183,7 +181,7 @@ struct RealtimeRunReuseTests {
         let started = clock.now
         let result = try await client.sendMessage(prompt, attachments: [], references: [], to: conversation, clientMessageID: messageID)
         let runID = try await resolveRun(client: client, conversation: conversation, result: result, messageID: messageID)
-        let stream = try await runStream(client: client, runID: runID, reused: reused)
+        let stream = client.streamRun(runID: runID)
         var observation = ReplyObservation(sentAt: started)
         for try await event in stream {
             try await observation.receive(event, session: client.session, disconnect: disconnect)
@@ -194,7 +192,7 @@ struct RealtimeRunReuseTests {
             try await checkResume(observation, client: client, conversation: conversation)
         } else {
             XCTAssertTrue(observation.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("ok"))
-            print("FRP_REALTIME_SAMPLE mode=\(reused ? "shared" : "per-run") pair=\(index) firstTextMs=\(first)")
+            print("FRP_REALTIME_SAMPLE mode=shared pair=\(index) firstTextMs=\(first)")
         }
     }
 
@@ -217,24 +215,6 @@ struct RealtimeRunReuseTests {
             try await Task.sleep(for: .milliseconds(100))
         }
         throw GatewayClientError.invalidResponse
-    }
-
-    private func runStream(client: GatewayClient, runID: String, reused: Bool) async throws -> AsyncThrowingStream<RunStreamEvent, Error> {
-        if reused {
-            return client.streamRun(runID: runID)
-        }
-        let id = "ios-benchmark:\(UUID().uuidString.lowercased())"
-        let body = try client.encoder.encode(RealtimeTicketCommand(clientId: id, clientKind: "mobile", protocolVersion: 2))
-        let response: GatewayEnvelope<RealtimeTicket> = try await client.request(path: "/api/realtime/tickets", method: "POST", body: body)
-        let ticket = try XCTUnwrap(response.payload?.ticket)
-        let socket = RealtimeRunSocket(configuration: client.configuration, session: client.session, ticket: ticket, clientID: id, runID: runID)
-        return AsyncThrowingStream { continuation in
-            let task = Task {
-                do { try await socket.consume(into: continuation); continuation.finish() }
-                catch { continuation.finish(throwing: error) }
-            }
-            continuation.onTermination = { _ in task.cancel() }
-        }
     }
 
     private func checkResume(_ observation: ReplyObservation, client: GatewayClient, conversation: ConversationSelection) async throws {

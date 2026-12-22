@@ -3,7 +3,6 @@ import {
   XOPC_BUTTON_HEIGHT_MD,
   XOPC_BUTTON_HEIGHT_SM,
   XOPC_DISABLED_OPACITY,
-  XOPC_ICON_HEADER,
   XOPC_RADIUS_MD,
   XOPC_RADIUS_SM,
 } from '../../common/designTokens';
@@ -12,7 +11,6 @@ import { appThemeColors, XopcThemeColors } from '../../common/themePalette';
 
 export type XopcButtonVariant = 'primary' | 'tonal' | 'secondary' | 'ghost' | 'danger';
 export type XopcButtonSize = 'sm' | 'md' | 'lg';
-export type XopcIconButtonTone = 'panel' | 'input' | 'accent' | 'transparent' | 'chatCard';
 
 @ComponentV2
 export struct XopcButton {
@@ -85,51 +83,5 @@ export struct XopcButton {
       .opacity(this.isInteractive() ? 1 : XOPC_DISABLED_OPACITY)
       .clickEffect(xopcClickEffect())
       .onClick((): void => { if (this.isInteractive()) this.onAction(); })
-  }
-}
-
-@ComponentV2
-export struct XopcIconButton {
-  @Local colors: XopcThemeColors = appThemeColors;
-  @Param symbol: Resource = $r('sys.symbol.xmark');
-  @Param tone: XopcIconButtonTone = 'panel';
-  @Param iconSize: number = XOPC_ICON_HEADER;
-  @Param accessibilityLabel: ResourceStr = '';
-  @Param buttonId: string = '';
-  @Param buttonEnabled: boolean = true;
-  @Event onAction: () => void = (): void => {};
-
-  private fill(): ResourceColor {
-    if (this.tone === 'input') return this.colors.input;
-    if (this.tone === 'accent') return this.colors.accentSoft;
-    if (this.tone === 'chatCard') return this.colors.chat.card;
-    if (this.tone === 'transparent') return Color.Transparent;
-    return this.colors.panel;
-  }
-
-  private tint(): Resource {
-    if (this.tone === 'accent') return this.colors.accent;
-    return this.colors.foreground;
-  }
-
-  private labelText(): string {
-    if (typeof this.accessibilityLabel === 'string') return this.accessibilityLabel;
-    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(this.accessibilityLabel.id) ?? '';
-  }
-
-  build() {
-    Button({ type: ButtonType.Circle }) {
-      SymbolGlyph(this.symbol).fontSize(this.iconSize).fontColor([this.tint()])
-    }
-      .id(this.buttonId)
-      .width(XOPC_BUTTON_HEIGHT_MD)
-      .height(XOPC_BUTTON_HEIGHT_MD)
-      .padding(0)
-      .backgroundColor(this.fill())
-      .enabled(this.buttonEnabled)
-      .opacity(this.buttonEnabled ? 1 : XOPC_DISABLED_OPACITY)
-      .clickEffect(xopcClickEffect())
-      .accessibilityText(this.labelText())
-      .onClick((): void => { if (this.buttonEnabled) this.onAction(); })
   }
 }

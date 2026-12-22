@@ -210,19 +210,6 @@ extension GatewayClient {
         return data
     }
 
-    func uploadNoteAttachment(noteID: String, name: String, mimeType: String, data: Data,
-                              idempotencyKey: UUID? = nil) async throws
-    {
-        _ = try await uploadNoteAttachmentReturning(
-            noteID: noteID,
-            name: name,
-            mimeType: mimeType,
-            data: data,
-            duration: nil,
-            idempotencyKey: idempotencyKey
-        )
-    }
-
     func uploadNoteAttachmentReturning(noteID: String, name: String, mimeType: String, data: Data,
                                        duration: Double? = nil, idempotencyKey: UUID? = nil) async throws -> NoteAttachment?
     {
@@ -292,13 +279,6 @@ extension GatewayClient {
 
     func fetchTask(id: String) async throws -> TaskDetailEnvelope {
         try await request(path: "/api/tasks/\(id)")
-    }
-
-    func createProjectTask(projectID: String, objective: String) async throws {
-        _ = try await createTask(ProjectTaskMutation(
-            idempotencyKey: UUID().uuidString.lowercased(), title: objective, projectId: projectID,
-            contract: .init(objective: objective), activation: .init(mode: "capture", phase: "backlog")
-        ))
     }
 
     func createTask(_ mutation: ProjectTaskMutation) async throws -> TaskRecord {

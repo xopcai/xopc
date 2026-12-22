@@ -18,8 +18,7 @@ import { XopcUserErrorContext } from '../common/userErrorClassifier';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcLoopi } from './Loopi';
 
-export { XopcButton, XopcButtonSize, XopcButtonVariant, XopcIconButton, XopcIconButtonTone } from './ui/XopcButton';
-export { XopcBadge, XopcBadgeTone, XopcCard, XopcCardSurface } from './ui/XopcSurface';
+export { XopcButton, XopcButtonSize, XopcButtonVariant } from './ui/XopcButton';
 export { XopcBannerTone, XopcBatchActionBar, XopcInlineBanner, XopcSheetHeader, XopcUndoBar } from './ui/XopcOverlays';
 
 @ComponentV2

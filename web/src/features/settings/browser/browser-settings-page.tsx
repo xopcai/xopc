@@ -6,7 +6,6 @@ import { NumberInput } from '@/components/ui/number-input';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PopoverSelect } from '@/components/ui/popover-select';
-import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
@@ -14,17 +13,16 @@ import { apiUrl } from '@/lib/url';
 import { BrowserSettingsDisclosure } from './browser-settings-disclosure';
 import { BrowserStatusPanel } from './browser-status-panel';
 import { BrowserVaultPanel } from './browser-vault-panel';
-import { AgentDefaultsRouteLayout } from './browser-settings-route-layout';
-import { useAgentDefaultsForm } from './use-browser-settings-form';
+import { BrowserSettingsRouteLayout } from './browser-settings-route-layout';
+import { useBrowserSettingsForm } from './use-browser-settings-form';
 
 const driverKinds = ['playwright', 'extension', 'cdp'] as const;
 
 export function AgentBrowserSettingsPage() {
   const language = useLocaleStore((state) => state.language);
-  const bundle = messages(language);
-  const vm = useAgentDefaultsForm(bundle.agentSettings);
-  const form = vm.form;
   const zh = language === 'zh';
+  const vm = useBrowserSettingsForm(zh ? '保存失败' : 'Failed to save');
+  const form = vm.form;
   const [searchParams] = useSearchParams();
   const appliedDeepLink = useRef(false);
 
@@ -44,7 +42,7 @@ export function AgentBrowserSettingsPage() {
   ];
 
   return (
-    <AgentDefaultsRouteLayout
+    <BrowserSettingsRouteLayout
       sectionId="agent-browser"
       aiSetup="browser"
       vm={vm}
@@ -107,7 +105,7 @@ export function AgentBrowserSettingsPage() {
           <div className="grid gap-4 sm:grid-cols-3"><Policy zh={zh} label={zh ? '跨域导航' : 'Cross-domain navigation'} value={form.crossDomainNavigation} onChange={(crossDomainNavigation) => vm.update({ crossDomainNavigation })} /><Policy zh={zh} label={zh ? '高影响动作' : 'Consequential actions'} value={form.consequentialActions} onChange={(consequentialActions) => vm.update({ consequentialActions })} /><Policy zh={zh} label={zh ? '文件上传' : 'File uploads'} value={form.uploads} onChange={(uploads) => vm.update({ uploads })} /></div>
         </BrowserSettingsDisclosure>
       </> : null}
-    </AgentDefaultsRouteLayout>
+    </BrowserSettingsRouteLayout>
   );
 }
 

@@ -12,7 +12,6 @@ import { registerProjectSkillRoutes } from './project-skills.js';
 import { registerSearchRoutes } from './search.js';
 import { registerDevicePushRoutes } from './device-push.js';
 import { registerNotificationRoutes } from './notifications.js';
-import { registerInteractionStateRoutes } from './interaction-state.js';
 import { registerComposerHistoryRoutes } from './composer-history.js';
 import { registerEndpointToolRoutes } from './endpoint-tools.js';
 import { registerRealtimeRoutes } from './realtime.js';
@@ -20,7 +19,6 @@ import { registerDeviceRoutes } from './devices.js';
 import { registerLocalAppsRoutes } from './local-apps.js';
 import { registerChatPreviewRoutes } from './chat-previews.js';
 import { registerTaskRoutes } from './tasks.js';
-import { registerMobilePrivacyRoutes } from './mobile-privacy.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import {
   mountAppLazyRoutePrefixes,
@@ -32,7 +30,6 @@ export function registerCoreAuthenticatedRoutes(
   deps: AuthenticatedRouteDeps,
 ): void {
   registerStatusRoutes(authenticated, deps);
-  registerMobilePrivacyRoutes(authenticated, deps);
   registerAgentStreamRoutes(authenticated, deps);
   registerSessionsRoutes(authenticated, deps);
   registerConnectionWaitRoutes(authenticated, deps);
@@ -47,7 +44,6 @@ export function registerCoreAuthenticatedRoutes(
   registerSearchRoutes(authenticated, deps);
   registerDevicePushRoutes(authenticated);
   registerNotificationRoutes(authenticated, deps);
-  registerInteractionStateRoutes(authenticated, deps);
   registerComposerHistoryRoutes(authenticated, deps);
   registerEndpointToolRoutes(authenticated, deps);
   registerRealtimeRoutes(authenticated, deps);

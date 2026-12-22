@@ -206,11 +206,6 @@ export function registerProjectsRoutes(authenticated: Hono, deps: AuthenticatedR
     } catch (error) { return capabilityHttpError(c, error); }
   });
 
-  authenticated.get('/api/projects/suggestions', async (c) => {
-    const conversationId = c.req.query('conversationId')?.trim();
-    return c.json({ ok: true, suggestions: conversationId ? service.projects.suggestProjectsForSession(conversationId) : [] });
-  });
-
   authenticated.post('/api/projects/infer-defaults', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     const input = {

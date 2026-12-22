@@ -7,21 +7,6 @@ export const DEFAULT_SECRET_INPUT_LABELS: SecretInputLabels = {
   copied: 'Copied',
 };
 
-/** Map providers settings copy to {@link SecretInput} labels. */
-export function secretInputLabelsFromProvidersSettings(labels: {
-  showKey: string;
-  hideKey: string;
-  copy: string;
-  copied: string;
-}): SecretInputLabels {
-  return {
-    show: labels.showKey,
-    hide: labels.hideKey,
-    copy: labels.copy,
-    copied: labels.copied,
-  };
-}
-
 /** Map channel settings copy to {@link SecretInput} labels. */
 export function secretInputLabelsFromChannels(labels: {
   show: string;

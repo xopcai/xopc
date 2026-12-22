@@ -14,8 +14,8 @@ const fixture = vi.hoisted(() => ({
     consequentialActions: 'deny', uploads: 'deny',
   },
 }));
-vi.mock('../use-browser-settings-form', () => ({ useAgentDefaultsForm: () => ({ form: fixture.form, update: fixture.update }) }));
-vi.mock('../browser-settings-route-layout', () => ({ AgentDefaultsRouteLayout: ({ children }: { children: ReactNode }) => children }));
+vi.mock('../use-browser-settings-form', () => ({ useBrowserSettingsForm: () => ({ form: fixture.form, update: fixture.update }) }));
+vi.mock('../browser-settings-route-layout', () => ({ BrowserSettingsRouteLayout: ({ children }: { children: ReactNode }) => children }));
 vi.mock('../browser-status-panel', () => ({ BrowserStatusPanel: () => null }));
 vi.mock('../browser-vault-panel', () => ({ BrowserVaultPanel: () => null }));
 

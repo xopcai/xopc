@@ -2,7 +2,6 @@ import { util } from '@kit.ArkTS';
 import { XopcVoiceAudioFrame, XopcVoiceClientPayload, XopcVoiceServerEvent, XopcVoiceUplinkFrame } from '../model/voice';
 
 export const XOPC_VOICE_PROTOCOL_VERSION: number = 3;
-export const XOPC_VOICE_WS_PATH: string = '/api/voice/realtime/v3/ws';
 export const XOPC_VOICE_PROXY_WS_PATH: string = '/api/realtime/v1/ws?transport=voice-v3';
 const XOPC_VOICE_HEADER_BYTES: number = 32;
 const XOPC_VOICE_MAGIC: number = 0x584f5033;

@@ -4,11 +4,9 @@ import {
   buildSessionActionPath,
   buildSessionDetailPath,
   buildSessionListQueryString,
-  buildSessionStatsPath,
   parseSessionActionResponse,
   parseSessionRenameResponse,
   parseSessionResponse,
-  parseSessionStatsResponse,
   parseSidebarChatListResponse,
   sessionListDedupeKey,
   type SidebarChatListProject as GatewaySidebarChatListProject,
@@ -25,7 +23,6 @@ import type {
   SessionDetail,
   SessionListQuery,
   SessionMetadata,
-  SessionStats,
 } from '@/features/sessions/session.types';
 
 type SessionListPage = PaginatedResult<SessionMetadata> & {
@@ -94,10 +91,6 @@ export async function saveSidebarLayout(input: {
   });
   if (!result.ok || !result.layout) throw new Error(result.error ?? 'Failed to save sidebar order');
   return result.layout;
-}
-
-export async function getSessionStats(): Promise<SessionStats> {
-  return parseSessionStatsResponse(await fetchJson<unknown>(apiUrl(buildSessionStatsPath())));
 }
 
 export async function getSessionDetail(
@@ -215,11 +208,4 @@ export async function patchSessionAgent(key: string, agentId: string): Promise<S
   window.dispatchEvent(new CustomEvent('session-updated', { detail: { key, agentId: normalized } }));
   window.dispatchEvent(new CustomEvent('session-model-config-stale', { detail: { conversationId: key } }));
   return data.session;
-}
-
-export async function exportSessionJson(key: string): Promise<string> {
-  const data = await fetchJson<{ content: string }>(
-    apiUrl(`/api/sessions/${encodeURIComponent(key)}/export?format=json`),
-  );
-  return data.content;
 }
