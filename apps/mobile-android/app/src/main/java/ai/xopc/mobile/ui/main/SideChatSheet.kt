@@ -7,13 +7,16 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -51,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -455,6 +459,7 @@ internal fun SideChatModalSheet(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SideChatComposerBar(
   draft: String,
@@ -462,8 +467,9 @@ private fun SideChatComposerBar(
   onDraftChange: (String) -> Unit,
   onSend: () -> Unit,
 ) {
+  var composerFocused by remember { mutableStateOf(false) }
   val hasText = draft.isNotBlank()
-  val expanded = draft.isNotEmpty()
+  val expanded = (composerFocused && WindowInsets.isImeVisible) || draft.isNotEmpty()
   val composerScheme = MaterialTheme.colorScheme
 
   Column(
@@ -495,6 +501,7 @@ private fun SideChatComposerBar(
             modifier = Modifier
               .weight(1f)
               .heightIn(min = 48.dp)
+              .onFocusChanged { composerFocused = it.isFocused }
               .padding(horizontal = 12.dp, vertical = 10.dp)
               .testTag("side-chat-composer-input"),
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = composerScheme.onSurface),
@@ -507,23 +514,21 @@ private fun SideChatComposerBar(
                     text = stringResource(R.string.side_chat_input_placeholder),
                     style = MaterialTheme.typography.bodyLarge,
                     color = composerScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
                 innerTextField()
               }
             },
           )
-          if (!expanded) {
-            SideChatComposerButtons(
-              hasText = hasText,
-              isZh = isZh,
-              onSend = onSend,
-            )
-          }
         }
         if (expanded) {
           Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = COMPOSER_ACTION_TOUCH_HEIGHT)
+              .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
           ) {
