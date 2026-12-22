@@ -151,8 +151,6 @@
       "cancelRevoke": "取消",
       "revokePeerFailed": "移除设备直连权限失败",
       "unknownDevice": "未绑定设备",
-      "useLegacyQr": "扫码无反应？切换兼容二维码",
-      "useDirectQr": "切回标准二维码",
       "endpointIdLabel": "本机节点 ID（EndpointId）",
       "copyEndpointId": "复制",
       "copied": "已复制",
