@@ -96,7 +96,45 @@ describe('chatStartersProtocol', () => {
     expect(buildChatStartersPath('en-US', 'proj/alpha 1', 3)).toBe(
       '/api/chat/starters?locale=en&projectId=proj%2Falpha%201&limit=3',
     );
+    expect(buildChatStartersPath('zh', '', 4, 'task-42')).toBe(
+      '/api/chat/starters?locale=zh&taskId=task-42&limit=4',
+    );
     expect(buildChatStartersPath('zh', '', 99)).toBe('/api/chat/starters?locale=zh&limit=5');
+  });
+
+  it('parses task scope, task_context cards, and navigateHref', () => {
+    const parsed = parseChatStartersResponse(makeEnvelope({
+      scope: { kind: 'task', taskId: 'task-42', taskTitle: 'Ship release' },
+      cards: [
+        {
+          id: 'readiness:connect-tools',
+          source: 'welcome_readiness',
+          iconKind: 'integration',
+          title: 'Connect tools',
+          teaser: 'Unlock leads',
+          summary: 'No MCP services configured yet.',
+          citations: [],
+          ctaLabel: 'Open connections',
+          prefillPrompt: 'Help me connect tools.',
+          navigateHref: '/capabilities/connections',
+        },
+        {
+          id: 'task-review:task-42',
+          source: 'task_context',
+          iconKind: 'research',
+          title: 'Review deliverables',
+          teaser: 'Check criteria',
+          summary: 'Task Ship release is ready for review.',
+          citations: [],
+          ctaLabel: 'Start review',
+          prefillPrompt: 'Review Ship release.',
+        },
+      ],
+    }));
+    expect(parsed.scope).toEqual({ kind: 'task', taskId: 'task-42', taskTitle: 'Ship release' });
+    expect(parsed.cards).toHaveLength(2);
+    expect(parsed.cards[0].navigateHref).toBe('/capabilities/connections');
+    expect(parsed.cards[1].source).toBe('task_context');
   });
 
   it('parses the gateway response envelope strictly and caps/deduplicates cards', () => {

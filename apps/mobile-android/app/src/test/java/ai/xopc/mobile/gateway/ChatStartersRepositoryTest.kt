@@ -241,4 +241,41 @@ class ChatStartersRepositoryTest {
     assertEquals("XOPC Mobile", summary.substring(spans[0].start, spans[0].end))
     assertEquals("Android CI", summary.substring(spans[1].start, spans[1].end))
   }
+
+  @Test
+  fun parsesTaskScopeAndNavigateHref() {
+    val path = buildStartersRequestPath(locale = "zh-CN", taskId = "task-42", limit = 4)
+    assertEquals("/api/chat/starters?locale=zh&taskId=task-42&limit=4", path)
+
+    val json = """
+      {
+        "ok": true,
+        "payload": {
+          "greeting": {},
+          "scope": { "kind": "task", "taskId": "task-42", "taskTitle": "Ship release" },
+          "cards": [
+            {
+              "id": "readiness:connect-tools",
+              "source": "welcome_readiness",
+              "iconKind": "integration",
+              "title": "Connect tools",
+              "teaser": "Unlock leads",
+              "summary": "No MCP services yet.",
+              "citations": [],
+              "ctaLabel": "Open connections",
+              "prefillPrompt": "Help connect tools",
+              "navigateHref": "/capabilities/connections"
+            }
+          ],
+          "isColdStart": false,
+          "generatedAt": 1797088000000
+        }
+      }
+    """.trimIndent()
+    val parsed = parseChatStartersResponse(json)
+    assertEquals("task", parsed.scope.kind)
+    assertEquals("task-42", parsed.scope.taskId)
+    assertEquals("Ship release", parsed.scope.taskTitle)
+    assertEquals("/capabilities/connections", parsed.cards.first().navigateHref)
+  }
 }

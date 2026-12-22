@@ -23,8 +23,15 @@ import { inspectSelfConfig } from '../../../self-config/inspect.js';
 import { DurableState } from '../../../storage/sqlite/durable-state.js';
 import { listConnectorConnections } from '../../../storage/sqlite/index.js';
 import { ProjectOperatingViewService } from '../../../tasks/project-operating-view-service.js';
+import { TaskReadModelProjector } from '../../../tasks/task-read-model-projector.js';
+import { TaskRepository } from '../../../tasks/task-repository.js';
+import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { getUserProfileSnapshot } from '../../../user-model/profile.js';
-import { buildMobileChatStarters, type WelcomeReadinessSnapshot } from '../../chat-starters.js';
+import {
+  buildMobileChatStarters,
+  type StarterTaskSnapshot,
+  type WelcomeReadinessSnapshot,
+} from '../../chat-starters.js';
 import { getAssistantOwnerId } from '../../security/gateway-principal.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
@@ -237,6 +244,7 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
     const rawLocale = c.req.query('locale');
     const locale: 'zh' | 'en' = rawLocale?.toLowerCase().startsWith('zh') ? 'zh' : 'en';
     const rawProjectId = c.req.query('projectId')?.trim() || undefined;
+    const rawTaskId = c.req.query('taskId')?.trim() || undefined;
     const rawLimit = Number(c.req.query('limit'));
     const limit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 5 ? rawLimit : 5;
     const now = Date.now();
@@ -258,8 +266,39 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       }
     };
 
+    const taskSnapshot = ((): StarterTaskSnapshot | undefined => {
+      if (!rawTaskId) return undefined;
+      try {
+        const task = new TaskRepository().get(rawTaskId);
+        if (!task) return undefined;
+        const model = new TaskReadModelProjector().project(task);
+        const runs = new TaskRunRepository();
+        const latest = runs.getLatestRoot(task.id);
+        const receipt = latest?.contractVersion === task.latestContractVersion
+          ? runs.getReceipt(latest.id)
+          : undefined;
+        const recentFailure = receipt && (receipt.status === 'failed' || receipt.verification.status === 'failed')
+          ? receipt.failure?.recoveryAction || receipt.summary
+          : receipt?.failure?.recoveryAction;
+        return {
+          taskId: task.id,
+          title: task.title,
+          phase: task.phase,
+          operationalState: model.operationalState,
+          ...(model.attention[0]?.summary ? { attentionSummary: model.attention[0].summary } : {}),
+          ...(recentFailure ? { recentFailure } : {}),
+          ...(receipt?.nextAction ? { nextAction: receipt.nextAction } : {}),
+          updatedAt: task.updatedAt,
+          ...(task.projectId ? { projectId: task.projectId } : {}),
+          ...(task.projectId && projectNameLookup(task.projectId) ? { projectName: projectNameLookup(task.projectId) } : {}),
+        };
+      } catch {
+        return undefined;
+      }
+    })();
+
     const projectOperatingView = (() => {
-      if (!rawProjectId || !service.projects) return undefined;
+      if (rawTaskId || !rawProjectId || !service.projects) return undefined;
       try {
         return new ProjectOperatingViewService(service.projects).get(rawProjectId);
       } catch {
@@ -269,14 +308,18 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
 
     const proactiveItems = (() => {
       try {
-        return listProactiveInboxItems(ownerId, { includeActed: false, limit: 12 });
+        return listProactiveInboxItems(ownerId, {
+          includeActed: false,
+          limit: 12,
+          ...(rawTaskId ? { taskId: rawTaskId } : rawProjectId ? { projectId: rawProjectId } : {}),
+        });
       } catch {
         return [];
       }
     })();
 
     const pulseDigests = (() => {
-      if (rawProjectId) return [];
+      if (rawTaskId || rawProjectId) return [];
       try {
         return listPulseDigests(ownerId);
       } catch {
@@ -293,7 +336,7 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
     })();
 
     const pendingPromotions = (() => {
-      if (rawProjectId) return [];
+      if (rawTaskId || rawProjectId) return [];
       try {
         return listAutonomyPromotions(ownerId, { status: 'pending' });
       } catch {
@@ -307,8 +350,10 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       locale,
       now,
       limit,
-      projectId: rawProjectId,
-      projectName: rawProjectId ? projectNameLookup(rawProjectId) : undefined,
+      taskId: rawTaskId,
+      taskSnapshot,
+      projectId: rawTaskId ? undefined : rawProjectId,
+      projectName: !rawTaskId && rawProjectId ? projectNameLookup(rawProjectId) : undefined,
       projectOperatingView,
       greeting,
       proactiveItems,
@@ -318,7 +363,7 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       projectNameLookup,
     });
 
-    if (rawProjectId || preliminary.cards.length > 0) {
+    if (rawTaskId || rawProjectId || preliminary.cards.length > 0) {
       return c.json({ ok: true, payload: preliminary });
     }
 

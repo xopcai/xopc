@@ -19,6 +19,8 @@ data class ChatStarterScope(
   val kind: String = "global",
   val projectId: String? = null,
   val projectName: String? = null,
+  val taskId: String? = null,
+  val taskTitle: String? = null,
 )
 
 data class ChatStarterCitation(
@@ -59,6 +61,7 @@ data class ChatStarterCard(
   val citations: List<ChatStarterCitation> = emptyList(),
   val ctaLabel: String,
   val prefillPrompt: String,
+  val navigateHref: String? = null,
   val contextBinding: ChatStarterContextBinding? = null,
   val backgroundAction: ChatStarterBackgroundAction? = null,
   val feedbackTarget: ChatStarterFeedbackTarget? = null,
@@ -103,13 +106,17 @@ internal fun buildStartersRequestPath(
   locale: String,
   projectId: String? = null,
   limit: Int = MAX_STARTER_CARDS,
+  taskId: String? = null,
 ): String {
   val normalizedLocale = normalizeStarterLocale(locale)
   val boundedLimit = limit.coerceIn(1, MAX_STARTER_CARDS)
+  val cleanTaskId = taskId?.trim()?.takeIf { it.isNotEmpty() && it.matches(STARTER_PROJECT_ID) }
   val cleanProjectId = projectId?.trim()?.takeIf { it.isNotEmpty() && it.matches(STARTER_PROJECT_ID) }
   val builder = StringBuilder("/api/chat/starters?locale=")
     .append(URLEncoder.encode(normalizedLocale, "UTF-8"))
-  if (cleanProjectId != null) {
+  if (cleanTaskId != null) {
+    builder.append("&taskId=").append(URLEncoder.encode(cleanTaskId, "UTF-8"))
+  } else if (cleanProjectId != null) {
     builder.append("&projectId=").append(URLEncoder.encode(cleanProjectId, "UTF-8"))
   }
   builder.append("&limit=").append(boundedLimit)
@@ -136,6 +143,8 @@ internal fun parseChatStartersResponse(rawJson: String): ChatStartersResponse {
     kind = scopeObj?.optCleanString("kind") ?: "global",
     projectId = scopeObj?.optCleanString("projectId"),
     projectName = scopeObj?.optCleanString("projectName"),
+    taskId = scopeObj?.optCleanString("taskId"),
+    taskTitle = scopeObj?.optCleanString("taskTitle"),
   )
 
   val cardsArray = payload.optJSONArray("cards") ?: JSONArray()
@@ -209,6 +218,7 @@ internal fun parseChatStartersResponse(rawJson: String): ChatStartersResponse {
           citations = citations,
           ctaLabel = ctaLabel,
           prefillPrompt = prefillPrompt,
+          navigateHref = item.optCleanString("navigateHref"),
           contextBinding = contextBinding,
           backgroundAction = backgroundAction,
           feedbackTarget = feedbackTarget,
@@ -458,8 +468,9 @@ class ChatStartersRepository internal constructor(
     limit: Int = MAX_STARTER_CARDS,
     sessionDismissedIds: Set<String> = emptySet(),
     nowMs: Long = System.currentTimeMillis(),
+    taskId: String? = null,
   ): ChatStartersResponse {
-    val path = buildStartersRequestPath(locale = locale, projectId = projectId, limit = limit)
+    val path = buildStartersRequestPath(locale = locale, projectId = projectId, limit = limit, taskId = taskId)
     val raw = gateway.request(path = path, method = "GET", expectedGatewayId = gatewayId)
     val parsed = parseChatStartersResponse(raw)
     cache.writeSnapshot(gatewayId, projectId, raw)

@@ -19,6 +19,7 @@ import {
 
 const STARTER_SOURCES: string[] = [
   'project_context',
+  'task_context',
   'proactive_inbox',
   'follow_up_matter',
   'pulse_digest',
@@ -77,6 +78,8 @@ interface RawStarterScope {
   kind?: string;
   projectId?: string;
   projectName?: string;
+  taskId?: string;
+  taskTitle?: string;
 }
 
 interface RawStarterCitation {
@@ -117,6 +120,7 @@ interface RawStarterCard {
   citations?: RawStarterCitation[];
   ctaLabel?: string;
   prefillPrompt?: string;
+  navigateHref?: string;
   contextBinding?: RawStarterContextBinding;
   backgroundAction?: RawStarterBackgroundAction;
   feedbackTarget?: RawStarterFeedbackTarget;
@@ -154,12 +158,22 @@ export function normalizeStarterLocale(language: string): 'zh' | 'en' {
   return language.trim().toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
-export function buildChatStartersPath(locale: string, projectId: string = '', limit: number = MAX_STARTER_CARDS): string {
+export function buildChatStartersPath(
+  locale: string,
+  projectId: string = '',
+  limit: number = MAX_STARTER_CARDS,
+  taskId: string = '',
+): string {
   const normalizedLocale = normalizeStarterLocale(locale);
   const clampedLimit = Number.isInteger(limit) && limit >= 1 && limit <= MAX_STARTER_CARDS ? limit : MAX_STARTER_CARDS;
+  const trimmedTask = taskId.trim();
   const trimmedProject = projectId.trim();
-  const projectPart = trimmedProject ? '&projectId=' + encodeURIComponent(trimmedProject) : '';
-  return '/api/chat/starters?locale=' + normalizedLocale + projectPart + '&limit=' + clampedLimit.toString();
+  const scopePart = trimmedTask
+    ? '&taskId=' + encodeURIComponent(trimmedTask)
+    : trimmedProject
+      ? '&projectId=' + encodeURIComponent(trimmedProject)
+      : '';
+  return '/api/chat/starters?locale=' + normalizedLocale + scopePart + '&limit=' + clampedLimit.toString();
 }
 
 function parseCitation(raw: RawStarterCitation | undefined): XopcStarterCitation | undefined {
@@ -258,6 +272,8 @@ function parseCard(raw: RawStarterCard | undefined): XopcStarterCard | undefined
     ctaLabel,
     prefillPrompt,
   };
+  const navigateHref = nonEmptyString(raw.navigateHref);
+  if (navigateHref) card.navigateHref = navigateHref;
   const contextBinding = parseContextBinding(raw.contextBinding);
   if (contextBinding) card.contextBinding = contextBinding;
   const backgroundAction = parseBackgroundAction(raw.backgroundAction);
@@ -298,7 +314,13 @@ export function parseChatStartersResponse(raw: string): XopcChatStartersResponse
   if (generatedAt === undefined) {
     throw new Error('INVALID_CHAT_STARTERS');
   }
-  const scopeKind = payload.scope.kind === 'project' ? 'project' : payload.scope.kind === 'global' ? 'global' : '';
+  const scopeKind = payload.scope.kind === 'project'
+    ? 'project'
+    : payload.scope.kind === 'task'
+      ? 'task'
+      : payload.scope.kind === 'global'
+        ? 'global'
+        : '';
   if (!scopeKind) {
     throw new Error('INVALID_CHAT_STARTERS');
   }
@@ -314,6 +336,10 @@ export function parseChatStartersResponse(raw: string): XopcChatStartersResponse
   if (scopeProjectId) scope.projectId = scopeProjectId;
   const scopeProjectName = nonEmptyString(payload.scope.projectName);
   if (scopeProjectName) scope.projectName = scopeProjectName;
+  const scopeTaskId = nonEmptyString(payload.scope.taskId);
+  if (scopeTaskId) scope.taskId = scopeTaskId;
+  const scopeTaskTitle = nonEmptyString(payload.scope.taskTitle);
+  if (scopeTaskTitle) scope.taskTitle = scopeTaskTitle;
 
   const cards: XopcStarterCard[] = [];
   const seenIds: Set<string> = new Set<string>();

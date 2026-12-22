@@ -183,6 +183,19 @@ extension AssistantView {
     }
 
     func handleStarterFocusCard(_ card: MobileChatStarterCard) {
+        if let href = card.navigateHref?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !href.isEmpty,
+           ChatMessageLink.resolve(href) != nil,
+           let url = URL(string: href)
+        {
+            isActionPanelExpanded = false
+            voiceMode = false
+            MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) {
+                starterDeck.collapse()
+            }
+            openURL(url)
+            return
+        }
         isActionPanelExpanded = false
         voiceMode = false
         draft = card.prefillPrompt

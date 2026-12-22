@@ -26,6 +26,7 @@ export const MobileChatStarterCardSchema = z.strictObject({
   id: z.string().trim().min(1).max(240),
   source: z.enum([
     'project_context',
+    'task_context',
     'proactive_inbox',
     'follow_up_matter',
     'pulse_digest',
@@ -48,6 +49,7 @@ export const MobileChatStarterCardSchema = z.strictObject({
   citations: z.array(MobileChatStarterCitationSchema).max(6).default([]),
   ctaLabel: z.string().trim().min(1).max(60),
   prefillPrompt: z.string().trim().min(1).max(4_000),
+  navigateHref: z.string().trim().min(1).max(2_000).optional(),
   contextBinding: z.strictObject({
     projectId: z.string().trim().min(1).max(200).optional(),
     projectName: z.string().trim().min(1).max(200).optional(),
@@ -73,9 +75,11 @@ export const MobileChatStartersResponseSchema = z.strictObject({
     timezone: z.string().trim().min(1).max(100).optional(),
   }),
   scope: z.strictObject({
-    kind: z.enum(['global', 'project']),
+    kind: z.enum(['global', 'project', 'task']),
     projectId: z.string().trim().min(1).max(200).optional(),
     projectName: z.string().trim().min(1).max(200).optional(),
+    taskId: z.string().trim().min(1).max(200).optional(),
+    taskTitle: z.string().trim().min(1).max(200).optional(),
   }),
   cards: z.array(MobileChatStarterCardSchema).max(5),
   isColdStart: z.boolean(),

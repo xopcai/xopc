@@ -528,6 +528,10 @@ export class MatterInvestigatorService {
       let inboxItemId: string | undefined;
 
       if (hasActionOrDraft || matter.deliveryPreference === 'inbox') {
+        const projectBinding = matter.bindings.find((binding) => binding.kind === 'project');
+        const taskBinding = matter.bindings.find((binding) => binding.kind === 'task');
+        const matchedProjectId = projectBinding?.kind === 'project' ? projectBinding.projectId : undefined;
+        const matchedTaskId = taskBinding?.kind === 'task' ? taskBinding.taskId : undefined;
         const proposedAction: ProactiveProposedAction | undefined = parsed.proposedActionKind && parsed.proposedActionLabel
           ? { kind: parsed.proposedActionKind, safetyMode: 'ask_before_apply', label: parsed.proposedActionLabel }
           : parsed.preparedDraft
@@ -547,6 +551,8 @@ export class MatterInvestigatorService {
             eventType: 'matter.update',
             trust: 'system',
             coalescedCount: 1,
+            ...(matchedProjectId ? { matchedProjectId } : {}),
+            ...(matchedTaskId ? { matchedTaskId } : {}),
             reason: parsed.statusSummary,
             evidenceRefs: parsed.evidenceRefs,
             score: { actionability: 3, urgency: 2, novelty: 2, preparedness: parsed.preparedDraft ? 2 : 1, disruptionPenalty: 0, netScore: 14 },
