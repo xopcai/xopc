@@ -222,7 +222,7 @@ it.each([dingtalkPlugin, wecomPlugin])('$id sets up, replies, reconnects, and re
         msgKey: 'sampleMarkdown',
         msgParam: JSON.stringify({ title: 'group reply', text: 'group reply' }),
       });
-      expect(frames.some(frame => frame.headers?.messageId === 'callback-group' && frame.code === 200)).toBe(true);
+      await expect.poll(() => frames.some(frame => frame.headers?.messageId === 'callback-group' && frame.code === 200)).toBe(true);
     } else {
       expect(frames.at(-1)).toMatchObject({
         cmd: 'aibot_respond_msg', headers: { req_id: 'reply-group' }, body: { markdown: { content: 'group reply' } },
