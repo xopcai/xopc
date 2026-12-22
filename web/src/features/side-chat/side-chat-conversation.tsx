@@ -247,6 +247,7 @@ export function SideChatConversation({
   const kbdRef = useRef({} as ComposerKbdContext);
   const {
     scrollRef,
+    composerDockRef,
     showScrollToBottom,
     registerListContentRef,
     scrollToBottom,
@@ -339,17 +340,26 @@ export function SideChatConversation({
       : sideChatMessages.saveAsChat;
 
   return (
-    <div hidden={!visible} className={cn('relative min-h-0 flex-1 flex-col', visible ? 'flex' : 'hidden')}>
+    <div
+      hidden={!visible}
+      data-side-chat-shell=""
+      className={cn(
+        'relative min-h-0 flex-1 flex-col overflow-hidden',
+        visible ? 'flex' : 'hidden',
+        '[--chat-composer-bottom-radius:1rem]',
+        '[--chat-composer-bottom-space:max(0.5rem,env(safe-area-inset-bottom))] sm:[--chat-composer-bottom-space:max(1rem,env(safe-area-inset-bottom))]',
+      )}
+    >
       {!session.ended ? (
         <div
           data-side-chat-toolbar=""
           data-workspace-toolbar=""
-          className="flex h-11 shrink-0 items-center justify-end gap-1 border-b border-edge-subtle/70 bg-surface-base px-3 sm:px-4"
+          className="pointer-events-none absolute inset-x-0 top-0 z-30 flex h-11 items-center justify-end gap-1 px-3 sm:px-4 [&_:is(button,a)]:pointer-events-auto"
         >
           <Tooltip.Provider delayDuration={150}>
             <Tooltip.Root>
               <Tooltip.Trigger asChild>
-                <span className="inline-flex">
+                <span className="pointer-events-auto inline-flex">
                   <button
                     type="button"
                     data-side-chat-save=""
@@ -388,318 +398,325 @@ export function SideChatConversation({
             </Tooltip.Root>
           </Tooltip.Provider>
         </div>
-      ) : null}
-      <div className="relative min-h-0 flex-1">
-        <ChatFloatingBrowserBar
-          conversationId={sideChatId}
-          scrollRef={scrollRef}
-          enabled={visible && !session.loading && !session.ended}
-          live={session.running}
-          containerClassName="px-5"
-          frameClassName="max-w-[var(--max-width-chat-frame)]"
-        />
-        <div
-          ref={scrollRef}
-          data-side-chat-scroll-viewport
-          onScroll={onScroll}
-          tabIndex={0}
-          className="chat-messages chat-messages--wide-viewport h-full overflow-y-auto overflow-x-hidden py-4 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
-        >
-          <div className="px-5">
-            <div
-              data-side-chat-message-frame
-              className="mx-auto w-full min-w-0 max-w-[var(--max-width-chat-frame)]"
-            >
-              {session.loading && !session.messages.length ? (
-                <div className="space-y-5" aria-busy="true" aria-label={sideChatMessages.creating}>
-                  <Skeleton className="ml-auto h-12 w-3/4" />
-                  <Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-4/5" />
-                </div>
-              ) : session.messages.length && visible ? (
-                <MessageList
-                  messages={session.messages}
-                  authToken={token}
-                  conversationId={sideChatId}
-                  managesReadAloud={false}
-                  workspaceConversationId={parentConversationId}
-                  streaming={session.running}
-                  progress={null}
-                  reasoningLevel="on"
-                  registerListContentRef={registerListContentRef}
-                  deleteRoundDisabled={session.running || Boolean(session.ended)}
-                  onSaveAssistantAsNote={saveAssistantAsNote}
-                  allowSaveToSpace={false}
-                  onEditUserMessage={session.ended ? undefined : (message) => editUserMessage(userMessageText(message))}
-                  responseFeedbackEnabled={false}
-                />
-              ) : !session.ended ? (
-                <div className="flex min-h-64 flex-col items-center justify-center text-center">
-                  <MessageSquarePlus className="mb-4 size-9 text-fg-muted" strokeWidth={1.5} />
-                  <h2 className="text-lg font-semibold text-fg">{sideChatMessages.title}</h2>
-                  <p className="mt-2 text-sm text-fg-muted">{fresh ? sideChatMessages.freshContext : sideChatMessages.emptyDescription}</p>
-                  <p className="mt-2 max-w-sm text-xs leading-5 text-fg-muted">{sideChatMessages.temporaryDescription}</p>
-                </div>
-              ) : null}
-              {truncated && session.ended ? <p className="mt-3 text-xs text-fg-muted">{sideChatMessages.partialReading}</p> : null}
-            </div>
+      ) : (
+        <div aria-hidden className="side-chat-top-fade pointer-events-none absolute inset-x-0 top-0 z-10" />
+      )}
+      <ChatFloatingBrowserBar
+        conversationId={sideChatId}
+        scrollRef={scrollRef}
+        enabled={visible && !session.loading && !session.ended}
+        live={session.running}
+        usesHeaderOverlay={!session.ended}
+        containerClassName="px-5"
+        frameClassName="max-w-[var(--max-width-chat-frame)]"
+      />
+      <div
+        ref={scrollRef}
+        data-side-chat-scroll-viewport
+        onScroll={onScroll}
+        tabIndex={0}
+        className="chat-messages chat-messages--wide-viewport relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden py-4 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
+      >
+        <div className="px-5">
+          <div
+            data-side-chat-message-frame
+            className="mx-auto w-full min-w-0 max-w-[var(--max-width-chat-frame)]"
+          >
+            {session.loading && !session.messages.length ? (
+              <div className="space-y-5" aria-busy="true" aria-label={sideChatMessages.creating}>
+                <Skeleton className="ml-auto h-12 w-3/4" />
+                <Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-4/5" />
+              </div>
+            ) : session.messages.length && visible ? (
+              <MessageList
+                messages={session.messages}
+                authToken={token}
+                conversationId={sideChatId}
+                managesReadAloud={false}
+                workspaceConversationId={parentConversationId}
+                streaming={session.running}
+                progress={null}
+                reasoningLevel="on"
+                registerListContentRef={registerListContentRef}
+                deleteRoundDisabled={session.running || Boolean(session.ended)}
+                onSaveAssistantAsNote={saveAssistantAsNote}
+                allowSaveToSpace={false}
+                onEditUserMessage={session.ended ? undefined : (message) => editUserMessage(userMessageText(message))}
+                responseFeedbackEnabled={false}
+              />
+            ) : !session.ended ? (
+              <div className="flex min-h-64 flex-col items-center justify-center text-center">
+                <MessageSquarePlus className="mb-4 size-9 text-fg-muted" strokeWidth={1.5} />
+                <h2 className="text-lg font-semibold text-fg">{sideChatMessages.title}</h2>
+                <p className="mt-2 text-sm text-fg-muted">{fresh ? sideChatMessages.freshContext : sideChatMessages.emptyDescription}</p>
+                <p className="mt-2 max-w-sm text-xs leading-5 text-fg-muted">{sideChatMessages.temporaryDescription}</p>
+              </div>
+            ) : null}
+            {truncated && session.ended ? <p className="mt-3 text-xs text-fg-muted">{sideChatMessages.partialReading}</p> : null}
           </div>
         </div>
-        <ScrollToBottomDock
-          visible={showScrollToBottom}
-          onClick={() => scrollToBottom(true)}
-          edge="bottom"
-          running={session.running}
-        />
       </div>
-      {session.connectionLost && !session.ended ? (
-        <div className="shrink-0 px-4 py-2">
-          <p role="status" className="mx-auto w-full max-w-[var(--max-width-chat-frame)] text-xs text-fg-muted">{sideChatMessages.connectionLost}</p>
-        </div>
-      ) : null}
-      {session.notice ? (
-        <div className="shrink-0 px-4 py-2">
-          <p role="status" className="mx-auto w-full max-w-[var(--max-width-chat-frame)] text-xs text-fg-muted">{session.notice}</p>
-        </div>
-      ) : null}
-      {session.warning ? (
-        <div className="shrink-0 border-t border-edge px-4 py-2 text-xs text-fg-muted">
-          <div className="mx-auto flex w-full max-w-[var(--max-width-chat-frame)] flex-wrap items-center gap-2">
-            <span>{session.remainingMs <= 0 ? sideChatMessages.verifying : sideChatMessages.expiring.replace('{{minutes}}', String(Math.max(1, Math.ceil(session.remainingMs / 60_000))))}</span>
-            <Button type="button" variant="ghost" className="ml-auto h-8 text-xs" disabled={session.extending || session.remainingMs <= 0} onClick={() => void session.extend()}>{sideChatMessages.keepAlive}</Button>
-          </div>
-        </div>
-      ) : null}
-      {session.clarify && !session.ended ? (
-        <div className="shrink-0 border-t border-edge px-3 pt-3">
-          <div className="mx-auto w-full max-w-[calc(var(--max-width-chat-frame)+14px)]">
-            <ClarifyPrompt
-              prompt={{ ...session.clarify, durable: false }}
-              submitting={session.clarifySubmitting}
-              submitError={session.clarifyError}
-              labels={m.chat}
-              onSubmit={session.answerClarify}
-              onAgentDecide={() => session.answerClarify({ response: { text: 'Use your best judgment and continue without additional user input.' } })}
-              onCancel={session.stopRun}
+      <div aria-hidden className="chat-composer-bottom-fade pointer-events-none absolute inset-x-0 bottom-0 z-[5]" />
+      <div
+        ref={composerDockRef}
+        data-side-chat-composer-dock=""
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-10"
+      >
+        <div className="px-3">
+          <div
+            data-side-chat-composer-frame
+            className="pointer-events-auto relative mx-auto w-full min-w-0 max-w-[calc(var(--max-width-chat-frame)+14px)] pt-2 pb-[var(--chat-composer-bottom-space)] sm:pt-4"
+          >
+            <ScrollToBottomDock
+              visible={showScrollToBottom}
+              onClick={() => scrollToBottom(true)}
+              running={session.running}
             />
+            {session.connectionLost && !session.ended ? (
+              <div className="mb-2 rounded-xl border border-edge-subtle bg-surface-panel/95 px-3 py-2 shadow-surface backdrop-blur-sm">
+                <p role="status" className="text-xs text-fg-muted">{sideChatMessages.connectionLost}</p>
+              </div>
+            ) : null}
+            {session.notice ? (
+              <div className="mb-2 rounded-xl border border-edge-subtle bg-surface-panel/95 px-3 py-2 shadow-surface backdrop-blur-sm">
+                <p role="status" className="text-xs text-fg-muted">{session.notice}</p>
+              </div>
+            ) : null}
+            {session.warning ? (
+              <div className="mb-2 rounded-xl border border-edge-subtle bg-surface-panel/95 px-3 py-2 text-xs text-fg-muted shadow-surface backdrop-blur-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>{session.remainingMs <= 0 ? sideChatMessages.verifying : sideChatMessages.expiring.replace('{{minutes}}', String(Math.max(1, Math.ceil(session.remainingMs / 60_000))))}</span>
+                  <Button type="button" variant="ghost" className="ml-auto h-8 text-xs" disabled={session.extending || session.remainingMs <= 0} onClick={() => void session.extend()}>{sideChatMessages.keepAlive}</Button>
+                </div>
+              </div>
+            ) : null}
+            {session.clarify && !session.ended ? (
+              <ClarifyPrompt
+                prompt={{ ...session.clarify, durable: false }}
+                submitting={session.clarifySubmitting}
+                submitError={session.clarifyError}
+                labels={m.chat}
+                onSubmit={session.answerClarify}
+                onAgentDecide={() => session.answerClarify({ response: { text: 'Use your best judgment and continue without additional user input.' } })}
+                onCancel={session.stopRun}
+              />
+            ) : null}
+            {session.connectionError ? (
+              <div className="mb-2 rounded-xl border border-edge-subtle bg-surface-panel/95 px-3 py-2 shadow-surface backdrop-blur-sm">
+                <p role="alert" className="text-xs text-red-600 dark:text-red-400">{session.connectionError}</p>
+              </div>
+            ) : session.error ? (
+              parseStructuredAgentRunError(session.error) || (parseAgentRunError(session.error)?.kind ?? 'unknown') !== 'unknown' ? (
+                <div className="mb-2">
+                  <AgentRunErrorBanner errorText={session.error} />
+                </div>
+              ) : (
+                <div className="mb-2 rounded-xl border border-edge-subtle bg-surface-panel/95 px-3 py-2 shadow-surface backdrop-blur-sm">
+                  <p role="alert" className="text-xs text-red-600 dark:text-red-400">{session.error}</p>
+                </div>
+              )
+            ) : null}
+            {session.ended === 'promoted' && session.promotedConversationId ? (
+              <div className="rounded-xl border border-edge bg-surface-panel p-4 shadow-elevated">
+                <h2 className="text-base font-semibold" aria-live="polite">{sideChatMessages.savedTitle}</h2>
+                <p className="mt-2 text-sm text-fg-muted">{sideChatMessages.savedDescription}</p>
+                <Button type="button" variant="primary" className="mt-4" onClick={() => {
+                  window.dispatchEvent(new CustomEvent('navigate-to-chat', { detail: { conversationId: session.promotedConversationId } }));
+                }}>{sideChatMessages.openSavedChat}</Button>
+              </div>
+            ) : session.ended ? (
+              <div className="rounded-xl border border-edge bg-surface-panel p-4 shadow-elevated">
+                <h2 className="text-base font-semibold" aria-live="polite">{session.ended === 'unavailable' ? sideChatMessages.unavailableTitle : sideChatMessages.expiredTitle}</h2>
+                <p className="mt-2 text-sm text-fg-muted">{session.parentMissing ? sideChatMessages.parentMissing : session.ended === 'waiting' ? sideChatMessages.waitExpired : session.ended === 'unavailable' ? sideChatMessages.unavailableDescription : session.messages.length ? sideChatMessages.expiredDescription : sideChatMessages.unavailableDescription}</p>
+                {draftText || draftAttachments.length ? <div className="mt-3"><label htmlFor={`side-chat-draft-${sideChatId}`} className="text-xs text-fg-muted">{sideChatMessages.unsentDraft}</label><ComposerAttachmentChips attachments={draftAttachments} topPadded={false} onRemove={attachments.removeAttachment} className="mt-1 rounded-t-lg" />{draftText ? <textarea id={`side-chat-draft-${sideChatId}`} value={draftText} onChange={(event) => setDraftText(limitSideChatDraft(event.target.value))} rows={3} className="mt-1 w-full resize-y rounded-lg border border-edge bg-surface-base p-2 text-sm" /> : null}</div> : null}
+                <Button type="button" variant="primary" className="mt-4" disabled={session.recreating} onClick={() => {
+                  if (session.parentMissing) { if (parentConversationId) useSideChatStore.getState().setOpen(parentConversationId, false); }
+                  else void session.recreate();
+                }}>{session.parentMissing ? sideChatMessages.closePaneAria : session.recreating ? sideChatMessages.creating : draftText.trim() || draftAttachments.length ? sideChatMessages.newWithDraft : sideChatMessages.newAria}</Button>
+                {session.messages.length && !session.parentMissing ? <p className="mt-2 text-xs text-fg-muted">{sideChatMessages.replaceHint}</p> : null}
+              </div>
+            ) : (
+              <form
+                data-side-chat-composer
+                onSubmit={(event) => { event.preventDefault(); submitDraft(); }}
+                className={cn(
+                  session.clarify && 'opacity-55 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100',
+                )}
+              >
+                <ComposerFrame
+                    dragging={attachments.isDragging}
+                    onDragOver={(event) => {
+                      if (!event.dataTransfer?.types.includes('Files')) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'copy';
+                      attachments.setIsDragging(true);
+                    }}
+                    onDragLeave={(event) => {
+                      if (event.relatedTarget === null) attachments.setIsDragging(false);
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      attachments.setIsDragging(false);
+                      const files = event.dataTransfer?.files;
+                      if (files?.length) void attachments.processFiles(Array.from(files));
+                    }}
+                  >
+                    <input
+                      ref={attachments.fileInputRef}
+                      type="file"
+                      multiple
+                      className="hidden"
+                      onChange={(event) => {
+                        const files = event.target.files;
+                        if (files) void attachments.processFiles(Array.from(files));
+                        event.target.value = '';
+                      }}
+                    />
+                    <ComposerAttachmentChips
+                      attachments={attachments.attachments}
+                      topPadded={false}
+                      onRemove={attachments.removeAttachment}
+                    />
+                    {session.view?.context.selections.length ? (
+                      <div
+                        className="mx-3 mt-3 inline-flex h-8 max-w-[calc(100%-1.5rem)] self-start items-center gap-1.5 rounded-lg border border-edge bg-surface-base px-2.5 text-xs font-medium text-fg-muted sm:mx-4"
+                        title={session.view.context.selections.map((selection) => selection.label || selection.text).join('\n')}
+                      >
+                        <MessageSquareText className="size-3.5 shrink-0" />
+                        <span className="truncate">
+                          {(session.view.context.selections.length === 1
+                            ? sideChatMessages.selectionCount_one
+                            : sideChatMessages.selectionCount_other
+                          ).replace('{{count}}', String(session.view.context.selections.length))}
+                        </span>
+                      </div>
+                    ) : null}
+                    <div className={cn('relative px-4 @max-[30rem]/composer:px-3', !session.view?.context.selections.length && 'pt-1')}>
+                      <AtMentionPicker
+                        open={pickers.atPicker.open}
+                        anchorRef={editor.editorRef}
+                        items={pickers.atPicker.items}
+                        selectedIndex={pickers.atPicker.selectedIndex}
+                        loading={pickers.atPicker.loading}
+                        query={pickers.atPicker.query}
+                        noResults={pickers.atPicker.error ?? m.chat.atMention.noResults}
+                        conversationId={workspaceConversationId}
+                        recentLabel={m.chat.atMention.recentBadge}
+                        sectionLabels={{
+                          file: m.chat.atMention.files,
+                          endpoint: m.chat.atMention.endpoints,
+                          note: m.chat.atMention.notes,
+                          session: m.chat.atMention.chats,
+                          skill: m.chat.atMention.skills,
+                          agent: m.chat.atMention.agents,
+                          browser_tab: m.chat.atMention.browserTabs,
+                        }}
+                        ariaLabel={m.chat.atMention.placeholder}
+                        onSelectItem={pickers.applyAtMention}
+                      />
+                      <CommandPalette
+                        open={pickers.palette.open}
+                        anchorRef={editor.editorRef}
+                        panelRef={commandPalettePanelRef}
+                        sections={pickers.palette.loadError ? [] : pickers.palette.sections}
+                        flatItems={pickers.palette.loadError ? [] : pickers.palette.flatItems}
+                        loading={pickers.palette.loading}
+                        failedKinds={pickers.palette.failedKinds}
+                        selectedIndex={pickers.palette.selectedIndex}
+                        noResults={pickers.palette.loadError ?? m.chat.commandPalette.noResults}
+                        sectionLoadFailedLabel={m.chat.commandPalette.sectionLoadFailed}
+                        query={pickers.palette.query}
+                        skillsLabel={m.chat.commandPalette.skillsSection}
+                        commandsLabel={m.chat.commandPalette.commandsSection}
+                        agentsLabel={m.chat.commandPalette.agentsSection}
+                        currentAgentId={currentAgentId}
+                        currentBadgeLabel={m.chat.commandPalette.currentBadge}
+                        runBusy={session.running}
+                        pendingFollowUpsCount={0}
+                        maxPendingFollowUps={0}
+                        queueBadgeLabel={m.chat.commandPalette.queueBadge}
+                        queueFullBadgeLabel={m.chat.commandPalette.queueFullBadge}
+                        queueFullTooltip={m.chat.commandPalette.queueFullTooltip}
+                        skillUnavailableLabel={m.chat.commandPalette.skillUnavailableBadge}
+                        skillAgentDeniedLabel={m.chat.commandPalette.skillAgentDeniedBadge}
+                        skillSourceLabels={{
+                          builtin: m.chat.commandPalette.sourceBuiltin,
+                          workspace: m.chat.commandPalette.sourceWorkspace,
+                          global: m.chat.commandPalette.sourceGlobal,
+                          extra: m.chat.commandPalette.sourceExtra,
+                        }}
+                        onSelectItem={pickers.applyPalette}
+                      />
+                      <ChatComposerInput
+                        editorRef={editor.editorRef}
+                        disabled={session.connectionUnavailable}
+                        placeholder={m.chat.typeMessage}
+                        onWireInput={onWireInputClearWalk}
+                        adjustHeight={editor.adjustHeight}
+                        processFiles={attachments.processFiles}
+                        processPastedText={attachments.processPastedText}
+                        setIsComposing={editor.setIsComposing}
+                        kbdRef={kbdRef}
+                        chatMessages={m.chat}
+                      />
+                    </div>
+                    <ComposerToolbarRow>
+                      <ComposerAttachButton
+                        disabled={session.connectionUnavailable || session.stopping}
+                        attachmentCount={attachments.attachments.length}
+                        maxAttachments={MAX_CHAT_ATTACHMENTS}
+                        chat={m.chat}
+                        onPickFiles={() => attachments.fileInputRef.current?.click()}
+                      />
+                      <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 @max-[30rem]/composer:gap-1 @max-[26rem]/composer:[&:has([data-chat-agent-selector-trigger])_[data-composer-effort]]:hidden">
+                        {session.view && selectableAgents.length > 1 ? (
+                          <ChatAgentSelector
+                            items={selectableAgents}
+                            value={currentAgentId}
+                            disabled={session.connectionUnavailable || session.running || session.agentSwitching}
+                            placeholder={m.chat.agentPlaceholder}
+                            searchPlaceholder={m.chat.agentSearchPlaceholder}
+                            noMatches={m.chat.agentNoMatches}
+                            variant="composer"
+                            contentSide="top"
+                            contentAlign="end"
+                            onChange={(agentId) => void session.handleAgentChange(agentId)}
+                          />
+                        ) : null}
+                        {session.view ? (
+                          <ComposerModelConfigControl
+                            chat={m.chat}
+                            sessionModel={session.view.config.modelRef}
+                            modelDisabled={session.connectionUnavailable || session.agentSwitching}
+                            onModelChange={(modelRef, thinkingLevel) => session.saveModelConfig({ modelRef, thinkingLevel })}
+                            thinkingLevel={session.view.config.thinkingLevel}
+                            thinkingDisabled={session.connectionUnavailable || session.agentSwitching}
+                            onThinkingChange={(thinkingLevel) => session.saveModelConfig({ thinkingLevel })}
+                            externalAgentId={externalAgentId}
+                            serviceTier={session.view.config.serviceTier}
+                            onServiceTierChange={externalAgentId ? (serviceTier) => session.saveModelConfig({ serviceTier }) : undefined}
+                          />
+                        ) : null}
+                      </div>
+                      <ComposerRunControl
+                        disabled={session.connectionUnavailable || session.agentSwitching || draftTooLong}
+                        voiceActive={false}
+                        runBusy={session.running}
+                        stopping={session.stopping}
+                        hasDraft={hasDraft}
+                        canSteer={hasDraft && !session.connectionUnavailable && !session.agentSwitching && !draftTooLong}
+                        chat={m.chat}
+                        onSend={submitDraft}
+                        onAbort={() => void session.stopRun()}
+                        onSteer={submitDraft}
+                      />
+                    </ComposerToolbarRow>
+                  </ComposerFrame>
+              </form>
+            )}
           </div>
         </div>
-      ) : null}
-      {session.connectionError ? (
-        <div className="shrink-0 border-t border-edge px-4 py-2">
-          <p role="alert" className="mx-auto w-full max-w-[var(--max-width-chat-frame)] text-xs text-red-600 dark:text-red-400">{session.connectionError}</p>
-        </div>
-      ) : session.error ? (
-        parseStructuredAgentRunError(session.error) || (parseAgentRunError(session.error)?.kind ?? 'unknown') !== 'unknown' ? (
-          <div className="shrink-0 border-t border-edge px-3 pt-3">
-            <div className="mx-auto w-full max-w-[calc(var(--max-width-chat-frame)+14px)]">
-              <AgentRunErrorBanner errorText={session.error} />
-            </div>
-          </div>
-        ) : (
-          <div className="shrink-0 border-t border-edge px-4 py-2">
-            <p role="alert" className="mx-auto w-full max-w-[var(--max-width-chat-frame)] text-xs text-red-600 dark:text-red-400">{session.error}</p>
-          </div>
-        )
-      ) : null}
-      {session.ended === 'promoted' && session.promotedConversationId ? (
-        <div className="shrink-0 border-t border-edge p-3">
-          <div className="mx-auto w-full max-w-[calc(var(--max-width-chat-frame)+14px)] rounded-xl border border-edge bg-surface-panel p-4">
-            <h2 className="text-base font-semibold" aria-live="polite">{sideChatMessages.savedTitle}</h2>
-            <p className="mt-2 text-sm text-fg-muted">{sideChatMessages.savedDescription}</p>
-            <Button type="button" variant="primary" className="mt-4" onClick={() => {
-              window.dispatchEvent(new CustomEvent('navigate-to-chat', { detail: { conversationId: session.promotedConversationId } }));
-            }}>{sideChatMessages.openSavedChat}</Button>
-          </div>
-        </div>
-      ) : session.ended ? (
-        <div className="shrink-0 border-t border-edge p-3">
-          <div className="mx-auto w-full max-w-[calc(var(--max-width-chat-frame)+14px)] rounded-xl border border-edge bg-surface-panel p-4">
-            <h2 className="text-base font-semibold" aria-live="polite">{session.ended === 'unavailable' ? sideChatMessages.unavailableTitle : sideChatMessages.expiredTitle}</h2>
-            <p className="mt-2 text-sm text-fg-muted">{session.parentMissing ? sideChatMessages.parentMissing : session.ended === 'waiting' ? sideChatMessages.waitExpired : session.ended === 'unavailable' ? sideChatMessages.unavailableDescription : session.messages.length ? sideChatMessages.expiredDescription : sideChatMessages.unavailableDescription}</p>
-            {draftText || draftAttachments.length ? <div className="mt-3"><label htmlFor={`side-chat-draft-${sideChatId}`} className="text-xs text-fg-muted">{sideChatMessages.unsentDraft}</label><ComposerAttachmentChips attachments={draftAttachments} topPadded={false} onRemove={attachments.removeAttachment} className="mt-1 rounded-t-lg" />{draftText ? <textarea id={`side-chat-draft-${sideChatId}`} value={draftText} onChange={(event) => setDraftText(limitSideChatDraft(event.target.value))} rows={3} className="mt-1 w-full resize-y rounded-lg border border-edge bg-surface-base p-2 text-sm" /> : null}</div> : null}
-            <Button type="button" variant="primary" className="mt-4" disabled={session.recreating} onClick={() => {
-              if (session.parentMissing) { if (parentConversationId) useSideChatStore.getState().setOpen(parentConversationId, false); }
-              else void session.recreate();
-            }}>{session.parentMissing ? sideChatMessages.closePaneAria : session.recreating ? sideChatMessages.creating : draftText.trim() || draftAttachments.length ? sideChatMessages.newWithDraft : sideChatMessages.newAria}</Button>
-            {session.messages.length && !session.parentMissing ? <p className="mt-2 text-xs text-fg-muted">{sideChatMessages.replaceHint}</p> : null}
-          </div>
-        </div>
-      ) : <form data-side-chat-composer onSubmit={(event) => { event.preventDefault(); submitDraft(); }} className="shrink-0 p-3">
-        <div
-          data-side-chat-composer-frame
-          className="mx-auto w-full min-w-0 max-w-[calc(var(--max-width-chat-frame)+14px)]"
-        >
-        <ComposerFrame
-          dragging={attachments.isDragging}
-          onDragOver={(event) => {
-            if (!event.dataTransfer?.types.includes('Files')) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = 'copy';
-            attachments.setIsDragging(true);
-          }}
-          onDragLeave={(event) => {
-            if (event.relatedTarget === null) attachments.setIsDragging(false);
-          }}
-          onDrop={(event) => {
-            event.preventDefault();
-            attachments.setIsDragging(false);
-            const files = event.dataTransfer?.files;
-            if (files?.length) void attachments.processFiles(Array.from(files));
-          }}
-        >
-          <input
-            ref={attachments.fileInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(event) => {
-              const files = event.target.files;
-              if (files) void attachments.processFiles(Array.from(files));
-              event.target.value = '';
-            }}
-          />
-          <ComposerAttachmentChips
-            attachments={attachments.attachments}
-            topPadded={false}
-            onRemove={attachments.removeAttachment}
-          />
-          {session.view?.context.selections.length ? (
-            <div
-              className="mx-3 mt-3 inline-flex h-8 max-w-[calc(100%-1.5rem)] self-start items-center gap-1.5 rounded-lg border border-edge bg-surface-base px-2.5 text-xs font-medium text-fg-muted sm:mx-4"
-              title={session.view.context.selections.map((selection) => selection.label || selection.text).join('\n')}
-            >
-              <MessageSquareText className="size-3.5 shrink-0" />
-              <span className="truncate">
-                {(session.view.context.selections.length === 1
-                  ? sideChatMessages.selectionCount_one
-                  : sideChatMessages.selectionCount_other
-                ).replace('{{count}}', String(session.view.context.selections.length))}
-              </span>
-            </div>
-          ) : null}
-          <div className={cn('relative px-4 @max-[30rem]/composer:px-3', !session.view?.context.selections.length && 'pt-1')}>
-            <AtMentionPicker
-              open={pickers.atPicker.open}
-              anchorRef={editor.editorRef}
-              items={pickers.atPicker.items}
-              selectedIndex={pickers.atPicker.selectedIndex}
-              loading={pickers.atPicker.loading}
-              query={pickers.atPicker.query}
-              noResults={pickers.atPicker.error ?? m.chat.atMention.noResults}
-              conversationId={workspaceConversationId}
-              recentLabel={m.chat.atMention.recentBadge}
-              sectionLabels={{
-                file: m.chat.atMention.files,
-                endpoint: m.chat.atMention.endpoints,
-                note: m.chat.atMention.notes,
-                session: m.chat.atMention.chats,
-                skill: m.chat.atMention.skills,
-                agent: m.chat.atMention.agents,
-                browser_tab: m.chat.atMention.browserTabs,
-              }}
-              ariaLabel={m.chat.atMention.placeholder}
-              onSelectItem={pickers.applyAtMention}
-            />
-            <CommandPalette
-              open={pickers.palette.open}
-              anchorRef={editor.editorRef}
-              panelRef={commandPalettePanelRef}
-              sections={pickers.palette.loadError ? [] : pickers.palette.sections}
-              flatItems={pickers.palette.loadError ? [] : pickers.palette.flatItems}
-              loading={pickers.palette.loading}
-              failedKinds={pickers.palette.failedKinds}
-              selectedIndex={pickers.palette.selectedIndex}
-              noResults={pickers.palette.loadError ?? m.chat.commandPalette.noResults}
-              sectionLoadFailedLabel={m.chat.commandPalette.sectionLoadFailed}
-              query={pickers.palette.query}
-              skillsLabel={m.chat.commandPalette.skillsSection}
-              commandsLabel={m.chat.commandPalette.commandsSection}
-              agentsLabel={m.chat.commandPalette.agentsSection}
-              currentAgentId={currentAgentId}
-              currentBadgeLabel={m.chat.commandPalette.currentBadge}
-              runBusy={session.running}
-              pendingFollowUpsCount={0}
-              maxPendingFollowUps={0}
-              queueBadgeLabel={m.chat.commandPalette.queueBadge}
-              queueFullBadgeLabel={m.chat.commandPalette.queueFullBadge}
-              queueFullTooltip={m.chat.commandPalette.queueFullTooltip}
-              skillUnavailableLabel={m.chat.commandPalette.skillUnavailableBadge}
-              skillAgentDeniedLabel={m.chat.commandPalette.skillAgentDeniedBadge}
-              skillSourceLabels={{
-                builtin: m.chat.commandPalette.sourceBuiltin,
-                workspace: m.chat.commandPalette.sourceWorkspace,
-                global: m.chat.commandPalette.sourceGlobal,
-                extra: m.chat.commandPalette.sourceExtra,
-              }}
-              onSelectItem={pickers.applyPalette}
-            />
-            <ChatComposerInput
-              editorRef={editor.editorRef}
-              disabled={session.connectionUnavailable}
-              placeholder={m.chat.typeMessage}
-              onWireInput={onWireInputClearWalk}
-              adjustHeight={editor.adjustHeight}
-              processFiles={attachments.processFiles}
-              processPastedText={attachments.processPastedText}
-              setIsComposing={editor.setIsComposing}
-              kbdRef={kbdRef}
-              chatMessages={m.chat}
-            />
-          </div>
-          <ComposerToolbarRow>
-            <ComposerAttachButton
-              disabled={session.connectionUnavailable || session.stopping}
-              attachmentCount={attachments.attachments.length}
-              maxAttachments={MAX_CHAT_ATTACHMENTS}
-              chat={m.chat}
-              onPickFiles={() => attachments.fileInputRef.current?.click()}
-            />
-            <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 @max-[30rem]/composer:gap-1 @max-[26rem]/composer:[&:has([data-chat-agent-selector-trigger])_[data-composer-effort]]:hidden">
-              {session.view && selectableAgents.length > 1 ? (
-                <ChatAgentSelector
-                  items={selectableAgents}
-                  value={currentAgentId}
-                  disabled={session.connectionUnavailable || session.running || session.agentSwitching}
-                  placeholder={m.chat.agentPlaceholder}
-                  searchPlaceholder={m.chat.agentSearchPlaceholder}
-                  noMatches={m.chat.agentNoMatches}
-                  variant="composer"
-                  contentSide="top"
-                  contentAlign="end"
-                  onChange={(agentId) => void session.handleAgentChange(agentId)}
-                />
-              ) : null}
-              {session.view ? (
-                <ComposerModelConfigControl
-                  chat={m.chat}
-                  sessionModel={session.view.config.modelRef}
-                  modelDisabled={session.connectionUnavailable || session.agentSwitching}
-                  onModelChange={(modelRef, thinkingLevel) => session.saveModelConfig({ modelRef, thinkingLevel })}
-                  thinkingLevel={session.view.config.thinkingLevel}
-                  thinkingDisabled={session.connectionUnavailable || session.agentSwitching}
-                  onThinkingChange={(thinkingLevel) => session.saveModelConfig({ thinkingLevel })}
-                  externalAgentId={externalAgentId}
-                  serviceTier={session.view.config.serviceTier}
-                  onServiceTierChange={externalAgentId ? (serviceTier) => session.saveModelConfig({ serviceTier }) : undefined}
-                />
-              ) : null}
-            </div>
-            <ComposerRunControl
-              disabled={session.connectionUnavailable || session.agentSwitching || draftTooLong}
-              voiceActive={false}
-              runBusy={session.running}
-              stopping={session.stopping}
-              hasDraft={hasDraft}
-              canSteer={hasDraft && !session.connectionUnavailable && !session.agentSwitching && !draftTooLong}
-              chat={m.chat}
-              onSend={submitDraft}
-              onAbort={() => void session.stopRun()}
-              onSteer={submitDraft}
-            />
-          </ComposerToolbarRow>
-        </ComposerFrame>
-        </div>
-      </form>}
+      </div>
       <ConfirmDialog
         open={promotionConfirmOpen}
         title={sideChatMessages.saveDraftTitle}
