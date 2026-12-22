@@ -26,6 +26,7 @@ export interface WorkbenchSpanRecord {
   endedAt?: number;
   status: string;
   partialReason?: string;
+  sessionTitle?: string;
   stats?: WorkbenchRunStats;
   attributes: Record<string, string | number | boolean>;
 }

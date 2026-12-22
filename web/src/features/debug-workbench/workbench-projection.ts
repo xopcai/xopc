@@ -1247,3 +1247,49 @@ export function summarizeToolInline(tool: PairedToolCall): { argsPreview?: strin
 
   return { argsPreview, resultPreview };
 }
+
+/** Shorten provider-prefixed model refs (e.g. "xopc-cloud/openai-codex/gpt-6.1-sol" -> "gpt-6.1-sol"). */
+export function shortenModelRef(model?: string): string {
+  if (!model) return '';
+  const parts = model.split('/').filter(Boolean);
+  return parts[parts.length - 1] ?? model;
+}
+
+/**
+ * Derive a human-readable primary title and optional session badge for a run row in the sidebar.
+ * Prefers the cleaned user prompt preview, then sessionTitle, then agent/model fallback.
+ */
+export function extractRunListTitle(row: WorkbenchSpanRecord): {
+  title: string;
+  sessionBadge?: string;
+  modelShort: string;
+  modelFull?: string;
+} {
+  const rawInput = extractPreviewText(row.attributes['langfuse.observation.input']);
+  const cleanedPrompt = rawInput ? extractCleanUserPrompt(rawInput).cleanText.replace(/\s+/g, ' ').trim() : '';
+  const sessionTitle = row.sessionTitle?.trim() || '';
+  const modelFull = row.stats?.model ?? undefined;
+  const modelShort = shortenModelRef(modelFull) || row.name;
+  const agentId = typeof row.attributes['xopc.agentId'] === 'string' ? row.attributes['xopc.agentId'] : '';
+
+  if (cleanedPrompt) {
+    return {
+      title: cleanedPrompt.slice(0, 80),
+      sessionBadge: sessionTitle && sessionTitle !== cleanedPrompt ? sessionTitle : undefined,
+      modelShort,
+      modelFull,
+    };
+  }
+  if (sessionTitle) {
+    return {
+      title: sessionTitle,
+      modelShort,
+      modelFull,
+    };
+  }
+  return {
+    title: agentId ? `${agentId} · ${modelShort}` : modelShort,
+    modelShort,
+    modelFull,
+  };
+}
