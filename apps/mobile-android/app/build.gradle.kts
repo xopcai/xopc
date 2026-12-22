@@ -77,6 +77,16 @@ android {
             buildConfigField("boolean", "SELF_UPDATE_ENABLED", "true")
             buildConfigField("String", "UPDATE_CHANNEL", "\"stable\"")
         }
+        create("dev") {
+            initWith(getByName("debug"))
+            matchingFallbacks += listOf("debug")
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            manifestPlaceholders["appLabel"] = "@string/app_name_dev"
+            manifestPlaceholders["mcpCallbackScheme"] = "xopc-dev"
+            buildConfigField("boolean", "SELF_UPDATE_ENABLED", "false")
+            buildConfigField("String", "UPDATE_CHANNEL", "\"dev\"")
+        }
         release {
             if (releaseSigning != null) signingConfig = releaseSigning
             isMinifyEnabled = false

@@ -13,8 +13,8 @@ import { writeFile, mkdir, readFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import os from 'node:os';
 import { createLogger } from '../utils/logger.js';
+import { resolveLogDir as resolveConfiguredLogDir } from '../utils/logger/config.js';
 import {
   resolveGatewayLaunchAgentLabel,
   resolveLaunchAgentPlistPath as resolvePlistPathFromConstants,
@@ -58,7 +58,7 @@ function resolveServiceTarget(env?: GatewayServiceEnv): string {
 }
 
 function resolveLogDir(): string {
-  return path.join(os.homedir(), '.xopc', 'logs');
+  return resolveConfiguredLogDir();
 }
 
 // ─── Plist Generation ───

@@ -1132,13 +1132,17 @@ export class GatewayService {
       this.configCoordinator.startHotReloader();
     }
 
-    this.stopGatewayUpdateCheck = scheduleGatewayUpdateCheck({
-      config: this.config,
-      onUpdateAvailableChange: (update) => {
-        this.emit('update.available', update);
-      },
-      triggerInProcessRestart: () => this.triggerGatewayProcessRestart(),
-    });
+    if (process.env.XOPC_DISABLE_UPDATE_CHECK === '1' || process.env.XOPC_DISABLE_UPDATE_CHECK === 'true') {
+      this.stopGatewayUpdateCheck = null;
+    } else {
+      this.stopGatewayUpdateCheck = scheduleGatewayUpdateCheck({
+        config: this.config,
+        onUpdateAvailableChange: (update) => {
+          this.emit('update.available', update);
+        },
+        triggerInProcessRestart: () => this.triggerGatewayProcessRestart(),
+      });
+    }
 
     wireTunnelEventsToGateway(this);
     wireP2pLinkEventsToGateway(this);

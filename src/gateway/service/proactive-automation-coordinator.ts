@@ -302,6 +302,10 @@ export class GatewayProactiveAutomationCoordinator {
   }
 
   async initializeAutomationsAndProactivity(trace: GatewayStartupTrace): Promise<void> {
+    if (process.env.XOPC_DISABLE_AUTOMATIONS === '1' || process.env.XOPC_DISABLE_AUTOMATIONS === 'true') {
+      log.info('Skipping automation and proactivity schedulers (XOPC_DISABLE_AUTOMATIONS)');
+      return;
+    }
     this.startSessionTranscriptEventIngestion();
     await trace.measure('automations.initialize', () => this.deps.automationService.initialize());
     this.personalProactivity.start();

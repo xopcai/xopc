@@ -50,7 +50,8 @@ export default class XopcShareExtensionAbility extends ShareExtensionAbility {
         try { await fs.write(manifest.fd, payload); } finally { await fs.close(manifest); }
         staged = true;
         await this.context.startAbility({
-          bundleName: 'ai.xopc.xopc', abilityName: 'EntryAbility', uri: SHARE_INTAKE_URI,
+          bundleName: this.context.extensionAbilityInfo.bundleName || 'ai.xopc.xopc',
+          abilityName: 'EntryAbility', uri: SHARE_INTAKE_URI,
           parameters: { xopcSharePayload: payload }
         });
       }

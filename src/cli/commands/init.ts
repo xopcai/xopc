@@ -14,6 +14,7 @@ import {
 import { loadConfig, saveConfig } from '../../config/loader.js';
 import type { Config } from '../../config/schema.js';
 import { ensureStarterAgentsInitialized } from '../../agent/starter-agents.js';
+import { getOrCreateGatewayIdentity } from '../../storage/sqlite/gateway-identity-repository.js';
 
 const log = createLogger('InitCommand');
 
@@ -49,6 +50,7 @@ export async function initCommand(options: InitOptions = {}): Promise<void> {
   const configPath = resolveConfigPath();
   const configExists = existsSync(configPath);
   ensureStarterAgentsInitialized();
+  getOrCreateGatewayIdentity();
   const cfg = loadConfig(configPath);
 
   // Agent directory structure

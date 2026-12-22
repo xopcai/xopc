@@ -134,6 +134,9 @@ export class NotificationService {
   }
 
   private async deliverPending(): Promise<void> {
+    if (process.env.XOPC_DISABLE_EXTERNAL_PUSH === '1' || process.env.XOPC_DISABLE_EXTERNAL_PUSH === 'true') {
+      return;
+    }
     const deliveries = listDueNotificationDeliveries('pending');
     await Promise.all(deliveries.map((delivery) => this.send(delivery)));
   }

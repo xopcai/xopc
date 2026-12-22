@@ -1,1 +1,1 @@
-{ "string": [{ "name": "app_name", "value": "xopc" }] }
+{ "string": [{ "name": "app_name", "value": "xopc" }, { "name": "app_name_dev", "value": "xopc Dev" }] }

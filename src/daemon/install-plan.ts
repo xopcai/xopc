@@ -7,8 +7,9 @@
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { resolveConfigPath, resolveStateDir } from '../config/paths.js';
+import { resolveLogDir as resolveGatewayLogDir } from '../utils/logger/config.js';
 import { createLogger } from '../utils/logger.js';
 import { SERVICE_VERSION_ENV_KEY, formatGatewayServiceDescription } from './constants.js';
 import { PACKAGE_VERSION } from '../package-version.js';
@@ -26,19 +27,19 @@ export interface InstallPlan {
 // ─── Path Resolution ───
 
 function resolveDefaultConfigPath(): string {
-  const envConfig = process.env.XOPC_CONFIG || process.env.XOPC_CONFIG_PATH;
+  const envConfig = process.env.XOPC_CONFIG_PATH || process.env.XOPC_CONFIG;
   if (envConfig) return envConfig;
-  return path.join(homedir(), '.xopc', 'xopc.json');
+  return resolveConfigPath();
 }
 
 function resolveDefaultWorkspace(): string {
   const envWorkspace = process.env.XOPC_WORKSPACE;
   if (envWorkspace) return envWorkspace;
-  return path.join(homedir(), '.xopc', 'workspace');
+  return path.join(resolveStateDir(), 'workspace');
 }
 
 function resolveLogDir(): string {
-  return path.join(homedir(), '.xopc', 'logs');
+  return resolveGatewayLogDir();
 }
 
 // ─── Binary Detection ───

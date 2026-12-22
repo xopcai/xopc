@@ -15,6 +15,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 export function GatewayConnectLanding() {
   const baseUrl = useGatewayStore((s) => s.baseUrl);
   const tokenExpired = useGatewayStore((s) => s.tokenExpired);
+  const gatewayIdentityError = useGatewayStore((s) => s.gatewayIdentityError);
   const tunnelBrowser = useGatewayStore((s) => s.tunnelBrowser);
   const credentialModeKnown = useGatewayStore((s) => s.credentialModeKnown);
   const setBrowserSession = useGatewayStore((s) => s.setBrowserSession);
@@ -43,7 +44,14 @@ export function GatewayConnectLanding() {
             {credentialModeKnown ? <p className="max-w-md text-sm leading-relaxed text-fg-muted">{tunnelBrowser ? m.tunnelSettings.browserConnectHint : l.subline}</p> : null}
           </div>
 
-          {tokenExpired ? (
+          {gatewayIdentityError ? (
+            <div
+              className="mt-5 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2.5 text-sm text-fg"
+              role="alert"
+            >
+              {gatewayIdentityError}
+            </div>
+          ) : tokenExpired ? (
             <div
               className="mt-5 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2.5 text-sm text-fg"
               role="status"

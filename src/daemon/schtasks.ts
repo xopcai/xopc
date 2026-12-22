@@ -10,9 +10,9 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 
 import { createLogger } from '../utils/logger.js';
+import { resolveStateDir } from '../config/paths-state.js';
 import { resolveGatewayWindowsTaskName } from './constants.js';
 import type {
   GatewayService,
@@ -81,7 +81,7 @@ async function schtasksExec(args: string[]): Promise<string> {
 // for version-mismatch detection and other diagnostics.
 
 function resolveTaskDaemonDir(): string {
-  return path.join(os.homedir(), '.xopc', 'daemon');
+  return path.join(resolveStateDir(), 'daemon');
 }
 
 function resolveTaskEnvSidecarPath(taskName: string): string {

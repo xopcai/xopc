@@ -142,6 +142,9 @@ export async function triggerTunnelReconnect(reason: string): Promise<void> {
 }
 
 export async function maybeAutoStartTunnel(): Promise<void> {
+  if (process.env.XOPC_DISABLE_AUTO_TUNNEL === '1' || process.env.XOPC_DISABLE_AUTO_TUNNEL === 'true') {
+    return;
+  }
   const status = await fetchTunnelStatus();
   if (!status?.config?.autoStart) return;
   if (status.consentRequired) return;

@@ -2,7 +2,11 @@
  * Gateway API client — CLI-side HTTP client for gateway REST routes.
  */
 
-import { loadConfig } from '../../config/index.js';
+import { existsSync } from 'node:fs';
+
+import { readConfigFileSnapshot } from '../../config/config-file.js';
+import { loadDotenvIfAllowed } from '../../config/loader.js';
+import { ConfigSchema, type Config } from '../../config/schema.js';
 import { resolveConfigPath } from '../../config/paths.js';
 import { resolveGatewayEffectiveHost } from '../../config/gateway-bind.js';
 import { assertSecureGatewayHttpUrl } from '../../gateway/ws-security.js';
@@ -27,6 +31,13 @@ export interface GatewayCallResult<T = unknown> {
   durationMs: number;
 }
 
+function readGatewayClientConfig(configPath: string): Config {
+  loadDotenvIfAllowed();
+  return existsSync(configPath)
+    ? readConfigFileSnapshot(configPath).config
+    : ConfigSchema.parse(undefined);
+}
+
 export function resolveGatewayUrl(opts?: { url?: string; configPath?: string }): string {
   if (opts?.url) {
     const normalized = opts.url.replace(/\/+$/, '');
@@ -43,19 +54,33 @@ export function resolveGatewayUrl(opts?: { url?: string; configPath?: string }):
 
   try {
     const configPath = opts?.configPath ?? resolveConfigPath();
-    const config = loadConfig(configPath);
+    const config = readGatewayClientConfig(configPath);
     if (config.gateway?.mode === 'remote' && config.gateway.remote?.url?.trim()) {
       const normalized = config.gateway.remote.url.trim().replace(/\/+$/, '');
       assertSecureGatewayHttpUrl(normalized);
       return normalized;
     }
     const host = resolveGatewayEffectiveHost(config);
-    const port = config?.gateway?.port ?? 18790;
+    const configuredPort = config?.gateway?.port;
+    const disallowFallback =
+      process.env.XOPC_ALLOW_GATEWAY_FALLBACK === '0' || process.env.XOPC_ENV === 'dev';
+    if (disallowFallback && (typeof configuredPort !== 'number' || configuredPort === 18790)) {
+      throw new Error(
+        `Dev Gateway port is not configured cleanly in ${configPath}. Run \`pnpm run dev:init\`.`,
+      );
+    }
+    const port = configuredPort ?? 18790;
     const displayHost = host === '0.0.0.0' ? '127.0.0.1' : host;
     const url = `http://${displayHost}:${port}`;
     assertSecureGatewayHttpUrl(url);
     return url;
-  } catch {
+  } catch (error) {
+    if (process.env.XOPC_ALLOW_GATEWAY_FALLBACK === '0' || process.env.XOPC_ENV === 'dev') {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Unable to resolve dev Gateway URL from config (${detail}). Run \`pnpm run dev:init\` first.`,
+      );
+    }
     return 'http://127.0.0.1:18790';
   }
 }
@@ -80,7 +105,7 @@ export function resolveGatewayCredential(opts?: {
 
   try {
     const configPath = opts?.configPath ?? resolveConfigPath();
-    const config = loadConfig(configPath);
+    const config = readGatewayClientConfig(configPath);
     if (config.gateway?.mode === 'remote') {
       const remoteToken = config.gateway.remote?.token?.trim();
       if (remoteToken) return createGatewayCredential('token', remoteToken);

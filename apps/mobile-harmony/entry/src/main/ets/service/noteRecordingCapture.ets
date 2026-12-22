@@ -391,7 +391,7 @@ export class XopcNoteRecordingCapture {
       });
       await session.activate();
       const agent = await wantAgent.getWantAgent({
-        wants: [{ bundleName: 'ai.xopc.xopc', abilityName: 'EntryAbility' }],
+        wants: [{ bundleName: context.abilityInfo?.bundleName || context.applicationInfo?.name || 'ai.xopc.xopc', abilityName: 'EntryAbility' }],
         actionType: wantAgent.OperationType.START_ABILITY,
         requestCode: 3,
         actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG],

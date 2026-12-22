@@ -2060,6 +2060,8 @@
 				XOPC_APNS_ENTITLEMENT = development;
 				XOPC_APNS_ENVIRONMENT = disabled;
 				XOPC_APP_ENTITLEMENTS = XopcMobile/XopcMobile.entitlements;
+				XOPC_APP_GROUP_ID = group.ai.xopc.xopc;
+				XOPC_URL_SCHEME = xopc;
 			};
 			name = Debug;
 		};
@@ -2080,6 +2082,89 @@
 			};
 			name = Release;
 		};
+		31AF8183A82D8FFA10648669 /* Dev */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(BUILT_PRODUCTS_DIR)/include";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Dev;
+		};
+		421B3FDB5A300FACFD709240 /* Dev */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/XopcMobile.app/XopcMobile";
+			};
+			name = Dev;
+		};
 		447E4B0A30A9D7F09F86B75F /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -2096,6 +2181,47 @@
 				TEST_TARGET_NAME = XopcMobile;
 			};
 			name = Release;
+		};
+		4862EB701C698E07BE00A3CB /* Dev */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = XopcMobile;
+			};
+			name = Dev;
+		};
+		4F06A2A9E64BDF11E023A9A0 /* Dev */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.0.230;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.dev.share;
+				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_SHARE_PROFILE_UUID)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				XOPC_APP_GROUP_ID = group.ai.xopc.xopc.dev;
+				XOPC_SHARE_DISPLAY_NAME = "xopc Dev";
+			};
+			name = Dev;
 		};
 		6554E127B8190C9A77816CA2 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -2157,6 +2283,52 @@
 				XOPC_IOS_CODE_SIGN_STYLE = Automatic;
 			};
 			name = Release;
+		};
+		7F12799AF36413712F31D23B /* Dev */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "$(XOPC_APP_ENTITLEMENTS)";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../../native/xopc-link/dist-mobile\"",
+				);
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = XopcMobile/Resources/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "xopc Dev";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "授权后，助手可在 xopc 前台读取指定时间范围内的日历事件。";
+				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "确认后，助手可以创建日程。";
+				INFOPLIST_KEY_NSCameraUsageDescription = "用于拍摄并发送给助手的图片。";
+				INFOPLIST_KEY_NSContactsUsageDescription = "授权后，助手可以在 xopc 前台按姓名查找联系人。";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "用于在浏览器自动填充密码、2FA 验证码或管理凭据库前验证你的身份。";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "用于通过局域网连接你已配对的 xopc 电脑。";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "授权后，助手可在 xopc 前台使用当前位置查询天气或附近地点。";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于实时语音、语音助手、语音消息和语音笔记。";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "授权后，助手可读取可访问的照片，并在你确认后将照片加入相册。";
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UIBackgroundModes = audio;
+				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.0.230;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.dev;
+				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_MAIN_PROFILE_UUID)";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				XOPC_APNS_ENTITLEMENT = development;
+				XOPC_APNS_ENVIRONMENT = disabled;
+				XOPC_APP_ENTITLEMENTS = XopcMobile/XopcMobile.entitlements;
+				XOPC_APP_GROUP_ID = group.ai.xopc.xopc.dev;
+				XOPC_URL_SCHEME = "xopc-dev";
+			};
+			name = Dev;
 		};
 		8A436E158045B5BC02F078DD /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -2236,6 +2408,8 @@
 				XOPC_APNS_ENTITLEMENT = production;
 				XOPC_APNS_ENVIRONMENT = disabled;
 				XOPC_APP_ENTITLEMENTS = XopcMobile/XopcMobile.entitlements;
+				XOPC_APP_GROUP_ID = group.ai.xopc.xopc;
+				XOPC_URL_SCHEME = xopc;
 			};
 			name = Release;
 		};
@@ -2261,6 +2435,8 @@
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				XOPC_APP_GROUP_ID = group.ai.xopc.xopc;
+				XOPC_SHARE_DISPLAY_NAME = xopc;
 			};
 			name = Release;
 		};
@@ -2283,6 +2459,8 @@
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				XOPC_APP_GROUP_ID = group.ai.xopc.xopc;
+				XOPC_SHARE_DISPLAY_NAME = xopc;
 			};
 			name = Debug;
 		};
@@ -2359,6 +2537,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				8BB95C819BC95B82F63202C1 /* Debug */,
+				4862EB701C698E07BE00A3CB /* Dev */,
 				447E4B0A30A9D7F09F86B75F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -2368,6 +2547,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				9D1F1E1A1C4DE6F19A8A70CE /* Debug */,
+				4F06A2A9E64BDF11E023A9A0 /* Dev */,
 				92DE2B69A1C96F041D6762D8 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -2377,6 +2557,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				045B070CDEC59F09A9A98DAD /* Debug */,
+				7F12799AF36413712F31D23B /* Dev */,
 				91045E5D5E745E90CF4A1C9A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -2386,6 +2567,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				8A436E158045B5BC02F078DD /* Debug */,
+				421B3FDB5A300FACFD709240 /* Dev */,
 				1BC2B32BE078B0A39EE5D5F5 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -2395,6 +2577,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				A32C57EEA821447E25853F35 /* Debug */,
+				31AF8183A82D8FFA10648669 /* Dev */,
 				6554E127B8190C9A77816CA2 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;

@@ -171,7 +171,12 @@ function refreshTrayMenu(): void {
   tray.setContextMenu(buildContextMenu(currentActions, currentMessages));
 }
 
-export function createTray(iconDir: string, actions: TrayActions, messages: ElectronMenuMessages): Tray {
+export function createTray(
+  iconDir: string,
+  actions: TrayActions,
+  messages: ElectronMenuMessages,
+  options?: { tooltip?: string },
+): Tray {
   currentActions = actions;
   currentMessages = messages;
   if (tray) {
@@ -200,7 +205,7 @@ export function createTray(iconDir: string, actions: TrayActions, messages: Elec
   }
 
   tray = new Tray(icon);
-  tray.setToolTip('xopc');
+  tray.setToolTip(options?.tooltip ?? 'xopc');
 
   tray.setContextMenu(buildContextMenu(actions, messages));
 

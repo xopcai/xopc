@@ -8,13 +8,36 @@ import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 import { dependencyInventoryPlugin } from '../scripts/electron-dependency-inventory.mjs';
+import {
+  readDevGatewayIdentityFromDb,
+  resolveDevGatewayTarget,
+} from '../scripts/dev-env.mjs';
 import { noCircularChunksPlugin } from '../scripts/vite-chunk-cycle-guard.mjs';
 
 import webPkg from './package.json' with { type: 'json' };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
-const gatewayTarget = 'http://127.0.0.1:18790';
+
+function resolveDevProxyAndIdentity(command: 'serve' | 'build'): {
+  gatewayTarget: string;
+  expectedGatewayId: string;
+} {
+  if (command !== 'serve') {
+    return { gatewayTarget: '', expectedGatewayId: '' };
+  }
+  const envTarget = process.env.VITE_XOPC_GATEWAY_TARGET?.trim();
+  const envExpectedId = process.env.VITE_XOPC_DEV_EXPECTED_GATEWAY_ID?.trim();
+  if (envTarget) {
+    return { gatewayTarget: envTarget, expectedGatewayId: envExpectedId ?? '' };
+  }
+  const target = resolveDevGatewayTarget();
+  const identity = readDevGatewayIdentityFromDb(target.stateDir);
+  return {
+    gatewayTarget: target.origin,
+    expectedGatewayId: envExpectedId ?? identity?.gatewayId ?? '',
+  };
+}
 
 function tryGitSha(): string {
   try {
@@ -24,11 +47,14 @@ function tryGitSha(): string {
   }
 }
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ command, mode }) => {
+  const { gatewayTarget, expectedGatewayId } = resolveDevProxyAndIdentity(command);
+  return {
   define: {
     __XOPC_WEB_VERSION__: JSON.stringify(webPkg.version),
     __XOPC_WEB_COMMIT__: JSON.stringify(process.env.VITE_XOPC_WEB_COMMIT ?? tryGitSha()),
     __XOPC_WEB_BUILD_TIME__: JSON.stringify(process.env.VITE_XOPC_WEB_BUILD_TIME ?? new Date().toISOString()),
+    __XOPC_DEV_EXPECTED_GATEWAY_ID__: JSON.stringify(expectedGatewayId),
   },
   plugins: [
     dependencyInventoryPlugin(repoRoot),
@@ -41,6 +67,11 @@ export default defineConfig(({ mode }) => ({
     alias: {
       '@': path.resolve(__dirname, 'src'),
     },
+  },
+  optimizeDeps: {
+    // React Compiler injects `react/compiler-runtime` after Vite's initial dep scan;
+    // pre-bundling it avoids a mid-load re-optimization and 504 (Outdated Optimize Dep).
+    include: ['react/compiler-runtime'],
   },
   build: {
     outDir: '../dist/gateway/static/root',
@@ -72,28 +103,32 @@ export default defineConfig(({ mode }) => ({
     },
   },
   server: {
+    host: '127.0.0.1',
     port: 3000,
     open: false,
-    proxy: {
-      '^/s(?:/|$)': { target: gatewayTarget, changeOrigin: true },
-      '/api': {
-        target: gatewayTarget,
-        // Phone tickets bind to the browser-facing origin, including the dev proxy port.
-        changeOrigin: false,
-        ws: true,
-      },
-      '/health': {
-        target: gatewayTarget,
-        changeOrigin: true,
-      },
-      '/api/health': {
-        target: gatewayTarget,
-        changeOrigin: true,
-      },
-      '/status': {
-        target: gatewayTarget,
-        changeOrigin: true,
-      },
-    },
+    proxy: gatewayTarget
+      ? {
+          '^/s(?:/|$)': { target: gatewayTarget, changeOrigin: true },
+          '/api': {
+            target: gatewayTarget,
+            // Phone tickets bind to the browser-facing origin, including the dev proxy port.
+            changeOrigin: false,
+            ws: true,
+          },
+          '/health': {
+            target: gatewayTarget,
+            changeOrigin: true,
+          },
+          '/api/health': {
+            target: gatewayTarget,
+            changeOrigin: true,
+          },
+          '/status': {
+            target: gatewayTarget,
+            changeOrigin: true,
+          },
+        }
+      : undefined,
   },
-}));
+  };
+});

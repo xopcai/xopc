@@ -36,17 +36,26 @@ export function createStatusCommand(): Command {
     const ctx = getContextWithOpts();
     const configPath = ctx.configPath || resolveConfigPath();
     const [
-      { loadConfig },
+      { existsSync },
+      { readConfigFileSnapshot },
+      { ConfigSchema },
+      { loadDotenvIfAllowed },
       { acquireGatewayLock, GatewayLockError },
       { callGatewayApi, resolveGatewayUrl },
       { resolveGatewayService, isDaemonAvailableAsync, getPlatformName },
     ] = await Promise.all([
-      import('../../../config/index.js'),
+      import('node:fs'),
+      import('../../../config/config-file.js'),
+      import('../../../config/schema.js'),
+      import('../../../config/loader.js'),
       import('../../../gateway/lock.js'),
       import('../../utils/gateway-client.js'),
       import('../../../daemon/service.js'),
     ]);
-    const config = loadConfig(configPath);
+    loadDotenvIfAllowed();
+    const config = existsSync(configPath)
+      ? readConfigFileSnapshot(configPath).config
+      : ConfigSchema.parse(undefined);
     const port = config?.gateway?.port ?? 18790;
     const clientOpts = { ...parseGatewayClientOptions(options as Record<string, unknown>), configPath };
     const gatewayUrl = resolveGatewayUrl({ url: clientOpts.url, configPath });

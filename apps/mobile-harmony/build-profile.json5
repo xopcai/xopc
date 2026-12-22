@@ -8,6 +8,15 @@
         "targetSdkVersion": "26.0.0",
         "runtimeOS": "HarmonyOS",
         "buildOption": { "strictMode": { "useNormalizedOHMUrl": true } }
+      },
+      {
+        "name": "dev",
+        "bundleName": "ai.xopc.xopc.dev",
+        "label": "$string:app_name_dev",
+        "compatibleSdkVersion": "6.1.0(23)",
+        "targetSdkVersion": "26.0.0",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": { "strictMode": { "useNormalizedOHMUrl": true } }
       }
     ],
     "buildModeSet": [
@@ -27,7 +36,8 @@
         {
           "name": "default",
           "applyToProducts": [
-            "default"
+            "default",
+            "dev"
           ]
         }
       ]

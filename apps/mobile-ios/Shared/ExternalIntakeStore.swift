@@ -31,7 +31,16 @@ struct ExternalIntakeBatch: Codable, Equatable, Identifiable, Sendable {
 /// Files live in an App Group so the Share Extension can finish without launching the app.
 struct ExternalIntakeStore: Sendable {
     var baseDirectory: URL? = nil
-    static let groupID = "group.ai.xopc.xopc"
+    static var groupID: String {
+        let configured = Bundle.main.object(forInfoDictionaryKey: "XopcAppGroupID") as? String
+        if let value = configured?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !value.isEmpty,
+           !value.contains("$(")
+        {
+            return value
+        }
+        return "group.ai.xopc.xopc"
+    }
     static let maximumBytes = 20 * 1024 * 1024
 
     private func root() throws -> URL {

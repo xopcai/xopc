@@ -109,14 +109,36 @@ export async function ensureGatewayConfigForElectron(paths: ElectronUserPaths): 
   if (reused) return reused;
   mkdirSync(paths.stateDir, { recursive: true });
 
+  const disallowFallback =
+    process.env['XOPC_ALLOW_GATEWAY_FALLBACK'] === '0' || process.env['XOPC_ENV'] === 'dev';
+  if (disallowFallback) {
+    if (!existsSync(paths.configPath)) {
+      throw new Error(
+        `Dev Gateway config not found at ${paths.configPath}. Run \`pnpm run dev:init\` first.`,
+      );
+    }
+    const snapshot = readConfigFileSnapshot(paths.configPath);
+    const devPort = snapshot.config.gateway?.port;
+    if (typeof devPort !== 'number' || devPort === DEFAULT_GATEWAY_PORT) {
+      throw new Error(
+        `Dev Gateway config at ${paths.configPath} must configure a non-production gateway.port (not ${DEFAULT_GATEWAY_PORT}). Run \`pnpm run dev:init\`.`,
+      );
+    }
+  }
+
   const initResult = await initWorkspaceCore({
     configPath: paths.configPath,
     workspacePath: paths.workspacePath,
-    gatewayPort: DEFAULT_GATEWAY_PORT,
+    gatewayPort: disallowFallback ? undefined : DEFAULT_GATEWAY_PORT,
     persistWorkspacePath: true,
   });
 
   const configuredPort = initResult.config.gateway?.port;
+  if (disallowFallback && (typeof configuredPort !== 'number' || configuredPort === DEFAULT_GATEWAY_PORT)) {
+    throw new Error(
+      `Dev Gateway config at ${paths.configPath} must configure a non-production gateway.port. Run \`pnpm run dev:init\`.`,
+    );
+  }
   const resolvedPort = configuredPort ?? DEFAULT_GATEWAY_PORT;
 
   const finalConfig = ConfigSchema.parse({

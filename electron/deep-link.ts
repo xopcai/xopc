@@ -15,10 +15,16 @@ const UNSAFE_CHAT_DRAFT_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u0
 export function xopcDeepLinkTarget(value: string): XopcDeepLinkTarget | null {
   try {
     const url = new URL(value);
-    if (url.protocol !== 'xopc:') return null;
+    const allowDevScheme =
+      process.env['XOPC_ENV'] === 'dev' || process.env['XOPC_PROFILE'] === 'dev';
+    if (url.protocol !== 'xopc:' && !(allowDevScheme && url.protocol === 'xopc-dev:')) {
+      return null;
+    }
+    const normalizedForOpen =
+      url.protocol === 'xopc-dev:' ? value.replace(/^xopc-dev:/i, 'xopc:') : value;
 
     if (url.hostname === 'open') {
-      const reference = parseProductReferenceDeepLink(value);
+      const reference = parseProductReferenceDeepLink(normalizedForOpen);
       if (!reference) return null;
       const route = productReferenceOpenRoute({
         ...reference,

@@ -27,14 +27,20 @@ export function createTokenCommand(): Command {
     .action(async (options) => {
       const ctx = getContextWithOpts();
       const configPath = ctx.configPath || resolveConfigPath();
-      const [{ loadConfig, saveConfig }, { createLogger }] = await Promise.all([
-        import('../../../config/index.js'),
+      const [{ existsSync }, { readConfigFileSnapshot }, { ConfigSchema }, { loadDotenvIfAllowed, saveConfig }, { createLogger }] = await Promise.all([
+        import('node:fs'),
+        import('../../../config/config-file.js'),
+        import('../../../config/schema.js'),
+        import('../../../config/loader.js'),
         import('../../../utils/logger.js'),
       ]);
       const log = createLogger('GatewayTokenCommand');
 
       try {
-        const config = loadConfig(configPath);
+        loadDotenvIfAllowed();
+        const config = existsSync(configPath)
+          ? readConfigFileSnapshot(configPath).config
+          : ConfigSchema.parse(undefined);
         const installedServiceToken = await readInstalledServiceToken();
 
         if (options.generate) {
@@ -46,7 +52,7 @@ export function createTokenCommand(): Command {
             token: newToken,
           };
 
-          await saveConfig(config, configPath);
+          await saveConfig(config, configPath, { deferChannelPluginValidation: true });
 
           console.log('✅ Generated new gateway token:');
           console.log('');
