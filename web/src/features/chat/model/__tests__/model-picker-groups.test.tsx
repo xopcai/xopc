@@ -53,3 +53,29 @@ it('reveals the selected option on opening without changing the model',async()=>
 it('keeps form selectors flat unless provider grouping is requested',async()=>{
   await render(false);expect(groups()).toEqual([]);expect(container.querySelector('[title="cloud/alpha"]')?.textContent).toBe('Alphacloud');
 });
+it('navigates across grouped models with ArrowDown/ArrowUp and confirms on Enter', async () => {
+  await render(true);
+  const input = container.querySelector('input')!;
+  // Visual order: cloud/beta (selected, idx 0), cloud/alpha (idx 1), bailian/beta (idx 2)
+  expect(container.querySelector('[title="cloud/beta"]')?.getAttribute('data-active')).toBe('true');
+
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  });
+  expect(container.querySelector('[title="cloud/alpha"]')?.getAttribute('data-active')).toBe('true');
+
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  });
+  expect(container.querySelector('[title="bailian/beta"]')?.getAttribute('data-active')).toBe('true');
+
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+  });
+  expect(container.querySelector('[title="cloud/alpha"]')?.getAttribute('data-active')).toBe('true');
+
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(change).toHaveBeenCalledExactlyOnceWith('cloud/alpha');
+});

@@ -367,4 +367,29 @@ describe('composer model configuration', () => {
     expect(parentPopover?.querySelector('[data-select-scroll-region]')).toBeNull();
     expect(document.body.querySelector('[data-select-scroll-region]')).not.toBeNull();
   });
+
+  it('supports ArrowDown/ArrowUp and Enter to choose a model in the composer model picker', async () => {
+    const change = vi.fn();
+    await render({
+      externalAgentId: 'antigravity1',
+      sessionModel: 'gemini-3-pro',
+      thinkingLevel: 'high',
+      onModelChange: change,
+    });
+    await click(button('Gemini 3 Pro · Antigravity'));
+    const listbox = document.querySelector<HTMLElement>('[role="listbox"]');
+    expect(listbox).not.toBeNull();
+    expect(document.activeElement).toBe(listbox);
+    expect(document.querySelector('[title="gemini-3-pro"]')?.getAttribute('data-active')).toBe('true');
+
+    await act(async () => {
+      listbox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(document.querySelector('[title="claude-sonnet-4-6"]')?.getAttribute('data-active')).toBe('true');
+
+    await act(async () => {
+      listbox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(change).toHaveBeenCalledWith('claude-sonnet-4-6', 'high');
+  });
 });

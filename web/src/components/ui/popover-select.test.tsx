@@ -2,7 +2,7 @@
 
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { APP_PORTALED_POPOVER_Z } from '@/lib/settings-shell-dialog-layer';
 import { resolvePopoverCollisionBoundary } from '@/lib/settings-shell-layer-context';
@@ -178,5 +178,50 @@ describe('PopoverSelect', () => {
       transformedModal.remove();
       staticModal.remove();
     }
+  });
+
+  it('navigates options with ArrowDown/ArrowUp skipping disabled items and confirms on Enter', async () => {
+    const onChange = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(
+        <PopoverSelect
+          value="opt-1"
+          allowEmpty={false}
+          options={[
+            { value: 'opt-1', label: 'Option 1' },
+            { value: 'opt-2', label: 'Option 2', disabled: true },
+            { value: 'opt-3', label: 'Option 3' },
+          ]}
+          placeholder="Choose"
+          onChange={onChange}
+        />,
+      );
+    });
+    mounted.push({ container, unmount: () => root.unmount() });
+
+    await act(async () => {
+      container.querySelector('button')?.click();
+      await Promise.resolve();
+    });
+
+    const listbox = document.body.querySelector<HTMLElement>('[role="listbox"]');
+    expect(listbox).not.toBeNull();
+    const options = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    expect(options[0]?.getAttribute('data-active')).toBe('true');
+
+    await act(async () => {
+      listbox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    // Skips disabled opt-2 and highlights opt-3
+    expect(options[2]?.getAttribute('data-active')).toBe('true');
+
+    await act(async () => {
+      listbox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('opt-3');
   });
 });

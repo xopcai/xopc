@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
 import { Check, ChevronDown, Folder, FolderPlus, Plus, Search, Settings } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
@@ -16,6 +16,7 @@ import {
 import type { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useResolvedPopoverPortalContainer } from '@/lib/settings-shell-layer-context';
+import { useListKeyboardNavigation } from '@/lib/use-list-keyboard-navigation';
 
 import {
   directoryName,
@@ -40,6 +41,7 @@ export function ProjectSwitcher({
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const portalContainer = useResolvedPopoverPortalContainer(triggerElement);
   const [projects, setProjects] = useState<Project[]>([currentProject]);
   const [query, setQuery] = useState('');
@@ -162,29 +164,65 @@ export function ProjectSwitcher({
     }
   };
 
-  const projectRow = (project: Project, current: boolean) => (
-    <button
-      key={project.id}
-      type="button"
-      className={cn(
-        'grid w-full grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-2 rounded-md p-2 text-left hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-        current && 'bg-accent-soft/55 hover:bg-accent-soft/70',
-      )}
-      onClick={() => {
-        setOpen(false);
-        if (!current) navigate(`/projects/${encodeURIComponent(project.id)}`);
-      }}
-    >
-      <Check className={cn('size-4 text-accent-fg', !current && 'invisible')} aria-hidden />
-      <span className="min-w-0">
-        <span className="block truncate text-sm font-medium text-fg">{project.name}</span>
-        <span className="block truncate text-xs text-fg-muted">{subtitle(project)}</span>
-      </span>
-      <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium', statusTone(project.status))}>
-        {statusLabel(project)}
-      </span>
-    </button>
+  const navigableProjects = useMemo(
+    () => [currentProject, ...filteredProjects],
+    [currentProject, filteredProjects],
   );
+
+  const handleSelectProject = useCallback(
+    (project: Project) => {
+      setOpen(false);
+      setQuery('');
+      if (project.id !== currentProject.id) {
+        navigate(`/projects/${encodeURIComponent(project.id)}`);
+      }
+    },
+    [currentProject.id, navigate],
+  );
+
+  const {
+    activeIndex: activeProjectIndex,
+    registerItem: registerProjectItem,
+    handleKeyDown: handleProjectKeyDown,
+    handleOptionPointerHover: handleProjectPointerHover,
+  } = useListKeyboardNavigation({
+    items: navigableProjects,
+    isOpen: open,
+    selectedIndex: query.trim() && filteredProjects.length > 0 ? 1 : 0,
+    resetKey: query,
+    onSelect: handleSelectProject,
+  });
+
+  const projectRow = (project: Project, current: boolean, navIndex: number) => {
+    const isActive = navIndex === activeProjectIndex;
+    return (
+      <button
+        key={project.id}
+        ref={registerProjectItem(navIndex)}
+        type="button"
+        role="option"
+        aria-selected={current}
+        data-list-option="true"
+        data-active={isActive ? 'true' : undefined}
+        className={cn(
+          'grid w-full grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-2 rounded-md p-2 text-left hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+          current && 'bg-accent-soft/55 hover:bg-accent-soft/70',
+          isActive && 'bg-surface-hover ring-1 ring-inset ring-accent/45',
+        )}
+        onMouseMove={() => handleProjectPointerHover(navIndex)}
+        onClick={() => handleSelectProject(project)}
+      >
+        <Check className={cn('size-4 text-accent-fg', !current && 'invisible')} aria-hidden />
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-medium text-fg">{project.name}</span>
+          <span className="block truncate text-xs text-fg-muted">{subtitle(project)}</span>
+        </span>
+        <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium', statusTone(project.status))}>
+          {statusLabel(project)}
+        </span>
+      </button>
+    );
+  };
 
   return (
     <>
@@ -215,11 +253,16 @@ export function ProjectSwitcher({
             align="start"
             sideOffset={6}
             className="z-[70] w-[min(26rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-edge bg-surface-overlay p-1.5 shadow-popover outline-none"
-            onOpenAutoFocus={(event) => event.preventDefault()}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              searchInputRef.current?.focus();
+            }}
+            onKeyDown={handleProjectKeyDown}
           >
             <label className="relative block">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" aria-hidden />
               <input
+                ref={searchInputRef}
                 type="search"
                 className="h-9 w-full rounded-lg border border-edge bg-surface-base pl-9 pr-3 text-sm text-fg outline-none placeholder:text-fg-muted focus:border-accent"
                 value={query}
@@ -229,11 +272,11 @@ export function ProjectSwitcher({
               />
             </label>
 
-            <div className="mt-1 max-h-[min(54vh,24rem)] overflow-y-auto overscroll-y-contain touch-pan-y pr-0.5 [scrollbar-gutter:stable]">
+            <div role="listbox" className="mt-1 max-h-[min(54vh,24rem)] overflow-y-auto overscroll-y-contain touch-pan-y pr-0.5 [scrollbar-gutter:stable]">
               <div className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
                 {pm.projectSwitcher.current}
               </div>
-              {projectRow(currentProject, true)}
+              {projectRow(currentProject, true, 0)}
 
               <div className="px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
                 {pm.projectSwitcher.recent}
@@ -250,7 +293,7 @@ export function ProjectSwitcher({
               {!loading && filteredProjects.length === 0 ? (
                 <div className="px-2 py-3 text-center text-xs text-fg-muted">{pm.projectSwitcher.noMatches}</div>
               ) : null}
-              {filteredProjects.map((project) => projectRow(project, false))}
+              {filteredProjects.map((project, idx) => projectRow(project, false, idx + 1))}
             </div>
 
             <div className="mt-1 border-t border-edge-subtle pt-1">

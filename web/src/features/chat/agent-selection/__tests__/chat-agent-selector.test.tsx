@@ -247,4 +247,44 @@ describe('ChatAgentSelector in ComposerToolbar', () => {
     });
     expect(onManage).toHaveBeenCalledTimes(1);
   });
+
+  it('supports ArrowDown/ArrowUp and Enter to pick an agent', async () => {
+    const onChange = vi.fn();
+    const chat = messages('zh').chat;
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ChatAgentSelector
+            items={AGENTS}
+            value="researcher"
+            placeholder={chat.agentPlaceholder}
+            searchPlaceholder={chat.agentSearchPlaceholder}
+            noMatches={chat.agentNoMatches}
+            variant="composer"
+            onChange={onChange}
+          />
+        </MemoryRouter>,
+      );
+    });
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-chat-agent-selector-trigger]');
+    await act(async () => {
+      trigger?.click();
+    });
+
+    const searchInput = document.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(searchInput).not.toBeNull();
+    await act(async () => {
+      searchInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    await act(async () => {
+      searchInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    await act(async () => {
+      searchInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('codex-1');
+  });
 });
