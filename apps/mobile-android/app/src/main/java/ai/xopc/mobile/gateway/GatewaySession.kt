@@ -256,6 +256,7 @@ class GatewaySession internal constructor(
   fun evaluateBestRoute(
     environment: NetworkEnvironment = networkEnvironment,
     forceFailover: Boolean = false,
+    skipP2pReprobe: Boolean = false,
   ): Boolean {
     if (environment == NetworkEnvironment.OFFLINE) return false
     val (current, ticket) = synchronized(this) {
@@ -276,9 +277,8 @@ class GatewaySession internal constructor(
       val p2pRoute = current.routes.firstOrNull { it.kind == "p2p" }
       val peer = current.p2pLink
       if (!forceFailover && p2pRoute != null && peer != null) {
-        reprobeP2pNetwork()
         if (previousRouteId == p2pRoute.id) {
-          // Currently on P2P: keep it if healthy, fail over to HTTPS if broken.
+          // Currently on P2P: verify health first without shaking a working tunnel.
           val healthy = runCatching {
             val bearer = token()
             val origin = verifyRoute(current, p2pRoute, bearer)
@@ -286,8 +286,10 @@ class GatewaySession internal constructor(
             true
           }.getOrDefault(false)
           if (healthy) return false
+          if (!skipP2pReprobe) reprobeP2pNetwork()
         } else {
           // Currently on HTTPS fallback: probe P2P in background and upgrade if optimal.
+          if (!skipP2pReprobe) reprobeP2pNetwork()
           val canUpgrade = runCatching {
             val bearer = token()
             val origin = verifyRoute(current, p2pRoute, bearer)

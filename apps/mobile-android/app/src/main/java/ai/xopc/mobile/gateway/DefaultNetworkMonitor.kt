@@ -90,7 +90,9 @@ internal fun defaultPathCallback(onChange: (DefaultNetworkEvent) -> Unit) =
     override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
       val path = buildSet {
         add("interface=${properties.interfaceName}")
-        properties.linkAddresses.forEach { add("ip=${it.address.hostAddress}/${it.prefixLength}") }
+        properties.linkAddresses
+          .filterNot { it.address.isLinkLocalAddress }
+          .forEach { add("ip=${it.address.hostAddress}/${it.prefixLength}") }
         properties.routes.filter { it.isDefaultRoute }.forEach { add("gateway=${it.gateway?.hostAddress}") }
         properties.dnsServers.forEach { add("dns=${it.hostAddress}") }
       }

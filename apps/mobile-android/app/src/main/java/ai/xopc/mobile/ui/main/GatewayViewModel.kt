@@ -212,6 +212,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal var createTaskKey = ""
   internal var realtimeJob: Job? = null
   internal var realtimeNoticeJob: Job? = null
+  internal var foregroundRouteCheckJob: Job? = null
   internal var realtimeReadyRevision = 0
   internal var realtimeEnabled = false
   internal var phoneOffline = false
@@ -268,7 +269,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
               connectivity.activeNetwork
             }
             event.pathChanged -> {
-              delay(250)
+              delay(500)
               connectivity.activeNetwork
             }
             else -> event.network
@@ -278,7 +279,12 @@ class GatewayViewModel internal constructor(application: Application, internal v
           previous = network
           phoneOffline = network == null
           val environment = connectivity.classifyNetworkEnvironment(network)
-          if (changed) session.updateNetworkEnvironment(environment)
+          if (changed) {
+            runCatching {
+              Log.i("XopcNetwork", "network changed online=${network != null} env=$environment pathChanged=${event.pathChanged}")
+            }
+            session.updateNetworkEnvironment(environment)
+          }
           if (changed && realtimeEnabled) {
             routeCheck?.cancel()
             val frames = realtime.inboundFrameCount()
@@ -366,6 +372,16 @@ class GatewayViewModel internal constructor(application: Application, internal v
   fun onBackground() {
     returnedFromBackground = true
     backgroundedAtMs = System.currentTimeMillis()
+    foregroundRouteCheckJob?.cancel()
+    foregroundRouteCheckJob = null
+    realtimeNoticeJob?.cancel()
+    realtimeNoticeJob = null
+    mutableState.update { state ->
+      if (state.realtimeNoticeStage == 0) state else state.copy(realtimeNoticeStage = 0)
+    }
+    runCatching {
+      Log.i("XopcNetwork", "onBackground status=${mutableState.value.realtimeStatus} activeRun=${mutableState.value.activeRunId != null}")
+    }
     realtime.notifyBackground()
     if (mutableState.value.profile != null && mutableState.value.activeRunId != null) {
       RealtimeKeepAliveController.start(getApplication())
@@ -378,25 +394,48 @@ class GatewayViewModel internal constructor(application: Application, internal v
     returnedFromBackground = false
     val backgroundDurationMs = backgroundedAtMs?.let { (System.currentTimeMillis() - it).coerceAtLeast(0L) } ?: 0L
     backgroundedAtMs = null
+    foregroundRouteCheckJob?.cancel()
+    foregroundRouteCheckJob = null
     if (realtimeEnabled) {
       val reason = if (backgroundDurationMs >= BackoffPolicy.BACKOFF_RESET_AFTER_MS) {
         WakeupReason.APPLICATION_ACTIVE_LONG
       } else {
         WakeupReason.APPLICATION_ACTIVE
       }
+      val currentStatus = mutableState.value.realtimeStatus
+      val framesBefore = realtime.inboundFrameCount()
+      runCatching {
+        Log.i("XopcNetwork", "onForeground bgMs=$backgroundDurationMs reason=$reason status=$currentStatus")
+      }
       realtime.onWakeup(reason)
+      if (currentStatus == "connecting" || currentStatus == "reconnecting" || currentStatus == "network_offline") {
+        showRealtimeNotice(startVisible = false)
+      }
       if (backgroundDurationMs >= 5_000L) {
-        viewModelScope.launch(Dispatchers.IO) {
-          runCatching { session.reprobeP2pNetwork() }
-          delay(700)
+        foregroundRouteCheckJob = viewModelScope.launch(Dispatchers.IO) {
+          // Give the live socket wakeup probe a moment to answer before probing routes.
+          delay(1_000)
+          if (returnedFromBackground || !realtimeEnabled) return@launch
+          val snapshot = realtime.transportState()
+          val currentProfile = session.currentProfile()
+          val activeRoute = currentProfile?.routes?.firstOrNull { it.id == currentProfile.activeRouteId }
+          val socketProvenAlive = snapshot.phase == TransportPhase.CONNECTED &&
+            realtime.inboundFrameCount() > framesBefore
+          if (socketProvenAlive && (activeRoute?.kind == "p2p" || (currentProfile?.routes?.size ?: 0) < 2)) {
+            return@launch
+          }
           val switched = runCatching {
             session.evaluateBestRoute(session.currentNetworkEnvironment(), forceFailover = false)
           }.getOrDefault(false)
-          if (switched) {
+          if (switched && !returnedFromBackground) {
+            runCatching { Log.i("XopcNetwork", "onForeground route switched") }
             session.currentProfile()?.let { updated ->
               mutableState.update { it.copy(profile = updated) }
             }
-            realtime.retryNow()
+            if (realtimeEnabled &&
+              (realtime.transportState().phase != TransportPhase.CONNECTED || framesBefore == realtime.inboundFrameCount())) {
+              realtime.retryNow()
+            }
           }
         }
       }
@@ -406,7 +445,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
   fun retryChatNetwork() {
     val current = mutableState.value
     if (!realtimeEnabled) return
-    if (current.realtimeStatus != "connected") {
+    if (current.realtimeStatus != "connected" || current.transportPhase == TransportPhase.BLOCKED) {
       showRealtimeNotice(startVisible = true)
     }
     realtime.retryNow()
@@ -427,16 +466,23 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal fun updateRealtimeStatus(status: String) {
     if (status == "connecting" || status == "reconnecting" || status == "network_offline") {
       val current = mutableState.value
-      val resuming = current.realtimeStatus == "network_offline" && status == "reconnecting" &&
+      val resuming = !returnedFromBackground &&
+        current.realtimeStatus == "network_offline" && status == "reconnecting" &&
         current.realtimeNoticeStage > 0
       mutableState.update { state ->
         val updated = state.copy(
           realtimeStatus = status,
-          realtimeNoticeStage = if (resuming) 1 else state.realtimeNoticeStage,
+          realtimeNoticeStage = when {
+            returnedFromBackground -> 0
+            resuming -> 1
+            else -> state.realtimeNoticeStage
+          },
         )
         updated.copy(subscriptionSyncState = computeSubscriptionSyncState(updated))
       }
-      if (resuming || realtimeNoticeJob == null) showRealtimeNotice(startVisible = resuming)
+      if (!returnedFromBackground && (resuming || realtimeNoticeJob == null)) {
+        showRealtimeNotice(startVisible = resuming)
+      }
     } else {
       realtimeNoticeJob?.cancel()
       realtimeNoticeJob = null
@@ -480,9 +526,12 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal fun showRealtimeNotice(startVisible: Boolean = false) {
     realtimeNoticeJob?.cancel()
     realtimeNoticeJob = viewModelScope.launch {
-      if (!startVisible) delay(1_500)
+      if (!startVisible) {
+        val graceMs = if (mutableState.value.realtimeStatus == "network_offline") 1_500L else 2_500L
+        delay(graceMs)
+      }
       mutableState.update { it.copy(realtimeNoticeStage = 1) }
-      delay(if (startVisible) 8_000 else 6_500)
+      delay(if (startVisible) 8_000L else 7_500L)
       mutableState.update { it.copy(realtimeNoticeStage = 2) }
     }
   }

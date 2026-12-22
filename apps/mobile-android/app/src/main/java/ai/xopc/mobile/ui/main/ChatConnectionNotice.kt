@@ -1,6 +1,8 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.BlockedReason
+import ai.xopc.mobile.gateway.TransportPhase
 import ai.xopc.mobile.theme.themedCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,8 +28,19 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-internal fun chatConnectionNoticeTitle(status: String, stage: Int, syncFailed: Boolean): Int? =
+internal fun chatConnectionNoticeTitle(
+  status: String,
+  stage: Int,
+  syncFailed: Boolean,
+  transportPhase: TransportPhase = TransportPhase.AVAILABLE,
+  blockedReason: BlockedReason? = null,
+): Int? =
   when {
+    transportPhase == TransportPhase.BLOCKED -> when (blockedReason) {
+      BlockedReason.AUTHENTICATION -> R.string.chat_gateway_auth_expired
+      BlockedReason.UNSUPPORTED -> R.string.chat_gateway_update_required
+      else -> R.string.chat_gateway_blocked
+    }
     status == "connected" -> if (syncFailed) R.string.chat_sync_interrupted else null
     stage == 0 -> null
     status == "network_offline" -> R.string.chat_network_offline
@@ -35,26 +49,50 @@ internal fun chatConnectionNoticeTitle(status: String, stage: Int, syncFailed: B
   }
 
 @Composable
-internal fun ChatConnectionNotice(status: String, stage: Int, syncFailed: Boolean, onRetry: () -> Unit) {
-  val title = chatConnectionNoticeTitle(status, stage, syncFailed) ?: return
+internal fun ChatConnectionNotice(
+  status: String,
+  stage: Int,
+  syncFailed: Boolean,
+  onRetry: () -> Unit,
+  transportPhase: TransportPhase = TransportPhase.AVAILABLE,
+  blockedReason: BlockedReason? = null,
+) {
+  val title = chatConnectionNoticeTitle(status, stage, syncFailed, transportPhase, blockedReason) ?: return
   val detail = when (title) {
     R.string.chat_network_offline -> R.string.chat_network_auto_resume
-    R.string.chat_gateway_unreachable, R.string.chat_sync_interrupted -> R.string.chat_network_auto_retry
+    R.string.chat_network_reconnecting -> R.string.chat_network_reconnecting_detail
+    R.string.chat_gateway_unreachable -> R.string.chat_network_auto_retry
+    R.string.chat_sync_interrupted -> R.string.chat_sync_interrupted_detail
+    R.string.chat_gateway_auth_expired -> R.string.chat_gateway_auth_expired_detail
+    R.string.chat_gateway_update_required -> R.string.chat_gateway_update_required_detail
+    R.string.chat_gateway_blocked -> R.string.chat_gateway_blocked_detail
     else -> null
   }
   val action = when (title) {
     R.string.chat_sync_interrupted -> R.string.chat_retry_sync
     R.string.chat_gateway_unreachable -> R.string.chat_reconnect_now
+    R.string.chat_gateway_auth_expired,
+    R.string.chat_gateway_update_required,
+    R.string.chat_gateway_blocked -> R.string.chat_retry_connection
     else -> null
   }
+  val isActivelyReconnecting = title == R.string.chat_network_reconnecting
   Row(
     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 4.dp)
       .heightIn(min = 44.dp).background(MaterialTheme.colorScheme.surfaceContainer, themedCorners(14))
       .padding(start = 12.dp, end = 4.dp).testTag("chat-network-notice"),
     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
   ) {
-    Icon(painterResource(R.drawable.action_refresh), contentDescription = null,
-      modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (isActivelyReconnecting) {
+      CircularProgressIndicator(
+        modifier = Modifier.size(15.dp),
+        strokeWidth = 1.8.dp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    } else {
+      Icon(painterResource(R.drawable.action_refresh), contentDescription = null,
+        modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     Column(Modifier.weight(1f).padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
       Text(stringResource(title), style = MaterialTheme.typography.labelLarge)
       detail?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall,
