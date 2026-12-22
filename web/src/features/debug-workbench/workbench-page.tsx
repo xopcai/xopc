@@ -49,6 +49,7 @@ import {
   type WorkbenchRunsResponse,
 } from './workbench-api';
 import {
+  extractRunListTitle,
   formatDuration,
   formatTokens,
   projectWorkbenchRun,
@@ -705,7 +706,7 @@ export function WorkbenchPage() {
                         type="text"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
-                        placeholder={t('Search model, agent, runId…', '搜索模型、Agent、Run ID…')}
+                        placeholder={t('Search title, prompt, model, agent…', '搜索标题、提问、模型、Agent…')}
                         className="w-full rounded-xl bg-surface-grouped py-1.5 pl-8 pr-3 text-xs text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-2 focus:ring-accent"
                       />
                     </div>
@@ -773,14 +774,17 @@ export function WorkbenchPage() {
                       const duration = row.endedAt ? row.endedAt - row.startedAt : undefined;
                       const totalIn = row.stats ? row.stats.inputTokens + row.stats.cacheReadTokens + row.stats.cacheWriteTokens : 0;
                       const cacheHitPct = row.stats && totalIn > 0 ? Math.round((row.stats.cacheReadTokens / totalIn) * 100) : 0;
+                      const { title, sessionBadge, modelShort, modelFull } = extractRunListTitle(row);
+                      const agentId = typeof row.attributes['xopc.agentId'] === 'string' ? row.attributes['xopc.agentId'] : undefined;
 
                       return (
                         <button
                           key={row.traceId}
                           type="button"
                           onClick={() => handleSelectTrace(row.traceId)}
+                          title={[title, sessionBadge, modelFull ?? row.name].filter(Boolean).join(' · ')}
                           className={cn(
-                            'w-full space-y-1 rounded-xl px-3 py-2.5 text-left transition-colors',
+                            'w-full space-y-1 rounded-xl px-3 py-2 text-left transition-colors',
                             selected ? 'bg-surface-active text-fg' : 'hover:bg-surface-hover',
                           )}
                         >
@@ -793,26 +797,37 @@ export function WorkbenchPage() {
                                 )}
                                 aria-hidden
                               />
-                              <span className="truncate">
-                                {row.attributes['xopc.agentId'] ? `${String(row.attributes['xopc.agentId'])} · ` : ''}
-                                {row.stats?.model ?? row.name}
-                              </span>
+                              <span className="truncate">{title}</span>
                             </span>
                             <span className="shrink-0 font-mono text-[11px] text-fg-subtle">{formatDuration(duration)}</span>
                           </div>
 
-                          <div className="flex flex-wrap items-center justify-between gap-1 pl-4 font-mono text-[11px] text-fg-muted">
-                            <span>
-                              {row.stats ? `${row.stats.generations}s · ${row.stats.toolCalls}t · ${formatTokens(row.stats.tokens)} tok` : row.traceId.slice(0, 10)}
+                          <div className="flex items-center justify-between gap-2 pl-4 text-[11px] text-fg-muted">
+                            <span className="min-w-0 truncate font-mono text-[10px]">
+                              {agentId ? `${agentId} · ` : ''}
+                              {modelShort}
+                              {sessionBadge ? ` · ${sessionBadge}` : ''}
                             </span>
-                            <span className="inline-flex items-center gap-1">
+                            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px]">
                               {cacheHitPct > 0 && <span className="text-success-fg">⚡{cacheHitPct}%</span>}
                               {row.stats?.hasIntervention && <AlertTriangle className="size-3 text-warning-fg" aria-hidden />}
                             </span>
                           </div>
 
-                          <div className="pl-4 text-[10px] text-fg-subtle">
-                            {new Date(row.startedAt).toLocaleString(zh ? 'zh-CN' : 'en-US')}
+                          <div className="flex items-center justify-between gap-2 pl-4 font-mono text-[10px] text-fg-subtle">
+                            <span className="truncate">
+                              {row.stats ? `${row.stats.generations}s · ${row.stats.toolCalls}t · ${formatTokens(row.stats.tokens)} tok` : row.traceId.slice(0, 10)}
+                            </span>
+                            <span className="shrink-0">
+                              {new Date(row.startedAt).toLocaleString(zh ? 'zh-CN' : 'en-US', {
+                                month: '2-digit',
+                                day: '2-digit',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit',
+                                hour12: false,
+                              })}
+                            </span>
                           </div>
                         </button>
                       );

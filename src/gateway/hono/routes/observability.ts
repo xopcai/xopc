@@ -40,6 +40,36 @@ const workbenchQuerySchema = querySchema.extend({
   search: z.string().max(200).optional(),
 });
 
+function attachSessionTitles(traces: TraceRecord[]): Array<TraceRecord & { sessionTitle?: string }> {
+  if (!traces.length || !isXopcDatabaseOpen()) return traces;
+  const convIds = [...new Set(
+    traces
+      .map((t) => (typeof t.attributes['xopc.conversationId'] === 'string' ? t.attributes['xopc.conversationId'] : ''))
+      .filter(Boolean),
+  )];
+  if (!convIds.length) return traces;
+  try {
+    const db = getSqliteDatabase();
+    const placeholders = convIds.map(() => '?').join(',');
+    const rows = db
+      .prepare(`SELECT conversation_id, name FROM sessions WHERE conversation_id IN (${placeholders})`)
+      .all(...convIds) as Array<{ conversation_id: string; name?: string | null }>;
+    const titleMap = new Map<string, string>();
+    for (const row of rows) {
+      const name = typeof row.name === 'string' ? row.name.trim() : '';
+      if (name) titleMap.set(row.conversation_id, name);
+    }
+    if (!titleMap.size) return traces;
+    return traces.map((t) => {
+      const convId = typeof t.attributes['xopc.conversationId'] === 'string' ? t.attributes['xopc.conversationId'] : '';
+      const sessionTitle = convId ? titleMap.get(convId) : undefined;
+      return sessionTitle ? { ...t, sessionTitle } : t;
+    });
+  } catch {
+    return traces;
+  }
+}
+
 function collectPrimaryBlobHashes(spans: readonly TraceRecord[], maxHashes = 80): string[] {
   const hashes: string[] = [];
   const seen = new Set<string>();
@@ -303,8 +333,15 @@ export function registerObservabilityRoutes(authenticated: Hono, { service, stri
     return data ? c.json(data) : c.json({ error: 'Trace not found' }, 404);
   });
   app.get('/workbench/runs', async c => {
-    const result = await localStore().request('listWorkbench', workbenchQuerySchema.parse(c.req.query()));
-    return c.json({ ...result, workbenchCaptureEnabled: isWorkbenchCaptureEnabled() });
+    const result = await localStore().request('listWorkbench', workbenchQuerySchema.parse(c.req.query())) as {
+      traces: TraceRecord[];
+      nextCursor: string | null;
+    };
+    return c.json({
+      ...result,
+      traces: attachSessionTitles(result.traces ?? []),
+      workbenchCaptureEnabled: isWorkbenchCaptureEnabled(),
+    });
   });
   app.get('/workbench/by-run/:runId', async c => {
     const runId = z.string().trim().min(1).max(200).parse(c.req.param('runId'));
