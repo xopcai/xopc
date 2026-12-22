@@ -51,10 +51,6 @@ export async function loadConversationMcpState(conversationId: string): Promise<
   return { available, inlineCard: available ? response.payload?.inlineCard : undefined };
 }
 
-export async function hasConversationMcpSetup(conversationId: string): Promise<boolean> {
-  return (await loadConversationMcpState(conversationId)).available;
-}
-
 export async function loadCapabilities(category: string): Promise<XopcCapabilityPage> {
   const locale = encodeURIComponent(appSettings.effectiveLanguage());
   const connection = gatewaySession.connectionRevision();

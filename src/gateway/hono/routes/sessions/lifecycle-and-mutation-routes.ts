@@ -566,37 +566,4 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
     const result = await service.sessions.rename(key, name);
     return c.json(result);
   });
-
-  // ========== Subagent REST API (/api/subagents) ==========
-
-  // GET /api/subagents - List subagent sessions
-  authenticated.get('/api/subagents', async (c) => {
-    const query = c.req.query();
-    const result = await service.sessions.listSubagents({
-      limit: query.limit ? parseInt(query.limit) : undefined,
-      offset: query.offset ? parseInt(query.offset) : undefined,
-    });
-    return c.json(result);
-  });
-
-  // GET /api/subagents/:key - Get subagent session detail
-  authenticated.get('/api/subagents/:key', async (c) => {
-    const key = c.req.param('key');
-
-    const includeRaw = c.req.query('include') ?? '';
-    const includeSet = new Set(
-      includeRaw
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
-    );
-    const session = await service.sessions.getSession(key, {
-      includeTranscriptSummary: includeSet.has('transcript'),
-      includeTranscriptRows: includeSet.has('transcriptRows'),
-    });
-    if (!session) {
-      return c.json({ error: 'Subagent session not found' }, 404);
-    }
-    return c.json({ session });
-  });
 }

@@ -360,27 +360,6 @@ export async function refreshHostedNotePublication(
   )).payload;
 }
 
-export async function catalyzeNote(id: string): Promise<{ note: Note; report: NoteCatalysisReport }> {
-  return fetchJson<{ note: Note; report: NoteCatalysisReport }>(
-    apiUrl(`/api/notes/${encodeURIComponent(id)}/catalyze`),
-    { method: 'POST' },
-  );
-}
-
-export async function recordNoteCatalysisFeedback(
-  id: string,
-  feedback: 'helpful' | 'not_helpful' | 'neutral',
-): Promise<Note> {
-  const result = await fetchJson<{ note: Note }>(
-    apiUrl(`/api/notes/${encodeURIComponent(id)}/catalysis-feedback`),
-    {
-      method: 'POST',
-      body: JSON.stringify({ feedback }),
-    },
-  );
-  return result.note;
-}
-
 export interface NoteChatSessionSummary {
   key: string;
   name?: string;
@@ -407,17 +386,6 @@ export async function openNoteChat(
       body: JSON.stringify(opts),
     },
   );
-}
-
-export async function listNoteThreads(id: string): Promise<NoteChatSessionSummary[]> {
-  const result = await fetchJson<{ items: NoteChatSessionSummary[]; total: number }>(
-    apiUrl(`/api/notes/${encodeURIComponent(id)}/threads`),
-  );
-  return result.items;
-}
-
-export async function getNoteAgentContextStatus(id: string): Promise<NoteAgentContextStatus> {
-  return fetchJson<NoteAgentContextStatus>(apiUrl(`/api/notes/${encodeURIComponent(id)}/context-status`));
 }
 
 export async function rebuildNoteAgentContext(id: string): Promise<NoteAgentContextStatus> {

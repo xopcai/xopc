@@ -1,5 +1,5 @@
 import type { WireAttachment } from '@/features/chat/composer/composer.types';
-import type { Message, MessageAttachment, MessageContent } from '@/features/chat/messages/messages.types';
+import type { MessageAttachment, MessageContent } from '@/features/chat/messages/messages.types';
 import { stripUserMessageForDisplay } from '@/features/chat/messages/wire-text-scrub';
 
 export function stripEnvelopeTimestampPrefix(text: string): string {
@@ -12,17 +12,6 @@ export function extractUserMessagePlainText(content: MessageContent[] | undefine
     .map((b) => stripUserMessageForDisplay(stripEnvelopeTimestampPrefix(b.text)))
     .join('\n\n')
     .trim();
-}
-
-export function isLastUserMessageInThread(messages: Message[], index: number): boolean {
-  const msg = messages[index];
-  if (!msg) return false;
-  if (msg.role !== 'user') return false;
-  for (let j = index + 1; j < messages.length; j++) {
-    const r = messages[j].role;
-    if (r === 'user') return false;
-  }
-  return true;
 }
 
 export function messageAttachmentsToWire(

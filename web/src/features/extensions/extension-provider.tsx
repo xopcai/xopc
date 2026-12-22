@@ -43,7 +43,6 @@ export function ExtensionProvider({ children }: { children: React.ReactNode }) {
     };
     const events = [
       'config-reload',
-      'registry-updated',
       'local-app-created',
       'local-app-installed',
       'local-app-updated',

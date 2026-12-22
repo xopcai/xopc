@@ -9,12 +9,9 @@ import { readSkillApiErrorMessage } from '@/features/skills/skill-api-utils';
 import type {
   MarketplaceCategoryItem,
   MarketplacePackageDetailPayload,
-  SkillDiagnostic,
   SkillInstallTarget,
   SkillInstallResultPayload,
   SkillMarkdownPreviewPayload,
-  SkillRuntimeStatus,
-  SkillSourceInstallResultPayload,
   SkillsMarketplacePayload,
 } from '@/features/skills/skill.types';
 
@@ -200,34 +197,6 @@ export async function installMarketplaceSkill(opts: {
   return data.payload;
 }
 
-export async function installSkillFromSource(opts: {
-  source: string;
-  ref?: string;
-  path?: string;
-  skillId?: string;
-  target?: SkillInstallTarget;
-  force?: boolean;
-  strictScan?: boolean;
-}): Promise<SkillSourceInstallResultPayload> {
-  const res = await apiFetch(apiUrl('/api/skills/hub/install'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ target: 'global', ...opts }),
-  });
-  if (!res.ok) {
-    throw new Error(await readSkillApiErrorMessage(res));
-  }
-  const data = (await res.json()) as {
-    ok?: boolean;
-    error?: string;
-    payload?: SkillSourceInstallResultPayload;
-  };
-  if (!data.payload?.skillId) {
-    throw new Error(data.error || 'Invalid response');
-  }
-  return data.payload;
-}
-
 export async function getSkillMarkdown(skillName: string): Promise<SkillMarkdownPreviewPayload> {
   const res = await apiFetch(apiUrl(`/api/skills/${encodeURIComponent(skillName)}/content`), {
     cache: 'no-store',
@@ -288,33 +257,6 @@ export async function getMarketplaceProviders(): Promise<{
     payload?: { providers: Array<{ id: string; displayName: string }>; current: string };
   };
   if (!data.payload?.providers) {
-    throw new Error('Invalid response');
-  }
-  return data.payload;
-}
-
-export async function getSkillsStatus(): Promise<{
-  version: string;
-  loadedAt: number;
-  diagnostics: SkillDiagnostic[];
-  status: SkillRuntimeStatus;
-}> {
-  const res = await apiFetch(apiUrl('/api/skills/status'), {
-    cache: 'no-store',
-  });
-  if (!res.ok) {
-    throw new Error(await readSkillApiErrorMessage(res));
-  }
-  const data = (await res.json()) as {
-    ok?: boolean;
-    payload?: {
-      version: string;
-      loadedAt: number;
-      diagnostics: SkillDiagnostic[];
-      status: SkillRuntimeStatus;
-    };
-  };
-  if (!data.payload?.status) {
     throw new Error('Invalid response');
   }
   return data.payload;

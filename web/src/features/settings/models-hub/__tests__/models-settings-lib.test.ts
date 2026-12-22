@@ -8,7 +8,7 @@ import {
   modelsJsonPresetKeyForProviderId,
   providerIdForPreset,
   providerPresetKeyForProviderId,
-} from '@/features/settings/models/models-settings-lib';
+} from '@/features/settings/models-hub/models-settings-lib';
 
 describe('models settings provider presets', () => {
   it('keeps ModelScope credentials usable for general inference', () => {

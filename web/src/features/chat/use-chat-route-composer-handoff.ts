@@ -2,9 +2,7 @@ import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
 import { peekComposerAttachmentHandoff } from '@/features/chat/composer/composer-attachment-handoff';
-import { takeComposerPayloadHandoff } from '@/features/chat/composer/composer-payload-handoff';
 import type { ComposerSendHandler } from '@/features/chat/composer/composer.types';
-import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
 import { fetchCommandsCached } from '@/features/chat/palette/command-palette-api';
 import { wireTextForSlashCommandEntry } from '@/features/chat/palette/slash-command-wire-text';
 import { buildComposerDraftSeed } from '@/features/chat/session/composer-handoff-params';
@@ -44,7 +42,6 @@ export function useChatRouteComposerHandoff({
   const draftQuery = searchParams.get(automationWorkspace ? 'chatDraft' : 'draft') ?? '';
   const autoSendQuery = searchParams.get('autoSend') === '1';
   const attachmentHandoffId = searchParams.get('attachmentHandoff');
-  const attachmentsHandoffId = searchParams.get('attachmentsHandoff');
 
   const [launchFile, setLaunchFile] = useState<Pick<File, 'name' | 'type'> | null>(null);
   const launchFileSessionRef = useRef<string | null>(null);
@@ -67,14 +64,10 @@ export function useChatRouteComposerHandoff({
 
   useEffect(() => {
     if (!hasToken) return;
-    if (!skillQuery && !slashQuery && !draftQuery && !(projectPreparation && attachmentsHandoffId)) return;
+    if (!skillQuery && !slashQuery && !draftQuery) return;
     if (autoSendQuery && !projectPreparation) return;
     if (showSessionLoading || sessionRoutePending) return;
     if (!conversationId && !projectPreparation) return;
-
-    const preparedAttachments = projectPreparation && attachmentsHandoffId
-      ? takeComposerPayloadHandoff(attachmentsHandoffId) ?? undefined
-      : undefined;
 
     const stripRouteComposerParams = () => {
       const next = new URLSearchParams(searchParams);
@@ -83,7 +76,6 @@ export function useChatRouteComposerHandoff({
       next.delete(automationWorkspace ? 'chatDraft' : 'draft');
       if (projectPreparation) {
         next.delete('autoSend');
-        next.delete('attachmentsHandoff');
       }
       const qs = next.toString();
       navigate({ pathname, search: qs ? `?${qs}` : '' }, { replace: true });
@@ -93,19 +85,15 @@ export function useChatRouteComposerHandoff({
       if (routeComposerSeedMarkerRef.current === marker) return;
       routeComposerSeedMarkerRef.current = marker;
       queueMicrotask(() => {
-        if (preparedAttachments?.length) {
-          dispatchFillChatComposer(text, preparedAttachments);
-        } else {
-          pushWelcomeDraftSeed(text);
-        }
+        pushWelcomeDraftSeed(text);
         stripRouteComposerParams();
       });
     };
 
     const composerDraftSeed = buildComposerDraftSeed(skillQuery, draftQuery);
-    if (composerDraftSeed || preparedAttachments?.length) {
+    if (composerDraftSeed) {
       const marker = `${conversationId}:draft:${composerDraftSeed}`;
-      applyWireSeed(composerDraftSeed ?? '', marker);
+      applyWireSeed(composerDraftSeed, marker);
       return;
     }
 
@@ -148,7 +136,6 @@ export function useChatRouteComposerHandoff({
     slashQuery,
     draftQuery,
     autoSendQuery,
-    attachmentsHandoffId,
     projectPreparation,
     searchParams,
     showSessionLoading,
@@ -164,7 +151,6 @@ export function useChatRouteComposerHandoff({
     skillQuery,
     draftQuery,
     autoSendQuery,
-    attachmentsHandoffId,
     launchFile,
   };
 }
@@ -174,7 +160,6 @@ export function useChatRouteAutoSend({
   autoSendQuery,
   draftQuery,
   skillQuery,
-  attachmentsHandoffId,
   showSessionLoading,
   sessionRoutePending,
   conversationId,
@@ -192,7 +177,6 @@ export function useChatRouteAutoSend({
   autoSendQuery: boolean;
   draftQuery: string;
   skillQuery: string;
-  attachmentsHandoffId: string | null;
   showSessionLoading: boolean;
   sessionRoutePending: boolean;
   conversationId: string | null;
@@ -207,15 +191,12 @@ export function useChatRouteAutoSend({
   onSend: ComposerSendHandler;
 }) {
   useEffect(() => {
-    if (!autoSendQuery || (!draftQuery.trim() && !attachmentsHandoffId)) return;
+    if (!autoSendQuery || !draftQuery.trim()) return;
     if (!hasToken || showSessionLoading || sessionRoutePending) return;
     if (!conversationId || !modelConfigReady || modelConfigSaving || sending || streaming) return;
     const message = buildComposerDraftSeed(skillQuery, draftQuery);
-    const attachments = attachmentsHandoffId
-      ? takeComposerPayloadHandoff(attachmentsHandoffId)
-      : undefined;
-    if (!message && !attachments?.length) return;
-    const marker = `${conversationId}:auto-send:${message ?? ''}:${attachmentsHandoffId ?? ''}`;
+    if (!message) return;
+    const marker = `${conversationId}:auto-send:${message}`;
     if (routeComposerSeedMarkerRef.current === marker) return;
     routeComposerSeedMarkerRef.current = marker;
     const next = new URLSearchParams(searchParams);
@@ -223,14 +204,12 @@ export function useChatRouteAutoSend({
     next.delete('slash');
     next.delete('draft');
     next.delete('autoSend');
-    next.delete('attachmentsHandoff');
     const query = next.toString();
     navigate({ pathname, search: query ? `?${query}` : '' }, { replace: true });
-    void onSend(message ?? '', attachments ?? undefined);
+    void onSend(message);
   }, [
     hasToken,
     autoSendQuery,
-    attachmentsHandoffId,
     draftQuery,
     onSend,
     navigate,

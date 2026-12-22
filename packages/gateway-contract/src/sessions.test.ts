@@ -7,7 +7,6 @@ import {
   buildSessionRunPath,
   buildSessionActionPath,
   buildSessionResolvePath,
-  buildSessionStatsPath,
   buildSidebarChatListPath,
   buildSidebarLayoutPath,
   normalizeSessionActiveRunResponse,
@@ -15,7 +14,6 @@ import {
   parseSessionRenameResponse,
   parseSessionResolveResponse,
   parseSessionResetResponse,
-  parseSessionStatsResponse,
   parseSidebarChatListResponse,
   parseSessionMessagePage,
   parseSessionResponse,
@@ -91,9 +89,8 @@ describe('sessions contract', () => {
     );
   });
 
-  it('builds stats, resolve, sidebar, and action paths', () => {
+  it('builds resolve, sidebar, and action paths', () => {
     const key = "c0f12290-5df2-4203-8bfd-5d5f34467d20";
-    expect(buildSessionStatsPath()).toBe('/api/sessions/stats');
     expect(buildSessionResolvePath({ transcriptId: '117d8aa7-f120-54ad-a0dd-48a11ded92b1' })).toBe('/api/sessions/resolve?transcriptId=117d8aa7-f120-54ad-a0dd-48a11ded92b1');
     expect(buildSidebarChatListPath({ projectLimit: 10, inboxOffset: 20, includeConversationId: key })).toBe(
       '/api/sidebar/chat-list?projectLimit=10&inboxOffset=20&includeConversationId=c0f12290-5df2-4203-8bfd-5d5f34467d20',
@@ -148,19 +145,10 @@ describe('sessions contract', () => {
     expect(normalizeSessionActiveRunResponse({ payload: { active: false } })).toEqual({ active: false });
   });
 
-  it('parses action, stats, resolve, and sidebar responses', () => {
+  it('parses action, resolve, and sidebar responses', () => {
     expect(parseSessionActionResponse({ ok: true }).ok).toBe(true);
     expect(parseSessionRenameResponse({ renamed: true }).renamed).toBe(true);
     expect(parseSessionResetResponse({ ok: true, reset: true, transcriptId: '98936ed0-fbe7-5ca2-8add-03aa88dfbc35' }).transcriptId).toBe('98936ed0-fbe7-5ca2-8add-03aa88dfbc35');
-    expect(parseSessionStatsResponse({
-      totalSessions: 2,
-      activeSessions: 1,
-      archivedSessions: 1,
-      pinnedSessions: 0,
-      totalMessages: 7,
-      totalTokens: 1200,
-      byChannel: { webchat: 2 },
-    }).byChannel.webchat).toBe(2);
     expect(parseSessionResolveResponse({
       ok: true,
       payload: { conversationId: '055849b2-da79-51fd-b4e6-17f7f4f3670d', transcriptId: '117d8aa7-f120-54ad-a0dd-48a11ded92b1', session: { key: '055849b2-da79-51fd-b4e6-17f7f4f3670d' } },

@@ -9,7 +9,6 @@ export default [
       ".xopc-evals/**",
       "docs/**",
       "node_modules/**",
-      "ui/**",
       "web/**",
       "apps/**",
       "**/*.js",
@@ -18,7 +17,6 @@ export default [
       "**/*.d.ts.map",
       "*.js",
       "*.mjs",
-      "src/extensions/examples/**",
     ],
   },
   // TypeScript source files in src/

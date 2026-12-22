@@ -337,16 +337,6 @@ CREATE TABLE knowledge_source_changes (
   FOREIGN KEY(source_item_id) REFERENCES knowledge_source_items(item_id) ON DELETE CASCADE
 );
 
-CREATE TABLE session_task_plans (
-  "transcript_id"  TEXT NOT NULL,
-  plan_id     TEXT NOT NULL,
-  items_json  TEXT NOT NULL,
-  revision    INTEGER NOT NULL DEFAULT 1,
-  updated_at  INTEGER NOT NULL,
-  PRIMARY KEY ("transcript_id", plan_id),
-  FOREIGN KEY ("transcript_id") REFERENCES transcripts("transcript_id") ON DELETE CASCADE
-);
-
 CREATE TABLE session_input_runtime (
   "conversation_id" TEXT PRIMARY KEY,
   active_run_id TEXT,
@@ -855,55 +845,6 @@ CREATE TABLE context_extraction_runs (
   started_at INTEGER NOT NULL,
   completed_at INTEGER,
   UNIQUE (principal_id, source_ref, extractor_id, extractor_version)
-);
-
-CREATE TABLE user_people (
-  person_id TEXT PRIMARY KEY,
-  principal_id TEXT NOT NULL,
-  display_name TEXT NOT NULL,
-  user_display_name TEXT,
-  inferred_kind TEXT NOT NULL CHECK (inferred_kind IN ('person', 'bot', 'service', 'group', 'unknown')),
-  user_kind TEXT CHECK (user_kind IS NULL OR user_kind IN ('person', 'bot', 'service', 'group', 'unknown')),
-  hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
-  merged_into_person_id TEXT REFERENCES user_people(person_id) ON DELETE SET NULL,
-  confidence REAL NOT NULL CHECK (confidence >= 0 AND confidence <= 1),
-  first_observed_at INTEGER NOT NULL,
-  last_observed_at INTEGER NOT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE user_person_handles (
-  handle_id TEXT PRIMARY KEY,
-  person_id TEXT NOT NULL REFERENCES user_people(person_id) ON DELETE CASCADE,
-  handle_type TEXT NOT NULL CHECK (handle_type IN ('email', 'provider_user', 'username', 'display_name')),
-  normalized_value TEXT NOT NULL,
-  display_value TEXT NOT NULL,
-  source_instance_id TEXT NOT NULL,
-  verification TEXT NOT NULL CHECK (verification IN ('observed', 'inferred', 'user_confirmed')),
-  first_observed_at INTEGER NOT NULL,
-  last_observed_at INTEGER NOT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  UNIQUE(handle_type, normalized_value, source_instance_id)
-);
-
-CREATE TABLE user_person_source_stats (
-  person_id TEXT NOT NULL REFERENCES user_people(person_id) ON DELETE CASCADE,
-  source_instance_id TEXT NOT NULL,
-  interaction_count INTEGER NOT NULL CHECK (interaction_count >= 0),
-  first_observed_at INTEGER NOT NULL,
-  last_observed_at INTEGER NOT NULL,
-  last_source_item_id TEXT,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY(person_id, source_instance_id)
-);
-
-CREATE TABLE user_people_index_state (
-  principal_id TEXT PRIMARY KEY,
-  source_change_sequence INTEGER NOT NULL,
-  source_grants_updated_at INTEGER NOT NULL,
-  rebuilt_at INTEGER NOT NULL
 );
 
 CREATE TABLE notification_events (
@@ -1456,12 +1397,6 @@ CREATE TABLE connector_runtime_identity (id INTEGER PRIMARY KEY CHECK(id = 1), i
 
 CREATE TABLE memory_suppressions (
   fingerprint TEXT PRIMARY KEY,
-  created_at INTEGER NOT NULL
-);
-
-CREATE TABLE understanding_refresh_batches (
-  batch_id TEXT PRIMARY KEY,
-  source_run_ids_json TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
 
@@ -2354,18 +2289,6 @@ CREATE TABLE device_grant_events (
   created_at_ms INTEGER NOT NULL
 );
 
-CREATE TABLE voice_opening_greetings (
-  principal_id TEXT NOT NULL,
-  conversation_id TEXT NOT NULL,
-  logical_call_id TEXT NOT NULL,
-  response_id TEXT NOT NULL,
-  state TEXT NOT NULL CHECK(state IN ('claimed', 'completed', 'skipped', 'interrupted', 'failed', 'expired')),
-  reason TEXT,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY (principal_id, conversation_id, logical_call_id)
-);
-
 CREATE TABLE device_request_nonces (
   device_id TEXT NOT NULL REFERENCES devices(device_id) ON DELETE CASCADE,
   nonce TEXT NOT NULL,
@@ -2920,19 +2843,6 @@ CREATE INDEX idx_context_evidence_run
 CREATE INDEX idx_context_evidence_message
   ON context_evidence(conversation_id, turn_id, message_id);
 
-CREATE INDEX idx_user_people_principal_kind
-  ON user_people(principal_id, inferred_kind, last_observed_at DESC);
-
-CREATE INDEX idx_user_people_merge_target
-  ON user_people(merged_into_person_id);
-
-CREATE INDEX idx_user_person_handles_person ON user_person_handles(person_id);
-
-CREATE INDEX idx_user_person_handles_lookup ON user_person_handles(handle_type, normalized_value);
-
-CREATE INDEX idx_user_person_source_stats_source
-  ON user_person_source_stats(source_instance_id, last_observed_at DESC);
-
 CREATE INDEX idx_notification_events_created
   ON notification_events(created_at, event_id);
 
@@ -3060,8 +2970,6 @@ CREATE INDEX import_selections_owner_kind ON import_selections(owner, kind, crea
 CREATE INDEX knowledge_sync_source_scope ON knowledge_sync_runs(source_instance_id, collection_scope, started_at DESC);
 
 CREATE INDEX idx_connector_authorization_attempt_scope ON connector_authorization_attempts(principal_id,connector_id,created_at);
-
-CREATE INDEX idx_understanding_refresh_batches_created ON understanding_refresh_batches(created_at DESC);
 
 CREATE INDEX idx_sidebar_positions_order
   ON sidebar_positions(container_id, position);
@@ -3311,8 +3219,6 @@ CREATE INDEX device_grant_events_conversation ON device_grant_events(conversatio
 
 CREATE UNIQUE INDEX idx_ai_usage_cloud_request
   ON ai_usage_events(cloud_request_id) WHERE cloud_request_id IS NOT NULL;
-
-CREATE INDEX idx_voice_opening_greetings_created ON voice_opening_greetings(created_at);
 
 CREATE INDEX device_request_nonces_expiry ON device_request_nonces(expires_at);
 

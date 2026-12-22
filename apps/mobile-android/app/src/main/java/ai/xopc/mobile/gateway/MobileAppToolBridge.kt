@@ -26,12 +26,6 @@ internal data class MobileAppUIStateSnapshot(
   val language: String,
 )
 
-internal data class MobileScanResult(
-  val mode: String,
-  val text: String,
-  val pageCount: Int,
-)
-
 internal object MobileAppToolBridge {
   internal interface Hooks {
     fun readUIState(): MobileAppUIStateSnapshot

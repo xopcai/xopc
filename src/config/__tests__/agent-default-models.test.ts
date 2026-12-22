@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { initializeTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { closeXopcDatabase } from '../../storage/sqlite/index.js';
-import { DEFAULT_MODEL_REF } from '../default-model.js';
+import { DEFAULT_AGENT_MODEL_REF as DEFAULT_MODEL_REF } from '../../agent-config/schema.js';
 import { withModelUsageOrigin } from '../../providers/model-usage.js';
 import {
   getAgentDefaultImageGenerationModelConfig,

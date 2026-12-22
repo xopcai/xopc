@@ -7,7 +7,6 @@ import type {
   ApiType,
   CustomModel,
   ModelsJsonConfig,
-  ValidationResult,
 } from './models-json.types';
 
 export type {
@@ -15,7 +14,6 @@ export type {
   CustomModel,
   ModelsJsonConfig,
   ProviderConfig,
-  ValidationResult,
 } from './models-json.types';
 
 export interface ModelsJsonStatus {
@@ -23,12 +21,6 @@ export interface ModelsJsonStatus {
   path: string;
   exists: boolean;
   loadError?: string;
-}
-
-export interface ApiKeyTestResult {
-  type: 'literal' | 'env' | 'command';
-  resolved?: string;
-  error?: string;
 }
 
 export interface DiscoveredModelResult {
@@ -90,22 +82,6 @@ export async function fetchModelsJson(): Promise<ModelsJsonStatus> {
   };
 }
 
-export async function validateModelsJson(config: ModelsJsonConfig): Promise<ValidationResult> {
-  const res = await apiFetch(apiUrl('/api/models-json/validate'), {
-    method: 'POST',
-    body: JSON.stringify({ config }),
-  });
-  const data = await res.json().catch(() => ({})) as {
-    ok?: boolean;
-    payload?: ValidationResult;
-    error?: unknown;
-  };
-  if (!res.ok || !data.ok || !data.payload) {
-    throw new Error(gatewayErrorMessage(data) || `HTTP ${res.status}`);
-  }
-  return data.payload;
-}
-
 export async function saveModelsJson(
   config: ModelsJsonConfig,
 ): Promise<{ saved: boolean; modelCount: number }> {
@@ -122,36 +98,6 @@ export async function saveModelsJson(
     throw new Error(gatewayErrorMessage(data) || `HTTP ${res.status}`);
   }
   await revalidateModelsHubCaches();
-  return data.payload;
-}
-
-export async function reloadModelsJson(): Promise<{ modelCount: number; error?: string }> {
-  const res = await apiFetch(apiUrl('/api/models-json/reload'), { method: 'POST' });
-  const data = await res.json().catch(() => ({})) as {
-    ok?: boolean;
-    payload?: { modelCount: number; error?: string };
-    error?: unknown;
-  };
-  if (!res.ok || !data.ok || !data.payload) {
-    throw new Error(gatewayErrorMessage(data) || `HTTP ${res.status}`);
-  }
-  await revalidateModelsHubCaches();
-  return data.payload;
-}
-
-export async function testApiKey(value: string): Promise<ApiKeyTestResult> {
-  const res = await apiFetch(apiUrl('/api/models-json/test-api-key'), {
-    method: 'POST',
-    body: JSON.stringify({ value }),
-  });
-  const data = await res.json().catch(() => ({})) as {
-    ok?: boolean;
-    payload?: ApiKeyTestResult;
-    error?: unknown;
-  };
-  if (!res.ok || !data.ok || !data.payload) {
-    throw new Error(gatewayErrorMessage(data) || `HTTP ${res.status}`);
-  }
   return data.payload;
 }
 
@@ -192,24 +138,4 @@ export function createCustomModel(id: string, name?: string, overrides?: Partial
     },
     ...overrides,
   };
-}
-
-function isShellCommand(value: string): boolean {
-  return value.startsWith('!');
-}
-
-function isEnvVar(value: string): boolean {
-  return /^[A-Z][A-Z0-9_]*$/.test(value);
-}
-
-export function getApiKeyType(value: string): 'shell' | 'env' | 'literal' {
-  if (isShellCommand(value)) return 'shell';
-  if (isEnvVar(value)) return 'env';
-  return 'literal';
-}
-
-export function maskApiKey(value: string): string {
-  if (!value) return '';
-  if (value.length <= 8) return '••••';
-  return `${value.slice(0, 4)}••••${value.slice(-4)}`;
 }

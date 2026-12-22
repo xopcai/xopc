@@ -10,22 +10,22 @@ import { messages } from '@/i18n/messages';
 import type { SettingsSectionId } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 
-import type { UseAgentDefaultsFormResult } from './use-browser-settings-form';
+import type { UseBrowserSettingsFormResult } from './use-browser-settings-form';
 
-export function AgentDefaultsRouteLayout(props: {
+export function BrowserSettingsRouteLayout(props: {
   sectionId: SettingsSectionId;
-  vm: UseAgentDefaultsFormResult;
+  vm: UseBrowserSettingsFormResult;
   children: ReactNode;
   aiSetup?: SettingsAiSetupTarget;
 }) {
   const { sectionId, vm, children, aiSetup } = props;
   const language = useLocaleStore((s) => s.language);
+  const zh = language === 'zh';
   const m = messages(language);
-  const a = m.agentSettings;
 
   const pageTitle = m.settingsSections[sectionId] ?? sectionId;
 
-  const header = <SettingsPageHeader title={pageTitle} aiSetup={aiSetup} subtitle={language === 'zh' ? '连接浏览器，让 AI 帮你完成网页任务。' : 'Connect a browser and let AI help with web tasks.'}
+  const header = <SettingsPageHeader title={pageTitle} aiSetup={aiSetup} subtitle={zh ? '连接浏览器，让 AI 帮你完成网页任务。' : 'Connect a browser and let AI help with web tasks.'}
     meta={vm.hasToken && vm.form ? <AutosaveStatus className="mt-2 max-w-full" status={vm.autosaveStatus} error={vm.error} /> : undefined} />;
 
   if (!vm.hasToken) {
@@ -35,7 +35,9 @@ export function AgentDefaultsRouteLayout(props: {
         <div className="flex items-start gap-3 rounded-2xl bg-surface-base p-6">
           <Cpu className="mt-0.5 size-5 shrink-0 text-fg-subtle" strokeWidth={1.75} />
           <div>
-            <p className="mt-1 text-sm text-fg-muted">{a.needToken}</p>
+            <p className="mt-1 text-sm text-fg-muted">
+              {zh ? '请先保存网关访问令牌，再打开设置。' : 'Save a gateway token to open settings.'}
+            </p>
           </div>
         </div>
       </SettingsPageFrame>
@@ -55,7 +57,9 @@ export function AgentDefaultsRouteLayout(props: {
     return (
       <SettingsPageFrame gap="gap-3">
         {header}
-        <p className="text-sm text-fg-muted">{vm.error ?? vm.fetchError ?? a.loadError}</p>
+        <p className="text-sm text-fg-muted">
+          {vm.error ?? vm.fetchError ?? (zh ? '无法加载设置' : 'Could not load settings')}
+        </p>
         <Button type="button" variant="secondary" onClick={() => void vm.mutate()}>
           {m.logs.refresh}
         </Button>

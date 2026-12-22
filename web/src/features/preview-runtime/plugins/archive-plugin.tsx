@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import { useEffect, useState } from 'react';
 
-import { PreviewOpenAlternativesBar } from '@/features/preview/preview-open-alternatives';
+import { PreviewOpenAlternativesBar } from '@/features/preview-runtime/preview-open-alternatives';
 import type { PreviewRuntimeRenderProps } from '@/features/preview-runtime/preview-types';
 import { messages } from '@/i18n/messages';
 

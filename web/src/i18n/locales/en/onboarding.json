@@ -2,22 +2,13 @@
   "onboarding": {
     "title": "Welcome to xopc",
     "subtitle": "A personal agent that carries the busywork while keeping direction, judgment, and final decisions with you.",
-    "step0Title": "What should I call you?",
-    "step0Subtitle": "You can change this anytime.",
     "step1Title": "Choose an AI service",
     "step1Subtitle": "The recommended model is set up automatically.",
-    "step2Title": "Enter your API key",
-    "step2Subtitle": "Connect securely to continue.",
-    "step2Placeholder": "Paste your API key here",
-    "step2SecurityNote": "🔒 Keys never leave your machine.",
     "profileCallNameLabel": "Name",
     "profileCallNamePlaceholder": "For example: Alex, Joyce, Mic",
     "back": "Back",
     "continue": "Continue",
-    "savingProfile": "Remembering…",
-    "skipCallName": "Skip — I'll set this later",
     "skipSetup": "Skip setup",
-    "stepOf": "Step {{current}} of {{total}}",
     "providerRecommended": "Recommended"
   }
 }

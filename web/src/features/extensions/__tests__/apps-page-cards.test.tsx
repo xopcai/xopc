@@ -12,7 +12,7 @@ vi.mock('@/features/extensions/extension-provider', () => ({ useExtensions: () =
 vi.mock('@/features/extensions/extension-marketplace', () => ({ ExtensionMarketplacePanel: () => null }));
 vi.mock('@/features/extensions/agent-plugin-dialog', () => ({ AgentPluginDialog: () => null }));
 
-import { ExtensionsPage } from '../apps-page';
+import { ExtensionsPage } from '../extensions-page';
 
 it.each(['required', 'connected', 'not_required', undefined] as const)('card action respects authorization status %s', async authorizationStatus => {
   const needsAuth = authorizationStatus === 'required' || authorizationStatus === undefined;

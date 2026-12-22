@@ -2,7 +2,6 @@
   "workspace": {
     "openInBrowser": "在浏览器中打开",
     "title": "项目文件",
-    "currentWorkspace": "当前工作区",
     "openFiles": "项目文件",
     "preview": "预览",
     "download": "下载",
@@ -60,7 +59,6 @@
     "cancel": "取消",
     "shareLink": "分享链接",
     "sharing": "正在创建分享…",
-    "shareFailed": "创建分享链接失败",
     "editInNewChat": "在新对话中修改",
     "editInNewChatFailed": "无法将文件带到新对话"
   }

@@ -16,7 +16,7 @@ import { PopoverSelect, type PopoverSelectOption } from '@/components/ui/popover
 import { fetchGlobalDefaults } from '@/features/settings/global-defaults-api';
 import { revalidateGatewayConfig, useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
 import { normalizeVoiceSettings } from '@/features/settings/voice-config-api';
-import { modelsJsonPresetKeyForProviderId } from '@/features/settings/models/models-settings-lib';
+import { modelsJsonPresetKeyForProviderId } from '@/features/settings/models-hub/models-settings-lib';
 
 import type { ConnectedProvidersData } from './connected-providers-grid';
 import { ModelUseGroup, ModelUseRow, ModelUseService, modelPickerTriggerClassName } from './model-use-layout';

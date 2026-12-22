@@ -2,12 +2,12 @@ import { z } from 'zod';
 
 export const MobileUnderstandingFilterSchema = z.enum(['all', 'explicit', 'learned', 'review']);
 
-export const MobileUnderstandingScopeSchema = z.object({
+const MobileUnderstandingScopeSchema = z.object({
   type: z.enum(['global', 'agent', 'workspace', 'project', 'session']),
   id: z.string().optional(),
 });
 
-export const MobileUnderstandingSourceSchema = z.object({
+const MobileUnderstandingSourceSchema = z.object({
   id: z.string(),
   kind: z.enum(['user', 'conversation', 'connector', 'work_folder', 'local_source', 'inference']),
   label: z.string().optional(),
@@ -15,7 +15,7 @@ export const MobileUnderstandingSourceSchema = z.object({
   observedAt: z.number().int().nonnegative(),
 });
 
-export const MobileUnderstandingItemSchema = z.object({
+const MobileUnderstandingItemSchema = z.object({
   id: z.string(),
   predicate: z.string(),
   statement: z.string(),
@@ -37,7 +37,7 @@ export const MobileUnderstandingItemSchema = z.object({
   sources: z.array(MobileUnderstandingSourceSchema),
 });
 
-export const MobileUserProfileSchema = z.object({
+const MobileUserProfileSchema = z.object({
   callName: z.string(),
   role: z.string(),
   pronouns: z.string(),
@@ -45,7 +45,7 @@ export const MobileUserProfileSchema = z.object({
   locale: z.string(),
 });
 
-export const MobileUserGoalSchema = z.object({
+const MobileUserGoalSchema = z.object({
   id: z.string(),
   title: z.string(),
   desiredOutcome: z.string(),
@@ -92,6 +92,5 @@ export const MobileUnderstandingPageSchema = z.object({
 
 export type MobileUnderstandingFilter = z.infer<typeof MobileUnderstandingFilterSchema>;
 export type MobileUnderstandingItem = z.infer<typeof MobileUnderstandingItemSchema>;
-export type MobileUserGoal = z.infer<typeof MobileUserGoalSchema>;
 export type MobileUserUnderstandingSummary = z.infer<typeof MobileUserUnderstandingSummarySchema>;
 export type MobileUnderstandingPage = z.infer<typeof MobileUnderstandingPageSchema>;

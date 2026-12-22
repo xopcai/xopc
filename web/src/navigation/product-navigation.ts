@@ -125,8 +125,6 @@ export function productSectionAtLocation(pathname: string, _search = ''): Produc
   return null;
 }
 
-export const FLAT_NAV_GROUPS: readonly FlatNavGroupId[] = ['work', 'space', 'capabilities', 'apps'] as const;
-
 export const FLAT_SIDEBAR_NAV_ENTRIES: readonly FlatNavEntry[] = [
   // Four clean top-level destinations ordered by daily frequency
   { id: 'nav:work-tasks', sectionId: 'work-tasks', group: 'work', path: '/tasks' },
@@ -148,18 +146,4 @@ const PRODUCT_SECTIONS_BY_ID = new Map<ProductSectionId, ProductSectionDefinitio
 
 export function productSectionDefinition(id: ProductSectionId): ProductSectionDefinition {
   return PRODUCT_SECTIONS_BY_ID.get(id)!;
-}
-
-export function productDomainDefinition(id: ProductDomainId): ProductDomainDefinition {
-  return PRODUCT_DOMAINS.find((domain) => domain.id === id)!;
-}
-
-export function showsProductSectionHeader(pathname: string): boolean {
-  const isTaskDetail = pathname.startsWith('/tasks/')
-    && pathname !== '/tasks/automations'
-    && pathname !== '/tasks/calendar';
-  const isProjectDetail = pathname.startsWith('/projects/');
-  if (isPath(pathname, '/chat') || isTaskDetail || isProjectDetail) return false;
-  const domain = productDomainAtPath(pathname);
-  return domain === 'work' || domain === 'space' || domain === 'capabilities';
 }

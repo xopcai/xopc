@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { PptxPreviewView } from '@/features/preview/pptx-preview-view';
-import { PreviewOpenAlternativesBar } from '@/features/preview/preview-open-alternatives';
+import { PptxPreviewView } from '@/features/preview-runtime/pptx-preview-view';
+import { PreviewOpenAlternativesBar } from '@/features/preview-runtime/preview-open-alternatives';
 import {
   EXCEL_PREVIEW_MAX_COLS,
   EXCEL_PREVIEW_MAX_ROWS,

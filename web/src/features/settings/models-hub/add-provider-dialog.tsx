@@ -44,7 +44,7 @@ import {
   modelsJsonPresetKeyForProviderId,
   providerIdForPreset,
   selectClassName,
-} from '@/features/settings/models/models-settings-lib';
+} from '@/features/settings/models-hub/models-settings-lib';
 import { settingsInputFocusClass } from '@/lib/form-field-width';
 import { messages } from '@/i18n/messages';
 import { secretInputLabelsFromChannels } from '@/lib/secret-input-labels';

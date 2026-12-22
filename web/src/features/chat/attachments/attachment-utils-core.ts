@@ -101,18 +101,6 @@ export function resolveDataUrlForDisplay(mime: string, payload: string): string 
   return `data:${mimeSafe};base64,${compact}`;
 }
 
-/** Encode binary as base64 (chunked for large buffers). */
-export function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const chunk = bytes.subarray(i, i + chunkSize);
-    binary += String.fromCharCode(...chunk);
-  }
-  return btoa(binary);
-}
-
 /**
  * Convert base64 to ArrayBuffer
  */

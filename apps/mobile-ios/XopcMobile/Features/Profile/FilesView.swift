@@ -1,19 +1,5 @@
 import SwiftUI
 
-struct FileDestinationView: View {
-    let configuration: GatewayConfiguration
-    let file: FileResource
-
-    var body: some View {
-        if file.kind == "directory" {
-            FileFolderView(configuration: configuration, spaceID: file.spaceId,
-                           path: file.relativePath, title: file.name, writable: false)
-        } else {
-            FilePreviewView(configuration: configuration, file: file)
-        }
-    }
-}
-
 struct FilesView: View {
     let configuration: GatewayConfiguration
     var initialSpace: FileSpace?

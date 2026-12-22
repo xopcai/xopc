@@ -1,4 +1,4 @@
-import { XopcCoreMobileTab, XopcMobileTab } from './mobileTabNavigation';
+import { XopcMobileTab } from './mobileTabNavigation';
 
 export type XopcReplaceableMobileTab = 'conversations' | 'notes' | 'library';
 
@@ -204,8 +204,4 @@ export function createEmptySpacesLayout(): XopcSpacesLayout {
 
 export function isReplaceableMobileTab(raw: string): boolean {
   return raw === 'conversations' || raw === 'notes' || raw === 'library';
-}
-
-export function toCoreMobileTab(tab: XopcReplaceableMobileTab): XopcCoreMobileTab {
-  return tab;
 }

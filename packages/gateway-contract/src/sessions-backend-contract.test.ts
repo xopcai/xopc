@@ -8,7 +8,6 @@ import {
   parseSessionResponse,
   parseSessionResolveResponse,
   parseSessionResetResponse,
-  parseSessionStatsResponse,
   parseSessionsListResponse,
   parseSidebarChatListResponse,
   tryParseSessionListItem,
@@ -160,19 +159,7 @@ describe('sessions backend response contract', () => {
     }).previousTranscriptId).toBe('sess_old');
   });
 
-  it('accepts gateway stats and resolve response shapes', () => {
-    expect(parseSessionStatsResponse({
-      totalSessions: 5,
-      activeSessions: 3,
-      archivedSessions: 1,
-      pinnedSessions: 1,
-      totalMessages: 42,
-      totalTokens: 9000,
-      oldestSession: '2026-07-01T00:00:00.000Z',
-      newestSession: '2026-07-09T00:00:00.000Z',
-      byChannel: { webchat: 4, telegram: 1 },
-    }).totalSessions).toBe(5);
-
+  it('accepts gateway resolve response shapes', () => {
     expect(parseSessionResolveResponse({
       ok: true,
       payload: {

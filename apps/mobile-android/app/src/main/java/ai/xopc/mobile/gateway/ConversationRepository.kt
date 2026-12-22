@@ -480,11 +480,6 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     newSessionPrefs.rememberAgentModel(gatewayId, agentId, modelRef, thinkingLevel)
   }
 
-  fun rememberedModelPreference(agentId: String): AgentModelPreference? {
-    val gatewayId = gateway.currentProfile()?.gatewayId ?: return null
-    return newSessionPrefs.modelPreference(gatewayId, agentId)
-  }
-
   fun cachedModelSelection(conversationId: String, agentId: String? = null): ModelSelection? {
     val gatewayId = gateway.currentProfile()?.gatewayId ?: return null
     val local = runCatching { draft(conversationId) }.getOrNull()
@@ -1678,13 +1673,6 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val response = JSONObject(gateway.request("/api/agent/abort", "POST", JSONObject().put("runId", runId).toString()))
     require(response.optBoolean("ok") && response.has("payload")) { "RUN_ABORT_FAILED" }
     return response.optJSONObject("payload")?.optBoolean("idle", true) ?: true
-  }
-
-  /** Replays the same command identity after an uncertain transport result. */
-  fun restoreQueuedDraft(profile: GatewayProfile, entry: QueuedChatInput) {
-    require(entry.failed)
-    clearPendingInput(profile, entry.conversationId, entry.input.clientMessageId)
-    checkNotNull(outbox).finish(profile, entry.input.clientMessageId)
   }
 
   /** Clears a single-slot pending-input record once handed off to durable outbox or confirmed. */

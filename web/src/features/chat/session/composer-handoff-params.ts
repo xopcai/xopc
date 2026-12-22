@@ -10,22 +10,6 @@ export function buildComposerDraftSeed(skill: string, draft: string): string | n
   return trimmedDraft || null;
 }
 
-export function newChatAutoSendHref(
-  draft: string,
-  attachmentsHandoff?: string,
-  options?: { projectScope?: 'none' | 'remember-last' },
-): string | null {
-  const trimmedDraft = draft.trim();
-  const trimmedAttachmentsHandoff = attachmentsHandoff?.trim() ?? '';
-  if (!trimmedDraft && !trimmedAttachmentsHandoff) return null;
-  const params = new URLSearchParams();
-  if (trimmedDraft) params.set('draft', trimmedDraft);
-  params.set('autoSend', '1');
-  if (trimmedAttachmentsHandoff) params.set('attachmentsHandoff', trimmedAttachmentsHandoff);
-  if (options?.projectScope === 'none') params.set('projectScope', 'none');
-  return `/chat/new?${params.toString()}`;
-}
-
 /**
  * When `/chat/new?skill=…&slash=…` resolves to an actual session and the URL is
  * replaced with `/chat/:key?…`, only composer deep-link params should survive —
@@ -41,14 +25,12 @@ export function searchParamsForComposerHandoff(search: string): string {
   const draft = sp.get('draft');
   const autoSend = sp.get('autoSend');
   const attachmentHandoff = sp.get('attachmentHandoff');
-  const attachmentsHandoff = sp.get('attachmentsHandoff');
   const agentSetup = sp.get('agentSetup');
   if (skill) next.set('skill', skill);
   if (slash) next.set('slash', slash);
   if (draft) next.set('draft', draft);
   if (autoSend === '1') next.set('autoSend', '1');
   if (attachmentHandoff) next.set('attachmentHandoff', attachmentHandoff);
-  if (attachmentsHandoff) next.set('attachmentsHandoff', attachmentsHandoff);
   if (sp.get('setup') === 'automation') next.set('setup', 'automation');
   if (agentSetup === '1') next.set('agentSetup', '1');
   if (sp.get('scene') === 'find-skills') next.set('scene', 'find-skills');

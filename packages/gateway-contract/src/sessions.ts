@@ -221,18 +221,6 @@ export interface PaginatedResult<T> {
 
 export type SessionsListResponse = PaginatedResult<unknown>;
 
-export interface SessionStats {
-  totalSessions: number;
-  activeSessions: number;
-  archivedSessions: number;
-  pinnedSessions: number;
-  totalMessages: number;
-  totalTokens: number;
-  oldestSession?: string;
-  newestSession?: string;
-  byChannel: Record<string, number>;
-}
-
 export interface SessionActiveRunPayload {
   active: boolean;
   runId?: string;
@@ -575,20 +563,6 @@ export const sessionResetResponseSchema = sessionActionResponseSchema.extend({
   session: z.unknown().optional(),
 });
 
-export const sessionStatsResponseSchema = z
-  .object({
-    totalSessions: z.number(),
-    activeSessions: z.number(),
-    archivedSessions: z.number(),
-    pinnedSessions: z.number(),
-    totalMessages: z.number(),
-    totalTokens: z.number(),
-    oldestSession: z.string().optional(),
-    newestSession: z.string().optional(),
-    byChannel: z.record(z.string(), z.number()),
-  })
-  .passthrough();
-
 export const sessionResolveResponseSchema = z
   .object({
     ok: z.boolean(),
@@ -684,10 +658,6 @@ export function parseSessionResetResponse(raw: unknown): SessionResetResponse {
   return sessionResetResponseSchema.parse(raw) as SessionResetResponse;
 }
 
-export function parseSessionStatsResponse(raw: unknown): SessionStats {
-  return sessionStatsResponseSchema.parse(raw) as SessionStats;
-}
-
 export function parseSessionResolveResponse(raw: unknown): SessionResolveResponse {
   return sessionResolveResponseSchema.parse(raw) as SessionResolveResponse;
 }
@@ -777,10 +747,6 @@ export function buildSessionHistoryPath(
 
 export function buildSessionRunPath(key: string): string {
   return `/api/sessions/${encodeURIComponent(key)}/run`;
-}
-
-export function buildSessionStatsPath(): string {
-  return '/api/sessions/stats';
 }
 
 export function buildSessionResolvePath(query?: { transcriptId?: string; conversationId?: string }): string {

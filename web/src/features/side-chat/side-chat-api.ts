@@ -1,5 +1,5 @@
 import type { ClarificationSubmission } from '@xopcai/gateway-contract';
-import { apiFetch, fetchJson } from '@/lib/fetch';
+import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import type { WireAttachment } from '@/features/chat/composer/composer.types';
 import type { SideChatSelection, SideChatView } from './side-chat.types';
@@ -122,13 +122,4 @@ export async function promoteSideChat(id: string): Promise<{ conversationId: str
     method: 'POST',
     headers: headers(),
   });
-}
-
-export function disposeSideChatClient(): void {
-  const clientId = getSideChatClientInstanceId();
-  void apiFetch(apiUrl(`/api/side-chats?clientInstanceId=${encodeURIComponent(clientId)}`), {
-    method: 'DELETE',
-    headers: headers(),
-    keepalive: true,
-  }).catch(() => {});
 }
