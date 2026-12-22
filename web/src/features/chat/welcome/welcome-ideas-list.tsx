@@ -105,7 +105,10 @@ export const WelcomeIdeasList = memo(function WelcomeIdeasList({
               className="flex min-h-10 min-w-0 flex-1 items-center gap-3 rounded-xl py-2 pl-3 pr-9 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-50"
             >
               <Icon
-                className={cn('size-4 shrink-0 transition-colors', IDEA_ICON_COLOR[item.icon])}
+                className={cn(
+                  'size-4 shrink-0 transition-colors',
+                  item.submitMode === 'pick_workspace' ? 'text-accent' : IDEA_ICON_COLOR[item.icon],
+                )}
                 strokeWidth={1.75}
                 aria-hidden
               />

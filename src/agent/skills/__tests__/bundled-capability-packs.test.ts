@@ -40,9 +40,16 @@ describe('bundled capability packs', () => {
       'find-skills',
       'pdf',
       'pptx',
+      'workspace-brief',
       'xlsx',
     ]));
     expect(byName.get('configure-xopc')?.toolConditions?.requiresTools).toEqual(['xopc_use']);
+    expect(byName.get('workspace-brief')?.toolConditions?.requiresTools).toEqual([
+      'read_file',
+      'list_dir',
+    ]);
+    expect(byName.get('workspace-brief')?.disableModelInvocation).toBe(false);
+    expect(byName.get('workspace-brief')?.description.length).toBeLessThanOrEqual(140);
     expect(byName.get('pdf')?.toolConditions?.requiresTools).toEqual([
       'read_file',
       'write_file',
@@ -97,6 +104,8 @@ describe('bundled capability packs', () => {
       'documents/xlsx/scripts/render_xlsx.py',
       'documents/xlsx/references/qa-checklist.md',
       'engineering/define-task/references/task-contract-rubric.md',
+      'tools/workspace-brief/references/deep-profile.md',
+      'tools/workspace-brief/references/pkm-and-exports.md',
     ];
 
     for (const resource of resources) {

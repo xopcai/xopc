@@ -55,4 +55,29 @@ describe('WelcomeIdeasList', () => {
     expect(onDismiss).toHaveBeenCalledWith(items[0]);
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
+
+  it('renders pick_workspace idea first and triggers onSelect with pick_workspace mode', () => {
+    const items = selectWelcomeIdeas({ language: 'zh', surface: 'chat', canPickWorkspace: true });
+    const onSelect = vi.fn<(item: WelcomeIdeaItem) => void>();
+    const onDismiss = vi.fn<(item: WelcomeIdeaItem) => void>();
+
+    act(() => {
+      root.render(
+        <WelcomeIdeasList
+          items={items}
+          language="zh"
+          onSelect={onSelect}
+          onDismiss={onDismiss}
+        />,
+      );
+    });
+
+    const pickRow = container.querySelector('[data-welcome-idea-id="context:pick-workspace"]');
+    expect(pickRow).not.toBeNull();
+    act(() => pickRow!.querySelectorAll('button')[0].click());
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'context:pick-workspace',
+      submitMode: 'pick_workspace',
+    }));
+  });
 });

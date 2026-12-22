@@ -3,10 +3,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  buildWorkspaceBriefPrompt,
   extractWelcomeReadinessResponse,
   loadDismissedWelcomeIdeaKeys,
   persistDismissedWelcomeIdeaKey,
   selectWelcomeIdeas,
+  WORKSPACE_BRIEF_SKILL_NAME,
   type WelcomeConfigReadiness,
 } from '@/features/chat/welcome/welcome-ideas';
 
@@ -243,5 +245,54 @@ describe('welcome-ideas', () => {
       icon: 'externalAgent',
       navigateTo: '/capabilities/agents?tab=external',
     });
+  });
+
+  it('places pick-workspace quick start in slot 1 when chat can pick a folder without active project or workspace', () => {
+    const items = selectWelcomeIdeas({
+      language: 'zh',
+      surface: 'chat',
+      canPickWorkspace: true,
+      readiness: makeReadiness(),
+    });
+
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({
+      id: 'context:pick-workspace',
+      dismissKey: 'context:pick-workspace',
+      category: 'context',
+      icon: 'folder',
+      submitMode: 'pick_workspace',
+    });
+    expect(items[1].category).toBe('capability');
+    expect(items[2].category).toBe('setup');
+  });
+
+  it('uses workspace-brief skill prompt when an active workspace folder is attached', () => {
+    const items = selectWelcomeIdeas({
+      language: 'en',
+      surface: 'chat',
+      workspaceName: 'xopc',
+      canPickWorkspace: true,
+      useSkillToken: true,
+      readiness: makeReadiness(),
+    });
+
+    expect(items[0]).toMatchObject({
+      id: 'context:workspace-explore:xopc',
+      category: 'context',
+      icon: 'folder',
+      submitMode: 'send',
+    });
+    expect(items[0].prompt).toContain(`/skill:${WORKSPACE_BRIEF_SKILL_NAME} `);
+    expect(items[0].prompt).toContain('"xopc"');
+  });
+
+  it('omits /skill token from workspace-brief prompt for external runtimes', () => {
+    const builtIn = buildWorkspaceBriefPrompt({ folderName: 'demo', language: 'zh', useSkillToken: true });
+    const external = buildWorkspaceBriefPrompt({ folderName: 'demo', language: 'zh', useSkillToken: false });
+
+    expect(builtIn.startsWith(`/skill:${WORKSPACE_BRIEF_SKILL_NAME} `)).toBe(true);
+    expect(external.startsWith('/skill:')).toBe(false);
+    expect(external).toContain('demo');
   });
 });

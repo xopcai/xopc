@@ -115,6 +115,13 @@ export type TouchNextTurnSuggestion = {
   onSend: () => void;
 };
 
+function isSingleDroppedDirectory(dataTransfer: DataTransfer | null | undefined): boolean {
+  if (!dataTransfer || dataTransfer.files.length !== 1) return false;
+  const item = dataTransfer.items?.[0];
+  const entry = item && typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
+  return entry?.isDirectory === true;
+}
+
 export const ChatComposer = memo(function ChatComposer({
   personal = false,
   placeholder,
@@ -150,6 +157,7 @@ export const ChatComposer = memo(function ChatComposer({
   steeringFollowUpId,
   welcomeDraftSeed,
   welcomeIdeas,
+  onDropWorkspaceFolder,
   addActions,
   welcomeSuggestion,
   onAcceptWelcomeSuggestion,
@@ -197,6 +205,7 @@ export const ChatComposer = memo(function ChatComposer({
   addActions?: ComposerAddActions;
   welcomeDraftSeed?: ComposerDraftSeed | null;
   welcomeIdeas?: ReactNode;
+  onDropWorkspaceFolder?: (path: string) => void | Promise<void>;
   welcomeSuggestion?: WelcomeSuggestionSelection | null;
   onAcceptWelcomeSuggestion?: (selection: WelcomeSuggestionSelection) => void;
   sessionModel: string;
@@ -876,6 +885,13 @@ export const ChatComposer = memo(function ChatComposer({
         att.setIsDragging(false);
         const files = e.dataTransfer?.files;
         if (files?.length) {
+          if (onDropWorkspaceFolder && isSingleDroppedDirectory(e.dataTransfer)) {
+            const folderPath = window.electronAPI?.file?.getPathForFile?.(files[0])?.trim();
+            if (folderPath) {
+              await onDropWorkspaceFolder(folderPath);
+              return;
+            }
+          }
           await att.processFiles(Array.from(files));
           return;
         }

@@ -21,8 +21,27 @@ export type WelcomeIdeaIcon =
   | 'externalAgent';
 
 export type WelcomeIdeaCategory = 'context' | 'capability' | 'setup';
-export type WelcomeIdeaSubmitMode = 'prefill' | 'send' | 'navigate';
+export type WelcomeIdeaSubmitMode = 'prefill' | 'send' | 'navigate' | 'pick_workspace';
 export type WelcomeIdeaSurface = 'chat' | 'home';
+
+export const WORKSPACE_BRIEF_SKILL_NAME = 'workspace-brief';
+
+export function buildWorkspaceBriefPrompt(options: {
+  folderName?: string | null;
+  language: StoredLanguage;
+  useSkillToken?: boolean;
+}): string {
+  const zh = options.language === 'zh';
+  const cleanFolder = options.folderName?.trim();
+  const body = cleanFolder
+    ? (zh
+      ? `帮我快速熟悉当前工作目录「${cleanFolder}」，沉淀关键背景到记忆，并给出 2-3 个现在就能帮我推进的具体事项。`
+      : `Quickly familiarize yourself with the "${cleanFolder}" folder, save key context to memory, and suggest 2-3 concrete things we can tackle right now.`)
+    : (zh
+      ? '帮我快速熟悉当前工作目录，沉淀关键背景到记忆，并给出 2-3 个现在就能帮我推进的具体事项。'
+      : 'Quickly familiarize yourself with the current working folder, save key context to memory, and suggest 2-3 concrete things we can tackle right now.');
+  return options.useSkillToken !== false ? `/skill:${WORKSPACE_BRIEF_SKILL_NAME} ${body}` : body;
+}
 
 export interface WelcomeIdeaItem {
   id: string;
@@ -63,6 +82,8 @@ export interface SelectWelcomeIdeasInput {
   recommendation?: WelcomeRecommendation;
   projectName?: string | null;
   workspaceName?: string | null;
+  canPickWorkspace?: boolean;
+  useSkillToken?: boolean;
   readiness?: WelcomeConfigReadiness;
   dismissedKeys?: ReadonlySet<string>;
   dismissedSessionIds?: ReadonlySet<string>;
@@ -411,11 +432,27 @@ function buildContextIdea(input: SelectWelcomeIdeasInput): WelcomeIdeaItem | nul
       id: `context:workspace-explore:${cleanWorkspace}`,
       category: 'context',
       icon: 'folder',
-      title: zh ? `梳理「${cleanWorkspace}」目录结构与关键内容` : `Explore "${cleanWorkspace}" and summarize key files`,
-      prompt: zh
-        ? `帮我快速梳理当前工作目录「${cleanWorkspace}」的结构、核心文件，并总结我可以接着做什么。`
-        : `Give me a quick overview of the "${cleanWorkspace}" directory, highlight the key files, and suggest what we can tackle next.`,
-      submitMode: 'prefill',
+      title: zh ? `快速熟悉「${cleanWorkspace}」并沉淀项目记忆` : `Familiarize with "${cleanWorkspace}" and save context`,
+      prompt: buildWorkspaceBriefPrompt({
+        folderName: cleanWorkspace,
+        language,
+        useSkillToken: input.useSkillToken,
+      }),
+      submitMode: 'send',
+    };
+  }
+
+  if (surface === 'chat' && input.canPickWorkspace) {
+    return {
+      id: 'context:pick-workspace',
+      dismissKey: 'context:pick-workspace',
+      category: 'context',
+      icon: 'folder',
+      title: zh
+        ? '选择或拖入当前工作文件夹，快速熟悉项目并记住背景'
+        : 'Choose or drop a working folder to familiarize and save context',
+      prompt: '',
+      submitMode: 'pick_workspace',
     };
   }
 
