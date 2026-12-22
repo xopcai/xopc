@@ -117,7 +117,7 @@ describe('session manager Gateway requests', () => {
     const repo = new XopcChatRepository(); await repo.rename('id/a?', 'Renamed'); await repo.action('id/a?', 'delete'); await repo.action('id/a?', 'unarchive');
     expect(mock.request.mock.calls).toEqual([
       ['/api/sessions/id%2Fa%3F/rename', 'POST', '{"name":"Renamed"}'],
-      ['/api/sessions/id%2Fa%3F', 'DELETE', '{}'],
+      ['/api/sessions/id%2Fa%3F', 'DELETE', ''],
       ['/api/sessions/id%2Fa%3F/unarchive', 'POST', '{}'],
     ]);
     mock.request.mockResolvedValueOnce('{"deleted":false}');

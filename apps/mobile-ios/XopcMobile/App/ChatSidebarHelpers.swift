@@ -65,7 +65,7 @@ struct SidebarDisplayOptionsAnchor: PreferenceKey {
 struct SidebarConversationButtonStyle: PrimitiveButtonStyle {
     let onLongPress: () -> Void
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.gesture(LongPressGesture(minimumDuration: 0.3, maximumDistance: 8).exclusively(before: TapGesture()).onEnded {
+        configuration.label.gesture(LongPressGesture(minimumDuration: 0.3, maximumDistance: 12).exclusively(before: TapGesture()).onEnded {
             if case .first = $0 {
                 onLongPress()
             } else {

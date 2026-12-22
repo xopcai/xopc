@@ -855,14 +855,16 @@ internal fun ChatSidebar(
                       verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                       visibleSessions.forEach { row ->
-                        SidebarConversationRow(
-                          row, row.id == selectedConversationId, menuId == row.id,
-                          unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
-                          projectName = null,
-                          onOpen = onRecent,
-                          onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
-                          onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
-                        )
+                        key(row.id) {
+                          SidebarConversationRow(
+                            row, row.id == selectedConversationId, menuId == row.id,
+                            unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
+                            projectName = null,
+                            onOpen = onRecent,
+                            onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
+                            onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
+                          )
+                        }
                       }
                       if (canToggleMore) {
                         val loadingProject = group.project.id in sidebarDisplay.loadingProjectIds
@@ -1316,14 +1318,23 @@ private fun SidebarConversationContextMenu(
   val visible = remember { MutableTransitionState(false) }
   var pendingAction by remember { mutableStateOf<SidebarConversationAction?>(null) }
   val latestMenuChange by rememberUpdatedState(onMenuChange)
-  DisposableEffect(Unit) { onDispose { latestMenuChange(false) } }
+  val latestAction by rememberUpdatedState(onAction)
+  val latestUnmounted by rememberUpdatedState(onUnmounted)
+  DisposableEffect(Unit) {
+    onDispose {
+      latestMenuChange(false)
+      val action = pendingAction
+      pendingAction = null
+      action?.let(latestAction)
+    }
+  }
   visible.targetState = menuOpen
   LaunchedEffect(visible.isIdle, menuOpen) {
     if (!menuOpen && visible.isIdle) {
       val action = pendingAction
       pendingAction = null
-      action?.let(onAction)
-      onUnmounted()
+      action?.let(latestAction)
+      latestUnmounted()
     }
   }
   MoreCardMenu(visible, { onMenuChange(false) }, alignToStart = true, menuWidth = 220.dp, bottomClearance = 72.dp) {

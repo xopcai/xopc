@@ -2497,12 +2497,29 @@ class GatewayViewModel internal constructor(application: Application, internal v
       try {
         runInterruptible(Dispatchers.IO) { conversations.rename(id, name) }
         recentConversationsJob?.cancel()
-        mutableState.update { it.copy(renamingConversation = false, renameDraftId = null,
-          recentConversationsLoading = false, renameDraftText = "", recentConversations = it.recentConversations?.map { row ->
-            if (row.id == id) row.copy(title = name) else row
-          }, conversations = it.conversations.map { item ->
-            if (item.id == id) item.copy(title = name) else item
-          }) }
+        mutableState.update { state ->
+          val display = state.sidebarDisplay
+          state.copy(
+            renamingConversation = false,
+            renameDraftId = null,
+            recentConversationsLoading = false,
+            renameDraftText = "",
+            recentConversations = state.recentConversations?.map { row ->
+              if (row.id == id) row.copy(title = name) else row
+            },
+            conversations = state.conversations.map { item ->
+              if (item.id == id) item.copy(title = name) else item
+            },
+            sidebarDisplay = display.copy(
+              pinnedSessions = display.pinnedSessions.map { row -> if (row.id == id) row.copy(title = name) else row },
+              inboxSessions = display.inboxSessions.map { row -> if (row.id == id) row.copy(title = name) else row },
+              archivedConversations = display.archivedConversations.map { row -> if (row.id == id) row.copy(title = name) else row },
+              projectGroups = display.projectGroups.map { group ->
+                group.copy(sessions = group.sessions.map { row -> if (row.id == id) row.copy(title = name) else row })
+              },
+            ),
+          )
+        }
         persistRecentConversations()
         loadConversations()
       } catch (error: CancellationException) {
@@ -2641,7 +2658,9 @@ class GatewayViewModel internal constructor(application: Application, internal v
         }
         persistRecentConversations()
         val recents = mutableState.value.recentConversations
+        val display = mutableState.value.sidebarDisplay
         if (!archived) {
+          if (display.groupBy == SidebarGroupBy.Projects) loadSidebarProjects()
           loadRecentConversations()
         } else if (recents != null && recents.size < 20 && mutableState.value.recentConversationsNextOffset != null) {
           loadRecentConversations()
@@ -2679,12 +2698,12 @@ class GatewayViewModel internal constructor(application: Application, internal v
     val gatewayId = current.profile?.gatewayId ?: return
     if (current.batchConversationBusy || current.pendingDeleteId != null || current.deleteCommitting ||
       current.pinningConversationId != null || current.archivingConversationId != null ||
-      current.renamingConversation || current.sending) return
+      current.renamingConversation) return
     val targets = ids.distinct().mapNotNull { id ->
       current.conversationSummary(id)?.takeUnless { it.isLocalDraft || current.isConversationDeleting(id) }
     }
     if (targets.isEmpty() || (action == "delete" && targets.any {
-      it.id == current.selectedConversationId && (current.activeRunId != null || current.pendingInput != null)
+      it.id == current.selectedConversationId && (current.sending || current.activeRunId != null || current.pendingInput != null)
     })) return
     val targetIds = targets.mapTo(HashSet()) { it.id }
     val originalRecentsById = current.recentConversations.orEmpty().withIndex()
@@ -2851,6 +2870,23 @@ class GatewayViewModel internal constructor(application: Application, internal v
       realtime.watchRun(null)
     }
     mutableState.update { state ->
+      val display = state.sidebarDisplay
+      val archivedBefore = display.archivedConversations.size
+      val nextArchived = display.archivedConversations.filterNot { it.id == id }
+      val removedArchived = archivedBefore - nextArchived.size
+      val updatedDisplay = display.copy(
+        pinnedSessions = display.pinnedSessions.filterNot { it.id == id },
+        inboxSessions = display.inboxSessions.filterNot { it.id == id },
+        archivedConversations = nextArchived,
+        archivedNextOffset = display.archivedNextOffset?.let { offset ->
+          if (removedArchived > 0) (offset - removedArchived).coerceAtLeast(0) else offset
+        },
+        projectGroups = display.projectGroups.map { group ->
+          val remaining = group.sessions.filterNot { it.id == id }
+          val removed = group.sessions.size - remaining.size
+          group.copy(sessions = remaining, sessionTotal = maxOf(remaining.size, group.sessionTotal - removed))
+        },
+      )
       val updated = state.copy(
         hiddenConversationIds = state.hiddenConversationIds + id,
         recentConversations = state.recentConversations?.filterNot { it.id == id },
@@ -2860,6 +2896,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
           } else it
         },
         conversations = state.conversations.filterNot { it.id == id },
+        sidebarDisplay = updatedDisplay,
         unavailableConversationId = id,
         unavailableConversationRevision = state.unavailableConversationRevision + 1,
       )
