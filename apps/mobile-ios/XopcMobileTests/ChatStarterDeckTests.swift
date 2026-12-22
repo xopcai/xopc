@@ -188,6 +188,45 @@ struct ChatStarterDeckTests {
         #expect(cache.readDismissedReadinessIDs(accountScope: "acct-1").contains("idea-2"))
     }
 
+    @Test func decodesNavigateHrefAndTaskScopeAndResolvesCapabilitiesLink() throws {
+        let json = #"""
+        {
+          "ok": true,
+          "payload": {
+            "greeting": {},
+            "scope": { "kind": "task", "taskId": "task-42", "taskTitle": "Ship release" },
+            "cards": [
+              {
+                "id": "readiness:connect-tools",
+                "source": "welcome_readiness",
+                "iconKind": "integration",
+                "title": "Connect tools",
+                "teaser": "Unlock leads",
+                "summary": "No MCP services configured yet.",
+                "citations": [],
+                "ctaLabel": "Open connections",
+                "prefillPrompt": "Check my tools",
+                "navigateHref": "/capabilities/connections"
+              }
+            ],
+            "isColdStart": false,
+            "generatedAt": 1700000000000
+          }
+        }
+        """#
+        let envelope = try JSONDecoder().decode(GatewayEnvelope<MobileChatStartersResponse>.self, from: Data(json.utf8))
+        let payload = try #require(envelope.payload)
+        #expect(payload.scope.kind == "task")
+        #expect(payload.scope.taskId == "task-42")
+        #expect(payload.scope.taskTitle == "Ship release")
+        #expect(payload.cards.first?.navigateHref == "/capabilities/connections")
+        #expect(ChatMessageLink.resolve("/capabilities/connections") == .route(page: "capabilities", itemID: "connections"))
+        #expect(ChatMessageLink.resolve("/capabilities/connectors") == .route(page: "capabilities", itemID: "connections"))
+        #expect(ChatMessageLink.resolve("/tasks?task=task-42") == .route(page: "tasks", itemID: "task-42"))
+        let queryItems = GatewayClient.chatStartersQueryItems(locale: "zh-CN", taskID: "task-42", limit: 4)
+        #expect(queryItems.contains(URLQueryItem(name: "taskId", value: "task-42")))
+    }
+
     private func makeCard(
         id: String,
         contextBinding: MobileChatStarterContextBinding? = nil,

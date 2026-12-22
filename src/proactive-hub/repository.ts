@@ -724,10 +724,12 @@ export function saveProactiveItem(input: {
 
 export function listProactiveInboxItems(
   ownerId: string,
-  options: { includeActed?: boolean; limit?: number; now?: number } = {},
+  options: { includeActed?: boolean; limit?: number; now?: number; projectId?: string; taskId?: string } = {},
 ): ProactiveItem[] {
   const now = options.now ?? Date.now();
   const limit = Math.max(1, Math.min(options.limit ?? 30, 100));
+  const projectId = options.projectId?.trim() || undefined;
+  const taskId = options.taskId?.trim() || undefined;
   const db = getSqliteDatabase();
   db.prepare(`
     UPDATE proactive_items SET state = 'expired', updated_at = ?
@@ -738,14 +740,25 @@ export function listProactiveInboxItems(
     ? ['ready', 'delivered', 'acted', 'snoozed']
     : ['ready', 'delivered'];
   const placeholders = states.map(() => '?').join(', ');
+  const scopeFilters: string[] = [];
+  const scopeParams: string[] = [];
+  if (projectId) {
+    scopeFilters.push(`AND json_extract(provenance_json, '$.matchedProjectId') = ?`);
+    scopeParams.push(projectId);
+  }
+  if (taskId) {
+    scopeFilters.push(`AND json_extract(provenance_json, '$.matchedTaskId') = ?`);
+    scopeParams.push(taskId);
+  }
   const rows = db.prepare(`
     SELECT * FROM proactive_items
     WHERE owner_id = ?
       AND tier IN ('tier_s_chat', 'tier_a_inbox')
       AND state IN (${placeholders})
+      ${scopeFilters.join('\n      ')}
     ORDER BY CASE tier WHEN 'tier_s_chat' THEN 0 ELSE 1 END ASC, created_at DESC
     LIMIT ?
-  `).all(ownerId, ...states, limit) as unknown as ItemRow[];
+  `).all(ownerId, ...states, ...scopeParams, limit) as unknown as ItemRow[];
   return rows.map(mapItem);
 }
 
@@ -777,9 +790,11 @@ export function flushPulseDigestBatch(input: {
   ownerId: string;
   agentId: string;
   windowLabel?: string;
+  locale?: 'zh' | 'en';
   now?: number;
 }): ProactiveItem | null {
   const now = input.now ?? Date.now();
+  const locale = input.locale ?? 'zh';
   return runSqliteWriteTransaction(db => {
     const rows = db.prepare(`
       SELECT * FROM proactive_items
@@ -792,9 +807,13 @@ export function flushPulseDigestBatch(input: {
     const items = rows.map(mapItem);
     const batchId = `pulse:${now}:${randomUUID().slice(0, 8)}`;
     const bulletLines = items.map((item, idx) => `${idx + 1}. **${item.title}** — ${item.summary}`);
-    const title = input.windowLabel
-      ? `${input.windowLabel}（共 ${items.length} 项动态）`
-      : `脉冲简报（共 ${items.length} 项关注动态）`;
+    const title = locale === 'en'
+      ? (input.windowLabel
+        ? `${input.windowLabel} (${items.length} ${items.length === 1 ? 'update' : 'updates'})`
+        : `Pulse digest (${items.length} ${items.length === 1 ? 'update' : 'updates'})`)
+      : (input.windowLabel
+        ? `${input.windowLabel}（共 ${items.length} 项动态）`
+        : `脉冲简报（共 ${items.length} 项关注动态）`);
     const summary = bulletLines.join('\n').slice(0, 4_000);
     const allEventIds = [...new Set(items.flatMap(item => item.sourceEventIds))];
     const allEvidence = [...new Set(items.flatMap(item => item.provenance.evidenceRefs))].slice(0, 20);

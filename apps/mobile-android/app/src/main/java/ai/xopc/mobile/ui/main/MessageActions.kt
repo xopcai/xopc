@@ -127,9 +127,15 @@ private fun messageQuery(uri: URI): Map<String, String> {
   }
 }
 
+private val messageCapabilitySections = setOf("", "plugins", "skills", "connections", "devices", "agents", "channels")
+
 private fun messageTarget(kind: String, id: String): ConversationTarget? {
   if (kind == "settings") {
     if (id !in messageSettingsSections) return null
+  } else if (kind == "capabilities") {
+    val normalized = if (id == "connectors") "connections" else id
+    if (normalized !in messageCapabilitySections) return null
+    return ConversationTarget(kind, normalized, normalized, capabilities = listOf("open"))
   } else if (id.isBlank() || id in setOf(".", "..") || id.any { it.isISOControl() || it == '/' || it == '\\' }) {
     return null
   }
@@ -175,7 +181,7 @@ internal fun messageLinkTarget(raw: String): ConversationTarget? = runCatching {
   val id = segments.getOrNull(1).orEmpty()
   if (segments.size > 2) return null
   when (segments.first()) {
-    "tasks" -> messageTarget("task", id)
+    "tasks" -> messageTarget("task", id.ifEmpty { messageQuery(uri)["task"].orEmpty() })
     "projects" -> messageTarget("project", id)
     "notes" -> messageTarget("note", id)
     "chat", "sessions" -> messageTarget("session", id)
@@ -188,6 +194,7 @@ internal fun messageLinkTarget(raw: String): ConversationTarget? = runCatching {
         else -> messageTarget("automation", query["automation"].orEmpty())
       }
     }
+    "capabilities" -> messageTarget("capabilities", id)
     "settings" -> messageTarget("settings", id)
     else -> null
   }

@@ -2505,6 +2505,7 @@ internal fun MainContent(
                     "user_assertion" -> {
                       navState.push(MobileRoute.AboutYou())
                     }
+                    "capabilities" -> navState.push(MobileRoute.Capabilities(msgTarget.id.ifEmpty { null }))
                     "settings" -> navState.push(MobileRoute.Settings(section = msgTarget.id.ifEmpty { null }))
                   }
                 },

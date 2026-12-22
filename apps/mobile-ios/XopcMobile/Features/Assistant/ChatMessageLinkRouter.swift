@@ -15,6 +15,11 @@ import SwiftUI
             appState.push(MobileSettingsSection(rawValue: id).map(HomeDestination.settingsSection) ?? .settings)
             return
         }
+        if page == "capabilities" {
+            destination = nil
+            appState.push(.capabilities(initialCategory: id.isEmpty ? nil : id))
+            return
+        }
         if page == "task-detail" {
             destination = nil
             appState.openTaskDetail(taskID: id)

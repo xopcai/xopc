@@ -1672,9 +1672,15 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       },
       onSelectCardCta = { card ->
         onActionsOpenChange(false)
-        chatStarters.focusCard(card)
-        onComposerValueChange(TextFieldValue(card.prefillPrompt, selection = TextRange(card.prefillPrompt.length)))
-        onFocusDraft()
+        val navHref = card.navigateHref?.trim()?.takeIf(String::isNotEmpty)
+        if (navHref != null && messageLinkTarget(navHref) != null) {
+          chatStarters.collapse()
+          openLink(navHref)
+        } else {
+          chatStarters.focusCard(card)
+          onComposerValueChange(TextFieldValue(card.prefillPrompt, selection = TextRange(card.prefillPrompt.length)))
+          onFocusDraft()
+        }
       },
       onFeedback = { card, action ->
         chatStarters.dismissWithFeedback(starterGatewayId, card, action)

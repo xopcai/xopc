@@ -124,9 +124,15 @@ export interface ProactiveProposedAction {
   parameters?: Record<string, unknown>;
 }
 
+export interface PreparedCitationAnchor {
+  anchorText: string;
+  excerpt: string;
+}
+
 export interface PreparedScoutPackage {
   verifiedFacts: string[];
   evidenceRefs: string[];
+  citationAnchors?: PreparedCitationAnchor[];
   preparedDraft?: string;
   ctaLabel?: string;
   discussPrompt?: string;

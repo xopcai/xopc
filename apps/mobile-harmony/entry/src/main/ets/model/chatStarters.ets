@@ -1,5 +1,6 @@
 export type XopcStarterSource =
   | 'project_context'
+  | 'task_context'
   | 'proactive_inbox'
   | 'follow_up_matter'
   | 'pulse_digest'
@@ -75,6 +76,7 @@ export interface XopcStarterCard {
   citations: XopcStarterCitation[];
   ctaLabel: string;
   prefillPrompt: string;
+  navigateHref?: string;
   contextBinding?: XopcStarterContextBinding;
   backgroundAction?: XopcStarterBackgroundAction;
   feedbackTarget?: XopcStarterFeedbackTarget;
@@ -86,12 +88,14 @@ export interface XopcStarterGreeting {
   timezone?: string;
 }
 
-export type XopcStarterScopeKind = 'global' | 'project';
+export type XopcStarterScopeKind = 'global' | 'project' | 'task';
 
 export interface XopcStarterScope {
   kind: XopcStarterScopeKind;
   projectId?: string;
   projectName?: string;
+  taskId?: string;
+  taskTitle?: string;
 }
 
 export interface XopcChatStartersResponse {

@@ -4,6 +4,7 @@ import SwiftUI
 // swiftlint:disable:next type_body_length
 struct AssistantView<Dock: View>: View {
     @Environment(\.mobileTheme) var mobileTheme
+    @Environment(\.openURL) var openURL
     let configuration: GatewayConfiguration
     let isActive: Bool
     let realtimeVoiceCall: RealtimeVoiceCall

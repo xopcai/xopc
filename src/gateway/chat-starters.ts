@@ -26,6 +26,19 @@ export interface WelcomeReadinessSnapshot {
   detectedExternalRuntimes?: string[];
 }
 
+export interface StarterTaskSnapshot {
+  taskId: string;
+  title: string;
+  phase: 'backlog' | 'ready' | 'active' | 'review' | 'closed';
+  operationalState: string;
+  attentionSummary?: string;
+  recentFailure?: string;
+  nextAction?: string;
+  updatedAt?: number;
+  projectId?: string;
+  projectName?: string;
+}
+
 export interface BuildMobileChatStartersInput {
   locale: 'zh' | 'en';
   now: number;
@@ -33,6 +46,8 @@ export interface BuildMobileChatStartersInput {
   projectId?: string;
   projectName?: string;
   projectOperatingView?: ProjectOperatingView;
+  taskId?: string;
+  taskSnapshot?: StarterTaskSnapshot;
   greeting?: {
     callName?: string;
     timezone?: string;
@@ -152,10 +167,35 @@ function cardFromProactiveItem(
   const mapped = mapProactiveSource(item.provenance.source, item.provenance.eventType, locale);
   const projectId = item.provenance.matchedProjectId;
   const projectName = projectId ? projectNameLookup?.(projectId) : undefined;
+  const taskId = item.provenance.matchedTaskId;
+  const defaultHref = taskId
+    ? `/tasks/${encodeURIComponent(taskId)}`
+    : projectId
+      ? `/projects/${encodeURIComponent(projectId)}`
+      : undefined;
+  const summaryText = trimTo(item.summary, 800);
+  const lowerSummary = summaryText.toLocaleLowerCase();
+  const groundedAnchors = (item.preparedPayload?.citationAnchors ?? [])
+    .filter((entry) => {
+      const anchor = entry.anchorText.trim();
+      return anchor.length > 0 && lowerSummary.includes(anchor.toLocaleLowerCase());
+    })
+    .slice(0, 3);
   const facts = item.preparedPayload?.verifiedFacts ?? [];
   const citations: MobileChatStarterCitation[] = [];
 
-  if (facts.length > 0) {
+  if (groundedAnchors.length > 0) {
+    for (const entry of groundedAnchors) {
+      citations.push({
+        anchorText: trimTo(entry.anchorText, 120),
+        sourceType: mapped.sourceType,
+        sourceLabel: mapped.sourceLabel,
+        excerpt: trimTo(entry.excerpt, 560),
+        observedAt: item.updatedAt,
+        ...(defaultHref ? { href: defaultHref } : {}),
+      });
+    }
+  } else if (facts.length > 0) {
     for (const fact of facts.slice(0, 3)) {
       citations.push({
         anchorText: trimTo(mapped.sourceLabel, 40),
@@ -163,7 +203,7 @@ function cardFromProactiveItem(
         sourceLabel: mapped.sourceLabel,
         excerpt: trimTo(fact, 560),
         observedAt: item.updatedAt,
-        ...(projectId ? { href: `/projects/${encodeURIComponent(projectId)}` } : {}),
+        ...(defaultHref ? { href: defaultHref } : {}),
       });
     }
   } else {
@@ -173,7 +213,7 @@ function cardFromProactiveItem(
       sourceLabel: mapped.sourceLabel,
       excerpt: trimTo(item.provenance.reason || item.summary, 560),
       observedAt: item.updatedAt,
-      ...(projectId ? { href: `/projects/${encodeURIComponent(projectId)}` } : {}),
+      ...(defaultHref ? { href: defaultHref } : {}),
     });
   }
 
@@ -187,7 +227,7 @@ function cardFromProactiveItem(
         : mapped.iconKind,
     title: trimTo(item.title, 180),
     teaser: trimTo(item.summary, 240),
-    summary: trimTo(item.summary, 800),
+    summary: summaryText,
     citations,
     ctaLabel: defaultProactiveCta(item, locale),
     prefillPrompt: buildProactivePrefillPrompt(item, locale, projectName),
@@ -330,7 +370,7 @@ function cardsFromProjectOperatingView(
         sourceLabel: locale === 'zh' ? '任务执行回执' : 'Task receipt',
         excerpt: detail,
         observedAt: failedResult.receipt.finalizedAt,
-        href: `/tasks?task=${encodeURIComponent(failedResult.taskId)}`,
+        href: `/tasks/${encodeURIComponent(failedResult.taskId)}`,
       }],
       ctaLabel: locale === 'zh' ? '复盘并制定修复' : 'Diagnose failure',
       prefillPrompt: locale === 'zh'
@@ -373,6 +413,168 @@ function cardsFromProjectOperatingView(
   return cards;
 }
 
+function cardsFromTaskSnapshot(
+  snapshot: StarterTaskSnapshot,
+  locale: 'zh' | 'en',
+): MobileChatStarterCard[] {
+  const cards: MobileChatStarterCard[] = [];
+  const taskTitle = trimTo(snapshot.title, 120);
+  const taskHref = `/tasks/${encodeURIComponent(snapshot.taskId)}`;
+  const contextBinding = {
+    ...(snapshot.projectId ? { projectId: snapshot.projectId } : {}),
+    ...(snapshot.projectName ? { projectName: snapshot.projectName } : {}),
+    evidenceCount: 1,
+  };
+
+  if (snapshot.attentionSummary?.trim()) {
+    const attention = trimTo(snapshot.attentionSummary, 500);
+    cards.push({
+      id: `task-attention:${snapshot.taskId}:${normalizeDedupKey(attention)}`,
+      source: 'task_context',
+      iconKind: 'risk',
+      title: trimTo(locale === 'zh' ? `处理待确认事项：${attention}` : `Respond to pending decision: ${attention}`, 180),
+      teaser: trimTo(attention, 240),
+      summary: trimTo(
+        locale === 'zh'
+          ? `任务「${taskTitle}」当前需要处理：${attention}。先明确你的决定或补充信息，再继续推进。`
+          : `Task "${taskTitle}" currently needs your input: ${attention}. Confirm your decision before continuing.`,
+        800,
+      ),
+      citations: [{
+        anchorText: taskTitle,
+        sourceType: 'task',
+        sourceLabel: locale === 'zh' ? `等待你的决定 · ${taskTitle}` : `Waiting for you · ${taskTitle}`,
+        excerpt: attention,
+        ...(snapshot.updatedAt ? { observedAt: snapshot.updatedAt } : {}),
+        href: taskHref,
+      }],
+      ctaLabel: locale === 'zh' ? '确认并继续' : 'Review & decide',
+      prefillPrompt: locale === 'zh'
+        ? `任务「${taskTitle}」当前需要处理：“${attention}”。请先说明需要我决定或补充什么，再继续推进。`
+        : `Task "${taskTitle}" needs attention: "${attention}". Summarize what decision or input you need from me before continuing.`,
+      contextBinding,
+    });
+  }
+
+  if (snapshot.recentFailure?.trim()) {
+    const failure = trimTo(snapshot.recentFailure, 500);
+    cards.push({
+      id: `task-failure:${snapshot.taskId}:${normalizeDedupKey(failure)}`,
+      source: 'task_context',
+      iconKind: 'risk',
+      title: trimTo(locale === 'zh' ? `恢复失败的任务：${failure}` : `Recover failed run: ${failure}`, 180),
+      teaser: trimTo(failure, 240),
+      summary: trimTo(
+        locale === 'zh'
+          ? `任务「${taskTitle}」最近一次执行失败：${failure}。先定位原因并核对修复方案，再决定是否重试。`
+          : `The latest run of "${taskTitle}" failed: ${failure}. Diagnose the root cause and verify the fix before retrying.`,
+        800,
+      ),
+      citations: [{
+        anchorText: taskTitle,
+        sourceType: 'task',
+        sourceLabel: locale === 'zh' ? `最近失败 · ${taskTitle}` : `Recent failure · ${taskTitle}`,
+        excerpt: failure,
+        ...(snapshot.updatedAt ? { observedAt: snapshot.updatedAt } : {}),
+        href: taskHref,
+      }],
+      ctaLabel: locale === 'zh' ? '排查失败原因' : 'Diagnose failure',
+      prefillPrompt: locale === 'zh'
+        ? `任务「${taskTitle}」最近失败：“${failure}”。请分析原因，修复可恢复的问题，并给出重试前的验证结果。`
+        : `Task "${taskTitle}" recently failed: "${failure}". Analyze the cause, propose a fix for recoverable issues, and outline verification checks before retrying.`,
+      contextBinding,
+    });
+  }
+
+  if (snapshot.phase === 'review' || snapshot.operationalState === 'verifying') {
+    cards.push({
+      id: `task-review:${snapshot.taskId}`,
+      source: 'task_context',
+      iconKind: 'research',
+      title: locale === 'zh' ? '审查结果并补齐缺口' : 'Review deliverables against criteria',
+      teaser: locale === 'zh' ? `核对「${taskTitle}」的验收标准与证据` : `Verify acceptance criteria and evidence for ${taskTitle}`,
+      summary: trimTo(
+        locale === 'zh'
+          ? `任务「${taskTitle}」已进入待验收阶段，可对照验收标准逐项核对通过项、缺口与证据。`
+          : `Task "${taskTitle}" is ready for review. Check passing criteria, remaining gaps, and supporting evidence.`,
+        800,
+      ),
+      citations: [{
+        anchorText: taskTitle,
+        sourceType: 'task',
+        sourceLabel: locale === 'zh' ? `待验收 · ${taskTitle}` : `Ready for review · ${taskTitle}`,
+        excerpt: locale === 'zh' ? '对照验收标准核查交付物与验证证据。' : 'Check deliverables and verification evidence against acceptance criteria.',
+        ...(snapshot.updatedAt ? { observedAt: snapshot.updatedAt } : {}),
+        href: taskHref,
+      }],
+      ctaLabel: locale === 'zh' ? '开始验收审查' : 'Start review',
+      prefillPrompt: locale === 'zh'
+        ? `请按任务「${taskTitle}」的验收标准核对当前结果，列出通过项、缺口和证据，再给出是否可以完成的结论。`
+        : `Review the current deliverables for "${taskTitle}" against its acceptance criteria, list passing items, gaps, and evidence, and recommend whether it can be closed.`,
+      contextBinding,
+    });
+  } else if (snapshot.phase === 'closed') {
+    cards.push({
+      id: `task-closed:${snapshot.taskId}`,
+      source: 'task_context',
+      iconKind: 'digest',
+      title: locale === 'zh' ? '总结结果和遗留工作' : 'Summarize outcomes and follow-ups',
+      teaser: locale === 'zh' ? `复盘「${taskTitle}」的交付结论与后续动作` : `Recap completed results and remaining work for ${taskTitle}`,
+      summary: trimTo(
+        locale === 'zh'
+          ? `任务「${taskTitle}」已关闭，可快速汇总交付结果、验证证据与是否需要拆分后续任务。`
+          : `Task "${taskTitle}" is closed. Summarize outcomes, verification evidence, and any follow-up work worth tracking.`,
+        800,
+      ),
+      citations: [{
+        anchorText: taskTitle,
+        sourceType: 'task',
+        sourceLabel: locale === 'zh' ? `已完成 · ${taskTitle}` : `Completed · ${taskTitle}`,
+        excerpt: locale === 'zh' ? '梳理交付摘要、验证结论与遗留项。' : 'Summarize deliverables, verification results, and follow-up items.',
+        ...(snapshot.updatedAt ? { observedAt: snapshot.updatedAt } : {}),
+        href: taskHref,
+      }],
+      ctaLabel: locale === 'zh' ? '汇总交付结论' : 'Summarize task',
+      prefillPrompt: locale === 'zh'
+        ? `总结任务「${taskTitle}」的完成结果、验证证据和遗留工作，并判断是否需要创建后续任务。`
+        : `Summarize the completed outcomes, verification evidence, and any remaining work for "${taskTitle}", and advise whether follow-up tasks are needed.`,
+      contextBinding,
+    });
+  }
+
+  if (snapshot.nextAction?.trim()) {
+    const nextAction = trimTo(snapshot.nextAction, 500);
+    cards.push({
+      id: `task-next:${snapshot.taskId}:${normalizeDedupKey(nextAction)}`,
+      source: 'task_context',
+      iconKind: 'project',
+      title: trimTo(locale === 'zh' ? `继续下一步：${nextAction}` : `Continue next step: ${nextAction}`, 180),
+      teaser: trimTo(nextAction, 240),
+      summary: trimTo(
+        locale === 'zh'
+          ? `任务「${taskTitle}」已有明确的下一步计划：${nextAction}。核对约束后可直接推进。`
+          : `Task "${taskTitle}" has an identified next step: ${nextAction}. Confirm constraints and proceed.`,
+        800,
+      ),
+      citations: [{
+        anchorText: taskTitle,
+        sourceType: 'task',
+        sourceLabel: locale === 'zh' ? `已明确下一步 · ${taskTitle}` : `Next step · ${taskTitle}`,
+        excerpt: nextAction,
+        ...(snapshot.updatedAt ? { observedAt: snapshot.updatedAt } : {}),
+        href: taskHref,
+      }],
+      ctaLabel: locale === 'zh' ? '推进下一步' : 'Continue step',
+      prefillPrompt: locale === 'zh'
+        ? `继续任务「${taskTitle}」已经明确的下一步：“${nextAction}”。请核对任务约束后直接推进。`
+        : `Continue the next step for "${taskTitle}": "${nextAction}". Verify task constraints before proceeding.`,
+      contextBinding,
+    });
+  }
+
+  return cards;
+}
+
 function buildColdStartCards(readiness: WelcomeReadinessSnapshot, locale: 'zh' | 'en'): MobileChatStarterCard[] {
   const isEstablishedUser = readiness.hasConnectedTools
     && readiness.hasWebSearch
@@ -392,16 +594,17 @@ function buildColdStartCards(readiness: WelcomeReadinessSnapshot, locale: 'zh' |
         ? '尚未检测到已连接的外部工具或 MCP 服务。接入后，助手可以在不打扰的情况下汇总邮件、日程与代码动态。'
         : 'No connected tools or MCP services are configured yet. Connecting them lets your assistant surface timely context from mail, calendar, and repos.',
       citations: [{
-        anchorText: locale === 'zh' ? '工具与连接器' : 'Connectors',
+        anchorText: locale === 'zh' ? 'MCP 服务' : 'MCP services',
         sourceType: 'communication',
-        sourceLabel: locale === 'zh' ? '连接器设置页' : 'Connectors page',
-        excerpt: locale === 'zh' ? '在连接器页面直接授权或添加 MCP 服务。' : 'Authorize integrations or add MCP servers directly on the Connectors page.',
-        href: '/capabilities/connectors',
+        sourceLabel: locale === 'zh' ? '连接与工具' : 'Connections',
+        excerpt: locale === 'zh' ? '在连接页面直接授权外部服务或添加 MCP 服务器。' : 'Authorize integrations or add MCP servers directly in Connections.',
+        href: '/capabilities/connections',
       }],
-      ctaLabel: locale === 'zh' ? '前往连接工具' : 'Open connectors',
+      ctaLabel: locale === 'zh' ? '前往连接工具' : 'Open connections',
+      navigateHref: '/capabilities/connections',
       prefillPrompt: locale === 'zh'
-        ? '帮我看看当前已连接哪些外部工具或 MCP 服务，并直接给出连接器设置页链接，方便我在页面里完成授权。'
-        : 'Check which external tools or MCP services are currently connected and give me the direct link to the Connectors page so I can authorize them there.',
+        ? '帮我检查当前已连接哪些外部工具或 MCP 服务，并指导我如何接入常用连接器。'
+        : 'Check which external tools or MCP services are currently connected and walk me through connecting my first integration.',
       feedbackTarget: { kind: 'readiness_idea', targetId: 'readiness:connect-tools' },
     });
   }
@@ -417,16 +620,15 @@ function buildColdStartCards(readiness: WelcomeReadinessSnapshot, locale: 'zh' |
         ? '尚未配置联网搜索。开启后，新建对话中的方案评估、文档对照与竞品调研都可以自动检索实时信息。'
         : 'Live web search is not configured yet. Enabling it allows new conversations to verify docs, releases, and external facts in real time.',
       citations: [{
-        anchorText: locale === 'zh' ? '联网搜索设置' : 'Web Search settings',
+        anchorText: locale === 'zh' ? '联网搜索' : 'Live web search',
         sourceType: 'web_watch',
-        sourceLabel: locale === 'zh' ? '搜索设置页' : 'Search settings',
-        excerpt: locale === 'zh' ? '在联网搜索设置页直接配置搜索服务商或 API Key。' : 'Configure search providers and API keys directly on the Web Search settings page.',
-        href: '/settings/capabilities/search',
+        sourceLabel: locale === 'zh' ? '联网搜索配置' : 'Web Search setup',
+        excerpt: locale === 'zh' ? '可通过助手自配置或设置页添加搜索引擎服务商与 API Key。' : 'Configure a web search provider and API key directly via assistant setup or settings.',
       }],
-      ctaLabel: locale === 'zh' ? '前往配置搜索' : 'Open search settings',
+      ctaLabel: locale === 'zh' ? '配置联网搜索' : 'Set up web search',
       prefillPrompt: locale === 'zh'
-        ? '帮我检查当前的联网搜索状态，并直接给出联网搜索设置页链接，方便我在页面里完成配置。'
-        : 'Check my current web search status and give me the direct link to the Web Search settings page so I can configure it there.',
+        ? '帮我检查当前的联网搜索配置状态，推荐可用的搜索服务商并引导我完成配置。'
+        : 'Check my current web search configuration, recommend a supported search provider, and help me set it up.',
       feedbackTarget: { kind: 'readiness_idea', targetId: 'readiness:web-search' },
     });
   }
@@ -496,6 +698,49 @@ export function buildMobileChatStarters(input: BuildMobileChatStartersInput): Mo
       && (item.state === 'ready' || item.state === 'delivered')
       && item.validUntil > input.now)
     .sort((left, right) => right.provenance.score.netScore - left.provenance.score.netScore || right.updatedAt - left.updatedAt);
+
+  if (input.taskId) {
+    const resolvedTaskTitle = input.taskSnapshot?.title;
+    const resolvedProjectId = input.taskSnapshot?.projectId ?? input.projectId;
+    const resolvedProjectName = input.taskSnapshot?.projectName
+      ?? input.projectName
+      ?? (resolvedProjectId ? input.projectNameLookup?.(resolvedProjectId) : undefined);
+
+    if (input.taskSnapshot) {
+      for (const card of cardsFromTaskSnapshot(input.taskSnapshot, input.locale)) {
+        pushUnique(card);
+      }
+    }
+
+    for (const item of activeProactive) {
+      if (item.provenance.matchedTaskId !== input.taskId) continue;
+      pushUnique(cardFromProactiveItem(item, input.locale, input.projectNameLookup));
+    }
+
+    for (const matter of input.matters ?? []) {
+      if (matter.status !== 'waiting_user' && matter.status !== 'active') continue;
+      const matchesTask = matter.bindings.some((binding) => binding.kind === 'task' && binding.taskId === input.taskId);
+      if (!matchesTask) continue;
+      pushUnique(cardFromMatter(matter, input.locale, input.projectNameLookup));
+    }
+
+    return MobileChatStartersResponseSchema.parse({
+      greeting: {
+        ...(input.greeting?.callName?.trim() ? { callName: input.greeting.callName.trim() } : {}),
+        ...(input.greeting?.timezone?.trim() ? { timezone: input.greeting.timezone.trim() } : {}),
+      },
+      scope: {
+        kind: 'task',
+        taskId: input.taskId,
+        ...(resolvedTaskTitle ? { taskTitle: resolvedTaskTitle } : {}),
+        ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
+        ...(resolvedProjectName ? { projectName: resolvedProjectName } : {}),
+      },
+      cards,
+      isColdStart: false,
+      generatedAt: input.now,
+    });
+  }
 
   if (input.projectId) {
     const resolvedProjectName = input.projectName || input.projectOperatingView?.project.name || input.projectNameLookup?.(input.projectId);

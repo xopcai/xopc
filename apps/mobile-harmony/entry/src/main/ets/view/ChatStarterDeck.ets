@@ -397,7 +397,15 @@ export struct XopcChatStarterDeck {
           .borderRadius(XOPC_RADIUS_PILL)
           .enabled(this.busyCardId !== card.id)
           .clickEffect(xopcClickEffect())
-          .onClick((): void => { this.onFocusCard(card); })
+          .onClick((): void => {
+            const route = card.navigateHref ? mobileRoute(card.navigateHref) : undefined;
+            if (route) {
+              this.onClose();
+              this.onNavigate(route);
+            } else {
+              this.onFocusCard(card);
+            }
+          })
       }
     }
       .id('chat-starter-card-' + card.id)

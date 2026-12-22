@@ -17,6 +17,22 @@ struct MobileChatStarterScope: Codable, Equatable, Sendable {
     let kind: String
     let projectId: String?
     let projectName: String?
+    let taskId: String?
+    let taskTitle: String?
+
+    init(
+        kind: String,
+        projectId: String? = nil,
+        projectName: String? = nil,
+        taskId: String? = nil,
+        taskTitle: String? = nil
+    ) {
+        self.kind = kind
+        self.projectId = projectId
+        self.projectName = projectName
+        self.taskId = taskId
+        self.taskTitle = taskTitle
+    }
 }
 
 struct MobileChatStarterCitation: Codable, Equatable, Hashable, Identifiable, Sendable {
@@ -66,6 +82,7 @@ struct MobileChatStarterCard: Codable, Equatable, Identifiable, Sendable {
     let citations: [MobileChatStarterCitation]
     let ctaLabel: String
     let prefillPrompt: String
+    let navigateHref: String?
     let contextBinding: MobileChatStarterContextBinding?
     let backgroundAction: MobileChatStarterBackgroundAction?
     let feedbackTarget: MobileChatStarterFeedbackTarget?
@@ -81,6 +98,7 @@ struct MobileChatStarterCard: Codable, Equatable, Identifiable, Sendable {
         citations: [MobileChatStarterCitation] = [],
         ctaLabel: String,
         prefillPrompt: String,
+        navigateHref: String? = nil,
         contextBinding: MobileChatStarterContextBinding? = nil,
         backgroundAction: MobileChatStarterBackgroundAction? = nil,
         feedbackTarget: MobileChatStarterFeedbackTarget? = nil,
@@ -95,6 +113,7 @@ struct MobileChatStarterCard: Codable, Equatable, Identifiable, Sendable {
         self.citations = citations
         self.ctaLabel = ctaLabel
         self.prefillPrompt = prefillPrompt
+        self.navigateHref = navigateHref
         self.contextBinding = contextBinding
         self.backgroundAction = backgroundAction
         self.feedbackTarget = feedbackTarget
@@ -112,6 +131,7 @@ struct MobileChatStarterCard: Codable, Equatable, Identifiable, Sendable {
         citations = try container.decodeIfPresent([MobileChatStarterCitation].self, forKey: .citations) ?? []
         ctaLabel = try container.decode(String.self, forKey: .ctaLabel)
         prefillPrompt = try container.decode(String.self, forKey: .prefillPrompt)
+        navigateHref = try container.decodeIfPresent(String.self, forKey: .navigateHref)
         contextBinding = try container.decodeIfPresent(MobileChatStarterContextBinding.self, forKey: .contextBinding)
         backgroundAction = try container.decodeIfPresent(MobileChatStarterBackgroundAction.self, forKey: .backgroundAction)
         feedbackTarget = try container.decodeIfPresent(MobileChatStarterFeedbackTarget.self, forKey: .feedbackTarget)

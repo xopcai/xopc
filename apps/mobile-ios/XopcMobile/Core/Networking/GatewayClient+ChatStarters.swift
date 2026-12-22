@@ -15,12 +15,15 @@ extension GatewayClient {
     static func chatStartersQueryItems(
         locale: String,
         projectID: String? = nil,
+        taskID: String? = nil,
         limit: Int = 5
     ) -> [URLQueryItem] {
         let normalizedLocale = locale.lowercased().hasPrefix("zh") ? "zh" : "en"
         let clampedLimit = min(max(limit, 1), 5)
         var items = [URLQueryItem(name: "locale", value: normalizedLocale)]
-        if let projectID = projectID?.trimmingCharacters(in: .whitespacesAndNewlines), !projectID.isEmpty {
+        if let taskID = taskID?.trimmingCharacters(in: .whitespacesAndNewlines), !taskID.isEmpty {
+            items.append(URLQueryItem(name: "taskId", value: taskID))
+        } else if let projectID = projectID?.trimmingCharacters(in: .whitespacesAndNewlines), !projectID.isEmpty {
             items.append(URLQueryItem(name: "projectId", value: projectID))
         }
         items.append(URLQueryItem(name: "limit", value: String(clampedLimit)))
@@ -30,9 +33,10 @@ extension GatewayClient {
     func fetchChatStarters(
         locale: String,
         projectID: String? = nil,
+        taskID: String? = nil,
         limit: Int = 5
     ) async throws -> MobileChatStartersResponse {
-        let queryItems = Self.chatStartersQueryItems(locale: locale, projectID: projectID, limit: limit)
+        let queryItems = Self.chatStartersQueryItems(locale: locale, projectID: projectID, taskID: taskID, limit: limit)
         let envelope: GatewayEnvelope<MobileChatStartersResponse> = try await request(
             path: "/api/chat/starters",
             queryItems: queryItems

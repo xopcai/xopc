@@ -108,6 +108,12 @@ enum ChatMessageLink: Equatable, Identifiable {
         if path == "/settings" || path.hasPrefix("/settings/") {
             return settingsRoute(String(path.dropFirst("/settings".count)))
         }
+        if path == "/capabilities" || path.hasPrefix("/capabilities/") {
+            return capabilitiesRoute(String(path.dropFirst("/capabilities".count)))
+        }
+        if path == "/tasks", let id = query["task"], validResourceID(id) {
+            return .route(page: "tasks", itemID: id)
+        }
         if path == "/automations", let id = query["run"], validResourceID(id) {
             return .route(page: "automation-run", itemID: id)
         }
@@ -118,6 +124,17 @@ enum ChatMessageLink: Equatable, Identifiable {
         guard pieces.count >= 3, ["notes", "tasks", "projects", "chat", "sessions", "automations", "files"].contains(String(pieces[1])),
               let id = pieces.dropFirst(2).joined(separator: "/").removingPercentEncoding, validResourceID(id) else { return nil }
         return .route(page: pieces[1] == "sessions" ? "chat" : String(pieces[1]), itemID: id)
+    }
+
+    private static func capabilitiesRoute(_ path: String) -> ChatMessageLink? {
+        if path.isEmpty || path == "/" {
+            return .route(page: "capabilities", itemID: "")
+        }
+        guard path.hasPrefix("/") else { return nil }
+        let raw = String(path.dropFirst())
+        let normalized = raw == "connectors" ? "connections" : raw
+        guard ["plugins", "skills", "connections", "devices", "agents", "channels"].contains(normalized) else { return nil }
+        return .route(page: "capabilities", itemID: normalized)
     }
 
     private static func settingsRoute(_ path: String) -> ChatMessageLink? {

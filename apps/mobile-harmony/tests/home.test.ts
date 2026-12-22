@@ -10,8 +10,11 @@ describe('mobile route parser', () => {
     expect(mobileRoute('/chat/conversation')).toEqual({ page: 'chat', itemId: 'conversation' });
     expect(mobileRoute('/projects/proj-1')).toEqual({ page: 'projects', itemId: 'proj-1' });
     expect(mobileRoute('/tasks/task%201')).toEqual({ page: 'tasks', itemId: 'task 1' });
+    expect(mobileRoute('/tasks?task=task-2')).toEqual({ page: 'tasks', itemId: 'task-2' });
+    expect(mobileRoute('/capabilities/connections')).toEqual({ page: 'capabilities', itemId: 'connections' });
+    expect(mobileRoute('/capabilities/connectors')).toEqual({ page: 'capabilities', itemId: 'connections' });
     for (const path of ['https://external.example', '//external.example', '/unknown', '/chat/%zz', '/chat/a/b',
-      '/tasks/..', '/tasks/.', '/automations?run=../x', '/notes?item=a%2Fb', '/chat']) {
+      '/tasks/..', '/tasks/.', '/automations?run=../x', '/notes?item=a%2Fb', '/chat', '/capabilities/unknown']) {
       expect(mobileRoute(path)).toBeUndefined();
     }
   });
