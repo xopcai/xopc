@@ -9,10 +9,12 @@ import {
 } from '@/navigation/product-navigation';
 import { PRODUCT_SECTION_ICONS } from '@/navigation/section-icons';
 import { useLocaleStore } from '@/stores/locale-store';
+import { resolveRememberedRoute, useNavRouteMemoryStore } from '@/stores/nav-route-memory-store';
 
 export function MobilePrimaryNav() {
   const { pathname, search } = useLocation();
   const language = useLocaleStore((state) => state.language);
+  const rememberedRoutes = useNavRouteMemoryStore((state) => state.routes);
   const copy = messages(language).productNavigation;
   const activeSection = productSectionAtLocation(pathname, search);
 
@@ -26,10 +28,11 @@ export function MobilePrimaryNav() {
         const section = productSectionDefinition(sectionId);
         const Icon = PRODUCT_SECTION_ICONS[sectionId];
         const active = sectionId === activeSection;
+        const to = resolveRememberedRoute(rememberedRoutes, `nav:${sectionId}`, section.path, active);
         return (
           <Link
             key={sectionId}
-            to={section.path}
+            to={to}
             aria-current={active ? 'page' : undefined}
             className={cn(
               'flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 text-xs font-medium transition-colors',

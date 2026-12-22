@@ -13,8 +13,9 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import useSWR from 'swr';
 
 import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
@@ -39,6 +40,7 @@ import { TasksSectionSwitcher } from '@/features/tasks/tasks-section-switcher';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { formatMediumDate } from '@/lib/date-formatters';
+import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 
@@ -151,11 +153,10 @@ export function ProjectsPage() {
   const t = msg.projectsPage;
   const management = t.management;
   const wd = msg.chat.workingDirectory;
+  const token = useGatewayStore((state) => state.conversationId);
   const setPageHeader = usePageHeaderStore((state) => state.setPageHeader);
   const clearPageHeader = usePageHeaderStore((state) => state.clearPageHeader);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [filter, setFilter] = useState<ProjectFilter>('active');
@@ -172,30 +173,32 @@ export function ProjectsPage() {
     onPicked: setWorkspaceRoot,
   });
 
-  const loadSequence = useRef(0);
-  const load = useCallback(async (silent = false) => {
-    const request = ++loadSequence.current;
-    if (!silent) { setLoading(true); setError(null); }
-    try {
+  const {
+    data: projectsData,
+    error: loadError,
+    isLoading,
+    mutate: mutateProjects,
+  } = useSWR(
+    token ? ['projects-page-list', token] : null,
+    async () => {
       const result = await fetchProjects({ limit: 100, sortBy: 'updatedAt', sortOrder: 'desc' });
-      if (request === loadSequence.current) setProjects(sortLoadedProjects(result.items));
-    } catch (cause) {
-      if (!silent && request === loadSequence.current) setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      if (request === loadSequence.current) setLoading(false);
-    }
-  }, []);
+      return sortLoadedProjects(result.items);
+    },
+  );
+  const projects = useMemo(() => projectsData ?? [], [projectsData]);
+  const loading = isLoading && !projectsData;
+  const error = actionError ?? (loadError ? (loadError instanceof Error ? loadError.message : String(loadError)) : null);
+
+  const load = useCallback(async () => {
+    setActionError(null);
+    await mutateProjects();
+  }, [mutateProjects]);
 
   useEffect(() => {
-    void load();
-    return () => { loadSequence.current++; };
-  }, [load]);
-
-  useEffect(() => {
-    const refresh = () => { void load(true); };
+    const refresh = () => { void mutateProjects(); };
     window.addEventListener('project-resource-changed', refresh);
     return () => { window.removeEventListener('project-resource-changed', refresh); };
-  }, [load]);
+  }, [mutateProjects]);
 
   const visibleProjects = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -237,7 +240,10 @@ export function ProjectsPage() {
         ...(description.trim() ? { description: description.trim() } : {}),
         ...(trimmedWorkspaceRoot ? { workspaceRoot: trimmedWorkspaceRoot } : {}),
       });
-      setProjects((current) => sortLoadedProjects([project, ...current.filter((item) => item.id !== project.id)]));
+      void mutateProjects(
+        (current = []) => sortLoadedProjects([project, ...current.filter((item) => item.id !== project.id)]),
+        { revalidate: false },
+      );
       setFilter((current) => (current === 'all' || current === 'active' ? current : 'active'));
       setName('');
       setDescription('');
@@ -262,11 +268,11 @@ export function ProjectsPage() {
     } finally {
       setCreating(false);
     }
-  }, [briefAfterCreate, creating, description, language, name, navigate, workspaceRoot]);
+  }, [briefAfterCreate, creating, description, language, mutateProjects, name, navigate, workspaceRoot]);
 
   const mutateProject = useCallback(async (project: Project, action: 'pin' | 'archive') => {
     setBusyProjectId(project.id);
-    setError(null);
+    setActionError(null);
     try {
       let updatedProject: Project;
       if (action === 'pin') {
@@ -278,16 +284,19 @@ export function ProjectsPage() {
       } else {
         updatedProject = await archiveProject(project.id, project.version);
       }
-      setProjects((current) => sortLoadedProjects(current.map((item) => (
-        item.id === updatedProject.id ? updatedProject : item
-      ))));
+      void mutateProjects(
+        (current = []) => sortLoadedProjects(current.map((item) => (
+          item.id === updatedProject.id ? updatedProject : item
+        ))),
+        { revalidate: false },
+      );
       window.dispatchEvent(new CustomEvent('project-updated', { detail: { id: project.id } }));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setActionError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusyProjectId(null);
     }
-  }, []);
+  }, [mutateProjects]);
 
   const filters: Array<{ id: ProjectFilter; label: string }> = [
     { id: 'active', label: t.statuses.active },

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { cn } from '@/lib/cn';
 import { preloadRouteForPath } from '@/lib/route-preload';
 import { useLocaleStore } from '@/stores/locale-store';
+import { resolveRememberedRoute, useNavRouteMemoryStore } from '@/stores/nav-route-memory-store';
 
 export type LibrarySection = 'notes' | 'files';
 
@@ -20,6 +21,7 @@ const SECTIONS: ReadonlyArray<{
 
 export function LibrarySectionSwitcher({ active }: { active: LibrarySection }) {
   const zh = useLocaleStore((state) => state.language) === 'zh';
+  const rememberedRoutes = useNavRouteMemoryStore((state) => state.routes);
   const activeItem = SECTIONS.find((item) => item.id === active) ?? SECTIONS[0];
 
   return (
@@ -32,14 +34,15 @@ export function LibrarySectionSwitcher({ active }: { active: LibrarySection }) {
         {SECTIONS.map((item) => {
           const Icon = item.icon;
           const selected = item.id === active;
+          const to = resolveRememberedRoute(rememberedRoutes, `library:${item.id}`, item.to, selected);
           return (
             <Link
               key={item.id}
-              to={item.to}
+              to={to}
               aria-current={selected ? 'page' : undefined}
-              onMouseEnter={() => preloadRouteForPath(item.to)}
-              onPointerDown={() => preloadRouteForPath(item.to)}
-              onFocus={() => preloadRouteForPath(item.to)}
+              onMouseEnter={() => preloadRouteForPath(to)}
+              onPointerDown={() => preloadRouteForPath(to)}
+              onFocus={() => preloadRouteForPath(to)}
               className={cn(
                 'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:px-3 sm:text-sm',
                 selected

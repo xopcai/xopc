@@ -33,6 +33,24 @@ function makeReducer<T>() {
   };
 }
 
+const MAX_ASYNC_CACHE_ENTRIES = 64;
+const asyncResourceCache = new Map<string, unknown>();
+
+function readCachedResource<T>(cacheKey: string | undefined): { hit: true; value: T } | { hit: false } {
+  if (!cacheKey || !asyncResourceCache.has(cacheKey)) return { hit: false };
+  return { hit: true, value: asyncResourceCache.get(cacheKey) as T };
+}
+
+function writeCachedResource<T>(cacheKey: string | undefined, value: T): void {
+  if (!cacheKey) return;
+  if (asyncResourceCache.has(cacheKey)) asyncResourceCache.delete(cacheKey);
+  asyncResourceCache.set(cacheKey, value);
+  if (asyncResourceCache.size > MAX_ASYNC_CACHE_ENTRIES) {
+    const oldest = asyncResourceCache.keys().next().value;
+    if (oldest !== undefined) asyncResourceCache.delete(oldest);
+  }
+}
+
 export type UseAsyncResourceOptions<T> = {
   /**
    * When false, the effect short-circuits without calling the fetcher.
@@ -46,6 +64,11 @@ export type UseAsyncResourceOptions<T> = {
    * Pass a function form when the fallback should depend on the error.
    */
   errorData?: T | ((err: unknown) => T);
+  /**
+   * Optional in-memory SWR cache key. When cached data exists on mount,
+   * the resource renders it immediately and revalidates without flipping `loading` to true.
+   */
+  cacheKey?: string;
 };
 
 /**
@@ -69,11 +92,16 @@ export function useAsyncResource<T>(
   /** Patch the cached `data` outside of a fetch — for mutations / optimistic updates. */
   setData: (next: T | ((prev: T) => T)) => void;
 } {
-  const { enabled = true, initial, errorData } = options;
+  const { enabled = true, initial, errorData, cacheKey } = options;
+  const cachedOnInit = readCachedResource<T>(cacheKey);
   const [state, dispatch] = useReducer(
     makeReducer<T>(),
     undefined as never,
-    (): AsyncResourceState<T> => ({ data: initial, loading: false, error: null }),
+    (): AsyncResourceState<T> => ({
+      data: cachedOnInit.hit ? cachedOnInit.value : initial,
+      loading: false,
+      error: null,
+    }),
   );
 
   const fetcherRef = useRef(fetcher);
@@ -82,14 +110,20 @@ export function useAsyncResource<T>(
   errorDataRef.current = errorData;
   const initialRef = useRef(initial);
   initialRef.current = initial;
+  const cacheKeyRef = useRef(cacheKey);
+  cacheKeyRef.current = cacheKey;
 
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    dispatch({ type: 'start' });
+    const hasWarmCache = readCachedResource<T>(cacheKeyRef.current).hit;
+    if (!hasWarmCache) {
+      dispatch({ type: 'start' });
+    }
     void fetcherRef
       .current()
       .then((data) => {
+        writeCachedResource(cacheKeyRef.current, data);
         if (!cancelled) dispatch({ type: 'success', data });
       })
       .catch((error: unknown) => {
@@ -111,7 +145,11 @@ export function useAsyncResource<T>(
   const setData = useCallback((next: T | ((prev: T) => T)) => {
     dispatch({
       type: 'patch',
-      updater: typeof next === 'function' ? (next as (prev: T) => T) : () => next,
+      updater: (prev) => {
+        const resolved = typeof next === 'function' ? (next as (prev: T) => T)(prev) : next;
+        writeCachedResource(cacheKeyRef.current, resolved);
+        return resolved;
+      },
     });
   }, []);
 

@@ -57,6 +57,7 @@ import { cn } from '@/lib/cn';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useLocaleStore } from '@/stores/locale-store';
+import { useNavRouteMemory } from '@/stores/nav-route-memory-store';
 import { useSettingsNavigationOrigin } from '@/features/settings/use-settings-navigation-origin';
 
 const WORKBENCH_CANVAS_PATHS = new Set([
@@ -140,6 +141,7 @@ export function AppShell() {
 
 function AppShellContent() {
   useSettingsNavigationOrigin();
+  useNavRouteMemory();
   const token = useGatewayStore((s) => s.conversationId);
   const { pathname, search, state } = useLocation();
   const navigate = useNavigate();

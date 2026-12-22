@@ -10,9 +10,11 @@ import {
 } from '@/navigation/product-navigation';
 import { PRODUCT_SECTION_ICONS } from '@/navigation/section-icons';
 import { useLocaleStore } from '@/stores/locale-store';
+import { resolveRememberedRoute, useNavRouteMemoryStore } from '@/stores/nav-route-memory-store';
 
 export function CapabilitiesSectionSwitcher({ active }: { active: CapabilitySection }) {
   const language = useLocaleStore((state) => state.language);
+  const rememberedRoutes = useNavRouteMemoryStore((state) => state.routes);
   const messageBundle = messages(language);
   const sectionsCopy = messageBundle.productNavigation.sections;
   const activeTitle = sectionsCopy[`capabilities-${active}`];
@@ -27,8 +29,13 @@ export function CapabilitiesSectionSwitcher({ active }: { active: CapabilitySect
         {CAPABILITY_SECTIONS.map((section) => {
           const sectionId = `capabilities-${section}` as const;
           const Icon = PRODUCT_SECTION_ICONS[sectionId];
-          const to = capabilityPath(section);
           const selected = section === active;
+          const to = resolveRememberedRoute(
+            rememberedRoutes,
+            `capabilities:${section}`,
+            capabilityPath(section),
+            selected,
+          );
           return (
             <Link
               key={section}
