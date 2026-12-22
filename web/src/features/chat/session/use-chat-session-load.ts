@@ -254,6 +254,7 @@ export function useChatSessionLoad(deps: {
                 agentId: aid,
                 currentConversationId: null,
                 routeConversationId: null,
+                reuseLocalDraft: true,
                 navigateToSession,
                 replaceNavigate: true,
                 onOpened: (key) => {
@@ -437,6 +438,7 @@ export function useChatSessionLoad(deps: {
         routeConversationId: conversationId,
         forceNew: opts?.forceNew,
         temporary: opts?.temporary,
+        reuseLocalDraft: !opts?.onBeforeNavigate && !opts?.temporary && !opts?.executionMode,
         executionMode: opts?.executionMode,
         projectId: opts?.projectId === undefined ? currentProjectId : opts.projectId,
         initialAgentConfig: modelPreference

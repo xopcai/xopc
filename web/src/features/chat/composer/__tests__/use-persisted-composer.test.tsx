@@ -289,3 +289,54 @@ it('preserves unsent text, attachments, and refs when switching project on an un
     refs: [],
   });
 });
+
+it('persists and restores an unbound project draft when switching to another session and returning', async () => {
+  const key = '["/chat/new","project-a","main"]';
+  const storageId = `unbound:${key}`;
+  await render(null, undefined, { unboundDraftKey: key });
+  await restore(storageId, '');
+  await act(async () => fillDraft());
+  expect(storage.write).toHaveBeenLastCalledWith(storageId, expect.objectContaining({
+    text: 'private draft',
+    attachments: [fixtureAttachment],
+    refs: [fixtureRef],
+  }));
+
+  await render('existing-conv');
+  await restore('existing-conv', 'other session');
+  expect({ text, attachments: visibleAttachments, refs: visibleRefs }).toEqual({
+    text: 'other session',
+    attachments: [],
+    refs: [],
+  });
+
+  await render(null, undefined, { unboundDraftKey: key });
+  await act(async () => storage.reads.get(storageId)!({
+    text: 'private draft',
+    attachments: [fixtureAttachment],
+    refs: [fixtureRef],
+  }));
+  expect({ text, attachments: visibleAttachments, refs: visibleRefs }).toEqual({
+    text: 'private draft',
+    attachments: [fixtureAttachment],
+    refs: [fixtureRef],
+  });
+});
+
+it('clears the persisted unbound project draft once handed off to a prepared session', async () => {
+  const key = '["/chat/new","project-a","main"]';
+  const storageId = `unbound:${key}`;
+  await render(null, undefined, { unboundDraftKey: key });
+  await restore(storageId, '');
+  await act(async () => fillDraft());
+
+  await render('prepared-session', 'prepared-session');
+  await act(async () => storage.reads.get('prepared-session')!(undefined));
+
+  expect(storage.write).toHaveBeenCalledWith(storageId, undefined);
+  expect(storage.write).toHaveBeenLastCalledWith('prepared-session', expect.objectContaining({
+    text: 'private draft',
+    attachments: [fixtureAttachment],
+    refs: [fixtureRef],
+  }));
+});

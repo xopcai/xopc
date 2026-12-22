@@ -20,6 +20,7 @@ export type NewChatHandoffOpts = {
   routeConversationId?: string | null;
   forceNew?: boolean;
   temporary?: boolean;
+  reuseLocalDraft?: boolean;
   initialAgentConfig?: SessionInitialAgentConfig;
   executionMode?: LocalSessionOptions['executionMode'];
   navigateToSession: NewChatHandoffNavigate;
@@ -41,7 +42,8 @@ export function openNewChatHandoff(opts: NewChatHandoffOpts): Promise<string> {
     agentId: opts.agentId?.trim() || 'main',
     projectId: opts.projectId ?? null,
   });
-  const cacheKey = JSON.stringify([scopeKey, gateway.conversationId, opts.forceNew === true, opts.temporary === true, opts.executionMode, opts.search]);
+  const reuseLocalDraft = opts.reuseLocalDraft === true && !opts.search;
+  const cacheKey = JSON.stringify([scopeKey, gateway.conversationId, opts.forceNew === true, opts.temporary === true, reuseLocalDraft, opts.executionMode, opts.search]);
   const existing = inflightByScope.get(cacheKey);
   if (existing) {
     existing.target.opts = opts;
@@ -70,6 +72,7 @@ export function openNewChatHandoff(opts: NewChatHandoffOpts): Promise<string> {
       currentConversationId: opts.currentConversationId,
       forceNew: opts.forceNew,
       temporary: opts.temporary,
+      reuseLocalDraft,
       ...(new URLSearchParams(opts.search).get('agentSetup') === '1' ? {
         agentSetup: true as const,
         agentSetupLanguage: useLocaleStore.getState().language === 'zh' ? 'zh-CN' : 'en',

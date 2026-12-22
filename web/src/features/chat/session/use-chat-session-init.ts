@@ -186,6 +186,7 @@ export function useChatSessionInit(opts: {
       if (!isLive()) return;
       if (!request.requestedAgentId && project?.defaultAgentId) spec.agentId = project.defaultAgentId;
       const modelPreference = modelPreferenceForAgent(preferences, spec.agentId);
+      const handoffSearch = searchParamsForComposerHandoff(request.newRouteLocationSearch);
       const open = (executionMode?: LocalSessionOptions['executionMode'], config?: SessionInitialAgentConfig, onOpened?: (id: string) => void) => openNewChatHandoff({
         sessionMgr: runtime.sessionMgrRef.current,
         agentId: spec.agentId,
@@ -193,6 +194,7 @@ export function useChatSessionInit(opts: {
         routeConversationId: null,
         forceNew: spec.forceNew,
         temporary: spec.temporary,
+        reuseLocalDraft: !executionMode && !spec.temporary && !handoffSearch,
         projectId: spec.projectId,
         executionMode,
         initialAgentConfig: config ?? (modelPreference
@@ -205,7 +207,7 @@ export function useChatSessionInit(opts: {
           : undefined),
         navigateToSession: (...args) => { if (isLive()) runtime.navigateToSession(...args); },
         replaceNavigate: true,
-        search: searchParamsForComposerHandoff(request.newRouteLocationSearch),
+        search: handoffSearch,
         onOpened: (key) => {
           if (!isLive()) return;
           onOpened?.(key);
@@ -276,6 +278,7 @@ export function useChatSessionInit(opts: {
           agentId: aid,
           currentConversationId: null,
           routeConversationId: null,
+          reuseLocalDraft: true,
           navigateToSession: runtime.navigateToSession,
           onOpened: (key) => {
             runtime.adoptEmptySession(key, null);
