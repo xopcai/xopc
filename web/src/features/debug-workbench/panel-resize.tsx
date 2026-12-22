@@ -20,11 +20,13 @@ export function useResizableWidth({
   defaultWidth,
   minWidth,
   maxWidth,
+  reverse = false,
 }: {
   storageKey: string;
   defaultWidth: number;
   minWidth: number;
   maxWidth: number;
+  reverse?: boolean;
 }) {
   const [width, setWidth] = useState<number>(() => readStoredWidth(storageKey, defaultWidth, minWidth, maxWidth));
   const [dragging, setDragging] = useState(false);
@@ -53,14 +55,16 @@ export function useResizableWidth({
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const active = dragRef.current;
     if (!active) return;
-    const delta = event.clientX - active.startX;
+    const rawDelta = event.clientX - active.startX;
+    const delta = reverse ? -rawDelta : rawDelta;
     const clamped = Math.min(maxWidth, Math.max(minWidth, Math.round(active.startWidth + delta)));
     setWidth(clamped);
-  }, [minWidth, maxWidth]);
+  }, [minWidth, maxWidth, reverse]);
 
   const finishDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (!dragRef.current) return;
-    const delta = event.clientX - dragRef.current.startX;
+    const rawDelta = event.clientX - dragRef.current.startX;
+    const delta = reverse ? -rawDelta : rawDelta;
     const clamped = Math.min(maxWidth, Math.max(minWidth, Math.round(dragRef.current.startWidth + delta)));
     dragRef.current = null;
     setDragging(false);
@@ -73,7 +77,7 @@ export function useResizableWidth({
     } catch {
       /* ignore */
     }
-  }, [minWidth, maxWidth, persist]);
+  }, [minWidth, maxWidth, persist, reverse]);
 
   const resetWidth = useCallback(() => {
     setWidth(defaultWidth);

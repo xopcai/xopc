@@ -253,4 +253,50 @@ describe('WorkbenchPage switching stability', () => {
     expect(window.localStorage.getItem('xopc-workbench-sidebar-collapsed')).toBe('true');
     expect(usePageHeaderStore.getState().startExtra).not.toBeNull();
   });
+
+  it('opens request inspector from Request #1 divider and closes drawer cleanly', async () => {
+    const traceA = makeSpan('trace-aaa', 'model-alpha', 'conv-1', 1_700_000_000_000);
+    apiMocks.fetchWorkbenchRuns.mockResolvedValue({
+      traces: [traceA],
+      nextCursor: null,
+      workbenchCaptureEnabled: true,
+    });
+    apiMocks.fetchWorkbenchRun.mockResolvedValue(makePayload(traceA, 'Alpha'));
+    apiMocks.fetchConversationDispatchedAgents.mockResolvedValue({ childRuns: [], delegatedTasks: [] });
+
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, shouldRetryOnError: false }}>
+          <MemoryRouter initialEntries={['/debug']}>
+            <WorkbenchPage />
+          </MemoryRouter>
+        </SWRConfig>,
+      );
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const reqBtn = container.querySelector<HTMLButtonElement>('button[data-request-boundary="1"]');
+    expect(reqBtn).not.toBeNull();
+
+    await act(async () => {
+      reqBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const drawer = container.querySelector('aside[aria-label="事件详情"]');
+    expect(drawer?.textContent).toContain('请求 #1');
+    expect(drawer?.textContent).toContain('用量与缓存');
+
+    const closeBtn = drawer?.querySelector<HTMLButtonElement>('button[aria-label="关闭详情"]');
+    expect(closeBtn).not.toBeNull();
+
+    await act(async () => {
+      closeBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    expect(container.querySelector('aside[aria-label="事件详情"]')).toBeNull();
+  });
 });

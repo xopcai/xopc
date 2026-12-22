@@ -208,6 +208,7 @@ export function buildGenerationDebugAttributes(params: {
   promptCacheSnapshot: PromptCacheSnapshot;
   promptCacheChanges: PromptCacheChangeReason[];
   interventions: DebugInterventions;
+  requestOptions?: Record<string, unknown>;
 }): Record<string, string | number | boolean> {
   if (!isWorkbenchCaptureEnabled()) return {};
 
@@ -296,5 +297,8 @@ export function buildGenerationDebugAttributes(params: {
       changes: params.promptCacheChanges,
     }),
     'xopc.debug.interventions': JSON.stringify(params.interventions),
+    ...(params.requestOptions && Object.keys(params.requestOptions).length > 0
+      ? { 'xopc.debug.requestOptions': JSON.stringify(params.requestOptions) }
+      : {}),
   };
 }

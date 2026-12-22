@@ -374,6 +374,13 @@ export function createTurnStreamPreflight(deps: TurnStreamPreflightDeps): Agent[
         estimatedContextTokens: assessed.evaluation.estimatedTokens,
       }, 'Embedded first model request ready');
     }
+    const sanitizedRequestOptions: Record<string, unknown> = {};
+    if (options) {
+      for (const key of ['reasoning', 'temperature', 'maxTokens', 'cacheRetention', 'transport', 'thinkingBudgets'] as const) {
+        const val = (options as Record<string, unknown>)[key];
+        if (val !== undefined) sanitizedRequestOptions[key] = val;
+      }
+    }
     const debugAttributes = buildGenerationDebugAttributes({
       stepIndex: latency.modelRequestNumber,
       modelRef: `${streamModel.provider}/${streamModel.id}`,
@@ -384,6 +391,7 @@ export function createTurnStreamPreflight(deps: TurnStreamPreflightDeps): Agent[
       contextBudget: assessed.evaluation,
       promptCacheSnapshot,
       promptCacheChanges,
+      requestOptions: sanitizedRequestOptions,
       interventions: {
         prunedToolResults: projection.prunedToolResults,
         prunedImages: projection.prunedImages,
