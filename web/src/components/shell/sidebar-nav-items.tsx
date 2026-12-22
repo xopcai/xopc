@@ -49,6 +49,10 @@ import {
   MIN_VISIBLE_NAV_ITEMS,
   useNavOrderStore,
 } from '@/stores/nav-order-store';
+import {
+  resolveRememberedRoute,
+  useNavRouteMemoryStore,
+} from '@/stores/nav-route-memory-store';
 
 export { DEFAULT_VISIBLE_NAV_ITEMS };
 export const MORE_SEARCH_THRESHOLD = 12;
@@ -107,6 +111,7 @@ export function SidebarNavItems({
   const moveToVisibleAt = useNavOrderStore((state) => state.moveToVisibleAt);
   const moveToOverflow = useNavOrderStore((state) => state.moveToOverflow);
   const resetNav = useNavOrderStore((state) => state.resetNav);
+  const rememberedRoutes = useNavRouteMemoryStore((state) => state.routes);
 
   const dragPhase = useNavDragStore((state) => state.phase);
   const dragSource = useNavDragStore((state) => state.source);
@@ -122,16 +127,19 @@ export function SidebarNavItems({
   const settlingHiddenZone = useNavDragStore((state) => state.settlingHiddenZone);
   const announce = useNavDragStore((state) => state.announce);
 
-  const flatBuiltins: MenuItem[] = FLAT_SIDEBAR_NAV_ENTRIES.map((entry) => ({
-    id: entry.id,
-    label: entry.group === 'capabilities' ? copy.domains.capabilities : copy.sections[entry.sectionId],
-    to: entry.path,
-    Icon: PRODUCT_SECTION_ICONS[entry.sectionId],
-    active: entry.group === 'capabilities'
+  const flatBuiltins: MenuItem[] = FLAT_SIDEBAR_NAV_ENTRIES.map((entry) => {
+    const active = entry.group === 'capabilities'
       ? activeDomain === 'capabilities'
-      : activeSection === entry.sectionId,
-    group: entry.group,
-  }));
+      : activeSection === entry.sectionId;
+    return {
+      id: entry.id,
+      label: entry.group === 'capabilities' ? copy.domains.capabilities : copy.sections[entry.sectionId],
+      to: resolveRememberedRoute(rememberedRoutes, entry.id, entry.path, active),
+      Icon: PRODUCT_SECTION_ICONS[entry.sectionId],
+      active,
+      group: entry.group,
+    };
+  });
 
   const extensionItems: MenuItem[] = uiExtensions.flatMap((extension) => {
     if (extension.activationEligible === false) return [];
@@ -139,7 +147,9 @@ export function SidebarNavItems({
     return (extension.ui?.contributions?.pages ?? [])
       .filter((page) => page.showInNav)
       .map((page) => {
-        const to = extensionPagePath(extension.id, page);
+        const defaultTo = extensionPagePath(extension.id, page);
+        const id = `ext:${extension.id}:${page.id}`;
+        const active = pathname === defaultTo || pathname.startsWith(`${defaultTo}/`);
         const rawNavIcon = page.navIcon?.trim().toLowerCase() ?? '';
         const resolvedIcon = rawNavIcon ? resolveLucideIcon(rawNavIcon) : undefined;
         const usesGenericIcon = !resolvedIcon || rawNavIcon === GENERIC_EXTENSION_NAV_ICON;
@@ -147,11 +157,11 @@ export function SidebarNavItems({
           ? (page.title.trim().slice(0, 1).toUpperCase() || undefined)
           : undefined;
         return {
-          id: `ext:${extension.id}:${page.id}`,
+          id,
           label: page.title,
-          to,
+          to: resolveRememberedRoute(rememberedRoutes, id, defaultTo, active),
           Icon: resolvedIcon ?? Puzzle,
-          active: pathname === to || pathname.startsWith(`${to}/`),
+          active,
           group: 'extensions' as const,
           isCustomApp: true,
           iconUrl,

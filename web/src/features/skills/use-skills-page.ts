@@ -190,7 +190,12 @@ export function useSkillsPage() {
         return data.catalog.map(normalizeCatalogEntry);
       }),
     [hasToken, catalogRefreshKey],
-    { enabled: hasToken, initial: [] as SkillCatalogEntry[], errorData: [] },
+    {
+      enabled: hasToken,
+      initial: [] as SkillCatalogEntry[],
+      errorData: [],
+      cacheKey: hasToken ? `skills-catalog:${token}` : undefined,
+    },
   );
   const { data: catalog, loading: catalogLoading, setData: setCatalogData } = catalogResource;
 
@@ -215,6 +220,7 @@ export function useSkillsPage() {
     {
       enabled: hasToken,
       initial: { providers: [] as MarketplaceProviderInfo[], current: null as string | null },
+      cacheKey: hasToken ? `skills-providers:${token}` : undefined,
     },
   );
 

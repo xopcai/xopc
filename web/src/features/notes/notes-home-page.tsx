@@ -1224,11 +1224,11 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
           onClick={() => {
             if (swipedNoteId) setSwipedNoteId(null);
           }}
-          className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-16 pt-2 lg:pb-2"
+          className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-16 lg:pb-2"
         >
           {actionError ? (
             <p
-              className="mb-2 rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger"
+              className="my-2 rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger"
               role="alert"
             >
               {actionError}
@@ -1236,7 +1236,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
           ) : null}
 
           {projectError ? (
-            <div role="alert" className="mb-2 flex items-center gap-2 px-2 text-xs text-danger">
+            <div role="alert" className="my-2 flex items-center gap-2 px-2 text-xs text-danger">
               <span>{h.projectsLoadFailed}</span>
               <button
                 type="button"
@@ -1260,7 +1260,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
               </button>
             </div>
           ) : loading ? (
-            <div aria-busy="true" className="space-y-1 p-1">
+            <div aria-busy="true" className="space-y-1 px-1 pb-1 pt-3">
               {[0, 1, 2, 3, 4].map((i) => (
                 <div key={i} className="rounded-lg px-2.5 py-2.5">
                   <Skeleton className="h-4 w-2/3" />
@@ -1324,8 +1324,8 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                 <section key={section.key} aria-label={section.label}>
                   <div
                     className={cn(
-                      'sticky top-0 z-10 bg-surface-panel px-2.5 pb-1 pt-2 text-[11px] font-medium text-fg-subtle',
-                      sectionIdx === 0 && 'pt-0.5',
+                      'sticky top-0 z-20 bg-surface-panel px-2.5 pb-1 pt-2 text-[11px] font-medium text-fg-subtle',
+                      sectionIdx === 0 && 'pt-2.5',
                     )}
                   >
                     {section.label}
