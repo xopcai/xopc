@@ -1252,7 +1252,46 @@ html[data-nav-more-open="true"] iframe {
   height: calc(var(--chat-composer-occlusion) + 1rem);
   background-image: linear-gradient(
     to top,
-    var(--color-surface-panel) var(--chat-composer-occlusion),
+    var(--chat-surface-bg, var(--color-surface-panel)) var(--chat-composer-occlusion),
+    transparent
+  );
+}
+
+[data-side-chat-shell] {
+  --chat-surface-bg: var(--color-surface-base);
+  --app-chat-header-height: 0px;
+}
+
+[data-side-chat-shell]:has(> [data-side-chat-toolbar]) {
+  --app-chat-header-height: 2.75rem;
+}
+
+[data-side-chat-toolbar] {
+  isolation: isolate;
+}
+
+/* Keep the side chat toolbar opaque and start the fade softly below its controls. */
+[data-side-chat-toolbar]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -0.75rem;
+  pointer-events: none;
+  background-color: var(--chat-surface-bg, var(--color-surface-base));
+  mask-image: linear-gradient(to bottom, black var(--app-chat-header-height, 2.75rem), transparent);
+}
+
+[data-side-chat-scroll-viewport] {
+  padding-block-start: calc(var(--app-chat-header-height, 0px) + 1rem);
+  scroll-padding-block-start: var(--app-chat-header-height, 0px);
+}
+
+/* Soft top feathering when the side chat toolbar is hidden (ended state). */
+.side-chat-top-fade {
+  height: 1rem;
+  background-image: linear-gradient(
+    to bottom,
+    var(--chat-surface-bg, var(--color-surface-base)),
     transparent
   );
 }

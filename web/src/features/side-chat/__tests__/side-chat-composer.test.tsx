@@ -1228,4 +1228,30 @@ describe('SideChatConversation composer', () => {
     expect(composerFrame?.className).toContain('max-w-[calc(var(--max-width-chat-frame)+14px)]');
   });
 
+  it('uses borderless header and floating composer overlays with edge fades matching main chat', async () => {
+    await renderConversation();
+
+    const shell = container.querySelector('[data-side-chat-shell]');
+    const toolbar = container.querySelector('[data-side-chat-toolbar]');
+    const viewport = container.querySelector<HTMLDivElement>('[data-side-chat-scroll-viewport]');
+    const bottomFade = container.querySelector('.chat-composer-bottom-fade');
+    const dock = container.querySelector<HTMLDivElement>('[data-side-chat-composer-dock]');
+    const scrollToBottomDock = dock?.querySelector('[data-scroll-to-bottom-dock]');
+
+    expect(shell).not.toBeNull();
+    expect(toolbar?.classList.contains('absolute')).toBe(true);
+    expect(toolbar?.classList.contains('border-b')).toBe(false);
+    expect(viewport?.hasAttribute('data-app-chat-scroll')).toBe(false);
+    expect(viewport?.style.paddingBottom).toBe('16px');
+    expect(viewport?.style.scrollPaddingBottom).toBe('16px');
+    expect(bottomFade).not.toBeNull();
+    expect(dock?.classList.contains('absolute')).toBe(true);
+    expect(scrollToBottomDock?.className).toContain('-translate-y-full');
+    expect(container.querySelector('.side-chat-top-fade')).toBeNull();
+
+    await act(async () => realtime.onExpiry?.({ event: 'expired', data: { reason: 'idle' } }));
+    expect(container.querySelector('[data-side-chat-toolbar]')).toBeNull();
+    expect(container.querySelector('.side-chat-top-fade')).not.toBeNull();
+  });
+
 });
