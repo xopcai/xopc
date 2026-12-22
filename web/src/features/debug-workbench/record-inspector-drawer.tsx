@@ -828,23 +828,23 @@ export function RecordInspectorDrawer({
 
                 {/* Quick previews of Arguments & Result */}
                 {(() => {
-                  const codeArg = extractCodeArgument(selection.row.tool!);
+                  const codeArg = extractCodeArgument(selection.row.tool);
                   return codeArg ? (
-                    <CodeSourceView code={codeArg.code} title={t('Code', '代码')} rawArgs={selection.row.tool!.arguments} />
+                    <CodeSourceView code={codeArg.code} title={t('Code', '代码')} rawArgs={selection.row.tool.arguments} />
                   ) : (
-                    <JsonTree data={selection.row.tool!.arguments ?? {}} label={t('Arguments', '调用参数')} defaultExpandDepth={2} />
+                    <JsonTree data={selection.row.tool.arguments ?? {}} label={t('Arguments', '调用参数')} defaultExpandDepth={2} />
                   );
                 })()}
 
                 {selection.row.tool.result !== undefined && (
                   (() => {
-                    const textRes = extractToolTextResult(selection.row.tool!.result);
+                    const textRes = extractToolTextResult(selection.row.tool.result);
                     return textRes !== undefined ? (
                       <section className="overflow-hidden rounded-xl border border-edge-subtle bg-surface-panel">
                         <div className="flex items-center justify-between border-b border-edge-subtle/70 px-3 py-1.5 text-[11px] font-medium text-fg-subtle">
                           <span>{t('Result', '返回结果')}</span>
-                          {selection.row.tool!.resultRawBytes !== undefined && (
-                            <span className="font-mono text-[10px]">{formatBytes(selection.row.tool!.resultRawBytes)}</span>
+                          {selection.row.tool.resultRawBytes !== undefined && (
+                            <span className="font-mono text-[10px]">{formatBytes(selection.row.tool.resultRawBytes)}</span>
                           )}
                         </div>
                         <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-5 text-fg">
@@ -852,7 +852,7 @@ export function RecordInspectorDrawer({
                         </pre>
                       </section>
                     ) : (
-                      <JsonTree data={selection.row.tool!.result} label={t('Result', '返回结果')} defaultExpandDepth={2} />
+                      <JsonTree data={selection.row.tool.result} label={t('Result', '返回结果')} defaultExpandDepth={2} />
                     );
                   })()
                 )}
@@ -861,11 +861,11 @@ export function RecordInspectorDrawer({
 
             {activeTab === 'input' && (
               (() => {
-                const codeArg = extractCodeArgument(selection.row.tool!);
+                const codeArg = extractCodeArgument(selection.row.tool);
                 return codeArg ? (
-                  <CodeSourceView code={codeArg.code} title={t('Source Code', '源码')} rawArgs={selection.row.tool!.arguments} />
+                  <CodeSourceView code={codeArg.code} title={t('Source Code', '源码')} rawArgs={selection.row.tool.arguments} />
                 ) : (
-                  <JsonTree data={selection.row.tool!.arguments ?? {}} label={t('Arguments JSON', '参数 JSON')} defaultExpandDepth={3} />
+                  <JsonTree data={selection.row.tool.arguments ?? {}} label={t('Arguments JSON', '参数 JSON')} defaultExpandDepth={3} />
                 );
               })()
             )}
@@ -873,7 +873,7 @@ export function RecordInspectorDrawer({
             {activeTab === 'output' && (
               <div className="space-y-3">
                 {(() => {
-                  const textRes = extractToolTextResult(selection.row.tool!.result);
+                  const textRes = extractToolTextResult(selection.row.tool.result);
                   return (
                     <>
                       {textRes !== undefined && (
@@ -886,7 +886,7 @@ export function RecordInspectorDrawer({
                           </pre>
                         </section>
                       )}
-                      <JsonTree data={selection.row.tool!.result ?? null} label={t('Raw Result JSON', '原始结果 JSON')} defaultExpandDepth={3} />
+                      <JsonTree data={selection.row.tool.result ?? null} label={t('Raw Result JSON', '原始结果 JSON')} defaultExpandDepth={3} />
                     </>
                   );
                 })()}
@@ -895,9 +895,9 @@ export function RecordInspectorDrawer({
 
             {activeTab === 'schema' && (
               (() => {
-                const schema = findToolSchemaInBlobs(selection.row.step, selection.row.tool!.toolName, blobs);
+                const schema = findToolSchemaInBlobs(selection.row.step, selection.row.tool.toolName, blobs);
                 return schema ? (
-                  <JsonTree data={schema} label={`${selection.row.tool!.toolName} Schema`} defaultExpandDepth={3} />
+                  <JsonTree data={schema} label={`${selection.row.tool.toolName} Schema`} defaultExpandDepth={3} />
                 ) : (
                   <div className="rounded-xl border border-edge-subtle bg-surface-panel p-6 text-center text-xs text-fg-subtle">
                     {t('Tool schema not captured for this step.', '该步骤未捕获此工具的 Schema。')}
