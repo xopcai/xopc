@@ -52,7 +52,7 @@ export function ClarificationWizard({
   const editingDisabled = disabled || pending;
   const answered = questions.filter(q => {
     const a = draft.answers[q.id];
-    return a && (a.choiceId || a.text?.trim());
+    return a && (a.choiceId || Boolean(a.choiceIds?.length) || a.text?.trim());
   }).length;
 
   useEffect(() => {
@@ -153,13 +153,35 @@ export function ClarificationWizard({
 
     const unanswered = questions.findIndex(q => {
       const a = next.answers[q.id];
-      return !a?.choiceId && !a?.text?.trim();
+      return !a?.choiceId && !a?.choiceIds?.length && !a?.text?.trim();
     });
     if (unanswered !== -1) {
       setCustomQuestion(undefined);
       update({ ...next, index: unanswered }, true);
       section.current?.focus();
     }
+  }
+
+  function toggleMulti(choiceId: string) {
+    if (editingDisabled || sending.current || !question || question.type !== 'multi_choice') return;
+    const prev = currentDraft.current.answers[question.id];
+    const existingText = prev?.text;
+    const currentSet = new Set(prev?.choiceIds ?? []);
+    if (currentSet.has(choiceId)) currentSet.delete(choiceId);
+    else currentSet.add(choiceId);
+    const orderedIds = question.choices.filter(c => currentSet.has(c.id)).map(c => c.id);
+    const next: Draft = {
+      ...currentDraft.current,
+      answers: {
+        ...currentDraft.current.answers,
+        [question.id]: {
+          questionId: question.id,
+          ...(orderedIds.length ? { choiceIds: orderedIds } : {}),
+          ...(existingText?.trim() ? { text: existingText } : {}),
+        },
+      },
+    };
+    update(next, true);
   }
 
   function clearChoice() {
@@ -186,18 +208,29 @@ export function ClarificationWizard({
 
   const textLength = answer?.text?.trim().length ?? 0;
   const tooLong = textLength > ANSWER_LIMIT;
-  const validCurrent = Boolean(answer?.choiceId || answer?.text?.trim()) && !tooLong;
+  const hasSelection = Boolean(answer?.choiceId || answer?.choiceIds?.length);
+  const validCurrent = Boolean(hasSelection || answer?.text?.trim()) && !tooLong;
   const allAnswered = answered === questions.length;
-  const showCustom = question.type !== 'single_choice' || customQuestion === question.id || Boolean(answer?.text);
+  const isChoiceQuestion = question.type === 'single_choice' || question.type === 'multi_choice';
+  const showCustom = !isChoiceQuestion || customQuestion === question.id || Boolean(answer?.text);
   const textareaId = `clarify-${prompt!.requestId}-${question.id}`;
   const isMulti = questions.length > 1;
+  const selectedLabels = question.type === 'single_choice'
+    ? [question.choices.find(c => c.id === answer?.choiceId)?.label].filter((value): value is string => Boolean(value))
+    : question.type === 'multi_choice'
+      ? (answer?.choiceIds ?? [])
+          .map(choiceId => question.choices.find(c => c.id === choiceId)?.label)
+          .filter((value): value is string => Boolean(value))
+      : [];
 
   const summaryItems = isMulti && allAnswered
     ? questions.map(q => {
         const a = draft.answers[q.id];
         const choiceLabel = q.type === 'single_choice'
           ? q.choices.find(c => c.id === a?.choiceId)?.label
-          : undefined;
+          : q.type === 'multi_choice' && a?.choiceIds?.length
+            ? a.choiceIds.map(choiceId => q.choices.find(c => c.id === choiceId)?.label).filter(Boolean).join(', ')
+            : undefined;
         const textPreview = a?.text?.trim();
         return choiceLabel && textPreview
           ? `${choiceLabel} · ${textPreview}`
@@ -242,14 +275,16 @@ export function ClarificationWizard({
       aria-busy={disabled}
       data-clarification-id={prompt!.requestId}
       onKeyDown={event => {
-        if (editingDisabled || question.type !== 'single_choice') return;
+        if (editingDisabled || (question.type !== 'single_choice' && question.type !== 'multi_choice')) return;
         const target = event.target as HTMLElement | null;
         if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable)) return;
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         const digit = Number(event.key);
         if (digit >= 1 && digit <= Math.min(9, question.choices.length)) {
           event.preventDefault();
-          pick(question.choices[digit - 1].id);
+          const targetChoiceId = question.choices[digit - 1].id;
+          if (question.type === 'multi_choice') toggleMulti(targetChoiceId);
+          else pick(targetChoiceId);
         }
       }}
       className={cn(
@@ -262,7 +297,7 @@ export function ClarificationWizard({
           {isMulti ? (
             <nav aria-label={t.clarifyQuestions} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
               {questions.map((q, index) => {
-                const done = Boolean(draft.answers[q.id]?.choiceId || draft.answers[q.id]?.text?.trim());
+                const done = Boolean(draft.answers[q.id]?.choiceId || draft.answers[q.id]?.choiceIds?.length || draft.answers[q.id]?.text?.trim());
                 const active = index === draft.index;
                 return (
                   <button
@@ -290,7 +325,16 @@ export function ClarificationWizard({
               })}
             </nav>
           ) : (
-            <span className="text-xs font-medium text-fg-muted">{question.header}</span>
+            <span className="inline-flex items-center gap-2 text-xs font-medium text-fg-muted">
+              <span>{question.header}</span>
+              {question.type === 'multi_choice' ? (
+                <span className="rounded-full bg-surface-inset px-2 py-0.5 text-[11px] font-normal text-fg-subtle">
+                  {answer?.choiceIds?.length
+                    ? (language === 'zh' ? `已选 ${answer.choiceIds.length} 项` : `${answer.choiceIds.length} selected`)
+                    : (language === 'zh' ? '可多选' : 'Select multiple')}
+                </span>
+              ) : null}
+            </span>
           )}
           <div className="flex shrink-0 items-center gap-1.5">
             {isMulti ? (
@@ -318,7 +362,7 @@ export function ClarificationWizard({
         {isMulti ? (
           <div aria-hidden="true" className="mt-2.5 flex gap-1.5">
             {questions.map((q, index) => {
-              const done = Boolean(draft.answers[q.id]?.choiceId || draft.answers[q.id]?.text?.trim());
+              const done = Boolean(draft.answers[q.id]?.choiceId || draft.answers[q.id]?.choiceIds?.length || draft.answers[q.id]?.text?.trim());
               const active = index === draft.index;
               return (
                 <span
@@ -337,22 +381,38 @@ export function ClarificationWizard({
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pt-1 pb-3.5">
         <MarkdownView content={question.question} compact className="text-[15px] leading-snug text-fg [&_p]:font-medium" />
 
-        {question.type === 'single_choice' ? (
+        {isChoiceQuestion ? (
           <div
             role="group"
             aria-label={question.header}
             className="space-y-2 py-0.5"
           >
+            {isMulti && question.type === 'multi_choice' ? (
+              <p className="text-xs text-fg-subtle">
+                {answer?.choiceIds?.length
+                  ? (language === 'zh' ? `可多选 · 已选 ${answer.choiceIds.length} 项` : `Select multiple · ${answer.choiceIds.length} selected`)
+                  : (language === 'zh' ? '可多选，勾选后点击底部按钮提交' : 'Select one or more options, then continue')}
+              </p>
+            ) : null}
             {question.choices.map((choice, index) => (
               <ClarificationChoice
                 key={choice.id}
                 {...choice}
                 index={index}
-                recommended={question.recommendedChoiceId === choice.id}
+                multi={question.type === 'multi_choice'}
+                recommended={
+                  question.type === 'multi_choice'
+                    ? Boolean(question.recommendedChoiceIds?.includes(choice.id))
+                    : question.recommendedChoiceId === choice.id
+                }
                 recommendedLabel={labels.clarifyRecommended}
-                selected={answer?.choiceId === choice.id}
+                selected={
+                  question.type === 'multi_choice'
+                    ? Boolean(answer?.choiceIds?.includes(choice.id))
+                    : answer?.choiceId === choice.id
+                }
                 disabled={editingDisabled}
-                onClick={() => pick(choice.id)}
+                onClick={() => (question.type === 'multi_choice' ? toggleMulti(choice.id) : pick(choice.id))}
               />
             ))}
             <button
@@ -370,7 +430,7 @@ export function ClarificationWizard({
             >
               <Pencil aria-hidden="true" className="size-3.5 shrink-0 text-fg-subtle sm:ml-0.5" />
               <span className="min-w-0 flex-1 truncate">
-                {answer?.choiceId ? labels.clarifySupplement : labels.clarifyCustomLabel}
+                {hasSelection ? labels.clarifySupplement : labels.clarifyCustomLabel}
               </span>
               <ChevronRight
                 aria-hidden="true"
@@ -382,10 +442,10 @@ export function ClarificationWizard({
 
         {showCustom ? (
           <div className="space-y-1.5">
-            {question.type === 'single_choice' && answer?.choiceId ? (
+            {isChoiceQuestion && selectedLabels.length > 0 ? (
               <div className="flex items-center justify-between text-xs text-fg-muted">
                 <span className="truncate">
-                  {question.choices.find(c => c.id === answer.choiceId)?.label}
+                  {selectedLabels.join(', ')}
                 </span>
                 <button
                   type="button"
@@ -399,7 +459,7 @@ export function ClarificationWizard({
               </div>
             ) : null}
             <label htmlFor={textareaId} className="sr-only">
-              {answer?.choiceId ? labels.clarifySupplement : labels.clarifyCustomLabel}
+              {hasSelection ? labels.clarifySupplement : labels.clarifyCustomLabel}
             </label>
             <textarea
               ref={input}
@@ -407,7 +467,7 @@ export function ClarificationWizard({
               rows={2}
               disabled={editingDisabled}
               value={answer?.text ?? ''}
-              placeholder={answer?.choiceId ? labels.clarifySupplement : labels.clarifyPlaceholder}
+              placeholder={hasSelection ? labels.clarifySupplement : labels.clarifyPlaceholder}
               aria-invalid={tooLong}
               onChange={event => {
                 const nextText = event.target.value;
@@ -418,6 +478,7 @@ export function ClarificationWizard({
                     [question.id]: {
                       questionId: question.id,
                       ...(answer?.choiceId ? { choiceId: answer.choiceId } : {}),
+                      ...(answer?.choiceIds?.length ? { choiceIds: answer.choiceIds } : {}),
                       ...(nextText ? { text: nextText } : {}),
                     },
                   },
@@ -487,7 +548,7 @@ export function ClarificationWizard({
               {t.clarifyPrevious}
             </Button>
           ) : null}
-          {pending || submitError || localError || allAnswered || showCustom ? (
+          {pending || submitError || localError || allAnswered || showCustom || question.type === 'multi_choice' ? (
             !allAnswered && draft.index < questions.length - 1 && !pending ? (
               <Button
                 variant="primary"
@@ -511,6 +572,8 @@ export function ClarificationWizard({
                   </>
                 ) : pending ? (
                   t.clarifyRetrySubmission
+                ) : !isMulti && question.type === 'multi_choice' ? (
+                  labels.clarifySend
                 ) : (
                   t.clarifySubmitAll
                 )}

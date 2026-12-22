@@ -1,4 +1,3 @@
-import * as Dialog from '@radix-ui/react-dialog';
 import type { TaskPriority } from '@xopcai/gateway-contract';
 import { AlertCircle, ChevronDown, Plus, RotateCcw, Search, Target, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
@@ -12,7 +11,8 @@ import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { fetchProjects } from '@/features/projects/api';
-import { createTask, listTasks, type TaskListItem } from '@/features/tasks/home-api';
+import { CreateTaskDialog } from '@/features/tasks/create-task-dialog';
+import { listTasks, type TaskListItem } from '@/features/tasks/home-api';
 import { taskCopy } from '@/features/tasks/task-copy';
 import { TaskListRow } from '@/features/tasks/task-list-row';
 import { TasksSectionSwitcher } from '@/features/tasks/tasks-section-switcher';
@@ -22,7 +22,6 @@ import {
   type TaskPresentationStage,
 } from '@/features/tasks/task-status';
 import { cn } from '@/lib/cn';
-import { showActivity } from '@/stores/activity-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 
@@ -84,9 +83,6 @@ function TasksListSkeleton() {
   );
 }
 
-const modalInputClass =
-  'w-full rounded-lg border border-edge bg-surface-inset px-3 text-sm text-fg placeholder:text-fg-subtle transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:ring-1 focus-visible:ring-accent';
-
 export function TasksPage() {
   const language = useLocaleStore((state) => state.language);
   const zh = language === 'zh';
@@ -102,16 +98,6 @@ export function TasksPage() {
   const [priority, setPriority] = useState<TaskPriority | ''>('');
   const [collapsedGroups, setCollapsedGroups] = useState<Partial<Record<TaskGroupKey, boolean>>>({});
   const [createOpen, setCreateOpen] = useState(false);
-
-  // Create form state
-  const [newTitle, setNewTitle] = useState('');
-  const [newBody, setNewBody] = useState('');
-  const [newProjectId, setNewProjectId] = useState('');
-  const [newPriority, setNewPriority] = useState<TaskPriority>('normal');
-  const [newPhase, setNewPhase] = useState<'backlog' | 'ready'>('ready');
-  const [newAgentId, setNewAgentId] = useState('');
-  const [newCriteriaText, setNewCriteriaText] = useState('');
-  const [creating, setCreating] = useState(false);
 
   const { data, isLoading, isValidating, error, mutate, size, setSize } = useSWRInfinite(
     (index, previous: Awaited<ReturnType<typeof listTasks>> | null) => {
@@ -262,59 +248,6 @@ export function TasksPage() {
 
   const toggleGroup = (key: TaskGroupKey) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
-
-  const handleCreate = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const title = newTitle.trim();
-    if (!title || creating) return;
-    setCreating(true);
-    try {
-      const criteria = newCriteriaText
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean);
-      await createTask({
-        idempotencyKey: crypto.randomUUID(),
-        title,
-        ...(newBody.trim() ? { body: newBody.trim() } : {}),
-        ...(newProjectId ? { projectId: newProjectId } : {}),
-        ...(newAgentId ? { delegateAgentId: newAgentId } : {}),
-        priority: newPriority,
-        contract: {
-          objective: newBody.trim() || title,
-          expectedOutputs: [],
-          acceptanceCriteria: criteria,
-          constraints: [],
-          approvalRequired: [],
-          assumptions: [],
-          risks: [],
-          acceptancePolicy: criteria.length > 0 ? 'verified_then_review' : 'manual',
-          outputDestinations: [],
-        },
-        dependencies: [],
-        context: [],
-        authorityGrants: [],
-        activation: { mode: 'capture', phase: newPhase },
-      });
-      setNewTitle('');
-      setNewBody('');
-      setNewCriteriaText('');
-      setNewProjectId('');
-      setNewAgentId('');
-      setNewPriority('normal');
-      setNewPhase('ready');
-      setCreateOpen(false);
-      await mutate();
-      showActivity({ title: zh ? '任务已创建' : 'Task created', tone: 'success' });
-    } catch (cause) {
-      showActivity({
-        title: cause instanceof Error ? cause.message : (zh ? '创建任务失败' : 'Failed to create task'),
-        tone: 'error',
-      });
-    } finally {
-      setCreating(false);
-    }
   };
 
   const headerEnd = useMemo(() => (
@@ -541,140 +474,17 @@ export function TasksPage() {
         ) : null}
       </div>
 
-      {/* Create Task Dialog */}
-      <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[80] bg-scrim" />
-          <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-[90] flex h-[min(37rem,calc(100dvh-2rem))] w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-float focus:outline-none">
-            <div className="flex shrink-0 items-center justify-between border-b border-edge px-5 py-4">
-              <div>
-                <Dialog.Title className="text-base font-semibold text-fg">
-                  {zh ? '新建任务' : 'New task'}
-                </Dialog.Title>
-                <Dialog.Description className="sr-only">
-                  {zh ? '创建一个新任务并指定目标、项目和验收标准。' : 'Create a new task with objective, project, and acceptance criteria.'}
-                </Dialog.Description>
-              </div>
-              <Dialog.Close asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="size-8 p-0"
-                  aria-label={zh ? '关闭' : 'Close'}
-                >
-                  <X className="size-4" aria-hidden />
-                </Button>
-              </Dialog.Close>
-            </div>
-            <form onSubmit={(event) => void handleCreate(event)} className="flex min-h-0 flex-1 flex-col">
-              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-fg-muted" htmlFor="new-task-title">
-                    {zh ? '标题' : 'Title'}
-                  </label>
-                  <input
-                    id="new-task-title"
-                    required
-                    autoComplete="off"
-                    value={newTitle}
-                    onChange={(event) => setNewTitle(event.target.value)}
-                    placeholder={zh ? '要完成什么目标？' : 'What needs to get done?'}
-                    className={cn(modalInputClass, 'h-9')}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-fg-muted" htmlFor="new-task-body">
-                    {zh ? '说明与背景（可选）' : 'Details (optional)'}
-                  </label>
-                  <textarea
-                    id="new-task-body"
-                    rows={3}
-                    value={newBody}
-                    onChange={(event) => setNewBody(event.target.value)}
-                    placeholder={zh ? '补充上下文、交付要求或约束条件…' : 'Background, scope, or delivery notes…'}
-                    className={cn(modalInputClass, 'resize-y py-2')}
-                  />
-                </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <span className="mb-1.5 block text-xs font-medium text-fg-muted">{zh ? '初始阶段' : 'Initial stage'}</span>
-                    <Select
-                      value={newPhase}
-                      onChange={(event) => setNewPhase(event.target.value as 'backlog' | 'ready')}
-                      triggerClassName="h-9 w-full rounded-lg border border-edge bg-surface-inset px-2.5 text-sm text-fg"
-                    >
-                      <SelectOption value="ready">{zh ? '就绪（待开始）' : 'Ready'}</SelectOption>
-                      <SelectOption value="backlog">{zh ? '待规划' : 'Backlog'}</SelectOption>
-                    </Select>
-                  </div>
-                  <div>
-                    <span className="mb-1.5 block text-xs font-medium text-fg-muted">{copy.priority}</span>
-                    <Select
-                      value={newPriority}
-                      onChange={(event) => setNewPriority(event.target.value as TaskPriority)}
-                      triggerClassName="h-9 w-full rounded-lg border border-edge bg-surface-inset px-2.5 text-sm text-fg"
-                    >
-                      <SelectOption value="low">{copy.priorityLabels.low}</SelectOption>
-                      <SelectOption value="normal">{copy.priorityLabels.normal}</SelectOption>
-                      <SelectOption value="high">{copy.priorityLabels.high}</SelectOption>
-                      <SelectOption value="critical">{copy.priorityLabels.critical}</SelectOption>
-                    </Select>
-                  </div>
-                  <div>
-                    <span className="mb-1.5 block text-xs font-medium text-fg-muted">{zh ? '所属项目' : 'Project'}</span>
-                    <Select
-                      value={newProjectId}
-                      onChange={(event) => setNewProjectId(event.target.value)}
-                      triggerClassName="h-9 w-full rounded-lg border border-edge bg-surface-inset px-2.5 text-sm text-fg"
-                    >
-                      <SelectOption value="">{zh ? '无（独立任务）' : 'None (standalone)'}</SelectOption>
-                      {(projectsData?.items ?? []).map((project) => (
-                        <SelectOption key={project.id} value={project.id}>{project.name}</SelectOption>
-                      ))}
-                    </Select>
-                  </div>
-                  <div>
-                    <span className="mb-1.5 block text-xs font-medium text-fg-muted">{copy.executorLabel}</span>
-                    <Select
-                      value={newAgentId}
-                      onChange={(event) => setNewAgentId(event.target.value)}
-                      triggerClassName="h-9 w-full rounded-lg border border-edge bg-surface-inset px-2.5 text-sm text-fg"
-                    >
-                      <SelectOption value="">{copy.unassigned}</SelectOption>
-                      {(agentsData?.items ?? []).map((agent) => (
-                        <SelectOption key={agent.id} value={agent.id}>{agent.name || agent.id}</SelectOption>
-                      ))}
-                    </Select>
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-fg-muted" htmlFor="new-task-criteria">
-                    {zh ? '验收标准（每行一条，可选）' : 'Acceptance criteria (one per line, optional)'}
-                  </label>
-                  <textarea
-                    id="new-task-criteria"
-                    rows={3}
-                    value={newCriteriaText}
-                    onChange={(event) => setNewCriteriaText(event.target.value)}
-                    placeholder={zh ? '例如：\n输出结构化对比表格\n附带原始来源链接' : 'e.g.\nStructured comparison table\nIncludes source links'}
-                    className={cn(modalInputClass, 'resize-y py-2')}
-                  />
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center justify-end gap-2 border-t border-edge px-5 py-3.5">
-                <Dialog.Close asChild>
-                  <Button type="button" variant="ghost">
-                    {zh ? '取消' : 'Cancel'}
-                  </Button>
-                </Dialog.Close>
-                <Button type="submit" variant="primary" disabled={!newTitle.trim() || creating}>
-                  {creating ? (zh ? '创建中…' : 'Creating…') : (zh ? '创建任务' : 'Create task')}
-                </Button>
-              </div>
-            </form>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <CreateTaskDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        language={language}
+        projects={projectsData?.items ?? []}
+        agents={agentsData?.items ?? []}
+        defaultProjectId={projectId}
+        onCreated={async () => {
+          await mutate();
+        }}
+      />
     </div>
   );
 }

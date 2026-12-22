@@ -23,6 +23,14 @@ const QuestionSchema = Type.Union([
     choices: Type.Array(ChoiceSchema, { minItems: 2, maxItems: 10, description: 'Prefer 2–4 distinct choices. Do not include an "Other/Custom" choice; the UI provides custom input natively.' }),
     recommendedChoiceId: Type.Optional(Type.String()),
   }, { additionalProperties: false }),
+  Type.Object({
+    id: Type.String(),
+    header: Type.String({ description: 'Short 1–3 word topic tag (2–6 Chinese chars) for step navigation.' }),
+    question: Type.String({ description: 'One direct, concise question (<= 35 Chinese chars / <= 18 words). Do not repeat choices inside the question.' }),
+    type: Type.Literal('multi_choice'),
+    choices: Type.Array(ChoiceSchema, { minItems: 2, maxItems: 10, description: '2–10 non-exclusive choices the user can toggle together before submitting. Do not include an "Other/Custom" choice; the UI provides custom input natively.' }),
+    recommendedChoiceIds: Type.Optional(Type.Array(Type.String(), { minItems: 1, maxItems: 10 })),
+  }, { additionalProperties: false }),
 ]);
 
 const ClarifySchema = Type.Object({
@@ -100,7 +108,7 @@ export function createClarifyTool(deps: ClarifyToolDeps): AgentTool {
       '- When the user explicitly asks for an interactive comparison card, preference form, chart, or HTML preview — render the requested UI directly (marking estimated/illustrative fields clearly if needed) instead of blocking with clarify\n\n' +
       'WRITING & STRUCTURE RULES (strictly follow to minimize user reading effort):\n' +
       '- Keep each question to one crisp sentence (aim for <= 35 Chinese chars or <= 18 words); never repeat options inside the question\n' +
-      '- Use 2–4 distinct, mutually exclusive decision choices whenever possible (strategy, scope, tone, confirm/cancel); keep labels short (2–10 chars / 1–4 words)\n' +
+      '- Use 2–4 distinct, mutually exclusive decision choices for `single_choice`; use schemaVersion=2 `multi_choice` whenever the user should be able to pick multiple non-exclusive items at once (e.g. selecting data sources, sections, or targets); keep labels short (2–10 chars / 1–4 words)\n' +
       '- Never fabricate pseudo-choices that merely ask the user to type information (e.g. "Provide path" vs "Share scope"); when free-form input is needed, use a schemaVersion=2 `text` question and pair it with a separate `single_choice` question for real decision branches\n' +
       '- Add choice descriptions only when the label alone is ambiguous (<= 1 short phrase)\n' +
       '- Never include an "Other / Custom" choice — the UI natively provides custom input\n' +

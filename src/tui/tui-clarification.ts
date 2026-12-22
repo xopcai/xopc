@@ -67,6 +67,44 @@ export async function collectTuiClarification(
         const text = await dialogs.input(`${question.header}\n${question.question}`);
         if (text === undefined) return cancel;
         answers.push({ questionId: question.id, text });
+      } else if (question.type === 'multi_choice') {
+        const selectedIds = new Set<string>();
+        const doneLabel = 'Done (submit selected)';
+        const customLabel = 'Write an answer';
+        while (true) {
+          const labels = question.choices.map((choice, i) => {
+            const mark = selectedIds.has(choice.id) ? '[x]' : '[ ]';
+            const rec = question.recommendedChoiceIds?.includes(choice.id) ? ' (recommended)' : '';
+            return `${mark} ${i + 1}. ${choice.label}${rec}${choice.description ? ` — ${choice.description}` : ''}`;
+          });
+          const options = selectedIds.size > 0 ? [...labels, doneLabel, customLabel] : [...labels, customLabel];
+          const chosen = await dialogs.choose(`${question.header} (select multiple)\n${question.question}`, options);
+          if (!chosen) return cancel;
+          if (chosen === doneLabel) {
+            answers.push({
+              questionId: question.id,
+              choiceIds: question.choices.filter(c => selectedIds.has(c.id)).map(c => c.id),
+            });
+            break;
+          }
+          if (chosen === customLabel) {
+            const text = await dialogs.input(question.question);
+            if (text === undefined) return cancel;
+            const choiceIds = question.choices.filter(c => selectedIds.has(c.id)).map(c => c.id);
+            answers.push({
+              questionId: question.id,
+              ...(choiceIds.length ? { choiceIds } : {}),
+              text,
+            });
+            break;
+          }
+          const index = labels.indexOf(chosen);
+          if (index >= 0) {
+            const choiceId = question.choices[index]!.id;
+            if (selectedIds.has(choiceId)) selectedIds.delete(choiceId);
+            else selectedIds.add(choiceId);
+          }
+        }
       } else {
         const labels = question.choices.map((choice, i) => `${i + 1}. ${choice.label}${choice.id === question.recommendedChoiceId ? ' (recommended)' : ''}${choice.description ? ` — ${choice.description}` : ''}`);
         const chosen = await dialogs.choose(`${question.header}\n${question.question}`, [...labels, 'Write an answer']);

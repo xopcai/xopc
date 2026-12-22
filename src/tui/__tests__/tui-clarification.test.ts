@@ -39,6 +39,36 @@ describe('TUI structured clarification', () => {
     expect(response).toMatchObject({ schemaVersion: 2, answers: [{ questionId: 'direction', text: 'north' }, { questionId: 'style', choiceId: 'a' }] });
   });
 
+  it('collects multi_choice selections in TUI', async () => {
+    let step = 0;
+    const choose = vi.fn(async (_title: string, options: string[]) => {
+      step += 1;
+      if (step === 1) return options[0]; // toggle Calendar
+      if (step === 2) return options[2]; // toggle GitHub
+      return options[3]; // Done (submit selected)
+    });
+    const response = await collectTuiClarification({
+      ...question,
+      schemaVersion: 2,
+      choiceDetails: undefined,
+      questions: [{
+        id: 'sources',
+        header: 'Sources',
+        question: 'Select sources',
+        type: 'multi_choice',
+        choices: [
+          { id: 'calendar', label: 'Calendar' },
+          { id: 'notes', label: 'Notes' },
+          { id: 'github', label: 'GitHub' },
+        ],
+      }],
+    }, { choose, input: vi.fn() });
+    expect(response).toMatchObject({
+      schemaVersion: 2,
+      answers: [{ questionId: 'sources', choiceIds: ['calendar', 'github'] }],
+    });
+  });
+
   it('does not open an expired approval', async () => {
     const choose = vi.fn();
     await expect(collectTuiClarification({ ...question, expiresAt: 1 }, { choose, input: vi.fn() })).rejects.toThrow('expired');
