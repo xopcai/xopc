@@ -83,6 +83,17 @@ function LocationProbe() {
   return <output data-testid="location">{location.pathname}{location.search}</output>;
 }
 
+async function selectChatAction(row: Element, label: string) {
+  const trigger = row.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!;
+  await act(async () => {
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find((entry) => [...entry.children].some((child) => child.textContent?.trim() === label));
+  expect(item).toBeDefined();
+  await act(async () => item!.click());
+}
+
 describe('sidebar project collapse persistence, status bubbling, and archive', () => {
   it('defaults to expanding top 2 projects plus active project, persists collapse state, and bubbles unread status', async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -233,17 +244,7 @@ describe('sidebar project collapse persistence, status bubbling, and archive', (
     expect(container.querySelector('a[href="/chat/s1"]')).toBeNull();
 
     const row = container.querySelector('a[href="/chat/s-arch"]')!.parentElement!;
-    await act(async () => {
-      row.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!.click();
-    });
-    const unarchiveBtn = [...document.body.querySelectorAll('button')].find(
-      (btn) => btn.textContent?.trim() === 'Unarchive chat',
-    );
-    expect(unarchiveBtn).toBeDefined();
-    await act(async () => {
-      unarchiveBtn!.click();
-      await Promise.resolve();
-    });
+    await selectChatAction(row, 'Unarchive chat');
     expect(unarchiveSession).toHaveBeenCalledWith('s-arch');
   });
 
@@ -285,18 +286,7 @@ describe('sidebar project collapse persistence, status bubbling, and archive', (
     });
 
     const row = container.querySelector('a[href="/chat/s1"]')!.parentElement!;
-    await act(async () => {
-      row.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!.click();
-    });
-    const archiveButton = [...document.body.querySelectorAll('button')].find(
-      (btn) => btn.textContent?.trim() === 'Archive chat',
-    );
-    expect(archiveButton).toBeDefined();
-
-    await act(async () => {
-      archiveButton!.click();
-      await Promise.resolve();
-    });
+    await selectChatAction(row, 'Archive chat');
 
     expect(archiveSession).toHaveBeenCalledWith('s1');
     expect(container.querySelector('[data-testid="location"]')?.textContent).toBe('/chat/new?projectScope=none');
@@ -341,13 +331,15 @@ describe('sidebar project collapse persistence, status bubbling, and archive', (
     const row = () => container.querySelector('a[href="/chat/delete-target"]');
     const location = () => container.querySelector('[data-testid="location"]')?.textContent;
     const clickButton = async (label: string) => {
-      const button = [...document.body.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === label);
-      expect(button).toBeDefined();
-      await act(async () => button!.click());
+      const button = await vi.waitFor(() => {
+        const entry = [...document.body.querySelectorAll('button')].find((item) => item.textContent?.trim() === label);
+        expect(entry).toBeDefined();
+        return entry!;
+      });
+      await act(async () => button.click());
     };
     const confirmDeletion = async () => {
-      await act(async () => row()!.parentElement!.querySelector<HTMLButtonElement>('[aria-label="Chat actions"]')!.click());
-      await clickButton('Delete chat');
+      await selectChatAction(row()!.parentElement!, 'Delete chat');
       await clickButton('Delete');
     };
 

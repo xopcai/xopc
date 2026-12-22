@@ -7,6 +7,7 @@ import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  getPreview: vi.fn(),
   getRevision: vi.fn(),
   getFixGuidance: vi.fn(),
   promote: vi.fn(),
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/features/chat-previews/api', () => ({
+  getChatPreview: mocks.getPreview,
   getChatPreviewRevision: mocks.getRevision,
   getChatPreviewFixGuidance: mocks.getFixGuidance,
   promoteChatPreview: mocks.promote,
@@ -40,6 +42,7 @@ describe('InlineChatPreview', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    mocks.getPreview.mockResolvedValue({ status: 'active', openInSidepane: false });
     mocks.getRevision.mockResolvedValue({
       previewId: crypto.randomUUID(), sourceHash: 'a'.repeat(64), markup: '<main>Login</main>', styles: '', script: '', createdAt: 1,
     });

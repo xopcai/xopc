@@ -128,12 +128,11 @@ export function InlineChatPreview({
   const colorScheme = useThemeStore((s) => s.colorScheme);
   const height = mode === 'sidepane' ? Math.max(460, Math.min(820, preferredHeight)) : Math.min(720, Math.max(240, preferredHeight));
 
-  const recordQuery = useSWR(
+  const { data: previewRecord, mutate: mutatePreviewRecord } = useSWR(
     ['chat-preview-record', reference.id],
     () => getChatPreview(reference.id),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
-  const previewRecord = recordQuery.data;
   const isFinalized = previewRecord?.status === 'done';
 
   useEffect(() => {
@@ -200,7 +199,7 @@ export function InlineChatPreview({
         summary,
         data: data ?? latestStateRef.current ?? undefined,
       });
-      await recordQuery.mutate(updated, { revalidate: false });
+      await mutatePreviewRecord(updated, { revalidate: false });
       if (mode === 'sidepane' || activeDisplayMode === 'sidepane') {
         handleReturnInline();
       }
@@ -212,7 +211,7 @@ export function InlineChatPreview({
     } finally {
       setAction(null);
     }
-  }, [activeDisplayMode, handleReturnInline, mode, recordQuery, reference.id]);
+  }, [activeDisplayMode, handleReturnInline, mode, mutatePreviewRecord, reference.id]);
 
   const channel = useMemo(() => crypto.randomUUID(), [reloadKey, sourceHash, resolvedTheme, colorScheme]);
   const revisionQuery = useSWR(
@@ -262,7 +261,7 @@ export function InlineChatPreview({
           stateSaveTimerRef.current = window.setTimeout(() => {
             stateSaveTimerRef.current = null;
             void saveChatPreviewState(reference.id, message.state)
-              .then((updated) => recordQuery.mutate(updated, { revalidate: false }))
+              .then((updated) => mutatePreviewRecord(updated, { revalidate: false }))
               .catch(() => {
                 // Keep local state ref intact if background save fails transiently.
               });
@@ -316,7 +315,7 @@ export function InlineChatPreview({
       }
       detach();
     };
-  }, [channel, finalizePreview, mode, recordQuery, reference.id, srcDoc]);
+  }, [channel, finalizePreview, mode, mutatePreviewRecord, reference.id, srcDoc]);
 
   const retry = () => {
     setActionError(null);
