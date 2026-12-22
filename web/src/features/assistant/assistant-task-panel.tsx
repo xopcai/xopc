@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { CalendarClock, CircleCheck, Clock3, Compass, Files, ListTodo, Paperclip, Pencil, Plus, ShieldCheck } from 'lucide-react';
+import { CircleCheck, Clock3, Compass, Files, ListTodo, Paperclip, Pencil, Plus, ShieldCheck } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { Skeleton } from '@/components/ui/skeleton';
@@ -20,7 +20,6 @@ import {
 import {
   assistantFollowUpCreatePrompt,
   assistantFollowingStarterChips,
-  assistantScheduleCreatePrompt,
   assistantTaskCreatePrompt,
   assistantTaskStarterChips,
   handoffToAssistantChat,
@@ -32,6 +31,7 @@ import {
   usePendingAutonomyPromotions,
   useProactiveFocusRules,
 } from '../proactive/proactive-following';
+import { AssistantChatWatchesSection, useAssistantChatWatches } from './assistant-chat-watches';
 import { AssistantSchedules, useAssistantSchedules } from './assistant-schedules';
 import { formatAssistantTaskTime } from './assistant-task-time';
 import { AssistantAvatar } from './assistant-avatar';
@@ -160,6 +160,7 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
   const deliverablesVisible = tab === 'deliverables';
   const followingDataActive = visible && (followingVisible || followingVisited);
   const { data: schedulesData, error: schedulesError } = useAssistantSchedules(scope, visible);
+  const { schedules: chatWatches, error: chatWatchesError } = useAssistantChatWatches(scope, visible);
   const { data: focusRulesData, error: focusRulesError } = useProactiveFocusRules(followingDataActive && scope !== 'new');
   const { data: pendingPromotionsData } = usePendingAutonomyPromotions(visible && scope !== 'new');
   const { items: historyItems, error: historyError, loading, hasMore, loadMore, retry } = useAssistantWorkHistory(scope, data, tasksVisible);
@@ -219,16 +220,17 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
       || (following.oneShot?.length ?? 0) > 0
       || (following.recurring?.length ?? 0) > 0
     ),
-  ) || pendingPromotionsCount > 0;
+  ) || pendingPromotionsCount > 0 || chatWatches.length > 0;
   const followingBadgeCount = activeFollowingCount
     + pendingPromotionsCount
     + enabledSchedulesCount;
-  const followingLoaded = Boolean(following || schedulesData || focusRulesData);
+  const followingLoaded = Boolean(following || schedulesData || focusRulesData || chatWatches.length > 0);
   const followingEmpty = followingLoaded
     && !hasFollowingItems
     && schedules.length === 0
     && focusRules.length === 0
     && !schedulesError
+    && !chatWatchesError
     && !focusRulesError;
   const tabs = [
     { id: 'tasks', label: zh ? '任务' : 'Tasks', Icon: ListTodo, badge: taskAttentionCount },
@@ -354,22 +356,20 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
           className={createActionPillClass}
         >
           <Plus className="size-3.5 text-fg-muted" aria-hidden />
-          {zh ? '新增跟进' : 'New follow-up'}
+          {zh ? '新增跟进或定时' : 'New watch or schedule'}
         </button>
-        <button
-          type="button"
-          disabled={scope === 'new'}
-          onClick={() => handleChatPrompt(assistantScheduleCreatePrompt(zh))}
-          className={createActionPillClass}
+        <Link
+          to="/tasks/automations"
+          onClick={closePanel}
+          className="ml-auto inline-flex h-7 items-center rounded-full px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
-          <CalendarClock className="size-3.5 text-fg-muted" aria-hidden />
-          {zh ? '新增定时' : 'New schedule'}
-        </button>
+          {zh ? '全部管理' : 'Manage all'}
+        </Link>
       </div>
       {followingEmpty ? (
         <div className="space-y-3 px-2 py-6 text-center">
           <p className="text-sm text-fg-muted">
-            {zh ? '在对话里告诉 Ada 需要盯着的进展、定时提醒或关注主题。' : 'Tell Ada in chat what to keep watching, schedule, or follow up on.'}
+            {zh ? '在对话里告诉 Ada 需要盯着的进展、定时提醒或周期任务。' : 'Tell Ada in chat what to keep watching, schedule, or follow up on.'}
           </p>
           <div className="flex flex-col gap-1.5">
             {assistantFollowingStarterChips(zh).map(chip => (
@@ -387,8 +387,9 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
         </div>
       ) : (
         <div className="space-y-5">
-          <ProactiveFollowingSection scope={scope} visible={visible && followingVisible} zh={zh} onChatPrompt={handleChatPrompt} />
+          <AssistantChatWatchesSection scope={scope} visible={visible && followingVisible} zh={zh} hideWhenEmpty />
           <AssistantSchedules scope={scope} visible={visible && followingVisible} zh={zh} onChatPrompt={handleChatPrompt} hideWhenEmpty={followingEmpty} />
+          <ProactiveFollowingSection scope={scope} visible={visible && followingVisible} zh={zh} onChatPrompt={handleChatPrompt} />
           <ProactiveFocusRulesSection scope={scope} visible={visible && followingVisible} zh={zh} onChatPrompt={handleChatPrompt} hideWhenEmpty />
         </div>
       )}

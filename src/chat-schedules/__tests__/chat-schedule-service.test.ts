@@ -10,9 +10,11 @@ import { createChatScheduleTool } from '../../agent/tools/chat-schedule-tool.js'
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/connection.js';
 import { ensureSessionRecord } from '../../storage/sqlite/session-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
+import { TaskRepository } from '../../tasks/task-repository.js';
 import { buildChatScheduleSourceContext, ChatScheduleService } from '../service.js';
 import {
   createWatcherReadOnlyMcpGuard,
+  createWatcherWorkInspectTool,
   draftScheduleFromNaturalLanguageWithMeta,
   isWatcherReadOnlyMcpTool,
 } from '../watcher-runner.js';
@@ -727,5 +729,20 @@ describe('ChatScheduleService, Sidecar Watcher, and chat_schedule tool', () => {
 
     const filtered = service.listOverview({ projectId: 'proj-alpha' });
     expect(filtered.map((item) => item.id)).toEqual([activeSched.id]);
+  });
+
+  it('exposes read-only xopc task/project inspection to the Sidecar Watcher', async () => {
+    const task = new TaskRepository().create({
+      title: 'Release convergence rollout',
+      objective: 'Track release readiness',
+      priority: 'high',
+    });
+    const inspectTool = createWatcherWorkInspectTool();
+    const byId = await inspectTool.execute('wi-1', { taskId: task.id });
+    expect((byId.content[0] as { text: string }).text).toContain('Release convergence rollout');
+
+    const overview = await inspectTool.execute('wi-2', {});
+    expect((overview.content[0] as { text: string }).text).toContain('Active tasks:');
+    expect((overview.content[0] as { text: string }).text).toContain(task.id);
   });
 });

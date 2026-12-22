@@ -3,7 +3,6 @@ import type { MessageBundle } from '@/i18n/messages';
 
 import type { AutomationAction } from './automation-api';
 
-export type CreateMode = 'blank' | 'draft' | 'quick';
 export type AutomationFilter = 'all' | 'active' | 'paused' | 'completed' | 'running' | 'attention';
 export type AutomationOwnership = 'user' | 'system';
 export type AutomationSourceFilter = 'all' | AutomationAction['kind'];

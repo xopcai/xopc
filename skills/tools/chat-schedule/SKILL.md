@@ -1,34 +1,38 @@
 ---
 name: chat-schedule
-description: Guide the user to create, refine, pause, or stop a reliable sidecar watch or recurring follow-up attached to the current chat (e.g. watching PR review comments, fixing issues, and merging to dev once approved and green). Also supports `/watch` (alias `/schedule`).
+description: Guide the user to choose and configure either an in-chat sidecar Watch / follow-up (`chat_schedule`) or a standalone recurring Automation (`automation`), plus refine, pause, or stop watches. Supports `/watch` (alias `/schedule`).
 metadata:
   i18n:
     en:
-      name: "Chat Watch & Follow-up"
-      description: "Guide the user from natural language to a reliable sidecar Watcher (probe context, clarify ambiguous/high-risk gates, capture baseline cursor, and propose an editable confirmation card)."
+      name: "Watch & Scheduled Automation"
+      description: "Route natural-language monitoring, reminders, and recurring tasks cleanly to a chat Watch (`chat_schedule`) or standalone Automation (`automation`)."
     zh-CN:
-      name: "对话定时跟进"
-      description: "根据对话整理跟进条件并生成确认卡片，开启后定期在后台检查，有变化时才通知当前对话。"
+      name: "持续跟进与定时自动化"
+      description: "将自然语言的盯梢、提醒与周期任务统一引导为对话跟进（`chat_schedule`）或独立定时自动化（`automation`）。"
   xopc:
     emoji: "⏱"
     requires_tools:
       - chat_schedule
 ---
 
-# Chat Sidecar Watch & Scheduled Follow-up
+# Watch & Scheduled Automation
 
-Use this skill when the user wants to continuously watch an ongoing task attached to the **current conversation** (such as PR review comments + auto-fix + conditional merge, CI checks, deployment status, or issue updates), or wants to inspect, pause, resume, or stop the current chat's watch/schedule.
+Use this skill whenever the user asks to **watch/monitor something**, **set a reminder/follow-up**, or **run a recurring/scheduled job** — whether in a regular chat or with Personal Assistant.
 
-Do **not** use this skill for standalone global Automations that belong in `#/automations` (e.g. daily morning digests or webhook workflows independent of this conversation).
+## Choose the Right Primitive (Only 2 Primitives Exist)
 
-## Default to Sidecar Watch Mode (`mode: "watch"`)
+Never ask the user to learn internal engine names. Pick the right tool directly from their intent:
 
-Always default to **`mode: "watch"`** unless the user explicitly asks to send a fixed reminder directly into the chat on every tick regardless of external changes (`mode: "direct"`).
+1. **Continuous Watch / Chat Follow-up → `chat_schedule`** (default `mode: "watch"`):
+   - Use when the work is **monitoring changes**, **waiting for a condition**, or **following up inside this conversation** with a natural end condition (e.g., watching PR comments + CI + conditional merge, tracking a webpage/release/deployment/issue, checking on an active task/project until resolved, or a short-lived reminder in this thread).
+   - Runs a read-only sidecar Watcher with persisted JSON cursor (`watcherState`), stays silent when unchanged (`noop`), messages this chat only on actionable changes (`dispatch`), and stops itself once verified complete (`stop`).
+2. **Standalone Scheduled Automation → `automation`**:
+   - Use when the job is **independent of this conversation** and runs on a durable wall-clock schedule, one-off future time, or webhook/event trigger with its own run history and delivery policy (e.g., daily 8:30 morning briefing, weekly Friday review, monthly reflection, project health check, or channel/webhook-triggered automation).
+   - For `automation`: clarify only genuinely missing details (what to produce, exact cadence/wall-clock time + explicit IANA timezone, and target project/assistant if relevant). Confirm timing and action before creating unless already explicit; never silently convert a daily wall-clock schedule into a fixed interval, and never execute the job just because the user configured it.
 
-In **watch mode**, an isolated background Watcher periodically inspects data using read-only tools and compares against a persisted JSON cursor (`watcherState`):
-- Nothing actionable (`noop`): stays completely silent and never pollutes the main conversation.
-- Actionable change or satisfied branch (`dispatch`): sends a focused message into the main chat (skipping automatically if the main chat is busy, without advancing the cursor so nothing is lost).
-- Stop condition objectively verified (`stop`): closes itself automatically.
+## Sidecar Watch Workflow (`chat_schedule`)
+
+Default to **`mode: "watch"`** unless the user explicitly asks to send a fixed reminder directly into the chat on every tick regardless of external changes (`mode: "direct"`).
 
 ## Reliable 3-Step Workflow: Probe → Clarify → Propose
 

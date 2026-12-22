@@ -80,7 +80,7 @@ export function ChatComposerDock({
   composerProps: ComponentProps<typeof ChatComposer>;
 }) {
   const language = useLocaleStore((s) => s.language);
-  const scheduleEnabled = Boolean(!readOnly && !personal && !automationWorkspace && conversationId);
+  const scheduleEnabled = Boolean(!readOnly && !automationWorkspace && conversationId);
   const { data: scheduleState, mutate: mutateSchedule } = useChatSchedule(conversationId, scheduleEnabled);
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState<boolean | null>(null);
   const [scheduleDialogTab, setScheduleDialogTab] = useState<'config' | 'runs'>('config');

@@ -50,6 +50,48 @@ describe('AssistantTaskPanel 3-tab and chat-first Following flow', () => {
       if (target.includes('/clarification')) {
         return { ok: true, payload: { clarification: null } };
       }
+      if (target.includes('/api/sessions/conversation-1/schedules')) {
+        return {
+          ok: true,
+          payload: {
+            conversationId: 'conversation-1',
+            schedules: [
+              {
+                id: 'cs-watch-1',
+                conversationId: 'conversation-1',
+                mode: 'watch',
+                status: 'active',
+                prompt: 'Fix new PR review comments',
+                watchPrompt: 'Watch PR #418 for review comments',
+                schedule: { kind: 'interval', everyMs: 15 * 60_000 },
+                busyPolicy: 'skip',
+                runCount: 2,
+                consecutiveFailures: 0,
+                nextRunAtMs: Date.now() + 900_000,
+                createdAtMs: Date.now() - 3_600_000,
+                updatedAtMs: Date.now() - 60_000,
+              },
+            ],
+            drafts: [
+              {
+                id: 'cs-draft-1',
+                conversationId: 'conversation-1',
+                mode: 'watch',
+                status: 'draft',
+                prompt: 'Notify when release tag lands',
+                watchPrompt: 'Watch GitHub release tag v2.0',
+                schedule: { kind: 'interval', everyMs: 30 * 60_000 },
+                busyPolicy: 'skip',
+                runCount: 0,
+                consecutiveFailures: 0,
+                createdAtMs: Date.now() - 60_000,
+                updatedAtMs: Date.now() - 60_000,
+              },
+            ],
+            runs: [],
+          },
+        };
+      }
       if (target.includes('/api/assistant/schedules')) {
         return {
           ok: true,
@@ -185,31 +227,32 @@ describe('AssistantTaskPanel 3-tab and chat-first Following flow', () => {
       // Switch to Following tab.
       await act(async () => tabs[1].click());
       const followingPanel = container.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])');
+      expect(followingPanel?.textContent).toContain('Watch PR #418 for review comments');
+      expect(followingPanel?.textContent).toContain('Watch GitHub release tag v2.0');
+      expect(followingPanel?.querySelector('button[aria-label="开启跟进"]')).not.toBeNull();
       expect(followingPanel?.textContent).toContain('Release readiness');
       expect(followingPanel?.textContent).toContain('Daily briefing');
       expect(followingPanel?.textContent).toContain('Production deploys');
       expect(followingPanel?.textContent).toContain('Auto-prep weekly syncs');
 
-      // Clicking "+ 新增跟进" and "+ 新增定时" fills Ada composer with zero modal dialogs.
+      // Clicking unified "+ 新增跟进或定时" fills Ada composer with zero modal dialogs, and links to /tasks/automations.
       const newFollowBtn = [...followingPanel!.querySelectorAll<HTMLButtonElement>('button')]
-        .find(btn => btn.textContent?.includes('新增跟进'));
-      const newScheduleBtn = [...followingPanel!.querySelectorAll<HTMLButtonElement>('button')]
-        .find(btn => btn.textContent?.includes('新增定时'));
+        .find(btn => btn.textContent?.includes('新增跟进或定时'));
+      const manageAllLink = followingPanel!.querySelector<HTMLAnchorElement>('a[href="/tasks/automations"]');
+      expect(newFollowBtn).toBeDefined();
+      expect(manageAllLink).not.toBeNull();
       expect(newTaskBtn!.className).toBe(newFollowBtn!.className);
       expect(newTaskBtn!.parentElement?.className).toBe(newFollowBtn!.parentElement?.className);
       act(() => newFollowBtn!.click());
       const followFill = fills.at(-1);
       expect(followFill?.text).toBe('帮我持续跟进一下「」，有进展或到时间再提醒我');
       expect(followFill?.caretOffset).toBe('帮我持续跟进一下「'.length);
-      act(() => newScheduleBtn!.click());
-      expect(fills.at(-1)?.text).toContain('帮我设一个自动化');
-      expect(fills.at(-1)?.caretOffset).toBeUndefined();
       expect(document.querySelector('[role="dialog"]')).toBeNull();
 
       // Clicking "在对话里调整" on schedule fills composer with schedule name context.
       const adjustScheduleButtons = [...followingPanel!.querySelectorAll<HTMLButtonElement>('button[aria-label="在对话里调整"]')];
       expect(adjustScheduleButtons.length).toBeGreaterThanOrEqual(2);
-      act(() => adjustScheduleButtons[1].click());
+      act(() => adjustScheduleButtons[0].click());
       expect(fills.at(-1)?.text).toContain('Daily briefing');
     } finally {
       window.removeEventListener(FILL_CHAT_COMPOSER_EVENT, onFill);

@@ -10,7 +10,6 @@ import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useGatewayStore } from '@/stores/gateway-store';
-import { ProactiveMatterDialog } from './proactive-matter-dialog';
 import { formatOneShotFollowUpStatus, OneShotFollowUpDialog } from './one-shot-follow-up';
 import {
   assistantFocusRuleCreatePrompt,
@@ -181,7 +180,6 @@ export function ProactiveFollowingSection({
   const { data, error, mutate } = useProactiveFollowing(enabled);
   const { data: promotions, mutate: mutatePromotions } = usePendingAutonomyPromotions(enabled);
   const [openOneShotId, setOpenOneShotId] = useState<string | null>(null);
-  const [openMatter, setOpenMatter] = useState<ProactiveMatterItem | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const matters = Array.isArray(data?.matters) ? data.matters : [];
@@ -199,6 +197,18 @@ export function ProactiveFollowingSection({
     );
   }
   if (!hasItems && !error) return null;
+
+  const deleteLegacyMatter = async (matterId: string) => {
+    setBusyId(matterId);
+    try {
+      await fetchJson(apiUrl(`/api/proactivity/matters/${encodeURIComponent(matterId)}`), {
+        method: 'DELETE',
+      });
+      await mutate();
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const updateRecurring = async (item: ProactiveRecurringFollowingItem, status: 'active' | 'paused' | 'completed') => {
     setBusyId(item.id);
@@ -279,58 +289,36 @@ export function ProactiveFollowingSection({
           </li>
         ))}
 
-        {matters.map(matter => {
-          const dotTone = matter.lastError
-            ? 'bg-warning'
-            : matter.status === 'waiting_user'
-              ? 'bg-warning'
-              : matter.status === 'paused'
-                ? 'bg-fg-subtle'
-                : 'bg-accent';
-          return (
-            <li key={matter.id}>
-              <button
-                type="button"
-                onClick={() => setOpenMatter(matter)}
-                className="flex w-full min-w-0 items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-              >
-                <span className="mt-0.5 grid size-5 shrink-0 place-items-center text-fg-muted" aria-hidden>
-                  {matter.lastError
-                    ? <AlertTriangle className="size-4 text-warning" strokeWidth={1.7} />
-                    : <Compass className="size-4" strokeWidth={1.7} />}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm leading-5 font-medium text-fg" title={matter.title}>
-                    {matter.title}
-                  </span>
-                  <span className="block truncate text-xs leading-5 text-fg-muted" title={matter.lastSummary}>
-                    {matter.lastSummary}
-                  </span>
-                  <span className="flex items-center gap-1.5 text-[11px] leading-4 text-fg-subtle">
-                    <span className={cn('size-1.5 shrink-0 rounded-full', dotTone)} aria-hidden />
-                    <span className="truncate">
-                      {matter.status === 'waiting_user'
-                        ? (zh ? '待你拍板' : 'Needs decision')
-                        : matter.status === 'paused'
-                          ? (zh ? '已暂停' : 'Paused')
-                          : matter.nextCheckAt
-                            ? (zh ? `下次检查 ${formatAssistantScheduleTime(matter.nextCheckAt, zh)}` : `Next ${formatAssistantScheduleTime(matter.nextCheckAt, zh)}`)
-                            : (zh ? '持续跟进中' : 'Following')}
-                    </span>
-                    {matter.bindings.length > 0 ? (
-                      <>
-                        <span aria-hidden>·</span>
-                        <span className="shrink-0">
-                          {zh ? `${matter.bindings.length} 个来源` : `${matter.bindings.length} sources`}
-                        </span>
-                      </>
-                    ) : null}
-                  </span>
-                </span>
-              </button>
-            </li>
-          );
-        })}
+        {matters.map(matter => (
+          <li key={matter.id} className="flex min-w-0 items-start gap-2 rounded-xl px-2 py-2 transition-colors hover:bg-surface-hover">
+            <span className="mt-0.5 grid size-5 shrink-0 place-items-center text-fg-muted" aria-hidden>
+              {matter.lastError
+                ? <AlertTriangle className="size-4 text-warning" strokeWidth={1.7} />
+                : <Compass className="size-4" strokeWidth={1.7} />}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm leading-5 font-medium text-fg" title={matter.title}>
+                {matter.title}
+              </p>
+              <p className="truncate text-xs leading-5 text-fg-muted" title={matter.lastSummary}>
+                {matter.lastSummary}
+              </p>
+              <p className="text-[11px] leading-4 text-fg-subtle">
+                {zh ? '历史跟进项 · 可直接结束清理' : 'Legacy follow-up · safe to dismiss'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busyId === matter.id}
+              onClick={() => void deleteLegacyMatter(matter.id)}
+              title={zh ? '结束并移除' : 'Dismiss'}
+              aria-label={zh ? '结束并移除' : 'Dismiss'}
+              className="grid size-7 shrink-0 place-items-center rounded-lg text-fg-muted hover:bg-surface-active hover:text-danger disabled:opacity-50"
+            >
+              <Trash2 className="size-3.5" aria-hidden />
+            </button>
+          </li>
+        ))}
 
         {oneShot.map(item => (
           <li key={item.followUpId}>
@@ -422,23 +410,6 @@ export function ProactiveFollowingSection({
           </li>
         ))}
       </ul>
-
-      {openMatter ? (
-        <ProactiveMatterDialog
-          matter={matters.find(m => m.id === openMatter.id) ?? openMatter}
-          zh={zh}
-          open
-          onOpenChange={open => { if (!open) setOpenMatter(null); }}
-          onUpdated={next => {
-            setOpenMatter(next);
-            void mutate();
-          }}
-          onDeleted={() => {
-            setOpenMatter(null);
-            void mutate();
-          }}
-        />
-      ) : null}
 
       {openOneShotId ? (
         <OneShotFollowUpDialog

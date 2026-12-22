@@ -28,7 +28,9 @@ import {
   createListDirTool,
   createReadFileTool,
   createWebFetchTool,
+  createWebSearchTool,
 } from '../agent/tools/index.js';
+import { readProjectSnapshot, readTaskSnapshot } from '../proactive-hub/context-probe.js';
 import { resolveProviderApiKeySync } from '../auth/sync-provider-auth.js';
 import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import { extractProfileAgentId, resolveEffectiveAgentProfileForSession } from '../config/agent-profile.js';
@@ -38,7 +40,7 @@ import { createExtensionAwareStreamFn } from '../providers/extension-stream-brid
 import { getApiKeySync, resolveModel } from '../providers/index.js';
 import { withModelUsageOrigin } from '../providers/model-usage.js';
 import { effectiveWorkspacePathForSession } from '../session/session-workspace.js';
-import { getSessionConfig, loadCompactionSourceSnapshot } from '../storage/sqlite/index.js';
+import { getSessionConfig, getSqliteDatabase, isXopcDatabaseOpen, loadCompactionSourceSnapshot } from '../storage/sqlite/index.js';
 import { trackAiUsageStream } from '../usage/recorder.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -336,9 +338,86 @@ export function composeWatchedDispatchContent(
   return `${base}\n\n---\n${detail}`;
 }
 
+const InspectXopcWorkSchema = Type.Object({
+  taskId: Type.Optional(Type.String({ description: 'Inspect a specific xopc Task status, active waits, and latest run receipt.' })),
+  projectId: Type.Optional(Type.String({ description: 'Inspect a specific xopc Project status, health, and top open tasks.' })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 10, description: 'Max active tasks/projects to list when no ID is given (default 5).' })),
+});
+
+/** Read-only xopc task/project snapshot tool for the Sidecar Watcher. */
+export function createWatcherWorkInspectTool(): AgentTool<typeof InspectXopcWorkSchema, Record<string, unknown>> {
+  return {
+    name: 'inspect_xopc_work',
+    label: 'Inspect xopc Work',
+    description: 'Read-only inspection of xopc Tasks and Projects (status, active waits, latest receipt, or open project tasks).',
+    parameters: InspectXopcWorkSchema,
+    async execute(_id, raw) {
+      if (!isXopcDatabaseOpen()) {
+        return {
+          content: [{ type: 'text', text: 'xopc workspace database is not open.' }],
+          details: { ok: false },
+        };
+      }
+      const input = raw as { taskId?: string; projectId?: string; limit?: number };
+      const limit = Math.min(10, Math.max(1, Math.trunc(input.limit ?? 5)));
+      const lines: string[] = [];
+
+      try {
+        if (input.taskId?.trim()) {
+          const snap = readTaskSnapshot(input.taskId.trim());
+          lines.push(snap ? snap.excerpt : `Task not found or redacted: ${input.taskId.trim()}`);
+        }
+        if (input.projectId?.trim()) {
+          const snap = readProjectSnapshot(input.projectId.trim());
+          lines.push(snap ? snap.excerpt : `Project not found or redacted: ${input.projectId.trim()}`);
+        }
+        if (!input.taskId?.trim() && !input.projectId?.trim()) {
+          const db = getSqliteDatabase();
+          const tasks = db.prepare(`
+            SELECT task_id, title, phase, priority, updated_at
+            FROM tasks WHERE phase != 'closed'
+            ORDER BY updated_at DESC LIMIT ?
+          `).all(limit) as Array<{ task_id: string; title: string; phase: string; priority: string; updated_at: number }>;
+          const projects = db.prepare(`
+            SELECT project_id, name, status, health, updated_at
+            FROM projects WHERE status = 'active'
+            ORDER BY updated_at DESC LIMIT ?
+          `).all(limit) as Array<{ project_id: string; name: string; status: string; health: string; updated_at: number }>;
+
+          if (tasks.length > 0) {
+            lines.push('Active tasks:');
+            for (const task of tasks) {
+              const snap = readTaskSnapshot(task.task_id);
+              lines.push(`- ${task.task_id}: ${snap ? snap.excerpt : `${task.title} [${task.phase}/${task.priority}]`}`);
+            }
+          }
+          if (projects.length > 0) {
+            lines.push('Active projects:');
+            for (const project of projects) {
+              const snap = readProjectSnapshot(project.project_id);
+              lines.push(`- ${project.project_id}: ${snap ? snap.excerpt : `${project.name} [${project.status}/${project.health}]`}`);
+            }
+          }
+          if (lines.length === 0) lines.push('No active xopc tasks or projects.');
+        }
+
+        return {
+          content: [{ type: 'text', text: lines.join('\n') }],
+          details: { ok: true },
+        };
+      } catch (err) {
+        return {
+          content: [{ type: 'text', text: `Failed to inspect xopc work: ${err instanceof Error ? err.message : String(err)}` }],
+          details: { ok: false },
+        };
+      }
+    },
+  };
+}
+
 const WATCHER_SYSTEM_PROMPT = [
   'You are an isolated sidecar Watcher attached to a user chat conversation.',
-  'Your ONLY job is to inspect the latest external/workspace state using read-only tools, compare it against `<previous_watch_state>`, and decide ONE outcome by calling `report_watch_result`:',
+  'Your ONLY job is to inspect the latest external/workspace/web/xopc state using read-only tools (local files/git, `web_fetch`, `web_search`, `inspect_xopc_work`, and read-only MCP tools), compare it against `<previous_watch_state>`, and decide ONE outcome by calling `report_watch_result`:',
   '- `noop`: No new actionable changes since the last check (do NOT wake the main chat).',
   '- `dispatch`: New actionable changes (or an explicitly satisfied conditional action branch) require the main chat to act. Provide concise, structured findings in `dispatchMessage`.',
   '- `stop`: Objective facts/tool outputs confirm the user stop condition is satisfied (include `reason` and `evidence`).',
@@ -399,6 +478,7 @@ export async function runSidecarWatcherCheck(params: {
 
   const tools: AgentTool<any, any>[] = [
     reportTool,
+    createWatcherWorkInspectTool(),
     createExecCommandTool(workspace, {
       getConversationId: () => schedule.conversationId,
     }),
@@ -407,6 +487,7 @@ export async function runSidecarWatcherCheck(params: {
     createFindTool(workspace),
     createListDirTool(workspace),
     createWebFetchTool(() => getConfig()),
+    createWebSearchTool(() => getConfig()),
   ];
 
   const conversationSnippet = readRecentConversationSnippet(schedule.conversationId, 6);

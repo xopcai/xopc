@@ -11,6 +11,7 @@ import { useDeadlineReached } from '@/lib/use-deadline-reached';
 import { apiUrl } from '@/lib/url';
 import { useGatewayStore } from '@/stores/gateway-store';
 import type { AssistantAvatarActivity } from './assistant-avatar';
+import { useAssistantChatWatches } from './assistant-chat-watches';
 import { useProactiveFollowing } from '../proactive/proactive-following';
 
 export type AssistantWorkItem = {
@@ -163,13 +164,14 @@ export function useAssistantWorkOverview(conversationId: string | undefined, zh:
   const { data: work, mutate: refreshWork, error: workError } = usePersonalWork(conversationId);
   const { data: prompt, mutate: refreshPrompt, error: promptError } = useAssistantPrompt(conversationId);
   const { data: following } = useProactiveFollowing(Boolean(conversationId));
+  const { activeCount: activeChatWatchCount } = useAssistantChatWatches(conversationId, Boolean(conversationId));
   const current = work?.current ?? [];
   const pending = current.filter(needsAssistantWorkAttention);
   const promptExpired = useDeadlineReached(prompt?.expiresAt);
   const taskAttentionCount = pending.length + Number(!promptExpired && isOpenAssistantPrompt(prompt) && !pending.some(item => item.prompt?.id === prompt.id))
     + (work?.inboxPendingCount ?? 0);
   const waitingMatterCount = typeof following?.waitingMatterCount === 'number' ? following.waitingMatterCount : 0;
-  const activeFollowingCount = typeof following?.activeCount === 'number' ? following.activeCount : 0;
+  const activeFollowingCount = (typeof following?.activeCount === 'number' ? following.activeCount : 0) + activeChatWatchCount;
   const followingAttentionCount = waitingMatterCount;
   const attentionCount = taskAttentionCount + followingAttentionCount;
   const running = current.filter(item => item.operationalState === 'running' || item.operationalState === 'verifying');

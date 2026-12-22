@@ -159,15 +159,10 @@ export function registerProactivityRoutes(app: Hono, deps: AuthenticatedRouteDep
   app.post('/api/proactivity/matters/:matterId/check', deps.strictRateLimitMiddleware, async c => {
     const ownerId = owner(c);
     if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    const matterId = c.req.param('matterId');
-    const investigator = deps.service.matterInvestigatorInstance;
-    if (!investigator) return c.json({ ok: false, error: 'Matter investigator is unavailable' }, 503);
-    try {
-      const updated = await investigator.checkNow(matterId, ownerId);
-      return c.json({ ok: true, payload: updated });
-    } catch (error) {
-      return c.json({ ok: false, error: error instanceof Error ? error.message : 'Matter check failed' }, 409);
-    }
+    return c.json({
+      ok: false,
+      error: 'Legacy follow-up matter polling is retired; use Chat Watches (/api/sessions/:conversationId/schedules) instead.',
+    }, 410);
   });
 
   app.delete('/api/proactivity/matters/:matterId', deps.strictRateLimitMiddleware, c => {

@@ -31,7 +31,6 @@ import { getAssistant, resolveAssistantOwnerId } from '../../assistant/repositor
 import {
   collectReadOnlyInvestigationContext,
   collectSignalReadOnlyContext,
-  MatterInvestigatorService,
   ProactiveHubService,
   type ProactiveItem,
 } from '../../proactive-hub/index.js';
@@ -94,7 +93,6 @@ export interface GatewayProactiveAutomationDeps {
 export class GatewayProactiveAutomationCoordinator {
   readonly personalProactivity: ProactivityService;
   readonly proactiveHub: ProactiveHubService;
-  readonly matterInvestigator: MatterInvestigatorService;
 
   private connectorSupervisor: ConnectorSupervisor | null = null;
   private connectorLearningCoordinator: ConnectorLearningCoordinator | null = null;
@@ -228,15 +226,6 @@ export class GatewayProactiveAutomationCoordinator {
           summary: created.model.task.title,
           executedAt: Date.now(),
         };
-      },
-    });
-
-    this.matterInvestigator = new MatterInvestigatorService({
-      getConfig: () => this.deps.getConfig(),
-      isConversationAvailable,
-      onPublishEvent: (type, payload) => this.deps.emit(type, payload),
-      onChatMessageDelivered: (conversationId, outreachId) => {
-        this.deps.emit('session.transcript_updated', { key: conversationId, outreachId });
       },
     });
   }
@@ -384,9 +373,6 @@ export class GatewayProactiveAutomationCoordinator {
     runId: string;
   }): { summary: string } {
     if (input.capability === 'proactivity.tick') {
-      void this.matterInvestigator.scanDue().catch((err) => {
-        log.debug({ err, phase: 'matter_scan' }, 'Deferred matter investigation scan');
-      });
       this.personalProactivity.tick();
       this.proactiveHub.tick();
       return { summary: 'Personal attention and proactive hub checks queued' };
@@ -531,7 +517,6 @@ export class GatewayProactiveAutomationCoordinator {
     } else {
       this.proactiveHub.ingestEvent(event);
     }
-    this.matterInvestigator.wakeByEvent(event);
     if (event.source === 'local_apps') this.deps.emit(event.type, event.payload);
     if (
       event.type === 'note.created'

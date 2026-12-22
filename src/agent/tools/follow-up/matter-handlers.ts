@@ -259,15 +259,14 @@ export async function handleUnifiedCheck(params: {
     };
   }
   if (resolved.matter) {
-    const investigator = deps.getMatterInvestigator?.();
-    const checked = investigator
-      ? await investigator.checkNow(resolved.matter.id, ownerId)
-      : resolved.matter;
+    const checked = resolved.matter;
     return {
       content: [{
         type: 'text' as const,
         text: JSON.stringify({
-          checked: Boolean(investigator),
+          checked: false,
+          retired: true,
+          useTool: 'chat_schedule',
           matterId: checked.id,
           title: checked.title,
           status: checked.status,
@@ -276,6 +275,7 @@ export async function handleUnifiedCheck(params: {
           nextCheckAt: checked.nextCheckAt,
           lastError: checked.lastError,
           recentProgress: checked.progressLog.slice(0, 4),
+          message: 'Legacy Matter live polling is retired. Use `chat_schedule` for active monitoring or `follow_up(command="stop")` to close this legacy item.',
         }),
       }],
       details: { matter: checked },

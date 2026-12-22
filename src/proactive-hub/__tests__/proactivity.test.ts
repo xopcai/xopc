@@ -293,25 +293,30 @@ describe('Personal proactive participation', () => {
     expect(getProactivitySettings(ownerId).mode).toBe('off');
     await expect(tool.execute('settings-on', { command: 'settings', mode: 'balanced' })).rejects.toThrow('explicit');
   });
-  it('saves the reported user request and corrects a model timestamp outside tomorrow afternoon', async () => {
+  it('redirects recurring follow_up creation to chat_schedule without saving legacy attention threads', async () => {
     const observedAt = Date.parse('2026-10-09T19:38:00+08:00');
     vi.spyOn(Date, 'now').mockReturnValue(observedAt);
     try {
       appendTranscriptEntry(conversationId, { role: 'user', content: '我们继续讨论 personal agent 的主动联系方案。明天下午再检查一下，如果有值得补充的建议，主动在这里告诉我。', timestamp: observedAt });
       const tool = createFollowUpTool({ getConversationId: () => conversationId, getConfig: () => config });
       const result = await tool.execute('follow', { command: 'follow', subject: '主动联系方案', nextCheckAt: 1791588000000 });
-      const saved = JSON.parse((result.content[0] as { text: string }).text);
-      expect(saved).toMatchObject({ status: 'active', timezone: 'Asia/Shanghai', nextCheckLocal: '2026-10-10 15:00', nextCheckAt: Date.parse('2026-10-10T15:00:00+08:00') });
-      expect(getAttention(saved.id, ownerId)?.authority).toBe('user_explicit');
+      const payload = JSON.parse((result.content[0] as { text: string }).text);
+      expect(payload).toMatchObject({ saved: false, redirected: true, useTool: 'chat_schedule' });
+      expect(getSqliteDatabase().prepare("SELECT COUNT(*) AS n FROM proactive_attention_threads WHERE subject = '主动联系方案'").get()!.n).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
-  it('saves a local check time and does not save negated requests', async () => {
+  it('redirects local-time recurring follow_up calls and never persists negated requests', async () => {
     const tool = createFollowUpTool({ getConversationId: () => conversationId, getConfig: () => config });
     const local = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10) + 'T15:00';
     const result = await tool.execute('follow', { command: 'follow', subject: '用户要求的跟进', nextCheckLocal: local });
-    expect(JSON.parse((result.content[0] as { text: string }).text).nextCheckLocal).toBe(local.replace('T', ' '));
+    expect(JSON.parse((result.content[0] as { text: string }).text)).toMatchObject({
+      saved: false,
+      redirected: true,
+      useTool: 'chat_schedule',
+    });
     appendTranscriptEntry(conversationId, { role: 'user', content: '不要跟进这个新话题' });
-    await expect(tool.execute('follow', { command: 'follow', subject: '拒绝的主题' })).rejects.toThrow('explicit user request');
+    const negated = await tool.execute('follow', { command: 'follow', subject: '拒绝的主题' });
+    expect(JSON.parse((negated.content[0] as { text: string }).text)).toMatchObject({ saved: false, redirected: true });
     expect(getSqliteDatabase().prepare("SELECT COUNT(*) AS n FROM proactive_attention_threads WHERE subject = '拒绝的主题'").get()!.n).toBe(0);
   });
   it('queries current attention and settings on demand after changes', async () => {

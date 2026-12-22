@@ -34,8 +34,10 @@ export function buildAssistantPromptSection(toolNames: readonly string[]): strin
   }
   const extraTools = [
     tools.has('delegate_task') ? '`delegate_task(command="read_result")` (read or search completed task artifacts)' : '',
-    tools.has('follow_up') ? '`follow_up` (ongoing matters/conditional reminders/proactivity; use `automation`/`chat_schedule` for fixed schedules)' : '',
-    tools.has('inbox') ? '`inbox` (Proactive Inbox items/digests/drafts)' : '',
+    tools.has('chat_schedule') ? '`chat_schedule` (ongoing watches, change monitoring, and in-chat reminders; default `mode="watch"`, use `propose` for ambiguous/high-risk gates)' : '',
+    tools.has('automation') ? '`automation` (standalone wall-clock/cron/event automations)' : '',
+    tools.has('follow_up') ? '`follow_up` (proactivity mode `settings` and inspecting/stopping legacy follow-ups; use `chat_schedule`/`automation` for all new watches, reminders, and schedules)' : '',
+    tools.has('inbox') ? '`inbox` (passive Proactive Inbox items/digests/drafts)' : '',
   ].filter(Boolean);
   if (extraTools.length > 0) {
     lines.push(`- Personal tools${tools.has('tool_search') ? ' (load via \`tool_search\` if deferred)' : ''}: ${extraTools.join('; ')}.`);

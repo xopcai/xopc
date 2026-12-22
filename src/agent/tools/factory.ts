@@ -165,7 +165,6 @@ export interface ToolFactoryDeps {
   getChatScheduleService?: () => import('../../chat-schedules/index.js').ChatScheduleService | undefined;
   getCalendarService?: () => import('../../calendar/index.js').CalendarService | undefined;
   getProactiveHubService?: () => import('../../proactive-hub/triage-service.js').ProactiveHubService | undefined;
-  getMatterInvestigator?: () => import('../../proactive-hub/matter-investigator.js').MatterInvestigatorService | undefined;
   onMatterMutated?: (info: { matterId: string; kind: 'created' | 'updated' | 'resolved' }) => void;
   canConfigureEndpoint?: (endpointId: string) => boolean;
   deliverOutbound?: (msg: import('../../infra/bus/index.js').OutboundMessage) => Promise<void>;
@@ -796,7 +795,6 @@ export class AgentToolsFactory {
               createFollowUpTool({
                 getConversationId: () => this.deps.getCurrentContext()?.conversationId,
                 getConfig: () => this.deps.getConfig?.(),
-                getMatterInvestigator: this.deps.getMatterInvestigator,
                 onMatterMutated: this.deps.onMatterMutated,
               }),
               ...(this.deps.getProactiveHubService ? [createInboxTool({
