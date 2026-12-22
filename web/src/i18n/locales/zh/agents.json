@@ -116,11 +116,11 @@
     "editorCacheLifetimeLong": "长期",
     "builtInAgents": {
       "assistant": {
-        "name": "通用智能体",
+        "name": "通用助手",
         "description": "解答常见问题，协助处理日常事务。"
       },
       "coding": {
-        "name": "编程智能体",
+        "name": "编程助手",
         "description": "编写、调试、重构和测试软件。"
       }
     },

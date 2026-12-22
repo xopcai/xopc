@@ -43,7 +43,7 @@ describe('starter Agent defaults', () => {
     expect(catalog.get('coder')).toMatchObject({
       enabled: true,
       provisioningState: 'ready',
-      profile: { name: 'Coding Expert' },
+      profile: { name: 'Coder' },
       specialistProfile: {
         domains: ['software', 'code', 'engineering'],
       },
@@ -62,7 +62,7 @@ describe('starter Agent defaults', () => {
     expect(catalog.get('data-analyst')).toBeNull();
     expect(catalog.get('creative')).toBeNull();
     expect(readFileSync(join(resolveAgentProfileDir('main'), 'SOUL.md'), 'utf8'))
-      .toContain('Smart Assistant');
+      .toContain('Assistant');
     expect(ensureStarterAgentsInitialized().changed).toBe(false);
   });
 

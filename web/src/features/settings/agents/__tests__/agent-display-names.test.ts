@@ -8,8 +8,8 @@ import { messages } from '@/i18n/messages';
 
 describe('agent display names', () => {
   it.each([
-    { id: 'main', name: 'Smart Assistant', description: 'General-purpose personal assistant.' },
-    { id: 'coder', name: 'Coding Expert', description: 'Software engineering agent for repository understanding, implementation, debugging, refactoring, tests, and review.' },
+    { id: 'main', name: 'Assistant', description: 'General-purpose personal assistant.' },
+    { id: 'coder', name: 'Coder', description: 'Software engineering agent for repository understanding, implementation, debugging, refactoring, tests, and review.' },
   ])('covers the shipped $id name and description in both locales', (agent) => {
     const profile = agent;
     const en = messages('en').agentsSettings;
@@ -29,8 +29,8 @@ describe('agent display names', () => {
     const en = messages('en').agentsSettings;
     const zh = messages('zh').agentsSettings;
     const agents = [
-      ['main', 'General agent', '通用智能体'],
-      ['coder', 'Coding agent', '编程智能体'],
+      ['main', 'Assistant', '通用助手'],
+      ['coder', 'Coder', '编程助手'],
     ] as const;
 
     for (const [id, enName, zhName] of agents) {
@@ -42,8 +42,10 @@ describe('agent display names', () => {
   it('recognizes legacy seeded names and descriptions', () => {
     const zh = messages('zh').agentsSettings;
 
-    expect(agentListDisplayName({ id: 'main', name: 'Main' }, zh)).toBe('通用智能体');
-    expect(agentListDisplayName({ id: 'coder', name: 'Coder' }, zh)).toBe('编程智能体');
+    expect(agentListDisplayName({ id: 'main', name: 'Main' }, zh)).toBe('通用助手');
+    expect(agentListDisplayName({ id: 'main', name: 'Smart Assistant' }, zh)).toBe('通用助手');
+    expect(agentListDisplayName({ id: 'coder', name: 'Coder' }, zh)).toBe('编程助手');
+    expect(agentListDisplayName({ id: 'coder', name: 'Coding Expert' }, zh)).toBe('编程助手');
     expect(
       agentListDisplayDescription(
         {

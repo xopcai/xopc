@@ -12,7 +12,7 @@
     {"name":"agent_builtin_conductor_description","value":"协调多位专家，并向你汇报进展。"},
     {"name":"agent_builtin_task_router_name","value":"任务调度员"},
     {"name":"agent_builtin_task_router_description","value":"为委派的任务选择合适的专家。"},
-    {"name":"agent_builtin_coding_name","value":"编程专家"},
+    {"name":"agent_builtin_coding_name","value":"编程助手"},
     {"name":"agent_builtin_coding_description","value":"编写、调试、重构和测试软件。"},
     {"name":"agent_builtin_writing_name","value":"写作助手"},
     {"name":"agent_builtin_writing_description","value":"根据受众需求起草、编辑和润色内容。"},

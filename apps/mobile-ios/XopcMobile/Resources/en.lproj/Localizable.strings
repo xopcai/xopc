@@ -681,13 +681,13 @@
 "查看更多" = "View more";
 
 "agent_assistant_description" = "A personal AI that adapts its responses to the user and coordinates work.";
-"agent_builtin_assistant_name" = "General assistant";
+"agent_builtin_assistant_name" = "Assistant";
 "agent_builtin_assistant_description" = "Answers general questions and helps with everyday work.";
 "agent_builtin_conductor_name" = "Conductor";
 "agent_builtin_conductor_description" = "Coordinates experts and keeps you updated on progress.";
 "agent_builtin_task_router_name" = "Task Router";
 "agent_builtin_task_router_description" = "Selects one suitable specialist for a delegated task.";
-"agent_builtin_coding_name" = "Coding Expert";
+"agent_builtin_coding_name" = "Coder";
 "agent_builtin_coding_description" = "Build, debug, refactor, and test software.";
 "agent_builtin_writing_name" = "Writing Assistant";
 "agent_builtin_writing_description" = "Draft, edit, and refine content for its audience.";

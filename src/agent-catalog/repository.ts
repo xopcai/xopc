@@ -151,7 +151,7 @@ export class AgentCatalogRepository {
          provisioning_error, revision, created_at, updated_at, deleted_at)
         VALUES (?, 1, NULL, ?, '{}', 'pending', NULL, 1, ?, ?, NULL)`)
         .run(DEFAULT_AGENT_ID, JSON.stringify({
-          name: 'Smart Assistant',
+          name: 'Assistant',
           description: 'General-purpose personal assistant.',
           creature: 'assistant',
           language: 'en',
