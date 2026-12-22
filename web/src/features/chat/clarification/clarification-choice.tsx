@@ -9,6 +9,7 @@ type Props = {
   recommended?: boolean;
   recommendedLabel: string;
   selected?: boolean;
+  multi?: boolean;
   disabled?: boolean;
   onClick: () => void;
 };
@@ -20,6 +21,7 @@ export function ClarificationChoice({
   recommended,
   recommendedLabel,
   selected,
+  multi = false,
   disabled,
   onClick,
 }: Props) {
@@ -72,7 +74,18 @@ export function ClarificationChoice({
         aria-hidden="true"
         className="flex size-5 shrink-0 items-center justify-center"
       >
-        {selected ? (
+        {multi ? (
+          <span
+            className={cn(
+              'flex size-4 items-center justify-center rounded-[5px] border transition-colors duration-150 motion-reduce:transition-none',
+              selected
+                ? 'border-accent bg-accent text-on-accent'
+                : 'border-edge-strong/70 bg-surface-base group-hover:border-accent/60',
+            )}
+          >
+            {selected ? <Check className="size-3" strokeWidth={2.75} /> : null}
+          </span>
+        ) : selected ? (
           <Check className="size-4 text-accent-fg" strokeWidth={2.25} />
         ) : (
           <span className="size-4 rounded-full border border-edge-strong/50 opacity-0 transition-opacity duration-150 group-hover:opacity-100 motion-reduce:transition-none" />

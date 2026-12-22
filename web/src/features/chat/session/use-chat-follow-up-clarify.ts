@@ -742,7 +742,9 @@ export function useChatFollowUpClarify(options: {
       });
       if (!isCurrentScope()) return;
       const choice = personal && action === 'answer' && res.ok ? clarificationChoiceReceipt(p, submission) : undefined;
-      const label = choice?.choices.find(option => option.id === choice.choiceId)?.label;
+      const label = choice?.choiceIds?.length
+        ? choice.choiceIds.map(id => choice.choices.find(option => option.id === id)?.label).filter(Boolean).join(', ')
+        : choice?.choices.find(option => option.id === choice.choiceId)?.label;
       if (choice && label) {
         const turnId = `clarification-choice:${p.requestId}`;
         useChatSessionStore.getState().updateSessionMessages(key, current => current.some(message => message.turnId === turnId)

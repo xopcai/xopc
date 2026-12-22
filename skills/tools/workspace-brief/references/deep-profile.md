@@ -20,7 +20,7 @@ Goal: Build a truthful, cross-referenced understanding of the user's current rol
 
 ## Step 2: Explicit User Consent Before Reading Personal Sources
 
-Use `clarify` (or 1 concise message) to present **only the sources actually available on this machine** and ask which 1–3 sources the user wants you to inspect read-only.
+Use `clarify` with `schemaVersion: 2` and `type: "multi_choice"` (so the user can select multiple sources in one step) to present **only the sources actually available on this machine** and ask which sources the user wants you to inspect read-only.
 
 - Never suggest macOS Apple Notes/Calendar on Windows or Linux.
 - Never suggest Obsidian if no vault was found.

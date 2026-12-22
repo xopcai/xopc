@@ -224,4 +224,47 @@ describe('clarify prompt', () => {
     expect(container.textContent).toContain('/tmp/old-logs');
     expect(container.querySelector('pre')?.textContent).toContain('rm -rf /tmp/old-logs');
   });
+
+  it('supports toggling multiple options in v2 multi_choice without auto-submitting', async () => {
+    props.prompt = {
+      ...props.prompt!,
+      requestId: 'q-multi',
+      schemaVersion: 2,
+      choiceDetails: undefined,
+      recommendedChoiceId: undefined,
+      questions: [{
+        id: 'sources',
+        header: 'Sources',
+        question: 'Which personal sources should I inspect?',
+        type: 'multi_choice',
+        choices: [
+          { id: 'calendar', label: 'Calendar + Reminders' },
+          { id: 'notes', label: 'Apple Notes' },
+          { id: 'github', label: 'GitHub' },
+        ],
+        recommendedChoiceIds: ['calendar', 'notes'],
+      }],
+    };
+    await render();
+
+    expect(button(labels.clarifySend).disabled).toBe(true);
+    await click('GitHub');
+    expect(props.onSubmit).not.toHaveBeenCalled();
+    await click('Calendar + Reminders');
+    expect(props.onSubmit).not.toHaveBeenCalled();
+    expect(button(labels.clarifySend).disabled).toBe(false);
+
+    // Toggle off and back on via keyboard shortcut
+    await click('GitHub');
+    await act(async () => {
+      container.querySelector('section')!.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }));
+    });
+    expect(props.onSubmit).not.toHaveBeenCalled();
+
+    await click(labels.clarifySend);
+    expect(props.onSubmit).toHaveBeenCalledWith({
+      schemaVersion: 2,
+      answers: [{ questionId: 'sources', choiceIds: ['calendar', 'notes'] }],
+    });
+  });
 });

@@ -19,7 +19,7 @@ export function ClarificationChoiceSummary({
       <p className="mb-2 break-words font-medium text-fg">{choiceData.question}</p>
       <ul className="space-y-1.5">
         {choiceData.choices.map((choice) => {
-          const selected = choice.id === choiceData.choiceId;
+          const selected = choice.id === choiceData.choiceId || Boolean(choiceData.choiceIds?.includes(choice.id));
           return (
             <li
               key={choice.id}

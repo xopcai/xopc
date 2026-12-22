@@ -182,9 +182,13 @@ export const clarificationPresentationSchema = z.object({
 export type ClarificationPresentation = z.infer<typeof clarificationPresentationSchema>;
 export const clarificationChoiceReceiptSchema = z.object({
   question: z.string(),
-  choiceId: z.string(),
+  choiceId: z.string().optional(),
+  choiceIds: z.array(z.string().min(1)).min(1).optional(),
   choices: clarificationPresentationSchema.shape.choiceDetails.unwrap(),
-});
+}).refine(
+  (data) => Boolean(data.choiceId) || Boolean(data.choiceIds?.length),
+  { message: 'choiceId or choiceIds is required' },
+);
 export type ClarificationChoiceReceipt = z.infer<typeof clarificationChoiceReceiptSchema>;
 
 export function clarificationChoiceReceipt(
@@ -193,10 +197,19 @@ export function clarificationChoiceReceipt(
 ): ClarificationChoiceReceipt | undefined {
   if (prompt.kind !== 'input') return undefined;
   const question = prompt.schemaVersion === 2 && prompt.questions?.length === 1 ? prompt.questions[0] : undefined;
-  if (prompt.schemaVersion === 2 && question?.type !== 'single_choice') return undefined;
+  if (prompt.schemaVersion === 2 && question?.type !== 'single_choice' && question?.type !== 'multi_choice') return undefined;
   const response = question ? submission?.answers?.find(answer => answer.questionId === question.id) : submission?.response;
-  const choices = question?.type === 'single_choice' ? question.choices : prompt.choiceDetails;
-  if (!response?.choiceId || response.text?.trim() || !choices?.some(choice => choice.id === response.choiceId)) return undefined;
+  const choices = question && (question.type === 'single_choice' || question.type === 'multi_choice')
+    ? question.choices
+    : prompt.choiceDetails;
+  if (!choices || response?.text?.trim()) return undefined;
+  if (question?.type === 'multi_choice') {
+    const multiResponse = response as { choiceIds?: string[] } | undefined;
+    const choiceIds = multiResponse?.choiceIds;
+    if (!choiceIds?.length || choiceIds.some(choiceId => !choices.some(choice => choice.id === choiceId))) return undefined;
+    return { question: question.question, choiceIds, choices };
+  }
+  if (!response?.choiceId || !choices.some(choice => choice.id === response.choiceId)) return undefined;
   return { question: question?.question ?? prompt.question, choiceId: response.choiceId, choices };
 }
 
