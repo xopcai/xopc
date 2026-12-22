@@ -2,16 +2,11 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
-  Brain,
   Bug,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  Cpu,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Download,
-  FileCode2,
   GitBranch,
-  GitCompare,
   History,
   Layers,
   Loader2,
@@ -19,18 +14,14 @@ import {
   PanelLeftOpen,
   Search,
   Settings,
-  Sparkles,
   Square,
-  Wrench,
-  Zap,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 
-import { MarkdownView } from '@/components/markdown/markdown-view';
 import { Button } from '@/components/ui/button';
-import { PageTabs, type PageTabItem } from '@/components/ui/page-tabs';
 import { PopoverSelect } from '@/components/ui/popover-select';
 import { RefreshButton } from '@/components/ui/refresh-button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -38,17 +29,13 @@ import { SlidingSegmented } from '@/components/ui/sliding-segmented';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
-import { ContextXRayPanel } from './context-xray-panel';
 import { DispatchedAgentsPanel } from './dispatched-agents-panel';
-import { ExecutionTimeline, type TimelineViewMode } from './execution-timeline';
 import { LiveDebugPane } from './live-debug-pane';
-import { MemoryAuditPanel } from './memory-audit-panel';
 import { OverviewTimeline, type OverviewTimeRange } from './overview-timeline';
-import { RunHealthBar } from './run-health-bar';
-import { SystemPromptInspector } from './system-prompt-inspector';
-import { ToolCallCard } from './tool-call-card';
-import { TurnDiffPanel } from './turn-diff-panel';
 import { PanelResizeHandle, useResizableWidth } from './panel-resize';
+import { RecordInspectorDrawer, type InspectorSelection } from './record-inspector-drawer';
+import { RunHealthBar } from './run-health-bar';
+import { TrajectoryLedger } from './trajectory-ledger';
 import {
   fetchConversationDispatchedAgents,
   fetchWorkbenchBlobs,
@@ -62,15 +49,14 @@ import {
   type WorkbenchRunsResponse,
 } from './workbench-api';
 import {
-  extractCleanUserPrompt,
   formatDuration,
   formatTokens,
   projectWorkbenchRun,
+  type LedgerRow,
   type ProjectedModelStep,
 } from './workbench-projection';
 
 type WorkbenchMode = 'inspect' | 'live';
-type InspectorTab = 'decision' | 'prompt' | 'context' | 'memory' | 'subagents' | 'diff';
 
 interface TraceBreadcrumb {
   traceId: string;
@@ -130,9 +116,6 @@ export function WorkbenchPage() {
       /* ignore */
     }
   }, []);
-  const [timelineMode, setTimelineMode] = useState<TimelineViewMode>('storyline');
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('decision');
-
   // Drag-resizable panel widths (persisted in localStorage, double-click handle to reset)
   const sidebarResize = useResizableWidth({
     storageKey: 'xopc-workbench-sidebar-width',
@@ -142,16 +125,17 @@ export function WorkbenchPage() {
   });
   const livePaneResize = useResizableWidth({
     storageKey: 'xopc-workbench-live-pane-width',
-    defaultWidth: 380,
-    minWidth: 240,
-    maxWidth: 640,
+    defaultWidth: 420,
+    minWidth: 320,
+    maxWidth: 720,
   });
   const leftPanelResize = mode === 'live' ? livePaneResize : sidebarResize;
-  const timelineResize = useResizableWidth({
-    storageKey: 'xopc-workbench-timeline-width',
-    defaultWidth: 300,
-    minWidth: 210,
-    maxWidth: 480,
+  const inspectorResize = useResizableWidth({
+    storageKey: 'xopc-workbench-inspector-width',
+    defaultWidth: 460,
+    minWidth: 320,
+    maxWidth: 780,
+    reverse: true,
   });
 
   const [search, setSearch] = useState('');
@@ -165,11 +149,13 @@ export function WorkbenchPage() {
   const [liveConversationId, setLiveConversationId] = useState<string | undefined>(convParam ?? undefined);
   const [selectedTraceId, setSelectedTraceId] = useState<string | undefined>(searchParams.get('traceId') ?? undefined);
   const [pendingRunId, setPendingRunId] = useState<string | undefined>(searchParams.get('runId') ?? undefined);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | undefined>();
-  const [selectedStepId, setSelectedStepId] = useState<string | undefined>();
-  const [selectedToolCallId, setSelectedToolCallId] = useState<string | undefined>();
+  const [selection, setSelection] = useState<InspectorSelection | null>(null);
+  const [subagentsDrawerOpen, setSubagentsDrawerOpen] = useState(false);
+  const [ledgerQuery, setLedgerQuery] = useState('');
+  const [collapseAllTools, setCollapseAllTools] = useState(false);
+  const [collapseSubagents, setCollapseSubagents] = useState(false);
+  const [toggledStepTools, setToggledStepTools] = useState<Record<string, boolean>>({});
   const [timeRange, setTimeRange] = useState<OverviewTimeRange | null>(null);
-  const [showRawPrompt, setShowRawPrompt] = useState(false);
   const [actorFilter, setActorFilter] = useState<string>('all');
   const [traceBreadcrumbs, setTraceBreadcrumbs] = useState<TraceBreadcrumb[]>([]);
   const [stoppingLiveChildId, setStoppingLiveChildId] = useState<string | null>(null);
@@ -320,20 +306,12 @@ export function WorkbenchPage() {
   useLayoutEffect(() => {
     setExtraBlobs({});
     setActorFilter('all');
-    setSelectedToolCallId(undefined);
     setTimeRange(null);
-    setShowRawPrompt(false);
-    if (projected?.steps.length) {
-      const firstStep = projected.steps[0];
-      setSelectedStepId(firstStep.id);
-      setSelectedNodeId(firstStep.id);
-    } else if (projected?.storyline.length) {
-      setSelectedStepId(undefined);
-      setSelectedNodeId(projected.storyline[0].id);
-    } else {
-      setSelectedStepId(undefined);
-      setSelectedNodeId(undefined);
-    }
+    setLedgerQuery('');
+    setToggledStepTools({});
+    setSubagentsDrawerOpen(false);
+    const firstMsgRow = projected?.ledgerRows.find((r) => r.kind === 'message') ?? projected?.ledgerRows[0];
+    setSelection(firstMsgRow ? { kind: 'row', row: firstMsgRow } : null);
   }, [activePayload?.trace?.traceId]);
 
   const effectiveActorFilter = useMemo(() => {
@@ -341,82 +319,93 @@ export function WorkbenchPage() {
     return projected.steps.some((s) => s.actor.id === actorFilter) ? actorFilter : 'all';
   }, [actorFilter, projected]);
 
-  const visibleSteps = useMemo(() => {
-    if (!projected?.steps.length) return [];
-    if (effectiveActorFilter === 'all') return projected.steps;
-    return projected.steps.filter((s) => s.actor.id === effectiveActorFilter);
-  }, [projected, effectiveActorFilter]);
-
-  const activeStep: ProjectedModelStep | undefined = useMemo(() => {
-    if (!projected?.steps.length) return undefined;
-    if (effectiveActorFilter !== 'all' && visibleSteps.length > 0) {
-      return visibleSteps.find((s) => s.id === selectedStepId) ?? visibleSteps[0];
+  // Keep selection synced with refreshed projected rows/steps (e.g. during live streaming or blob lazy-loading)
+  const resolvedSelection = useMemo<InspectorSelection | null>(() => {
+    if (!selection || !projected) return null;
+    if (selection.kind === 'request') {
+      const updatedStep = projected.steps.find((s) => s.id === selection.step.id);
+      return updatedStep ? { kind: 'request', step: updatedStep, requestNumber: selection.requestNumber } : null;
     }
-    return projected.steps.find((s) => s.id === selectedStepId) ?? projected.steps[0];
-  }, [projected, selectedStepId, effectiveActorFilter, visibleSteps]);
+    const updatedRow = projected.ledgerRows.find((r) => r.id === selection.row.id);
+    return updatedRow ? { kind: 'row', row: updatedRow } : null;
+  }, [selection, projected]);
 
-  const effectiveSelectedNodeId = useMemo(() => {
-    if (!projected) return selectedNodeId;
-    if (selectedNodeId) {
-      const inStoryline = projected.storyline.some((n) => n.id === selectedNodeId);
-      const inWaterfall = projected.waterfall.some((w) => w.span.spanId === selectedNodeId);
-      if (inStoryline || inWaterfall) return selectedNodeId;
+  const activeStepId = resolvedSelection?.kind === 'request'
+    ? resolvedSelection.step.id
+    : resolvedSelection?.row.stepId;
+
+  const matchedRowIds = useMemo<ReadonlySet<string> | null>(() => {
+    const q = ledgerQuery.trim().toLowerCase();
+    if (!q || !projected) return null;
+    const ids = new Set<string>();
+    for (const row of projected.ledgerRows) {
+      const haystack = [
+        row.title,
+        row.summary,
+        row.argsPreview,
+        row.resultPreview,
+        row.step?.modelRef,
+        ...(row.systemChangeReasons ?? []),
+      ].filter(Boolean).join(' ').toLowerCase();
+      if (haystack.includes(q)) ids.add(row.id);
     }
-    return activeStep?.id ?? projected.storyline[0]?.id;
-  }, [projected, selectedNodeId, activeStep?.id]);
+    return ids;
+  }, [ledgerQuery, projected]);
 
-  const activeStepIdx = useMemo(() => {
-    if (!visibleSteps.length || !activeStep) return -1;
-    return visibleSteps.findIndex((s) => s.id === activeStep.id);
-  }, [visibleSteps, activeStep]);
-
-  const selectStepByIndex = useCallback((idx: number) => {
-    if (!visibleSteps.length) return;
-    const target = visibleSteps[idx];
-    if (!target) return;
-    setSelectedStepId(target.id);
-    setSelectedNodeId(target.id);
-    setSelectedToolCallId(undefined);
-  }, [visibleSteps]);
-
-  const handleSelectTool = useCallback((stepId: string, toolCallId: string) => {
-    setSelectedStepId(stepId);
-    setSelectedNodeId(stepId);
-    setSelectedToolCallId(toolCallId);
-    setInspectorTab('decision');
+  const handleSelectRow = useCallback((row: LedgerRow) => {
+    setSubagentsDrawerOpen(false);
+    setSelection({ kind: 'row', row });
   }, []);
 
-  const focusedTool = useMemo(
-    () => (selectedToolCallId && activeStep
-      ? activeStep.pairedTools.find((tl) => tl.toolCallId === selectedToolCallId)
-      : undefined),
-    [selectedToolCallId, activeStep],
-  );
+  const handleSelectRequest = useCallback((step: ProjectedModelStep, requestNumber: number) => {
+    setSubagentsDrawerOpen(false);
+    setSelection({ kind: 'request', step, requestNumber });
+  }, []);
 
-  const cleanUserPrompt = useMemo(
-    () => extractCleanUserPrompt(projected?.health.userPromptPreview),
-    [projected?.health.userPromptPreview],
-  );
+  const handleSelectRequestByStepId = useCallback((stepId: string) => {
+    if (!projected) return;
+    const idx = projected.steps.findIndex((s) => s.id === stepId);
+    if (idx < 0) return;
+    setSubagentsDrawerOpen(false);
+    setSelection({ kind: 'request', step: projected.steps[idx], requestNumber: idx + 1 });
+  }, [projected]);
+
+  const handleSelectRowById = useCallback((rowId: string) => {
+    if (!projected) return;
+    const row = projected.ledgerRows.find((r) => r.id === rowId);
+    if (row) {
+      setSubagentsDrawerOpen(false);
+      setSelection({ kind: 'row', row });
+    }
+  }, [projected]);
+
+  const handleToggleStepTools = useCallback((stepId: string) => {
+    setToggledStepTools((prev) => {
+      const cur = stepId in prev ? prev[stepId] : collapseAllTools;
+      return { ...prev, [stepId]: !cur };
+    });
+  }, [collapseAllTools]);
+
+  const handleToggleAllTools = useCallback(() => {
+    setCollapseAllTools((v) => !v);
+    setToggledStepTools({});
+  }, []);
 
   const handleSelectActorFilter = useCallback((nextActorId: string) => {
     setActorFilter(nextActorId);
-    if (!projected?.steps.length) return;
-    if (nextActorId === 'all') return;
-    const firstForActor = projected.steps.find((s) => s.actor.id === nextActorId);
-    if (firstForActor) {
-      setSelectedStepId(firstForActor.id);
-      setSelectedNodeId(firstForActor.id);
+    if (!projected?.ledgerRows.length || nextActorId === 'all') return;
+    const firstRow = projected.ledgerRows.find((r) => r.actorId === nextActorId && r.kind === 'message');
+    if (firstRow) {
+      setSubagentsDrawerOpen(false);
+      setSelection({ kind: 'row', row: firstRow });
     }
   }, [projected]);
 
   const handleSelectSubagentGroup = useCallback((groupId: string) => {
     setActorFilter(groupId);
-    const firstStep = projected?.steps.find((s) => s.actor.id === groupId);
-    if (firstStep) {
-      setSelectedStepId(firstStep.id);
-      setSelectedNodeId(firstStep.id);
-    }
-    setInspectorTab('decision');
+    setSubagentsDrawerOpen(false);
+    const firstRow = projected?.ledgerRows.find((r) => r.actorId === groupId && r.kind === 'message');
+    if (firstRow) setSelection({ kind: 'row', row: firstRow });
   }, [projected]);
 
   const handleEnsureBlobs = useCallback(async (hashes: string[]) => {
@@ -454,7 +443,7 @@ export function WorkbenchPage() {
     }
     setPendingRunId(undefined);
     setSelectedTraceId(targetTraceId);
-    setInspectorTab('decision');
+    setSubagentsDrawerOpen(false);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set('traceId', targetTraceId);
@@ -565,15 +554,6 @@ export function WorkbenchPage() {
 
   const dispatchedCount = (projected?.subagentGroups.length ?? 0) + mergedChildRuns.length + mergedDelegatedTasks.length;
 
-  const inspectorTabItems: PageTabItem<InspectorTab>[] = [
-    { id: 'decision', label: t('Decision', '决策'), title: t('Decision & Tools', '决策与工具'), icon: Cpu, count: activeStep ? activeStep.pairedTools.length : undefined },
-    { id: 'prompt', label: 'Prompt', title: 'System Prompt', icon: FileCode2, count: activeStep?.promptSections.length || undefined },
-    { id: 'context', label: t('Context', '上下文'), title: t('Context X-Ray', '上下文透视'), icon: Layers, count: activeStep?.contextBudget ? `${Math.round(activeStep.contextBudget.usagePercent)}%` : undefined },
-    { id: 'memory', label: t('Memory', '记忆'), title: t('Memory Audit', '记忆归因'), icon: Brain, count: activePayload?.executionContextAudits.length || undefined },
-    { id: 'subagents', label: t('Subagents', '子 Agent'), title: t('Subagents', '子 Agent'), icon: GitBranch, count: dispatchedCount || undefined },
-    { id: 'diff', label: t('Diff', '对比'), title: t('Step Diff', '逐轮对比'), icon: GitCompare },
-  ];
-
   const isLeftCollapsed = mode === 'inspect' && sidebarCollapsed;
   const captureEnabled = runs.data?.workbenchCaptureEnabled;
   const isRefreshing = runs.isValidating || detail.isValidating || conversationRuns.isValidating || dispatchedAgents.isValidating;
@@ -670,7 +650,7 @@ export function WorkbenchPage() {
   return (
     <div className={cn(
       'flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-surface-grouped text-fg',
-      (leftPanelResize.dragging || timelineResize.dragging) && 'select-none cursor-col-resize',
+      (leftPanelResize.dragging || inspectorResize.dragging) && 'select-none cursor-col-resize',
     )}>
       {/* Main Resizable Split Body */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -954,7 +934,7 @@ export function WorkbenchPage() {
                     <div className="flex shrink-0 items-center gap-1.5">
                       <Button
                         variant="ghost"
-                        onClick={() => setInspectorTab('subagents')}
+                        onClick={() => setSubagentsDrawerOpen(true)}
                         className="h-6 rounded-md px-2 py-0 text-[11px] font-medium text-accent-fg"
                       >
                         {t('Live stream', '实时监控')}
@@ -1004,467 +984,234 @@ export function WorkbenchPage() {
               <RunHealthBar
                 health={projected.health}
                 steps={projected.steps}
-                activeStepId={activeStep?.id}
+                activeStepId={activeStepId}
                 onSelectStep={(stepId, preferredTab) => {
-                  setSelectedStepId(stepId);
-                  setSelectedNodeId(stepId);
-                  setSelectedToolCallId(undefined);
-                  if (preferredTab) setInspectorTab(preferredTab);
+                  if (preferredTab === 'diff') {
+                    const sysRow = projected.ledgerRows.find((r) => r.id === `sys-update:${stepId}`);
+                    if (sysRow) {
+                      handleSelectRow(sysRow);
+                      return;
+                    }
+                  }
+                  handleSelectRequestByStepId(stepId);
                 }}
                 onOpenChat={handleOpenChat}
               />
 
+              {/* Compact Trajectory Toolbar (aligned with deepseek-harness TrajectoryToolbar) */}
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-edge-subtle bg-surface-panel px-3.5 py-1.5 text-[11px]">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleToggleAllTools}
+                    aria-pressed={collapseAllTools}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors',
+                      collapseAllTools
+                        ? 'bg-accent-soft text-accent-fg'
+                        : 'bg-surface-grouped text-fg-muted hover:bg-surface-hover hover:text-fg',
+                    )}
+                    title={collapseAllTools ? t('Expand all tool calls', '展开所有工具调用') : t('Collapse all tool calls', '收起所有工具调用')}
+                  >
+                    {collapseAllTools ? <ChevronsUpDown className="size-3" aria-hidden /> : <ChevronsDownUp className="size-3" aria-hidden />}
+                    <span>{t('Tool calls', '工具调用')}</span>
+                  </button>
+
+                  {projected.subagentGroups.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCollapseSubagents((v) => !v);
+                        setToggledStepTools({});
+                      }}
+                      aria-pressed={collapseSubagents}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors',
+                        collapseSubagents
+                          ? 'bg-accent-soft text-accent-fg'
+                          : 'bg-surface-grouped text-fg-muted hover:bg-surface-hover hover:text-fg',
+                      )}
+                    >
+                      {collapseSubagents ? <ChevronsUpDown className="size-3" aria-hidden /> : <ChevronsDownUp className="size-3" aria-hidden />}
+                      <span>{t('Subcalls', '子调用')}</span>
+                    </button>
+                  )}
+
+                  {projected.subagentGroups.length > 0 && (
+                    <div className="ml-1 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectActorFilter('all')}
+                        className={cn(
+                          'shrink-0 rounded-md px-1.5 py-0.5 transition-colors',
+                          effectiveActorFilter === 'all' ? 'bg-accent-soft font-medium text-accent-fg' : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
+                        )}
+                      >
+                        {t('All', '全部')} ({projected.steps.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectActorFilter('main')}
+                        className={cn(
+                          'shrink-0 rounded-md px-1.5 py-0.5 transition-colors',
+                          effectiveActorFilter === 'main' ? 'bg-accent-soft font-medium text-accent-fg' : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
+                        )}
+                      >
+                        {t('Main', '主 Agent')}
+                      </button>
+                      {projected.subagentGroups.map((group) => (
+                        <button
+                          key={group.id}
+                          type="button"
+                          onClick={() => handleSelectActorFilter(group.id)}
+                          className={cn(
+                            'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors',
+                            effectiveActorFilter === group.id ? 'bg-accent-soft font-medium text-accent-fg' : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
+                          )}
+                        >
+                          <GitBranch className="size-2.5" aria-hidden />
+                          <span>{group.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {dispatchedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSubagentsDrawerOpen((v) => !v)}
+                      aria-pressed={subagentsDrawerOpen}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors',
+                        subagentsDrawerOpen
+                          ? 'bg-accent text-on-accent'
+                          : 'bg-surface-grouped text-accent-fg hover:bg-accent-soft',
+                      )}
+                    >
+                      <GitBranch className="size-3" aria-hidden />
+                      <span>{t('Subagents', '子 Agent')} ({dispatchedCount})</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Live trajectory search */}
+                <div className="relative w-44 sm:w-56">
+                  <Search className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-fg-subtle" aria-hidden />
+                  <input
+                    type="text"
+                    value={ledgerQuery}
+                    onChange={(e) => setLedgerQuery(e.target.value)}
+                    placeholder={t('Search trajectory…', '搜索轨迹、工具、参数…')}
+                    className="w-full rounded-lg bg-surface-grouped py-1 pl-6 pr-6 text-[11px] text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-1 focus:ring-accent"
+                  />
+                  {ledgerQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setLedgerQuery('')}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-fg-subtle hover:text-fg"
+                      aria-label={t('Clear search', '清除搜索')}
+                    >
+                      <X className="size-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* 3-lane interactive Overview Timeline (zoom, pan, idle compression, brush focus) */}
               <OverviewTimeline
                 storyline={projected.storyline}
                 steps={projected.steps}
+                ledgerRows={projected.ledgerRows}
                 runStartMs={projected.health.startedAt}
                 runEndMs={projected.health.endedAt}
-                selectedNodeId={effectiveSelectedNodeId}
-                selectedToolCallId={selectedToolCallId}
+                selectedRowId={resolvedSelection?.kind === 'row' ? resolvedSelection.row.id : undefined}
+                selectedRequestStepId={resolvedSelection?.kind === 'request' ? resolvedSelection.step.id : undefined}
+                matchedRowIds={matchedRowIds}
                 timeRange={timeRange}
                 onTimeRangeChange={setTimeRange}
-                onSelectBlock={({ nodeId, stepId, toolCallId }) => {
-                  if (stepId && toolCallId) {
-                    handleSelectTool(stepId, toolCallId);
-                    return;
-                  }
-                  setSelectedNodeId(nodeId);
-                  setSelectedToolCallId(undefined);
-                  if (stepId) {
-                    setSelectedStepId(stepId);
-                  } else if (nodeId === 'prep') {
-                    setInspectorTab('memory');
-                  }
+                onSelectBlock={({ rowId }) => {
+                  handleSelectRowById(rowId);
                 }}
               />
 
+              {/* Main Trajectory Split: Full-width 2-Column Ledger + On-Demand Resizable Contextual Inspector */}
               <div className="flex min-h-0 flex-1 overflow-hidden">
-                {/* Resizable Timeline Column */}
-                <div style={{ width: `${timelineResize.width}px` }} className="hidden h-full min-h-0 shrink-0 flex-col overflow-hidden md:flex">
-                  <ExecutionTimeline
-                    mode={timelineMode}
-                    onModeChange={setTimelineMode}
-                    storyline={projected.storyline}
-                    waterfall={projected.waterfall}
-                    selectedNodeId={effectiveSelectedNodeId}
-                    selectedToolCallId={selectedToolCallId}
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                  <TrajectoryLedger
+                    rows={projected.ledgerRows}
+                    selection={resolvedSelection}
+                    actorFilter={effectiveActorFilter}
+                    searchQuery={ledgerQuery}
                     timeRange={timeRange}
+                    collapseAllTools={collapseAllTools}
+                    collapseSubagents={collapseSubagents}
+                    toggledStepTools={toggledStepTools}
+                    onToggleStepTools={handleToggleStepTools}
+                    onSelectRow={handleSelectRow}
+                    onSelectRequest={handleSelectRequest}
                     onClearTimeRange={() => setTimeRange(null)}
-                    onSelectNode={(nodeId, stepId) => {
-                      setSelectedNodeId(nodeId);
-                      setSelectedToolCallId(undefined);
-                      if (stepId) {
-                        setSelectedStepId(stepId);
-                      } else if (nodeId === 'prep') {
-                        setInspectorTab('memory');
-                      }
-                    }}
-                    onSelectTool={handleSelectTool}
-                    relatedTraces={activePayload.relatedTraces}
-                    onSelectRelatedTrace={handleSelectTrace}
-                  />
-                </div>
-                <div className="hidden md:flex">
-                  <PanelResizeHandle
-                    dragging={timelineResize.dragging}
-                    ariaLabel={t('Resize timeline panel', '拖拽调整执行脉络宽度')}
-                    title={t('Drag to resize · Double-click to reset', '左右拖拽调整宽度 · 双击还原默认宽度')}
-                    {...timelineResize.handleProps}
                   />
                 </div>
 
-                {/* Deep Inspector Column */}
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-grouped">
-                  {/* Compact Inspector Tabs + Inline Step Stepper */}
-                  <div className="shrink-0 space-y-1.5 border-b border-edge-subtle bg-surface-panel px-3.5 py-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <PageTabs<InspectorTab>
-                        ariaLabel={t('Inspector tabs', '剖析面板标签')}
-                        items={inspectorTabItems}
-                        activeTab={inspectorTab}
-                        onChange={setInspectorTab}
-                        scrollActiveIntoView
-                        className="mx-0 min-w-0 flex-1 px-0 pb-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                        buttonClassName="px-2.5 py-1 text-xs gap-1"
-                        countClassName="px-1.5 py-0 text-[10px]"
-                      />
-
-                      {visibleSteps.length > 0 && activeStep && (
-                        <div className="hidden shrink-0 items-center gap-0.5 border-l border-edge-subtle pl-2 sm:inline-flex">
-                          <Button
-                            variant="ghost"
-                            disabled={activeStepIdx <= 0}
-                            onClick={() => selectStepByIndex(activeStepIdx - 1)}
-                            className="size-6 rounded-md p-0"
-                            title={t('Previous model call', '上一轮模型调用')}
-                          >
-                            <ChevronLeft className="size-3.5" />
-                          </Button>
-                          <span className="px-1 font-mono text-[11px] text-fg-muted">
-                            #{activeStepIdx + 1} / {visibleSteps.length}
-                          </span>
-                          <Button
-                            variant="ghost"
-                            disabled={activeStepIdx < 0 || activeStepIdx >= visibleSteps.length - 1}
-                            onClick={() => selectStepByIndex(activeStepIdx + 1)}
-                            className="size-6 rounded-md p-0"
-                            title={t('Next model call', '下一轮模型调用')}
-                          >
-                            <ChevronRight className="size-3.5" />
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Show Actor filter strip only when subagents are present */}
-                    {projected.subagentGroups.length > 0 && (
-                      <div className="flex items-center gap-1.5 overflow-x-auto border-t border-edge-subtle pt-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium text-fg-subtle">
-                          <GitBranch className="size-3" aria-hidden />
-                          {t('Actor', '执行视角')}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectActorFilter('all')}
-                          className={cn(
-                            'shrink-0 whitespace-nowrap rounded-lg px-2 py-0.5 text-[11px] transition-colors',
-                            effectiveActorFilter === 'all'
-                              ? 'bg-accent-soft font-medium text-accent-fg'
-                              : 'bg-surface-grouped text-fg-muted hover:bg-surface-hover hover:text-fg',
-                          )}
-                        >
-                          {t('All', '全部')} ({projected.steps.length})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectActorFilter('main')}
-                          className={cn(
-                            'shrink-0 whitespace-nowrap rounded-lg px-2 py-0.5 text-[11px] transition-colors',
-                            effectiveActorFilter === 'main'
-                              ? 'bg-accent-soft font-medium text-accent-fg'
-                              : 'bg-surface-grouped text-fg-muted hover:bg-surface-hover hover:text-fg',
-                          )}
-                        >
-                          {t('Main Agent', '主 Agent')} ({projected.steps.filter((s) => s.actor.kind === 'main').length})
-                        </button>
-                        {projected.subagentGroups.map((group) => (
-                          <button
-                            key={group.id}
-                            type="button"
-                            onClick={() => handleSelectActorFilter(group.id)}
-                            className={cn(
-                              'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-0.5 text-[11px] transition-colors',
-                              effectiveActorFilter === group.id
-                                ? 'bg-accent-soft font-medium text-accent-fg'
-                                : 'bg-surface-grouped text-fg-muted hover:bg-surface-hover hover:text-fg',
-                            )}
-                            title={group.goal ?? group.label}
-                          >
-                            <span
-                              className={cn(
-                                'size-1.5 rounded-full',
-                                group.status === 'error' ? 'bg-danger-solid' : group.status === 'running' ? 'animate-pulse bg-accent' : 'bg-success-solid',
-                              )}
-                              aria-hidden
-                            />
-                            <span>{group.label}</span>
-                            <span className="font-mono text-[10px] opacity-75">({group.stepCount})</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                    {inspectorTab === 'decision' && (
-                      <div className="mx-auto max-w-4xl space-y-3.5">
-                        {/* Focused single-tool banner when a specific tool row was clicked */}
-                        {focusedTool && activeStep && (
-                          <div className="space-y-2.5">
-                            <div className="flex items-center justify-between gap-2 rounded-xl border border-accent/25 bg-accent-soft/45 px-3.5 py-2 text-xs">
-                              <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-accent-fg">
-                                <Wrench className="size-3.5 shrink-0" aria-hidden />
-                                <span className="truncate font-mono">{focusedTool.toolName}</span>
-                                <span className="text-fg-muted">·</span>
-                                <span className="text-fg-muted">
-                                  {activeStep.actor.kind === 'subagent'
-                                    ? `${activeStep.actor.label} #${activeStep.actorStepIndex}`
-                                    : t(`Step #${activeStep.actorStepIndex}`, `主 Agent #${activeStep.actorStepIndex}`)}
-                                </span>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedToolCallId(undefined)}
-                                className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium text-accent-fg hover:bg-accent-soft"
-                              >
-                                {t('Show full step', '查看完整步骤')}
-                              </button>
-                            </div>
-                            <ToolCallCard
-                              key={`focused-${focusedTool.toolCallId}`}
-                              tool={focusedTool}
-                              defaultExpanded
-                              onInspectSubagent={handleSelectSubagentGroup}
+                {(subagentsDrawerOpen || resolvedSelection) && (
+                  <>
+                    <PanelResizeHandle
+                      dragging={inspectorResize.dragging}
+                      ariaLabel={t('Resize event inspector', '拖拽调整事件详情宽度')}
+                      title={t('Drag to resize · Double-click to reset', '左右拖拽调整宽度 · 双击还原默认宽度')}
+                      {...inspectorResize.handleProps}
+                    />
+                    <div
+                      style={{ width: `${inspectorResize.width}px` }}
+                      className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-edge-subtle"
+                    >
+                      {subagentsDrawerOpen ? (
+                        <aside className="flex h-full min-h-0 flex-col overflow-hidden bg-surface-grouped">
+                          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-subtle bg-surface-panel px-3.5 py-2.5">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-fg">
+                              <GitBranch className="size-3.5 text-accent-fg" aria-hidden />
+                              {t('Subagents & Delegated Tasks', '子 Agent 与委派任务')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setSubagentsDrawerOpen(false)}
+                              className="inline-flex size-6 items-center justify-center rounded-md text-fg-muted hover:bg-surface-hover hover:text-fg"
+                              aria-label={t('Close panel', '关闭面板')}
+                            >
+                              <X className="size-3.5" />
+                            </button>
+                          </div>
+                          <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
+                            <DispatchedAgentsPanel
+                              conversationId={activeConversationId}
+                              subagentGroups={projected.subagentGroups}
+                              childRuns={mergedChildRuns}
+                              delegatedTasks={mergedDelegatedTasks}
+                              onSelectSubagentGroup={handleSelectSubagentGroup}
+                              onDrillIntoTrace={handleDrillIntoTrace}
+                              onRefreshAgents={() => {
+                                void dispatchedAgents.mutate();
+                              }}
                             />
                           </div>
-                        )}
-
-                        {/* Clean Triggering Input (hidden while focused on a single tool; raw XML/JSON collapsed by default) */}
-                        {!focusedTool && cleanUserPrompt.cleanText && (
-                          <section className="rounded-2xl bg-surface-panel px-4 py-3 shadow-surface">
-                            <div className="mb-1 flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-medium text-fg-subtle">
-                                {t('Triggering Input', '触发输入')}
-                              </span>
-                              {cleanUserPrompt.hasInjectedContext && (
-                                <button
-                                  type="button"
-                                  onClick={() => setShowRawPrompt((v) => !v)}
-                                  className="text-[11px] font-medium text-accent-fg hover:underline"
-                                >
-                                  {showRawPrompt ? t('Show clean prompt', '仅看干净输入') : t('Show raw envelope', '查看原始注入')}
-                                </button>
-                              )}
-                            </div>
-                            {showRawPrompt ? (
-                              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface-grouped p-2.5 font-mono text-[11px] leading-5 text-fg-muted">
-                                {projected.health.userPromptPreview}
-                              </pre>
-                            ) : (
-                              <p className="line-clamp-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-fg">
-                                {cleanUserPrompt.cleanText}
-                              </p>
-                            )}
-                          </section>
-                        )}
-
-                        {activeStep ? (
-                          <>
-                            {activeStep.actor.kind === 'subagent' && (
-                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-accent/25 bg-accent-soft/40 px-4 py-2.5 text-xs">
-                                <div className="min-w-0 flex-1 space-y-0.5">
-                                  <div className="flex items-center gap-1.5 font-semibold text-accent-fg">
-                                    <GitBranch className="size-3.5 shrink-0" aria-hidden />
-                                    <span>{activeStep.actor.label}</span>
-                                  </div>
-                                  {activeStep.actor.goal && (
-                                    <p className="text-xs leading-relaxed text-fg-muted">{activeStep.actor.goal}</p>
-                                  )}
-                                </div>
-                                <Button
-                                  variant="ghost"
-                                  onClick={() => handleSelectActorFilter('main')}
-                                  className="h-7 shrink-0 rounded-lg px-2.5 py-0 text-[11px] text-accent-fg"
-                                >
-                                  {t('Main Agent steps', '切回主 Agent')}
-                                </Button>
-                              </div>
-                            )}
-
-                            {/* Step Summary + Structured KV Cache & Timing Grid */}
-                            <section className="space-y-2.5 rounded-2xl bg-surface-panel p-4 text-xs shadow-surface">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-semibold text-fg">
-                                    {activeStep.actor.kind === 'subagent'
-                                      ? `${activeStep.actor.label} #${activeStep.actorStepIndex}`
-                                      : t(`Model Step #${activeStep.actorStepIndex}`, `主 Agent 决策 #${activeStep.actorStepIndex}`)}
-                                  </span>
-                                  {activeStep.actorStepIndex !== activeStep.stepIndex && (
-                                    <span className="font-mono text-[11px] text-fg-subtle">
-                                      ({t(`Global #${activeStep.stepIndex}`, `全局 #${activeStep.stepIndex}`)})
-                                    </span>
-                                  )}
-                                  <span className="rounded-lg bg-surface-grouped px-2 py-0.5 font-mono text-[11px] text-fg-muted">
-                                    {activeStep.modelRef}
-                                  </span>
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px] text-fg-muted">
-                                  <span className="inline-flex items-center gap-1">
-                                    <Clock className="size-3 text-fg-subtle" aria-hidden />
-                                    <strong className="font-medium text-fg">{formatDuration(activeStep.durationMs)}</strong>
-                                  </span>
-                                  {activeStep.ttftMs !== undefined && (
-                                    <span>TTFT <strong className="font-medium text-fg">{formatDuration(activeStep.ttftMs)}</strong></span>
-                                  )}
-                                  {activeStep.decodingMs !== undefined && (
-                                    <span>{t('Decode', '解码')} <strong className="font-medium text-fg">{formatDuration(activeStep.decodingMs)}</strong></span>
-                                  )}
-                                  {activeStep.tokensPerSec !== undefined && (
-                                    <span className="text-accent-fg">{activeStep.tokensPerSec} tok/s</span>
-                                  )}
-                                </div>
-                              </div>
-
-                              {/* Usage & KV Cache breakdown: This Request vs Run Cumulative */}
-                              <div className="grid gap-2 border-t border-edge-subtle pt-2.5 sm:grid-cols-2">
-                                <div className="rounded-xl bg-surface-grouped/75 px-3 py-2">
-                                  <div className="mb-1 flex items-center justify-between text-[10px] font-medium text-fg-subtle">
-                                    <span>{t('This Request', '本次调用')}</span>
-                                    {activeStep.tokens.cacheRead > 0 && (
-                                      <span className="inline-flex items-center gap-0.5 font-mono text-success-fg">
-                                        <Zap className="size-2.5" aria-hidden />
-                                        KV {activeStep.tokens.cacheHitRate}%
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-fg-muted">
-                                    <span>{t('In', '总输入')} <strong className="text-fg">{formatTokens(activeStep.tokens.totalInput)}</strong></span>
-                                    <span className="text-success-fg">{t('Cached', '缓存读')} <strong>{formatTokens(activeStep.tokens.cacheRead)}</strong></span>
-                                    {activeStep.tokens.cacheWrite > 0 && (
-                                      <span className="text-accent-fg">{t('Write', '缓存写')} <strong>{formatTokens(activeStep.tokens.cacheWrite)}</strong></span>
-                                    )}
-                                    <span>{t('Uncached', '未缓存')} <strong className="text-fg">{formatTokens(activeStep.tokens.input)}</strong></span>
-                                    <span>{t('Out', '输出')} <strong className="text-fg">{formatTokens(activeStep.tokens.output)}</strong></span>
-                                  </div>
-                                </div>
-
-                                <div className="rounded-xl bg-surface-grouped/75 px-3 py-2">
-                                  <div className="mb-1 flex items-center justify-between text-[10px] font-medium text-fg-subtle">
-                                    <span>{t('Run Cumulative', '本次运行累计')}</span>
-                                    {activeStep.cumulativeTokens.cacheRead > 0 && (
-                                      <span className="inline-flex items-center gap-0.5 font-mono text-success-fg">
-                                        <Zap className="size-2.5" aria-hidden />
-                                        KV {activeStep.cumulativeTokens.cacheHitRate}%
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-fg-muted">
-                                    <span>{t('In', '总输入')} <strong className="text-fg">{formatTokens(activeStep.cumulativeTokens.totalInput)}</strong></span>
-                                    <span className="text-success-fg">{t('Cached', '缓存读')} <strong>{formatTokens(activeStep.cumulativeTokens.cacheRead)}</strong></span>
-                                    {activeStep.cumulativeTokens.cacheWrite > 0 && (
-                                      <span className="text-accent-fg">{t('Write', '缓存写')} <strong>{formatTokens(activeStep.cumulativeTokens.cacheWrite)}</strong></span>
-                                    )}
-                                    <span>{t('Out', '输出')} <strong className="text-fg">{formatTokens(activeStep.cumulativeTokens.output)}</strong></span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Inline KV Cache invalidation alert with jump-to-diff */}
-                              {activeStep.promptCache && activeStep.promptCache.changes.length > 0 && (
-                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-warning-soft/80 px-3 py-1.5 text-[11px] text-warning-fg">
-                                  <span className="inline-flex items-center gap-1.5">
-                                    <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
-                                    <span>
-                                      {t('KV Cache invalidated:', 'KV Cache 失效原因：')}{' '}
-                                      <code className="font-mono font-semibold">{activeStep.promptCache.changes.join(', ')}</code>
-                                    </span>
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setInspectorTab('diff')}
-                                    className="font-medium underline hover:opacity-80"
-                                  >
-                                    {t('Inspect diff', '查看逐轮对比')}
-                                  </button>
-                                </div>
-                              )}
-                            </section>
-
-                            {!focusedTool && activeStep.thinkingText && (
-                              <details open className="rounded-2xl bg-surface-panel p-4 shadow-surface">
-                                <summary className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-accent-fg">
-                                  <Sparkles className="size-3.5" aria-hidden />
-                                  {t('Model Reasoning / Thinking', '模型思维链 (Thinking)')}
-                                  <span className="font-mono text-[11px] font-normal text-fg-subtle">
-                                    ~{formatTokens(Math.ceil(activeStep.thinkingText.length / 4))} tok
-                                  </span>
-                                </summary>
-                                <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-surface-grouped p-3.5 font-mono text-xs leading-5 text-fg-muted">
-                                  {activeStep.thinkingText}
-                                </pre>
-                              </details>
-                            )}
-
-                            {!focusedTool && activeStep.pairedTools.length > 0 && (
-                              <section className="space-y-2.5">
-                                <h3 className="flex items-center gap-1.5 px-1 text-xs font-medium text-fg-muted">
-                                  <Wrench className="size-3.5" aria-hidden />
-                                  {t('Tool Calls', '本步工具调用')} ({activeStep.pairedTools.length})
-                                </h3>
-                                <div className="space-y-2.5">
-                                  {activeStep.pairedTools.map((tool, idx) => (
-                                    <ToolCallCard
-                                      key={tool.toolCallId}
-                                      tool={tool}
-                                      defaultExpanded={idx === 0}
-                                      onInspectSubagent={handleSelectSubagentGroup}
-                                    />
-                                  ))}
-                                </div>
-                              </section>
-                            )}
-
-                            {!focusedTool && activeStep.assistantText && (
-                              <section className="rounded-2xl bg-surface-panel p-4 shadow-surface">
-                                <div className="mb-2 text-[11px] font-medium text-fg-subtle">
-                                  {t('Assistant Output', '模型输出正文')}
-                                </div>
-                                <div className="max-h-[32rem] overflow-auto text-sm text-fg">
-                                  <MarkdownView content={activeStep.assistantText} compact breaks />
-                                </div>
-                              </section>
-                            )}
-                          </>
-                        ) : (
-                          <div className="rounded-2xl bg-surface-panel p-8 text-center text-xs text-fg-subtle shadow-surface">
-                            {t('No LLM generation steps recorded in this trace.', '该追踪中暂无模型生成步骤。')}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {inspectorTab === 'prompt' && activeStep && (
-                      <div className="mx-auto max-w-4xl">
-                        <SystemPromptInspector
-                          step={activeStep}
-                          blobs={mergedBlobs}
-                          onJumpToDiff={() => setInspectorTab('diff')}
-                        />
-                      </div>
-                    )}
-
-                    {inspectorTab === 'context' && activeStep && (
-                      <div className="mx-auto max-w-4xl">
-                        <ContextXRayPanel
-                          step={activeStep}
+                        </aside>
+                      ) : resolvedSelection ? (
+                        <RecordInspectorDrawer
+                          selection={resolvedSelection}
                           allSteps={projected.steps}
                           blobs={mergedBlobs}
+                          audits={activePayload.executionContextAudits}
+                          rawUserPrompt={projected.health.userPromptPreview}
+                          onClose={() => setSelection(null)}
                           onEnsureBlobs={handleEnsureBlobs}
+                          onSelectRequest={handleSelectRequestByStepId}
+                          onSelectRowId={handleSelectRowById}
+                          onInspectSubagent={handleSelectSubagentGroup}
                         />
-                      </div>
-                    )}
-
-                    {inspectorTab === 'memory' && (
-                      <div className="mx-auto max-w-4xl">
-                        <MemoryAuditPanel audits={activePayload.executionContextAudits} />
-                      </div>
-                    )}
-
-                    {inspectorTab === 'subagents' && (
-                      <div className="mx-auto max-w-4xl">
-                        <DispatchedAgentsPanel
-                          conversationId={activeConversationId}
-                          subagentGroups={projected.subagentGroups}
-                          childRuns={mergedChildRuns}
-                          delegatedTasks={mergedDelegatedTasks}
-                          onSelectSubagentGroup={handleSelectSubagentGroup}
-                          onDrillIntoTrace={handleDrillIntoTrace}
-                          onRefreshAgents={() => {
-                            void dispatchedAgents.mutate();
-                          }}
-                        />
-                      </div>
-                    )}
-
-                    {inspectorTab === 'diff' && activeStep && (
-                      <div className="mx-auto max-w-4xl">
-                        <TurnDiffPanel steps={projected.steps} currentStep={activeStep} blobs={mergedBlobs} />
-                      </div>
-                    )}
-                  </div>
-                </div>
+                      ) : null}
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           ) : null}

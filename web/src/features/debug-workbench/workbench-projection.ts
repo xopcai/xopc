@@ -79,6 +79,8 @@ export interface ProjectedModelStep {
   ttftMs?: number;
   decodingMs?: number;
   tokensPerSec?: number;
+  reasoningTokens?: number;
+  requestOptions?: Record<string, unknown>;
   tokens: {
     input: number;
     output: number;
@@ -168,11 +170,50 @@ export interface RunHealthSummary {
   finalOutputPreview?: string;
 }
 
+export type LedgerRowKind = 'system' | 'user' | 'context' | 'compacted' | 'message' | 'tool' | 'subtool';
+
+export interface LedgerRequestBoundary {
+  requestNumber: number;
+  stepId: string;
+  status: string;
+  modelRef: string;
+  isCompaction?: boolean;
+  cacheHitRate?: number;
+  cacheInvalidated?: boolean;
+}
+
+export interface LedgerRow {
+  id: string;
+  index: number;
+  kind: LedgerRowKind;
+  title: string;
+  summary: string;
+  argsPreview?: string;
+  resultPreview?: string;
+  status: string;
+  isError: boolean;
+  startedAt: number;
+  endedAt?: number;
+  durationMs: number;
+  stepId?: string;
+  step?: ProjectedModelStep;
+  previousStep?: ProjectedModelStep;
+  tool?: PairedToolCall;
+  span?: WorkbenchSpanRecord;
+  nodeId: string;
+  actorId?: string;
+  isSubagent?: boolean;
+  isInitialSystem?: boolean;
+  systemChangeReasons?: string[];
+  requestBoundary?: LedgerRequestBoundary;
+}
+
 export interface ProjectedWorkbenchRun {
   health: RunHealthSummary;
   steps: ProjectedModelStep[];
   subagentGroups: ProjectedSubagentGroup[];
   storyline: StorylineNode[];
+  ledgerRows: LedgerRow[];
   waterfall: WaterfallRow[];
 }
 
@@ -419,7 +460,7 @@ export function projectWorkbenchRun(payload: WorkbenchRunPayload): ProjectedWork
     const actorStepIndex = (actorStepCounters.get(actor.id) ?? 0) + 1;
     actorStepCounters.set(actor.id, actorStepIndex);
     const attrs = span.attributes;
-    const usageDetails = safeJsonParse<{ input?: number; output?: number; cache_read?: number; cache_write?: number }>(
+    const usageDetails = safeJsonParse<{ input?: number; output?: number; cache_read?: number; cache_write?: number; reasoning?: number }>(
       attrs['langfuse.observation.usage_details'],
     );
     const costDetails = safeJsonParse<{ total?: number }>(attrs['langfuse.observation.cost_details']);
@@ -427,6 +468,11 @@ export function projectWorkbenchRun(payload: WorkbenchRunPayload): ProjectedWork
     const output = Number(attrs['gen_ai.usage.output_tokens'] ?? usageDetails?.output ?? 0);
     const cacheRead = Number(usageDetails?.cache_read ?? 0);
     const cacheWrite = Number(usageDetails?.cache_write ?? 0);
+    const rawReasoningTok = attrs['xopc.usage.reasoningTokens'] ?? usageDetails?.reasoning;
+    const reasoningTokens = typeof rawReasoningTok === 'number' && Number.isFinite(rawReasoningTok)
+      ? Math.round(rawReasoningTok)
+      : undefined;
+    const requestOptions = safeJsonParse<Record<string, unknown>>(attrs['xopc.debug.requestOptions']);
     const totalInput = Number(attrs['xopc.usage.totalInputTokens'] ?? (input + cacheRead + cacheWrite));
     const cacheHitRate = totalInput > 0 ? Math.round((cacheRead / totalInput) * 100) : 0;
 
@@ -567,6 +613,8 @@ export function projectWorkbenchRun(payload: WorkbenchRunPayload): ProjectedWork
       ttftMs: parsedStepTtft,
       decodingMs,
       tokensPerSec,
+      reasoningTokens,
+      requestOptions,
       tokens: { input, output, cacheRead, cacheWrite, totalInput, cacheHitRate },
       cumulativeTokens: {
         input: cumInput,
@@ -835,7 +883,210 @@ export function projectWorkbenchRun(payload: WorkbenchRunPayload): ProjectedWork
     finalOutputPreview: extractPreviewText(rootSpan.attributes['langfuse.observation.output']),
   };
 
-  return { health, steps, subagentGroups, storyline, waterfall };
+  const ledgerRows: LedgerRow[] = [];
+  let rowIndex = 0;
+
+  // 1. Initial system prompt row (first step carrying prompt or tools)
+  const firstStepWithPrompt = steps.find(
+    (s) => s.promptSections.length > 0 || s.stablePromptChars > 0 || s.dynamicPromptChars > 0 || s.toolCount > 0,
+  );
+  if (firstStepWithPrompt) {
+    rowIndex += 1;
+    const promptSummaryParts: string[] = [];
+    if (firstStepWithPrompt.promptSections.length > 0) {
+      promptSummaryParts.push(`${firstStepWithPrompt.promptSections.length} sections`);
+    }
+    if (firstStepWithPrompt.toolCount > 0) {
+      promptSummaryParts.push(`${firstStepWithPrompt.toolCount} tools`);
+    }
+    ledgerRows.push({
+      id: `sys-init:${firstStepWithPrompt.id}`,
+      index: rowIndex,
+      kind: 'system',
+      title: 'Initial System Prompt',
+      summary: promptSummaryParts.join(' · ') || 'System prompt & tool catalog',
+      status: 'success',
+      isError: false,
+      startedAt: trace.startedAt,
+      durationMs: 0,
+      stepId: firstStepWithPrompt.id,
+      step: firstStepWithPrompt,
+      nodeId: firstStepWithPrompt.id,
+      actorId: firstStepWithPrompt.actor.id,
+      isInitialSystem: true,
+    });
+  }
+
+  // 2. Triggering user prompt row
+  const cleanedUser = extractCleanUserPrompt(health.userPromptPreview);
+  if (cleanedUser.cleanText) {
+    rowIndex += 1;
+    ledgerRows.push({
+      id: `user:${trace.traceId}`,
+      index: rowIndex,
+      kind: 'user',
+      title: 'User',
+      summary: cleanedUser.cleanText.replace(/\s+/g, ' ').trim(),
+      status: 'success',
+      isError: false,
+      startedAt: trace.startedAt,
+      durationMs: 0,
+      nodeId: `user:${trace.traceId}`,
+    });
+  }
+
+  // 3. Interleave storyline events (prep -> context, compaction -> compacted, model_step -> optional system update + message + tool/subtool)
+  let prevStep: ProjectedModelStep | undefined;
+  let requestCounter = 0;
+  for (const node of storyline) {
+    if (node.kind === 'prep') {
+      rowIndex += 1;
+      ledgerRows.push({
+        id: 'prep',
+        index: rowIndex,
+        kind: 'context',
+        title: 'Context Recall',
+        summary: node.subtitle ?? 'Prompt & session initialization',
+        status: node.status,
+        isError: node.status === 'error',
+        startedAt: node.startedAt,
+        durationMs: node.durationMs,
+        nodeId: 'prep',
+      });
+      continue;
+    }
+
+    if (node.kind === 'compaction' || node.kind === 'fallback') {
+      rowIndex += 1;
+      ledgerRows.push({
+        id: node.id,
+        index: rowIndex,
+        kind: 'compacted',
+        title: node.title,
+        summary: node.subtitle ?? node.title,
+        status: node.status,
+        isError: node.status === 'error',
+        startedAt: node.startedAt,
+        endedAt: node.span?.endedAt,
+        durationMs: node.durationMs,
+        span: node.span,
+        nodeId: node.id,
+      });
+      continue;
+    }
+
+    if (node.kind === 'model_step' && node.step) {
+      const step = node.step;
+      const isSub = step.actor.kind === 'subagent';
+      const cacheChanges = step.promptCache?.changes ?? [];
+      if (prevStep && cacheChanges.length > 0) {
+        rowIndex += 1;
+        ledgerRows.push({
+          id: `sys-update:${step.id}`,
+          index: rowIndex,
+          kind: 'system',
+          title: 'System / Tools Updated',
+          summary: cacheChanges.join(', '),
+          status: 'success',
+          isError: false,
+          startedAt: step.startedAt,
+          durationMs: 0,
+          stepId: step.id,
+          step,
+          previousStep: prevStep,
+          nodeId: step.id,
+          actorId: step.actor.id,
+          isSubagent: isSub,
+          isInitialSystem: false,
+          systemChangeReasons: cacheChanges,
+        });
+      }
+
+      requestCounter += 1;
+      rowIndex += 1;
+      const msgSummary = step.assistantText
+        ? step.assistantText.replace(/\s+/g, ' ').trim()
+        : step.pairedTools.length > 0
+          ? `(${step.pairedTools.length} tool call${step.pairedTools.length > 1 ? 's' : ''})`
+          : step.modelRef;
+
+      ledgerRows.push({
+        id: `msg:${step.id}`,
+        index: rowIndex,
+        kind: 'message',
+        title: isSub ? `${step.actor.label} #${step.actorStepIndex}` : `Assistant #${step.actorStepIndex}`,
+        summary: msgSummary,
+        status: step.status,
+        isError: step.status === 'error',
+        startedAt: step.startedAt,
+        endedAt: step.endedAt,
+        durationMs: step.durationMs,
+        stepId: step.id,
+        step,
+        previousStep: prevStep,
+        nodeId: step.id,
+        actorId: step.actor.id,
+        isSubagent: isSub,
+        requestBoundary: {
+          requestNumber: requestCounter,
+          stepId: step.id,
+          status: step.status,
+          modelRef: step.modelRef,
+          cacheHitRate: step.tokens.cacheRead > 0 ? step.tokens.cacheHitRate : undefined,
+          cacheInvalidated: cacheChanges.length > 0,
+        },
+      });
+
+      for (const tool of step.pairedTools) {
+        rowIndex += 1;
+        const inline = summarizeToolInline(tool);
+        ledgerRows.push({
+          id: `tool:${tool.toolCallId}`,
+          index: rowIndex,
+          kind: isSub ? 'subtool' : 'tool',
+          title: tool.toolName,
+          summary: inline.argsPreview ?? tool.toolName,
+          argsPreview: inline.argsPreview,
+          resultPreview: inline.resultPreview,
+          status: tool.status,
+          isError: tool.status === 'error',
+          startedAt: tool.startedAt ?? step.endedAt ?? step.startedAt,
+          endedAt: tool.endedAt,
+          durationMs: tool.durationMs ?? 0,
+          stepId: step.id,
+          step,
+          tool,
+          span: tool.span,
+          nodeId: step.id,
+          actorId: step.actor.id,
+          isSubagent: isSub,
+        });
+      }
+
+      prevStep = step;
+    }
+  }
+
+  return { health, steps, subagentGroups, storyline, ledgerRows, waterfall };
+}
+
+/** Look up a single tool's JSON Schema from the step's captured tools catalog blob. */
+export function findToolSchemaInBlobs(
+  step: ProjectedModelStep | undefined,
+  toolName: string,
+  blobs: Record<string, string>,
+): unknown | undefined {
+  const hash = step?.blobRefs?.toolsHash;
+  if (!hash || !blobs[hash]) return undefined;
+  try {
+    const parsed = JSON.parse(blobs[hash]);
+    if (!Array.isArray(parsed)) return undefined;
+    return parsed.find(
+      (item) => item && typeof item === 'object' && (item as { name?: unknown }).name === toolName,
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 export interface DiffLine {

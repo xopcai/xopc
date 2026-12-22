@@ -18,6 +18,7 @@ const log = createLogger('AiUsage');
 export type AiUsageCall = {
   id: string;
   finish: (result: AiUsageFinish) => void;
+  markFirstToken?: () => void;
   run: Observation['run'];
 };
 
@@ -77,8 +78,12 @@ export function startAiUsageCall(model: AiUsageModel, context: AiUsageContext, i
   observation.update({ 'xopc.usageEventId': id });
 
   let completed = false;
+  let firstTokenAt: number | undefined;
   return {
     id,
+    markFirstToken() {
+      if (firstTokenAt === undefined) firstTokenAt = Date.now();
+    },
     run: fn => observation.run(() => withUsageReceiptContext(id, fn, operation)),
     finish(result) {
       if (completed) return;
@@ -86,12 +91,27 @@ export function startAiUsageCall(model: AiUsageModel, context: AiUsageContext, i
       const outputBlob = !context.metadataOnly && result.output !== undefined
         ? storeDebugBlob('generation_output', result.output)
         : undefined;
+      const usageRec = result.usage as (typeof result.usage & { reasoningTokens?: number; reasoning?: number }) | undefined;
+      const reasoningTokens = typeof usageRec?.reasoningTokens === 'number'
+        ? usageRec.reasoningTokens
+        : typeof usageRec?.reasoning === 'number'
+          ? usageRec.reasoning
+          : undefined;
+      const ttftMs = firstTokenAt !== undefined ? Math.max(0, firstTokenAt - startedAt) : undefined;
       observation.update({
         'gen_ai.usage.input_tokens': result.usage?.input,
         'gen_ai.usage.output_tokens': result.usage?.output,
         'gen_ai.response.model': result.resolvedModel,
         'xopc.usage.totalInputTokens': result.totalInputTokens,
-        'langfuse.observation.usage_details': JSON.stringify({ input: result.usage?.input, output: result.usage?.output, cache_read: result.usage?.cacheRead, cache_write: result.usage?.cacheWrite }),
+        ...(reasoningTokens !== undefined ? { 'xopc.usage.reasoningTokens': reasoningTokens } : {}),
+        ...(ttftMs !== undefined ? { 'xopc.latency.ttftMs': ttftMs } : {}),
+        'langfuse.observation.usage_details': JSON.stringify({
+          input: result.usage?.input,
+          output: result.usage?.output,
+          cache_read: result.usage?.cacheRead,
+          cache_write: result.usage?.cacheWrite,
+          ...(reasoningTokens !== undefined ? { reasoning: reasoningTokens } : {}),
+        }),
         'langfuse.observation.cost_details': costSource === 'unknown' ? undefined : JSON.stringify({ total: result.usage?.cost?.total }),
         'xopc.costSource': costSource,
         ...(outputBlob ? { 'xopc.debug.outputBlobHash': outputBlob.hash, 'xopc.debug.outputRawBytes': outputBlob.rawBytes } : {}),
@@ -138,6 +158,36 @@ export function observeAiUsageStream(
   call: AiUsageCall | undefined,
 ): AssistantMessageEventStream {
   if (!call) return stream;
+  if (call.markFirstToken && typeof stream[Symbol.asyncIterator] === 'function') {
+    const originalIterator = stream[Symbol.asyncIterator].bind(stream);
+    const markFirstToken = call.markFirstToken;
+    stream[Symbol.asyncIterator] = () => {
+      const iter = originalIterator();
+      return {
+        async next() {
+          const res = await iter.next();
+          if (!res.done && res.value && typeof res.value === 'object') {
+            const evType = (res.value as { type?: unknown }).type;
+            if (
+              evType === 'text_delta'
+              || evType === 'thinking_delta'
+              || evType === 'toolcall_delta'
+              || evType === 'text_start'
+              || evType === 'thinking_start'
+            ) {
+              markFirstToken();
+            }
+          }
+          return res;
+        },
+        return: iter.return ? (v?: unknown) => iter.return!(v) : undefined,
+        throw: iter.throw ? (e?: unknown) => iter.throw!(e) : undefined,
+        [Symbol.asyncIterator]() {
+          return this;
+        },
+      };
+    };
+  }
   void stream.result().then(
     message => finishFromMessage(call, message),
     error => call.finish({ status: 'failed', errorSummary: error instanceof Error ? error.message : String(error) }),
