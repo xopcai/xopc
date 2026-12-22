@@ -369,23 +369,24 @@ describe('Device tool scenarios eval (P0-P2)', () => {
     }
   });
 
-  it('Scenario 4: prompt guidance distinguishes native device tools and personal_task without leaking unavailable tools', () => {
+  it('Scenario 4: device routing and task delegation guidance stay separate without leaking unavailable tools', () => {
     const withAll = buildSystemPrompt('/ws', {
       toolNames: ['tool_search', 'device_use', 'device__mobile_device_get_power_1234567890ab'],
       channels: ['webchat'],
     });
     expect(withAll).toContain('[CURRENT SOURCE DEVICE]');
-    expect(withAll).toContain('use `device_use`');
+    expect(withAll).toContain('Other devices: `device_use`');
+    expect(withAll).toMatch(/`discover`\s*→\s*`select`/);
 
     const minimal = buildSystemPrompt('/ws', { toolNames: ['read_file'], channels: ['webchat'] });
     expect(minimal).not.toContain('device_use');
     expect(minimal).not.toContain('tool_search');
 
     const personal = buildAssistantPromptSection(['delegate_task', 'device_use']);
-    expect(personal).toContain('device tools');
+    expect(personal).not.toContain('device_use');
     expect(personal).toContain('Handle requests directly by default');
-    expect(personal).toContain('Use `delegate_task(command="submit")` for background work');
-    expect(personal).toContain('Tool count alone does not determine whether to delegate');
+    expect(personal).toContain('Use `delegate_task(command="submit")` for background');
+    expect(personal).toContain('tool count alone does not trigger delegation');
   });
 
   it('Scenario 5 & 6: returns actionable validation, foreground, and permission diagnostics before bad dispatches', async () => {

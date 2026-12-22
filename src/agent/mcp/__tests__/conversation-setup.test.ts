@@ -160,11 +160,11 @@ it('rejects expired forms and nonsecure remote first-time Token recovery', async
   expect(resume).not.toHaveBeenCalled();
 });
 
-it('makes the small direct configuration entry available without relaxing host authority', async () => {
+it('defers the configuration entry without relaxing host authority', async () => {
   const tool = withCoreToolExposure(createMcpSetupTool({ getMcpSetupService: () => service,
     getCurrentConversationId: () => context.conversationId, getCurrentAgentId: () => context.agentId,
     canConfigureFromConversation: () => context.canConfigure }));
-  expect(getXopcToolMetadata(tool)?.exposure).not.toBe('deferred');
+  expect(getXopcToolMetadata(tool)?.exposure).toBe('deferred');
   context.canConfigure = false;
   const denied = await tool.execute('denied', { command: 'start', args: { serverId: 'docs', url: 'https://example.com/mcp', purpose: 'Read' } });
   expect(JSON.stringify(denied)).toContain('active owner');
