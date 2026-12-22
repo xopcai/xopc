@@ -10,6 +10,12 @@ type PreviewRow = {
   title: string;
   preferred_height: number;
   latest_revision: string;
+  open_in_sidepane: number;
+  status: 'active' | 'done';
+  state_json: string | null;
+  finalized_summary: string | null;
+  finalized_data_json: string | null;
+  finalized_at: number | null;
   created_at: number;
   updated_at: number;
 };
@@ -24,6 +30,19 @@ type RevisionRow = {
   created_at: number;
 };
 
+function parseJsonRecord(raw: string | null): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Ignore corrupt JSON payloads.
+  }
+  return null;
+}
+
 function previewFromRow(row: PreviewRow): ChatPreviewRecord {
   return {
     id: row.preview_id,
@@ -31,6 +50,12 @@ function previewFromRow(row: PreviewRow): ChatPreviewRecord {
     title: row.title,
     preferredHeight: row.preferred_height,
     latestRevision: row.latest_revision,
+    openInSidepane: Boolean(row.open_in_sidepane),
+    status: row.status === 'done' ? 'done' : 'active',
+    state: parseJsonRecord(row.state_json),
+    finalizedSummary: row.finalized_summary ?? null,
+    finalizedData: parseJsonRecord(row.finalized_data_json),
+    finalizedAt: row.finalized_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -52,16 +77,22 @@ export class ChatPreviewStore {
     conversationId: string;
     title: string;
     preferredHeight: number;
+    openInSidepane?: boolean;
+    initialState?: Record<string, unknown>;
     sourceHash: string;
     source: ChatPreviewSource;
   }): { preview: ChatPreviewRecord; revision: ChatPreviewRevision } {
     const id = randomUUID();
     const now = Date.now();
+    const openInSidepane = input.openInSidepane ? 1 : 0;
+    const stateJson = input.initialState ? JSON.stringify(input.initialState) : null;
     runSqliteWriteTransaction((db) => {
       db.prepare(`INSERT INTO chat_previews (
-        preview_id, conversation_id, title, preferred_height, latest_revision, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
-        id, input.conversationId, input.title, input.preferredHeight, input.sourceHash, now, now,
+        preview_id, conversation_id, title, preferred_height, latest_revision,
+        open_in_sidepane, status, state_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`).run(
+        id, input.conversationId, input.title, input.preferredHeight, input.sourceHash,
+        openInSidepane, stateJson, now, now,
       );
       db.prepare(`INSERT INTO chat_preview_revisions (
         preview_id, source_hash, markup, styles, script, created_at
@@ -131,6 +162,41 @@ export class ChatPreviewStore {
         preview: this.get(input.id)!,
         revision: this.getRevision(input.id, input.sourceHash)!,
       };
+    });
+  }
+
+  saveState(id: string, state: Record<string, unknown>): ChatPreviewRecord | null {
+    const now = Date.now();
+    const stateJson = JSON.stringify(state);
+    return runSqliteWriteTransaction((db) => {
+      const result = db.prepare(
+        `UPDATE chat_previews SET state_json = ?, updated_at = ?
+         WHERE preview_id = ? AND status = 'active'`,
+      ).run(stateJson, now, id);
+      if (result.changes !== 1) return null;
+      return this.get(id);
+    });
+  }
+
+  submit(id: string, input: {
+    summary: string;
+    data?: Record<string, unknown>;
+  }): ChatPreviewRecord | null {
+    const now = Date.now();
+    const dataJson = input.data ? JSON.stringify(input.data) : null;
+    return runSqliteWriteTransaction((db) => {
+      const result = db.prepare(
+        `UPDATE chat_previews
+         SET status = 'done',
+             state_json = NULL,
+             finalized_summary = ?,
+             finalized_data_json = ?,
+             finalized_at = ?,
+             updated_at = ?
+         WHERE preview_id = ? AND status = 'active'`,
+      ).run(input.summary, dataJson, now, now, id);
+      if (result.changes !== 1) return null;
+      return this.get(id);
     });
   }
 }

@@ -52,4 +52,32 @@ describe('chat preview routes', () => {
     expect(response.status).toBe(400);
     expect(getRevision).not.toHaveBeenCalled();
   });
+
+  it('serves preview metadata, saves micro-app state, and submits final results', async () => {
+    const get = vi.fn(() => ({ id: ID, status: 'active', openInSidepane: true, state: { a: 1 } }));
+    const saveState = vi.fn(() => ({ id: ID, status: 'active', state: { a: 2 } }));
+    const submit = vi.fn(() => ({ id: ID, status: 'done', finalizedSummary: 'All set' }));
+    const app = appFor({ get, saveState, submit });
+
+    const fetched = await app.request(`/api/chat-previews/${ID}`);
+    expect(fetched.status).toBe(200);
+    expect(fetched.headers.get('cache-control')).toBe('no-store');
+    expect(await fetched.json()).toMatchObject({ preview: { id: ID, openInSidepane: true } });
+
+    const patched = await app.request(`/api/chat-previews/${ID}/state`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ state: { a: 2 } }),
+    });
+    expect(patched.status).toBe(200);
+    expect(saveState).toHaveBeenCalledWith(ID, { state: { a: 2 } });
+
+    const submitted = await app.request(`/api/chat-previews/${ID}/submit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ summary: 'All set', data: { a: 2 } }),
+    });
+    expect(submitted.status).toBe(200);
+    expect(submit).toHaveBeenCalledWith(ID, { summary: 'All set', data: { a: 2 } });
+  });
 });
