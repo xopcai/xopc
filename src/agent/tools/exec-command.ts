@@ -22,32 +22,26 @@ import { redactSensitiveOutput } from '../../utils/logger/redact.js';
 const DEFAULT_MAX_OUTPUT_CHARS = 50_000;
 
 const ExecCommandSchema = Type.Object({
-  action: Type.Optional(Type.Union([
-    Type.Literal('run'),
-    Type.Literal('status'),
-    Type.Literal('wait'),
-    Type.Literal('stdin'),
-    Type.Literal('resize'),
-    Type.Literal('list'),
-    Type.Literal('cancel'),
-  ], { description: 'Default "run"; others manage running/yielded jobs.' })),
-  cmd: Type.Optional(Type.String({ description: 'Command for action="run" (/bin/sh on Unix, cmd.exe on Windows). Use cwd instead of cd.' })),
-  tty: Type.Optional(Type.Boolean({ description: 'Allocate PTY.' })),
-  cwd: Type.Optional(Type.String({ description: 'Working dir (relative resolves under workspace).' })),
-  timeoutMs: Type.Optional(Type.Number({ description: 'Timeout ms (default 1800000, max 14400000).' })),
+  action: Type.Optional(Type.Unsafe<'run' | 'status' | 'wait' | 'stdin' | 'resize' | 'list' | 'cancel'>(
+    Type.String({ enum: ['run', 'status', 'wait', 'stdin', 'resize', 'list', 'cancel'], description: 'Default "run".' }),
+  )),
+  cmd: Type.Optional(Type.String({ description: 'Shell command for run (use cwd instead of cd).' })),
+  tty: Type.Optional(Type.Boolean()),
+  cwd: Type.Optional(Type.String()),
+  timeoutMs: Type.Optional(Type.Number()),
   maxOutputChars: Type.Optional(Type.Number()),
-  yieldTimeMs: Type.Optional(Type.Number({ minimum: 0, maximum: 60000, description: 'Yield running job after ms (0=immediate background); incompatible with outputs.' })),
-  jobId: Type.Optional(Type.String({ description: 'Target jobId for job actions.' })),
+  yieldTimeMs: Type.Optional(Type.Number({ minimum: 0, maximum: 60000, description: 'Yield job after ms (0=immediate background).' })),
+  jobId: Type.Optional(Type.String()),
   waitMs: Type.Optional(Type.Number({ minimum: 0, maximum: 60000 })),
-  chars: Type.Optional(Type.String({ maxLength: 65536, description: 'stdin text.' })),
-  end: Type.Optional(Type.Boolean({ description: 'Close stdin.' })),
+  chars: Type.Optional(Type.String({ maxLength: 65536 })),
+  end: Type.Optional(Type.Boolean()),
   cols: Type.Optional(Type.Integer({ minimum: 2, maximum: 1000 })),
   rows: Type.Optional(Type.Integer({ minimum: 2, maximum: 1000 })),
-  reuseVerification: Type.Optional(Type.Boolean({ description: 'Publish outputs from an identical prior passing check without rerunning.' })),
+  reuseVerification: Type.Optional(Type.Boolean()),
   outputs: Type.Optional(
     Type.Array(Type.String({ minLength: 1 }), {
       maxItems: 50,
-      description: 'Requested downloadable output files (relative to cwd) to persist on success.',
+      description: 'Downloadable output files (relative to cwd) to persist on success.',
     }),
   ),
 });
@@ -176,10 +170,7 @@ export function createExecCommandTool(
   const successfulChecks = new Map<string, { revision: string; toolCallId: string; details: ExecCommandDetails }>();
   return {
     name: 'exec_command',
-    description: [
-      'Run shell commands for builds, tests, typechecks, and verification (`/bin/sh` on Unix/Docker, `cmd.exe` on Windows; invoke `bash` explicitly for Bash-only syntax).',
-      'Use `apply_patch` for source edits, avoid destructive cleanup (`rm -rf` on variable paths), and pass `outputs` only when downloadable copies are requested (or `reuseVerification: true` after an identical passing check).',
-    ].join(' '),
+    description: 'Run shell commands (/bin/sh or cmd.exe; invoke bash for Bash syntax) and manage background jobs. Use apply_patch for source edits; pass outputs only for requested downloadable files.',
     parameters: ExecCommandSchema,
     label: 'Run Command',
     mutationScope: 'unknown',

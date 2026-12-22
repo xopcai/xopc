@@ -467,7 +467,9 @@ internal class SideChatController(
             if (!cid.isNullOrBlank() && frozen.rowsById[id].orEmpty().any { it.id == cid }) {
               frozen
             } else {
-              val trimmed = userMsg.text.trim()
+              val trimmed = userMsg.text.trim().ifEmpty {
+                userMsg.media.mapNotNull { it.name.trim().takeIf(String::isNotEmpty) }.joinToString("\n")
+              }
               if (trimmed.isEmpty()) frozen
               else {
                 val rowId = cid ?: "sc-steer-${UUID.randomUUID()}"

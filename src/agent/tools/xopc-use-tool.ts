@@ -116,6 +116,7 @@ export function createXopcUseTool(
     dedicatedHints.length > 0
       ? `Use dedicated typed tools (${dedicatedHints.join(', ')}) directly for those domains.`
       : 'Prefer dedicated typed tools (`xopc_agent`, `xopc_settings`, `xopc_chat_preview`, `mcp_setup`, `automation`, `delegate_task`) when available.',
+    'Inspect target/revision before mutating, use patch_profile for profile edits, verify the saved result, and retry once on conflict; never bypass denials or invent links.',
   ];
 
   return {

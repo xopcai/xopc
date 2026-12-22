@@ -53,13 +53,16 @@ it('runs structured clarification lifecycles through a listening authenticated G
     const address = gateway.address(); if (!address || typeof address === 'string') throw new Error('Missing listener');
     base = `http://127.0.0.1:${address.port}`;
     begin(conversationId);
-    const tool = createClarifyTool({ resolveAskUser: toolCallId => async payload => {
-      const wait = createClarificationWait({ conversationId, runId: conversationId + '-run', toolCallId, kind: 'input', ...payload });
-      return { status: 'waiting', waitId: wait.id };
-    } });
-    const result = await tool.execute('choose-environment', { question: 'Where?', interactionMode: 'compose',
-      choiceDetails: [{ id: 'stage', label: 'Stage', description: 'For testing' }, { id: 'prod', label: 'Prod' }], recommendedChoiceId: 'stage' });
-    expect(result.details).toMatchObject({ status: 'waiting' });
+    createClarificationWait({
+      conversationId,
+      runId: conversationId + '-run',
+      toolCallId: 'choose-environment',
+      kind: 'input',
+      question: 'Where?',
+      interactionMode: 'compose',
+      choiceDetails: [{ id: 'stage', label: 'Stage', description: 'For testing' }, { id: 'prod', label: 'Prod' }],
+      recommendedChoiceId: 'stage',
+    });
     finishSessionInputRun(conversationId, conversationId + '-run', 'suspended');
     const path = `/api/sessions/${conversationId}/clarification`;
     expect((await fetch(base + path)).status).toBe(401);
@@ -99,8 +102,13 @@ it('runs structured clarification lifecycles through a listening authenticated G
     expect(claimNextSessionInput(customId, 'custom-resume')!.content).toContain('Custom answer');
 
     const batchId = '5f8923f9-52c1-47a6-8174-bfe092661684'; begin(batchId);
-    const batch = createClarificationWait({ conversationId: batchId, runId: batchId + '-run', toolCallId: 'batch', kind: 'input',
-      question: 'Publish content', ...clarifyToolInputV2Schema.parse(batchFixture) });
+    const batchTool = createClarifyTool({ resolveAskUser: toolCallId => async payload => {
+      const created = createClarificationWait({ conversationId: batchId, runId: batchId + '-run', toolCallId, kind: 'input', ...payload });
+      return { status: 'waiting', waitId: created.id };
+    } });
+    const batchResult = await batchTool.execute('batch', { questions: batchFixture.questions });
+    expect(batchResult.details).toMatchObject({ status: 'waiting' });
+    const batch = getClarification(batchResult.details.waitId!)!;
     finishSessionInputRun(batchId, batchId + '-run', 'suspended');
     const batchPath = `/api/clarifications/${batch.id}/responses`;
     const batchCommand = { schemaVersion: 2, action: 'answer', expectedVersion: batch.version, idempotencyKey: 'batch-submit',

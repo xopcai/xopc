@@ -5,32 +5,25 @@ import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 
 const ChoiceSchema = Type.Object({
   id: Type.String(),
-  label: Type.String({ description: 'Short title (2–10 chars / 1–4 words).' }),
-  description: Type.Optional(Type.String({ description: 'Optional 1-phrase nuance if ambiguous.' })),
+  label: Type.String({ description: 'Short label (1–4 words).' }),
+  description: Type.Optional(Type.String()),
 }, { additionalProperties: false });
 
 const QuestionSchema = Type.Object({
   id: Type.String(),
-  header: Type.String({ description: '1–3 word topic header (2–6 Chinese chars).' }),
-  question: Type.String({ description: 'One crisp sentence (<=35 Chinese chars / <=18 words); do not repeat choices.' }),
-  type: Type.Union([Type.Literal('single_choice'), Type.Literal('multi_choice'), Type.Literal('text')]),
-  choices: Type.Optional(Type.Array(ChoiceSchema, { minItems: 2, maxItems: 10, description: 'Required for single_choice/multi_choice (2–4 distinct options; never add "Other/Custom").' })),
+  header: Type.String({ description: '1–3 word topic header.' }),
+  question: Type.String({ description: 'One crisp sentence; do not repeat choices.' }),
+  type: Type.Unsafe<'single_choice' | 'multi_choice' | 'text'>(
+    Type.String({ enum: ['single_choice', 'multi_choice', 'text'] }),
+  ),
+  choices: Type.Optional(Type.Array(ChoiceSchema, { minItems: 2, maxItems: 10, description: 'For choice types (2–4 options; omit "Other/Custom").' })),
   recommendedChoiceId: Type.Optional(Type.String()),
   recommendedChoiceIds: Type.Optional(Type.Array(Type.String(), { minItems: 1, maxItems: 10 })),
 }, { additionalProperties: false });
 
 const ClarifySchema = Type.Object({
-  schemaVersion: Type.Optional(Type.Literal(2)),
-  questions: Type.Optional(Type.Array(QuestionSchema, {
-    minItems: 1,
-    maxItems: 3,
-    description: 'Preferred: 1–3 independent blocking decisions answered together (set schemaVersion=2). Never use for approvals.',
-  })),
-  question: Type.Optional(Type.String({ description: 'Legacy single-question shorthand (prefer `questions`).' })),
-  interactionMode: Type.Optional(Type.Union([Type.Literal('quick'), Type.Literal('compose')])),
-  choiceDetails: Type.Optional(Type.Array(ChoiceSchema, { minItems: 2, maxItems: 10 })),
-  recommendedChoiceId: Type.Optional(Type.String()),
-}, { additionalProperties: false, anyOf: [{ required: ['questions'] }, { required: ['question'] }] });
+  questions: Type.Array(QuestionSchema, { minItems: 1, maxItems: 3 }),
+}, { additionalProperties: false });
 
 export type ClarifyRequestPayload = ClarificationPresentation & {
   kind?: 'approval';
@@ -71,17 +64,15 @@ function waitForAbort(signal: AbortSignal | undefined): Promise<never> {
   });
 }
 
-type ClarifyParams = Omit<ClarifyRequestPayload, 'kind' | 'approval' | 'approvalKey'>;
-
 export function createClarifyTool(deps: ClarifyToolDeps): AgentTool {
   return {
     name: 'clarify',
     label: '❓ Clarify',
     description:
-      'Ask the user 1–3 blocking clarifying questions and pause until they answer.\n' +
-      'Use when instructions are genuinely ambiguous, critical premises are missing for high-impact deliverables (e.g. architecture/vendor selection/executive deck where guessing produces placeholders), or confirming destructive actions.\n' +
-      'Skip when answerable from context, trivial, user opted out on low-stakes defaults, or user asked directly for a comparison card/form/chart/HTML preview.\n' +
-      'Rules: prefer `schemaVersion: 2` + `questions` (`single_choice` for mutually exclusive branches, `multi_choice` for multi-select, `text` for free-form input—never fake choices that just say "Provide X"); never include an "Other/Custom" choice (UI adds it); set `recommendedChoiceId` when a clear default exists; keep accompanying prose <= 1 short sentence without repeating the card.',
+      'Ask 1–3 blocking clarifying questions and pause until answered (never for approvals). '
+      + 'Use only for genuine ambiguity, missing critical premises on high-impact deliverables, or confirming destructive actions; '
+      + 'skip when inferable, trivial, or user asked for a card/form/chart/HTML preview. '
+      + 'Use single_choice/multi_choice/text (no "Other/Custom"—UI adds it), set recommendedChoiceId when clear, and keep prose <= 1 sentence.',
     parameters: ClarifySchema,
     supportsParallel: false,
     executionMode: 'sequential',
@@ -91,7 +82,6 @@ export function createClarifyTool(deps: ClarifyToolDeps): AgentTool {
       params: any,
       signal?: AbortSignal,
     ): Promise<AgentToolResult<{ answer: string; waitId?: string; status?: 'waiting' }>> {
-      const p = params as ClarifyParams;
       const askUser = deps.resolveAskUser(toolCallId);
       if (!askUser) {
         return {
@@ -105,16 +95,10 @@ export function createClarifyTool(deps: ClarifyToolDeps): AgentTool {
         };
       }
 
-      const batch = (params?.schemaVersion === 2 || Array.isArray(params?.questions))
-        ? clarifyToolInputV2Schema.parse({ ...params, schemaVersion: 2 })
-        : undefined;
-      const payload: ClarifyRequestPayload = normalizeClarificationQuestion(batch ? {
-        ...batch, question: batch.questions.map(q => q.header).join(' / '),
-      } : {
-        interactionMode: p.interactionMode,
-        choiceDetails: p.choiceDetails,
-        recommendedChoiceId: p.recommendedChoiceId,
-        question: p.question,
+      const batch = clarifyToolInputV2Schema.parse({ questions: params?.questions, schemaVersion: 2 });
+      const payload: ClarifyRequestPayload = normalizeClarificationQuestion({
+        ...batch,
+        question: batch.questions.map(q => q.header).join(' / '),
       });
 
       try {

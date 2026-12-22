@@ -370,6 +370,31 @@ class MainScreenTest {
       )
     }
     composeTestRule.onNodeWithText("History 34").assertIsDisplayed()
+
+    // Tapping a message while idle should not break following the bottom when a suggestion arrives or a new turn is sent.
+    composeTestRule.onNodeWithTag("message-assistant-card-hist-34").performTouchInput { click() }
+    val suggestionLocale = if (composeTestRule.activity.resources.configuration.locales[0]?.language == "zh") "zh" else "en"
+    val suggestion = NextTurnSuggestion(
+      id = "next-1",
+      conversationId = "history-chat",
+      transcriptId = "tx-history",
+      agentId = "main",
+      locale = suggestionLocale,
+      prompt = "Summarize the remaining steps",
+      expiresAt = Long.MAX_VALUE,
+    )
+    composeTestRule.runOnIdle {
+      state.value = state.value.copy(
+        realtimeStatus = "connected",
+        draftModelReady = true,
+        nextTurnSuggestion = suggestion,
+      )
+    }
+    val suggestionNode = composeTestRule.onNodeWithTag("assistant-next-turn-suggestion", useUnmergedTree = true)
+    suggestionNode.assertIsDisplayed()
+    val suggestionBounds = suggestionNode.fetchSemanticsNode().boundsInRoot
+    val composerBounds = composeTestRule.onNodeWithTag("assistant-bottom-surface").fetchSemanticsNode().boundsInRoot
+    assertTrue("Next-turn suggestion must sit above the composer", suggestionBounds.bottom <= composerBounds.top)
   }
 
   @Test fun assistantFollowsNewMessagesAtBottomAndOffersJumpAfterReadingBack() {

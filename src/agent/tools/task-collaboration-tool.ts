@@ -13,8 +13,10 @@ import { TaskConversationRepository } from '../../tasks/task-conversation-reposi
 import { createXopcUseTool, type XopcUseToolDeps } from './xopc-use-tool.js';
 
 const Schema = Type.Object({
-  command: Type.Union([Type.Literal('get'), Type.Literal('post')]),
-  section: Type.Optional(Type.Union([Type.Literal('collaboration'), Type.Literal('task'), Type.Literal('brief'), Type.Literal('handoff'), Type.Literal('source')])),
+  command: Type.Unsafe<'get' | 'post'>(Type.String({ enum: ['get', 'post'] })),
+  section: Type.Optional(Type.Unsafe<'collaboration' | 'task' | 'brief' | 'handoff' | 'source'>(
+    Type.String({ enum: ['collaboration', 'task', 'brief', 'handoff', 'source'] }),
+  )),
   offset: Type.Optional(Type.Integer({ minimum: 0 })),
   materialize: Type.Optional(Type.Boolean()),
   sourceIndex: Type.Optional(Type.Integer({ minimum: 0 })),
@@ -23,23 +25,21 @@ const Schema = Type.Object({
   revision: Type.Optional(Type.String()),
   cursor: Type.Optional(Type.String()),
   sectionId: Type.Optional(Type.String()),
-  kind: Type.Optional(Type.Union([Type.Literal('progress'), Type.Literal('question'), Type.Literal('ack')])),
+  kind: Type.Optional(Type.Unsafe<'progress' | 'question' | 'ack'>(
+    Type.String({ enum: ['progress', 'question', 'ack'] }),
+  )),
   body: Type.Optional(Type.String({ minLength: 1, maxLength: 8000 })),
   causationId: Type.Optional(Type.String({ minLength: 1 })),
   entryId: Type.Optional(Type.String({ minLength: 1 })),
   afterSequence: Type.Optional(Type.Integer({ minimum: 0 })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
   idempotencyKey: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
-}, { additionalProperties: false, anyOf: [
-  { properties: { command: { const: 'get' } } },
-  { properties: { command: { const: 'post' }, kind: { enum: ['progress', 'question'] } }, required: ['kind', 'body'] },
-  { properties: { command: { const: 'post' }, kind: { const: 'ack' } }, required: ['kind', 'body', 'causationId'] },
-] });
+}, { additionalProperties: false });
 
 /** Collaboration only: no product mutations, connection selection or external operations. */
 export function createTaskCollaborationTool(deps: XopcUseToolDeps): AgentTool<typeof Schema> {
   return { name: 'task_collaboration', label: 'Task collaboration', parameters: Schema,
-    description: 'Coordinate the current Task with its originating chat. `get`: `section="brief"` (4k pages via offset), `section="handoff"` (original request, excerpts, and versioned sources—read CURRENT handoff first; indices change across revisions), `section="source"` (`sourceIndex`, optional `query`/`revision`, or `materialize=true` for materializable file/artifact copies into read-only `executionInputRoot`), `section="task"` (constraints/waits), or default (ordered messages via `afterSequence`/`limit`/`entryId`). `post`: `kind="progress"` for milestones, `kind="question"` for blocking asks (then end turn), or `kind="ack"` (only for user/main_agent answer/instruction entries with matching `causationId`; never expands connector/write permissions). Preserve `idempotencyKey` on retries.',
+    description: 'Coordinate this Task with its originating chat. `get`: `brief` (4k pages), `handoff` (read current request/sources first), `source` (`sourceIndex`, optional `query`/`revision` or `materialize=true` into `executionInputRoot`), `task`, or messages (`afterSequence`/`limit`/`entryId`). `post`: `progress`, `question` (then end turn), or `ack` (with `causationId` for user/main_agent answer/instruction). Keep `idempotencyKey` on retries.',
     mutatesWorkspace: true, mutationScope: 'external', requiresExclusiveWorkspaceLock: false,
     async execute(toolCallId, input: Static<typeof Schema>, signal) {
       const conversationId = getEmbeddedExecutionSession() ?? deps.getCurrentConversationId?.();
@@ -94,6 +94,12 @@ export function createTaskCollaborationTool(deps: XopcUseToolDeps): AgentTool<ty
         const entries = rows.slice(0, limit);
         return { content: [{ type: 'text', text: JSON.stringify({ ok: true, entries,
           ...(rows.length > limit ? { nextAfterSequence: entries.at(-1)?.sequence } : {}) }) }], details: {} };
+      }
+      if (!input.kind || !input.body?.trim()) {
+        throw new Error('kind and body are required for post');
+      }
+      if (input.kind === 'ack' && !input.causationId) {
+        throw new Error('causationId is required for ack');
       }
       const result = await createXopcUseTool({ ...deps, getCurrentConversationId: () => conversationId,
         getCurrentAgentId: () => active.agentId }).execute(toolCallId, { mode: 'task', command: 'collaboration_post',

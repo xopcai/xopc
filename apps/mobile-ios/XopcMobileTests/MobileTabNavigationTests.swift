@@ -4,8 +4,27 @@ import Testing
 
 @MainActor
 struct MobileTabNavigationTests {
+    private final class PreferencesFixture {
+        let suiteName = "mobile-tab-navigation-test-\(UUID().uuidString)"
+        let defaults: UserDefaults
+
+        init() throws {
+            defaults = try #require(UserDefaults(suiteName: suiteName))
+        }
+
+        deinit {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+    }
+
+    private let preferencesFixture: PreferencesFixture
+
+    init() throws {
+        preferencesFixture = try PreferencesFixture()
+    }
+
     private func makeAppState() -> AppState {
-        AppState()
+        AppState(newSessionPreferences: NewSessionPreferencesStore(defaults: preferencesFixture.defaults))
     }
 
     private func makeAssistantRecord(conversationID: String = "ada-conv-1", displayName: String = "Ada") throws -> AssistantRecord {

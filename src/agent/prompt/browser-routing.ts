@@ -7,7 +7,6 @@ export function browserRouting(tools: ReadonlySet<string>): string {
   return [
     '- Live web & browser UI tasks (including `localhost`) → use `browser({ code })`.',
     owner,
-    'Honor requested `browserTarget` (`chrome`|`builtin`), tab, and access mode; use `vault` for saved logins and `await user.takeover(...)` for CAPTCHA/MFA/payment/manual login.',
     ...(tools.has('web_search') && tools.has('web_fetch')
       ? ['Reserve `web_search`/`web_fetch` for static documentation and simple lookups.'] : []),
   ].join(' ');

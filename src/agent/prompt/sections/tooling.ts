@@ -136,7 +136,6 @@ export function buildToolingSection(params: {
   const enabledTools = CORE_TOOL_ORDER.filter((tool) => availableTools.has(tool));
   const orderedRegistered = [...enabledTools, ...extraTools.toSorted()];
   const toolLines: string[] = [];
-  const eagerCompactNames: string[] = [];
   const deferredToolNames: string[] = [];
   for (const tool of orderedRegistered) {
     const name = resolveToolName(tool);
@@ -146,15 +145,11 @@ export function buildToolingSection(params: {
     }
     if (hasToolSearch && !externalToolSummaries.has(tool)) {
       // Active tools already ship their full JSON schemas and descriptions in `tools[]`;
-      // avoid duplicating every eager tool summary in the system prompt.
-      eagerCompactNames.push(name);
+      // avoid duplicating eager tool names or summaries in the system prompt.
       continue;
     }
     const summary = CORE_TOOL_SUMMARIES[tool] ?? externalToolSummaries.get(tool);
     toolLines.push(summary ? `- ${name}: ${summary}` : `- ${name}`);
-  }
-  if (eagerCompactNames.length > 0) {
-    toolLines.unshift(`Active tools (schemas declared): ${eagerCompactNames.join(', ')}`);
   }
   if (deferredToolNames.length > 0) {
     toolLines.push(`Deferred tools (load via \`${resolveToolName('tool_search')}\`): ${deferredToolNames.join(', ')}`);
@@ -207,14 +202,14 @@ export function buildToolingSection(params: {
     availableTools.has('xopc_tool_describe') && availableTools.has('xopc_tool_execute')
       ? 'Use `xopc_tool_describe` then `xopc_tool_execute` only for unresolved externalTools.' : '',
     mediaCardTools.length > 0
-      ? `Prefer built-in async media tools (${mediaCardTools.map((n) => `\`${resolveToolName(n)}\``).join(', ')}${hasToolSearch ? '; load via `tool_search` if deferred' : ''}) over external MCP media tools.`
+      ? `Prefer built-in async media tools (${mediaCardTools.map((n) => `\`${resolveToolName(n)}\``).join(', ')}) over MCP media tools.`
       : '',
     (hasDeviceEndpointTools || hasDeviceUse || hasToolSearch)
       ? [
-          'Current-device requests (location/weather/battery/calendar/contacts/photos/files): call matching `[CURRENT SOURCE DEVICE]` `device__*` directly'
+          'Current-device requests: call matching `[CURRENT SOURCE DEVICE]` `device__*` directly'
             + (hasToolSearch ? ' (or via `tool_search`)' : '') + '.',
           hasDeviceUse
-            ? 'Other devices: `device_use` (`discover`→`select`, never substitute offline/ambiguous; call target `get_location` directly).'
+            ? 'Other devices: `device_use` (`discover`→`select`; never substitute offline/ambiguous).'
             : '',
         ].filter(Boolean).join(' ')
       : '',
@@ -226,12 +221,14 @@ export function buildToolingSection(params: {
       : '',
     toolLines.length > 0
       ? toolLines.join('\n')
-      : '- No tools are registered for this session.',
+      : !hasToolSearch
+        ? '- No tools are registered for this session.'
+        : '',
     hasExec
       ? `For long waits, use \`${execToolName}\` with a sufficient timeout instead of rapid polling.`
       : '',
     availableTools.has('xopc_agent') || hasXopcUse
-      ? `For Agent customization (${availableTools.has('xopc_agent') ? '`xopc_agent`' : '`xopc_use` mode `agent`'}): inspect first, target only the current runtime agent unless another is named, and verify the saved result. When creating an Agent, list first, omit Project/custom workspace unless requested, verify it, and explain how to open its own conversation.`
+      ? `Agent customization: load/use ${availableTools.has('xopc_agent') ? '`xopc_agent`' : '`xopc_use` mode `agent`'} (target current runtime agent unless named; inspect and verify).`
       : '',
     !hasExec && (hasWrite || hasPatch)
       ? 'Without execution, inspect source and callers before editing once, and note tests could not run.'

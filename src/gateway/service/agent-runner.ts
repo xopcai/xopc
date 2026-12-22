@@ -659,6 +659,19 @@ export class GatewayAgentRunner {
   answerClarificationChoice(requestId: string, choiceIndex: number, idempotencyKey: string): boolean {
     const wait = getClarification(requestId);
     if (!wait || wait.status !== 'open') return false;
+    if (wait.schemaVersion === 2 && wait.questions?.length === 1) {
+      const q = wait.questions[0]!;
+      if (q.type === 'text') return false;
+      const choice = q.choices[choiceIndex];
+      if (!choice) return false;
+      const answer = q.type === 'multi_choice'
+        ? { questionId: q.id, choiceIds: [choice.id] }
+        : { questionId: q.id, choiceId: choice.id };
+      return this.resolveClarificationResponse({
+        id: wait.id, expectedVersion: wait.version, idempotencyKey, action: 'answer',
+        schemaVersion: 2, answers: [answer],
+      }).ok;
+    }
     const choice = wait.choiceDetails?.[choiceIndex];
     if (!choice) return false;
     return this.resolveClarificationResponse({ id: wait.id, expectedVersion: wait.version,
@@ -674,7 +687,14 @@ export class GatewayAgentRunner {
 
   answerClarificationText(conversationId: string, text: string, idempotencyKey: string): boolean {
     const wait = getClarificationSnapshot(conversationId)?.clarification;
-    if (!wait || wait.schemaVersion === 2 || wait.kind === 'approval' || wait.status !== 'open' || !text.trim()) return false;
+    if (!wait || wait.kind === 'approval' || wait.status !== 'open' || !text.trim()) return false;
+    if (wait.schemaVersion === 2) {
+      if (wait.questions?.length !== 1) return false;
+      return this.resolveClarificationResponse({
+        id: wait.id, expectedVersion: wait.version, idempotencyKey, action: 'answer',
+        schemaVersion: 2, answers: [{ questionId: wait.questions[0]!.id, text }],
+      }).ok;
+    }
     return this.resolveClarificationResponse({ id: wait.id, expectedVersion: wait.version,
       idempotencyKey, action: 'answer', response: { text } }).ok;
   }
@@ -875,14 +895,10 @@ export class GatewayAgentRunner {
     const input = taskSession || request.schemaVersion === 2 ? findSessionInputByRunId(conversationId, opts.runId) : undefined;
     const mcpDelegation = ordinaryInput && taskSession?.runId && taskSession.runId === input?.taskRunId
       && mcpDelegatedRunPrincipal(new TaskRunRepository().get(taskSession.runId));
-    if (request.schemaVersion === 2) {
-      const capable = input?.contextSnapshots?.some(context => context.kind === 'device_context' && context.interactionCapabilities?.clarificationVersions.includes(2));
-      if (process.env.XOPC_CLARIFY_MULTI_QUESTION === 'false' || (!mcpDelegation && (!capable || taskSession))
-        || this.externalStreamBySession.has(conversationId)) {
-        throw new Error('CLARIFICATION_VERSION_UNSUPPORTED: use single-question clarify in this environment');
-      }
-    }
     if (ordinaryInput && taskSession?.runId && !mcpDelegation) {
+      const questionBody = request.questions?.length
+        ? request.questions.map(q => `${q.header}: ${q.question}`).join('\n')
+        : request.question;
       const entry = runSqliteWriteTransaction(() => {
         const posted = new TaskCollaborationRepository().append({
           taskId: taskSession.taskId,
@@ -890,7 +906,7 @@ export class GatewayAgentRunner {
           authorKind: 'worker_agent',
           authorId: taskSession.agentId ?? 'worker',
           kind: 'question',
-          body: request.question,
+          body: questionBody,
           idempotencyKey: `clarify:${taskSession.runId}:${opts.toolCallId}`,
         });
         const task = new TaskRepository().require(taskSession.taskId);
@@ -898,7 +914,7 @@ export class GatewayAgentRunner {
           taskId: task.id,
           expectedVersion: task.version,
           idempotencyKey: `clarify-wait:${posted.id}`,
-          command: { type: 'add_wait', wait: { kind: 'external_event', reason: request.question,
+          command: { type: 'add_wait', wait: { kind: 'external_event', reason: questionBody,
             condition: { collaborationEntryId: posted.id } } },
           actor: { kind: 'agent', id: taskSession.agentId ?? 'worker' },
         });
@@ -978,14 +994,20 @@ export class GatewayAgentRunner {
       return;
     }
 
-    let body = ctx.request.question;
+    const singleV2 = ctx.request.schemaVersion === 2 && ctx.request.questions?.length === 1
+      ? ctx.request.questions[0]
+      : undefined;
+    let body = ctx.request.schemaVersion === 2 && ctx.request.questions?.length
+      ? ctx.request.questions.map(q => q.question).join('\n')
+      : ctx.request.question;
     body += ctx.request.kind === 'approval'
       ? '\n\nFor safety, this approval expires after 10 minutes.'
       : '\n\nThis question remains available until you answer or cancel the task.';
+    const choices = singleV2 && singleV2.type !== 'text' ? singleV2.choices : ctx.request.choiceDetails;
     const buttonRows = ctx.request.kind === 'approval'
       ? [[{ text: 'Approve once', callback_data: `clarify:${ctx.requestId}:approve` },
           { text: 'Deny', callback_data: `clarify:${ctx.requestId}:deny` }]]
-      : ctx.request.choiceDetails?.map((choice, index) => [{ text: choice.label.slice(0, 64), callback_data: `clarify:${ctx.requestId}:${index}` }]);
+      : choices?.map((choice, index) => [{ text: choice.label.slice(0, 64), callback_data: `clarify:${ctx.requestId}:${index}` }]);
     body += buttonRows
       ? '\n\nReply with your answer, or tap an option below.'
       : '\n\nReply with your answer.';

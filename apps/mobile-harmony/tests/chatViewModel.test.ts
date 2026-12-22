@@ -1296,4 +1296,64 @@ describe('chat history isolation', () => {
       chat.dispose();
     }
   });
+
+  it('inserts attachment-only and rich steered user_message stream events with media', () => {
+    const chat = new XopcChatViewModel();
+    chat.activate();
+    chat.selectedId = 'one';
+    chat.runId = 'run-steer-media';
+    const emit = (type: string, payload: object) => realtimeClient.onEvent({
+      topic: 'run:run-steer-media',
+      seq: 1,
+      event: type,
+      data: { conversationId: 'one', runId: 'run-steer-media', payload },
+    });
+
+    try {
+      emit('assistant_delta', { messageId: 'a1', delta: 'Working on it...', offset: 0 });
+      emit('user_message', {
+        message: {
+          role: 'user',
+          turnId: 'run-steer-media',
+          content: '',
+          attachments: [
+            { id: 'att-1', type: 'image', name: 'design.png', mimeType: 'image/png', size: 2048, uri: 'xopc-media:att-1.png' },
+            { id: 'att-2', type: 'file', name: 'spec.pdf', mimeType: 'application/pdf', size: 4096, uri: 'xopc-media:att-2.pdf' },
+          ],
+          metadata: { steered: true, clientMessageId: 'cm-steer-att-only' },
+          timestamp: 1_730_000_001_000,
+        },
+      });
+      emit('user_message', {
+        message: {
+          role: 'user',
+          turnId: 'run-steer-media',
+          content: 'Also check this log',
+          attachments: [
+            { id: 'att-3', type: 'file', name: 'app.log', mimeType: 'text/plain', size: 512, uri: 'xopc-media:att-3.log' },
+          ],
+          metadata: { steered: true, clientMessageId: 'cm-steer-text-file' },
+          timestamp: 1_730_000_002_000,
+        },
+      });
+
+      const steeredRows = chat.rows.filter((r) => r.role === 'user');
+      expect(steeredRows).toHaveLength(2);
+      expect(steeredRows[0]).toMatchObject({
+        id: 'cm-steer-att-only',
+        text: '',
+        media: [
+          { name: 'design.png', type: 'image', uri: 'xopc-media:att-1.png' },
+          { name: 'spec.pdf', uri: 'xopc-media:att-2.pdf' },
+        ],
+      });
+      expect(steeredRows[1]).toMatchObject({
+        id: 'cm-steer-text-file',
+        text: 'Also check this log',
+        media: [{ name: 'app.log', uri: 'xopc-media:att-3.log' }],
+      });
+    } finally {
+      chat.dispose();
+    }
+  });
 });

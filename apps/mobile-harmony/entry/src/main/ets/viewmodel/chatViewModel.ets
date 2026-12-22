@@ -6,7 +6,7 @@ import {
   XopcHistoryMedia, XopcMessage, XopcHistory, XopcStreamPayload, XopcNextTurnSuggestion,
   XopcSessionHandoffFromMeta, XopcSessionHandoffLinkMeta, XopcSecretRequestView, XopcSecretSubmission,
   XopcSecretStreamPayload, extractSecretRequestErrorMessage, sanitizeSecretRequestView, upsertSecretRequest,
-  streamErrorMessage, streamUserMessage, streamUserMessageText
+  streamErrorMessage, streamUserMessage, streamUserMessageText, streamUserMessageRawMedia
 } from '../model/chat';
 import { dedupeChatHistory, chatHistoryOverlap } from '../common/chatHistory';
 import { XopcEvent } from '../model/realtime';
@@ -1405,6 +1405,9 @@ export class XopcChatViewModel {
       const userMsg = streamUserMessage(payload);
       if (userMsg) {
         const cid = userMsg.metadata?.clientMessageId || '';
+        const rowId = cid || ('steer:' + this.runId + ':' + Date.now().toString(36));
+        const rawMedia = streamUserMessageRawMedia(userMsg);
+        const media = rawMedia.length ? chatAttachments(rawMedia, rowId) : [];
         const existingIndex = cid
           ? this.rows.findIndex((row: XopcChatRow): boolean =>
             row.role === 'user' && (row.id === cid || (row.sourceIds || []).includes(cid)))
@@ -1413,14 +1416,18 @@ export class XopcChatViewModel {
           const existingRow = this.rows[existingIndex];
           existingRow.sendState = 'sent';
           existingRow.turnId = this.runId || existingRow.turnId;
+          if (media.length && (!existingRow.media || existingRow.media.length === 0)) {
+            existingRow.media = media;
+          }
           this.rows = this.rows.slice();
         } else {
           const text = streamUserMessageText(userMsg).trim();
-          if (text) {
+          if (text || media.length > 0) {
             const steerRow: XopcChatRow = {
-              id: cid || ('steer:' + this.runId + ':' + Date.now().toString(36)),
+              id: rowId,
               role: 'user',
               text,
+              media: media.length ? media : undefined,
               sendState: 'sent',
               turnId: this.runId || undefined,
               timestampMs: userMsg.timestamp ?? this.nextLocalTimestampMs(),

@@ -543,19 +543,12 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     lastTranscript = transcript
   }
   var observedSendSequence by remember(readingPosition) { mutableStateOf(connection.chatSendSequence) }
-  LaunchedEffect(readingPosition, connection.chatSendSequence) {
-    if (connection.chatSendSequence != observedSendSequence &&
-      connection.chatSendMessageId != null) {
-      olderAnchor = null
-      followBottom = true
-      userScrolledTowardLatest = false
-    }
-    observedSendSequence = connection.chatSendSequence
-  }
+  fun contentBottomPx(layout: androidx.compose.foundation.lazy.LazyListLayoutInfo): Int =
+    (layout.viewportEndOffset - layout.afterContentPadding).coerceAtLeast(0)
   fun latestIsVisible(gap: Int): Boolean {
     val layout = messageListState.layoutInfo
     val marker = layout.visibleItemsInfo.lastOrNull { it.key == "assistant-latest" } ?: return false
-    return marker.offset + marker.size <= layout.viewportEndOffset - bottomChromePxState + gap
+    return marker.offset + marker.size <= contentBottomPx(layout) + gap
   }
   val latestVisible by remember(messageListState, latestLabelGapPx) {
     derivedStateOf { latestIsVisible(latestLabelGapPxState) }
@@ -566,10 +559,27 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   DisposableEffect(messageListState) {
     onDispose { jumpJob?.cancel() }
   }
+  LaunchedEffect(readingPosition, connection.chatSendSequence) {
+    if (connection.chatSendSequence != observedSendSequence &&
+      connection.chatSendMessageId != null) {
+      jumpJob?.cancel()
+      jumpJob = null
+      waitingForUserScrollEnd = false
+      olderAnchor = null
+      followBottom = true
+      userScrolledTowardLatest = false
+    }
+    observedSendSequence = connection.chatSendSequence
+  }
   val messageScrollDirection = remember(readingPosition) {
     object : NestedScrollConnection {
       override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         if (source == NestedScrollSource.UserInput && available.y != 0f) {
+          val atTopOfShortList = available.y > 0f && !messageListState.canScrollBackward
+          val atBottomEdge = available.y < 0f && !messageListState.canScrollForward
+          if ((atTopOfShortList || atBottomEdge) && latestIsVisible(latestLabelGapPxState)) {
+            return Offset.Zero
+          }
           jumpJob?.cancel()
           olderAnchor = null
           followBottom = false
@@ -582,8 +592,10 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     }
   }
   LaunchedEffect(readingPosition) {
-    snapshotFlow { messageListState.isScrollInProgress || messageDragged }.collect { scrolling ->
-      if (!scrolling && waitingForUserScrollEnd) {
+    snapshotFlow {
+      (messageListState.isScrollInProgress || messageDragged) to waitingForUserScrollEnd
+    }.collect { (scrolling, waiting) ->
+      if (!scrolling && waiting) {
         waitingForUserScrollEnd = false
         if (userScrolledTowardLatest && latestIsVisible(latestLabelGapPxState)) {
           followBottom = true
@@ -618,13 +630,13 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     if (!positionedAtLatest && layout.totalItemsCount <= currentLatestRowIndex) return
     val targetIndex = currentLatestRowIndex.coerceIn(0, layout.totalItemsCount - 1)
     if (!latestIsVisible(1) || force) {
-      val bottomOffset = (layout.viewportEndOffset - bottomChromePxState - latestMarkerPxState).coerceAtLeast(0)
+      val bottomOffset = (contentBottomPx(layout) - latestMarkerPxState).coerceAtLeast(0)
       if (!positionedAtLatest) {
         // Commit the initial jump before revealing the timeline so frame 1 at index 0 never flashes.
         messageListState.scrollToItem(targetIndex, -bottomOffset)
         if (!isSettledAtBottom()) {
           val updated = messageListState.layoutInfo
-          val retryOffset = (updated.viewportEndOffset - bottomChromePxState - latestMarkerPxState).coerceAtLeast(0)
+          val retryOffset = (contentBottomPx(updated) - latestMarkerPxState).coerceAtLeast(0)
           if (updated.totalItemsCount > 0) {
             messageListState.scrollToItem(latestRowIndexState.coerceIn(0, updated.totalItemsCount - 1), -retryOffset)
           }
@@ -637,16 +649,21 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     followBottom = true
     userScrolledTowardLatest = false
   }
+  val activeSuggestionIdState by rememberUpdatedState(activeNextTurnSuggestion?.id)
   LaunchedEffect(readingPosition, generatedMedia) {
     snapshotFlow {
       val latest = latestConnection
       val layout = messageListState.layoutInfo
+      val tailOverflow = if (followBottom && !waitingForUserScrollEnd) {
+        val marker = layout.visibleItemsInfo.lastOrNull { it.key == "assistant-latest" }
+        if (marker == null) -1 else (marker.offset + marker.size - contentBottomPx(layout)).coerceAtLeast(0)
+      } else 0
       listOf(latest.messages.lastOrNull(), latest.liveMessages.lastOrNull(), latest.activeRunId,
         latest.historyLoading, latest.historyLoadingOlder, latest.optimisticText, latest.queuedInputs.size,
-        generatedMedia.items.isNotEmpty(),
+        generatedMedia.items.isNotEmpty(), activeSuggestionIdState,
         latestRowIndexState, bottomChromePxState,
         layout.totalItemsCount, layout.viewportSize.height, layout.beforeContentPadding, layout.afterContentPadding,
-        latestIsVisible(1), timelineTailHeight, followBottom, waitingForUserScrollEnd)
+        tailOverflow, timelineTailHeight, followBottom, waitingForUserScrollEnd)
     }.conflate().collect {
       // Layout info can change during a LazyColumn measure. Only the initial scroll forces a remeasure.
       if (!positionedAtLatest) withFrameNanos { }
@@ -662,7 +679,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       val layout = messageListState.layoutInfo
       val currentLatestRowIndex = latestRowIndexState
       if (currentLatestRowIndex < layout.totalItemsCount) {
-        val bottomOffset = (layout.viewportEndOffset - bottomChromePxState - latestMarkerPxState).coerceAtLeast(0)
+        val bottomOffset = (contentBottomPx(layout) - latestMarkerPxState).coerceAtLeast(0)
         messageListState.animateScrollToItem(currentLatestRowIndex, -bottomOffset)
         followBottom = true
         userScrolledTowardLatest = false
@@ -1031,8 +1048,11 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             )
           }
           ChatMessageCard(message, onReading = {
-            followBottom = false
-            userScrolledTowardLatest = false
+            val latest = latestConnection
+            if (latest.activeRunId != null || latest.sending) {
+              followBottom = false
+              userScrolledTowardLatest = false
+            }
           },
             streaming = followBottom && connection.activeRunId != null && isLive,
             actionsEnabled = message.id in historyMessageIds ||
@@ -1655,7 +1675,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           try {
             val layout = messageListState.layoutInfo
             if (layout.totalItemsCount > 0) {
-              val bottomOffset = (layout.viewportEndOffset - bottomChromePxState - latestMarkerPxState).coerceAtLeast(0)
+              val bottomOffset = (contentBottomPx(layout) - latestMarkerPxState).coerceAtLeast(0)
               messageListState.animateScrollToItem(
                 latestRowIndexState.coerceIn(0, layout.totalItemsCount - 1),
                 -bottomOffset,
@@ -1663,7 +1683,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             }
             followBottom = true
           } finally {
-            jumpJob = null
+            if (jumpJob == coroutineContext[Job]) jumpJob = null
           }
           scrollMessagesToBottom(force = true)
         }

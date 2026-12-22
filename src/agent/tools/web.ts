@@ -26,32 +26,13 @@ const log = createLogger('WebFetch');
 // Web Search Tool
 // =============================================================================
 const WebSearchSchema = Type.Object({
-  query: Type.String({ description: 'The search query' }),
-  count: Type.Optional(Type.Number({ description: 'Number of results (default: from config, usually 5; max 20)' })),
-  timeRange: Type.Optional(Type.Union([
-    Type.Literal('day'),
-    Type.Literal('week'),
-    Type.Literal('month'),
-    Type.Literal('year'),
-  ], { description: 'Optional recency filter for time-sensitive research.' })),
-  topic: Type.Optional(Type.Union([
-    Type.Literal('general'),
-    Type.Literal('news'),
-    Type.Literal('academic'),
-    Type.Literal('finance'),
-  ], { description: 'Optional search domain focus. "academic" prioritizes primary arXiv papers before web fallback.' })),
-  depth: Type.Optional(Type.Union([
-    Type.Literal('basic'),
-    Type.Literal('advanced'),
-  ], { description: 'Optional retrieval depth when supported by the provider (e.g. Tavily advanced).' })),
-  includeDomains: Type.Optional(Type.Array(Type.String({ minLength: 1 }), {
-    maxItems: 10,
-    description: 'Restrict results to these domains (e.g. ["sec.gov", "docs.python.org"]).',
-  })),
-  excludeDomains: Type.Optional(Type.Array(Type.String({ minLength: 1 }), {
-    maxItems: 10,
-    description: 'Exclude results from these domains.',
-  })),
+  query: Type.String(),
+  count: Type.Optional(Type.Number({ description: 'Result count (default 5, max 20).' })),
+  timeRange: Type.Optional(Type.Unsafe<SearchTimeRange>(Type.String({ enum: ['day', 'week', 'month', 'year'] }))),
+  topic: Type.Optional(Type.Unsafe<SearchTopic>(Type.String({ enum: ['general', 'news', 'academic', 'finance'] }))),
+  depth: Type.Optional(Type.Unsafe<SearchDepth>(Type.String({ enum: ['basic', 'advanced'] }))),
+  includeDomains: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 10 })),
+  excludeDomains: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 10 })),
 });
 
 function formatSearchResults(
@@ -115,7 +96,7 @@ function searchToolError(query: string, count: number, error: unknown, signal?: 
 export function createWebSearchTool(getConfig: () => Config | undefined): WebSearchBatchTool {
   return {
     name: 'web_search',
-    description: 'Search the web using authorized configured providers, academic arXiv search (topic="academic"), or region-aware HTML fallback. Supports timeRange, topic, depth, includeDomains, and excludeDomains filters. Research reuses recent successful queries; permission refusals are not bypassed.',
+    description: 'Search the web via configured providers, arXiv (topic="academic"), or fallback; supports timeRange, topic, depth, and domain filters.',
     parameters: WebSearchSchema, label: '🔍 Web Search', supportsParallel: true, idempotent: true,
     async execute(_id: string, params: WebSearchParams, signal?: AbortSignal): Promise<AgentToolResult<any>> {
       const cfg = resolveWebSearchConfig(getConfig()?.tools?.web);

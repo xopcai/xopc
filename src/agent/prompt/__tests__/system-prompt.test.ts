@@ -132,19 +132,13 @@ describe('buildSystemPrompt prompt modes', () => {
     expect(executor).not.toContain('## Work Continuity');
   });
 
-  it('persists explicit conversational edits to the current agent profile', () => {
+  it('routes conversational agent customization to xopc_agent / xopc_use', () => {
     const prompt = buildSystemPrompt('/ws', {
       toolNames: ['read_file', 'write_file', 'xopc_use'],
     });
-    expect(prompt).toContain('For Agent customization');
-    expect(prompt).toContain('target only the current runtime agent');
-    expect(prompt).toContain('verify the saved result');
-  });
-
-  it('creates agents without inheriting project context unless requested', () => {
-    const prompt = buildSystemPrompt('/ws', { toolNames: ['xopc_use'] });
-    expect(prompt).toContain('list first, omit Project/custom workspace unless requested');
-    expect(prompt).toContain('open its own conversation');
+    expect(prompt).toContain('Agent customization');
+    expect(prompt).toContain('target current runtime agent');
+    expect(prompt).toContain('inspect and verify');
   });
 
   it('places the action trust boundary in the stable safety prefix', () => {
@@ -557,15 +551,15 @@ describe('conversation communication preferences', () => {
     const main = splitBuiltSystemPrompt(assemble('executor', 'main', fullExecutorTools))!;
     const coder = splitBuiltSystemPrompt(assemble('executor', 'coder', fullExecutorTools))!;
 
-    expect(personal.stablePrefix.length).toBeLessThanOrEqual(14_500);
-    expect(main.stablePrefix.length).toBeLessThanOrEqual(11_500);
-    expect(coder.stablePrefix.length).toBeLessThanOrEqual(11_000);
+    expect(personal.stablePrefix.length).toBeLessThanOrEqual(13_500);
+    expect(main.stablePrefix.length).toBeLessThanOrEqual(10_500);
+    expect(coder.stablePrefix.length).toBeLessThanOrEqual(10_000);
     // Keep dynamic suffix lean so per-turn token overhead stays minimal.
     expect(personal.dynamicSuffix.length).toBeLessThanOrEqual(750);
     expect(main.dynamicSuffix.length).toBeLessThanOrEqual(750);
     expect(coder.dynamicSuffix.length).toBeLessThanOrEqual(800);
-    // Eager and deferred tools stay compactly indexed when tool_search is registered.
-    expect(personal.stablePrefix).toContain('Active tools (schemas declared):');
+    // Active tools are already declared in `tools[]`; only deferred tools are listed in Tooling.
+    expect(personal.stablePrefix).not.toContain('Active tools (schemas declared):');
     expect(personal.stablePrefix).toContain('Deferred tools (load via `tool_search`):');
     expect(personal.stablePrefix).not.toContain('- read_file:');
     expect(personal.stablePrefix).not.toContain('- automation:');
