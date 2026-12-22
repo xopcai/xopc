@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Hono } from 'hono';
 import { isAutomationConfigurationSession, resolveSessionIdentity } from '@xopcai/gateway-contract';
 import { z } from 'zod';
@@ -357,12 +358,22 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
       }
     }
     const body = await c.req.json().catch(() => ({}));
-    const targetKey = typeof body.targetKey === 'string' ? body.targetKey : '';
-    if (!targetKey.trim()) {
-      return c.json({ ok: false, error: 'targetKey is required' }, 400);
-    }
+    const rawTargetKey = typeof body.targetKey === 'string' ? body.targetKey.trim() : '';
+    const targetKey = rawTargetKey || randomUUID();
     try {
+      const source = typeof service.sessions.getSessionMetadata === 'function'
+        ? await service.sessions.getSessionMetadata(key)
+        : await service.sessions.getSession(key);
       const result = await service.sessions.fork(key, targetKey);
+      if (source?.projectId) {
+        try {
+          service.projects.attachSession(result.conversationId, source.projectId);
+          service.projects.flushCommittedEffects?.(source.projectId);
+        } catch (attachErr) {
+          sessionsRouteLog.warn({ err: attachErr, conversationId: result.conversationId, projectId: source.projectId }, 'Forked session could not be attached to source project');
+        }
+      }
+      service.emit?.('session.updated', { key: result.conversationId, projectId: source?.projectId ?? null });
       return c.json({ ok: true, ...result });
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);

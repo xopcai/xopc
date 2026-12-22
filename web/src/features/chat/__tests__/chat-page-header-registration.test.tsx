@@ -377,10 +377,10 @@ describe('ChatPageHeaderRegistration', () => {
   });
 
   it.each([
-    { pinned: undefined, actions: [] },
-    { pinned: false, actions: ['Rename', 'Pin'] },
-    { pinned: true, actions: ['Rename', 'Unpin'] },
-  ])('shows the editing actions for the current pin state ($pinned)', async ({ pinned, actions }) => {
+    { pinned: undefined, editPrefix: [], hasLifecycle: false },
+    { pinned: false, editPrefix: ['Pin', 'Rename'], hasLifecycle: true },
+    { pinned: true, editPrefix: ['Unpin', 'Rename'], hasLifecycle: true },
+  ])('shows the editing actions for the current pin state ($pinned)', async ({ pinned, editPrefix, hasLifecycle }) => {
     await act(async () => root.render(<MemoryRouter>
       <ChatPageHeaderRegistration chatHeadline="Project planning" chatAgents={[]} showChatAgentSelector={false}
         chatAgentId="main" onChatAgentChange={() => {}} chatAgentDisabled={false}
@@ -390,11 +390,13 @@ describe('ChatPageHeaderRegistration', () => {
 
     const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!;
     await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
-    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    expect(items.slice(0, -3).map(item => item.textContent)).toEqual(actions);
-    expect(items.at(-3)?.textContent).toContain('Find in conversation');
-    expect(items.at(-2)?.textContent).toBe('Share conversation');
-    expect(items.at(-1)?.textContent).toBe('Scheduled follow-up');
+    const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(item => item.textContent ?? '');
+    expect(labels.slice(0, editPrefix.length)).toEqual(editPrefix);
+    expect(labels).toContain('Share conversation');
+    expect(labels).toContain('Copy');
+    expect(labels).toContain('Scheduled follow-up');
+    expect(labels.includes('Archive chat')).toBe(hasLifecycle);
+    expect(labels.includes('Delete chat')).toBe(hasLifecycle);
   });
 
   it('places conversation actions just before session info while retaining the side chat shortcut', () => {

@@ -25,10 +25,12 @@ export function AssistantConversationResetSetting({
   zh,
   displayName,
   profile,
+  embedded = false,
 }: {
   zh: boolean;
   displayName: string;
   profile?: { conversationId?: string; transcriptId?: string; state?: 'provisioning' | 'ready' | 'error' } | null;
+  embedded?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -72,20 +74,24 @@ export function AssistantConversationResetSetting({
   }
 
   return (
-    <section className="space-y-3 border-t border-edge pt-5" aria-label={zh ? '对话管理' : 'Conversation'}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-1">
+    <section
+      className={cn('space-y-3', embedded ? 'px-4 py-3.5 sm:px-5' : 'border-t border-edge pt-5')}
+      aria-label={zh ? '对话管理' : 'Conversation'}
+    >
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
+        <div className="min-w-0 flex-1 space-y-0.5">
           <h3 className="text-sm font-medium text-fg">{zh ? '重新开始对话' : 'Start a fresh conversation'}</h3>
-          <p className="text-xs text-fg-muted">
+          <p className="text-xs leading-5 text-fg-muted">
             {zh
-              ? '归档当前对话记录并清空聊天窗口，以全新上下文开始。你的长期记忆、智能体设置、自动化和已委派任务都会保留。'
-              : 'Archive the current transcript and clear the chat view to start with a fresh context. Your memory, settings, automations, and delegated tasks are kept.'}
+              ? '归档当前对话记录并清空聊天窗口，长期记忆、设置与委派任务都会保留。'
+              : 'Archive the current transcript and clear the chat view. Your memory, settings, and delegated tasks are kept.'}
           </p>
         </div>
         <Button
           type="button"
           variant="secondary"
           disabled={busy}
+          className="shrink-0 self-start sm:self-center"
           onClick={() => {
             setError('');
             setOpen(true);

@@ -1,37 +1,66 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Clock, MoreHorizontal, Pencil, Pin, PinOff, Search, Share2 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { MoreHorizontal } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import { APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { dispatchOpenChatScheduleDialog } from '@/features/chat/schedules/chat-schedule-api';
-import { pinSession, unpinSession } from '@/features/sessions/session-api';
+import {
+  archiveSession,
+  pinSession,
+  unarchiveSession,
+  unpinSession,
+} from '@/features/sessions/session-api';
+import { deleteSessionOptimistically } from '@/features/sessions/session-deletions';
+import {
+  SESSION_MENU_CONTENT_CLASS,
+  SessionMenuItems,
+} from '@/features/sessions/session-menu-content';
 import { SessionRenameDialog } from '@/features/sessions/session-rename-dialog';
 import { SessionShareButton } from '@/features/shares/session-share-button';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
 
-const menuItemClass = 'flex cursor-default items-center gap-3 rounded-lg px-3 py-2 text-fg outline-none data-[highlighted]:bg-surface-hover data-[disabled]:opacity-40';
-
-export function ChatSessionMenu({ title, conversationId, pinned, hasMessages, onFindOpen }: {
+export function ChatSessionMenu({
+  title,
+  conversationId,
+  pinned,
+  archived = false,
+  projectId = null,
+  hasMessages,
+  agentRunActive = false,
+  canMoveToProject = false,
+  onFindOpen,
+}: {
   title: string;
   conversationId: string;
   pinned?: boolean;
+  archived?: boolean;
+  projectId?: string | null;
   hasMessages: boolean;
+  agentRunActive?: boolean;
+  canMoveToProject?: boolean;
   onFindOpen?: () => void;
 }) {
   const language = useLocaleStore((state) => state.language);
   const m = messages(language);
+  const navigate = useNavigate();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const afterMenuClose = useRef<(() => void) | null>(null);
   const [renameOpen, setRenameOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState<boolean | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [pinning, setPinning] = useState(false);
   const canEdit = pinned !== undefined;
-  const PinIcon = pinned ? PinOff : Pin;
 
-  const togglePin = async () => {
+  const scheduleAfterClose = useCallback((action: () => void) => {
+    afterMenuClose.current = action;
+  }, []);
+
+  const togglePin = useCallback(async () => {
     if (pinning) return;
     setPinning(true);
     try {
@@ -41,7 +70,38 @@ export function ChatSessionMenu({ title, conversationId, pinned, hasMessages, on
     } finally {
       setPinning(false);
     }
-  };
+  }, [conversationId, m.sessions.pinFailed, pinned, pinning]);
+
+  const handleArchive = useCallback(async () => {
+    try {
+      await archiveSession(conversationId);
+      window.dispatchEvent(new CustomEvent('session-updated', { detail: { key: conversationId, status: 'archived' } }));
+      navigate('/chat/new?projectScope=none', { state: { forceNewChat: true } });
+      showComposerNotification('success', m.sidebar.taskArchivedSuccess, undefined, { duration: 2500 });
+    } catch {
+      showComposerNotification('warning', m.sidebar.taskArchiveFailed, undefined, { duration: 3500 });
+    }
+  }, [conversationId, m.sidebar.taskArchiveFailed, m.sidebar.taskArchivedSuccess, navigate]);
+
+  const handleUnarchive = useCallback(async () => {
+    try {
+      await unarchiveSession(conversationId);
+      window.dispatchEvent(new CustomEvent('session-updated', { detail: { key: conversationId, status: 'active' } }));
+      showComposerNotification('success', m.sidebar.taskUnarchivedSuccess, undefined, { duration: 2500 });
+    } catch {
+      showComposerNotification('warning', m.sidebar.taskUnarchiveFailed, undefined, { duration: 3500 });
+    }
+  }, [conversationId, m.sidebar.taskUnarchiveFailed, m.sidebar.taskUnarchivedSuccess]);
+
+  const handleConfirmDelete = useCallback(async () => {
+    setDeleteOpen(false);
+    try {
+      await deleteSessionOptimistically(conversationId);
+      navigate('/chat/new?projectScope=none', { state: { forceNewChat: true } });
+    } catch {
+      showComposerNotification('warning', m.sessions.deleteError);
+    }
+  }, [conversationId, m.sessions.deleteError, navigate]);
 
   return (
     <>
@@ -75,39 +135,37 @@ export function ChatSessionMenu({ title, conversationId, pinned, hasMessages, on
             align="end"
             sideOffset={4}
             collisionPadding={8}
-            className="workspace-menu z-[125] min-w-60 rounded-xl border border-edge bg-surface-overlay p-1.5 text-sm shadow-popover outline-none"
+            className={SESSION_MENU_CONTENT_CLASS}
           >
-            {canEdit ? (
-              <>
-                <DropdownMenu.Item onSelect={() => { afterMenuClose.current = () => setRenameOpen(true); }} className={menuItemClass}>
-                  <Pencil className="size-4 shrink-0 text-fg-muted" aria-hidden />
-                  {m.sidebar.taskRename}
-                </DropdownMenu.Item>
-                <DropdownMenu.Item disabled={pinning} onSelect={() => void togglePin()} className={menuItemClass}>
-                  <PinIcon className="size-4 shrink-0 text-fg-muted" aria-hidden />
-                  {pinned ? m.sessions.unpin : m.sessions.pin}
-                </DropdownMenu.Item>
-                <DropdownMenu.Separator className="my-1 h-px bg-edge-subtle" />
-              </>
-            ) : null}
-            <DropdownMenu.Item disabled={!hasMessages || !onFindOpen} onSelect={() => { afterMenuClose.current = onFindOpen ?? null; }} className={menuItemClass}>
-              <Search className="size-4 text-fg-muted" aria-hidden />
-              <span className="flex-1">{m.chat.find.input}</span>
-              <span className="text-xs text-fg-muted">{window.electronAPI?.platform === 'darwin' ? '⌘F' : 'Ctrl+F'}</span>
-            </DropdownMenu.Item>
-            <DropdownMenu.Item disabled={!hasMessages} onSelect={() => { afterMenuClose.current = () => setShareOpen(true); }} className={menuItemClass}>
-              <Share2 className="size-4 text-fg-muted" aria-hidden />
-              {language === 'zh' ? '分享对话' : 'Share conversation'}
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              onSelect={() => {
-                afterMenuClose.current = () => dispatchOpenChatScheduleDialog({ conversationId });
-              }}
-              className={menuItemClass}
-            >
-              <Clock className="size-4 text-fg-muted" aria-hidden />
-              {language === 'zh' ? '定时跟进' : 'Scheduled follow-up'}
-            </DropdownMenu.Item>
+            <SessionMenuItems
+              surface="header"
+              conversationId={conversationId}
+              title={title}
+              pinned={pinned}
+              pinBusy={pinning}
+              archived={archived}
+              isActive
+              isUnread={false}
+              projectId={projectId}
+              hasMessages={hasMessages}
+              agentRunActive={agentRunActive}
+              canEdit={canEdit}
+              canMoveToProject={canEdit && canMoveToProject && !archived}
+              canMarkUnread={canEdit && !archived}
+              canFork={canEdit}
+              canArchive={canEdit && !archived}
+              canUnarchive={canEdit && archived}
+              canDelete={canEdit}
+              scheduleAfterClose={scheduleAfterClose}
+              onRequestRename={() => setRenameOpen(true)}
+              onTogglePin={() => void togglePin()}
+              onRequestShare={() => setShareOpen(true)}
+              onFindOpen={onFindOpen}
+              onOpenSchedule={() => dispatchOpenChatScheduleDialog({ conversationId })}
+              onRequestArchive={() => void handleArchive()}
+              onRequestUnarchive={() => void handleUnarchive()}
+              onRequestDelete={() => setDeleteOpen(true)}
+            />
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
@@ -126,6 +184,18 @@ export function ChatSessionMenu({ title, conversationId, pinned, hasMessages, on
           dialogOpen={shareOpen}
           onDialogOpenChange={setShareOpen}
           returnFocusRef={triggerRef}
+        />
+      ) : null}
+      {canEdit ? (
+        <ConfirmDialog
+          open={deleteOpen}
+          title={m.sidebar.taskDeleteConfirmTitle}
+          description={m.sidebar.taskDeleteConfirmDescription}
+          confirmLabel={m.sidebar.taskDeleteTask}
+          cancelLabel={m.sidebar.taskRenameCancel}
+          destructive
+          onConfirm={() => void handleConfirmDelete()}
+          onCancel={() => setDeleteOpen(false)}
         />
       ) : null}
     </>

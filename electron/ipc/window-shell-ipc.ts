@@ -326,4 +326,57 @@ export function registerWindowShellIpc(ipcMain: IpcMain, deps: WindowShellIpcDep
     await popout.loadURL(targetUrl.toString());
     return { ok: true as const };
   });
+
+  const sessionWindows = new Map<string, BrowserWindow>();
+
+  ipcMain.handle('window:open-session-window', async (event, rawInput: unknown) => {
+    assertTrustedRenderer(event);
+    const input = rawInput && typeof rawInput === 'object' ? (rawInput as Record<string, unknown>) : null;
+    const conversationId = typeof input?.conversationId === 'string' ? input.conversationId.trim() : '';
+    if (!conversationId || conversationId.length > 256 || /[\u0000-\u001f\u007f]/.test(conversationId)) {
+      return { ok: false as const, error: 'Invalid conversationId' };
+    }
+    const existing = sessionWindows.get(conversationId);
+    if (existing && !existing.isDestroyed()) {
+      if (existing.isMinimized()) existing.restore();
+      existing.focus();
+      return { ok: true as const };
+    }
+
+    const senderUrl = event.sender.getURL();
+    if (!isTrustedElectronRendererUrl(senderUrl)) {
+      return { ok: false as const, error: 'Untrusted renderer origin' };
+    }
+    const targetUrl = new URL(senderUrl);
+    targetUrl.hash = `/chat/${encodeURIComponent(conversationId)}`;
+
+    const title = typeof input?.title === 'string' && input.title.trim()
+      ? input.title.trim().slice(0, 120)
+      : 'xopc';
+    const preloadPath = join(import.meta.dirname, '../preload/index.cjs');
+
+    const sessionWin = new BrowserWindow({
+      width: 1080,
+      height: 760,
+      minWidth: 720,
+      minHeight: 540,
+      title,
+      autoHideMenuBar: true,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        preload: preloadPath,
+      },
+    });
+    sessionWindows.set(conversationId, sessionWin);
+    attachWindowHistoryNavigation(sessionWin);
+    sessionWin.on('closed', () => {
+      if (sessionWindows.get(conversationId) === sessionWin) {
+        sessionWindows.delete(conversationId);
+      }
+    });
+    await sessionWin.loadURL(targetUrl.toString());
+    return { ok: true as const };
+  });
 }

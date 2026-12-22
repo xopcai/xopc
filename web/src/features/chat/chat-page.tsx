@@ -1045,6 +1045,9 @@ export function ChatPage({
             conversationId={session.conversationId}
             hasMessages={!isSessionTransitioning && msgSlice.items.length > 0}
             pinned={!readOnly && session.conversationId === chatConversationId ? sessionMetadata?.pinned : undefined}
+            archived={sessionMetadata?.archived === true}
+            canMoveToProject={Boolean(!readOnly && !personal && !automationWorkspace && !agentSetup && sessionMetadata && !sessionMetadata.archived)}
+            agentRunActive={stream.sending || stream.streaming}
             workspacePath={session.effectiveWorkspacePath}
             userContextMode={session.userContextMode}
             projectId={scopedProject?.id}

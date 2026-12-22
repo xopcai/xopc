@@ -9,8 +9,11 @@ import { messages } from '@/i18n/messages';
 
 const manager = new SessionManager();
 
-export function AssistantModelSetting({ conversationId, zh, onSaved }: {
-  conversationId: string; zh: boolean; onSaved: () => Promise<void>;
+export function AssistantModelSetting({ conversationId, zh, onSaved, layout = 'stacked' }: {
+  conversationId: string;
+  zh: boolean;
+  onSaved: () => Promise<void>;
+  layout?: 'stacked' | 'row';
 }) {
   const session = useChatSessionStore(state => state.sessions[conversationId]);
   const [loading, setLoading] = useState(true);
@@ -40,12 +43,24 @@ export function AssistantModelSetting({ conversationId, zh, onSaved }: {
       useChatSessionStore.getState().patchSessionMeta(conversationId, { modelConfigSaving: false });
     }
   }
+  const control = loading ? <Skeleton className={layout === 'row' ? 'h-9 w-40 rounded-lg' : 'h-9 w-full'} /> : <ComposerModelConfigControl
+    chat={messages(zh ? 'zh' : 'en').chat} sessionModel={session?.model ?? ''}
+    thinkingLevel={session?.thinkingLevel ?? ''} modelDisabled={busy} thinkingDisabled={busy}
+    onModelChange={save} onThinkingChange={level => save(session?.model ?? '', level)} />;
+
+  if (layout === 'row') {
+    return <div className="px-4 py-3.5 sm:px-5">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
+        <div className="min-w-0 flex-1 text-sm font-medium text-fg">{zh ? '对话模型' : 'Chat model'}</div>
+        <div className="min-w-0 shrink-0">{control}</div>
+      </div>
+      {error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
+    </div>;
+  }
+
   return <section>
     <h3 className="mb-3 text-sm font-medium text-fg">{zh ? '对话模型' : 'Chat model'}</h3>
-    {loading ? <Skeleton className="h-9 w-full" /> : <ComposerModelConfigControl
-      chat={messages(zh ? 'zh' : 'en').chat} sessionModel={session?.model ?? ''}
-      thinkingLevel={session?.thinkingLevel ?? ''} modelDisabled={busy} thinkingDisabled={busy}
-      onModelChange={save} onThinkingChange={level => save(session?.model ?? '', level)} />}
+    {control}
     {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
   </section>;
 }

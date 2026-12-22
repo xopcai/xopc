@@ -11,6 +11,7 @@ export type ConversationUnreadReason =
   | 'proactive'
   | 'task_result'
   | 'marked_read'
+  | 'marked_unread'
   | 'user_message'
   | 'reset'
   | 'archived'
@@ -243,7 +244,8 @@ function readUnreadRows(db: DatabaseSync, ids?: readonly string[]): Conversation
          WHERE e.transcript_id = s.active_transcript_id
            AND e.seq > ${cache ? `COALESCE(r.last_seq, ${READ_SEQ_SQL})` : READ_SEQ_SQL}
            AND ${DELIVERABLE_UNREAD_ENTRY_SQL}
-       ) AS unreadCount
+       ) AS unreadCount,
+       COALESCE(c.manual_unread, 0) AS manualUnread
      FROM sessions s
      LEFT JOIN conversation_read_cursors c ON c.conversation_id = s.conversation_id
      ${cache ? `LEFT JOIN temp.unread_ranges r ON r.transcript_id = s.active_transcript_id
@@ -254,6 +256,7 @@ function readUnreadRows(db: DatabaseSync, ids?: readonly string[]): Conversation
     transcriptId: string;
     lastSeq: number;
     unreadCount: number;
+    manualUnread: number;
     readSeq: number;
     cachedSeq: number | null;
   }>;
@@ -268,8 +271,11 @@ function readUnreadRows(db: DatabaseSync, ids?: readonly string[]): Conversation
       db.exec('DELETE FROM temp.unread_ranges WHERE rowid IN (SELECT rowid FROM temp.unread_ranges ORDER BY rowid DESC LIMIT -1 OFFSET 512)');
     }
   }
-  return rows.map(({ conversationId, transcriptId, lastSeq, unreadCount }) => ({
-    conversationId, transcriptId, lastSeq, unreadCount,
+  return rows.map(({ conversationId, transcriptId, lastSeq, unreadCount, manualUnread }) => ({
+    conversationId,
+    transcriptId,
+    lastSeq,
+    unreadCount: Math.max(unreadCount, manualUnread ? 1 : 0),
   }));
 }
 
@@ -299,8 +305,8 @@ export function updateConversationReadCursor(
 
   const now = Date.now();
   db.prepare(
-    `INSERT INTO conversation_read_cursors (conversation_id, transcript_id, last_read_seq, updated_at)
-     VALUES (?, ?, ?, ?)
+    `INSERT INTO conversation_read_cursors (conversation_id, transcript_id, last_read_seq, manual_unread, updated_at)
+     VALUES (?, ?, ?, 0, ?)
      ON CONFLICT(conversation_id) DO UPDATE SET
        transcript_id = excluded.transcript_id,
        last_read_seq = CASE
@@ -308,8 +314,37 @@ export function updateConversationReadCursor(
          WHEN excluded.last_read_seq > conversation_read_cursors.last_read_seq THEN excluded.last_read_seq
          ELSE conversation_read_cursors.last_read_seq
        END,
+       manual_unread = 0,
        updated_at = excluded.updated_at`,
   ).run(conversationId, transcriptId, safeSeq, now);
+}
+
+export function markConversationUnread(
+  conversationId: string,
+  db: DatabaseSync = getSqliteDatabase(),
+): ConversationUnreadSnapshot | null {
+  const session = db.prepare(
+    `SELECT s.active_transcript_id AS activeTranscriptId,
+       (SELECT COALESCE(MAX(seq), 0) FROM transcript_entries WHERE transcript_id = s.active_transcript_id) AS maxSeq
+     FROM sessions s
+     WHERE s.conversation_id = ?`,
+  ).get(conversationId) as { activeTranscriptId: string; maxSeq: number } | undefined;
+  if (!session?.activeTranscriptId) return null;
+
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO conversation_read_cursors (conversation_id, transcript_id, last_read_seq, manual_unread, updated_at)
+     VALUES (?, ?, ?, 1, ?)
+     ON CONFLICT(conversation_id) DO UPDATE SET
+       transcript_id = excluded.transcript_id,
+       last_read_seq = CASE
+         WHEN conversation_read_cursors.transcript_id != excluded.transcript_id THEN excluded.last_read_seq
+         ELSE conversation_read_cursors.last_read_seq
+       END,
+       manual_unread = 1,
+       updated_at = excluded.updated_at`,
+  ).run(conversationId, session.activeTranscriptId, session.maxSeq, now);
+  return readConversationUnreadSnapshot(conversationId, db);
 }
 
 export function advanceConversationReadCursorOnUserMessage(
@@ -322,8 +357,8 @@ export function advanceConversationReadCursorOnUserMessage(
   if (safeSeq <= 0) return;
   const now = Date.now();
   db.prepare(
-    `INSERT INTO conversation_read_cursors (conversation_id, transcript_id, last_read_seq, updated_at)
-     VALUES (?, ?, ?, ?)
+    `INSERT INTO conversation_read_cursors (conversation_id, transcript_id, last_read_seq, manual_unread, updated_at)
+     VALUES (?, ?, ?, 0, ?)
      ON CONFLICT(conversation_id) DO UPDATE SET
        transcript_id = excluded.transcript_id,
        last_read_seq = CASE
@@ -331,6 +366,7 @@ export function advanceConversationReadCursorOnUserMessage(
          WHEN excluded.last_read_seq > conversation_read_cursors.last_read_seq THEN excluded.last_read_seq
          ELSE conversation_read_cursors.last_read_seq
        END,
+       manual_unread = 0,
        updated_at = excluded.updated_at`,
   ).run(conversationId, transcriptId, safeSeq, now);
 }
@@ -350,8 +386,8 @@ export function markAllOrdinaryConversationsRead(
     ).all() as Array<{ conversationId: string; transcriptId: string; lastSeq: number }>;
 
     const upsert = txDb.prepare(
-      `INSERT INTO conversation_read_cursors (conversation_id, transcript_id, last_read_seq, updated_at)
-       VALUES (?, ?, ?, ?)
+      `INSERT INTO conversation_read_cursors (conversation_id, transcript_id, last_read_seq, manual_unread, updated_at)
+       VALUES (?, ?, ?, 0, ?)
        ON CONFLICT(conversation_id) DO UPDATE SET
          transcript_id = excluded.transcript_id,
          last_read_seq = CASE
@@ -359,6 +395,7 @@ export function markAllOrdinaryConversationsRead(
            WHEN excluded.last_read_seq > conversation_read_cursors.last_read_seq THEN excluded.last_read_seq
            ELSE conversation_read_cursors.last_read_seq
          END,
+         manual_unread = 0,
          updated_at = excluded.updated_at`,
     );
 

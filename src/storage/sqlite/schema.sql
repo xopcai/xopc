@@ -3641,6 +3641,7 @@ CREATE TABLE conversation_read_cursors (
   conversation_id TEXT PRIMARY KEY REFERENCES sessions(conversation_id) ON DELETE CASCADE,
   transcript_id TEXT NOT NULL,
   last_read_seq INTEGER NOT NULL DEFAULT 0 CHECK (last_read_seq >= 0),
+  manual_unread INTEGER NOT NULL DEFAULT 0 CHECK (manual_unread IN (0, 1)),
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX idx_conversation_read_cursors_transcript

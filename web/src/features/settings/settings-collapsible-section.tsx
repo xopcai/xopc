@@ -17,6 +17,8 @@ type Props = {
   children: ReactNode;
   className?: string;
   defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 
 export function SettingsCollapsibleSection({
@@ -27,17 +29,25 @@ export function SettingsCollapsibleSection({
   children,
   className,
   defaultOpen,
+  open: controlledOpen,
+  onOpenChange,
   advancedOnly = false,
 }: Props) {
-  const [open, setOpen] = useState(defaultOpen ?? false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen ?? false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const toggleOpen = () => {
+    const next = !open;
+    if (controlledOpen === undefined) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
 
   const section = (
     <section className={cn('rounded-xl bg-surface-hover/20', className)}>
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center gap-2 rounded-2xl px-4 py-3.5 text-left text-sm font-medium text-fg transition-colors hover:text-fg"
+        onClick={toggleOpen}
+        className="flex w-full items-center gap-2 rounded-2xl px-4 py-3.5 text-left text-sm font-medium text-fg transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         <ChevronDown
           className={cn(

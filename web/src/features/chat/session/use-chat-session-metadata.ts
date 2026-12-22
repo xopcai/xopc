@@ -13,6 +13,7 @@ import { useGatewayStore } from '@/stores/gateway-store';
 
 export interface ChatSessionMetadata {
   pinned: boolean;
+  archived: boolean;
   identity?: SessionIdentityInput;
   ownerAgentId: string | null;
   sessionType: string | null;
@@ -97,6 +98,7 @@ export function useChatSessionMetadata(conversationId: string | null | undefined
       const rawForkedFromSessionName = detail.customData?.forkedFromSessionName;
       return {
         pinned: detail.status === 'pinned',
+        archived: detail.status === 'archived',
         identity: { sourceChannel: detail.sourceChannel, sessionType: detail.sessionType, customData: detail.customData },
         ownerAgentId,
         sessionType,
@@ -118,10 +120,15 @@ export function useChatSessionMetadata(conversationId: string | null | undefined
   useEffect(() => {
     if (!trimmedKey) return;
     const onSessionUpdated = (event: Event) => {
-      const detail = (event as CustomEvent<{ key?: string; pinned?: boolean; handoffUpdated?: boolean }>).detail;
+      const detail = (event as CustomEvent<{ key?: string; pinned?: boolean; status?: string; handoffUpdated?: boolean }>).detail;
       if (detail?.key !== trimmedKey) return;
       if (detail.handoffUpdated) {
         void mutate();
+        return;
+      }
+      if (typeof detail.status === 'string') {
+        const archived = detail.status === 'archived';
+        void mutate(current => current ? { ...current, archived } : current, { revalidate: current => !current });
         return;
       }
       if (typeof detail.pinned !== 'boolean') return;

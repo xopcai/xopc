@@ -302,6 +302,23 @@ describe('Unified conversation unread tracking', () => {
       expect(readRes.payload.unreadCount).toBe(0);
       expect(publishConversationUnread).toHaveBeenCalledWith(conv, 'marked_read');
 
+      // Explicitly mark conversation unread and verify read clears it again.
+      const unreadRes = await (await fetch(`${base}/${conv}/unread`, {
+        method: 'POST',
+        headers,
+      })).json();
+      expect(unreadRes.ok).toBe(true);
+      expect(unreadRes.payload.unreadCount).toBe(1);
+      expect(publishConversationUnread).toHaveBeenCalledWith(conv, 'marked_unread');
+
+      const reReadRes = await (await fetch(`${base}/${conv}/read`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ transcriptId: item.transcriptId, lastSeq: item.lastSeq }),
+      })).json();
+      expect(reReadRes.ok).toBe(true);
+      expect(reReadRes.payload.unreadCount).toBe(0);
+
       // Add another unread and verify read-all clears conversations but keeps Ada.
       appendAssistant(conv, 'Follow-up');
       const readAllRes = await (await fetch(`${base}/read-all`, {
@@ -314,6 +331,7 @@ describe('Unified conversation unread tracking', () => {
       expect(readAllRes.payload.assistant.unreadCount).toBe(1);
       expect(publishAllOrdinaryConversationsRead).toHaveBeenCalledTimes(1);
     } finally {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
     }
   });

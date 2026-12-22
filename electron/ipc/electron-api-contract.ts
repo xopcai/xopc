@@ -620,6 +620,13 @@ export interface ElectronSpacePopoutAPI {
   }): Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
+export interface ElectronSessionWindowAPI {
+  open(input: {
+    conversationId: string;
+    title?: string;
+  }): Promise<{ ok: true } | { ok: false; error: string }>;
+}
+
 export interface ElectronSystemSettingsAPI {
   getBehavior(): Promise<SystemSettingsBehavior>;
   setBehavior(patch: {
@@ -790,6 +797,7 @@ export interface ElectronAPI {
   cron?: ElectronCronDisplayWakeAPI;
   fullscreen?: ElectronFullscreenAPI;
   spacePopout?: ElectronSpacePopoutAPI;
+  sessionWindow?: ElectronSessionWindowAPI;
   system?: ElectronSystemSettingsAPI;
 }
 
