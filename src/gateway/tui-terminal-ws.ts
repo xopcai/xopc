@@ -6,7 +6,7 @@ import type { Socket } from 'node:net';
 import type { RawData, WebSocket } from 'ws';
 
 import { commandRegistry } from '../agent/commands/command-registry.js';
-import { getTuiJob, resizeTuiJob, writeTuiJob } from '../tui/backend-services.js';
+import { getTuiJob, resizeTuiJob, writeTuiJob } from '../agent/commands/tui-jobs.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('Gateway:TuiTerminalWs');
