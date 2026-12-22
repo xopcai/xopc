@@ -134,13 +134,20 @@ internal fun ModelSettingsScreen(profile: GatewayProfile, access: ModelSettingsA
     val snapshot = data
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = 16.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      if (error != null) item {
-        Text(stringResource(error ?: R.string.ms_load_error), color = MaterialTheme.colorScheme.error)
-        if (snapshot == null && !loading) TextButton(onClick = { error = null; scope.launch { load() } }) {
-          Text(stringResource(R.string.ms_retry))
-        }
+      if (error != null && snapshot == null && !loading) item {
+        XopcErrorState(
+          message = stringResource(error ?: R.string.ms_load_error),
+          retryLabel = stringResource(R.string.ms_retry),
+          onRetry = { error = null; scope.launch { load() } },
+        )
+      } else if (error != null) item {
+        XopcInlineBanner(
+          message = stringResource(error ?: R.string.ms_load_error),
+          tone = XopcBannerTone.Danger,
+        )
       }
-      if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+      if (loading && snapshot == null) item { XopcListSkeleton(rows = 5) }
+      else if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
       if (snapshot != null) {
         val primary = snapshot.routing.firstOrNull { it.key == "chat" }
         item {

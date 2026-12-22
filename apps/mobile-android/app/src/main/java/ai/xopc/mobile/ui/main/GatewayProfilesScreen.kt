@@ -9,7 +9,10 @@ import ai.xopc.mobile.gateway.XopcLinkPathSnapshot
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -99,11 +102,12 @@ internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValu
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = headerTopPadding + 4.dp, bottom = 24.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp)) {
       item {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(bottom = 6.dp)) {
-          Text(stringResource(R.string.gateways_heading), style = MaterialTheme.typography.titleSmall)
-          Text(stringResource(R.string.gateways_hint), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text(
+          stringResource(R.string.gateways_hint),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(bottom = 4.dp),
+        )
       }
       items(state.gatewayProfiles, key = { it.gatewayId }) { profile ->
         val id = profile.gatewayId
@@ -120,8 +124,14 @@ internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValu
             .clickable { expandedId = if (expandedId == id) "" else id }
             .testTag("gateway-select-$id"), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("◉", color = MaterialTheme.colorScheme.primary,
-              style = MaterialTheme.typography.titleLarge)
+            Box(
+              Modifier
+                .size(10.dp)
+                .background(
+                  if (probe?.phase == "offline") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                  androidx.compose.foundation.shape.CircleShape,
+                ),
+            )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
               Text(profile.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -134,8 +144,14 @@ internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValu
             }
             if (active) Text(stringResource(R.string.gateways_current),
               color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
-            Text(if (expandedId == id) "⌃" else "⌄",
-              color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ActionIcon(
+              R.drawable.action_chevron_down,
+              size = 16.dp,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.graphicsLayer {
+                rotationZ = if (expandedId == id) 180f else 0f
+              },
+            )
           }
           Text(stringResource(when (probe?.phase) {
             "online" -> R.string.gateways_online

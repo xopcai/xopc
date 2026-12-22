@@ -56,7 +56,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -973,7 +972,7 @@ internal fun ChatScheduleSheet(
                             color = scheme.onSurfaceVariant,
                           )
                         }
-                        Switch(
+                        XopcSwitch(
                           checked = mode == "watch",
                           onCheckedChange = { checked -> mode = if (checked) "watch" else "direct" },
                         )

@@ -47,16 +47,27 @@ internal fun MoreCardMenu(
   val enterTime = xopcMotionDuration(XopcMotionTokens.ExitMs, motionAllowed)
   val exitTime = xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed)
   Popup(position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+    val origin = remember(alignToStart) {
+      androidx.compose.ui.graphics.TransformOrigin(if (alignToStart) 0f else 1f, 0f)
+    }
     AnimatedVisibility(
       visibleState = visible,
       enter = fadeIn(tween(enterTime, easing = XopcMotionTokens.StandardEasing)) +
-        scaleIn(tween(enterTime, easing = XopcMotionTokens.StandardEasing), initialScale = 0.97f),
+        scaleIn(
+          tween(enterTime, easing = XopcMotionTokens.StandardEasing),
+          initialScale = 0.94f,
+          transformOrigin = origin,
+        ),
       exit = fadeOut(tween(exitTime, easing = XopcMotionTokens.StandardEasing)) +
-        scaleOut(tween(exitTime, easing = XopcMotionTokens.StandardEasing), targetScale = 0.97f),
+        scaleOut(
+          tween(exitTime, easing = XopcMotionTokens.StandardEasing),
+          targetScale = 0.94f,
+          transformOrigin = origin,
+        ),
     ) {
       Surface(
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surface,
       ) {
         Column(Modifier.width(menuWidth).verticalScroll(rememberScrollState()).padding(vertical = 6.dp), content = content)
       }

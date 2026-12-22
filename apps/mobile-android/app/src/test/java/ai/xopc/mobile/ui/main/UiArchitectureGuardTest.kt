@@ -1,5 +1,6 @@
 package ai.xopc.mobile.ui.main
 
+import androidx.compose.ui.graphics.luminance
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -368,5 +369,41 @@ class UiArchitectureGuardTest {
       "ChartMarkdownView expanded preview must use MobilePreviewSheet drawer instead of Dialog",
       chart.contains("MobilePreviewSheet(") && !chart.contains("Dialog("),
     )
+  }
+
+  @Test
+  fun noRawSwitchOutsideMobileChrome() {
+    val offenders = uiMainKotlinFiles()
+      .filter { it.name != "MobileChrome.kt" }
+      .filter { Regex("""(?<!Xopc)\bSwitch\s*\(""").containsMatchIn(it.readText()) }
+      .map { it.name }
+    assertTrue("Use XopcSwitch instead of raw Material3 Switch in: $offenders", offenders.isEmpty())
+  }
+
+  @Test
+  fun xopcSwitchMaintainsWcagContrastAcrossAllPalettes() {
+    fun contrastRatio(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color): Float {
+      val la = a.luminance()
+      val lb = b.luminance()
+      val lighter = maxOf(la, lb)
+      val darker = minOf(la, lb)
+      return (lighter + 0.05f) / (darker + 0.05f)
+    }
+
+    for (scheme in ai.xopc.mobile.theme.AppearancePreference.schemes) {
+      for (dark in listOf(false, true)) {
+        val palette = ai.xopc.mobile.theme.GeneratedDesignTokens.palette(scheme, dark)
+        val checkedContrast = contrastRatio(palette.onAccent, palette.accent)
+        val uncheckedContrast = contrastRatio(palette.secondary, palette.active)
+        assertTrue(
+          "Checked switch contrast too low for $scheme (dark=$dark): $checkedContrast",
+          checkedContrast >= 3.0f,
+        )
+        assertTrue(
+          "Unchecked switch contrast too low for $scheme (dark=$dark): $uncheckedContrast",
+          uncheckedContrast >= 3.0f,
+        )
+      }
+    }
   }
 }

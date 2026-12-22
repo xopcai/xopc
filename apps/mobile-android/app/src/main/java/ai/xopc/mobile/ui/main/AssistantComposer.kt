@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -126,17 +127,16 @@ internal fun DraftAttachmentStrip(items: List<ChatAttachment>, scopeKey: String?
                 .semantics { contentDescription = "$removeLabel: ${item.name}" }
                 .testTag("$tagPrefix-attachment-remove-${item.id}"),
               contentPadding = PaddingValues(0.dp)) {
-              Text("×", color = Color.White, style = MaterialTheme.typography.titleMedium)
+              ActionIcon(R.drawable.action_close, size = 14.dp, color = Color.White)
             }
           }
         } else {
-          Row(modifier = Modifier.clip(themedCorners(12))
+          Row(modifier = Modifier.heightIn(min = 48.dp).clip(themedCorners(12))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable { previewId = item.id }.padding(start = 12.dp)
             .testTag("$tagPrefix-attachment-${item.id}"),
             verticalAlignment = Alignment.CenterVertically) {
-            Text(item.name, modifier = Modifier.size(width = 130.dp, height = 48.dp)
-              .padding(top = 14.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.name, modifier = Modifier.widthIn(max = 148.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             TextButton(onClick = { onRemove(item.id) }, enabled = canRemove,
               modifier = Modifier.testTag("$tagPrefix-attachment-remove-${item.id}")) {
               Text(stringResource(R.string.assistant_attachment_remove))

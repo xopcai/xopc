@@ -349,7 +349,11 @@ internal fun AutomationDetailContent(state: AutomationUiState,
       color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("automation-delete-error")) }
     if (item != null) {
       item {
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+          modifier = Modifier.fillMaxWidth(),
+          shape = themedCorners(18),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
           Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(if (item.enabled) R.string.automation_enabled else R.string.automation_paused),
               color = MaterialTheme.colorScheme.primary)
@@ -371,7 +375,11 @@ internal fun AutomationDetailContent(state: AutomationUiState,
       }
       item { Text(stringResource(R.string.automation_definition), style = MaterialTheme.typography.titleSmall) }
       item {
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+          modifier = Modifier.fillMaxWidth(),
+          shape = themedCorners(18),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
           Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(automationScheduleLabel(item))
             item.nextRunAtMs?.let { Text(stringResource(R.string.automation_next_run, formatAutomationTime(it))) }
@@ -400,8 +408,13 @@ internal fun AutomationDetailContent(state: AutomationUiState,
         Text(stringResource(R.string.automation_no_runs))
       }
       items(state.runs, key = { it.id }) { run ->
-        Card(onClick = { onOpenRun(run.id) }, enabled = !state.actionBusy,
-          modifier = Modifier.fillMaxWidth().testTag("automation-run-${run.id}")) {
+        Card(
+          onClick = { onOpenRun(run.id) },
+          enabled = !state.actionBusy,
+          modifier = Modifier.fillMaxWidth().testTag("automation-run-${run.id}"),
+          shape = themedCorners(16),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
           Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(runStatusLabel(run.status), style = MaterialTheme.typography.titleMedium)
             Text(run.error ?: run.summary.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -411,7 +424,7 @@ internal fun AutomationDetailContent(state: AutomationUiState,
       if (item.canDelete && item.updatedAtMs > 0) item {
         TextButton(onClick = { confirmDelete = true }, enabled = !state.deleteBusy && !state.actionBusy,
           modifier = Modifier.fillMaxWidth().testTag("automation-delete")) {
-          Text(stringResource(R.string.automation_delete))
+          Text(stringResource(R.string.automation_delete), color = MaterialTheme.colorScheme.error)
         }
       }
     }
@@ -453,7 +466,11 @@ internal fun AutomationRunContent(state: AutomationUiState,
       color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("automation-run-action-error")) }
     if (run != null) {
       item {
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+          modifier = Modifier.fillMaxWidth(),
+          shape = themedCorners(18),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
           Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(runStatusLabel(run.status),
               style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, lineHeight = 30.sp))

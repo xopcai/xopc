@@ -558,11 +558,12 @@ internal fun ChatSidebar(
         onCancel = { state.finishDrag() },
       ),
   ) {
+    val scrimColor = ai.xopc.mobile.theme.LocalStatusColors.current.scrim
     Box(
       Modifier
         .matchParentSize()
         .graphicsLayer { alpha = state.progress }
-        .background(Color.Black.copy(alpha = 0.42f))
+        .background(scrimColor)
         .then(
           if (state.open) {
             Modifier

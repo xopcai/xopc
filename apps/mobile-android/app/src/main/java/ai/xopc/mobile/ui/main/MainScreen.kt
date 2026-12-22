@@ -137,6 +137,7 @@ internal data class MainRenderTarget(
   val stateKey: String,
   val tab: MobileTab,
   val route: MobileRoute?,
+  val depth: Int = 0,
 )
 
 internal fun HomeTab.toNavSnapshot(): MobileNavSnapshot = when (this) {
@@ -2426,9 +2427,18 @@ internal fun MainContent(
         else -> "${gatewayId}:${activeTab.key}:${topRoute.routeKey}"
       }
       val pageMotionAllowed = rememberMotionAllowed()
+      val routeDepth = if (isConversationsRootChat || topRoute == null) 0 else navState.activeStack.size
       AnimatedContent(
-        targetState = MainRenderTarget(renderKey, activeTab, topRoute),
-        transitionSpec = { xopcScreenTransition(pageMotionAllowed) },
+        targetState = MainRenderTarget(renderKey, activeTab, topRoute, routeDepth),
+        transitionSpec = {
+          when {
+            targetState.tab == initialState.tab && targetState.depth > initialState.depth ->
+              xopcPushTransition(pageMotionAllowed)
+            targetState.tab == initialState.tab && targetState.depth < initialState.depth ->
+              xopcPopTransition(pageMotionAllowed)
+            else -> xopcScreenTransition(pageMotionAllowed)
+          }
+        },
         contentKey = { it.stateKey },
         label = "main-destination",
       ) { target ->

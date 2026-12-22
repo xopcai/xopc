@@ -276,7 +276,7 @@ internal fun AssistantProfileSheet(state: MeUiState, onDismiss: () -> Unit,
               }
               if (state.agent?.supportsOpeningGreeting == true) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.assistant_profile_opening_greeting), Modifier.weight(1f))
-                androidx.compose.material3.Switch(checked = greetingEnabled,
+                XopcSwitch(checked = greetingEnabled,
                   onCheckedChange = { greetingEnabled = it; saveProfile() }, enabled = !busy && !state.agentLoading)
               }
               if (state.agentVoiceChoices?.voices.isNullOrEmpty()) {

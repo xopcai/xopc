@@ -50,14 +50,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -377,14 +382,15 @@ internal fun XopcBottomSheet(
     sheetMaxWidth = Dp.Unspecified,
     sheetGesturesEnabled = sheetGesturesEnabled && gestureBlockers == 0,
     shape = themedGroupItemCorners(XopcDesignTokens.RadiusComposer, isFirst = true, isLast = false),
-    containerColor = containerColor ?: BottomSheetDefaults.ContainerColor,
+    containerColor = containerColor ?: MaterialTheme.colorScheme.surface,
+    scrimColor = LocalStatusColors.current.scrim,
     dragHandle = null,
     contentWindowInsets = { WindowInsets(0) },
     modifier = modifier,
   ) {
     CompositionLocalProvider(LocalBottomSheetGestureController provides gestureController) {
       // Size the content so Material can calculate its bottom anchor from the full window.
-      Column(Modifier.fillMaxWidth().fillMaxHeight(drawerHeightFraction)) {
+      Column(Modifier.fillMaxWidth().fillMaxHeight(drawerHeightFraction).navigationBarsPadding()) {
         if (dragHandle != null) {
           Box(Modifier.align(Alignment.CenterHorizontally)) {
             dragHandle()
@@ -405,14 +411,37 @@ internal fun XopcPullToRefreshBox(
   modifier: Modifier = Modifier,
   content: @Composable BoxScope.() -> Unit,
 ) {
+  val pullState = rememberPullToRefreshState()
+  val haptics = LocalHapticFeedback.current
+  val crossedThreshold = pullState.distanceFraction >= 1f
+  LaunchedEffect(crossedThreshold, isRefreshing) {
+    if (crossedThreshold && !isRefreshing) {
+      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+  }
   PullToRefreshBox(
     isRefreshing = isRefreshing,
     onRefresh = onRefresh,
+    state = pullState,
     modifier = modifier,
     indicator = {
-      if (isRefreshing) {
+      val fraction = if (isRefreshing) 1f else pullState.distanceFraction.coerceIn(0f, 1f)
+      if (fraction > 0.05f) {
+        val visualScale = 0.65f + 0.35f * fraction
         BrandLoadingIndicator(
-          modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+          modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 8.dp)
+            .alpha(fraction)
+            .layout { measurable, constraints ->
+              val placeable = measurable.measure(constraints)
+              layout(placeable.width, placeable.height) {
+                placeable.placeWithLayer(0, 0) {
+                  scaleX = visualScale
+                  scaleY = visualScale
+                }
+              }
+            },
           extent = 32.dp,
         )
       }
@@ -491,6 +520,8 @@ internal fun XopcConfirmDialog(
   val haptics = LocalHapticFeedback.current
   AlertDialog(
     onDismissRequest = onDismiss,
+    containerColor = MaterialTheme.colorScheme.surface,
+    shape = themedCorners(XopcDesignTokens.RadiusComposer),
     title = title?.let { { Text(it) } },
     text = message?.let { { Text(it) } },
     confirmButton = {
@@ -879,6 +910,53 @@ internal fun XopcButton(
       contentPadding = contentPadding,
     ) { Text(label) }
   }
+}
+
+/**
+ * High-contrast Material 3 switch aligned with xopc semantic tokens.
+ * Default M3 Switch uses `outline` for unchecked thumb/border on `surfaceContainerHighest`,
+ * which have near-identical values in xopc palettes; this wrapper guarantees clear contrast
+ * across all light/dark schemes and enabled/disabled states.
+ */
+@Composable
+internal fun xopcSwitchColors(): SwitchColors {
+  val colors = MaterialTheme.colorScheme
+  return SwitchDefaults.colors(
+    checkedThumbColor = colors.onPrimary,
+    checkedTrackColor = colors.primary,
+    checkedBorderColor = Color.Transparent,
+    uncheckedThumbColor = colors.onSurfaceVariant,
+    uncheckedTrackColor = colors.surfaceContainerHighest,
+    uncheckedBorderColor = colors.onSurfaceVariant.copy(alpha = 0.42f),
+    disabledCheckedThumbColor = colors.onPrimary.copy(alpha = 0.85f),
+    disabledCheckedTrackColor = colors.primary.copy(alpha = 0.38f),
+    disabledCheckedBorderColor = Color.Transparent,
+    disabledUncheckedThumbColor = colors.onSurfaceVariant.copy(alpha = 0.45f),
+    disabledUncheckedTrackColor = colors.surfaceContainerHighest.copy(alpha = 0.50f),
+    disabledUncheckedBorderColor = colors.onSurfaceVariant.copy(alpha = 0.22f),
+  )
+}
+
+@Composable
+internal fun XopcSwitch(
+  checked: Boolean,
+  onCheckedChange: ((Boolean) -> Unit)?,
+  modifier: Modifier = Modifier,
+  enabled: Boolean = true,
+) {
+  val haptics = LocalHapticFeedback.current
+  Switch(
+    checked = checked,
+    onCheckedChange = onCheckedChange?.let { callback ->
+      { next ->
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        callback(next)
+      }
+    },
+    modifier = modifier,
+    enabled = enabled,
+    colors = xopcSwitchColors(),
+  )
 }
 
 /** Centralized short toast helper to avoid scattered Toast.makeText calls. */

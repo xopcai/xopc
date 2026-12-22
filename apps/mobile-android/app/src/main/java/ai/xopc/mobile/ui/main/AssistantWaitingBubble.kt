@@ -210,7 +210,7 @@ internal fun LiveExecutionStatusBar(
 
     Box(
       contentAlignment = Alignment.CenterStart,
-      modifier = Modifier.weight(1f).height(22.dp).clipToBounds(),
+      modifier = Modifier.weight(1f).heightIn(min = 22.dp).clipToBounds(),
     ) {
       AnimatedContent(
         targetState = displayedText,

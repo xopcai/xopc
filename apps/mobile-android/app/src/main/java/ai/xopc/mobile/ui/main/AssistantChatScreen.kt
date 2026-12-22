@@ -631,13 +631,16 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     followBottom = true
     userScrolledTowardLatest = false
   }
-  LaunchedEffect(readingPosition, generatedMedia, latestRowIndex, bottomChromePx) {
+  val latestRowIndexState by rememberUpdatedState(latestRowIndex)
+  val bottomChromePxState by rememberUpdatedState(bottomChromePx)
+  LaunchedEffect(readingPosition, generatedMedia) {
     snapshotFlow {
       val latest = latestConnection
       val layout = messageListState.layoutInfo
       listOf(latest.messages.lastOrNull(), latest.liveMessages.lastOrNull(), latest.activeRunId,
         latest.historyLoading, latest.historyLoadingOlder, latest.optimisticText, latest.queuedInputs.size,
         generatedMedia.items.isNotEmpty(),
+        latestRowIndexState, bottomChromePxState,
         layout.totalItemsCount, layout.viewportSize.height, layout.beforeContentPadding,
         timelineTailHeight, followBottom, waitingForUserScrollEnd)
     }.conflate().collect {
@@ -739,7 +742,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           val change = event.changes.single()
           if (change.id != down.id || (change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
           if (!change.pressed) {
-            if (change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
+            if (!change.isConsumed && change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
               focusManager.clearFocus(force = true)
               keyboardController?.hide()
             }
@@ -1002,7 +1005,11 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         val latestMessageId = displayMessages.lastOrNull {
           it.role == "user" || it.role == "assistant"
         }?.id
-        itemsIndexed(displayMessages, key = { _, message -> message.renderId }) { index, message ->
+        itemsIndexed(
+          displayMessages,
+          key = { _, message -> message.renderId },
+          contentType = { _, message -> message.role },
+        ) { index, message ->
           val isLive = message.sourceIds.any(liveMessageIds::contains)
           val timeSeparator = ChatTimeFormatter.separatorLabel(index, timestampNowMs, locale, is24Hour = is24HourFormat) {
             displayMessages[it].timestampMs
@@ -1618,9 +1625,24 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     .padding(start = 16.dp, end = 16.dp, bottom = bottomChromeHeight + 8.dp)) {
     ConnectionWaitCard(connection.connectionWait, onRefreshConnectionWait, onConnectionWaitAction)
   }
-  if (showJumpBottom) {
+  val jumpMotionAllowed = rememberMotionAllowed()
+  val jumpDurationMs = xopcMotionDuration(XopcMotionTokens.MicroMs, jumpMotionAllowed)
+  androidx.compose.animation.AnimatedVisibility(
+    visible = showJumpBottom,
+    enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(jumpDurationMs)) +
+      androidx.compose.animation.scaleIn(
+        initialScale = 0.88f,
+        animationSpec = androidx.compose.animation.core.tween(jumpDurationMs, easing = XopcMotionTokens.StandardEasing),
+      ),
+    exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(jumpDurationMs)) +
+      androidx.compose.animation.scaleOut(
+        targetScale = 0.88f,
+        animationSpec = androidx.compose.animation.core.tween(jumpDurationMs, easing = XopcMotionTokens.StandardEasing),
+      ),
+    modifier = Modifier.align(Alignment.BottomCenter)
+      .padding(bottom = bottomChromeHeight + if (showConnectionWait) 108.dp else 4.dp),
+  ) {
     val jumpLabel = stringResource(R.string.assistant_jump_bottom)
-    val bannerOffset = if (showConnectionWait) 108.dp else 0.dp
     IconButton(onClick = {
       if (jumpJob == null && !waitingForUserScrollEnd) {
         userScrolledTowardLatest = false
@@ -1638,8 +1660,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         jumpJob = job
         job.start()
       }
-    }, modifier = Modifier.align(Alignment.BottomCenter)
-      .padding(bottom = bottomChromeHeight + if (bannerOffset > 0.dp) bannerOffset else 4.dp)
+    }, modifier = Modifier
       .size(44.dp)
       .semantics { contentDescription = jumpLabel }.testTag("assistant-jump-bottom")) {
       Box(modifier = Modifier.size(36.dp)
@@ -1792,7 +1813,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                         Text(fastSubtitle, style = MaterialTheme.typography.bodySmall,
                           color = MaterialTheme.colorScheme.onSurfaceVariant)
                       }
-                      androidx.compose.material3.Switch(
+                      XopcSwitch(
                         checked = isFastEnabled,
                         enabled = controlsEnabled,
                         onCheckedChange = { checked -> onSelectServiceTier(if (checked) pickerFastTier.id else "default") },
@@ -1866,7 +1887,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             ChatOptionsSkeleton()
           } else if (workspaceProjects.isEmpty()) {
             Text(
-              if (isZh) "${agentDisplayName(pickingProjectAgent)} 运行在电脑宿主机，请在电脑端为至少一个项目绑定本地目录后再使用。"
+              if (isZh) "${agentDisplayName(pickingProjectAgent)} 运行在电脑端，请先在电脑端为至少一个项目绑定本地目录后再使用。"
               else "${agentDisplayName(pickingProjectAgent)} runs on your host computer. Bind a local workspace folder to a project on desktop first.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2080,7 +2101,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
-              androidx.compose.material3.Switch(
+              XopcSwitch(
                 checked = isFastEnabled,
                 enabled = toggleEnabled,
                 onCheckedChange = { checked ->
@@ -2220,7 +2241,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       sessionBusy -> if (isZh) "请等待当前回复完成或先停止生成，再携上下文切换。"
         else "Wait for the current reply to finish or stop it before carrying context over."
       targetAgent?.externalRuntimeBadge != null -> if (isZh)
-        "首条消息将把本对话摘要提供给外部 ${targetAgent.externalRuntimeBadge} 运行时。"
+        "首条消息将把本对话摘要同步给外部 ${targetAgent.externalRuntimeBadge} 助手。"
         else "A summary of this conversation will be shared with ${targetAgent.externalRuntimeBadge} on your first message."
       else -> if (isZh) "将与 $sourceName 的上下文带入 $targetName 继续，或开启空白对话。"
         else "Carry context from $sourceName to $targetName, or start a blank chat."

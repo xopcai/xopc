@@ -455,7 +455,14 @@ private fun FloatingTabSlot(
     animationSpec = tween(XopcMotionTokens.MicroMs, easing = XopcMotionTokens.StandardEasing),
     label = "tab highlight",
   )
-  val selectionFill = if (isSelected) scheme.primaryContainer else Color.Transparent
+  val selectionFill by androidx.compose.animation.animateColorAsState(
+    targetValue = if (isSelected) scheme.primaryContainer else Color.Transparent,
+    animationSpec = tween(
+      durationMillis = xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed),
+      easing = XopcMotionTokens.StandardEasing,
+    ),
+    label = "tab selection pill",
+  )
 
   val isBurstBounceActive = tab != null && swipeClearController != null &&
     swipeClearController.activeTab == tab &&

@@ -34,7 +34,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -450,7 +449,11 @@ internal fun AboutYouScreen(
                           }
                         },
                       ) {
-                        if (quickBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        if (quickBusy) CircularProgressIndicator(
+                          Modifier.size(16.dp),
+                          strokeWidth = 2.dp,
+                          color = MaterialTheme.colorScheme.onPrimary,
+                        )
                         else Text("修正")
                       }
                     }
@@ -520,7 +523,7 @@ internal fun AboutYouScreen(
                   onClick = { rawEditorDoc = profileDoc },
                   modifier = Modifier.fillMaxWidth(),
                 ) {
-                  Text("查看 / 编辑 Markdown 原文")
+                  Text("查看 / 编辑纯文本")
                 }
               }
             }
@@ -590,9 +593,9 @@ internal fun AboutYouScreen(
                   Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                       Text("启用长期记忆", style = MaterialTheme.typography.bodyLarge)
-                      Text("允许助手跨会话记住你的偏好与项目上下文", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                      Text("允许助手记住你的偏好与常用背景", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(checked = settings.memoryEnabled, onCheckedChange = { next ->
+                    XopcSwitch(checked = settings.memoryEnabled, onCheckedChange = { next ->
                       val prev = settings
                       settings = settings.copy(memoryEnabled = next)
                       scope.launch {
@@ -614,7 +617,7 @@ internal fun AboutYouScreen(
                       Text("回答底部显示参考记忆", style = MaterialTheme.typography.bodyLarge)
                       Text("点击可查看来源、标记不相关或遗忘", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(checked = settings.showMemoryReferences, onCheckedChange = { next ->
+                    XopcSwitch(checked = settings.showMemoryReferences, onCheckedChange = { next ->
                       val prev = settings
                       settings = settings.copy(showMemoryReferences = next)
                       scope.launch {
@@ -678,7 +681,11 @@ internal fun AboutYouScreen(
                 },
                 modifier = Modifier.fillMaxWidth(),
               ) {
-                if (consolidating) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                if (consolidating) CircularProgressIndicator(
+                  Modifier.size(16.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.onPrimary,
+                )
                 else Text("✦ 立即整理记忆")
               }
             }
@@ -736,7 +743,7 @@ internal fun AboutYouScreen(
           OutlinedTextField(text, { text = it.take(600) }, label = { Text("记忆内容") }, minLines = 2)
           Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(pinned, { pinned = it })
-            Text("置顶（永不衰减）", style = MaterialTheme.typography.bodySmall)
+            Text("置顶（长期记住）", style = MaterialTheme.typography.bodySmall)
           }
         }
       },

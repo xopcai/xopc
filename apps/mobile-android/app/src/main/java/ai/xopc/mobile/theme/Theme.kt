@@ -31,11 +31,11 @@ fun XopcTheme(
     surfaceContainerHigh = palette.active, surfaceContainerHighest = palette.active,
     outlineVariant = palette.border,
     secondary = palette.secondary, onSecondary = palette.panel,
-    secondaryContainer = palette.grouped, onSecondaryContainer = palette.foreground,
+    secondaryContainer = palette.input, onSecondaryContainer = palette.foreground,
     tertiary = palette.accent, onTertiary = onAccent,
     tertiaryContainer = palette.accentSoft, onTertiaryContainer = palette.foreground,
     error = palette.danger, onError = if (palette.danger.luminance() > 0.179f) Color.Black else Color.White,
-    onSurfaceVariant = palette.secondary, outline = palette.border,
+    onSurfaceVariant = palette.secondary, outline = palette.secondary.copy(alpha = 0.45f),
   ) else lightColorScheme(
     primary = palette.accent, onPrimary = onAccent,
     primaryContainer = palette.accentSoft, onPrimaryContainer = palette.foreground,
@@ -45,11 +45,11 @@ fun XopcTheme(
     surfaceContainerHigh = palette.active, surfaceContainerHighest = palette.active,
     outlineVariant = palette.border,
     secondary = palette.secondary, onSecondary = palette.panel,
-    secondaryContainer = palette.grouped, onSecondaryContainer = palette.foreground,
+    secondaryContainer = palette.input, onSecondaryContainer = palette.foreground,
     tertiary = palette.accent, onTertiary = onAccent,
     tertiaryContainer = palette.accentSoft, onTertiaryContainer = palette.foreground,
     error = palette.danger, onError = if (palette.danger.luminance() > 0.179f) Color.Black else Color.White,
-    onSurfaceVariant = palette.secondary, outline = palette.border,
+    onSurfaceVariant = palette.secondary, outline = palette.secondary.copy(alpha = 0.45f),
   )
   val factor = GeneratedDesignTokens.cornerScale(preset)
   val shapes = Shapes(
