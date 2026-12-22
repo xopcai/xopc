@@ -59,6 +59,7 @@ function historicalDatabase(version: number, path = ':memory:', clean = false): 
 
 function expectPreserved(db: DatabaseSync): void {
   expect(readSchemaVersion(db)).toBe(XOPC_DB_SCHEMA_VERSION);
+  expect(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'session_task_plans'").get()).toBeUndefined();
   expect(db.prepare('SELECT conversation_id, active_transcript_id FROM sessions').all()).toEqual([{ conversation_id: 'conversation-1', active_transcript_id: 'transcript-1' }]);
   expect(db.prepare('SELECT payload_json FROM transcript_entries').get()?.payload_json).toBe('{"text":"keep my history"}');
   expect(db.prepare('SELECT title FROM notes').get()?.title).toBe('Keep my note');

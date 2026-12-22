@@ -1,36 +1,20 @@
-// Mock os.homedir for consistent paths across environments
-vi.mock("os", () => ({
-  homedir: () => "/root",
-}));
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-
-// Set consistent HOME for tests
-process.env.HOME = '/root';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTokenCommand } from '../token.js';
-import { loadConfig, saveConfig } from '../../../../config/index.js';
+import { saveConfig } from '../../../../config/loader.js';
+import { getContextWithOpts } from '../../../context.js';
 
-// Mock dependencies
-vi.mock('../../../../config/index.js', () => ({
-  loadConfig: vi.fn(),
-  saveConfig: vi.fn(),
-  DEFAULT_PATHS: {
-    config: '/test/config.json',
-  },
+vi.mock('../../../../config/loader.js', () => ({
+  loadDotenvIfAllowed: vi.fn(),
+  saveConfig: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('../../../context.js', () => ({
-  getContextWithOpts: vi.fn(() => ({
-    configPath: '/root/.xopc/xopc.json',
-    workspacePath: '/root/.xopc/workspace/main',
-    isVerbose: false,
-  })),
-}));
+vi.mock('../../../context.js', () => ({ getContextWithOpts: vi.fn() }));
 
-// Logger config reads HOME at module load. Since the action dynamic-imports
-// logger.js after process.env.HOME='/root' is set above, real init would try
-// to mkdir /root/.xopc/logs and fail. Stub the surface the action uses.
 vi.mock('../../../../utils/logger.js', () => ({
   createLogger: () => ({
     info: vi.fn(),
@@ -52,18 +36,31 @@ describe('Gateway Token Command', () => {
   let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
   let processExitSpy: ReturnType<typeof vi.spyOn>;
 
+  let stateDir: string;
+  let configPath: string;
+
   beforeEach(() => {
-    delete process.env.XOPC_CONFIG_PATH;
+    vi.resetAllMocks();
+    stateDir = mkdtempSync(join(tmpdir(), 'xopc-gateway-command-'));
+    configPath = join(stateDir, 'xopc.json');
+    vi.mocked(getContextWithOpts).mockReturnValue({
+      configPath,
+      workspacePath: join(stateDir, 'workspace'),
+      isVerbose: false,
+      argv: [],
+    });
+    vi.stubEnv('XOPC_GATEWAY_TOKEN', undefined);
     consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     processExitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {}) as any);
-    vi.clearAllMocks();
   });
 
   afterEach(() => {
     consoleLogSpy.mockRestore();
     consoleErrorSpy.mockRestore();
     processExitSpy.mockRestore();
+    vi.unstubAllEnvs();
+    rmSync(stateDir, { recursive: true, force: true });
   });
 
   describe('createTokenCommand', () => {
@@ -96,12 +93,12 @@ describe('Gateway Token Command', () => {
           },
         },
       };
-      vi.mocked(loadConfig).mockReturnValue(mockConfig as any);
+      writeFileSync(configPath, JSON.stringify(mockConfig));
 
       const cmd = createTokenCommand();
       await cmd.parseAsync(['node', 'test']);
 
-      expect(loadConfig).toHaveBeenCalledWith(expect.stringMatching(/[\\/]root[\\/]\.xopc[\\/]xopc\.json$/));
+      expect(consoleLogSpy).toHaveBeenCalledWith(`Source: ${configPath}`);
       expect(consoleLogSpy).toHaveBeenCalledWith(expect.stringContaining('Current gateway token'));
       expect(processExitSpy).toHaveBeenCalledWith(0);
     });
@@ -112,7 +109,7 @@ describe('Gateway Token Command', () => {
           auth: {},
         },
       };
-      vi.mocked(loadConfig).mockReturnValue(mockConfig as any);
+      writeFileSync(configPath, JSON.stringify(mockConfig));
 
       const cmd = createTokenCommand();
       await cmd.parseAsync(['node', 'test']);
@@ -129,7 +126,7 @@ describe('Gateway Token Command', () => {
           },
         },
       };
-      vi.mocked(loadConfig).mockReturnValue(mockConfig as any);
+      writeFileSync(configPath, JSON.stringify(mockConfig));
 
       const cmd = createTokenCommand();
       await cmd.parseAsync(['node', 'test']);
@@ -148,9 +145,9 @@ describe('Gateway Token Command', () => {
           environment: { XOPC_GATEWAY_TOKEN: 'service-token-1234567890abcdef' },
         }),
       } as any);
-      vi.mocked(loadConfig).mockReturnValue({
+      writeFileSync(configPath, JSON.stringify({
         gateway: { auth: { mode: 'token', token: 'config-token-1234567890abcdef' } },
-      } as any);
+      }));
 
       const cmd = createTokenCommand();
       await cmd.parseAsync(['node', 'test']);
@@ -166,7 +163,7 @@ describe('Gateway Token Command', () => {
       const mockConfig = {
         gateway: {},
       };
-      vi.mocked(loadConfig).mockReturnValue(mockConfig as any);
+      writeFileSync(configPath, JSON.stringify(mockConfig));
       vi.mocked(saveConfig).mockResolvedValue(undefined);
 
       const cmd = createTokenCommand();
@@ -181,26 +178,19 @@ describe('Gateway Token Command', () => {
       const mockConfig = {
         gateway: {},
       };
-      vi.mocked(loadConfig).mockReturnValue(mockConfig as any);
-      let savedConfig: any;
-      vi.mocked(saveConfig).mockImplementation((config: any) => {
-        savedConfig = config;
-        return Promise.resolve();
-      });
-
+      writeFileSync(configPath, JSON.stringify(mockConfig));
       const cmd = createTokenCommand();
       await cmd.parseAsync(['node', 'test', '--generate']);
 
-      expect(savedConfig.gateway.auth.token).toHaveLength(48); // 24 bytes = 48 hex chars
-      expect(savedConfig.gateway.auth.mode).toBe('token');
+      const [savedConfig] = vi.mocked(saveConfig).mock.calls[0];
+      expect(savedConfig.gateway?.auth?.token).toHaveLength(48); // 24 bytes = 48 hex chars
+      expect(savedConfig.gateway?.auth?.mode).toBe('token');
     });
   });
 
   describe('error handling', () => {
     it('should handle config load errors', async () => {
-      vi.mocked(loadConfig).mockImplementation(() => {
-        throw new Error('Config load failed');
-      });
+      writeFileSync(configPath, '{');
 
       const cmd = createTokenCommand();
       await cmd.parseAsync(['node', 'test']);
