@@ -387,7 +387,10 @@ private fun PendingSecretRequestCard(
             placeholder = {
               Text(
                 stringResource(R.string.secret_request_reference_placeholder),
+                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                 color = palette.tertiaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             },
             keyboardOptions = KeyboardOptions(
@@ -430,6 +433,8 @@ private fun PendingSecretRequestCard(
                   Text(
                     text = field.placeholder ?: stringResource(R.string.secret_request_placeholder),
                     color = palette.tertiaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 },
                 visualTransformation = if (masked) PasswordVisualTransformation() else VisualTransformation.None,

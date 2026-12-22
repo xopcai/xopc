@@ -133,6 +133,7 @@ internal fun PairingScreen(
             color = MaterialTheme.colorScheme.onSurface), maxLines = 5,
           decorationBox = { inner -> Box {
             if (invitation.isEmpty()) Text(stringResource(R.string.pairing_link_label),
+              style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant)
             inner()
           } })

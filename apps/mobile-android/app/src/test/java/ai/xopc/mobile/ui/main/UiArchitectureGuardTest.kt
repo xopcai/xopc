@@ -345,6 +345,30 @@ class UiArchitectureGuardTest {
   }
 
   @Test
+  fun composerActionRowsKeepStableHeightAcrossPlaceholderAndInput() {
+    val assistantComposer = File(uiMainDir(), "AssistantComposer.kt").readText()
+    assertTrue(
+      "VoiceInputToggle and AssistantAddAction must match COMPOSER_ACTION_TOUCH_HEIGHT so toggling voice/send never jumps composer height",
+      assistantComposer.contains("Modifier.size(COMPOSER_ACTION_TOUCH_HEIGHT).semantics") &&
+        assistantComposer.contains("Modifier.size(COMPOSER_ACTION_TOUCH_HEIGHT).testTag(\"assistant-actions-toggle\")"),
+    )
+    assertTrue(
+      "AssistantComposer expanded bottom row must enforce min height COMPOSER_ACTION_TOUCH_HEIGHT",
+      assistantComposer.contains(".heightIn(min = COMPOSER_ACTION_TOUCH_HEIGHT)"),
+    )
+    assertTrue(
+      "AssistantComposer must expand on focus+IME for both root and non-root chats",
+      assistantComposer.contains("(composerFocused && WindowInsets.isImeVisible && !showVoicePad)"),
+    )
+    val sideChat = File(uiMainDir(), "SideChatSheet.kt").readText()
+    assertTrue(
+      "SideChatComposerBar must expand on focus+IME and enforce min height COMPOSER_ACTION_TOUCH_HEIGHT on its action row",
+      sideChat.contains("(composerFocused && WindowInsets.isImeVisible) || draft.isNotEmpty()") &&
+        sideChat.contains(".heightIn(min = COMPOSER_ACTION_TOUCH_HEIGHT)"),
+    )
+  }
+
+  @Test
   fun bottomSheetsAndPreviewsAnchorAsBottomDrawers() {
     val chrome = File(uiMainDir(), "MobileChrome.kt").readText()
     assertTrue(

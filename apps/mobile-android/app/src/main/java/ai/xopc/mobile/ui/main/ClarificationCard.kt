@@ -741,7 +741,15 @@ internal fun ClarificationCard(
               enabled = !disabled,
               modifier = Modifier.weight(1f),
               shape = RoundedCornerShape(12.dp),
-              placeholder = { Text(stringResource(R.string.clarify_deny_note_placeholder), color = palette.tertiaryText, style = MaterialTheme.typography.bodySmall) },
+              placeholder = {
+                Text(
+                  stringResource(R.string.clarify_deny_note_placeholder),
+                  color = palette.tertiaryText,
+                  style = MaterialTheme.typography.bodySmall,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              },
               colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = palette.inputFill,
                 unfocusedContainerColor = palette.inputFill,

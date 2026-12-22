@@ -199,7 +199,7 @@ internal fun DockSearchBar(
           ) {
             Icon(painterResource(R.drawable.action_search), null, Modifier.size(21.dp))
             Box(Modifier.weight(1f)) {
-              if (query.isEmpty()) Text(label, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              if (query.isEmpty()) Text(label, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
               field()
             }
           }
@@ -397,7 +397,7 @@ internal fun BottomActionSearchBar(
               ) {
                 Icon(painterResource(R.drawable.action_search), null, Modifier.size(21.dp), tint = scheme.onSurface)
                 Box(Modifier.weight(1f)) {
-                  if (query.isEmpty()) Text(label, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  if (query.isEmpty()) Text(label, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                   field()
                 }
                 if (query.isNotEmpty()) {

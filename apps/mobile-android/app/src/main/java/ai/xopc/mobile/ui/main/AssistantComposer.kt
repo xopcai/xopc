@@ -208,7 +208,7 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
   val showVoicePad = voiceMode || voicePhase != "idle"
   val hasPayload = composerValue.text.isNotBlank() || connection.draftRefs.isNotEmpty() ||
     connection.draftAttachments.isNotEmpty()
-  val expandedComposer = (rootChat && composerFocused && WindowInsets.isImeVisible && !showVoicePad) ||
+  val expandedComposer = (composerFocused && WindowInsets.isImeVisible && !showVoicePad) ||
     composerValue.text.isNotEmpty() || connection.draftRefs.isNotEmpty() || connection.draftAttachments.isNotEmpty()
   val showRootVoiceToggle = showVoicePad || !hasPayload
   val voiceToggleDisabled = voiceBusy || voicePhase != "idle"
@@ -296,7 +296,7 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
     Column(modifier = Modifier.fillMaxWidth()) {
       Row(modifier = Modifier.fillMaxWidth()
         .heightIn(min = ROOT_DOCK_CONTROL_HEIGHT).padding(horizontal = 4.dp),
-        verticalAlignment = if (rootChat && !expandedComposer) Alignment.CenterVertically else Alignment.Bottom) {
+        verticalAlignment = if (!expandedComposer) Alignment.CenterVertically else Alignment.Bottom) {
         if (!expandedComposer) {
           if (rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
           else VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
@@ -324,7 +324,9 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
                   else -> stringResource(R.string.assistant_input_hint)
                 },
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
               innerTextField()
             }
           })
@@ -335,7 +337,8 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
         }
       }
       if (expandedComposer) {
-        Row(modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
+        Row(modifier = Modifier.fillMaxWidth().heightIn(min = COMPOSER_ACTION_TOUCH_HEIGHT)
+          .padding(start = 4.dp, end = 4.dp),
           horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
           if (rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
           else VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
@@ -442,7 +445,7 @@ internal fun VoiceInputToggle(active: Boolean, disabled: Boolean, onClick: () ->
   tag: String = "assistant-voice-toggle") {
   val label = stringResource(if (active) R.string.voice_input_keyboard else R.string.assistant_action_voice)
   IconButton(onClick = onClick, enabled = !disabled,
-    modifier = Modifier.size(48.dp).semantics {
+    modifier = Modifier.size(COMPOSER_ACTION_TOUCH_HEIGHT).semantics {
       contentDescription = label
     }.testTag(tag)) {
     if (active) Text("⌨", color = MaterialTheme.colorScheme.primary,
@@ -526,7 +529,7 @@ internal fun AssistantAddAction(connection: ConnectionUiState, open: Boolean, on
   val label = stringResource(if (open) R.string.composer_close_actions else R.string.composer_add_actions)
   IconButton(onClick, enabled = !voiceBusy && !connection.sending && !connection.attachmentLoading &&
     !connection.isConversationDeleting(connection.selectedConversationId),
-    modifier = Modifier.size(44.dp).testTag("assistant-actions-toggle")) {
+    modifier = Modifier.size(COMPOSER_ACTION_TOUCH_HEIGHT).testTag("assistant-actions-toggle")) {
     Icon(painterResource(if (open) R.drawable.action_close else R.drawable.action_add), label,
       Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
   }

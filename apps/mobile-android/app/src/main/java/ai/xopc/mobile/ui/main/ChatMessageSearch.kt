@@ -119,7 +119,16 @@ internal fun ChatMessageSearch(messages: List<ConversationMessage>, hasOlder: Bo
               keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
               keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
               decorationBox = { field ->
-                Box { if (query.isEmpty()) Text(stringResource(R.string.assistant_step_search), color = MaterialTheme.colorScheme.onSurfaceVariant); field() }
+                Box {
+                  if (query.isEmpty()) Text(
+                    stringResource(R.string.assistant_step_search),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  field()
+                }
               })
           }
           FilledIconButton(onClick = close, modifier = Modifier.size(48.dp).testTag("chat-search-close"),

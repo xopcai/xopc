@@ -423,7 +423,14 @@ internal fun AboutYouScreen(
                       OutlinedTextField(
                         value = quickInput,
                         onValueChange = { quickInput = it.take(400) },
-                        placeholder = { Text("一句话修正，如“叫我 Alex，先给结论”", style = MaterialTheme.typography.bodySmall) },
+                        placeholder = {
+                          Text(
+                            "一句话修正，如“叫我 Alex，先给结论”",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                          )
+                        },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                       )
