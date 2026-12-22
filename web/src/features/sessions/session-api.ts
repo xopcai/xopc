@@ -209,3 +209,80 @@ export async function patchSessionAgent(key: string, agentId: string): Promise<S
   window.dispatchEvent(new CustomEvent('session-model-config-stale', { detail: { conversationId: key } }));
   return data.session;
 }
+
+export async function exportSessionMarkdown(key: string): Promise<string> {
+  const data = await fetchJson<{ content?: string }>(
+    apiUrl(`/api/sessions/${encodeURIComponent(key)}/export?format=markdown`),
+  );
+  if (typeof data.content !== 'string') {
+    throw new Error('Failed to export conversation');
+  }
+  return data.content;
+}
+
+export interface SessionUnreadSnapshot {
+  conversationId: string;
+  transcriptId: string;
+  lastSeq: number;
+  unreadCount: number;
+}
+
+export async function markSessionUnread(key: string): Promise<SessionUnreadSnapshot> {
+  const data = await fetchJson<{ ok: boolean; payload?: SessionUnreadSnapshot; error?: string }>(
+    apiUrl(`/api/sessions/${encodeURIComponent(key)}/unread`),
+    { method: 'POST' },
+  );
+  if (!data.ok || !data.payload) {
+    throw new Error(data.error ?? 'Failed to mark session unread');
+  }
+  window.dispatchEvent(new CustomEvent('session-unread-updated', {
+    detail: {
+      domain: 'conversations',
+      ...data.payload,
+      reason: 'marked_unread',
+    },
+  }));
+  return data.payload;
+}
+
+export async function markSessionRead(
+  key: string,
+  transcriptId: string,
+  lastSeq: number,
+): Promise<SessionUnreadSnapshot> {
+  const data = await fetchJson<{ ok: boolean; payload?: SessionUnreadSnapshot; error?: string }>(
+    apiUrl(`/api/sessions/${encodeURIComponent(key)}/read`),
+    {
+      method: 'POST',
+      body: JSON.stringify({ transcriptId, lastSeq }),
+    },
+  );
+  if (!data.ok || !data.payload) {
+    throw new Error(data.error ?? 'Failed to mark session read');
+  }
+  window.dispatchEvent(new CustomEvent('session-unread-updated', {
+    detail: {
+      domain: 'conversations',
+      ...data.payload,
+      reason: 'marked_read',
+    },
+  }));
+  return data.payload;
+}
+
+export async function forkSession(key: string): Promise<{ conversationId: string; rowCount: number }> {
+  const data = await fetchJson<{
+    ok: boolean;
+    conversationId?: string;
+    rowCount?: number;
+    error?: string;
+  }>(apiUrl(`/api/sessions/${encodeURIComponent(key)}/fork`), {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  if (!data.ok || !data.conversationId) {
+    throw new Error(data.error ?? 'Failed to fork conversation');
+  }
+  window.dispatchEvent(new CustomEvent('session-updated', { detail: { key: data.conversationId } }));
+  return { conversationId: data.conversationId, rowCount: data.rowCount ?? 0 };
+}

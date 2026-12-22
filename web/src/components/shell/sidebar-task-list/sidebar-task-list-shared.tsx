@@ -24,14 +24,18 @@ export function isSidebarConversation(session: SessionMetadata): boolean {
   return resolveSessionIdentity(session).source !== 'automation';
 }
 
-export function canMoveSessionToProject(session: SessionMetadata): boolean {
-  if (session.projectId) return false;
+export function canChangeSessionProject(session: SessionMetadata): boolean {
   if (session.status === 'archived') return false;
   if (isAutomationConfigurationSession(session)) return false;
   const identity = resolveSessionIdentity(session);
   if (identity.source === 'system' || identity.source === 'automation') return false;
   if (identity.purpose !== 'chat') return false;
   return true;
+}
+
+export function canMoveSessionToProject(session: SessionMetadata): boolean {
+  if (session.projectId) return false;
+  return canChangeSessionProject(session);
 }
 
 export type SidebarDragPayload = {

@@ -45,6 +45,9 @@ type ChatPageHeaderRegistrationProps = {
   conversationId?: string | null;
   hasMessages?: boolean;
   pinned?: boolean;
+  archived?: boolean;
+  canMoveToProject?: boolean;
+  agentRunActive?: boolean;
   workspacePath?: string | null;
   userContextMode?: 'enabled' | 'off' | 'temporary';
   canChangeWorkspace?: boolean;
@@ -74,6 +77,9 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
   conversationId,
   hasMessages = false,
   pinned,
+  archived = false,
+  canMoveToProject = false,
+  agentRunActive = false,
   workspacePath,
   userContextMode = 'enabled',
   canChangeWorkspace = false,
@@ -276,6 +282,10 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
               conversationId={activeConversationId}
               hasMessages={hasMessages}
               pinned={pinned}
+              archived={archived}
+              projectId={projectId ?? null}
+              canMoveToProject={canMoveToProject}
+              agentRunActive={agentRunActive}
               onFindOpen={onFindOpen}
             />
           ) : null}

@@ -72,10 +72,10 @@ describe('lazy route bundles', () => {
   });
 
   it('loads unread session endpoints without capturing neighboring session routes', () => {
-    for (const path of ['/api/sessions/unread-summary', '/api/sessions/read-all', '/api/sessions/session-1/read']) {
+    for (const path of ['/api/sessions/unread-summary', '/api/sessions/read-all', '/api/sessions/session-1/read', '/api/sessions/session-1/unread']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('session-unread');
     }
-    for (const path of ['/api/sessions/session-1', '/api/sessions/session-1/read/extra', '/api/sessions/read-all-other']) {
+    for (const path of ['/api/sessions/session-1', '/api/sessions/session-1/read/extra', '/api/sessions/session-1/unread/extra', '/api/sessions/read-all-other']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('session-unread');
     }
   });

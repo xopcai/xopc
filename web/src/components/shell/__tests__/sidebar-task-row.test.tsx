@@ -67,6 +67,7 @@ function renderRow(
     agents?: { defaultId: string; items: ChatAgentOption[] };
     projectDefaultAgentId?: string | null;
     contextLabel?: string;
+    onRequestRename?: (session: SessionMetadata) => void;
     onRequestArchive?: (key: string) => void;
   } = {},
 ) {
@@ -89,7 +90,7 @@ function renderRow(
                 isActive={false}
                 contextLabel={options.contextLabel}
                 projectDefaultAgentId={options.projectDefaultAgentId}
-                onRequestRename={vi.fn()}
+                onRequestRename={options.onRequestRename ?? vi.fn()}
                 onRequestArchive={options.onRequestArchive}
                 onRequestDelete={vi.fn()}
                 sb={m.sidebar}
@@ -181,7 +182,7 @@ describe('SidebarTaskRow Option A layout & trailing metadata', () => {
     expect(badge?.closest('.sidebar-hover-hide')).not.toBeNull();
   });
 
-  it('renders project context subtitle and triggers archive action from session menu', () => {
+  it('renders project context subtitle and triggers archive action from session menu', async () => {
     const onRequestArchive = vi.fn();
     renderRow(makeSession({ sourceChannel: 'webchat', name: 'Pinned review' }), {
       contextLabel: 'today-cloud',
@@ -191,21 +192,47 @@ describe('SidebarTaskRow Option A layout & trailing metadata', () => {
     const link = container.querySelector<HTMLAnchorElement>('a[href="/chat/sess-1"]')!;
     expect(link.textContent).toContain('today-cloud');
 
-    act(() => {
-      container.querySelector<HTMLButtonElement>(`button[aria-label="${m.sidebar.taskSessionMenuAria}"]`)!.click();
+    const trigger = container.querySelector<HTMLButtonElement>(`button[aria-label="${m.sidebar.taskSessionMenuAria}"]`)!;
+    await act(async () => {
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     });
-    const archiveButton = [...document.body.querySelectorAll('button')].find(
-      (btn) => btn.textContent?.trim() === m.sidebar.taskArchive,
+    const archiveItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent?.includes(m.sidebar.taskArchive),
     );
-    expect(archiveButton).toBeDefined();
+    expect(archiveItem).toBeDefined();
 
     act(() => {
-      archiveButton!.click();
+      archiveItem!.click();
     });
     expect(onRequestArchive).toHaveBeenCalledWith('sess-1');
   });
 
-  it('shows the running indicator when only a side chat is active without disabling session archive', () => {
+  it('opens the session menu on right-click and supports focused keyboard shortcuts', async () => {
+    const onRequestRename = vi.fn();
+    const onRequestArchive = vi.fn();
+    renderRow(makeSession({ sourceChannel: 'webchat', name: 'Shortcut chat' }), {
+      onRequestRename,
+      onRequestArchive,
+    });
+
+    const link = container.querySelector<HTMLAnchorElement>('a[href="/chat/sess-1"]')!;
+    await act(async () => {
+      link.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+
+    act(() => {
+      link.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true }));
+    });
+    expect(onRequestRename).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      link.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true }));
+    });
+    expect(onRequestArchive).toHaveBeenCalledWith('sess-1');
+  });
+
+  it('shows the running indicator when only a side chat is active without disabling session archive', async () => {
     useSideChatStore.setState({
       tabs: [{ id: 'side-1', parentConversationId: 'sess-1', title: 'Side chat', runId: 'run-side-1' }],
     });
@@ -216,13 +243,16 @@ describe('SidebarTaskRow Option A layout & trailing metadata', () => {
     expect(indicator).not.toBeNull();
     expect(indicator?.getAttribute('title')).toBe(m.sidebar.taskSessionSideChatRunning);
 
-    act(() => {
-      container.querySelector<HTMLButtonElement>(`button[aria-label="${m.sidebar.taskSessionMenuAria}"]`)!.click();
+    const trigger = container.querySelector<HTMLButtonElement>(`button[aria-label="${m.sidebar.taskSessionMenuAria}"]`)!;
+    await act(async () => {
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     });
-    const archiveButton = [...document.body.querySelectorAll('button')].find(
-      (btn) => btn.textContent?.trim() === m.sidebar.taskArchive,
+    const archiveItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent?.includes(m.sidebar.taskArchive),
     );
-    expect(archiveButton?.disabled).toBe(false);
+    expect(archiveItem).toBeDefined();
+    expect(archiveItem?.hasAttribute('data-disabled')).toBe(false);
+    expect(archiveItem?.getAttribute('aria-disabled')).not.toBe('true');
   });
 
   it('distinguishes side chat waiting state and ignores ended or other-parent side chats', () => {

@@ -533,6 +533,10 @@ const electronApi = {
     open: (input: { extensionId: string; title?: string; alwaysOnTop?: boolean }) =>
       ipcRenderer.invoke('window:open-space-popout', input) as Promise<{ ok: true } | { ok: false; error: string }>,
   },
+  sessionWindow: {
+    open: (input: { conversationId: string; title?: string }) =>
+      ipcRenderer.invoke('window:open-session-window', input) as Promise<{ ok: true } | { ok: false; error: string }>,
+  },
   system: {
     getBehavior: () => ipcRenderer.invoke('system-settings:get-behavior'),
     setBehavior: (patch: {

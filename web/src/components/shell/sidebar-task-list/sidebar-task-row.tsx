@@ -1,25 +1,19 @@
-import * as Popover from '@radix-ui/react-popover';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   isAutomationConfigurationSession,
   resolveSessionIdentity,
   type SidebarTaskGroup,
 } from '@xopcai/gateway-contract';
 import {
-  Archive,
-  ArchiveRestore,
   ChevronDown,
-  ClipboardCopy,
   Clock,
   Eye,
-  FolderInput,
   Loader2,
   MoreHorizontal,
-  Pencil,
   Pin,
-  Trash2,
 } from 'lucide-react';
-import { memo, useContext, useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { memo, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 
 import { externalRuntimeDefaultAvatar } from '@/components/brand/external-runtime-avatar';
@@ -31,7 +25,6 @@ import { SessionChannelIcon } from '@/components/shell/session-channel-icon';
 import { useAutomationRefresh } from '@/features/automations/use-automation-refresh';
 import { automationApi } from '@/features/automations/automation-api';
 import { AutomationRunList } from '@/features/automations/automation-run-list';
-import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { useSessionActiveSchedule } from '@/features/chat/schedules/chat-schedule-presence-store';
 import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
 import {
@@ -42,20 +35,31 @@ import {
 import { SessionAgentAvatar } from '@/features/chat/session/session-agent-avatar';
 import { useSidebarSessionAgentRun } from '@/features/chat/session/use-sidebar-session-agent-run';
 import { resolveSessionAgentId } from '@/features/sessions/session-agent-resolve';
-import { pinSession, unpinSession } from '@/features/sessions/session-api';
+import {
+  getSessionDetail,
+  markSessionRead,
+  markSessionUnread,
+  pinSession,
+  unpinSession,
+} from '@/features/sessions/session-api';
 import { sessionIdentityLabel } from '@/features/sessions/session-identity-label';
+import {
+  SESSION_MENU_CONTENT_CLASS,
+  SessionMenuItems,
+} from '@/features/sessions/session-menu-content';
 import type { SessionMetadata } from '@/features/sessions/session.types';
+import { SessionShareButton } from '@/features/shares/session-share-button';
 import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
 import { taskDetailHref } from '@/features/tasks/task-detail-route';
 import { formatTaskRawStatus } from '@/features/tasks/task-status';
 import type { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
-import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
+import { isElectron } from '@/lib/electron-env';
 import { useLocaleStore } from '@/stores/locale-store';
 import { getParentSideChatRunState, useSideChatStore } from '@/stores/side-chat-store';
 
 import {
-  canMoveSessionToProject,
+  canChangeSessionProject,
   chatConversationIdFromPath,
   formatCompactSessionTime,
   rowShellClass,
@@ -238,7 +242,7 @@ function SidebarTaskRowCore({
   onRequestDelete,
   sb,
   sess,
-  clipboard,
+  clipboard: _clipboard,
   defaultUnnamedTitle,
   contextLabel,
   projectDefaultAgentId,
@@ -247,6 +251,7 @@ function SidebarTaskRowCore({
 }: SidebarTaskRowProps & { expandable?: ExpandableRowState }) {
   const sidebarAgents = useContext(SidebarAgentsContext);
   const language = useLocaleStore((state) => state.language);
+  const navigate = useNavigate();
   const automationId = expandable?.automationId;
   const taskGroup = expandable?.taskGroup;
   const hasExpandableContent = expandable?.hasExpandableContent ?? false;
@@ -318,17 +323,68 @@ function SidebarTaskRowCore({
     }
   };
 
-  const copyChatId = async () => {
-    const ok = await copyTextToClipboard(session.key);
-    setMenuOpen(false);
-    if (ok) {
-      showComposerNotification('success', sb.taskChatIdCopied, undefined, { duration: 2000 });
-      return;
-    }
-    showComposerNotification('warning', clipboard.copyFailed, undefined, { duration: 4000 });
+  const [shareOpen, setShareOpen] = useState<boolean | null>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const afterMenuClose = useRef<(() => void) | null>(null);
+  const scheduleAfterClose = useCallback((action: () => void) => {
+    afterMenuClose.current = action;
+  }, []);
+
+  const handleRowContextMenu = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setMenuOpen(true);
   };
 
-  const canMoveToProject = Boolean(onRequestMoveToProject && canMoveSessionToProject(session));
+  const handleRowKeyDown = (event: KeyboardEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+    const key = event.key.toLowerCase();
+    if (key === 'p') {
+      event.preventDefault();
+      void handlePinToggle();
+    } else if (key === 'r') {
+      event.preventDefault();
+      onRequestRename(session);
+    } else if (key === 'a') {
+      if (canArchive && !agentRunActive) {
+        event.preventDefault();
+        onRequestArchive?.(session.key);
+      } else if (canUnarchive) {
+        event.preventDefault();
+        onRequestUnarchive?.(session.key);
+      }
+    } else if (key === 'u' && hasMessages && session.status !== 'archived') {
+      event.preventDefault();
+      void (async () => {
+        try {
+          if (runPresence?.unread) {
+            const detail = await getSessionDetail(session.key, { limit: 0 });
+            if (detail.transcriptId) {
+              await markSessionRead(session.key, detail.transcriptId, detail.messageCount ?? 0);
+            }
+          } else {
+            await markSessionUnread(session.key);
+            if (isActive) {
+              navigate('/chat/new?projectScope=none', { state: { forceNewChat: true } });
+            }
+          }
+        } catch {
+          // Ignore shortcut failure; users can retry via menu for detailed error feedback.
+        }
+      })();
+    } else if (key === 'w') {
+      event.preventDefault();
+      if (isElectron() && window.electronAPI?.sessionWindow?.open) {
+        void window.electronAPI.sessionWindow.open({ conversationId: session.key, title });
+      } else {
+        const url = `${window.location.origin}${window.location.pathname}#/chat/${encodeURIComponent(session.key)}`;
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    }
+  };
+
+  const canMoveToProject = Boolean(canChangeSessionProject(session));
+  const hasMessages = (session.messageCount ?? 0) > 0;
   const canArchive = Boolean(onRequestArchive && session.status !== 'archived');
   const canUnarchive = Boolean(onRequestUnarchive && session.status === 'archived');
   const effectiveSort = sort && sort.canMoveToProject && agentRunActive
@@ -430,6 +486,8 @@ function SidebarTaskRowCore({
               cancelSessionPrefetch(session.key);
             }}
             onClick={() => onNavigate?.()}
+            onContextMenu={handleRowContextMenu}
+            onKeyDown={handleRowKeyDown}
             onDoubleClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
@@ -513,9 +571,10 @@ function SidebarTaskRowCore({
                 />
               )}
             </button>
-            <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
-              <Popover.Trigger asChild>
+            <DropdownMenu.Root modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
+              <DropdownMenu.Trigger asChild>
                 <button
+                  ref={menuTriggerRef}
                   type="button"
                   className={cn(
                     'flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors',
@@ -528,90 +587,65 @@ function SidebarTaskRowCore({
                 >
                   <MoreHorizontal className="size-3.5" strokeWidth={2} aria-hidden />
                 </button>
-              </Popover.Trigger>
-              <Popover.Portal>
-                <Popover.Content
-                  className="z-50 w-[9.25rem] rounded-lg border border-edge bg-surface-overlay p-1 shadow-elevated dark:border-edge"
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content
+                  className={SESSION_MENU_CONTENT_CLASS}
                   side="bottom"
                   align="end"
                   sideOffset={4}
                   collisionPadding={12}
-                  onCloseAutoFocus={(e) => e.preventDefault()}
+                  onCloseAutoFocus={(event) => {
+                    const action = afterMenuClose.current;
+                    if (!action) {
+                      event.preventDefault();
+                      return;
+                    }
+                    event.preventDefault();
+                    afterMenuClose.current = null;
+                    action();
+                  }}
                 >
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onRequestRename(session);
-                    }}
-                  >
-                    <Pencil className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-                    {sb.taskRename}
-                  </button>
-                  {canMoveToProject ? (
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-fg-subtle disabled:hover:bg-transparent"
-                      disabled={agentRunActive}
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onRequestMoveToProject?.(session);
-                      }}
-                    >
-                      <FolderInput className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-                      {sb.taskMoveToProject}
-                    </button>
-                  ) : null}
-                  {canArchive ? (
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-fg-subtle disabled:hover:bg-transparent"
-                      disabled={agentRunActive}
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onRequestArchive?.(session.key);
-                      }}
-                    >
-                      <Archive className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-                      {sb.taskArchive}
-                    </button>
-                  ) : null}
-                  {canUnarchive ? (
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onRequestUnarchive?.(session.key);
-                      }}
-                    >
-                      <ArchiveRestore className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-                      {sb.taskUnarchive}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover"
-                    onClick={() => void copyChatId()}
-                  >
-                    <ClipboardCopy className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-                    {sb.taskCopyChatId}
-                  </button>
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-red-600 transition-colors hover:bg-surface-hover dark:text-red-400"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onRequestDelete(session.key);
-                    }}
-                  >
-                    <Trash2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-                    {sb.taskDeleteTask}
-                  </button>
-                </Popover.Content>
-              </Popover.Portal>
-            </Popover.Root>
+                  <SessionMenuItems
+                    surface="sidebar"
+                    conversationId={session.key}
+                    title={title}
+                    pinned={isPinned}
+                    pinBusy={pinBusy}
+                    archived={session.status === 'archived'}
+                    isActive={isActive}
+                    isUnread={Boolean(runPresence?.unread)}
+                    projectId={session.projectId ?? null}
+                    hasMessages={hasMessages}
+                    agentRunActive={agentRunActive}
+                    canEdit
+                    canMoveToProject={canMoveToProject}
+                    canMarkUnread={session.status !== 'archived'}
+                    canFork
+                    canArchive={canArchive}
+                    canUnarchive={canUnarchive}
+                    canDelete
+                    scheduleAfterClose={scheduleAfterClose}
+                    onRequestRename={() => onRequestRename(session)}
+                    onTogglePin={() => void handlePinToggle()}
+                    onRequestShare={() => setShareOpen(true)}
+                    onRequestMoreProjects={onRequestMoveToProject ? () => onRequestMoveToProject(session) : undefined}
+                    onRequestArchive={onRequestArchive ? () => onRequestArchive(session.key) : undefined}
+                    onRequestUnarchive={onRequestUnarchive ? () => onRequestUnarchive(session.key) : undefined}
+                    onRequestDelete={() => onRequestDelete(session.key)}
+                  />
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+            {hasMessages && shareOpen !== null ? (
+              <SessionShareButton
+                conversationId={session.key}
+                hideTrigger
+                dialogOpen={shareOpen}
+                onDialogOpenChange={setShareOpen}
+                returnFocusRef={menuTriggerRef}
+              />
+            ) : null}
           </div>
         </div>
         {tasksExpanded && hasExpandableContent ? (

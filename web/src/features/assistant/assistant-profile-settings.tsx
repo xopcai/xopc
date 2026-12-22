@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Upload } from 'lucide-react';
+import { Pencil, Upload } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import useSWR from 'swr';
 import type { VoiceCallPreferencesPatch } from '@xopcai/realtime-protocol/voice';
 
 import { Skeleton } from '@/components/ui/skeleton';
 import { bumpAgentAvatarCacheRevision } from '@/features/settings/agents/agent-avatar-cache';
+import { SettingsGroup, SettingsRow } from '@/features/settings/settings-group';
 import { bosonVoiceSettingsUrl, fetchBosonVoiceSettings } from '@/features/settings/voice-config-api';
 import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
@@ -166,68 +167,201 @@ export function AssistantProfileSettings({ zh, onOpenVoiceServices, showMessageR
     }
   };
 
-  if (loading) return <div className={compact ? 'space-y-3' : 'space-y-4'}><Skeleton className={compact ? 'h-11 w-full' : 'h-20 w-full'} /><Skeleton className="h-48 w-full" /></div>;
+  if (loading) return compact
+    ? <div className="space-y-3"><Skeleton className="h-11 w-full rounded-xl" /><Skeleton className="h-44 w-full rounded-xl" /></div>
+    : <div className="space-y-6">
+        <Skeleton className="h-24 w-full rounded-xl" />
+        <Skeleton className="h-32 w-full rounded-xl" />
+        <Skeleton className="h-20 w-full rounded-xl" />
+      </div>;
   if (record?.state !== 'ready') return <div className="space-y-3 text-sm text-fg-muted">
     {error ? <p role="alert">{error}</p> : null}
     <Link to="/assistant" className="text-accent hover:underline">{zh ? '前往 Ada 完成设置' : 'Finish setting up Ada'}</Link>
     {error ? <button type="button" onClick={() => void refresh()} className="ml-3 text-accent hover:underline">{zh ? '重试' : 'Retry'}</button> : null}
   </div>;
+
   const messageReactionsLabel = zh ? '消息表情' : 'Message reactions';
   const messageReactionsEnabled = record.messageReactionsEnabled === true;
-  const sectionSpacing = compact ? 'space-y-3' : 'space-y-5';
-  return <section className={sectionSpacing} aria-label={zh ? 'Ada 智能体设置' : 'Ada agent settings'}>
-    <div className={cn('flex items-center', compact ? 'gap-2' : 'flex-col')}>
-      <button type="button" disabled={uploadingAvatar} onClick={() => setShowAppearanceChoices(open => !open)} aria-expanded={showAppearanceChoices} aria-controls="personal-appearance-options" aria-label={zh ? '选择头像' : 'Choose avatar'} className="shrink-0 rounded-full transition-[opacity,transform] duration-150 hover:scale-[1.02] hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 motion-reduce:transition-opacity motion-reduce:hover:scale-100 motion-reduce:active:scale-100">
-        <AssistantAvatar appearance={appearance} agentId={record.agentId} lively className={compact ? 'size-11' : 'size-16'} />
-      </button>
-      <input id="personal-name" aria-label={zh ? '智能体名称' : 'Agent name'}
-        value={displayName} onChange={event => setDisplayName(event.target.value)}
-        onBlur={event => {
-          const next = event.currentTarget.value.trim();
-          if (next) { setDisplayName(next); void queueProfileUpdate({ displayName: next }); }
-          else setDisplayName(recordRef.current?.displayName ?? '');
-        }}
-        onKeyDown={event => {
-          if (event.key === 'Enter') event.currentTarget.blur();
-          if (event.key === 'Escape') {
-            event.currentTarget.value = recordRef.current?.displayName ?? '';
-            setDisplayName(event.currentTarget.value);
-            event.currentTarget.blur();
-          }
-        }} maxLength={60} placeholder="Ada"
-        className={cn('w-full min-w-0 rounded-lg border border-transparent bg-transparent px-2 py-1 font-semibold text-fg outline-none transition-colors hover:border-edge focus:border-edge focus:bg-surface-base focus-visible:ring-2 focus-visible:ring-accent',
-          compact ? 'text-sm' : 'mt-2 text-center text-lg')} />
-    </div>
-    <div className={sectionSpacing}>
-        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-        {showAppearanceChoices && <section id="personal-appearance-options" className="personal-panel-stagger">
-          <h3 className="mb-3 text-sm font-medium text-fg">{zh ? '形象' : 'Appearance'}</h3>
-          <div className="grid grid-cols-4 gap-2">{APPEARANCES.map(item => <button key={item.id} type="button" onClick={() => { setAppearance(item.id); setShowAppearanceChoices(false); void queueProfileUpdate({ appearance: item.id }); }} aria-pressed={appearance === item.id} className={`flex min-w-0 flex-col items-center gap-1.5 rounded-xl px-1 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${appearance === item.id ? 'bg-accent/10 ring-1 ring-accent/40' : 'bg-surface-panel hover:bg-surface-hover'}`}><span className={`flex size-8 items-center justify-center rounded-full ${item.color}`}><AssistantAvatar appearance={item.id} className="size-8" /></span><span className="truncate text-xs text-fg-muted">{zh ? item.zh : item.en}</span></button>)}
-            <input ref={avatarInputRef} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" aria-label={zh ? '上传头像' : 'Upload avatar'} onChange={event => {
-              const file = event.currentTarget.files?.[0];
-              if (file) void uploadAvatar(file);
-              event.currentTarget.value = '';
-            }} />
-            <button type="button" disabled={uploadingAvatar} onClick={() => avatarInputRef.current?.click()} aria-pressed={appearance === 'custom'} className={`flex min-w-0 flex-col items-center gap-1.5 rounded-xl px-1 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 ${appearance === 'custom' ? 'bg-accent/10 ring-1 ring-accent/40' : 'bg-surface-panel hover:bg-surface-hover'}`}><span className="flex size-8 items-center justify-center rounded-full bg-surface-panel">{appearance === 'custom' ? <AssistantAvatar appearance="custom" agentId={record.agentId} className="size-8" /> : <Upload className="size-4 text-fg-muted" aria-hidden />}</span><span className="truncate text-xs text-fg-muted">{uploadingAvatar ? (zh ? '上传中…' : 'Uploading…') : (zh ? '上传' : 'Upload')}</span></button>
-          </div>
-        </section>}
-        <AssistantModelSetting conversationId={record.conversationId} zh={zh} onSaved={async () => {
-          const response = await fetchAssistant();
-          if (response.ok && response.payload) { recordRef.current = response.payload; setRecord(response.payload); }
-        }} />
-        {showMessageReactions && <div className="flex min-h-12 items-center justify-between gap-4 rounded-xl border border-edge px-4">
-          <span className="text-sm font-medium text-fg">{messageReactionsLabel}</span>
-          <button type="button" role="switch" aria-label={messageReactionsLabel} aria-checked={messageReactionsEnabled}
-            disabled={savingCount > 0}
-            onClick={() => void queueProfileUpdate({ messageReactionsEnabled: !messageReactionsEnabled })}
-            className="group touch-target flex shrink-0 items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60">
-            <span aria-hidden className="flex h-6 w-11 items-center rounded-full bg-fg-muted/30 p-0.5 transition-colors group-aria-checked:bg-accent motion-reduce:transition-none">
-              <span className="size-5 rounded-full bg-white transition-transform group-aria-checked:translate-x-5 motion-reduce:transition-none" />
+
+  const nameInputProps = {
+    id: 'personal-name',
+    'aria-label': zh ? '智能体名称' : 'Agent name',
+    value: displayName,
+    onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDisplayName(event.target.value),
+    onBlur: (event: React.FocusEvent<HTMLInputElement>) => {
+      const next = event.currentTarget.value.trim();
+      if (next) { setDisplayName(next); void queueProfileUpdate({ displayName: next }); }
+      else setDisplayName(recordRef.current?.displayName ?? '');
+    },
+    onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === 'Enter') event.currentTarget.blur();
+      if (event.key === 'Escape') {
+        event.currentTarget.value = recordRef.current?.displayName ?? '';
+        setDisplayName(event.currentTarget.value);
+        event.currentTarget.blur();
+      }
+    },
+    maxLength: 60,
+    placeholder: 'Ada',
+  };
+
+  const appearancePicker = showAppearanceChoices ? (
+    <section id="personal-appearance-options" className={cn('personal-panel-stagger', !compact && 'px-4 py-3.5 sm:px-5')}>
+      <h3 className="mb-3 text-xs font-medium text-fg-muted">{zh ? '选择形象' : 'Choose appearance'}</h3>
+      <div className="grid grid-cols-4 gap-2">
+        {APPEARANCES.map(item => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => { setAppearance(item.id); setShowAppearanceChoices(false); void queueProfileUpdate({ appearance: item.id }); }}
+            aria-pressed={appearance === item.id}
+            className={cn(
+              'flex min-w-0 flex-col items-center gap-1.5 rounded-xl px-2 py-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+              appearance === item.id ? 'bg-accent-soft/70 ring-1 ring-accent/40' : 'bg-surface-panel hover:bg-surface-hover',
+            )}
+          >
+            <span className={`flex size-9 items-center justify-center rounded-full ${item.color}`}>
+              <AssistantAvatar appearance={item.id} className="size-8" />
+            </span>
+            <span className={cn('truncate text-xs', appearance === item.id ? 'font-medium text-accent-fg' : 'text-fg-muted')}>
+              {zh ? item.zh : item.en}
             </span>
           </button>
+        ))}
+        <input
+          ref={avatarInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          className="sr-only"
+          aria-label={zh ? '上传头像' : 'Upload avatar'}
+          onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            if (file) void uploadAvatar(file);
+            event.currentTarget.value = '';
+          }}
+        />
+        <button
+          type="button"
+          disabled={uploadingAvatar}
+          onClick={() => avatarInputRef.current?.click()}
+          aria-pressed={appearance === 'custom'}
+          className={cn(
+            'flex min-w-0 flex-col items-center gap-1.5 rounded-xl px-2 py-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50',
+            appearance === 'custom' ? 'bg-accent-soft/70 ring-1 ring-accent/40' : 'bg-surface-panel hover:bg-surface-hover',
+          )}
+        >
+          <span className="flex size-9 items-center justify-center rounded-full bg-surface-hover/60">
+            {appearance === 'custom'
+              ? <AssistantAvatar appearance="custom" agentId={record.agentId} className="size-8" />
+              : <Upload className="size-4 text-fg-muted" aria-hidden />}
+          </span>
+          <span className={cn('truncate text-xs', appearance === 'custom' ? 'font-medium text-accent-fg' : 'text-fg-muted')}>
+            {uploadingAvatar ? (zh ? '上传中…' : 'Uploading…') : (zh ? '上传' : 'Upload')}
+          </span>
+        </button>
+      </div>
+    </section>
+  ) : null;
+
+  const reactionSwitch = (
+    <button
+      type="button"
+      role="switch"
+      aria-label={messageReactionsLabel}
+      aria-checked={messageReactionsEnabled}
+      disabled={savingCount > 0}
+      onClick={() => void queueProfileUpdate({ messageReactionsEnabled: !messageReactionsEnabled })}
+      className="group touch-target flex shrink-0 items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+    >
+      <span aria-hidden className="flex h-6 w-11 items-center rounded-full bg-fg-muted/30 p-0.5 transition-colors group-aria-checked:bg-accent motion-reduce:transition-none">
+        <span className="size-5 rounded-full bg-white transition-transform group-aria-checked:translate-x-5 motion-reduce:transition-none" />
+      </span>
+    </button>
+  );
+
+  const onModelSaved = async () => {
+    const response = await fetchAssistant();
+    if (response.ok && response.payload) { recordRef.current = response.payload; setRecord(response.payload); }
+  };
+
+  if (compact) {
+    return <section className="space-y-3" aria-label={zh ? 'Ada 智能体设置' : 'Ada agent settings'}>
+      <div className="flex items-center gap-2">
+        <button type="button" disabled={uploadingAvatar} onClick={() => setShowAppearanceChoices(open => !open)} aria-expanded={showAppearanceChoices} aria-controls="personal-appearance-options" aria-label={zh ? '选择头像' : 'Choose avatar'} className="shrink-0 rounded-full transition-[opacity,transform] duration-150 hover:scale-[1.02] hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 motion-reduce:transition-opacity motion-reduce:hover:scale-100 motion-reduce:active:scale-100">
+          <AssistantAvatar appearance={appearance} agentId={record.agentId} lively className="size-11" />
+        </button>
+        <input {...nameInputProps}
+          className="w-full min-w-0 rounded-lg border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-fg outline-none transition-colors hover:border-edge focus:border-edge focus:bg-surface-base focus-visible:ring-2 focus-visible:ring-accent" />
+      </div>
+      <div className="space-y-3">
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        {appearancePicker}
+        <AssistantModelSetting conversationId={record.conversationId} zh={zh} onSaved={onModelSaved} />
+        {showMessageReactions && <div className="flex min-h-12 items-center justify-between gap-4 rounded-xl border border-edge px-4">
+          <span className="text-sm font-medium text-fg">{messageReactionsLabel}</span>
+          {reactionSwitch}
         </div>}
         <AssistantCallSettings preferences={record.voiceCallPreferences} settings={boson} failed={Boolean(bosonError)} disabled={savingCount > 0} zh={zh} onOpenServices={onOpenVoiceServices}
           onChange={voiceCallPreferences => queueProfileUpdate({ voiceCallPreferences })} />
       </div>
-  </section>;
+    </section>;
+  }
+
+  return (
+    <section className="space-y-6" aria-label={zh ? 'Ada 智能体设置' : 'Ada agent settings'}>
+      {error && <p role="alert" className="rounded-xl border border-danger-fg/20 bg-danger-soft px-4 py-2.5 text-sm text-danger-fg">{error}</p>}
+
+      <div className="flex flex-col items-center py-2 text-center">
+        <button
+          type="button"
+          disabled={uploadingAvatar}
+          onClick={() => setShowAppearanceChoices(open => !open)}
+          aria-expanded={showAppearanceChoices}
+          aria-controls="personal-appearance-options"
+          aria-label={zh ? '选择头像' : 'Choose avatar'}
+          className="group relative shrink-0 rounded-full transition-[opacity,transform] duration-150 hover:scale-[1.02] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
+        >
+          <AssistantAvatar appearance={appearance} agentId={record.agentId} lively className="size-16" />
+          <span
+            aria-hidden
+            className="absolute -bottom-0.5 -right-0.5 flex size-5 items-center justify-center rounded-full border border-edge bg-surface-panel text-fg-muted shadow-surface transition-colors group-hover:text-fg"
+          >
+            <Pencil className="size-2.5" />
+          </span>
+        </button>
+        <input
+          {...nameInputProps}
+          className="mt-2.5 w-full max-w-xs min-w-0 rounded-lg border border-transparent bg-transparent px-3 py-1 text-center text-lg font-semibold text-fg outline-none transition-colors hover:border-edge focus:border-edge focus:bg-surface-panel focus-visible:ring-2 focus-visible:ring-accent"
+        />
+        {showAppearanceChoices ? (
+          <div className="mt-4 w-full max-w-md text-left">
+            <SettingsGroup>{appearancePicker}</SettingsGroup>
+          </div>
+        ) : null}
+      </div>
+
+      <SettingsGroup title={zh ? '对话' : 'Conversation'}>
+        <AssistantModelSetting layout="row" conversationId={record.conversationId} zh={zh} onSaved={onModelSaved} />
+        {showMessageReactions && (
+          <SettingsRow
+            label={messageReactionsLabel}
+            trailing={reactionSwitch}
+          />
+        )}
+      </SettingsGroup>
+
+      <SettingsGroup title={zh ? '语音通话' : 'Voice calls'}>
+        <AssistantCallSettings
+          layout="row"
+          preferences={record.voiceCallPreferences}
+          settings={boson}
+          failed={Boolean(bosonError)}
+          disabled={savingCount > 0}
+          zh={zh}
+          onOpenServices={onOpenVoiceServices}
+          onChange={voiceCallPreferences => queueProfileUpdate({ voiceCallPreferences })}
+        />
+      </SettingsGroup>
+    </section>
+  );
 }

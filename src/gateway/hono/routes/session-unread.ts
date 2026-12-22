@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getAssistant, isAssistantConversation } from '../../../assistant/repository.js';
 import {
   markAllOrdinaryConversationsRead,
+  markConversationUnread,
   readConversationUnreadSnapshot,
   readConversationUnreadSummary,
   updateConversationReadCursor,
@@ -76,5 +77,23 @@ export function registerSessionUnreadRoutes(authenticated: Hono, deps: Authentic
       service.emit?.('assistant.unread.updated', { conversationId: key });
     }
     return c.json({ ok: true, payload: readConversationUnreadSnapshot(key) });
+  });
+
+  // POST /api/sessions/:key/unread - Explicitly mark a conversation unread until the user opens it again
+  authenticated.post('/api/sessions/:key/unread', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) {
+      return blocked;
+    }
+    const key = c.req.param('key');
+    const updated = markConversationUnread(key);
+    if (!updated) {
+      return c.json({ ok: false, error: 'Session not found' }, 404);
+    }
+    service.publishConversationUnread?.(key, 'marked_unread');
+    if (isAssistantConversation(key)) {
+      service.emit?.('assistant.unread.updated', { conversationId: key });
+    }
+    return c.json({ ok: true, payload: updated });
   });
 }
