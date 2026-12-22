@@ -482,11 +482,11 @@ internal fun ChatSidebar(
     onDispose { state.unbindMotion(motionScope) }
   }
   if (!state.visible) return
-  val recentRows = remember(recentConversations, hiddenConversationIds) {
-    recentConversations.filterNot { it.id in hiddenConversationIds }
+  val recentRows = remember(recentConversations, hiddenConversationIds, sidebarDisplay.filter) {
+    recentConversations.filter { it.id !in hiddenConversationIds && it.matchesSidebarFilter(sidebarDisplay.filter) }
   }
-  val archivedRows = remember(sidebarDisplay.archivedConversations, hiddenConversationIds) {
-    sidebarDisplay.archivedConversations.filterNot { it.id in hiddenConversationIds }
+  val archivedRows = remember(sidebarDisplay.archivedConversations, hiddenConversationIds, sidebarDisplay.filter) {
+    sidebarDisplay.archivedConversations.filter { it.id !in hiddenConversationIds && it.matchesSidebarFilter(sidebarDisplay.filter) }
   }
   val recentPinned = remember(recentRows) {
     recentRows.filter { it.status == "pinned" }
@@ -674,6 +674,41 @@ internal fun ChatSidebar(
         verticalArrangement = Arrangement.spacedBy(2.dp),
         contentPadding = PaddingValues(bottom = 12.dp),
       ) {
+        if (sidebarDisplay.filter != SidebarSessionFilter.All) {
+          item("active-filter-chip") {
+            val filterValue = stringResource(
+              if (sidebarDisplay.filter == SidebarSessionFilter.Automation) R.string.sidebar_filter_automation
+              else R.string.sidebar_filter_chat,
+            )
+            Row(
+              Modifier
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+                .clip(CircleShape)
+                .background(scheme.primaryContainer)
+                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Text(
+                stringResource(R.string.sidebar_filter_chip, filterValue),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = scheme.primary,
+              )
+              IconButton(
+                onClick = { displayActions.onSelectFilter(SidebarSessionFilter.All) },
+                modifier = Modifier.size(20.dp).testTag("chat-sidebar-filter-clear"),
+              ) {
+                Icon(
+                  painterResource(R.drawable.action_close),
+                  contentDescription = stringResource(R.string.sidebar_filter_clear),
+                  modifier = Modifier.size(12.dp),
+                  tint = scheme.primary,
+                )
+              }
+            }
+          }
+        }
         if (sidebarDisplay.archivedOnly) {
           item("archived-heading") {
             SidebarSectionHeaderRow(
@@ -1282,6 +1317,29 @@ private fun SidebarConversationRow(
             overflow = TextOverflow.Ellipsis,
           )
         }
+      }
+      if (!conversation.activeScheduleMode.isNullOrBlank()) {
+        Icon(
+          painterResource(if (conversation.activeScheduleMode == "direct") R.drawable.action_clock else R.drawable.action_eye),
+          contentDescription = null,
+          modifier = Modifier.size(13.dp),
+          tint = Color(0xFF10B981),
+        )
+      }
+      if (conversation.isAutomationSetup) {
+        Icon(
+          painterResource(R.drawable.action_bolt),
+          contentDescription = null,
+          modifier = Modifier.size(13.dp),
+          tint = scheme.onSurfaceVariant,
+        )
+      } else if (conversation.isAutomationRun) {
+        Icon(
+          painterResource(R.drawable.action_clock),
+          contentDescription = null,
+          modifier = Modifier.size(13.dp),
+          tint = scheme.onSurfaceVariant,
+        )
       }
       if (relativeTime.isNotEmpty()) {
         Text(

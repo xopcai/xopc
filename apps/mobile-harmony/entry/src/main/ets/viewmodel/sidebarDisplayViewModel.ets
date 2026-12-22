@@ -1,14 +1,17 @@
 import {
   isSidebarProjectCollapsed,
+  matchesSidebarFilter,
   orderSidebarList,
   orderSidebarProjectGroups,
   parseSidebarCollapseState,
+  parseSidebarFilter,
   parseSidebarGroupBy,
   parseSidebarSortBy,
   serializeSidebarCollapseState,
   XopcSidebarCollapseState,
   XopcSidebarGroupBy,
   XopcSidebarProjectGroup,
+  XopcSidebarSessionFilter,
   XopcSidebarSortBy,
 } from '../common/sidebarPreferences';
 import { XopcSessionItem } from '../model/chat';
@@ -19,12 +22,14 @@ import { XopcSecureStore } from '../service/secureStore';
 
 const PREF_GROUP_BY_KEY = 'sidebar.groupBy';
 const PREF_SORT_BY_KEY = 'sidebar.sortBy';
+const PREF_FILTER_KEY = 'sidebar.filter';
 const PREF_COLLAPSE_PREFIX = 'sidebar.collapse.';
 
 @ObservedV2
 export class XopcSidebarDisplayViewModel {
   @Trace groupBy: XopcSidebarGroupBy = 'recent';
   @Trace sortBy: XopcSidebarSortBy = 'manual';
+  @Trace filter: XopcSidebarSessionFilter = 'all';
   @Trace archivedOnly: boolean = false;
   @Trace collapseState: XopcSidebarCollapseState = { collapsed: [], expanded: [] };
   @Trace inboxCollapsed: boolean = false;
@@ -84,6 +89,8 @@ export class XopcSidebarDisplayViewModel {
       lastSeq: row.lastSeq,
       hasActiveRun: row.hasActiveRun,
       lastMessagePreview: row.lastMessagePreview,
+      sourceChannel: row.sourceChannel,
+      activeSchedule: row.activeSchedule,
       customData: row.customData,
     };
   }
@@ -104,6 +111,8 @@ export class XopcSidebarDisplayViewModel {
       lastSeq: row.lastSeq,
       hasActiveRun: row.hasActiveRun,
       lastMessagePreview: row.lastMessagePreview,
+      sourceChannel: row.sourceChannel,
+      activeSchedule: row.activeSchedule,
       customData: row.customData,
     };
   }
@@ -156,11 +165,13 @@ export class XopcSidebarDisplayViewModel {
       targetGateway
         ? this.store.read(PREF_COLLAPSE_PREFIX + targetGateway).catch((): undefined => undefined)
         : Promise.resolve<string | undefined>(undefined),
+      this.store.read(PREF_FILTER_KEY).catch((): undefined => undefined),
     ]);
     if (!this.isCurrent(connection)) return;
     this.groupBy = parseSidebarGroupBy(results[0]);
     this.sortBy = parseSidebarSortBy(results[1]);
     this.collapseState = parseSidebarCollapseState(results[2]);
+    this.filter = parseSidebarFilter(results[3]);
     this.preferencesLoaded = true;
   }
 
@@ -206,6 +217,24 @@ export class XopcSidebarDisplayViewModel {
     if (this.sortBy === next) return;
     this.sortBy = next;
     void this.store.write(PREF_SORT_BY_KEY, next).catch((): void => {});
+  }
+
+  setFilter(
+    next: XopcSidebarSessionFilter,
+    selectedConversationId: string,
+    assistantConversationId: string,
+    recentFallback: XopcSessionItem[],
+  ): void {
+    if (this.filter === next) return;
+    this.filter = next;
+    this.expandedProjectIds = [];
+    this.archivedOffset = 0;
+    void this.store.write(PREF_FILTER_KEY, next).catch((): void => {});
+    if (this.archivedOnly) {
+      void this.loadArchived(false, assistantConversationId);
+    } else if (this.groupBy === 'projects') {
+      void this.loadProjects(selectedConversationId, assistantConversationId, recentFallback);
+    }
   }
 
   setArchivedOnly(
@@ -310,9 +339,11 @@ export class XopcSidebarDisplayViewModel {
     const connection = gatewaySession.connectionRevision();
     this.loadingProjectIds = this.loadingProjectIds.concat(projectId);
     try {
-      const fullSessions = (await this.chatRepository.projectSessions(projectId))
+      const activeFilter = this.filter;
+      const fullSessions = (await this.chatRepository.projectSessions(projectId, activeFilter))
         .filter((item: XopcSessionItem): boolean =>
-          item.key !== assistantConversationId && item.status !== 'archived' && item.status !== 'pinned');
+          item.key !== assistantConversationId && item.status !== 'archived' && item.status !== 'pinned'
+          && matchesSidebarFilter(item, activeFilter));
       if (!this.isCurrent(connection)) return;
       this.projectGroups = this.projectGroups.map((group: XopcSidebarProjectGroup): XopcSidebarProjectGroup => {
         if (group.project.id !== projectId) return group;
@@ -345,19 +376,26 @@ export class XopcSidebarDisplayViewModel {
     const generation = ++this.projectGeneration;
     this.projectsLoading = true;
     this.projectsError = '';
+    const activeFilter = this.filter;
     try {
-      const payload = await this.chatRepository.sidebarChatList(selectedConversationId);
+      const payload = await this.chatRepository.sidebarChatList(selectedConversationId, activeFilter);
       if (!this.isCurrent(connection) || generation !== this.projectGeneration) return;
-      const filteredGroups: XopcSidebarProjectGroup[] = payload.projects.map(
-        (group: XopcSidebarProjectGroup): XopcSidebarProjectGroup => ({
+      const filteredGroups: XopcSidebarProjectGroup[] = [];
+      for (const group of payload.projects) {
+        const sessions = group.sessions.filter(
+          (item: XopcSessionItem): boolean =>
+            item.status !== 'archived' && item.key !== assistantConversationId && matchesSidebarFilter(item, activeFilter),
+        );
+        if (activeFilter === 'automation' && sessions.length === 0 && !group.sessionHasMore) {
+          continue;
+        }
+        filteredGroups.push({
           project: group.project,
-          sessions: group.sessions.filter(
-            (item: XopcSessionItem): boolean => item.status !== 'archived' && item.key !== assistantConversationId,
-          ),
-          sessionTotal: group.sessionTotal,
+          sessions,
+          sessionTotal: Math.max(group.sessionTotal, sessions.length),
           sessionHasMore: group.sessionHasMore,
-        }),
-      );
+        });
+      }
       const nextNames: Record<string, string> = {};
       for (const existingKey of Object.keys(this.projectNames)) {
         nextNames[existingKey] = this.projectNames[existingKey];
@@ -367,10 +405,12 @@ export class XopcSidebarDisplayViewModel {
       }
       this.projectGroups = filteredGroups;
       this.inboxSessions = payload.inbox.filter(
-        (item: XopcSessionItem): boolean => item.status !== 'archived' && item.key !== assistantConversationId,
+        (item: XopcSessionItem): boolean =>
+          item.status !== 'archived' && item.key !== assistantConversationId && matchesSidebarFilter(item, activeFilter),
       );
       const filteredPinned = payload.pinned.filter(
-        (item: XopcSessionItem): boolean => item.status !== 'archived' && item.key !== assistantConversationId,
+        (item: XopcSessionItem): boolean =>
+          item.status !== 'archived' && item.key !== assistantConversationId && matchesSidebarFilter(item, activeFilter),
       );
       this.pinnedSessions = orderSidebarList(
         filteredPinned,
@@ -385,7 +425,7 @@ export class XopcSidebarDisplayViewModel {
       // Fallback to /api/projects when older gateways do not serve /api/sidebar/chat-list.
       try {
         const recents = recentFallback.length > 0 ? recentFallback :
-          (await this.chatRepository.refreshRecent(assistantConversationId)).items;
+          (await this.chatRepository.refreshRecent(assistantConversationId, activeFilter)).items;
         if (!this.isCurrent(connection) || generation !== this.projectGeneration) return;
         const page = await this.workspaceRepository.list('projects', '');
         if (!this.isCurrent(connection) || generation !== this.projectGeneration) return;
@@ -393,7 +433,7 @@ export class XopcSidebarDisplayViewModel {
         const standalone: XopcSessionItem[] = [];
         const pinned: XopcSessionItem[] = [];
         for (const item of recents) {
-          if (item.status === 'archived' || item.key === assistantConversationId) continue;
+          if (item.status === 'archived' || item.key === assistantConversationId || !matchesSidebarFilter(item, activeFilter)) continue;
           if (item.status === 'pinned') {
             pinned.push(item);
             continue;
@@ -412,6 +452,7 @@ export class XopcSidebarDisplayViewModel {
           if (p.status === 'archived') continue;
           names[p.id] = p.title;
           const pSessions = sessionsByProject.get(p.id) ?? [];
+          if (activeFilter === 'automation' && pSessions.length === 0) continue;
           groups.push({
             project: {
               id: p.id,
@@ -469,10 +510,12 @@ export class XopcSidebarDisplayViewModel {
     this.archivedLoading = true;
     this.archivedError = '';
     try {
-      const page = await this.chatRepository.archivedList(offset, 20);
+      const activeFilter = this.filter;
+      const page = await this.chatRepository.archivedList(offset, 20, activeFilter);
       if (!this.isCurrent(connection) || generation !== this.archivedGeneration) return;
       const filtered = page.items.filter(
-        (item: XopcSessionItem): boolean => item.key !== assistantConversationId && item.messageCount > 0,
+        (item: XopcSessionItem): boolean =>
+          item.key !== assistantConversationId && item.messageCount > 0 && matchesSidebarFilter(item, activeFilter),
       );
       const seen = new Set<string>();
       const merged = (more ? this.archivedConversations.concat(filtered) : filtered).filter(

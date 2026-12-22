@@ -2,6 +2,7 @@ import { XopcSessionItem } from '../model/chat';
 
 export type XopcSidebarGroupBy = 'projects' | 'recent';
 export type XopcSidebarSortBy = 'manual' | 'recent';
+export type XopcSidebarSessionFilter = 'all' | 'chat' | 'automation';
 export type XopcSidebarRecentPeriod = 'today' | 'yesterday' | 'older';
 
 export const DEFAULT_EXPANDED_PROJECT_COUNT = 2;
@@ -75,6 +76,35 @@ export function parseSidebarGroupBy(raw: string | undefined): XopcSidebarGroupBy
 
 export function parseSidebarSortBy(raw: string | undefined): XopcSidebarSortBy {
   return raw === 'recent' ? 'recent' : 'manual';
+}
+
+export function parseSidebarFilter(raw: string | undefined): XopcSidebarSessionFilter {
+  if (raw === 'chat' || raw === 'automation') return raw;
+  return 'all';
+}
+
+export function isAutomationRunSession(item: XopcSessionItem): boolean {
+  const ch = (item.sourceChannel ?? '').trim().toLowerCase();
+  return ch === 'automation'
+    || ch === 'cron'
+    || item.customData?.origin === 'automation'
+    || item.customData?.triggerSource === 'automation';
+}
+
+export function isAutomationSetupSession(item: XopcSessionItem): boolean {
+  return item.customData?.automationSetup !== undefined && item.customData?.automationSetup !== null;
+}
+
+export function hasActiveScheduleSession(item: XopcSessionItem): boolean {
+  return item.activeSchedule !== undefined && item.activeSchedule !== null;
+}
+
+export function matchesSidebarFilter(item: XopcSessionItem, filter: XopcSidebarSessionFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'automation') {
+    return isAutomationRunSession(item) || isAutomationSetupSession(item) || hasActiveScheduleSession(item);
+  }
+  return !isAutomationRunSession(item) && !isAutomationSetupSession(item);
 }
 
 export function parseSidebarCollapseState(raw: string | undefined): XopcSidebarCollapseState {

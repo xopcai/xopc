@@ -18,3 +18,14 @@ export const SESSION_PURPOSE_SQL = `(CASE
   WHEN s.session_type = 'subagent' THEN 'subagent'
   WHEN ${SESSION_SOURCE_SQL} = 'automation' THEN 'automation'
   ELSE 'chat' END)`;
+
+export const SESSION_IS_AUTOMATION_SETUP_SQL = `(CASE WHEN json_valid(s.custom_data_json) THEN json_type(s.custom_data_json, '$.automationSetup') = 'object' ELSE 0 END)`;
+
+export const SESSION_HAS_ACTIVE_SCHEDULE_SQL = `EXISTS (
+  SELECT 1 FROM chat_schedules cs
+  WHERE cs.conversation_id = s.conversation_id AND cs.status = 'active'
+)`;
+
+export const SESSION_IS_AUTOMATION_OR_SCHEDULED_SQL = `(${SESSION_SOURCE_SQL} = 'automation' OR ${SESSION_IS_AUTOMATION_SETUP_SQL} OR ${SESSION_HAS_ACTIVE_SCHEDULE_SQL})`;
+
+export const SESSION_IS_CHAT_ONLY_SQL = `(${SESSION_SOURCE_SQL} != 'automation' AND NOT ${SESSION_IS_AUTOMATION_SETUP_SQL})`;

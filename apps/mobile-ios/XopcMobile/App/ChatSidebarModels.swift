@@ -10,6 +10,73 @@ enum SidebarSortBy: String, CaseIterable, Sendable {
     case recent
 }
 
+enum SidebarSessionFilter: String, CaseIterable, Sendable {
+    case all
+    case chat
+    case automation
+}
+
+struct SessionActiveScheduleSummary: Codable, Equatable, Sendable {
+    let id: String
+    let mode: String
+    let nextRunAtMs: Int?
+}
+
+extension ConversationSummary {
+    struct AutomationSetup: Codable, Equatable, Sendable {
+        let automationId: String?
+    }
+
+    struct CustomData: Codable, Equatable, Sendable {
+        let agentSetup: Bool?
+        let origin: String?
+        let triggerSource: String?
+        let automationId: String?
+        let automationSetup: AutomationSetup?
+
+        init(
+            agentSetup: Bool? = nil,
+            origin: String? = nil,
+            triggerSource: String? = nil,
+            automationId: String? = nil,
+            automationSetup: AutomationSetup? = nil
+        ) {
+            self.agentSetup = agentSetup
+            self.origin = origin
+            self.triggerSource = triggerSource
+            self.automationId = automationId
+            self.automationSetup = automationSetup
+        }
+    }
+
+    var isAutomationRun: Bool {
+        let channel = (sourceChannel ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return channel == "automation"
+            || channel == "cron"
+            || customData?.origin == "automation"
+            || customData?.triggerSource == "automation"
+    }
+
+    var isAutomationSetup: Bool {
+        customData?.automationSetup != nil
+    }
+
+    var hasActiveSchedule: Bool {
+        activeSchedule != nil
+    }
+
+    func matchesSidebarFilter(_ filter: SidebarSessionFilter) -> Bool {
+        switch filter {
+        case .all:
+            true
+        case .chat:
+            !isAutomationRun && !isAutomationSetup
+        case .automation:
+            isAutomationRun || isAutomationSetup || hasActiveSchedule
+        }
+    }
+}
+
 struct SidebarProjectCollapseState: Equatable, Sendable {
     var collapsed: Set<String> = []
     var expanded: Set<String> = []
@@ -79,6 +146,7 @@ enum SidebarRecentPeriod: String, CaseIterable, Sendable {
 enum SidebarPreferencesStore {
     static let groupByKey = "xopc-ios-sidebar-group-by-v1"
     static let sortByKey = "xopc-ios-sidebar-sort-by-v1"
+    static let filterKey = "xopc-ios-sidebar-filter-v1"
     static let collapsePrefix = "xopc-ios-sidebar-collapsed-projects-v1:"
     static let defaultExpandedProjectCount = 2
     static let defaultProjectPreviewLimit = 3
@@ -108,6 +176,16 @@ enum SidebarPreferencesStore {
 
     static func writeSortBy(_ value: SidebarSortBy, defaults: UserDefaults = .standard) {
         defaults.set(value.rawValue, forKey: sortByKey)
+    }
+
+    static func readFilter(defaults: UserDefaults = .standard) -> SidebarSessionFilter {
+        guard let raw = defaults.string(forKey: filterKey),
+              let value = SidebarSessionFilter(rawValue: raw) else { return .all }
+        return value
+    }
+
+    static func writeFilter(_ value: SidebarSessionFilter, defaults: UserDefaults = .standard) {
+        defaults.set(value.rawValue, forKey: filterKey)
     }
 
     static func readCollapseState(scope: String, defaults: UserDefaults = .standard) -> SidebarProjectCollapseState {

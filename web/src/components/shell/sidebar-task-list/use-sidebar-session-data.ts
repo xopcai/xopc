@@ -1,4 +1,4 @@
-import { resolveSessionIdentity, type SidebarTaskGroup } from '@xopcai/gateway-contract';
+import { matchesSidebarSessionFilter, resolveSessionIdentity, type SidebarSessionFilter, type SidebarTaskGroup } from '@xopcai/gateway-contract';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
 import useSWRInfinite from 'swr/infinite';
@@ -41,9 +41,9 @@ function pageRange(page: number) {
     : { offset: 2 * PAGE_SIZE + (page - 2) * MORE_ROWS, limit: MORE_ROWS };
 }
 
-function isRecentSession(session: SessionMetadata) {
+function isRecentSession(session: SessionMetadata, filter: SidebarSessionFilter) {
   const { source } = resolveSessionIdentity(session);
-  return source !== 'automation' && source !== 'system';
+  return source !== 'system' && matchesSidebarSessionFilter(session, filter);
 }
 
 const EMPTY_GROUPS: Record<string, SidebarTaskGroup> = {};
@@ -60,6 +60,7 @@ export function useSidebarSessionData({
   language,
   view,
   sortMode,
+  sidebarFilter,
   archivedOnly,
   activeConversationId,
   showAllLoadedOlder,
@@ -70,6 +71,7 @@ export function useSidebarSessionData({
   language: string;
   view: SessionView;
   sortMode: SidebarSortMode;
+  sidebarFilter: SidebarSessionFilter;
   archivedOnly: boolean;
   activeConversationId: string | undefined;
   showAllLoadedOlder: boolean;
@@ -109,12 +111,13 @@ export function useSidebarSessionData({
     (pageIndex, previousPageData) => {
       if (!token) return null;
       if (previousPageData && !previousPageData.projects.hasMore) return null;
-      return ['sidebar-chat-list', gateway, token, pageIndex] as const;
+      return ['sidebar-chat-list', gateway, token, sidebarFilter, pageIndex] as const;
     },
-    async ([, , , pageIndex]: readonly [
+    async ([, , , filter, pageIndex]: readonly [
       'sidebar-chat-list',
       string,
       string,
+      SidebarSessionFilter,
       number,
     ]) => {
       return fetchSidebarPage('projects', pageIndex, () => fetchSidebarChatList({
@@ -125,6 +128,7 @@ export function useSidebarSessionData({
         inboxOffset: 0,
         staleDays: SIDEBAR_STALE_DAYS,
         includeConversationId: includedConversationId.current,
+        sidebarFilter: filter,
       }));
     },
     { revalidateOnFocus: false, revalidateFirstPage: false },
@@ -140,13 +144,13 @@ export function useSidebarSessionData({
   } = useSWRInfinite<Awaited<ReturnType<typeof listSessions>>>(
     (page, previous) => (!token || (previous && !previous.hasMore)
       ? null
-      : (['sidebar-recent-sessions', gateway, token, page] as const)),
-    ([, , , page]: readonly ['sidebar-recent-sessions', string, string, number]) => fetchSidebarPage('recent', page, () => listSessions({
+      : (['sidebar-recent-sessions', gateway, token, sidebarFilter, page] as const)),
+    ([, , , filter, page]: readonly ['sidebar-recent-sessions', string, string, SidebarSessionFilter, number]) => fetchSidebarPage('recent', page, () => listSessions({
       ...pageRange(page),
       sidebarOrder: 'recent',
       excludeArchived: true,
       rootConversationsOnly: true,
-      excludeAutomationRuns: true,
+      sidebarFilter: filter,
     })),
     { revalidateOnFocus: false, revalidateFirstPage: false },
   );
@@ -160,13 +164,13 @@ export function useSidebarSessionData({
   } = useSWRInfinite<Awaited<ReturnType<typeof listSessions>>>(
     (page, previous) => (!token || !archivedOnly || (previous && !previous.hasMore)
       ? null
-      : (['sidebar-archived-sessions', gateway, token, page] as const)),
-    ([, , , page]: readonly ['sidebar-archived-sessions', string, string, number]) => listSessions({
+      : (['sidebar-archived-sessions', gateway, token, sidebarFilter, page] as const)),
+    ([, , , filter, page]: readonly ['sidebar-archived-sessions', string, string, SidebarSessionFilter, number]) => listSessions({
       status: 'archived',
       ...pageRange(page),
       sidebarOrder: 'recent',
       rootConversationsOnly: true,
-      excludeAutomationRuns: true,
+      sidebarFilter: filter,
     }),
     { revalidateOnFocus: false, revalidateFirstPage: false },
   );
@@ -175,13 +179,13 @@ export function useSidebarSessionData({
     const sessions = new Map<string, SessionMetadata>();
     for (const page of archivedPages ?? []) {
       for (const session of page.items) {
-        if (!deletions.has(session.key) && !sessions.has(session.key) && isRecentSession(session)) {
+        if (!deletions.has(session.key) && !sessions.has(session.key) && isRecentSession(session, sidebarFilter)) {
           sessions.set(session.key, session);
         }
       }
     }
     return [...sessions.values()].sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a));
-  }, [archivedPages, deletions]);
+  }, [archivedPages, deletions, sidebarFilter]);
   const archivedLoadingFirst = Boolean(token && archivedOnly && !archivedPages && validatingArchived);
   const archivedHasMore = archivedPages?.at(-1)?.hasMore ?? false;
   const archivedLoadingMore = Boolean(validatingArchived && archivedPages && archivedSize > archivedPages.length);
@@ -194,13 +198,13 @@ export function useSidebarSessionData({
     for (const page of recentPages ?? []) {
       for (const session of page.items) {
         if (!deletions.has(session.key) && !sessions.has(session.key) && session.status !== 'archived'
-          && isRecentSession(session)) {
+          && isRecentSession(session, sidebarFilter)) {
           sessions.set(session.key, session);
         }
       }
     }
     return [...sessions.values()].sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a));
-  }, [deletions, recentPages]);
+  }, [deletions, recentPages, sidebarFilter]);
 
   const projectGroups = useMemo(() => {
     const pages = data ?? [];
@@ -213,7 +217,10 @@ export function useSidebarSessionData({
         const containerId = `project:${entry.project.id}`;
         const expanded = expandedSessionLists[containerId];
         const sessions = expanded?.items ?? entry.sessions;
-        const rawSessions = sessions.filter((row) => !deletions.has(row.key) && isSidebarConversation(row));
+        const rawSessions = sessions.filter((row) => !deletions.has(row.key) && isSidebarConversation(row, sidebarFilter));
+        if (sidebarFilter === 'automation' && rawSessions.length === 0 && !(expanded?.hasMore ?? entry.sessionHasMore)) {
+          continue;
+        }
         const removedCount = sessions.filter((row) => deletions.has(row.key)).length;
         const orderedSessions = sortMode === 'recent'
           ? [...rawSessions].sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a))
@@ -249,7 +256,7 @@ export function useSidebarSessionData({
       });
     }
     return orderSidebarItems(groups, pendingOrders.projects, (group) => group.project.id);
-  }, [data, deletions, expandedSessionLists, loadingSessionLists, pendingOrders, sortMode]);
+  }, [data, deletions, expandedSessionLists, loadingSessionLists, pendingOrders, sidebarFilter, sortMode]);
 
   const taskGroups = useMemo((): Record<string, SidebarTaskGroup> => {
     const groups: Record<string, SidebarTaskGroup> = {};
@@ -264,7 +271,7 @@ export function useSidebarSessionData({
   const expandedInbox = expandedSessionLists.inbox;
   const inboxItems = useMemo(() => {
     const out = (expandedInbox?.items ?? firstInbox?.items ?? []).filter(
-      (row) => !deletions.has(row.key) && isSidebarConversation(row),
+      (row) => !deletions.has(row.key) && isSidebarConversation(row, sidebarFilter),
     );
     out.sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a));
     if (sortMode === 'recent') return out;
@@ -273,7 +280,7 @@ export function useSidebarSessionData({
       pendingOrders.inbox ?? data?.[0]?.layouts.inbox?.itemIds,
       (session) => session.key,
     );
-  }, [data, deletions, expandedInbox, firstInbox?.items, pendingOrders.inbox, sortMode]);
+  }, [data, deletions, expandedInbox, firstInbox?.items, pendingOrders.inbox, sidebarFilter, sortMode]);
   const inboxHasMore = expandedInbox?.hasMore ?? firstInbox?.hasMore ?? false;
   const loadingInboxMore = loadingSessionLists.has('inbox');
 
@@ -303,8 +310,8 @@ export function useSidebarSessionData({
   const hasGroupedItems = projectGroups.length > 0 || inboxItems.length > 0 || inboxHasMore;
 
   const pinnedSessions = useMemo(
-    () => orderSidebarItems((data?.[0]?.pinned ?? []).filter((row) => !deletions.has(row.key) && isSidebarConversation(row)), pendingOrders.pinned, (session) => session.key),
-    [data, deletions, pendingOrders.pinned],
+    () => orderSidebarItems((data?.[0]?.pinned ?? []).filter((row) => !deletions.has(row.key) && isSidebarConversation(row, sidebarFilter)), pendingOrders.pinned, (session) => session.key),
+    [data, deletions, pendingOrders.pinned, sidebarFilter],
   );
   const pinnedConversationIds = useMemo(
     () => new Set(pinnedSessions.map((session) => session.key)),
@@ -351,11 +358,11 @@ export function useSidebarSessionData({
     setViewPageCount(leavingView, 1);
     const pageKey = leavingView === 'recent' ? 'sidebar-recent-sessions' : 'sidebar-chat-list';
     void mutateCache(
-      (key) => Array.isArray(key) && key[0] === pageKey && key[1] === gateway && key[2] === token && key.at(-1) > 0,
+      (key) => Array.isArray(key) && key[0] === pageKey && key[1] === gateway && key[2] === token && key[3] === sidebarFilter && key.at(-1) > 0,
       undefined,
       { revalidate: false },
     );
-  }, [gateway, mutateCache, setViewPageCount, token]);
+  }, [gateway, mutateCache, setViewPageCount, sidebarFilter, token]);
 
   const releaseSessionLists = useCallback((containerId?: string) => {
     if (containerId === undefined) {
@@ -403,7 +410,7 @@ export function useSidebarSessionData({
         includePinned: containerId === 'inbox',
         includeConversationId: activeConversationId,
         rootConversationsOnly: true,
-        excludeAutomationRuns: true,
+        sidebarFilter,
       });
       if (sessionListScopes.current.get(containerId) !== scope) return;
       // A new conversation can shift offsets between requests. Preserve the
@@ -435,7 +442,7 @@ export function useSidebarSessionData({
         revalidate?.();
       }
     }
-  }, [activeConversationId, sessionFilterErrorText, sidebarUpdatedAfter, sortMode]);
+  }, [activeConversationId, sessionFilterErrorText, sidebarFilter, sidebarUpdatedAfter, sortMode]);
 
   const revalidateExpandedSessionLists = useCallback(() => {
     // Keep expanded rows mounted while their data is refreshed.
@@ -482,9 +489,11 @@ export function useSidebarSessionData({
     if (!token) return;
     const refresh = createSessionRefresh(() => refreshOnUpdate());
     window.addEventListener('session-updated', refresh.schedule);
+    window.addEventListener('session-schedule-updated', refresh.schedule);
     return () => {
       refresh.cancel();
       window.removeEventListener('session-updated', refresh.schedule);
+      window.removeEventListener('session-schedule-updated', refresh.schedule);
     };
   }, [token, gateway]);
 

@@ -122,7 +122,6 @@ function GroupBrowser({ project, sb, onNavigate, onClose }: Scope & { onClose: (
           search: trimmedSearch || undefined,
           sidebarOrder: 'recent',
           rootConversationsOnly: true,
-          excludeAutomationRuns: true,
           excludeArchived: true,
           includePinned: true,
           offset: activeOffset,

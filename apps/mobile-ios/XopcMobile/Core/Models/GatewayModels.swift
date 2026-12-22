@@ -132,11 +132,7 @@ struct SidebarTask: Decodable, Equatable, Identifiable, Sendable {
 }
 
 struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
-    var isRecentSidebarCandidate: Bool {
-        status != "archived" && messageCount > 0
-    }
-
-    struct CustomData: Codable, Equatable, Sendable { let agentSetup: Bool? }
+    var isRecentSidebarCandidate: Bool { status != "archived" && messageCount > 0 }
     // swiftlint:disable:next implicit_optional_initialization
     var customData: CustomData? = nil
     let key: String
@@ -147,6 +143,10 @@ struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
     let messageCount: Int
     let projectId: String?
     let transcriptId: String?
+    // swiftlint:disable:next implicit_optional_initialization
+    var sourceChannel: String? = nil
+    // swiftlint:disable:next implicit_optional_initialization
+    var activeSchedule: SessionActiveScheduleSummary? = nil
     // swiftlint:disable:next implicit_optional_initialization
     var unreadCount: Int? = nil
     // swiftlint:disable:next implicit_optional_initialization

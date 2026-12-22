@@ -108,4 +108,22 @@ class ChatSidebarModelsTest {
     val filtered = SidebarOrdering.filterUnpinned(rows, setOf("pin-set"))
     assertEquals(listOf("reg-new", "reg-old"), filtered.map { it.id })
   }
+
+  @Test
+  fun sidebarFilterKeyParsingAndSessionMatching() {
+    assertEquals(SidebarSessionFilter.All, SidebarSessionFilter.fromKey(null))
+    assertEquals(SidebarSessionFilter.All, SidebarSessionFilter.fromKey("unknown"))
+    assertEquals(SidebarSessionFilter.Chat, SidebarSessionFilter.fromKey("chat"))
+    assertEquals(SidebarSessionFilter.Automation, SidebarSessionFilter.fromKey("automation"))
+
+    val ordinary = ConversationSummary("ordinary", "Ordinary", "2026-12-07T12:00:00Z", 2, "main", sourceChannel = "webchat")
+    val run = ConversationSummary("run", "Run", "2026-12-07T12:00:00Z", 2, "main", sourceChannel = "automation", isAutomationRun = true)
+    val setup = ConversationSummary("setup", "Setup", "2026-12-07T12:00:00Z", 2, "main", sourceChannel = "webchat", isAutomationSetup = true)
+    val scheduled = ConversationSummary("scheduled", "Scheduled", "2026-12-07T12:00:00Z", 2, "main", sourceChannel = "webchat", activeScheduleMode = "watch")
+    val items = listOf(ordinary, run, setup, scheduled)
+
+    assertEquals(listOf("ordinary", "run", "setup", "scheduled"), items.filter { it.matchesSidebarFilter(SidebarSessionFilter.All) }.map { it.id })
+    assertEquals(listOf("ordinary", "scheduled"), items.filter { it.matchesSidebarFilter(SidebarSessionFilter.Chat) }.map { it.id })
+    assertEquals(listOf("run", "setup", "scheduled"), items.filter { it.matchesSidebarFilter(SidebarSessionFilter.Automation) }.map { it.id })
+  }
 }

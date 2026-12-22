@@ -27,6 +27,16 @@ enum class SidebarSortBy(val key: String) {
   }
 }
 
+enum class SidebarSessionFilter(val key: String) {
+  All("all"),
+  Chat("chat"),
+  Automation("automation");
+
+  companion object {
+    fun fromKey(raw: String?): SidebarSessionFilter = entries.firstOrNull { it.key == raw } ?: All
+  }
+}
+
 data class SidebarProjectCollapseState(
   val collapsed: Set<String> = emptySet(),
   val expanded: Set<String> = emptySet(),
@@ -57,6 +67,7 @@ data class SidebarChatListPayload(
 data class SidebarDisplayState(
   val groupBy: SidebarGroupBy = SidebarGroupBy.Recent,
   val sortBy: SidebarSortBy = SidebarSortBy.Manual,
+  val filter: SidebarSessionFilter = SidebarSessionFilter.All,
   val archivedOnly: Boolean = false,
   val collapseState: SidebarProjectCollapseState = SidebarProjectCollapseState(),
   val projectGroups: List<SidebarProjectGroup> = emptyList(),
@@ -77,6 +88,7 @@ data class SidebarDisplayState(
 data class SidebarDisplayActions(
   val onSelectGroupBy: (SidebarGroupBy) -> Unit = {},
   val onSelectSortBy: (SidebarSortBy) -> Unit = {},
+  val onSelectFilter: (SidebarSessionFilter) -> Unit = {},
   val onToggleArchivedOnly: (Boolean) -> Unit = {},
   val onToggleProjectCollapsed: (String, Int, String?) -> Unit = { _, _, _ -> },
   val onToggleAllProjectsCollapsed: (String?) -> Unit = {},
@@ -100,6 +112,7 @@ internal object SidebarPreferencesStore {
   private const val PREFS_NAME = "xopc_sidebar_prefs"
   private const val KEY_GROUP_BY = "group_by_v1"
   private const val KEY_SORT_BY = "sort_by_v1"
+  private const val KEY_FILTER = "filter_v1"
   private const val KEY_COLLAPSE_PREFIX = "collapsed_projects_v1:"
   const val DEFAULT_EXPANDED_PROJECT_COUNT = 2
   const val DEFAULT_PROJECT_PREVIEW_LIMIT = 3
@@ -118,6 +131,13 @@ internal object SidebarPreferencesStore {
 
   fun readSortBy(context: Context): SidebarSortBy =
     SidebarSortBy.fromKey(prefs(context).getString(KEY_SORT_BY, null))
+
+  fun readFilter(context: Context): SidebarSessionFilter =
+    SidebarSessionFilter.fromKey(prefs(context).getString(KEY_FILTER, null))
+
+  fun writeFilter(context: Context, value: SidebarSessionFilter) {
+    prefs(context).edit().putString(KEY_FILTER, value.key).apply()
+  }
 
   fun writeSortBy(context: Context, value: SidebarSortBy) {
     prefs(context).edit().putString(KEY_SORT_BY, value.key).apply()

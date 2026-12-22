@@ -53,7 +53,7 @@ import { XopcSessionsView } from './SessionsView';
 import { XopcChatSidebar } from './ChatSidebar';
 import { XopcSessionsViewModel } from '../viewmodel/SessionsViewModel';
 import { XopcSidebarDisplayViewModel } from '../viewmodel/sidebarDisplayViewModel';
-import { XopcSidebarGroupBy, XopcSidebarSortBy } from '../common/sidebarPreferences';
+import { XopcSidebarGroupBy, XopcSidebarSessionFilter, XopcSidebarSortBy } from '../common/sidebarPreferences';
 import { XopcSessionItem } from '../model/chat';
 import { XopcFloatingTabBar } from './FloatingTabBar';
 import { XopcUnreadClearOverlay } from './UnreadClearOverlay';
@@ -736,6 +736,7 @@ export struct XopcHomeView {
       );
     });
     void this.sidebarDisplay.restorePreferences(this.gatewayId).then((): void => {
+      this.sidebarSessions.setSidebarFilter(this.sidebarDisplay.filter);
       if (this.sidebarDisplay.groupBy === 'recent') void this.loadSidebarRecents();
     });
     void this.restoreStartupConversationState();
@@ -1256,6 +1257,7 @@ export struct XopcHomeView {
       this.currentAssistantConversationId(),
       this.sidebarSessions.items,
     );
+    this.sidebarSessions.setSidebarFilter(this.sidebarDisplay.filter);
     if (this.sidebarOpen && !this.sidebarDisplay.archivedOnly && this.sidebarDisplay.groupBy === 'recent') {
       await this.loadSidebarRecents();
     }
@@ -2571,6 +2573,18 @@ export struct XopcHomeView {
             },
             onSetSortBy: (next: XopcSidebarSortBy): void => {
               this.sidebarDisplay.setSortBy(next);
+            },
+            onSetFilter: (next: XopcSidebarSessionFilter): void => {
+              this.sidebarDisplay.setFilter(
+                next,
+                this.visibleConversationId,
+                this.currentAssistantConversationId(),
+                this.sidebarSessions.items,
+              );
+              this.sidebarSessions.setSidebarFilter(next);
+              if (!this.sidebarDisplay.archivedOnly && this.sidebarDisplay.groupBy === 'recent') {
+                void this.loadSidebarRecents();
+              }
             },
             onSetArchivedOnly: (next: boolean): void => {
               this.sidebarDisplay.setArchivedOnly(

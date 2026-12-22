@@ -333,8 +333,12 @@ extension GatewayClient {
         return response.project
     }
 
-    func fetchProjectSessions(id: String) async throws -> [ConversationSummary] {
-        let response: ProjectSessionsEnvelope = try await request(path: "/api/projects/\(id)/sessions")
+    func fetchProjectSessions(id: String, sidebarFilter: SidebarSessionFilter = .all) async throws -> [ConversationSummary] {
+        var query: [URLQueryItem] = []
+        if sidebarFilter != .all {
+            query.append(URLQueryItem(name: "sidebarFilter", value: sidebarFilter.rawValue))
+        }
+        let response: ProjectSessionsEnvelope = try await request(path: "/api/projects/\(id)/sessions", queryItems: query)
         return response.sessions
     }
 

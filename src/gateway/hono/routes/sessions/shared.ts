@@ -1,3 +1,4 @@
+import type { SidebarSessionFilter } from '@xopcai/gateway-contract';
 import type { AuthenticatedRouteDeps } from '../deps.js';
 import { createGatewayRouteLogger } from '../../lib/route-logger.js';
 import { respondStartupUnavailable } from '../../lib/startup-unavailable.js';
@@ -72,7 +73,7 @@ export function matchesIfNoneMatch(header: string | undefined, currentEtag: stri
 
 export function listAllSidebarProjects(
   service: AuthenticatedRouteDeps['service'],
-  options: { updatedAfter?: number; includePinned?: boolean; includeConversationId?: string } = {},
+  options: { updatedAfter?: number; includePinned?: boolean; includeConversationId?: string; sidebarFilter?: SidebarSessionFilter } = {},
 ): Project[] {
   const items: Project[] = [];
   let offset = 0;

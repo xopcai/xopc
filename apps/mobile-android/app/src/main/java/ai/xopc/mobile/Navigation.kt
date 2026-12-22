@@ -66,6 +66,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             sidebarDisplayActions = ai.xopc.mobile.ui.main.SidebarDisplayActions(
               onSelectGroupBy = gateway::setSidebarGroupBy,
               onSelectSortBy = gateway::setSidebarSortBy,
+              onSelectFilter = gateway::setSidebarFilter,
               onToggleArchivedOnly = gateway::setSidebarArchivedOnly,
               onToggleProjectCollapsed = gateway::toggleSidebarProjectCollapsed,
               onToggleAllProjectsCollapsed = gateway::toggleAllSidebarProjectsCollapsed,

@@ -35,18 +35,18 @@ let root: ReturnType<typeof createRoot>;
 let container: HTMLDivElement;
 afterEach(async () => { await act(async () => root?.unmount()); container?.remove(); localStorage.clear(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
-it('marks configuration chats with an icon in the existing list without a duplicate group', async () => {
+it('shows automation executions and configuration chats by default and supports filtering', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const session = (key: string, name: string) => ({ key, name, sourceChannel: 'webchat', updatedAt: new Date().toISOString(), status: 'active', customData: {} }) as SessionMetadata;
   const chat = session('chat', 'Ordinary chat');
   const config = { ...session('config', 'Daily news setup'), customData: { automationSetup: { automationId: 'news' } } };
   const draft = { ...session('draft', 'Draft automation'), customData: { automationSetup: {} } };
-  const run = { ...session('run', 'Automatic execution'), sourceChannel: 'automation' };
+  const run = { ...session('run', 'Automatic execution'), sourceChannel: 'automation', customData: { origin: 'automation', automationId: 'news' } };
+  const scheduled = { ...session('scheduled', 'Scheduled chat'), activeSchedule: { id: 'cs_1', mode: 'watch' as const } };
   vi.mocked(automationApi.runs).mockResolvedValue({ runs: [], hasMore: false });
-  // Mixed responses also cover cached sidebar data from a gateway predating the filter.
   vi.mocked(fetchSidebarChatList).mockResolvedValue({ ok: true, projects: { items: [], total: 0, limit: 12, offset: 0, hasMore: false },
-    inbox: { items: [chat, config, draft, run], total: 4, limit: 20, offset: 0, hasMore: false }, pinned: [], layouts: {}, childrenByConversationId: {} });
-  vi.mocked(listSessions).mockResolvedValue({ items: [chat, config, draft, run], total: 4, limit: 20, offset: 0, hasMore: false });
+    inbox: { items: [chat, config, draft, run, scheduled], total: 5, limit: 20, offset: 0, hasMore: false }, pinned: [], layouts: {}, childrenByConversationId: {} });
+  vi.mocked(listSessions).mockResolvedValue({ items: [chat, config, draft, run, scheduled], total: 5, limit: 20, offset: 0, hasMore: false });
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   await act(async () => root.render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
     <MemoryRouter><SidebarTaskList /></MemoryRouter>
@@ -56,11 +56,53 @@ it('marks configuration chats with an icon in the existing list without a duplic
   expect(chats.textContent).toContain('Ordinary chat');
   expect(chats.textContent).toContain('Daily news setup');
   expect(chats.textContent).toContain('Draft automation');
-  expect(chats.textContent).not.toContain('Automatic execution');
+  expect(chats.textContent).toContain('Automatic execution');
+  expect(chats.textContent).toContain('Scheduled chat');
   expect(container.querySelectorAll('a[href="/chat/config"]')).toHaveLength(1);
   expect(chats.querySelectorAll('[title="Automation setup"] svg')).toHaveLength(2);
   expect(chats.querySelector('button[aria-label="Expand execution history"]')).toBeNull();
-  expect(listSessions).toHaveBeenCalledWith(expect.objectContaining({ excludeAutomationRuns: true, rootConversationsOnly: true }));
+  expect(listSessions).toHaveBeenCalledWith(expect.objectContaining({ sidebarFilter: 'all', rootConversationsOnly: true }));
+
+  // Switch filter to Automations via Display options menu.
+  const selectFilter = async (optionLabel: 'All' | 'Chats' | 'Automations') => {
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Display options"]')!;
+    if (trigger.getAttribute('aria-expanded') !== 'true') {
+      await act(async () => trigger.click());
+    }
+    const filterButton = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent?.includes('Filter'),
+    )!;
+    await act(async () => filterButton.click());
+    const option = [...document.body.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')].find(
+      (btn) => btn.textContent?.trim() === optionLabel,
+    )!;
+    await act(async () => option.click());
+    await act(async () => trigger.click());
+  };
+
+  await selectFilter('Automations');
+  const filteredAutomation = container.querySelector('section[aria-label="Today"]')!;
+  expect(filteredAutomation.textContent).not.toContain('Ordinary chat');
+  expect(filteredAutomation.textContent).toContain('Automatic execution');
+  expect(filteredAutomation.textContent).toContain('Daily news setup');
+  expect(filteredAutomation.textContent).toContain('Scheduled chat');
+  expect(listSessions).toHaveBeenCalledWith(expect.objectContaining({ sidebarFilter: 'automation', rootConversationsOnly: true }));
+
+  // Switch filter to Chats.
+  await selectFilter('Chats');
+  const filteredChats = container.querySelector('section[aria-label="Today"]')!;
+  expect(filteredChats.textContent).toContain('Ordinary chat');
+  expect(filteredChats.textContent).toContain('Scheduled chat');
+  expect(filteredChats.textContent).not.toContain('Automatic execution');
+  expect(filteredChats.textContent).not.toContain('Daily news setup');
+
+  // Clear filter via the active-filter chip.
+  const clearButton = container.querySelector<HTMLButtonElement>('button[aria-label="Clear filter"]')!;
+  expect(clearButton).not.toBeNull();
+  await act(async () => clearButton.click());
+  const restored = container.querySelector('section[aria-label="Today"]')!;
+  expect(restored.textContent).toContain('Automatic execution');
+
   const topic = 'resources:automations';
   const listener = vi.mocked(subscribeRealtimeTopic).mock.calls.find(([name]) => name === topic)?.[1];
   expect(listener).toBeDefined();
@@ -74,7 +116,7 @@ it('marks configuration chats with an icon in the existing list without a duplic
     listener!.onEvent({ topic, seq: 2, event: 'automation.changed', data: { automationId: 'news' } });
   });
   expect(automationApi.runs).toHaveBeenCalledOnce();
-  expect(chats.querySelector('button[aria-label="Expand execution history"]')).not.toBeNull();
+  expect(container.querySelector('section[aria-label="Today"]')!.querySelector('button[aria-label="Expand execution history"]')).not.toBeNull();
 });
 
 function LocationProbe() {

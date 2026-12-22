@@ -36,8 +36,19 @@ data class ConversationSummary(
   val hasActiveRun: Boolean = false,
   val lastMessagePreview: String? = null,
   val projectId: String? = null,
+  val sourceChannel: String? = null,
+  val isAutomationRun: Boolean = false,
+  val isAutomationSetup: Boolean = false,
+  val activeScheduleMode: String? = null,
 ) {
   internal val isRecentSidebarCandidate: Boolean get() = !isLocalDraft && status != "archived" && messageCount > 0
+
+  internal fun matchesSidebarFilter(filter: ai.xopc.mobile.ui.main.SidebarSessionFilter): Boolean = when (filter) {
+    ai.xopc.mobile.ui.main.SidebarSessionFilter.All -> true
+    ai.xopc.mobile.ui.main.SidebarSessionFilter.Chat -> !isAutomationRun && !isAutomationSetup
+    ai.xopc.mobile.ui.main.SidebarSessionFilter.Automation ->
+      isAutomationRun || isAutomationSetup || !activeScheduleMode.isNullOrBlank()
+  }
 }
 data class ConversationTaskChild(val taskId: String, val title: String, val phase: String,
   val runStatus: String?, val activeConversationId: String?)
@@ -590,7 +601,19 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       if (previous?.optString("deviceId") == profile.deviceId && previous.optLong("savedAt") > requestedAt) return
       val items = rows.asSequence().filterNot { it.isLocalDraft }.take(20).map {
         JSONObject().put("key", it.id).put("displayName", it.title).put("updatedAt", it.updatedAt)
-          .put("messageCount", it.messageCount).put("agentId", it.agentId).put("status", it.status)
+          .put("messageCount", it.messageCount).put("agentId", it.agentId).put("status", it.status).apply {
+            it.projectId?.let { pid -> put("projectId", pid) }
+            it.sourceChannel?.let { ch -> put("sourceChannel", ch) }
+            if (it.isAutomationRun || it.isAutomationSetup) {
+              put("customData", JSONObject().apply {
+                if (it.isAutomationRun) put("origin", "automation")
+                if (it.isAutomationSetup) put("automationSetup", JSONObject())
+              })
+            }
+            it.activeScheduleMode?.let { mode ->
+              put("activeSchedule", JSONObject().put("mode", mode))
+            }
+          }
       }.toList()
       store.write(key, JSONObject().put("deviceId", profile.deviceId).put("savedAt", requestedAt)
         .put("items", JSONArray(items)).put("hasMore", false).toString())
@@ -936,14 +959,16 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
 
   fun list(search: String = "", offset: Int = 0, limit: Int = 20,
     scope: ConversationHistoryScope? = null, pinnedOnly: Boolean = false, mobileView: Boolean = false,
-    cursor: String? = null, sidebar: Boolean = false, excludedId: String? = null): ConversationPage {
+    cursor: String? = null, sidebar: Boolean = false, excludedId: String? = null,
+    sidebarFilter: ai.xopc.mobile.ui.main.SidebarSessionFilter = ai.xopc.mobile.ui.main.SidebarSessionFilter.All): ConversationPage {
     require(offset >= 0 && limit in 1..100)
     val roots = if (search.isBlank() || scope is ConversationHistoryScope.Expert) "&rootConversationsOnly=true" else ""
+    val filterQuery = if (sidebarFilter != ai.xopc.mobile.ui.main.SidebarSessionFilter.All) "&sidebarFilter=${sidebarFilter.key}" else ""
     val filters = when (scope) {
       null -> "&channel=webchat"
-      ConversationHistoryScope.Recent -> "&excludeArchived=true&excludeAutomationRuns=true"
-      ConversationHistoryScope.Unassigned -> "&excludeArchived=true&excludeAutomationRuns=true&unassigned=true"
-      is ConversationHistoryScope.Project -> "&excludeArchived=true&excludeAutomationRuns=true&projectId=" + encode(scope.id)
+      ConversationHistoryScope.Recent -> "&excludeArchived=true$filterQuery"
+      ConversationHistoryScope.Unassigned -> "&excludeArchived=true$filterQuery&unassigned=true"
+      is ConversationHistoryScope.Project -> "&excludeArchived=true$filterQuery&projectId=" + encode(scope.id)
       is ConversationHistoryScope.Expert -> "&excludeArchived=true&sources=workbench&purposes=chat&activity=manual&agentId=" + encode(scope.id)
     }
     val status = if (pinnedOnly) "&status=pinned" else ""
@@ -958,11 +983,18 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     }
     val remote = parseList(gateway.request("/api/sessions$query"))
     require(cursor == null || (remote.mobileView && cursor != remote.nextCursor)) { "INVALID_SESSION_LIST_CURSOR" }
-    val items = if (scope is ConversationHistoryScope.Expert) remote.items.filterNot { it.agentSetup } else remote.items
+    val items = if (scope is ConversationHistoryScope.Expert) remote.items.filterNot { it.agentSetup }
+    else if (scope != null) remote.items.filter { it.matchesSidebarFilter(sidebarFilter) }
+    else remote.items
     return remote.copy(items = (if (offset == 0 && scope == null) localDrafts(search) else emptyList()) + items)
   }
 
-  internal suspend fun recent(startOffset: Int = 0, cursor: String? = null, excludedId: String? = null): RecentConversationPage {
+  internal suspend fun recent(
+    startOffset: Int = 0,
+    cursor: String? = null,
+    excludedId: String? = null,
+    sidebarFilter: ai.xopc.mobile.ui.main.SidebarSessionFilter = ai.xopc.mobile.ui.main.SidebarSessionFilter.All,
+  ): RecentConversationPage {
     val recent = mutableListOf<ConversationSummary>()
     val seen = mutableSetOf<String>()
     var offset = startOffset
@@ -970,7 +1002,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     do {
       val page = runInterruptible(Dispatchers.IO) {
         list(offset = offset, scope = ConversationHistoryScope.Recent, mobileView = offset == 0 || cursor != null,
-          cursor = cursor, sidebar = true, excludedId = excludedId)
+          cursor = cursor, sidebar = true, excludedId = excludedId, sidebarFilter = sidebarFilter)
       }
       if (page.mobileView) {
         return RecentConversationPage(page.items, (offset + page.remoteCount).takeIf { page.hasMore }, page.nextCursor)
@@ -979,7 +1011,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       offset += page.remoteCount
       hasMore = page.hasMore && page.remoteCount > 0
     } while (recent.size < MIN_SIDEBAR_PAGE_ROWS && hasMore)
-    val pinned = if (startOffset == 0) pinnedRecents() else emptyList()
+    val pinned = if (startOffset == 0) pinnedRecents(sidebarFilter) else emptyList()
     return RecentConversationPage((pinned + recent).distinctBy { it.id }, offset.takeIf { hasMore })
   }
 
@@ -997,12 +1029,14 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     return ConversationPage(pinned, pinned.size, hasMore = false, taskGroups = taskGroups)
   }
 
-  private suspend fun pinnedRecents(): List<ConversationSummary> {
+  private suspend fun pinnedRecents(
+    sidebarFilter: ai.xopc.mobile.ui.main.SidebarSessionFilter = ai.xopc.mobile.ui.main.SidebarSessionFilter.All,
+  ): List<ConversationSummary> {
     val pinned = mutableListOf<ConversationSummary>()
     var offset = 0
     do {
       val page = runInterruptible(Dispatchers.IO) {
-        list(offset = offset, scope = ConversationHistoryScope.Recent, pinnedOnly = true)
+        list(offset = offset, scope = ConversationHistoryScope.Recent, pinnedOnly = true, sidebarFilter = sidebarFilter)
       }
       pinned += page.items.filter { it.isRecentSidebarCandidate && it.status == "pinned" }
       offset += page.remoteCount
@@ -1225,22 +1259,39 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     require(response.optBoolean(if (archived) "archived" else "unarchived")) { "ARCHIVE_FAILED" }
   }
 
-  internal fun archivedConversations(offset: Int = 0, limit: Int = 20): ConversationPage {
-    val path = "/api/sessions?status=archived&limit=$limit&offset=$offset&rootConversationsOnly=true&excludeAutomationRuns=true"
-    return parseList(gateway.request(path))
+  internal fun archivedConversations(
+    offset: Int = 0,
+    limit: Int = 20,
+    sidebarFilter: ai.xopc.mobile.ui.main.SidebarSessionFilter = ai.xopc.mobile.ui.main.SidebarSessionFilter.All,
+  ): ConversationPage {
+    val filterQuery = if (sidebarFilter != ai.xopc.mobile.ui.main.SidebarSessionFilter.All) "&sidebarFilter=${sidebarFilter.key}" else ""
+    val path = "/api/sessions?status=archived&limit=$limit&offset=$offset&rootConversationsOnly=true$filterQuery"
+    val page = parseList(gateway.request(path))
+    return page.copy(items = page.items.filter { it.matchesSidebarFilter(sidebarFilter) })
   }
 
-  internal fun projectConversations(projectId: String): List<ConversationSummary> {
-    val root = JSONObject(gateway.request("/api/projects/${encode(projectId)}/sessions?limit=100"))
+  internal fun projectConversations(
+    projectId: String,
+    sidebarFilter: ai.xopc.mobile.ui.main.SidebarSessionFilter = ai.xopc.mobile.ui.main.SidebarSessionFilter.All,
+  ): List<ConversationSummary> {
+    val filterQuery = if (sidebarFilter != ai.xopc.mobile.ui.main.SidebarSessionFilter.All) "&sidebarFilter=${sidebarFilter.key}" else ""
+    val root = JSONObject(gateway.request("/api/projects/${encode(projectId)}/sessions?limit=100$filterQuery"))
     val items = root.optJSONArray("sessions") ?: return emptyList()
     return List(items.length()) { index -> parseSummaryObject(items.getJSONObject(index)) }
+      .filter { it.matchesSidebarFilter(sidebarFilter) }
   }
 
-  internal fun sidebarChatList(includeConversationId: String? = null): ai.xopc.mobile.ui.main.SidebarChatListPayload {
+  internal fun sidebarChatList(
+    includeConversationId: String? = null,
+    sidebarFilter: ai.xopc.mobile.ui.main.SidebarSessionFilter = ai.xopc.mobile.ui.main.SidebarSessionFilter.All,
+  ): ai.xopc.mobile.ui.main.SidebarChatListPayload {
     val query = buildString {
       append("/api/sidebar/chat-list?projectLimit=12&projectOffset=0&sessionPreviewLimit=5&inboxLimit=20&inboxOffset=0&staleDays=60")
       if (!includeConversationId.isNullOrBlank()) {
         append("&includeConversationId=").append(encode(includeConversationId))
+      }
+      if (sidebarFilter != ai.xopc.mobile.ui.main.SidebarSessionFilter.All) {
+        append("&sidebarFilter=").append(sidebarFilter.key)
       }
     }
     val root = JSONObject(gateway.request(query))
@@ -2098,15 +2149,27 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         .firstOrNull() ?: id
       val status = item.optString("status").ifBlank { "active" }
       require(status in setOf("active", "idle", "pinned", "archived")) { "INVALID_SESSION_LIST" }
+      val customData = item.optJSONObject("customData")
+      val sourceChannel = item.optString("sourceChannel").takeIf(String::isNotBlank)
+      val normalizedChannel = sourceChannel?.trim()?.lowercase()
+      val isAutomationRun = normalizedChannel == "automation" || normalizedChannel == "cron"
+        || customData?.optString("origin") == "automation"
+        || customData?.optString("triggerSource") == "automation"
+      val isAutomationSetup = customData?.optJSONObject("automationSetup") != null
+      val activeScheduleMode = item.optJSONObject("activeSchedule")?.optString("mode")?.takeIf(String::isNotBlank)
       return ConversationSummary(id, title, item.getString("updatedAt"), item.getInt("messageCount"),
         item.optString("agentId").takeIf(String::isNotBlank), status = status,
-        agentSetup = item.optJSONObject("customData")?.optBoolean("agentSetup") == true,
+        agentSetup = customData?.optBoolean("agentSetup") == true,
         transcriptId = item.optString("transcriptId").takeIf(String::isNotBlank),
         unreadCount = item.optInt("unreadCount", 0).coerceAtLeast(0),
         lastSeq = item.optLong("lastSeq", 0L).coerceAtLeast(0L),
         hasActiveRun = item.optBoolean("hasActiveRun", false),
         lastMessagePreview = item.optString("lastMessagePreview").takeIf(String::isNotBlank),
-        projectId = item.optString("projectId").takeIf(String::isNotBlank))
+        projectId = item.optString("projectId").takeIf(String::isNotBlank),
+        sourceChannel = sourceChannel,
+        isAutomationRun = isAutomationRun,
+        isAutomationSetup = isAutomationSetup,
+        activeScheduleMode = activeScheduleMode)
     }
 
     fun parseList(raw: String): ConversationPage {

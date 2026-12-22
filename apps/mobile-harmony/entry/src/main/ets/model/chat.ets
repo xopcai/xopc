@@ -1,11 +1,24 @@
 import type { XopcTurnClaim } from './realtime';
 import type { XopcChatScheduleMode, XopcChatScheduleRule } from './chatSchedule';
 
+export interface XopcSessionActiveSchedule {
+  id: string;
+  mode: string;
+  nextRunAtMs?: number | null;
+}
+
+export interface XopcSessionAutomationSetup {
+  automationId?: string;
+  focusedRunId?: string;
+}
+
 export interface XopcSessionItem {
   key: string; name?: string; title?: string; displayName?: string; messageCount: number;
   updatedAt: string; status?: string; projectId?: string; agentId?: string;
   transcriptId?: string; unreadCount?: number; lastSeq?: number; hasActiveRun?: boolean;
   lastMessagePreview?: string;
+  sourceChannel?: string;
+  activeSchedule?: XopcSessionActiveSchedule;
   customData?: XopcSessionCustomData;
 }
 export interface XopcSessionHandoffFromMeta {
@@ -39,6 +52,9 @@ export interface XopcSessionHandoffResponse {
 }
 export interface XopcSessionCustomData {
   origin?: string;
+  triggerSource?: string;
+  automationId?: string;
+  automationSetup?: XopcSessionAutomationSetup;
   agentSetup?: boolean;
   handoffFrom?: XopcSessionHandoffFromMeta;
   handoffs?: XopcSessionHandoffLinkMeta[];

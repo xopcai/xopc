@@ -128,4 +128,41 @@ final class ChatSidebarModelsTests: XCTestCase {
         let filtered = SidebarOrdering.filterUnpinned(rows, pinnedIDs: ["pin-set"])
         XCTAssertEqual(filtered.map(\.key), ["reg-new", "reg-old"])
     }
+
+    func testSidebarFilterPersistenceAndSessionMatching() {
+        XCTAssertEqual(SidebarPreferencesStore.readFilter(defaults: defaults), .all)
+        SidebarPreferencesStore.writeFilter(.automation, defaults: defaults)
+        XCTAssertEqual(SidebarPreferencesStore.readFilter(defaults: defaults), .automation)
+        SidebarPreferencesStore.writeFilter(.chat, defaults: defaults)
+        XCTAssertEqual(SidebarPreferencesStore.readFilter(defaults: defaults), .chat)
+
+        let ordinary = ConversationSummary(
+            key: "ordinary", agentId: "main", name: "Ordinary", status: "active",
+            updatedAt: "2026-12-07T12:00:00Z", messageCount: 2, projectId: nil, transcriptId: nil,
+            sourceChannel: "webchat"
+        )
+        let run = ConversationSummary(
+            customData: .init(origin: "automation", automationId: "a1"),
+            key: "run", agentId: "main", name: "Run", status: "active",
+            updatedAt: "2026-12-07T12:00:00Z", messageCount: 2, projectId: nil, transcriptId: nil,
+            sourceChannel: "automation"
+        )
+        let setup = ConversationSummary(
+            customData: .init(automationSetup: .init(automationId: "a1")),
+            key: "setup", agentId: "main", name: "Setup", status: "active",
+            updatedAt: "2026-12-07T12:00:00Z", messageCount: 2, projectId: nil, transcriptId: nil,
+            sourceChannel: "webchat"
+        )
+        let scheduled = ConversationSummary(
+            key: "scheduled", agentId: "main", name: "Scheduled", status: "active",
+            updatedAt: "2026-12-07T12:00:00Z", messageCount: 2, projectId: nil, transcriptId: nil,
+            sourceChannel: "webchat",
+            activeSchedule: .init(id: "cs-1", mode: "watch", nextRunAtMs: nil)
+        )
+
+        let items = [ordinary, run, setup, scheduled]
+        XCTAssertEqual(items.filter { $0.matchesSidebarFilter(.all) }.map(\.key), ["ordinary", "run", "setup", "scheduled"])
+        XCTAssertEqual(items.filter { $0.matchesSidebarFilter(.chat) }.map(\.key), ["ordinary", "scheduled"])
+        XCTAssertEqual(items.filter { $0.matchesSidebarFilter(.automation) }.map(\.key), ["run", "setup", "scheduled"])
+    }
 }

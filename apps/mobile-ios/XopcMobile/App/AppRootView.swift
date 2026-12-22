@@ -1801,6 +1801,9 @@ struct AppRootView: View {
                     }
                 },
                 onDisplayOptionsChanged: {
+                    sidebarRequest = nil
+                    sidebarNextOffset = nil
+                    sidebarNextCursor = nil
                     Task { await refreshSidebarModeData(using: configuration) }
                 },
                 canDelete: canDeleteSidebarConversation,
@@ -2046,7 +2049,10 @@ struct AppRootView: View {
         do {
             let gateway = GatewayClient(configuration: configuration)
             let page = try await gateway.fetchSidebarConversations(
-                startOffset: offset, cursor: cursor, excluding: appState.assistantConversation?.id
+                startOffset: offset,
+                cursor: cursor,
+                excluding: appState.assistantConversation?.id,
+                sidebarFilter: sidebarStore.filter
             )
             guard !Task.isCancelled, sidebarRequest == request, configuration == appState.gatewayConfiguration else { return }
             let retained = refresh ? [] : sidebarRecents

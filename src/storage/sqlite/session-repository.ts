@@ -17,7 +17,12 @@ import {
 } from './row-mappers.js';
 import { optionalTimestampToMs } from './timestamps.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from './transaction.js';
-import { SESSION_PURPOSE_SQL, SESSION_SOURCE_SQL } from './session-identity-sql.js';
+import {
+  SESSION_IS_AUTOMATION_OR_SCHEDULED_SQL,
+  SESSION_IS_CHAT_ONLY_SQL,
+  SESSION_PURPOSE_SQL,
+  SESSION_SOURCE_SQL,
+} from './session-identity-sql.js';
 
 import { buildFts5SearchQuery, buildGlobalSearchFtsQuery, buildTrigramSearchQuery } from './fts.js';
 import { getSessionMetadata, readSessionRow, SESSION_COLUMNS, SESSION_FROM_JOIN } from './session-read-repository.js';
@@ -133,6 +138,8 @@ function sessionListFilter(query: SessionListQuery): { where: string; params: Ar
 
   // Filter before LIMIT/count so automatic runs cannot crowd out conversations.
   if (query.excludeAutomationRuns) conditions.push(`${SESSION_SOURCE_SQL} != 'automation'`);
+  if (query.sidebarFilter === 'automation') conditions.push(SESSION_IS_AUTOMATION_OR_SCHEDULED_SQL);
+  else if (query.sidebarFilter === 'chat') conditions.push(SESSION_IS_CHAT_ONLY_SQL);
 
   if (query.rootConversationsOnly && !query.search?.trim()) {
     // A worker conversation belongs under its originating chat only while that
@@ -155,6 +162,8 @@ function sessionListFilter(query: SessionListQuery): { where: string; params: Ar
   if (query.sessionTypes?.length) {
     conditions.push(`s.session_type IN (${query.sessionTypes.map(() => '?').join(', ')})`);
     params.push(...query.sessionTypes);
+  } else if (query.sidebarFilter === 'automation') {
+    conditions.push(`s.session_type IN ('chat', 'cron')`);
   } else if (!query.includeHidden && !query.purposes?.length && !query.activity && !query.sources?.length) {
     conditions.push(`s.session_type = ?`);
     params.push('chat');

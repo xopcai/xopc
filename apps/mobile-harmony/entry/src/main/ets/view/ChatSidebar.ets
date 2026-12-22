@@ -6,6 +6,10 @@ import {
   filterUnpinnedSidebarSessions,
   formatCompactSidebarTime,
   groupSidebarRecentByPeriod,
+  hasActiveScheduleSession,
+  isAutomationRunSession,
+  isAutomationSetupSession,
+  matchesSidebarFilter,
   resolveSidebarPinnedVisibility,
   resolveSidebarProjectVisibility,
   XopcSidebarGroupBy,
@@ -14,6 +18,7 @@ import {
   XopcSidebarProjectVisibility,
   XopcSidebarRecentBucket,
   XopcSidebarRecentPeriod,
+  XopcSidebarSessionFilter,
   XopcSidebarSortBy,
 } from '../common/sidebarPreferences';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
@@ -78,6 +83,7 @@ export struct XopcChatSidebar {
   @Event onMenuVisibilityChange: (open: boolean) => void = (_open: boolean): void => {};
   @Event onSetGroupBy: (next: XopcSidebarGroupBy) => void = (_next: XopcSidebarGroupBy): void => {};
   @Event onSetSortBy: (next: XopcSidebarSortBy) => void = (_next: XopcSidebarSortBy): void => {};
+  @Event onSetFilter: (next: XopcSidebarSessionFilter) => void = (_next: XopcSidebarSessionFilter): void => {};
   @Event onSetArchivedOnly: (next: boolean) => void = (_next: boolean): void => {};
   @Event onToggleProjectExpanded: (projectId: string) => void = (_projectId: string): void => {};
   @Event onRetryProjects: () => void = (): void => {};
@@ -177,7 +183,24 @@ export struct XopcChatSidebar {
   }
 
   private visibleItems(items: XopcSessionItem[]): XopcSessionItem[] {
-    return items.filter((item: XopcSessionItem): boolean => !this.hiddenConversationIds.includes(item.key));
+    return items.filter((item: XopcSessionItem): boolean =>
+      !this.hiddenConversationIds.includes(item.key) && matchesSidebarFilter(item, this.display.filter));
+  }
+
+  private hasActiveDisplayFilter(): boolean {
+    return this.display.archivedOnly || this.display.filter !== 'all';
+  }
+
+  private filterChipLabel(filter: XopcSidebarSessionFilter): Resource {
+    return filter === 'automation'
+      ? $r('app.string.sidebar_filter_chip_automation')
+      : $r('app.string.sidebar_filter_chip_chat');
+  }
+
+  private filterOptionLabel(filter: XopcSidebarSessionFilter): Resource {
+    if (filter === 'chat') return $r('app.string.sidebar_filter_chat');
+    if (filter === 'automation') return $r('app.string.sidebar_filter_automation');
+    return $r('app.string.sidebar_filter_all');
   }
 
   private activePinnedItems(): XopcSessionItem[] {
@@ -514,6 +537,53 @@ export struct XopcChatSidebar {
         }
       }
 
+      // Filter selector
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 6 }) {
+          Text($r('app.string.sidebar_filter_by')).fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground).layoutWeight(1).textAlign(TextAlign.Start)
+          Text(this.filterOptionLabel(this.display.filter))
+            .fontSize(13).fontColor(this.colors.secondary)
+          SymbolGlyph(this.displayOptionsSubmenu === 'filter'
+            ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+            .fontSize(12).fontColor([this.colors.tertiary]).accessibilityLevel('no')
+        }.width('100%').alignItems(VerticalAlign.Center)
+      }.id('chat-sidebar-option-filter').width('100%').height(42).padding({ left: 14, right: 14 })
+        .backgroundColor(Color.Transparent)
+        .onClick((): void => {
+          this.displayOptionsSubmenu = this.displayOptionsSubmenu === 'filter' ? '' : 'filter';
+        })
+
+      if (this.displayOptionsSubmenu === 'filter') {
+        this.displayOptionsChoice(
+          'chat-sidebar-filter-all',
+          $r('app.string.sidebar_filter_all'),
+          this.display.filter === 'all',
+          (): void => {
+            this.onSetFilter('all');
+            this.displayOptionsSubmenu = '';
+          },
+        )
+        this.displayOptionsChoice(
+          'chat-sidebar-filter-chat',
+          $r('app.string.sidebar_filter_chat'),
+          this.display.filter === 'chat',
+          (): void => {
+            this.onSetFilter('chat');
+            this.displayOptionsSubmenu = '';
+          },
+        )
+        this.displayOptionsChoice(
+          'chat-sidebar-filter-automation',
+          $r('app.string.sidebar_filter_automation'),
+          this.display.filter === 'automation',
+          (): void => {
+            this.onSetFilter('automation');
+            this.displayOptionsSubmenu = '';
+          },
+        )
+      }
+
       // Archived Only switch
       Row({ space: 8 }) {
         Text($r('app.string.sidebar_archived_only')).fontSize(14).fontWeight(FontWeight.Medium)
@@ -572,11 +642,11 @@ export struct XopcChatSidebar {
     Button({ type: ButtonType.Normal }) {
       SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
         .fontSize(15)
-        .fontColor([this.display.archivedOnly ? this.colors.accent : this.colors.secondary])
+        .fontColor([this.hasActiveDisplayFilter() ? this.colors.accent : this.colors.secondary])
         .accessibilityLevel('no')
     }.id('chat-sidebar-display-options').width(28).height(28).padding(0)
       .borderRadius(this.colors.corner(7))
-      .backgroundColor(this.display.archivedOnly ? this.colors.accentSoft : Color.Transparent)
+      .backgroundColor(this.hasActiveDisplayFilter() ? this.colors.accentSoft : Color.Transparent)
       .accessibilityText($r('app.string.sidebar_display_options'))
       .clickEffect(xopcClickEffect())
       .onClick((): void => { this.openDisplayOptions(); }, SIDEBAR_TAP_SLOP_VP)
@@ -619,6 +689,17 @@ export struct XopcChatSidebar {
               .width('100%').textAlign(TextAlign.Start)
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        if (hasActiveScheduleSession(item)) {
+          SymbolGlyph(item.activeSchedule?.mode === 'direct' ? $r('sys.symbol.clock') : $r('sys.symbol.eye'))
+            .fontSize(12).fontColor(['#10B981']).accessibilityLevel('no')
+        }
+        if (isAutomationSetupSession(item)) {
+          SymbolGlyph($r('sys.symbol.bolt'))
+            .fontSize(12).fontColor([this.colors.secondary]).accessibilityLevel('no')
+        } else if (isAutomationRunSession(item)) {
+          SymbolGlyph($r('sys.symbol.clock'))
+            .fontSize(12).fontColor([this.colors.secondary]).accessibilityLevel('no')
+        }
         if (this.formatRelativeTime(item).length > 0) {
           Text(this.formatRelativeTime(item))
             .fontSize(11.5).fontColor(this.colors.tertiary).maxLines(1)
@@ -768,6 +849,20 @@ export struct XopcChatSidebar {
         }.width('100%').padding({ left: 10, bottom: 8 })
 
         List({ space: 2 }) {
+          if (this.display.filter !== 'all') {
+            ListItem() {
+              Row({ space: 4 }) {
+                Text(this.filterChipLabel(this.display.filter))
+                  .fontSize(11.5).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph($r('sys.symbol.xmark')).fontSize(10).fontColor([this.colors.accent]).accessibilityLevel('no')
+                }.id('chat-sidebar-filter-clear').width(20).height(20).padding(0).backgroundColor(Color.Transparent)
+                  .accessibilityText($r('app.string.sidebar_filter_clear'))
+                  .onClick((): void => { this.onSetFilter('all'); }, SIDEBAR_TAP_SLOP_VP)
+              }.padding({ left: 10, right: 4, top: 4, bottom: 4 }).backgroundColor(this.colors.accentSoft)
+                .borderRadius(999).margin({ left: 10, bottom: 4 })
+            }
+          }
           if (this.display.archivedOnly) {
             ListItem() { this.sectionHeading($r('app.string.sessions_archived'), true, false) }
             ForEach(this.visibleItems(this.display.archivedConversations),
@@ -930,7 +1025,7 @@ export struct XopcChatSidebar {
                     else this.onLoadMore();
                   })
               }
-            } else if (this.recentConversations.length === 0) {
+            } else if (this.activePinnedItems().length === 0 && this.unpinnedRecentItems().length === 0) {
               ListItem() {
                 Text($r('app.string.sidebar_no_conversations')).fontSize(14).fontColor(this.colors.secondary)
                   .width('100%').padding({ left: 12, right: 12, top: 14 })

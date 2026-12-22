@@ -368,7 +368,7 @@ class GatewaySessionTest {
     val fake = FakeGateway()
     val session = GatewaySession(app, fake, DeviceIdentity("xopc.gateway.device.sidebar.recents"), store)
     val prefix = "/api/sessions?limit=20&offset="
-    val filters = "&excludeArchived=true&excludeAutomationRuns=true&rootConversationsOnly=true&sortBy=updatedAt&sortOrder=desc&search="
+    val filters = "&excludeArchived=true&rootConversationsOnly=true&sortBy=updatedAt&sortOrder=desc&search="
     fun row(id: String, messages: Int = 1, status: String = "active") = JSONObject()
       .put("key", id).put("updatedAt", "2026-11-17T00:00:00Z").put("messageCount", messages).put("status", status)
     fun page(items: List<JSONObject>, hasMore: Boolean = true) =

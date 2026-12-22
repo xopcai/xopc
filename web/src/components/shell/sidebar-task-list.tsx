@@ -1,5 +1,5 @@
-import { resolveSessionIdentity } from '@xopcai/gateway-contract';
-import { FolderPlus } from 'lucide-react';
+import { resolveSessionIdentity, type SidebarSessionFilter } from '@xopcai/gateway-contract';
+import { FolderPlus, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type UIEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
@@ -46,6 +46,7 @@ import {
   type ProjectCollapseState,
   readProjectCollapseState,
   readSessionView,
+  readSidebarFilter,
   readSidebarSortMode,
   SESSION_VIEW_STORAGE_KEY,
   type SessionView,
@@ -59,6 +60,7 @@ import {
   SidebarTaskListSkeleton,
   TaskGroupsContext,
   writeProjectCollapseState,
+  writeSidebarFilter,
   writeSidebarSortMode,
 } from './sidebar-task-list/sidebar-task-list-shared';
 import { SidebarSessionRows } from './sidebar-task-list/sidebar-session-rows';
@@ -143,6 +145,7 @@ function SidebarTaskListContent({
 
   const [view, setView] = useState<SessionView>(readSessionView);
   const [sortMode, setSortMode] = useState<SidebarSortMode>(readSidebarSortMode);
+  const [sidebarFilter, setSidebarFilter] = useState<SidebarSessionFilter>(readSidebarFilter);
   const [archivedOnly, setArchivedOnly] = useState(false);
   const [showAllLoadedOlder, setShowAllLoadedOlder] = useState(false);
   const [inboxCollapsed, setInboxCollapsed] = useState(false);
@@ -202,6 +205,7 @@ function SidebarTaskListContent({
     language,
     view,
     sortMode,
+    sidebarFilter,
     archivedOnly,
     activeConversationId,
     showAllLoadedOlder,
@@ -607,6 +611,16 @@ function SidebarTaskListContent({
     writeSidebarSortMode(next);
   }, [releaseSessionLists, sortMode]);
 
+  const changeSidebarFilter = useCallback((next: SidebarSessionFilter) => {
+    if (sidebarFilter === next) return;
+    releaseSessionLists();
+    setShowAllLoadedOlder(false);
+    if (scrollRegionRef.current) scrollRegionRef.current.scrollTop = 0;
+    previousScrollTop.current = 0;
+    setSidebarFilter(next);
+    writeSidebarFilter(next);
+  }, [releaseSessionLists, sidebarFilter]);
+
   const changeView = (next: SessionView) => {
     if (next === view) return;
     resetPaginatedWindowOnLeave(view);
@@ -694,6 +708,8 @@ function SidebarTaskListContent({
       onChangeView={changeView}
       sortMode={sortMode}
       onChangeSortMode={changeSortMode}
+      sidebarFilter={sidebarFilter}
+      onChangeSidebarFilter={changeSidebarFilter}
       archivedOnly={archivedOnly}
       onChangeArchivedOnly={(next) => {
         setArchivedOnly(next);
@@ -706,6 +722,28 @@ function SidebarTaskListContent({
       sb={sb}
     />
   );
+
+  const activeFilterLabel = sidebarFilter === 'chat'
+    ? sb.displayOptionsFilterChat
+    : sidebarFilter === 'automation'
+      ? sb.displayOptionsFilterAutomation
+      : null;
+  const activeFilterBanner = activeFilterLabel ? (
+    <div className="mb-1.5 flex items-center justify-between gap-2 px-4">
+      <span className="inline-flex min-w-0 items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg">
+        <span className="truncate">{`${sb.displayOptionsFilterBy}: ${activeFilterLabel}`}</span>
+        <button
+          type="button"
+          className="flex size-3.5 shrink-0 items-center justify-center rounded-full hover:bg-accent/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          aria-label={sb.displayOptionsFilterClear}
+          title={sb.displayOptionsFilterClear}
+          onClick={() => changeSidebarFilter('all')}
+        >
+          <X className="size-2.5" strokeWidth={2.25} aria-hidden />
+        </button>
+      </span>
+    </div>
+  ) : null;
 
   const createProjectButton = (
     <button
@@ -730,6 +768,7 @@ function SidebarTaskListContent({
             onScroll={onScroll}
           >
             {scrollHeader}
+            {activeFilterBanner}
             {archivedOnly ? (
               <div className="px-2">
                 <div className="flex items-center justify-between gap-1 px-2 pb-1">
@@ -782,7 +821,7 @@ function SidebarTaskListContent({
                       {!recentPages && !recentError ? <SidebarTaskListSkeleton /> : null}
                       {!pendingRecentPage ? recentLoadError : null}
                       {recentPages && !recentError && !recentItems.length && !pinnedSessions.length && !recentHasMore
-                        ? <p className="px-2 py-3 text-[0.8125rem] text-fg-muted">{sb.taskListEmpty}</p>
+                        ? <p className="px-2 py-3 text-[0.8125rem] text-fg-muted">{sidebarFilter === 'all' ? sb.taskListEmpty : sb.sessionFilters.empty}</p>
                         : null}
                       {renderRecentPeriod(sb.timelineToday, recentGroups.today)}
                       {renderRecentPeriod(sb.timelineYesterday, recentGroups.yesterday)}
@@ -926,7 +965,7 @@ function SidebarTaskListContent({
                     ) : (
                       <div className="px-4 pb-2">
                         <p className="rounded-xl bg-surface-panel p-3 text-[0.8125rem] leading-relaxed text-fg-muted">
-                          {sb.taskListEmpty}
+                          {sidebarFilter === 'all' ? sb.taskListEmpty : sb.sessionFilters.empty}
                         </p>
                       </div>
                     )}

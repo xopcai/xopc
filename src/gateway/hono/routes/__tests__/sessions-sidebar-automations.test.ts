@@ -33,26 +33,70 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-it('keeps configuration chats in their original lists while excluding active execution transcripts', async () => {
+it('includes automation executions by default in sidebar and supports sidebarFilter=all|chat|automation', async () => {
   const seed = (name: string, extra = {}) => ensureSessionRecord(randomUUID(), dir, { agentId: 'main', name, sourceChannel: 'webchat', hiddenFromSessionList: false, ...extra });
+  const now = Date.now();
   seed('ordinary');
+  const scheduled = seed('scheduled-chat');
+  saveChatSchedule({
+    id: 'cs_filter',
+    conversationId: scheduled.key,
+    transcriptId: scheduled.transcriptId!,
+    mode: 'direct',
+    status: 'active',
+    prompt: 'Daily check-in',
+    schedule: { kind: 'interval', everyMs: 60_000 },
+    busyPolicy: 'skip',
+    runCount: 0,
+    skipCount: 0,
+    consecutiveFailures: 0,
+    maxConsecutiveFailures: 3,
+    nextRunAtMs: now + 60_000,
+    createdAtMs: now,
+    updatedAtMs: now,
+  });
   seed('project-chat', { projectId: 'project-a' });
   seed('pinned-config', { status: 'pinned', customData: { automationSetup: { automationId: 'news' } } });
   seed('project-config', { projectId: 'project-a', customData: { automationSetup: {} } });
-  const execution = seed('execution', { sourceChannel: 'automation' });
+  const execution = seed('execution', { sourceChannel: 'automation', customData: { origin: 'automation', automationId: 'news' } });
+  seed('project-execution', { projectId: 'project-a', sourceChannel: 'automation', customData: { origin: 'automation', automationId: 'news' } });
+
+  // Default (all): automation executions, setup chats, scheduled chats, and ordinary chats are all visible.
   const response = await app.request(`/api/sidebar/chat-list?includeConversationId=${execution.key}`);
   expect(response.status).toBe(200);
   const sidebar = await response.json();
-  expect(sidebar.inbox.items.map((row: { name: string }) => row.name).sort()).toEqual(['ordinary', 'pinned-config']);
-  expect(sidebar.projects.items[0].sessions.map((row: { name: string }) => row.name).sort()).toEqual(['project-chat', 'project-config']);
+  expect(sidebar.inbox.items.map((row: { name: string }) => row.name).sort()).toEqual(['execution', 'ordinary', 'pinned-config', 'scheduled-chat']);
+  expect(sidebar.projects.items[0].sessions.map((row: { name: string }) => row.name).sort()).toEqual(['project-chat', 'project-config', 'project-execution']);
   expect(sidebar.pinned.map((row: { name: string }) => row.name)).toEqual(['pinned-config']);
 
-  const conversations = await app.request('/api/sessions?excludeAutomationRuns=true');
-  expect(conversations.status).toBe(200);
-  expect((await conversations.json()).items.map((row: { name: string }) => row.name).sort())
-    .toEqual(['ordinary', 'pinned-config', 'project-chat', 'project-config']);
+  // sidebarFilter=chat excludes automation runs and setup chats, keeping ordinary and active-scheduled chats.
+  const chatOnly = await (await app.request('/api/sidebar/chat-list?sidebarFilter=chat')).json();
+  expect(chatOnly.inbox.items.map((row: { name: string }) => row.name).sort()).toEqual(['ordinary', 'scheduled-chat']);
+  expect(chatOnly.projects.items[0].sessions.map((row: { name: string }) => row.name)).toEqual(['project-chat']);
+  expect(chatOnly.pinned).toEqual([]);
+
+  // sidebarFilter=automation shows automation runs, setup chats, and active-scheduled chats only.
+  const automationOnly = await (await app.request('/api/sidebar/chat-list?sidebarFilter=automation')).json();
+  expect(automationOnly.inbox.items.map((row: { name: string }) => row.name).sort()).toEqual(['execution', 'pinned-config', 'scheduled-chat']);
+  expect(automationOnly.projects.items[0].sessions.map((row: { name: string }) => row.name).sort()).toEqual(['project-config', 'project-execution']);
+  expect(automationOnly.pinned.map((row: { name: string }) => row.name)).toEqual(['pinned-config']);
+
+  // Invalid filter returns 400.
+  expect((await app.request('/api/sidebar/chat-list?sidebarFilter=bogus')).status).toBe(400);
+
+  // /api/sessions supports sidebarFilter and preserves legacy excludeAutomationRuns=true.
+  const sessionsAutomation = await (await app.request('/api/sessions?sidebarFilter=automation')).json();
+  expect(sessionsAutomation.items.map((row: { name: string }) => row.name).sort())
+    .toEqual(['execution', 'pinned-config', 'project-config', 'project-execution', 'scheduled-chat']);
+  const sessionsChat = await (await app.request('/api/sessions?sidebarFilter=chat')).json();
+  expect(sessionsChat.items.map((row: { name: string }) => row.name).sort())
+    .toEqual(['ordinary', 'project-chat', 'scheduled-chat']);
+  const legacyExclude = await app.request('/api/sessions?excludeAutomationRuns=true');
+  expect(legacyExclude.status).toBe(200);
+  expect((await legacyExclude.json()).items.map((row: { name: string }) => row.name).sort())
+    .toEqual(['ordinary', 'pinned-config', 'project-chat', 'project-config', 'scheduled-chat']);
   const runs = await app.request('/api/sessions?purposes=automation');
-  expect((await runs.json()).items.map((row: { name: string }) => row.name)).toEqual(['execution']);
+  expect((await runs.json()).items.map((row: { name: string }) => row.name).sort()).toEqual(['execution', 'project-execution']);
 });
 
 it('excludes pinned project sessions from project previews so they do not consume preview quota', async () => {
