@@ -23,7 +23,7 @@ import type { Message } from '@/features/chat/messages/messages.types';
 import type { SessionInfo } from '@/features/chat/chat.types';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { sessionWireToUiMessages } from '@/features/chat/messages/agent-messages';
-import { readNewSessionPreferences } from '@/features/chat/session/new-session-preferences';
+import { readNewSessionPreferences, rememberAgentModel } from '@/features/chat/session/new-session-preferences';
 import { fetchSessionActiveRun } from '@/features/chat/session/resolve-resume-run-id';
 import type { Project } from '@/features/projects/api';
 import { listSessions, patchSessionAgent, patchSessionProject } from '@/features/sessions/session-api';
@@ -347,21 +347,63 @@ export class SessionManager {
             return draftAgentConfig(latest);
           }
           if (latest) return draftAgentConfig(latest);
-        } else if (!draft.creation.model.trim()) {
-          const [models, defaults] = await Promise.all([fetchConfiguredModelsCached(), fetchGatewayAgentEffectiveConfig(draft.creation.agentId)]);
-          assertScope();
-          const modelRef = defaults.config.models.chat.primary;
-          const matches = models.filter(item => item.id === modelRef || item.id.endsWith(`/${modelRef}`));
-          const model = models.find(item => item.id === modelRef) ?? (matches.length === 1 ? matches[0] : undefined);
-          const latest = await readLocalSessionDraft(conversationId);
-          assertScope();
-          if (latest && !latest.creation.model.trim() && !latest.submission && !latest.materialization && model) {
-            latest.creation.model = model.id;
-            latest.creation.thinkingLevel = model.thinking?.initialValue ?? 'off';
-            await saveLocalSessionDraft(latest);
-            return draftAgentConfig(latest);
+        } else {
+          const existingModel = draft.creation.model.trim();
+          const needsResolution = !existingModel || !existingModel.includes('/');
+          if (needsResolution) {
+            const models = await fetchConfiguredModelsCached();
+            assertScope();
+            const existingMatches = existingModel
+              ? models.filter((item) => item.id === existingModel || item.id.endsWith(`/${existingModel}`))
+              : [];
+            const matchedExisting = existingModel
+              ? (models.find((item) => item.id === existingModel) ?? (existingMatches.length === 1 ? existingMatches[0] : undefined))
+              : undefined;
+            if (!matchedExisting) {
+              const defaults = await fetchGatewayAgentEffectiveConfig(draft.creation.agentId);
+              assertScope();
+              const modelRef = defaults.config.models.chat.primary;
+              const matches = models.filter((item) => item.id === modelRef || item.id.endsWith(`/${modelRef}`));
+              const model = models.find((item) => item.id === modelRef) ?? (matches.length === 1 ? matches[0] : undefined);
+              const latest = await readLocalSessionDraft(conversationId);
+              assertScope();
+              if (
+                latest
+                && latest.creation.agentId === draft.creation.agentId
+                && latest.creation.model.trim() === existingModel
+                && !latest.submission
+                && !latest.materialization
+                && model
+              ) {
+                latest.creation.model = model.id;
+                latest.creation.thinkingLevel = model.thinking?.initialValue ?? 'off';
+                await saveLocalSessionDraft(latest);
+                if (existingModel) {
+                  const pref = modelPreferenceForAgent(readNewSessionPreferences(), latest.creation.agentId);
+                  if (pref?.modelRef === existingModel) {
+                    rememberAgentModel(latest.creation.agentId, null);
+                  }
+                }
+                return draftAgentConfig(latest);
+              }
+              if (latest) return draftAgentConfig(latest);
+            } else if (matchedExisting.id !== existingModel) {
+              const latest = await readLocalSessionDraft(conversationId);
+              assertScope();
+              if (
+                latest
+                && latest.creation.agentId === draft.creation.agentId
+                && latest.creation.model.trim() === existingModel
+                && !latest.submission
+                && !latest.materialization
+              ) {
+                latest.creation.model = matchedExisting.id;
+                await saveLocalSessionDraft(latest);
+                return draftAgentConfig(latest);
+              }
+              if (latest) return draftAgentConfig(latest);
+            }
           }
-          if (latest) return draftAgentConfig(latest);
         }
       }
       return draftAgentConfig(draft);
@@ -397,11 +439,17 @@ export class SessionManager {
       workingDirectory?: string;
       userContextMode?: 'enabled' | 'off' | 'temporary';
       interactionMode?: 'default' | 'plan';
+      /** When set on a local draft, ignore stale model patches if the draft switched agents while in flight. */
+      expectedAgentId?: string;
     },
   ): Promise<SessionAgentConfig> {
     const draft = await readLocalSessionDraft(conversationId);
     if (draft) {
       if (draft.submission || draft.materialization) throw new Error('Resolve the pending creation command before changing its configuration');
+      const expectedAgent = patch.expectedAgentId?.trim().toLowerCase();
+      if (expectedAgent && draft.creation.agentId.trim().toLowerCase() !== expectedAgent) {
+        return draftAgentConfig(draft);
+      }
       if (patch.workingDirectory !== undefined) {
         if (draft.creation.projectId) throw new Error('A project controls the working directory');
         const path = patch.workingDirectory.trim();
@@ -419,10 +467,11 @@ export class SessionManager {
       await saveLocalSessionDraft(draft);
       return draftAgentConfig(draft);
     }
+    const { expectedAgentId: _expectedAgentId, ...serverPatch } = patch;
     const res = await apiFetch(apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/agent-config`), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
+      body: JSON.stringify(serverPatch),
     });
     if (!res.ok) {
       const j = (await res.json().catch(() => ({}))) as { error?: string };
@@ -483,9 +532,16 @@ export class SessionManager {
       }
       if (draft.creation.agentId !== normalizedAgentId) {
         const preference = modelPreferenceForAgent(readNewSessionPreferences(), normalizedAgentId);
+        const agents = await fetchChatAgents().catch(() => undefined);
+        assertScope();
+        const isExternal = Boolean(agents?.items.find((item) => item.id === normalizedAgentId)?.execution);
+        const preferredModel = preference?.modelRef?.trim() ?? '';
+        const usablePreference = isExternal
+          ? preferredModel
+          : (preferredModel.includes('/') ? preferredModel : '');
         draft.creation.agentId = normalizedAgentId;
-        draft.creation.model = preference?.modelRef ?? '';
-        draft.creation.thinkingLevel = preference?.thinkingLevel ?? 'off';
+        draft.creation.model = usablePreference;
+        draft.creation.thinkingLevel = usablePreference ? (preference?.thinkingLevel ?? 'off') : 'off';
         delete draft.creation.serviceTier;
         await saveLocalSessionDraft(draft);
         assertScope();

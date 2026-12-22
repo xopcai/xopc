@@ -112,6 +112,8 @@ export class SessionInspector {
     const profileModelRef = profile.primaryModelRef?.trim();
     if (profileModelRef) {
       this.opts.modelManager.setSessionProfileDefault(conversationId, profileModelRef, profile.fallbacks);
+    } else {
+      this.opts.modelManager.clearSessionProfileDefault(conversationId);
     }
   }
 
@@ -281,9 +283,15 @@ export class SessionInspector {
     const verboseLevel = (await resolveVerboseLevel(this.opts.sessionConfigStore, conversationId, defVerbose)) ?? defVerbose;
     const externalAgent = getExternalConversationAgent(conversationId);
     const externalDriver = externalAgent ? getExternalAgentDriver(externalAgent.execution.kind) : undefined;
+    const builtinOverride = sc?.modelOverride?.trim();
+    const validBuiltinOverride = builtinOverride && (
+      builtinOverride.includes('/') || Boolean(this.opts.modelManager.findByRef(builtinOverride))
+    )
+      ? builtinOverride
+      : undefined;
     const model = externalAgent && externalDriver
       ? resolveValidExternalSessionModel(externalAgent.execution, sc?.modelOverride)
-      : (sc?.modelOverride ?? this.opts.modelManager.getModelForSession(conversationId));
+      : (validBuiltinOverride ?? this.opts.modelManager.getModelForSession(conversationId));
     const localLevel = externalAgent ? undefined : getLocalModelThinkingValue(this.opts.modelManager.findByRef(model), level);
     const project = getProjectForSession(conversationId);
     const environment = getExecutionEnvironmentForSession(conversationId);

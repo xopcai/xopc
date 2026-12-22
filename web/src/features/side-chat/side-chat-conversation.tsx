@@ -332,12 +332,8 @@ export function SideChatConversation({
   };
   const draftTooLong = textBytes(draftText) > SIDE_CHAT_DRAFT_BYTES;
   const hasDraft = Boolean(draftText.trim()) || attachments.attachments.length > 0;
+  const showSavePill = !session.ended && session.messages.length > 0;
   const saveDisabled = session.promoting || session.running || session.connectionUnavailable || session.messages.length === 0;
-  const saveTooltip = session.promoting
-    ? sideChatMessages.savingChat
-    : session.running
-      ? sideChatMessages.saveBusy
-      : sideChatMessages.saveAsChat;
 
   return (
     <div
@@ -350,11 +346,11 @@ export function SideChatConversation({
         '[--chat-composer-bottom-space:max(0.5rem,env(safe-area-inset-bottom))] sm:[--chat-composer-bottom-space:max(1rem,env(safe-area-inset-bottom))]',
       )}
     >
-      {!session.ended ? (
+      <div aria-hidden className="side-chat-top-fade pointer-events-none absolute inset-x-0 top-0 z-10" />
+      {showSavePill ? (
         <div
           data-side-chat-toolbar=""
-          data-workspace-toolbar=""
-          className="pointer-events-none absolute inset-x-0 top-0 z-30 flex h-11 items-center justify-end gap-1 px-3 sm:px-4 [&_:is(button,a)]:pointer-events-auto"
+          className="pointer-events-none absolute right-3 top-2.5 z-30 flex items-center justify-end sm:right-4"
         >
           <Tooltip.Provider delayDuration={150}>
             <Tooltip.Root>
@@ -368,45 +364,48 @@ export function SideChatConversation({
                     disabled={saveDisabled}
                     onClick={requestSaveAsChat}
                     className={cn(
-                      'inline-flex size-9 shrink-0 items-center justify-center rounded-full text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-fg-muted',
-                      interaction.focusRingPanel,
+                      'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-edge-subtle bg-surface-overlay/90 px-3 text-xs font-medium text-fg-muted shadow-surface backdrop-blur-md transition-[background-color,border-color,color,opacity,transform] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100',
+                      'hover:border-edge hover:bg-surface-overlay hover:text-fg',
+                      'disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100 disabled:hover:border-edge-subtle disabled:hover:bg-surface-overlay/90 disabled:hover:text-fg-muted',
+                      interaction.focusRingBase,
                     )}
                   >
                     {session.promoting ? (
-                      <Loader2 className="size-4 animate-spin" aria-hidden />
+                      <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
                     ) : (
-                      <PromoteToChatIcon className="size-[18px]" />
+                      <PromoteToChatIcon className="size-3.5 shrink-0" />
                     )}
+                    <span>{session.promoting ? sideChatMessages.savingChat : sideChatMessages.saveAsChat}</span>
                   </button>
                 </span>
               </Tooltip.Trigger>
-              <Tooltip.Portal>
-                <Tooltip.Content
-                  side="bottom"
-                  align="end"
-                  sideOffset={8}
-                  collisionPadding={12}
-                  data-side-chat-save-tooltip=""
-                  className={cn(
-                    APP_PORTALED_POPOVER_Z,
-                    'rounded-full border border-edge bg-surface-overlay px-3.5 py-1.5 text-xs font-medium text-fg shadow-popover select-none',
-                  )}
-                >
-                  {saveTooltip}
-                </Tooltip.Content>
-              </Tooltip.Portal>
+              {session.running ? (
+                <Tooltip.Portal>
+                  <Tooltip.Content
+                    side="bottom"
+                    align="end"
+                    sideOffset={8}
+                    collisionPadding={12}
+                    data-side-chat-save-tooltip=""
+                    className={cn(
+                      APP_PORTALED_POPOVER_Z,
+                      'rounded-full border border-edge bg-surface-overlay px-3.5 py-1.5 text-xs font-medium text-fg shadow-popover select-none',
+                    )}
+                  >
+                    {sideChatMessages.saveBusy}
+                  </Tooltip.Content>
+                </Tooltip.Portal>
+              ) : null}
             </Tooltip.Root>
           </Tooltip.Provider>
         </div>
-      ) : (
-        <div aria-hidden className="side-chat-top-fade pointer-events-none absolute inset-x-0 top-0 z-10" />
-      )}
+      ) : null}
       <ChatFloatingBrowserBar
         conversationId={sideChatId}
         scrollRef={scrollRef}
         enabled={visible && !session.loading && !session.ended}
         live={session.running}
-        usesHeaderOverlay={!session.ended}
+        usesHeaderOverlay={showSavePill}
         containerClassName="px-5"
         frameClassName="max-w-[var(--max-width-chat-frame)]"
       />

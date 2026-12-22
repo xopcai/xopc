@@ -51,18 +51,39 @@ const mocks = vi.hoisted(() => {
     }
   }
 
+  const fakeDragIcon = {
+    isEmpty: () => false,
+    toDataURL: () => 'data:image/png;base64,DRAG_ICON',
+  } as unknown as NativeImage;
+
   const fakeIcon = {
     isEmpty: () => false,
     toDataURL: () => 'data:image/png;base64,ICON',
+    resize: vi.fn(() => fakeDragIcon),
+  } as unknown as NativeImage;
+
+  const fakeBundledIcon = {
+    isEmpty: () => false,
+    toDataURL: () => 'data:image/png;base64,BUNDLED_ICON',
+    resize: vi.fn(() => fakeDragIcon),
+  } as unknown as NativeImage;
+
+  const emptyIcon = {
+    isEmpty: () => true,
+    toDataURL: () => '',
   } as unknown as NativeImage;
 
   return {
     createdWindows,
     MockBrowserWindow,
     fakeIcon,
+    fakeDragIcon,
+    fakeBundledIcon,
+    emptyIcon,
     openMacosPrivacyPane: vi.fn(async () => true),
     loadPrivateRendererDocument: vi.fn(async () => undefined),
     getFileIcon: vi.fn(async () => fakeIcon),
+    createFromPath: vi.fn(() => emptyIcon),
     showItemInFolder: vi.fn(),
     getDisplayMatching: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } })),
     getCursorScreenPoint: vi.fn(() => ({ x: 400, y: 300 })),
@@ -73,10 +94,14 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('electron', () => ({
   app: {
+    isPackaged: false,
     getName: () => 'xopc',
     getFileIcon: mocks.getFileIcon,
   },
   BrowserWindow: mocks.MockBrowserWindow,
+  nativeImage: {
+    createFromPath: mocks.createFromPath,
+  },
   screen: {
     getDisplayMatching: mocks.getDisplayMatching,
     getCursorScreenPoint: mocks.getCursorScreenPoint,
@@ -166,10 +191,40 @@ describe('registerPermissionGuideIpc', () => {
     listeners.get('permission-guide:drag')?.(guideEvent);
     expect(win.webContents.startDrag).toHaveBeenCalledExactlyOnceWith({
       file: bundlePath,
-      icon: mocks.fakeIcon,
+      icon: mocks.fakeDragIcon,
     });
 
     await handlers.get('permission-guide:reveal')?.(guideEvent);
     expect(mocks.showItemInFolder).toHaveBeenCalledExactlyOnceWith(bundlePath);
+  });
+
+  it('prefers the bundled xopc brand icon over macOS getFileIcon when available', async () => {
+    mocks.createFromPath.mockReturnValueOnce(mocks.fakeBundledIcon);
+    tempRoot = mkdtempSync(join(tmpdir(), 'xopc-perm-guide-'));
+    const bundlePath = join(tempRoot, 'xopc.app');
+    const execPath = join(bundlePath, 'Contents', 'MacOS', 'xopc');
+    mkdirSync(join(bundlePath, 'Contents', 'MacOS'), { recursive: true });
+    vi.stubGlobal('process', { ...process, platform: 'darwin', execPath });
+
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const ipc = {
+      handle: vi.fn((channel: string, fn: (...args: unknown[]) => unknown) => {
+        handlers.set(channel, fn);
+      }),
+      on: vi.fn(),
+    } as unknown as IpcMain;
+
+    const controller = registerPermissionGuideIpc(ipc, () => null);
+    await controller.open('screen');
+
+    const win = mocks.createdWindows[0]!;
+    const guideEvent = {
+      sender: win.webContents,
+      senderFrame: win.webContents.mainFrame,
+    } as unknown as IpcMainInvokeEvent;
+
+    const status = await handlers.get('permission-guide:status')?.(guideEvent) as { icon: string };
+    expect(status.icon).toBe('data:image/png;base64,BUNDLED_ICON');
+    expect(mocks.getFileIcon).not.toHaveBeenCalled();
   });
 });

@@ -82,7 +82,7 @@ export class SessionHydrator {
     if (!environment) await mkdir(effective, { recursive: true });
   }
 
-  /** Apply persisted `modelOverride` to ModelManager (no-op when none stored or external runtime). */
+  /** Apply persisted `modelOverride` to ModelManager (clears stale override when none stored or external runtime). */
   async model(conversationId: string): Promise<void> {
     if (getExternalConversationAgent(conversationId)) {
       this.opts.modelManager.clearSessionModelOverride(conversationId);
@@ -90,8 +90,13 @@ export class SessionHydrator {
     }
     const cfg = await this.opts.sessionConfigStore.get(conversationId);
     if (cfg?.modelOverride) {
-      this.opts.modelManager.restoreSessionModel(conversationId, cfg.modelOverride, cfg.fixedModel === true);
+      const override = cfg.modelOverride.trim();
+      if (override.includes('/') || this.opts.modelManager.findByRef(override)) {
+        this.opts.modelManager.restoreSessionModel(conversationId, override, cfg.fixedModel === true);
+        return;
+      }
     }
+    this.opts.modelManager.clearSessionModelOverride(conversationId);
   }
 
   /**

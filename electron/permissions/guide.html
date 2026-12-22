@@ -23,38 +23,52 @@
     h1 { margin: 0; font-size: 14px; font-weight: 650; }
     button { -webkit-app-region: no-drag; font: inherit; color: inherit; cursor: pointer; }
     button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    #close { border: 0; border-radius: 7px; background: transparent; color: var(--muted); width: 28px; height: 28px; font-size: 19px; }
-    #close:hover { background: var(--surface); }
+    #close { display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: transparent; color: var(--muted); width: 28px; height: 28px; padding: 0; }
+    #close:hover { background: var(--surface); color: var(--text); }
     main { padding: 0 17px 16px; }
     #permissions { display: flex; flex-wrap: wrap; gap: 5px 14px; list-style: none; margin: 0 0 10px; padding: 0; font-size: 12px; }
     #permissions li { color: var(--muted); }
     #permissions .granted { color: var(--success); }
-    h2 { margin: 0 0 3px; font-size: 16px; font-weight: 650; letter-spacing: -0.2px; }
+    h2 { margin: 0 0 4px; font-size: 16px; font-weight: 650; letter-spacing: -0.2px; }
     p { margin: 0; color: var(--muted); }
-    #app { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 45px; margin: 11px 0 8px; padding: 7px 10px; border: 1px solid var(--edge); border-radius: 9px; background: var(--surface); cursor: grab; text-align: start; transition: border-color 120ms ease-out; }
+    #app { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; margin: 12px 0 9px; padding: 7px 11px; border: 1px solid var(--edge); border-radius: 9px; background: var(--surface); cursor: grab; text-align: start; transition: border-color 120ms ease-out; }
     #app:hover { border-color: var(--accent); }
     #app:active { cursor: grabbing; }
-    #icon { width: 26px; height: 26px; object-fit: contain; }
+    #icon { width: 28px; height: 28px; border-radius: 6px; object-fit: contain; flex-shrink: 0; }
     #app-name { font-weight: 600; user-select: none; }
-    #grip { margin-inline-start: auto; color: var(--muted); font-size: 17px; line-height: 1; }
-    #hint, #status { font-size: 11px; }
-    #status { min-height: 16px; margin-top: 5px; color: var(--accent); }
-    footer { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-    footer button { min-height: 30px; border-radius: 7px; padding: 4px 9px; border: 1px solid var(--edge); background: transparent; }
+    #grip { display: inline-flex; align-items: center; justify-content: center; margin-inline-start: auto; color: var(--muted); }
+    #hint, #status { font-size: 12px; line-height: 1.5; }
+    #status { min-height: 18px; margin-top: 6px; color: var(--accent); }
+    footer { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+    footer button { min-height: 30px; border-radius: 7px; padding: 5px 11px; border: 1px solid var(--edge); background: transparent; }
     footer button:hover { background: var(--surface); }
     #settings { color: var(--accent); font-weight: 600; }
     @media (prefers-reduced-motion: reduce) { #app { transition: none; } }
   </style>
 </head>
 <body>
-  <header><h1 id="title">xopc</h1><button id="close" type="button">×</button></header>
+  <header>
+    <h1 id="title">xopc</h1>
+    <button id="close" type="button">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+        <path d="M3.5 3.5L10.5 10.5M10.5 3.5L3.5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+      </svg>
+    </button>
+  </header>
   <main hidden>
     <ul id="permissions" aria-live="polite"></ul>
     <h2 id="heading" aria-live="polite"></h2>
     <p id="description"></p>
     <button id="app" type="button" draggable="true">
       <img id="icon" alt="" draggable="false" hidden>
-      <span id="app-name"></span><span id="grip" aria-hidden="true">⠿</span>
+      <span id="app-name"></span>
+      <span id="grip" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+          <circle cx="6" cy="4" r="1.2" /><circle cx="10" cy="4" r="1.2" />
+          <circle cx="6" cy="8" r="1.2" /><circle cx="10" cy="8" r="1.2" />
+          <circle cx="6" cy="12" r="1.2" /><circle cx="10" cy="12" r="1.2" />
+        </svg>
+      </span>
     </button>
     <p id="hint"></p>
     <p id="status" role="status"></p>

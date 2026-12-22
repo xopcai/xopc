@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
-import { app, BrowserWindow, screen, shell, type IpcMain, type IpcMainEvent, type IpcMainInvokeEvent, type NativeImage } from 'electron';
+import { app, BrowserWindow, nativeImage, screen, shell, type IpcMain, type IpcMainEvent, type IpcMainInvokeEvent, type NativeImage } from 'electron';
 
 import { openMacosPrivacyPane } from '../ipc/privacy-deep-links.js';
 import { getElectronShellLanguage, guidedMacosPermissionStatus } from '../ipc/system-settings-ipc.js';
@@ -42,6 +42,25 @@ export function applicationBundle(executable: string): string | undefined {
   if (statSync(bundle, { throwIfNoEntry: false })?.isDirectory()) return bundle;
 }
 
+function loadBundledAppIcon(): NativeImage | undefined {
+  if (typeof nativeImage?.createFromPath !== 'function') return undefined;
+  const candidateDirs = app.isPackaged
+    ? [join(process.resourcesPath, 'resources')]
+    : [
+        join(import.meta.dirname, '../../electron/resources'),
+        join(import.meta.dirname, '../resources'),
+      ];
+  for (const dir of candidateDirs) {
+    for (const rel of [join('icons', '64x64.png'), 'icon.png']) {
+      const candidate = nativeImage.createFromPath(join(dir, rel));
+      if (candidate && !candidate.isEmpty()) {
+        return rel === 'icon.png' ? candidate.resize({ width: 64, height: 64 }) : candidate;
+      }
+    }
+  }
+  return undefined;
+}
+
 export type PermissionGuideController = {
   open: (target: PermissionGuideTarget) => Promise<{ ok: boolean }>;
 };
@@ -58,8 +77,20 @@ export function registerPermissionGuideIpc(
 
   let guide: GuideWindow | undefined;
   let icon: NativeImage | undefined;
+  let dragIcon: NativeImage | undefined;
   const bundle = applicationBundle(process.execPath);
   const appName = bundle ? basename(bundle, '.app') : app.getName();
+
+  async function ensureIcons(): Promise<void> {
+    if (!bundle || icon) return;
+    // Prefer the bundled brand icon for xopc.app; macOS getFileIcon often returns
+    // a generic placeholder icon for unsigned or uncached app bundles.
+    const bundled = appName.toLowerCase() === 'xopc' ? loadBundledAppIcon() : undefined;
+    icon = bundled ?? (await app.getFileIcon(bundle, { size: 'large' }).catch(() => undefined));
+    if (icon && !icon.isEmpty()) {
+      dragIcon = typeof icon.resize === 'function' ? icon.resize({ width: 32, height: 32 }) : icon;
+    }
+  }
 
   function authorizeGuide(event: IpcMainEvent | IpcMainInvokeEvent): GuideWindow {
     if (!guide || guide.window.isDestroyed() || event.sender !== guide.window.webContents
@@ -115,7 +146,7 @@ export function registerPermissionGuideIpc(
     current.failedPane = undefined;
     try {
       await current.ready;
-      if (bundle && !icon) icon = await app.getFileIcon(bundle).catch(() => undefined);
+      await ensureIcons();
       if (guide !== current || current.window.isDestroyed()) return { ok: false };
       if (current.request !== request) return { ok: true };
       await openSettings(current, target);
@@ -161,7 +192,10 @@ export function registerPermissionGuideIpc(
   ipc.on('permission-guide:drag', event => {
     try {
       const current = authorizeGuide(event);
-      if (bundle && icon && !icon.isEmpty()) current.window.webContents.startDrag({ file: bundle, icon });
+      const effectiveDragIcon = dragIcon ?? icon;
+      if (bundle && effectiveDragIcon && !effectiveDragIcon.isEmpty()) {
+        current.window.webContents.startDrag({ file: bundle, icon: effectiveDragIcon });
+      }
     } catch {
       // Invalid senders or a window closing during drag cannot start a native operation.
     }

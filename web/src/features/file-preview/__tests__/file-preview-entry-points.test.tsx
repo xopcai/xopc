@@ -203,4 +203,50 @@ describe('common file preview header', () => {
     expect(getSessionDetail).toHaveBeenCalledWith('source-session');
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it('uses floating top-right pills with a top fade and tucks file metadata into the menu when embedded in a tabbed workspace', async () => {
+    useLocaleStore.setState({ language: 'en' });
+    const onToggleEdit = vi.fn();
+    await act(async () => root.render(<MemoryRouter>
+      <FilePreview
+        language="en"
+        descriptor={{ id: 'tab-doc', context: 'workspace', fileName: 'LICENSING.md', mimeType: 'text/markdown', type: 'markdown', source: { kind: 'workspace', path: 'docs/LICENSING.md' } }}
+        loading={false}
+        loadError={null}
+        textContent="# License"
+        binaryBuffer={null}
+        actions={{ canDownload: true, onDownload: vi.fn() }}
+        header={{
+          expanded: false,
+          hideClose: true,
+          hideExpand: true,
+          onClose: vi.fn(),
+          subtitle: <span>Last modified: 2026-10-30 09:00</span>,
+          status: <span>Saving…</span>,
+          edit: { active: false, onToggle: onToggleEdit },
+        }}
+      />
+    </MemoryRouter>));
+
+    const labels = messages('en').workspace;
+    const toolbar = container.querySelector<HTMLElement>('[data-workspace-toolbar="floating"]')!;
+    expect(toolbar).not.toBeNull();
+    expect(toolbar.classList.contains('absolute')).toBe(true);
+    expect(container.querySelector('.file-preview-top-fade')).not.toBeNull();
+    // Passive metadata is not taking a dedicated row above the document.
+    expect(container.textContent).not.toContain('Last modified: 2026-10-30 09:00');
+    // Active status and primary Edit action stay directly reachable in the floating cluster.
+    expect(toolbar.textContent).toContain('Saving…');
+    const editButton = toolbar.querySelector<HTMLButtonElement>(`button[aria-label="${labels.edit}"]`)!;
+    expect(editButton).not.toBeNull();
+    await act(async () => editButton.click());
+    expect(onToggleEdit).toHaveBeenCalledOnce();
+
+    // Opening More reveals the file path and passive metadata header inside the menu.
+    await act(async () => toolbar.querySelector<HTMLButtonElement>(`button[aria-label="${labels.moreActions}"]`)!.click());
+    const meta = container.querySelector('[data-file-preview-menu-meta]')!;
+    expect(meta).not.toBeNull();
+    expect(meta.textContent).toContain('docs/LICENSING.md');
+    expect(meta.textContent).toContain('Last modified: 2026-10-30 09:00');
+  });
 });

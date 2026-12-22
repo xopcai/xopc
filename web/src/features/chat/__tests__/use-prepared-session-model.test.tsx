@@ -92,6 +92,13 @@ describe('prepared session model', () => {
     expect(value.ready).toBe(true);
   });
 
+  it('ignores bare external runtime model ids remembered on a built-in agent and falls back to the agent default', async () => {
+    rememberAgentModel('main', { modelRef: 'gemini-4-neon', thinkingLevel: 'medium' });
+    await render();
+    expect(value.model).toBe('cloud/default');
+    expect(value.ready).toBe(true);
+  });
+
   it('rejects creation through an old preparation after navigation', async () => {
     await render();
     const stale = value.preparation!;
