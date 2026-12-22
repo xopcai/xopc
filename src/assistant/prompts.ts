@@ -31,7 +31,7 @@ export function buildAssistantPromptSection(toolNames: readonly string[]): strin
     tools.has('delegate_task') ? '`delegate_task(command="read_result")` (task artifacts)' : '',
     tools.has('chat_schedule') ? '`chat_schedule` (in-chat watches/reminders)' : '',
     tools.has('automation') ? '`automation` (cron/event automations)' : '',
-    tools.has('follow_up') ? '`follow_up` (proactivity/legacy follow-ups)' : '',
+    tools.has('follow_up') ? '`follow_up` (proactivity/follow-ups)' : '',
     tools.has('inbox') ? '`inbox` (Proactive Inbox)' : '',
   ].filter(Boolean);
   if (extraTools.length > 0) {

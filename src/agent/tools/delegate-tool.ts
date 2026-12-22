@@ -123,16 +123,16 @@ export interface DelegateToolDeps {
 
 const DelegateTaskSchema = Type.Object({
   goal: Type.String({ minLength: 1, maxLength: 8000 }),
-  resumeId: Type.Optional(Type.String({ format: 'uuid', description: 'Resume a saved research checkpoint or idle browser subagent tab.' })),
-  maxAttempts: Type.Optional(Type.Integer({ minimum: 1, maximum: 3, description: 'Research attempts (default 2).' })),
+  resumeId: Type.Optional(Type.String({ format: 'uuid', description: 'Resume research checkpoint or idle browser session.' })),
+  maxAttempts: Type.Optional(Type.Integer({ minimum: 1, maximum: 3 })),
   context: Type.Optional(Type.String()),
-  mode: Type.Optional(Type.Union(['inspect', 'read', 'research', 'review', 'implement', 'browser', 'custom'].map(mode => Type.Literal(mode)))),
-  browserTarget: Type.Optional(Type.Union([Type.Literal('auto'), Type.Literal('builtin'), Type.Literal('chrome')], { description: 'For mode="browser".' })),
-  capabilities: Type.Optional(Type.Array(Type.Union(DELEGATION_CAPABILITIES.map(capability => Type.Literal(capability))), { description: 'Narrow capability subset (required for mode="custom").' })),
+  mode: Type.Optional(Type.Unsafe<DelegationMode>(Type.String({ enum: ['inspect', 'read', 'research', 'review', 'implement', 'browser', 'custom'] }))),
+  browserTarget: Type.Optional(Type.Unsafe<'auto' | 'builtin' | 'chrome'>(Type.String({ enum: ['auto', 'builtin', 'chrome'] }))),
+  capabilities: Type.Optional(Type.Array(Type.Unsafe<(typeof DELEGATION_CAPABILITIES)[number]>(Type.String({ enum: [...DELEGATION_CAPABILITIES] })))),
   toolset: Type.Optional(Type.Array(Type.String())),
   maxIterations: Type.Optional(Type.Integer({ minimum: 1, maximum: 80 })),
-  budgetTier: Type.Optional(Type.Union(Object.keys(DELEGATION_BUDGETS).map(tier => Type.Literal(tier)), { description: 'light (15 calls/2m), standard (30/5m, default), or deep (80/15m, browser default).' })),
-  background: Type.Optional(Type.Boolean({ description: 'Start asynchronously and return handleId immediately; wait via wait_async.' })),
+  budgetTier: Type.Optional(Type.Unsafe<DelegationBudgetTier>(Type.String({ enum: Object.keys(DELEGATION_BUDGETS) }))),
+  background: Type.Optional(Type.Boolean({ description: 'Run async and return handleId (wait via wait_async).' })),
 });
 
 export function delegateToolNames(mode: DelegationMode, requested?: string[]): string[] {
@@ -142,7 +142,7 @@ export function delegateToolNames(mode: DelegationMode, requested?: string[]): s
 export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
   return {
     name: DELEGATE_SUBAGENT_TOOL_ID, label: 'Delegate to a sub-agent', parameters: DelegateTaskSchema,
-    description: 'Spawn an isolated sub-agent with a fresh context (supply facts/constraints in `context`). Modes: `research` (default, read+web+skills), `read`/`inspect`/`review` (local read-only), `browser` (isolated `browser({code})` only), `implement` (isolated Git worktree integrated via `worktree_delivery`), `custom` (explicit `capabilities`). Independent calls run in parallel; set `background: true` for async handles; resume unfinished research/browser runs via `resumeId`. No nested delegation or external writes.',
+    description: 'Spawn an isolated sub-agent (pass context explicitly). Modes: research (default), read/inspect/review (read-only), browser (isolated live browser), implement (Git worktree via worktree_delivery), custom (explicit capabilities). Parallel-safe; background:true returns handleId; resume research/browser via resumeId.',
     supportsParallel: true, mutatesWorkspace: false, mutationScope: 'none', idempotent: false, timeoutMs: DELEGATION_BUDGETS.deep.timeoutMs * 3 + 30_000,
     async execute(_id: string, input: Static<typeof DelegateTaskSchema>, signal?: AbortSignal) {
       signal?.throwIfAborted();

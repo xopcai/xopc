@@ -41,10 +41,15 @@ extension SideChatStore {
             return
         }
         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let fallbackText = text.isEmpty
+            ? message.attachments.compactMap { $0.name?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            : text
+        guard !fallbackText.isEmpty else { return }
         let rowID = cid ?? "sc-steer-\(sequence)"
         rowsByID[sideChatID, default: []].append(
-            SideChatMessageRow(id: rowID, role: "user", text: text, timestamp: .now)
+            SideChatMessageRow(id: rowID, role: "user", text: fallbackText, timestamp: .now)
         )
     }
 }

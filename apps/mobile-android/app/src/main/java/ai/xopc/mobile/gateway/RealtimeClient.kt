@@ -90,6 +90,7 @@ data class RunStreamUserMessage(
   val text: String,
   val timestampMs: Long?,
   val steered: Boolean,
+  val media: List<ConversationMedia> = emptyList(),
 )
 
 data class RunStreamEvent(
@@ -137,11 +138,16 @@ data class RunStreamEvent(
         }
         else -> ""
       }
+      val media = (
+        ConversationRepository.parseMessageMedia(json.optJSONArray("media")) +
+          ConversationRepository.parseMessageMedia(json.optJSONArray("attachments"))
+        ).distinctBy { it.uri.ifBlank { it.fileId ?: it.workspaceRelativePath ?: it.id } }
       return RunStreamUserMessage(
         clientMessageId = clientMessageId,
         text = text,
         timestampMs = timestampMs,
         steered = steered,
+        media = media,
       )
     }
 

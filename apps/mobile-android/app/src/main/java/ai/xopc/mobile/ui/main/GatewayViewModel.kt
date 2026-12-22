@@ -750,7 +750,19 @@ class GatewayViewModel internal constructor(application: Application, internal v
               sealedLive.any { it.id == cid || it.renderId == cid || cid in it.sourceIds }
             )
           val text = userMsg.text.trim()
-          val nextLive = if (alreadyExists || text.isEmpty()) {
+          val media = userMsg.media
+          val nextLive = if (alreadyExists) {
+            if (!cid.isNullOrBlank() && media.isNotEmpty()) {
+              sealedLive.map { row ->
+                if (row.role == "user" && (row.id == cid || row.renderId == cid || cid in row.sourceIds)) {
+                  val nextText = if (row.media.isEmpty() && text.isEmpty()) "" else row.text
+                  row.copy(text = nextText, media = media, hasNonTextContent = true)
+                } else row
+              }
+            } else {
+              sealedLive
+            }
+          } else if (text.isEmpty() && media.isEmpty()) {
             sealedLive
           } else {
             val rowId = cid ?: "steer:${event.runId}:${System.nanoTime()}"
@@ -763,6 +775,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
               role = "user",
               text = text,
               turnId = event.runId,
+              hasNonTextContent = media.isNotEmpty(),
+              media = media,
               timestampMs = ts,
             )
           }

@@ -111,6 +111,8 @@ struct RealtimeUserMessagePayload: Decodable {
 
     let role: String?
     let content: Content?
+    let attachments: [HistoryAttachment]?
+    let media: [HistoryAttachment]?
     let metadata: Metadata?
     let timestamp: Double?
 
@@ -123,11 +125,20 @@ struct RealtimeUserMessagePayload: Decodable {
         case .empty, nil:
             ""
         }
+        var seenMedia = Set<String>()
+        let mergedAttachments = ((media ?? []) + (attachments ?? []))
+            .filter { attachment in
+                let hasSource = attachment.uri?.isEmpty == false
+                    || attachment.fileId?.isEmpty == false
+                    || attachment.workspaceRelativePath?.isEmpty == false
+                return hasSource && seenMedia.insert(attachment.id).inserted
+            }
         return RunStreamUserMessage(
             clientMessageId: metadata?.clientMessageId,
             text: text,
             timestampMs: timestamp.map { Int64($0) },
-            steered: metadata?.steered == true
+            steered: metadata?.steered == true,
+            attachments: mergedAttachments
         )
     }
 }

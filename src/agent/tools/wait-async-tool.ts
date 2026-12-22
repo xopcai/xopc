@@ -11,29 +11,14 @@ import {
 import { getEmbeddedCommandYieldSignal } from '../embedded/runs.js';
 
 const WaitAsyncSchema = Type.Object({
-  action: Type.Optional(Type.Union([
-    Type.Literal('wait'),
-    Type.Literal('status'),
-    Type.Literal('list'),
-    Type.Literal('cancel'),
-  ], {
-    description: 'Operation to perform. Defaults to "wait". Use "status" to inspect handles without waiting, "list" to list active and recent handles, or "cancel" to stop running handle(s).',
-  })),
-  handleIds: Type.Optional(Type.Array(Type.String({ minLength: 1 }), {
-    maxItems: 32,
-    description: 'Specific handle IDs (from background exec_command or background delegate_subagent). Omit on wait/list to target all handles in this conversation.',
-  })),
-  wakeOn: Type.Optional(Type.Union([
-    Type.Literal('any'),
-    Type.Literal('all'),
-  ], {
-    description: 'For action="wait": "any" (default) returns as soon as any handle settles; "all" waits until every target handle settles, user steers, or timeout elapses.',
-  })),
-  timeoutSeconds: Type.Optional(Type.Number({
-    minimum: 0,
-    maximum: 120,
-    description: 'Maximum seconds to wait (default 30, max 120). Returns immediately on handle completion or user steer.',
-  })),
+  action: Type.Optional(Type.Unsafe<'wait' | 'status' | 'list' | 'cancel'>(
+    Type.String({ enum: ['wait', 'status', 'list', 'cancel'], description: 'Default "wait".' }),
+  )),
+  handleIds: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 32, description: 'Omit to target all conversation handles.' })),
+  wakeOn: Type.Optional(Type.Unsafe<'any' | 'all'>(
+    Type.String({ enum: ['any', 'all'], description: 'Default "any".' }),
+  )),
+  timeoutSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 120 })),
 }, { additionalProperties: false });
 
 export type WaitAsyncInput = Static<typeof WaitAsyncSchema>;
@@ -86,11 +71,7 @@ export function createWaitAsyncTool(
   return {
     name: 'wait_async',
     label: 'Wait for Async Handles',
-    description: [
-      'Event-driven wait, status inspection, listing, and cancellation for background handles (yielded exec_command and background delegate_subagent runs).',
-      'Call without arguments or with handleIds when you have no other independent work left and want to pause until background work finishes.',
-      'Returns immediately when a handle finishes, when the user steers, or when timeoutSeconds elapses.',
-    ].join(' '),
+    description: 'Wait, inspect, list, or cancel background exec_command/delegate_subagent handles without polling; returns on settlement, steer, or timeout.',
     parameters: WaitAsyncSchema,
     supportsParallel: true,
     mutatesWorkspace: false,

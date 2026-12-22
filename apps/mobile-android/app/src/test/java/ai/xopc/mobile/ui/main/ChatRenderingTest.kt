@@ -507,4 +507,92 @@ class ChatRenderingTest {
     assertEquals(listOf("Actually check tomorrow", "Sure, checking tomorrow."), rows.map { it.text })
     assertEquals(listOf("cm-steer-1", "msg_r1_2"), rows.map { it.renderId })
   }
+
+  @Test fun parseUserMessageDecodesSteeredAttachmentsWithoutText() {
+    val frame = org.json.JSONObject(
+      """
+      {
+        "runId": "r-img",
+        "conversationId": "conv-1",
+        "payload": {
+          "message": {
+            "role": "user",
+            "turnId": "r-img",
+            "content": "",
+            "attachments": [
+              {
+                "id": "att-1",
+                "type": "image",
+                "name": "design.png",
+                "mimeType": "image/png",
+                "size": 2048,
+                "uri": "xopc-media:att-1.png"
+              },
+              {
+                "id": "att-2",
+                "type": "file",
+                "name": "spec.pdf",
+                "mimeType": "application/pdf",
+                "size": 4096,
+                "uri": "xopc-media:att-2.pdf"
+              }
+            ],
+            "metadata": { "steered": true, "clientMessageId": "cm-steer-img" },
+            "timestamp": 1730000001000
+          }
+        }
+      }
+      """.trimIndent(),
+    )
+    val event = ai.xopc.mobile.gateway.RunStreamEvent.parse("run:r-img", "user_message", frame)
+    val userMessage = event?.userMessage
+    assertEquals("cm-steer-img", userMessage?.clientMessageId)
+    assertEquals("", userMessage?.text)
+    assertEquals(true, userMessage?.steered)
+    assertEquals(listOf("xopc-media:att-1.png", "xopc-media:att-2.pdf"), userMessage?.media?.map { it.uri })
+  }
+
+  @Test fun attachmentOnlyLiveSteeredUserMessageRendersAndDeduplicatesWithSavedHistory() {
+    val image = ai.xopc.mobile.gateway.ConversationMedia(
+      id = "att-1",
+      name = "design.png",
+      type = "image",
+      mimeType = "image/png",
+      size = 2048L,
+      uri = "xopc-media:att-1.png",
+    )
+    val liveSteer = ConversationMessage(
+      id = "steer:r1:1",
+      role = "user",
+      text = "",
+      turnId = "r1",
+      hasNonTextContent = true,
+      media = listOf(image),
+    )
+    val postSteerReply = ConversationMessage(
+      id = "msg_r1_2",
+      role = "assistant",
+      text = "Got the image.",
+      turnId = "r1",
+    )
+
+    val liveRows = ChatPresentationHistory(emptyList()).withLive(listOf(liveSteer, postSteerReply))
+    assertEquals(listOf("user", "assistant"), liveRows.map { it.role })
+    assertEquals(listOf(image), liveRows[0].media)
+
+    val savedSteer = ConversationMessage(
+      id = "msg_server_steer",
+      role = "user",
+      text = "",
+      turnId = "r1",
+      hasNonTextContent = true,
+      media = listOf(image),
+    )
+    val retained = retainUnsavedLiveMessages(
+      liveMessages = listOf(liveSteer, postSteerReply),
+      savedMessages = listOf(savedSteer),
+      activeRunId = "r1",
+    )
+    assertEquals(listOf("msg_r1_2"), retained.map { it.id })
+  }
 }

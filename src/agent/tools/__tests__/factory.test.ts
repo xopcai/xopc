@@ -49,10 +49,10 @@ describe('AgentToolsFactory', () => {
   it('keeps core execution eager and preserves specialized capabilities through native discovery', () => {
     const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null });
     const tools = factory.createAllTools();
-    for (const name of ['read_file', 'write_file', 'exec_command', 'web_search', 'web_fetch', 'clarify', 'memory_search', 'memory_read', 'memory_write']) {
+    for (const name of ['read_file', 'write_file', 'exec_command', 'web_search', 'web_fetch', 'clarify', 'memory_search', 'memory_write']) {
       expect(getXopcToolMetadata(tools.find(tool => tool.name === name)!)?.exposure).not.toBe('deferred');
     }
-    for (const name of ['browser', 'send_message', 'publish_artifacts', 'update_plan', 'session_status']) {
+    for (const name of ['browser', 'send_message', 'publish_artifacts', 'update_plan', 'session_status', 'wait_async', 'memory_read']) {
       expect(getXopcToolMetadata(tools.find(tool => tool.name === name)!)?.exposure).toBe('deferred');
     }
     const coderTools = factory.createAllTools({ agentId: 'coder' });
@@ -62,8 +62,8 @@ describe('AgentToolsFactory', () => {
     const eager = eagerTools.reduce((sum, tool) => sum + JSON.stringify(tool.parameters).length, 0);
     const eagerTotal = eagerTools.reduce((sum, tool) => sum + tool.description.length + JSON.stringify(tool.parameters).length, 0);
     // Bound the schemas and descriptions loaded eagerly regardless of changes to deferred tools.
-    expect(eager).toBeLessThanOrEqual(12_000);
-    expect(eagerTotal).toBeLessThanOrEqual(17_000);
+    expect(eager).toBeLessThanOrEqual(9_000);
+    expect(eagerTotal).toBeLessThanOrEqual(12_500);
     expect(factory.createCoreTools({ disabledTools: new Set(['web_search']) }).some(tool => tool.name === 'web_search')).toBe(false);
   });
 
@@ -427,13 +427,13 @@ describe('AgentToolsFactory', () => {
     const tool = factory.createCoreTools().find((tool) => tool.name === 'clarify')!;
     const result = await runWithEmbeddedExecutionSession(
       'parent:side-chat:isolated',
-      () => tool.execute('q1', { question: 'Continue?' }),
+      () => tool.execute('q1', { questions: [{ id: 'c', header: 'Continue?', question: 'Continue?', type: 'text' }] }),
       'run-1',
     );
     expect(result.details).toMatchObject({ answer: 'yes' });
     expect(requestClarification).toHaveBeenCalledWith(
       { conversationId: 'parent:side-chat:isolated', runId: 'run-1', toolCallId: 'q1' },
-      expect.objectContaining({ question: 'Continue?' }),
+      expect.objectContaining({ schemaVersion: 2, question: 'Continue?' }),
     );
   });
 

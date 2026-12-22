@@ -1,5 +1,5 @@
 import { historyRows } from '../common/chatProtocol';
-import { chatAnswerText } from '../common/chatRichContent';
+import { chatAnswerText, chatAttachments } from '../common/chatRichContent';
 import { reduceChatStream } from '../common/chatStream';
 import {
   buildSideChatReadingSnapshot,
@@ -26,6 +26,7 @@ import {
   streamErrorMessage,
   streamUserMessage,
   streamUserMessageText,
+  streamUserMessageRawMedia,
 } from '../model/chat';
 import { XopcClarificationCommand } from '../model/clarification';
 import { XopcEvent } from '../model/realtime';
@@ -723,14 +724,26 @@ export class XopcSideChatStore {
       const userMsg = streamUserMessage(payload);
       if (userMsg) {
         const cid = userMsg.metadata?.clientMessageId || '';
-        const exists = !!cid && baseRows.some((r: XopcChatRow): boolean => r.id === cid);
-        if (!exists) {
+        const rowId = cid || ('sc-steer-' + Date.now().toString(36));
+        const rawMedia = streamUserMessageRawMedia(userMsg);
+        const media = rawMedia.length ? chatAttachments(rawMedia, rowId) : [];
+        const existingIndex = cid
+          ? baseRows.findIndex((r: XopcChatRow): boolean => r.id === cid)
+          : -1;
+        if (existingIndex >= 0) {
+          const existingRow = baseRows[existingIndex];
+          if (media.length && (!existingRow.media || existingRow.media.length === 0)) {
+            existingRow.media = media;
+            this.rowsById.set(sideChatId, baseRows.slice());
+          }
+        } else {
           const text = streamUserMessageText(userMsg).trim();
-          if (text) {
+          if (text || media.length > 0) {
             const steerRow: XopcChatRow = {
-              id: cid || ('sc-steer-' + Date.now().toString(36)),
+              id: rowId,
               role: 'user',
               text,
+              media: media.length ? media : undefined,
               timestampMs: userMsg.timestamp ?? Date.now(),
             };
             this.rowsById.set(sideChatId, baseRows.concat([steerRow]));

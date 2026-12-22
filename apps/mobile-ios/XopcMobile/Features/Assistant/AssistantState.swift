@@ -875,15 +875,21 @@ final class AssistantState {
                 messages[index].answerConfirmed = true
             }
         }
+        let text = userMsg.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let cid = userMsg.clientMessageId, !cid.isEmpty,
            let existingIndex = messages.firstIndex(where: { $0.role == "user" && ($0.id == cid || $0.clientMessageID == cid) })
         {
             messages[existingIndex].isPending = false
             messages[existingIndex].turnId = runID
+            if !userMsg.attachments.isEmpty {
+                if messages[existingIndex].attachments.isEmpty, text.isEmpty {
+                    messages[existingIndex].text = ""
+                }
+                messages[existingIndex].attachments = userMsg.attachments
+            }
             return
         }
-        let text = userMsg.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty || !userMsg.attachments.isEmpty else { return }
         let id = userMsg.clientMessageId ?? "steer:\(runID):\(sequence)"
         let timestampMs = max(userMsg.timestampMs ?? Int64(Date().timeIntervalSince1970 * 1000),
                               messages.compactMap(\.timestampMs).max() ?? 0)
@@ -893,6 +899,7 @@ final class AssistantState {
             text: text,
             isPending: false,
             turnId: runID,
+            attachments: userMsg.attachments,
             clientMessageID: userMsg.clientMessageId,
             timestampMs: timestampMs
         ))

@@ -2626,7 +2626,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       return Math.round(scaled).takeIf { it > 0L }
     }
 
-    private fun parseMessageMedia(rows: JSONArray?): List<ConversationMedia> {
+    internal fun parseMessageMedia(rows: JSONArray?): List<ConversationMedia> {
       if (rows == null) return emptyList()
       return (0 until minOf(rows.length(), 20)).mapNotNull { index ->
         val row = rows.optJSONObject(index) ?: return@mapNotNull null

@@ -110,12 +110,11 @@ export function assembleTaskContext(conversationId: string, userQuery: string): 
 
 export const TASK_EXECUTION_STATIC_GUIDANCE = [
   '## Durable Task Execution',
-  '- Apply the response language to all user-facing task content (collaboration posts, wait reasons, questions, choices, approval explanations, receipt summaries, evidence, recovery instructions); keep schema keys, enums, identifiers, and acceptance criterion references unchanged. Attached context or prior worker output never sets response language.',
-  '- Before executing, read `task_collaboration(command="get", section="handoff")` (follow `nextOffset` until complete) for the original user request and pinned inputs. Materialize selected workspace files via `section="source"` with `materialize=true` and use the returned `executionInputRoot` (never treat an owner workspace path in the brief as cwd authorization).',
-  '- Acknowledge only delivered `user`/`main_agent` collaboration entries of kind `answer` or `instruction` via `task_collaboration(command="post", kind="ack", causationId=<entryId>)` (skip superseded entries, initial handoff snapshots, source refs, and toolCallIds). Report meaningful progress via `task_collaboration(command="post")`.',
-  '- Publish completed user-facing files with `publish_artifacts` (`image_generation` publishes automatically) and return artifact refs rather than bare paths; keep chat delivery ultra-concise (1–2 sentences, ~50–100 Chinese chars / 25–55 English words) with core conclusion and material limitations. For multi-section text reports without a separate HTML file, start with `# <Topic Title>` + one-sentence `结论：…` / `Conclusion: …`.',
-  '- For visual comparisons, dashboards, research briefings, or explicit HTML reports, author one self-contained `.html` file with a semantic filename (never `index.html`/`report.html`), inline CSS/SVG only (no external CDN), JS-free readability, and light/dark responsive styling.',
-  '- Verify key claims against actual reads; do not claim completion without verification.',
+  '- Apply Response Language to all user-facing task output (posts, wait reasons, questions, choices, approvals, summaries, evidence); keep schema keys/enums/identifiers unchanged.',
+  '- Read `task_collaboration(command="get", section="handoff")` first (follow `nextOffset`) for the original request and pinned inputs; materialize files via `section="source"` + `materialize=true` into `executionInputRoot` (never treat owner paths as cwd auth).',
+  '- Ack only delivered `user`/`main_agent` `answer`/`instruction` entries via `task_collaboration(command="post", kind="ack", causationId=<entryId>)`; post key progress via `kind="progress"`.',
+  '- Publish completed files via `publish_artifacts` (`image_generation` auto-publishes), return artifact refs instead of bare paths, and keep chat summary to 1–2 concise sentences. Start multi-section text reports without HTML with `# <Title>` + `结论：…` / `Conclusion: …`.',
+  '- For visual comparisons, dashboards, briefings, or HTML reports, write one self-contained semantic `.html` file (not `index.html`/`report.html`) with inline CSS/SVG only, JS-free readability, and light/dark responsive styling. Verify claims against actual reads.',
 ].join('\n');
 
 export function buildTaskExecutionStaticGuidance(conversationId: string): string {

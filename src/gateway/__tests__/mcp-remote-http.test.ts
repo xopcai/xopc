@@ -281,7 +281,9 @@ it('combines OAuth scopes with revocable Gateway authority for remote reads and 
       const clarify = createClarifyTool({ resolveAskUser: toolCallId => request => agentRunner.requestClarification({
         conversationId, runId: turnId, toolCallId, request, publishStreamFor: () => vi.fn(),
       }) });
-      const result = await clarify.execute('ask', { question: 'Which format?' });
+      const result = await clarify.execute('ask', {
+        questions: [{ id: 'format', header: 'Which format?', question: 'Which format?', type: 'text' }],
+      });
       expect(result.details.status).toBe('waiting');
       waitId = result.details.waitId;
     } finally {
@@ -290,11 +292,11 @@ it('combines OAuth scopes with revocable Gateway authority for remote reads and 
     expect((await delegate('get', { runId })).structuredContent).toMatchObject({
       status: 'waiting', clarification: { id: waitId, version: 1, question: 'Which format?' },
     });
-    const reply = { runId, clarificationId: waitId, expectedVersion: 1, response: { text: 'Markdown' }, idempotencyKey: 'answer' };
+    const reply = { runId, clarificationId: waitId, expectedVersion: 1, schemaVersion: 2, answers: [{ questionId: 'format', text: 'Markdown' }], idempotencyKey: 'answer' };
     const accepted = await delegate('respond', reply);
     expect(accepted.structuredContent).toEqual({ runId, clarificationId: waitId, status: 'queued' });
     expect((await delegate('respond', reply)).structuredContent).toEqual(accepted.structuredContent);
-    expect(resumeDelegatedRunClarification).toHaveBeenCalledWith(expect.objectContaining({ answer: 'Markdown', taskRunId: runId }));
+    expect(resumeDelegatedRunClarification).toHaveBeenCalledWith(expect.objectContaining({ answer: expect.stringContaining('Markdown'), taskRunId: runId }));
     finishSessionInputRun(conversationId, turnId, 'completed');
     expect(await getSteer()).toMatchObject({ steer: { inputId: steerInputId, status: 'interrupted' } });
     expect(claimNextSessionInput(conversationId, randomUUID())?.taskRunId).toBe(runId);

@@ -406,9 +406,12 @@ internal fun retainUnsavedLiveMessages(
       live.mcpAppSurfaces.all { it.surfaceId in savedMcpAppIds }
     live.id in confirmedIds ||
       savedMessages.any { live.id in it.sourceIds || live.id == it.renderId } ||
-      (live.role == "user" && live.id.startsWith("steer:") && !live.turnId.isNullOrBlank() && live.text.isNotBlank() &&
+      (live.role == "user" && live.id.startsWith("steer:") && !live.turnId.isNullOrBlank() &&
+        (live.text.isNotBlank() || live.media.isNotEmpty()) &&
         savedMessages.any { saved ->
-          saved.role == "user" && saved.turnId == live.turnId && saved.text.trim() == live.text.trim()
+          saved.role == "user" && saved.turnId == live.turnId && saved.text.trim() == live.text.trim() &&
+            (live.media.isEmpty() ||
+              saved.media.map { it.uri.ifBlank { it.name } } == live.media.map { it.uri.ifBlank { it.name } })
         }) ||
       allRichSurfacesSaved ||
       ((live.answerConfirmed || turnFinished) &&
