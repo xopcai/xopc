@@ -10,7 +10,7 @@ private data class BuiltInAgent(val avatar: Int, val name: Int, val description:
 
 private val builtIns = mapOf(
   "main" to BuiltInAgent(R.drawable.agent_main, R.string.agent_builtin_assistant_name, R.string.agent_builtin_assistant_description,
-    listOf("Main", "Smart Assistant"), listOf("General assistant", "General-purpose personal assistant.",
+    listOf("Main", "Assistant", "Smart Assistant", "General agent", "通用助手", "通用智能体"), listOf("General assistant", "General-purpose personal assistant.",
       "Your personal intelligent assistant for answering questions, handling everyday tasks, and chatting with you anytime.")),
   "conductor" to BuiltInAgent(R.drawable.agent_conductor, R.string.agent_builtin_conductor_name, R.string.agent_builtin_conductor_description,
     listOf("Conductor"), listOf("Talks with the user, delegates complex work to specialist Agents, and delivers verified results.",
@@ -18,7 +18,7 @@ private val builtIns = mapOf(
   "task-router" to BuiltInAgent(R.drawable.agent_task_router, R.string.agent_builtin_task_router_name, R.string.agent_builtin_task_router_description,
     listOf("Task Router"), listOf("Selects one suitable specialist for a delegated task.")),
   "coder" to BuiltInAgent(R.drawable.agent_coder, R.string.agent_builtin_coding_name, R.string.agent_builtin_coding_description,
-    listOf("Coder", "Coding Expert"), listOf("Software development, debugging, refactoring, and tests.",
+    listOf("Coder", "Coding Expert", "Coding agent", "编程助手", "编程智能体", "编程专家"), listOf("Software development, debugging, refactoring, and tests.",
       "Software engineering agent for repository understanding, implementation, debugging, refactoring, tests, and review.")),
   "writer" to BuiltInAgent(R.drawable.agent_writer, R.string.agent_builtin_writing_name, R.string.agent_builtin_writing_description,
     listOf("Writer", "Writing Assistant"), listOf("Drafting, editing, rewriting, and audience-aware content.")),

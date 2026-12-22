@@ -18,7 +18,7 @@ type BuiltInAgentPresentation = {
 const BUILT_IN_AGENT_PRESENTATIONS: Readonly<Record<string, BuiltInAgentPresentation>> = {
   main: {
     key: 'assistant',
-    defaultNames: ['main', 'Main', 'Smart Assistant'],
+    defaultNames: ['main', 'Main', 'Assistant', 'Smart Assistant', 'General agent', '通用助手', '通用智能体'],
     defaultDescriptions: [
       'General assistant',
       'General-purpose personal assistant.',
@@ -27,7 +27,7 @@ const BUILT_IN_AGENT_PRESENTATIONS: Readonly<Record<string, BuiltInAgentPresenta
   },
   coder: {
     key: 'coding',
-    defaultNames: ['coder', 'Coder', 'Coding Expert'],
+    defaultNames: ['coder', 'Coder', 'Coding Expert', 'Coding agent', '编程助手', '编程智能体', '编程专家'],
     defaultDescriptions: [
       'Software development, debugging, refactoring, and tests.',
       'Software engineering agent for repository understanding, implementation, debugging, refactoring, tests, and review.',

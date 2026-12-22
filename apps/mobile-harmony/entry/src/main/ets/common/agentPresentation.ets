@@ -18,13 +18,13 @@ class XopcBuiltInAgentCopy {
 function createBuiltInCopies(): Map<string, XopcBuiltInAgentCopy> {
   return new Map<string, XopcBuiltInAgentCopy>([
     ['main', new XopcBuiltInAgentCopy($r('app.string.agent_builtin_assistant_name'), $r('app.string.agent_builtin_assistant_description'),
-      ["main", "Main", "Smart Assistant"], ["General assistant", "General-purpose personal assistant.", "Your personal intelligent assistant for answering questions, handling everyday tasks, and chatting with you anytime."])],
+      ["main", "Main", "Assistant", "Smart Assistant", "General agent", "通用助手", "通用智能体"], ["General assistant", "General-purpose personal assistant.", "Your personal intelligent assistant for answering questions, handling everyday tasks, and chatting with you anytime."])],
     ['conductor', new XopcBuiltInAgentCopy($r('app.string.agent_builtin_conductor_name'), $r('app.string.agent_builtin_conductor_description'),
       ["conductor", "Conductor"], ["Talks with the user, delegates complex work to specialist Agents, and delivers verified results.", "User-facing coordination Agent for task planning, delegation, progress, verification, and reporting to the user."])],
     ['task-router', new XopcBuiltInAgentCopy($r('app.string.agent_builtin_task_router_name'), $r('app.string.agent_builtin_task_router_description'),
       ["task-router", "Task Router"], ["Selects one suitable specialist for a delegated task."])],
     ['coder', new XopcBuiltInAgentCopy($r('app.string.agent_builtin_coding_name'), $r('app.string.agent_builtin_coding_description'),
-      ["coder", "Coder", "Coding Expert"], ["Software development, debugging, refactoring, and tests.", "Software engineering agent for repository understanding, implementation, debugging, refactoring, tests, and review."])],
+      ["coder", "Coder", "Coding Expert", "Coding agent", "编程助手", "编程智能体", "编程专家"], ["Software development, debugging, refactoring, and tests.", "Software engineering agent for repository understanding, implementation, debugging, refactoring, tests, and review."])],
     ['writer', new XopcBuiltInAgentCopy($r('app.string.agent_builtin_writing_name'), $r('app.string.agent_builtin_writing_description'),
       ["writer", "Writer", "Writing Assistant"], ["Drafting, editing, rewriting, and audience-aware content."])],
     ['researcher', new XopcBuiltInAgentCopy($r('app.string.agent_builtin_research_name'), $r('app.string.agent_builtin_research_description'),

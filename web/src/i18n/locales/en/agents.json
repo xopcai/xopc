@@ -116,11 +116,11 @@
     "editorCacheLifetimeLong": "Long",
     "builtInAgents": {
       "assistant": {
-        "name": "General agent",
+        "name": "Assistant",
         "description": "Answers general questions and helps with everyday work."
       },
       "coding": {
-        "name": "Coding agent",
+        "name": "Coder",
         "description": "Build, debug, refactor, and test software."
       }
     },

@@ -19,7 +19,7 @@ const AGENTS: ChatAgentOption[] = [
   { id: 'claude-1', name: 'Claude Architect', description: '系统设计与代码评审', execution: 'claude' },
   { id: 'codex-1', name: 'Codex Builder', description: '快速实现与测试验证', execution: 'codex' },
   { id: 'agy-1', name: 'Antigravity', description: '跨工具协作助手', execution: 'agy' },
-  { id: 'coder', name: '编程智能体', description: '编写、调试与重构代码' },
+  { id: 'coder', name: '编程助手', description: '编写、调试与重构代码' },
 ];
 
 describe('ChatAgentSelector in ComposerToolbar', () => {

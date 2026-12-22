@@ -980,7 +980,7 @@ describe('SideChatConversation composer', () => {
 
     const trigger = container.querySelector<HTMLButtonElement>('[data-chat-agent-selector-trigger]');
     expect(trigger).not.toBeNull();
-    expect(trigger?.textContent).toContain('General agent');
+    expect(trigger?.textContent).toContain('Assistant');
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="Side chat model"]')?.dataset.externalAgentId).toBe('');
 
     await act(async () => { trigger?.click(); });

@@ -894,7 +894,7 @@
     <string name="agent_builtin_conductor_description">协调多位专家，并向你汇报进展。</string>
     <string name="agent_builtin_task_router_name">任务调度员</string>
     <string name="agent_builtin_task_router_description">为委派的任务选择合适的专家。</string>
-    <string name="agent_builtin_coding_name">编程专家</string>
+    <string name="agent_builtin_coding_name">编程助手</string>
     <string name="agent_builtin_coding_description">编写、调试、重构和测试软件。</string>
     <string name="agent_builtin_writing_name">写作助手</string>
     <string name="agent_builtin_writing_description">根据受众需求起草、编辑和润色内容。</string>
