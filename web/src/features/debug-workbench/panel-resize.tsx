@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
 import { cn } from '@/lib/cn';
 
@@ -30,7 +30,7 @@ export function useResizableWidth({
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setWidth(readStoredWidth(storageKey, defaultWidth, minWidth, maxWidth));
   }, [storageKey, defaultWidth, minWidth, maxWidth]);
 

@@ -660,6 +660,9 @@ describe('lazy route bundles', () => {
   });
   it('does not intercept eagerly registered chat preview routes', () => {
     for (const path of [
+      '/api/chat-previews/id',
+      '/api/chat-previews/id/state',
+      '/api/chat-previews/id/submit',
       '/api/chat-previews/id/revisions/hash',
       '/api/chat-previews/id/fix-guidance',
       '/api/chat-previews/id/promote',

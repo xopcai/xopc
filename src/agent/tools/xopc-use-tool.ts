@@ -109,7 +109,7 @@ export function createXopcUseTool(
       'Use task delegated_tasks / collaboration / collaboration_post for delegated coordination.',
     ] : []),
     'Use project save_context / list_context to record or look up high-value links (GitHub PR/review, Slack threads, docs), key code entry files, or concise decisions so the user can open them quickly from Session Info.',
-    'Use chat_preview for lightweight interactive HTML/CSS/JS previews in the current conversation (command create, pass complete {title, markup, styles, script, preferredHeight?: 220..720} in one call; keep surrounding reply to 1-2 short sentences without listing controls, prices, or visual effects already visible in the preview); create a Local App only when asked for a durable app.',
+    'Use chat_preview for lightweight interactive HTML/CSS/JS previews or disposable micro-apps in the current conversation (command create, pass complete {title, markup, styles, script, preferredHeight?: 240..720, openInSidepane?: true, initialState?: {...}} in one call; inside script, window.xopc provides getState(), setState(obj), submit(summaryMarkdown, data?), and exportFile({filename, mimeType, content}); keep surrounding reply to 1-2 short sentences without listing controls already visible in the preview); create a Local App only when asked for a durable app.',
     dedicatedHints.length > 0
       ? `Use dedicated typed tools (${dedicatedHints.join(', ')}) directly for those domains.`
       : 'Prefer dedicated typed tools (`xopc_agent`, `xopc_settings`, `mcp_setup`, `automation`, `delegate_task`) when available.',

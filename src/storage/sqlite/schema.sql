@@ -1563,13 +1563,19 @@ CREATE TABLE context_extraction_outputs (
 );
 
 CREATE TABLE chat_previews (
-  preview_id       TEXT PRIMARY KEY,
-  conversation_id  TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
-  title            TEXT NOT NULL,
-  preferred_height INTEGER NOT NULL CHECK (preferred_height BETWEEN 240 AND 720),
-  latest_revision  TEXT NOT NULL CHECK (length(latest_revision) = 64),
-  created_at       INTEGER NOT NULL,
-  updated_at       INTEGER NOT NULL
+  preview_id          TEXT PRIMARY KEY,
+  conversation_id     TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
+  title               TEXT NOT NULL,
+  preferred_height    INTEGER NOT NULL CHECK (preferred_height BETWEEN 240 AND 720),
+  latest_revision     TEXT NOT NULL CHECK (length(latest_revision) = 64),
+  open_in_sidepane    INTEGER NOT NULL DEFAULT 0 CHECK (open_in_sidepane IN (0, 1)),
+  status              TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'done')),
+  state_json          TEXT,
+  finalized_summary   TEXT,
+  finalized_data_json TEXT,
+  finalized_at        INTEGER,
+  created_at          INTEGER NOT NULL,
+  updated_at          INTEGER NOT NULL
 );
 
 CREATE TABLE chat_preview_revisions (

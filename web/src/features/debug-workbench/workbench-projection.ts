@@ -76,7 +76,18 @@ export interface ProjectedModelStep {
   startedAt: number;
   endedAt?: number;
   durationMs: number;
+  ttftMs?: number;
+  decodingMs?: number;
+  tokensPerSec?: number;
   tokens: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    totalInput: number;
+    cacheHitRate: number;
+  };
+  cumulativeTokens: {
     input: number;
     output: number;
     cacheRead: number;
@@ -393,6 +404,16 @@ export function projectWorkbenchRun(payload: WorkbenchRunPayload): ProjectedWork
     lastGenByActor.set(actor.id, gs);
   }
 
+  const rootTtftMs = typeof rootSpanForIdentity.attributes['xopc.latency.modelFirstTextMs'] === 'number'
+    ? Math.round(rootSpanForIdentity.attributes['xopc.latency.modelFirstTextMs'])
+    : undefined;
+
+  let cumInput = 0;
+  let cumOutput = 0;
+  let cumCacheRead = 0;
+  let cumCacheWrite = 0;
+  let cumTotalInput = 0;
+
   const steps: ProjectedModelStep[] = generationSpans.map((span, idx) => {
     const actor = actorBySpanId.get(span.spanId) ?? mainActor;
     const actorStepIndex = (actorStepCounters.get(actor.id) ?? 0) + 1;
@@ -508,6 +529,28 @@ export function projectWorkbenchRun(payload: WorkbenchRunPayload): ProjectedWork
       }
     }
 
+    const durationMs = span.endedAt ? Math.max(0, span.endedAt - span.startedAt) : 0;
+    const rawStepTtft = attrs['xopc.latency.ttftMs']
+      ?? attrs['xopc.latency.firstTokenMs']
+      ?? attrs['gen_ai.server.time_to_first_token'];
+    const parsedStepTtft = typeof rawStepTtft === 'number' && Number.isFinite(rawStepTtft) && rawStepTtft >= 0
+      ? Math.round(rawStepTtft)
+      : (idx === 0 && rootTtftMs !== undefined && durationMs > 0 && rootTtftMs <= durationMs ? rootTtftMs : undefined);
+    const decodingMs = parsedStepTtft !== undefined && durationMs >= parsedStepTtft
+      ? Math.max(0, durationMs - parsedStepTtft)
+      : undefined;
+    const effectiveGenMs = decodingMs !== undefined && decodingMs > 0 ? decodingMs : durationMs;
+    const tokensPerSec = output > 0 && effectiveGenMs >= 50
+      ? Number(((output / effectiveGenMs) * 1000).toFixed(1))
+      : undefined;
+
+    cumInput += input;
+    cumOutput += output;
+    cumCacheRead += cacheRead;
+    cumCacheWrite += cacheWrite;
+    cumTotalInput += totalInput;
+    const cumCacheHitRate = cumTotalInput > 0 ? Math.round((cumCacheRead / cumTotalInput) * 100) : 0;
+
     return {
       id: span.spanId,
       stepIndex: idx + 1,
@@ -520,8 +563,19 @@ export function projectWorkbenchRun(payload: WorkbenchRunPayload): ProjectedWork
       status: span.status,
       startedAt: span.startedAt,
       endedAt: span.endedAt,
-      durationMs: span.endedAt ? Math.max(0, span.endedAt - span.startedAt) : 0,
+      durationMs,
+      ttftMs: parsedStepTtft,
+      decodingMs,
+      tokensPerSec,
       tokens: { input, output, cacheRead, cacheWrite, totalInput, cacheHitRate },
+      cumulativeTokens: {
+        input: cumInput,
+        output: cumOutput,
+        cacheRead: cumCacheRead,
+        cacheWrite: cumCacheWrite,
+        totalInput: cumTotalInput,
+        cacheHitRate: cumCacheHitRate,
+      },
       costUsd: typeof costDetails?.total === 'number' ? costDetails.total : undefined,
       hasCacheBoundary: attrs['xopc.debug.hasCacheBoundary'] === true,
       stablePromptChars: Number(attrs['xopc.debug.stablePromptChars'] ?? 0),
@@ -846,4 +900,99 @@ export function formatBytes(bytes?: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1048576).toFixed(2)} MB`;
+}
+
+/**
+ * Strip injected XML context envelopes (e.g. `<source_contexts>...</source_contexts>`)
+ * or raw JSON user-message wrappers so the workbench shows clean user intent first.
+ */
+export function extractCleanUserPrompt(raw?: string): { cleanText: string; hasInjectedContext: boolean } {
+  if (!raw) return { cleanText: '', hasInjectedContext: false };
+  let text = raw.trim();
+  let hasInjectedContext = false;
+
+  if (text.startsWith('{') && text.includes('"role"')) {
+    try {
+      const parsed = JSON.parse(text) as { content?: unknown };
+      if (typeof parsed.content === 'string') {
+        text = parsed.content;
+        hasInjectedContext = true;
+      } else if (Array.isArray(parsed.content)) {
+        const parts = parsed.content
+          .map((item) => (item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string'
+            ? (item as { text: string }).text
+            : ''))
+          .filter(Boolean);
+        if (parts.length > 0) {
+          text = parts.join('\n');
+          hasInjectedContext = true;
+        }
+      }
+    } catch {
+      /* keep original text */
+    }
+  }
+
+  const stripped = text
+    .replace(/<source_contexts>[\s\S]*?<\/source_contexts>/gi, '')
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '')
+    .trim();
+
+  if (stripped !== text) {
+    hasInjectedContext = true;
+  }
+
+  return {
+    cleanText: stripped || text,
+    hasInjectedContext,
+  };
+}
+
+/** Produce compact single-line args and result previews for the execution ledger. */
+export function summarizeToolInline(tool: PairedToolCall): { argsPreview?: string; resultPreview?: string } {
+  let argsPreview: string | undefined;
+  if (typeof tool.arguments === 'string') {
+    argsPreview = tool.arguments.replace(/\s+/g, ' ').trim().slice(0, 80);
+  } else if (tool.arguments && typeof tool.arguments === 'object') {
+    const rec = tool.arguments as Record<string, unknown>;
+    const preferredKeys = ['path', 'filePath', 'command', 'cmd', 'query', 'pattern', 'url', 'task', 'goal', 'name'];
+    for (const key of preferredKeys) {
+      if (typeof rec[key] === 'string' && rec[key]) {
+        argsPreview = `${key}=${String(rec[key]).replace(/\s+/g, ' ').trim().slice(0, 72)}`;
+        break;
+      }
+    }
+    if (!argsPreview) {
+      const entries = Object.entries(rec).slice(0, 3).map(([k, v]) => {
+        const val = typeof v === 'string' ? v : JSON.stringify(v);
+        return `${k}=${(val ?? '').replace(/\s+/g, ' ').slice(0, 30)}`;
+      });
+      if (entries.length) argsPreview = entries.join(', ');
+    }
+  }
+
+  let resultPreview: string | undefined;
+  const res = tool.result;
+  if (typeof res === 'string') {
+    resultPreview = res.replace(/\s+/g, ' ').trim().slice(0, 80);
+  } else if (res && typeof res === 'object') {
+    const rec = res as Record<string, unknown>;
+    if (typeof rec.error === 'string' && rec.error.trim()) {
+      resultPreview = rec.error.replace(/\s+/g, ' ').trim().slice(0, 80);
+    } else if (Array.isArray(rec.content)) {
+      const firstText = rec.content
+        .map((b) => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : ''))
+        .find((s) => s.trim().length > 0);
+      if (firstText) resultPreview = firstText.replace(/\s+/g, ' ').trim().slice(0, 80);
+    } else {
+      try {
+        const serialized = JSON.stringify(res);
+        if (serialized && serialized !== '{}') resultPreview = serialized.slice(0, 80);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  return { argsPreview, resultPreview };
 }

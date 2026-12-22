@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
+import { listPendingHiddenContexts } from '../../storage/sqlite/hidden-context-repository.js';
 import {
   closeXopcDatabase,
   getSqliteDatabase,
@@ -10,6 +11,7 @@ import {
   resetXopcDatabaseSingletonForTest,
 } from '../../storage/sqlite/index.js';
 import {
+  ChatPreviewAlreadyDoneError,
   ChatPreviewRevisionConflictError,
   ChatPreviewService,
 } from '../service.js';
@@ -61,5 +63,51 @@ describe('ChatPreviewService', () => {
     expect(() => service.create(randomUUID(), {
       title: 'Detached', markup: '<main />', styles: '', script: '', preferredHeight: 480,
     })).toThrow();
+  });
+
+  it('persists micro-app state, finalizes cleanly, and writes hidden context for the conversation', () => {
+    const conversation = createConversation({ agentId: 'main', sourceChannel: 'webchat' });
+    const service = new ChatPreviewService();
+    const created = service.create(conversation.key, {
+      title: 'Vendor Comparison',
+      markup: '<main>Compare</main>',
+      styles: '',
+      script: '',
+      preferredHeight: 480,
+      openInSidepane: true,
+      initialState: { selectedVendor: 'A', weight: 0.6 },
+    });
+
+    expect(created.preview.openInSidepane).toBe(true);
+    expect(created.preview.status).toBe('active');
+    expect(created.preview.state).toEqual({ selectedVendor: 'A', weight: 0.6 });
+
+    const saved = service.saveState(created.preview.id, {
+      state: { selectedVendor: 'B', weight: 0.8 },
+    });
+    expect(saved.state).toEqual({ selectedVendor: 'B', weight: 0.8 });
+
+    const finalized = service.submit(created.preview.id, {
+      summary: 'Selected Vendor B with weight 0.8.',
+    });
+    expect(finalized.status).toBe('done');
+    expect(finalized.state).toBeNull();
+    expect(finalized.finalizedSummary).toBe('Selected Vendor B with weight 0.8.');
+    expect(finalized.finalizedData).toEqual({ selectedVendor: 'B', weight: 0.8 });
+    expect(finalized.finalizedAt).toBeTypeOf('number');
+
+    expect(() => service.saveState(created.preview.id, {
+      state: { selectedVendor: 'C' },
+    })).toThrow(ChatPreviewAlreadyDoneError);
+
+    // Idempotent second submit returns the same finalized record.
+    expect(service.submit(created.preview.id, { summary: 'ignored' }).finalizedSummary)
+      .toBe('Selected Vendor B with weight 0.8.');
+
+    const hidden = listPendingHiddenContexts(conversation.key, conversation.transcriptId);
+    expect(hidden).toHaveLength(1);
+    expect(hidden[0]?.sourceKind).toBe('mcp_app_context');
+    expect(hidden[0]?.summaryText).toContain('Vendor Comparison');
+    expect(hidden[0]?.summaryText).toContain('Selected Vendor B with weight 0.8.');
   });
 });

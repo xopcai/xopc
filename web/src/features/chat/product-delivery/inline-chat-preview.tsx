@@ -1,5 +1,5 @@
 import type { ChatPreviewDiagnostic, ProductReference } from '@xopcai/gateway-contract';
-import { AlertTriangle, ArrowDownLeft, PanelRightOpen, RefreshCw, Save, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowDownLeft, CheckCircle2, Download, PanelRightOpen, RefreshCw, Save, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
@@ -9,13 +9,18 @@ import '@/components/ui/content-block-actions.css';
 import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
 import { GenerationPlaceholder } from '@/features/chat/generation-placeholder';
 import {
+  getChatPreview,
   getChatPreviewFixGuidance,
   getChatPreviewRevision,
   promoteChatPreview,
+  saveChatPreviewState,
+  submitChatPreview,
 } from '@/features/chat-previews/api';
 import {
   attachChatPreviewChannel,
   buildChatPreviewSrcDoc,
+  downloadChatPreviewFile,
+  sendChatPreviewBridgeResponse,
 } from '@/features/chat-previews/runtime';
 import { useInlinePreviewLease } from '@/features/chat/product-delivery/inline-preview-scheduler';
 import { chatProductHref } from '@/features/chat/product-preview/product-preview-route';
@@ -46,6 +51,7 @@ interface RegisteredChatPreviewEntry {
 
 const MAX_CHAT_PREVIEW_REGISTRY = 60;
 const chatPreviewRegistry = new Map<string, RegisteredChatPreviewEntry>();
+const autoOpenedSidepaneIds = new Set<string>();
 let chatPreviewRegistryVersion = 0;
 const chatPreviewRegistryListeners = new Set<() => void>();
 
@@ -110,14 +116,31 @@ export function InlineChatPreview({
   const [reloadKey, setReloadKey] = useState(0);
   const [runtimeState, setRuntimeState] = useState<RuntimeState>('booting');
   const [diagnostics, setDiagnostics] = useState<ChatPreviewDiagnostic[]>([]);
-  const [action, setAction] = useState<'fix' | 'promote' | null>(null);
+  const [action, setAction] = useState<'fix' | 'promote' | 'submit' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const latestStateRef = useRef<Record<string, unknown> | null>(null);
+  const stateSaveTimerRef = useRef<number | null>(null);
+  const lastExportAtRef = useRef(0);
   const activeDisplayMode = useUiSurfaceStore((s) => s.displayModes[reference.id] ?? 'inline');
   const isInlinePlaceholder = mode === 'inline' && activeDisplayMode === 'sidepane';
   const lease = useInlinePreviewLease(mode === 'sidepane' ? `sidepane:${leaseId}` : leaseId);
   const resolvedTheme = useThemeStore((s) => s.resolved);
   const colorScheme = useThemeStore((s) => s.colorScheme);
   const height = mode === 'sidepane' ? Math.max(460, Math.min(820, preferredHeight)) : Math.min(720, Math.max(240, preferredHeight));
+
+  const recordQuery = useSWR(
+    ['chat-preview-record', reference.id],
+    () => getChatPreview(reference.id),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  );
+  const previewRecord = recordQuery.data;
+  const isFinalized = previewRecord?.status === 'done';
+
+  useEffect(() => {
+    if (previewRecord?.state) {
+      latestStateRef.current = previewRecord.state;
+    }
+  }, [previewRecord?.state]);
 
   useEffect(() => {
     registerChatPreviewEntry({ leaseId, reference, sourceHash, preferredHeight, conversationId });
@@ -158,9 +181,42 @@ export function InlineChatPreview({
     );
   }, [conversationId, reference.id, reference.title]);
 
+  useEffect(() => {
+    if (mode !== 'inline' || isFinalized || !previewRecord?.openInSidepane) return;
+    if (autoOpenedSidepaneIds.has(reference.id)) return;
+    autoOpenedSidepaneIds.add(reference.id);
+    handleOpenSidepane();
+  }, [handleOpenSidepane, isFinalized, mode, previewRecord?.openInSidepane, reference.id]);
+
+  const finalizePreview = useCallback(async (summary: string, data?: Record<string, unknown>) => {
+    if (stateSaveTimerRef.current !== null) {
+      window.clearTimeout(stateSaveTimerRef.current);
+      stateSaveTimerRef.current = null;
+    }
+    setAction('submit');
+    setActionError(null);
+    try {
+      const updated = await submitChatPreview(reference.id, {
+        summary,
+        data: data ?? latestStateRef.current ?? undefined,
+      });
+      await recordQuery.mutate(updated, { revalidate: false });
+      if (mode === 'sidepane' || activeDisplayMode === 'sidepane') {
+        handleReturnInline();
+      }
+      return updated;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      setActionError(msg);
+      throw error;
+    } finally {
+      setAction(null);
+    }
+  }, [activeDisplayMode, handleReturnInline, mode, recordQuery, reference.id]);
+
   const channel = useMemo(() => crypto.randomUUID(), [reloadKey, sourceHash, resolvedTheme, colorScheme]);
   const revisionQuery = useSWR(
-    !isInlinePlaceholder && (mode === 'sidepane' || lease.active) ? ['chat-preview-revision', reference.id, sourceHash] : null,
+    !isFinalized && !isInlinePlaceholder && (mode === 'sidepane' || lease.active) ? ['chat-preview-revision', reference.id, sourceHash] : null,
     () => getChatPreviewRevision(reference.id, sourceHash),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
@@ -191,12 +247,76 @@ export function InlineChatPreview({
         setRuntimeState('failed');
         setDiagnostics(current => [...current, message.diagnostic].slice(-20));
       }
+      if (message.type === 'bridge_req') {
+        if (message.op === 'state.get') {
+          sendChatPreviewBridgeResponse(iframe, channel, {
+            requestId: message.requestId,
+            ok: true,
+            data: latestStateRef.current ?? {},
+          });
+        } else if (message.op === 'state.set') {
+          latestStateRef.current = message.state;
+          if (stateSaveTimerRef.current !== null) {
+            window.clearTimeout(stateSaveTimerRef.current);
+          }
+          stateSaveTimerRef.current = window.setTimeout(() => {
+            stateSaveTimerRef.current = null;
+            void saveChatPreviewState(reference.id, message.state)
+              .then((updated) => recordQuery.mutate(updated, { revalidate: false }))
+              .catch(() => {
+                // Keep local state ref intact if background save fails transiently.
+              });
+          }, 300);
+          sendChatPreviewBridgeResponse(iframe, channel, {
+            requestId: message.requestId,
+            ok: true,
+            data: { saved: true },
+          });
+        } else if (message.op === 'submit') {
+          void finalizePreview(message.summary, message.data)
+            .then((updated) => {
+              sendChatPreviewBridgeResponse(iframe, channel, {
+                requestId: message.requestId,
+                ok: true,
+                data: { status: updated.status },
+              });
+            })
+            .catch((error) => {
+              sendChatPreviewBridgeResponse(iframe, channel, {
+                requestId: message.requestId,
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            });
+        } else if (message.op === 'file.export') {
+          const now = Date.now();
+          if (now - lastExportAtRef.current < 1_000) {
+            sendChatPreviewBridgeResponse(iframe, channel, {
+              requestId: message.requestId,
+              ok: false,
+              error: 'Export rate limited; wait a moment before exporting again',
+            });
+            return;
+          }
+          lastExportAtRef.current = now;
+          downloadChatPreviewFile(message.file);
+          sendChatPreviewBridgeResponse(iframe, channel, {
+            requestId: message.requestId,
+            ok: true,
+            data: { exported: true },
+          });
+        }
+      }
     });
     return () => {
       window.clearTimeout(timeout);
+      if (stateSaveTimerRef.current !== null) {
+        window.clearTimeout(stateSaveTimerRef.current);
+        stateSaveTimerRef.current = null;
+      }
       detach();
     };
-  }, [channel, mode, srcDoc]);
+  }, [channel, finalizePreview, mode, recordQuery, reference.id, srcDoc]);
 
   const retry = () => {
     setActionError(null);
@@ -244,6 +364,68 @@ export function InlineChatPreview({
     inlineSurfaceShellClassName,
   );
   const loadingLabel = language === 'zh' ? '正在加载预览' : 'Loading preview';
+
+  const handleManualFinalize = async () => {
+    const state = latestStateRef.current;
+    const summary = state && Object.keys(state).length > 0
+      ? (language === 'zh'
+        ? `已完成「${reference.title}」并保存当前结果。`
+        : `Completed "${reference.title}" with the latest state.`)
+      : (language === 'zh'
+        ? `已验收收工「${reference.title}」。`
+        : `Completed "${reference.title}".`);
+    await finalizePreview(summary, state ?? undefined).catch(() => {});
+  };
+
+  if (isFinalized && previewRecord) {
+    return (
+      <section className={cn(shell, 'overflow-hidden')} data-inline-chat-preview={reference.id} data-chat-preview-status="done">
+        <header className={cn(inlineSurfaceHeaderClassName, 'flex-wrap')}>
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <CheckCircle2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <h3 className="truncate text-sm font-semibold tracking-tight text-fg">{reference.title}</h3>
+              <p className="mt-0.5 text-xs text-fg-muted">
+                {language === 'zh' ? '已验收收工 · 结果已同步至对话上下文' : 'Completed · Result synced to conversation context'}
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {previewRecord.finalizedData ? (
+              <Button
+                variant="ghost"
+                className="size-8 px-0 text-fg-subtle hover:text-fg"
+                onClick={() => downloadChatPreviewFile({
+                  filename: `${reference.title.replace(/[^\w\u4e00-\u9fa5-]+/g, '_') || 'result'}.json`,
+                  mimeType: 'application/json',
+                  content: JSON.stringify(previewRecord.finalizedData, null, 2),
+                })}
+                title={language === 'zh' ? '导出结构化数据 (JSON)' : 'Download structured data (JSON)'}
+                aria-label={language === 'zh' ? '导出结构化数据 (JSON)' : 'Download structured data (JSON)'}
+              >
+                <Download className="size-4" aria-hidden />
+              </Button>
+            ) : null}
+            <Button
+              variant="ghost"
+              className="size-8 px-0 text-fg-subtle hover:text-fg"
+              disabled={action !== null}
+              onClick={() => void saveAsApp()}
+              title={language === 'zh' ? '保存为应用' : 'Save as app'}
+              aria-label={language === 'zh' ? '保存为应用' : 'Save as app'}
+            >
+              <Save className="size-4" aria-hidden />
+            </Button>
+          </div>
+        </header>
+        {previewRecord.finalizedSummary ? (
+          <div className="whitespace-pre-wrap border-t border-edge-subtle bg-surface-base/60 px-4 py-3 text-xs leading-relaxed text-fg">
+            {previewRecord.finalizedSummary}
+          </div>
+        ) : null}
+      </section>
+    );
+  }
 
   if (isInlinePlaceholder) {
     return (
@@ -336,6 +518,19 @@ export function InlineChatPreview({
           <p className={cn('mt-0.5 text-xs', failed ? 'text-danger-fg' : 'text-fg-muted')} aria-live="polite">{status}</p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <Button
+            variant="secondary"
+            className="h-8 gap-1.5 rounded-lg px-2.5 text-xs"
+            disabled={action !== null}
+            onClick={() => void handleManualFinalize()}
+            aria-busy={action === 'submit'}
+            title={language === 'zh' ? '验收结果并收起临时工坊' : 'Complete and close micro-app'}
+          >
+            <CheckCircle2 className="size-3.5" aria-hidden />
+            {action === 'submit'
+              ? (language === 'zh' ? '收工中…' : 'Completing…')
+              : (language === 'zh' ? '验收收工' : 'Complete')}
+          </Button>
           <Button variant="ghost" className="content-block-action size-8 px-0 text-fg-subtle hover:text-fg" onClick={retry}
             data-action-visible={failed} title={language === 'zh' ? '重新加载预览' : 'Reload preview'}
             aria-label={language === 'zh' ? '重新加载预览' : 'Reload preview'}>

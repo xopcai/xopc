@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import {
   ChatPreviewCreateInputSchema,
   ChatPreviewReviseInputSchema,
+  ChatPreviewStateInputSchema,
+  ChatPreviewSubmitInputSchema,
   type ChatPreviewCreateInput,
   type ChatPreviewRecord,
   type ChatPreviewRevision,
@@ -10,14 +12,19 @@ import {
   type ChatPreviewSource,
   type ChatPreviewDiagnostic,
   type ChatPreviewFixGuidance,
+  type ChatPreviewStateInput,
+  type ChatPreviewSubmitInput,
   type LocalAppDetail,
 } from '@xopcai/gateway-contract';
 
 import type { LocalAppService } from '../local-apps/index.js';
+import { insertHiddenContext } from '../storage/sqlite/hidden-context-repository.js';
+import { getSqliteDatabase } from '../storage/sqlite/index.js';
 import { ChatPreviewStore } from './store.js';
 
 export class ChatPreviewNotFoundError extends Error {}
 export class ChatPreviewRevisionConflictError extends Error {}
+export class ChatPreviewAlreadyDoneError extends Error {}
 
 function sourceHash(source: ChatPreviewSource): string {
   const hash = createHash('sha256');
@@ -48,6 +55,8 @@ export class ChatPreviewService {
       conversationId,
       title: input.title,
       preferredHeight: input.preferredHeight,
+      openInSidepane: input.openInSidepane,
+      initialState: input.initialState,
       sourceHash: sourceHash(source),
       source,
     });
@@ -118,5 +127,48 @@ export class ChatPreviewService {
     });
     this.store.setPromotedAppId(id, sourceHashValue, app.id);
     return app;
+  }
+
+  saveState(id: string, rawInput: ChatPreviewStateInput): ChatPreviewRecord {
+    const existing = this.get(id);
+    if (existing.status === 'done') {
+      throw new ChatPreviewAlreadyDoneError('Chat preview is already finalized');
+    }
+    const input = ChatPreviewStateInputSchema.parse(rawInput);
+    const updated = this.store.saveState(id, input.state);
+    if (!updated) throw new ChatPreviewAlreadyDoneError('Chat preview is already finalized');
+    return updated;
+  }
+
+  submit(id: string, rawInput: ChatPreviewSubmitInput): ChatPreviewRecord {
+    const existing = this.get(id);
+    if (existing.status === 'done') return existing;
+    const input = ChatPreviewSubmitInputSchema.parse(rawInput);
+    const finalized = this.store.submit(id, {
+      summary: input.summary,
+      data: input.data ?? existing.state ?? undefined,
+    });
+    if (!finalized) return this.get(id);
+
+    const sessionRow = getSqliteDatabase()
+      .prepare('SELECT active_transcript_id FROM sessions WHERE conversation_id = ?')
+      .get(finalized.conversationId) as { active_transcript_id?: string } | undefined;
+    if (sessionRow?.active_transcript_id) {
+      const summaryText = `[Interactive Preview Finalized: ${finalized.title}]\n${input.summary}`.slice(0, 4_000);
+      insertHiddenContext({
+        conversationId: finalized.conversationId,
+        transcriptId: sessionRow.active_transcript_id,
+        sourceSurfaceId: null,
+        sourceKind: 'mcp_app_context',
+        summaryText,
+        payload: {
+          kind: 'chat_preview_submit',
+          previewId: finalized.id,
+          title: finalized.title,
+          data: finalized.finalizedData,
+        },
+      });
+    }
+    return finalized;
   }
 }

@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import type { WorkbenchRunPayload } from '../workbench-api';
-import { computeLineDiff, projectWorkbenchRun } from '../workbench-projection';
+import {
+  computeLineDiff,
+  extractCleanUserPrompt,
+  projectWorkbenchRun,
+  summarizeToolInline,
+} from '../workbench-projection';
 
 describe('projectWorkbenchRun', () => {
   it('pairs tool calls with tool spans, aggregates cache stats, and surfaces interventions', () => {
@@ -359,5 +364,28 @@ describe('projectWorkbenchRun', () => {
     // Main step 2
     expect(projected.steps[3].actor.kind).toBe('main');
     expect(projected.steps[3].actorStepIndex).toBe(2);
+    expect(projected.steps[3].cumulativeTokens.output).toBe(100 + 80 + 120 + 150);
+  });
+
+  it('strips injected source_contexts envelopes and summarizes inline tool previews', () => {
+    const wrapped = JSON.stringify({
+      role: 'user',
+      content: [
+        { type: 'text', text: '<source_contexts>{"kind":"device_context"}</source_contexts>\nAnalyze the project architecture' },
+      ],
+    });
+    const cleaned = extractCleanUserPrompt(wrapped);
+    expect(cleaned.hasInjectedContext).toBe(true);
+    expect(cleaned.cleanText).toBe('Analyze the project architecture');
+
+    const inline = summarizeToolInline({
+      toolCallId: 'tc-1',
+      toolName: 'list_dir',
+      status: 'success',
+      arguments: { path: 'src/agent', limit: 80 },
+      result: { content: [{ type: 'text', text: 'index.ts\nservice.ts' }] },
+    });
+    expect(inline.argsPreview).toBe('path=src/agent');
+    expect(inline.resultPreview).toBe('index.ts service.ts');
   });
 });

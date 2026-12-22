@@ -2,6 +2,8 @@ import {
   CHAT_PREVIEW_RUNTIME_SOURCE,
   CHAT_PREVIEW_RUNTIME_VERSION,
   ChatPreviewRuntimeMessageSchema,
+  type ChatPreviewBridgeResponse,
+  type ChatPreviewExportFileInput,
   type ChatPreviewRevision,
   type ChatPreviewRuntimeMessage,
 } from '@xopcai/gateway-contract';
@@ -44,10 +46,44 @@ export function buildChatPreviewSrcDoc(
   const runtime = `(() => {
     const channel = ${JSON.stringify(channel)};
     const bufferedErrors = [];
+    const pendingBridge = new Map();
+    let bridgeSeq = 0;
     const send = (type, detail = {}) => parent.postMessage({
       source: ${JSON.stringify(CHAT_PREVIEW_RUNTIME_SOURCE)},
       version: ${CHAT_PREVIEW_RUNTIME_VERSION}, channel, type, ...detail
     }, '*');
+    const requestBridge = (op, detail = {}) => new Promise((resolve, reject) => {
+      const requestId = 'req_' + (++bridgeSeq) + '_' + Math.random().toString(36).slice(2, 8);
+      const timer = setTimeout(() => {
+        pendingBridge.delete(requestId);
+        reject(new Error('xopc bridge request timed out'));
+      }, 10000);
+      pendingBridge.set(requestId, { resolve, reject, timer });
+      send('bridge_req', { requestId, op, ...detail });
+    });
+    addEventListener('message', (event) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.source !== ${JSON.stringify(CHAT_PREVIEW_RUNTIME_SOURCE)} || msg.channel !== channel) return;
+      if (msg.type !== 'bridge_res' || typeof msg.requestId !== 'string') return;
+      const entry = pendingBridge.get(msg.requestId);
+      if (!entry) return;
+      pendingBridge.delete(msg.requestId);
+      clearTimeout(entry.timer);
+      if (msg.ok) entry.resolve(msg.data);
+      else entry.reject(new Error(String(msg.error || 'xopc bridge error')));
+    });
+    Object.defineProperty(window, 'xopc', {
+      value: Object.freeze({
+        version: 1,
+        getState: () => requestBridge('state.get'),
+        setState: (state) => requestBridge('state.set', { state }),
+        submit: (summary, data) => requestBridge('submit', data !== undefined ? { summary, data } : { summary }),
+        exportFile: (file) => requestBridge('file.export', { file }),
+      }),
+      writable: false,
+      configurable: false,
+    });
     const resize = () => send('resize', { height: Math.max(120, Math.min(2000,
       Math.ceil(document.documentElement.getBoundingClientRect().height))) });
     const report = (diagnostic) => { bufferedErrors.push(diagnostic); send('error', { diagnostic }); };
@@ -90,4 +126,34 @@ export function attachChatPreviewChannel(
   };
   window.addEventListener('message', listener);
   return () => window.removeEventListener('message', listener);
+}
+
+export function sendChatPreviewBridgeResponse(
+  iframe: HTMLIFrameElement | null,
+  channel: string,
+  response: Omit<ChatPreviewBridgeResponse, 'source' | 'version' | 'channel' | 'type'>,
+): void {
+  const target = iframe?.contentWindow;
+  if (!target) return;
+  const payload: ChatPreviewBridgeResponse = {
+    source: CHAT_PREVIEW_RUNTIME_SOURCE,
+    version: CHAT_PREVIEW_RUNTIME_VERSION,
+    channel,
+    type: 'bridge_res',
+    ...response,
+  };
+  target.postMessage(payload, '*');
+}
+
+export function downloadChatPreviewFile(file: ChatPreviewExportFileInput): void {
+  const blob = new Blob([file.content], { type: file.mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = file.filename;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
