@@ -144,7 +144,6 @@ export function SessionMenuItems({
 
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [projects, setProjects] = useState<Project[] | null>(null);
-  const [projectsLoading, setProjectsLoading] = useState(false);
   const [projectsTotal, setProjectsTotal] = useState(0);
   const [movingProject, setMovingProject] = useState(false);
   const [copyingMarkdown, setCopyingMarkdown] = useState(false);
@@ -169,9 +168,8 @@ export function SessionMenuItems({
   );
 
   useEffect(() => {
-    if (!projectsOpen || projects !== null || projectsLoading) return;
+    if (!projectsOpen || projects !== null) return;
     let cancelled = false;
-    setProjectsLoading(true);
     void fetchProjects({ status: 'active', sortBy: 'updatedAt', sortOrder: 'desc', limit: SUBMENU_PROJECT_LIMIT })
       .then((res) => {
         if (cancelled) return;
@@ -182,14 +180,11 @@ export function SessionMenuItems({
         if (cancelled) return;
         setProjects([]);
         setProjectsTotal(0);
-      })
-      .finally(() => {
-        if (!cancelled) setProjectsLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [projects, projectsLoading, projectsOpen]);
+  }, [projects, projectsOpen]);
 
   useEffect(() => {
     if (!openInOpen || !electron || !projectId || openWithApps !== null || openWithLoading) return;
@@ -539,9 +534,9 @@ export function SessionMenuItems({
                   collisionPadding={8}
                   className={SESSION_MENU_SUBCONTENT_CLASS}
                 >
-                  {projectsLoading && projects === null ? (
+                  {projects === null ? (
                     <div className="px-2.5 py-2 text-xs text-fg-muted">{sb.taskLoadingProjects}</div>
-                  ) : projects && projects.length > 0 ? (
+                  ) : projects.length > 0 ? (
                     <>
                       {projects.map((project) => {
                         const isCurrent = project.id === projectId;

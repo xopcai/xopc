@@ -621,7 +621,13 @@ describe('background task result delivery', () => {
       new TaskResultDeliveryRepository().enqueue(ambiguous.runId, 'Old preview', 'succeeded'))).toBe(true);
     db.prepare('UPDATE tasks SET body = ? WHERE task_id = ?').run('Original workspace brief.', taskId);
     // Reconstruct the v278 schema before copying the seeded task state.
-    db.exec(`DROP TRIGGER IF EXISTS global_search_agent_ad;
+    db.exec(`ALTER TABLE chat_previews DROP COLUMN open_in_sidepane;
+      ALTER TABLE chat_previews DROP COLUMN status;
+      ALTER TABLE chat_previews DROP COLUMN state_json;
+      ALTER TABLE chat_previews DROP COLUMN finalized_summary;
+      ALTER TABLE chat_previews DROP COLUMN finalized_data_json;
+      ALTER TABLE chat_previews DROP COLUMN finalized_at;
+      DROP TRIGGER IF EXISTS global_search_agent_ad;
       DROP TRIGGER IF EXISTS global_search_agent_au;
       DROP TRIGGER IF EXISTS global_search_agent_ai;
       DROP TRIGGER IF EXISTS global_search_local_app_ad;

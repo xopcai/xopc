@@ -5,9 +5,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { SWRConfig } from 'swr';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import type { Project } from '@/features/projects/api';
+import { fetchProjects, type Project } from '@/features/projects/api';
 import type { SessionMetadata } from '@/features/sessions/session.types';
-import { allProjectOptions } from '@/features/sessions/session-filter-projects';
 import {
   fetchSidebarChatList,
   listSessions,
@@ -29,6 +28,10 @@ vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({ fetchChatAge
 vi.mock('@/features/chat/session/use-sidebar-session-agent-run', () => ({ useSidebarSessionAgentRun: () => false }));
 vi.mock('@/features/chat/composer/composer-notifications', () => ({ showComposerNotification: vi.fn() }));
 vi.mock('@/features/fs/working-directory-picker-modal', () => ({ WorkingDirectoryPickerModal: () => null }));
+vi.mock('@/features/projects/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/features/projects/api')>(),
+  fetchProjects: vi.fn(),
+}));
 vi.mock('@/features/sessions/session-filter-projects', () => ({ allProjectOptions: vi.fn(async () => []) }));
 vi.mock('@/features/sessions/session-api', () => ({
   archiveSession: vi.fn(),
@@ -218,7 +221,7 @@ describe('sidebar move conversation to project', () => {
     expect(saveSidebarLayout).not.toHaveBeenCalled();
   });
 
-  it('moves an unbound session via the row action menu dialog and hides the action for bound sessions', async () => {
+  it('moves an unbound session via the row action submenu', async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     localStorage.setItem('xopc-web-sidebar-session-view', 'projects');
 
@@ -227,7 +230,8 @@ describe('sidebar move conversation to project', () => {
     const inboxSession = makeSession({ key: 'sess-inbox', name: 'Unbound Chat' });
     const boundSession = makeSession({ key: 'sess-bound', name: 'Bound Chat', projectId: projectA.id });
 
-    vi.mocked(allProjectOptions).mockResolvedValue([projectA, projectB]);
+    const projects = Promise.withResolvers<Awaited<ReturnType<typeof fetchProjects>>>();
+    vi.mocked(fetchProjects).mockReturnValue(projects.promise);
     vi.mocked(fetchSidebarChatList).mockResolvedValue({
       ok: true,
       projects: {
@@ -256,49 +260,31 @@ describe('sidebar move conversation to project', () => {
       );
     });
 
-    // Bound session should NOT offer "Move to project".
-    const boundRow = container.querySelector('a[href="/chat/sess-bound"]')!.parentElement!;
-    await act(async () => {
-      boundRow.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!.click();
-    });
-    const boundMenuButtons = [...document.body.querySelectorAll('button')].map((btn) => btn.textContent?.trim());
-    expect(boundMenuButtons).not.toContain('Move to project');
-
-    // Close bound menu and open unbound session menu.
-    await act(async () => {
-      boundRow.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!.click();
-    });
     const inboxRow = container.querySelector('a[href="/chat/sess-inbox"]')!.parentElement!;
     await act(async () => {
-      inboxRow.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!.click();
+      inboxRow.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
-    const moveMenuButton = [...document.body.querySelectorAll('button')].find(
-      (btn) => btn.textContent?.trim() === 'Move to project',
+    const moveMenuItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent?.trim() === 'Move to project',
     );
-    expect(moveMenuButton).toBeDefined();
+    expect(moveMenuItem).toBeDefined();
 
     await act(async () => {
-      moveMenuButton!.click();
-      await Promise.resolve();
+      moveMenuItem!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    await act(async () => {
+      projects.resolve({ ok: true, items: [projectA, projectB], total: 2 });
     });
 
-    const betaOption = [...document.body.querySelectorAll<HTMLButtonElement>('button[role="option"]')].find(
-      (btn) => btn.textContent?.includes('Project Beta'),
+    const betaOption = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent?.trim() === 'Project Beta',
     );
     expect(betaOption).toBeDefined();
     await act(async () => {
       betaOption!.click();
     });
 
-    const confirmButton = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
-      (btn) => btn.textContent?.trim() === 'Move to project',
-    );
-    expect(confirmButton).toBeDefined();
-    await act(async () => {
-      confirmButton!.click();
-      await Promise.resolve();
-    });
-
-    expect(patchSessionProject).toHaveBeenCalledWith('sess-inbox', 'proj-b');
+    expect(patchSessionProject).toHaveBeenCalledWith('sess-inbox', 'proj-b', projectB);
   });
 });
