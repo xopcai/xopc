@@ -155,14 +155,7 @@ export function SharesSettingsPanel() {
 
   return (
     <SettingsPageFrame>
-      <SettingsPageHeader
-        title={t.title}
-        subtitle={
-          language === 'zh'
-            ? '管理本机临时分享链接、托管静态网站发布，以及默认有效期与容量限制。'
-            : 'Manage temporary local share links, hosted static site publications, and default sharing limits.'
-        }
-      />
+      <SettingsPageHeader title={t.title} />
 
       <PageTabs
         items={tabItems}

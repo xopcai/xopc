@@ -254,7 +254,6 @@ export function RemoteAccessHub() {
     <SettingsPageFrame>
       <SettingsPageHeader
         title={ra.pageTitle}
-        subtitle={ra.pageSubtitle}
         meta={
           <RemoteAccessDocsLink
             language={language}

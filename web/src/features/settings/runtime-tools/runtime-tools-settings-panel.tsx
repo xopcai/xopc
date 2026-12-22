@@ -124,7 +124,6 @@ export function RuntimeToolsSettingsPanel() {
     <SettingsPageFrame gap="gap-6">
       <SettingsPageHeader
         title={t.title}
-        subtitle={t.enabledHint}
         actions={(
           <>
             {saveOk && !dirty ? (

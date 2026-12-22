@@ -28,7 +28,6 @@ export function GatewayOutboundProxySettings({ value, onChange, g }: {
       <SettingsFormSectionHeader
         icon={Route}
         title={g.outboundProxyTitle}
-        subtitle={g.outboundProxyHint}
       />
       <div className="space-y-4">
         <div className="max-w-sm space-y-1.5">

@@ -308,7 +308,6 @@ export function ContextCompactionConfigSection({ hasToken }: { hasToken: boolean
       <SettingsFormSectionHeader
         icon={Minimize2}
         title={t.title}
-        subtitle={t.hint}
         trailing={(
           <div className="flex items-center gap-3">
             <AutosaveStatus status={autosave.status} error={autosave.error} />

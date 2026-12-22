@@ -485,7 +485,7 @@ export function KeyboardShortcutsSettingsPanel({ embedded = false }: { embedded?
 
   return (
     <SettingsPageFrame gap="gap-6">
-      <SettingsPageHeader title={k.pageTitle} subtitle={k.subtitle} />
+      <SettingsPageHeader title={k.pageTitle} />
       {content}
     </SettingsPageFrame>
   );

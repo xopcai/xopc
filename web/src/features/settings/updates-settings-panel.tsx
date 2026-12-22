@@ -234,7 +234,6 @@ export function UpdatesSettingsPanel() {
     <SettingsPageFrame gap="gap-6">
       <SettingsPageHeader
         title={m.settingsSections.updates}
-        subtitle={g.updatesTabHint}
         docsLink={docsGuidePageUrl(language, 'update')}
         docsLabel={zh ? '更新文档' : 'Update documentation'}
       />
@@ -244,11 +243,6 @@ export function UpdatesSettingsPanel() {
         <SettingsFormSectionHeader
           icon={Download}
           title={zh ? '当前版本与检查' : 'Current version & check'}
-          subtitle={
-            isElectron
-              ? (zh ? '检查并安装桌面端与内嵌服务的新版本。' : 'Check for and install desktop app updates.')
-              : (zh ? '检查网关与 CLI 是否有可用的新版本。' : 'Check if a newer gateway and CLI release is available.')
-          }
           trailing={
             <div className="flex flex-wrap items-center gap-2">
               {electronReady ? (
@@ -352,7 +346,6 @@ export function UpdatesSettingsPanel() {
           <SettingsFormSectionHeader
             icon={SlidersHorizontal}
             title={g.updateAutoSection}
-            subtitle={g.updateAutoSectionHint}
             trailing={
               <div className="flex items-center gap-2">
                 {ui.saveOk && !dirty ? (
@@ -401,38 +394,31 @@ export function UpdatesSettingsPanel() {
                   <SelectOption value="dev">{g.channelDev}</SelectOption>
                 ) : null}
               </Select>
-              <p className="text-xs text-fg-subtle">{g.updateChannelHint}</p>
             </div>
 
             <div className="space-y-3 border-t border-edge-subtle pt-4">
-              <label className="flex cursor-pointer items-start gap-2.5 text-sm text-fg">
+              <label className="flex cursor-pointer items-center gap-2.5 text-sm text-fg">
                 <input
                   type="checkbox"
-                  className="ui-checkbox mt-0.5"
+                  className="ui-checkbox"
                   checked={form.checkOnStart}
                   onChange={(event) =>
                     updateForm((cur) => ({ ...cur, checkOnStart: event.target.checked }))
                   }
                 />
-                <span>
-                  <span className="font-medium">{g.updateCheckOnStart}</span>
-                  <span className="mt-0.5 block text-xs text-fg-subtle">{g.updateCheckOnStartHint}</span>
-                </span>
+                <span className="font-medium">{g.updateCheckOnStart}</span>
               </label>
 
-              <label className="flex cursor-pointer items-start gap-2.5 text-sm text-fg">
+              <label className="flex cursor-pointer items-center gap-2.5 text-sm text-fg">
                 <input
                   type="checkbox"
-                  className="ui-checkbox mt-0.5"
+                  className="ui-checkbox"
                   checked={form.autoEnabled}
                   onChange={(event) =>
                     updateForm((cur) => ({ ...cur, autoEnabled: event.target.checked }))
                   }
                 />
-                <span>
-                  <span className="font-medium">{g.updateAutoEnabled}</span>
-                  <span className="mt-0.5 block text-xs text-fg-subtle">{g.updateAutoEnabledHint}</span>
-                </span>
+                <span className="font-medium">{g.updateAutoEnabled}</span>
               </label>
             </div>
 
@@ -456,7 +442,6 @@ export function UpdatesSettingsPanel() {
                       }))
                     }
                   />
-                  <p className="mt-1 text-xs text-fg-subtle">{g.updateAutoStableDelayHoursHint}</p>
                 </div>
                 <div>
                   <label className="mb-1 block text-sm font-medium text-fg" htmlFor="update-auto-stable-jitter">
@@ -497,7 +482,6 @@ export function UpdatesSettingsPanel() {
                       }))
                     }
                   />
-                  <p className="mt-1 text-xs text-fg-subtle">{g.updateAutoBetaCheckIntervalHoursHint}</p>
                 </div>
               </div>
             </SettingsAdvancedGate>
