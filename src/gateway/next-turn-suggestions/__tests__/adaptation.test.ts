@@ -144,6 +144,25 @@ describe('next turn suggestion adaptation (M1 + M2 + M3)', () => {
       enableExploration: false,
     });
     expect(repairDecision.selected?.intent).toBe('express');
+
+    // Outside listen/repair flows, non-actionable express candidates are filtered out.
+    const actConv = randomUUID();
+    seedCompletedTurn(actConv, '帮我修一下键盘导航问题', '已完成修改，但有 1 项检查失败。');
+    const actSnap = readSuggestionSnapshot(actConv)!;
+    const actDecision = rankSuggestionCandidates({
+      candidates: [
+        { prompt: '我先感受一下这个改动效果', intent: 'express', kind: 'expression', style: 'conversational' },
+        { prompt: '排查并修复失败的那项检查', intent: 'verify', kind: 'action', style: 'direct' },
+      ],
+      snapshot: actSnap,
+      priors,
+      snapshotKey: 'stable-key-act',
+      enableExploration: false,
+    });
+    expect(actDecision.selected?.intent).toBe('verify');
+    expect(actDecision.filtered).toEqual([
+      { prompt: '我先感受一下这个改动效果', intent: 'express', reason: 'non_actionable_express' },
+    ]);
   });
 
   it('gradually shifts candidate ranking based on decayed EMA intent priors', () => {

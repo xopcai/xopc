@@ -45,6 +45,9 @@ export function isCandidateDisallowedByConstraints(
   const latestUserText = snapshot.messages.findLast(m => m.role === 'user')?.text ?? '';
   const disallowExecute = NO_EXECUTE_RE.test(latestUserText) || snapshot.interactionState.repairStatus === 'needed';
   if (disallowExecute && candidate.intent === 'execute') return 'constraint_no_execute';
+  const allowExpress = snapshot.interactionState.supportNeed === 'listen'
+    || snapshot.interactionState.repairStatus === 'needed';
+  if (!allowExpress && candidate.intent === 'express') return 'non_actionable_express';
   const repeatedPrompt = snapshot.recentShownPrompts.some(
     prev => promptLexicalOverlap(prev.prompt, candidate.prompt) >= 0.75,
   );
@@ -96,16 +99,20 @@ function stateFitScore(
     case 'clarify':
       if (candidate.intent === 'deepen' || candidate.intent === 'plan' || candidate.intent === 'challenge') return 0.85;
       if (candidate.intent === 'execute') return 0.25;
+      if (candidate.intent === 'express') return 0.1;
       return 0.5;
     case 'advise':
       if (candidate.intent === 'challenge' || candidate.intent === 'plan' || candidate.intent === 'deepen') return 0.85;
+      if (candidate.intent === 'express') return 0.1;
       return 0.55;
     case 'act':
       if (candidate.intent === 'execute' || candidate.intent === 'verify' || candidate.intent === 'refine') return 0.85;
       if (candidate.intent === 'plan') return 0.65;
+      if (candidate.intent === 'express') return 0.1;
       return 0.5;
     case 'unknown':
     default:
+      if (candidate.intent === 'express') return 0.1;
       return 0.55;
   }
 }
@@ -167,21 +174,13 @@ export function rankSuggestionCandidates(input: {
   const { candidates, snapshot, priors, snapshotKey } = input;
   if (!candidates.length) return { selected: null, ranked: [], filtered: [] };
 
-  const latestUserText = snapshot.messages.findLast(m => m.role === 'user')?.text ?? '';
-  const disallowExecute = NO_EXECUTE_RE.test(latestUserText) || snapshot.interactionState.repairStatus === 'needed';
   const filtered: RankDecision['filtered'] = [];
   const eligible: Array<{ candidate: SuggestionCandidate; modelIndex: number }> = [];
 
   for (const [modelIndex, candidate] of candidates.entries()) {
-    if (disallowExecute && candidate.intent === 'execute') {
-      filtered.push({ prompt: candidate.prompt, intent: candidate.intent, reason: 'constraint_no_execute' });
-      continue;
-    }
-    const repeatedPrompt = snapshot.recentShownPrompts.some(
-      prev => promptLexicalOverlap(prev.prompt, candidate.prompt) >= 0.75,
-    );
-    if (repeatedPrompt) {
-      filtered.push({ prompt: candidate.prompt, intent: candidate.intent, reason: 'recent_duplicate' });
+    const disallowedReason = isCandidateDisallowedByConstraints(candidate, snapshot);
+    if (disallowedReason) {
+      filtered.push({ prompt: candidate.prompt, intent: candidate.intent, reason: disallowedReason });
       continue;
     }
     eligible.push({ candidate, modelIndex });

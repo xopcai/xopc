@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 
-import { PROACTIVE_MESSAGE_TYPE, TASK_RESULT_DELIVERY_TYPE, type SuggestionIntent } from '@xopcai/gateway-contract';
+import {
+  parseTurnOutcome,
+  PROACTIVE_MESSAGE_TYPE,
+  TASK_RESULT_DELIVERY_TYPE,
+  type SuggestionIntent,
+} from '@xopcai/gateway-contract';
 
 import type { Config } from '../../config/schema.js';
 import { mediaGenerationPhase } from '../../media/generation-changes.js';
@@ -43,6 +48,13 @@ export type RecentShownPrompt = {
   accepted: boolean;
 };
 
+export type SuggestionTurnOutcome = {
+  status: 'succeeded' | 'partial' | 'failed';
+  changedFileCount?: number;
+  passedCheckCount?: number;
+  failedChecks?: string[];
+};
+
 export type SuggestionSnapshot = {
   conversationId: string;
   transcriptId: string;
@@ -53,6 +65,7 @@ export type SuggestionSnapshot = {
   timezone: string;
   lastTurnAtMs: number;
   messages: Array<{ role: 'user' | 'assistant'; text: string }>;
+  latestTurnOutcome?: SuggestionTurnOutcome;
   media: SuggestionMedia[];
   interactionState: {
     supportNeed: SupportNeed;
@@ -70,6 +83,55 @@ const TENDENCY_KINDS = new Set(['preference', 'value', 'routine', 'derived_insig
 const MAX_TENDENCY_HINTS = 5;
 const MAX_TENDENCY_TOTAL_CHARS = 600;
 const MAX_SINGLE_TENDENCY_CHARS = 120;
+
+function readLatestTurnOutcome(
+  transcriptId: string,
+  afterSeq: number,
+  sourceRunId: string,
+): SuggestionTurnOutcome | undefined {
+  const db = getSqliteDatabase();
+  const rows = db.prepare(`SELECT payload_json FROM transcript_entries
+    WHERE transcript_id = ? AND seq > ? AND (role IS NULL OR role = 'custom')
+      AND json_extract(payload_json, '$.customType') = 'turn_outcome'
+    ORDER BY seq DESC LIMIT 4`).all(transcriptId, afterSeq) as Array<{ payload_json: string }>;
+  if (!rows.length) return undefined;
+
+  let matched: ReturnType<typeof parseTurnOutcome> = null;
+  for (const row of rows) {
+    try {
+      const parsedRow = JSON.parse(row.payload_json) as { data?: unknown };
+      const outcome = parseTurnOutcome(parsedRow.data);
+      if (!outcome) continue;
+      if (outcome.runId === sourceRunId) {
+        matched = outcome;
+        break;
+      }
+      if (!matched) matched = outcome;
+    } catch {
+      continue;
+    }
+  }
+  if (!matched) return undefined;
+
+  const changedFileCount = matched.changeSet?.files.length ?? 0;
+  const passedCheckCount = matched.evidence.filter(e => e.status === 'passed').length;
+  const failedChecks = matched.evidence
+    .filter(e => e.status === 'failed')
+    .map(e => e.label.replace(/[\r\n]+/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 60))
+    .filter(Boolean)
+    .slice(0, 3);
+
+  if (matched.status === 'succeeded' && changedFileCount === 0 && passedCheckCount === 0 && failedChecks.length === 0) {
+    return undefined;
+  }
+
+  return {
+    status: matched.status,
+    ...(changedFileCount > 0 ? { changedFileCount } : {}),
+    ...(passedCheckCount > 0 ? { passedCheckCount } : {}),
+    ...(failedChecks.length > 0 ? { failedChecks } : {}),
+  };
+}
 
 function readAuthorizedUserTendencies(
   config: Config | undefined,
@@ -225,8 +287,13 @@ export function readSuggestionSnapshot(
       if (message.role !== 'user' && message.role !== 'assistant') return [];
       const text = (typeof message.content === 'string' ? message.content : message.content
         .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')).trim();
+      if (!text) return [];
+      if (index === 0 && message.role === 'assistant') {
+        // Preserve more of the tail on the latest reply so next-step recommendations and open questions stay intact.
+        return [{ role: message.role, text: text.length > 1600 ? text.slice(0, 500) + '…' + text.slice(-1099) : text }];
+      }
       // Preserve final conclusions and questions at the end of long replies.
-      return text ? [{ role: message.role, text: text.length > 1600 ? text.slice(0, 800) + '…' + text.slice(-799) : text }] : [];
+      return [{ role: message.role, text: text.length > 1600 ? text.slice(0, 800) + '…' + text.slice(-799) : text }];
     });
     if (pair.length !== 2 || pair[0].role !== 'user' || pair[1].role !== 'assistant') {
       if (index === 0) return skip('missing_text');
@@ -236,6 +303,8 @@ export function readSuggestionSnapshot(
     messages.unshift(...pair);
     if (index === 0) transcriptCursor = answer.seq;
   }
+
+  const latestTurnOutcome = readLatestTurnOutcome(transcriptId, users[0]!.seq, last.run_id);
 
   const latestUserText = messages.findLast(message => message.role === 'user')?.text ?? '';
   const inferred = inferInteractionState(latestUserText);
@@ -266,6 +335,7 @@ export function readSuggestionSnapshot(
     timezone: resolveTimeZone(timeZone),
     lastTurnAtMs: Number.isFinite(last.updated_at_ms) && last.updated_at_ms > 0 ? last.updated_at_ms : Date.now(),
     messages,
+    ...(latestTurnOutcome ? { latestTurnOutcome } : {}),
     media: readSuggestionMedia(conversationId, transcriptId),
     interactionState,
     userTendencies,
@@ -276,5 +346,5 @@ export function readSuggestionSnapshot(
 
 export function suggestionSnapshotKey(snapshot: SuggestionSnapshot, locale: string, modelRef: string | undefined): string {
   const { replanEpoch: _replanEpoch, previousPhases: _previousPhases, ...base } = snapshot;
-  return createHash('sha256').update(JSON.stringify({ ...base, locale, modelRef, version: 7 })).digest('hex');
+  return createHash('sha256').update(JSON.stringify({ ...base, locale, modelRef, version: 8 })).digest('hex');
 }

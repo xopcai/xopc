@@ -8,7 +8,7 @@ import { TASK_RESULT_DELIVERY_TYPE, TaskResultDeliverySchema, WAN_VIDEO_MODEL_RE
 
 import { NextTurnSuggestionService } from '../service.js';
 import { readSuggestionSnapshot } from '../snapshot.js';
-import { parseSuggestionOutput, generateNextTurnSuggestion } from '../generator.js';
+import { isPassiveDeferralPrompt, parseSuggestionOutput, generateNextTurnSuggestion } from '../generator.js';
 import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../../config/schema.js';
 import { claimMusicJob, enqueueMusicJob, updateMusicJob } from '../../../music-generation/repository.js';
@@ -343,9 +343,88 @@ describe('next turn suggestions', () => {
     expect(messages.every(message => message.text.length <= 1600)).toBe(true);
   });
 
-  it('allows short Chinese actions and rejects filler or unsafe shapes', () => {
-    for (const prompt of ['继续', '实现吧', '展开说']) expect(parseSuggestionOutput(JSON.stringify({ prompt }))).toBe(prompt);
-    for (const prompt of ['好的', '谢谢', 'ok', 'a', '@someone', '/run']) expect(parseSuggestionOutput(JSON.stringify({ prompt }))).toBeNull();
+  it('allows short Chinese actions and rejects filler, passive deferrals, or unsafe shapes', () => {
+    for (const prompt of [
+      '继续',
+      '实现吧',
+      '展开说',
+      '排查并修复那 1 项失败的检查',
+      '我刚在界面上试了一下，方向键没生效，帮我查一下',
+      'Can you fix the failed check?',
+    ]) {
+      expect(parseSuggestionOutput(JSON.stringify({ prompt }))).toBe(prompt);
+    }
+    for (const prompt of [
+      '好的',
+      '谢谢',
+      'ok',
+      'a',
+      '@someone',
+      '/run',
+      '我手动在界面上试一下键盘交互，有问题再回来',
+      '我先自己测一下，有需要再找你',
+      '等我验证完再告诉你',
+      "I'll test it manually and come back if there's an issue",
+      'Let me check it myself and get back to you later',
+    ]) {
+      expect(parseSuggestionOutput(JSON.stringify({ prompt }))).toBeNull();
+    }
+    expect(isPassiveDeferralPrompt('我手动在界面上试一下键盘交互，有问题再回来')).toBe(true);
+    expect(isPassiveDeferralPrompt('帮我手动复现一下键盘交互问题')).toBe(false);
+  });
+
+  it('preserves latest reply tail and extracts safe turn outcome metadata without leaking diffs or commands', () => {
+    const runId = completed();
+    const longBody = '实现细节说明。'.repeat(260);
+    const assistantText = [
+      longBody,
+      '### 下一步建议',
+      '- 排查并修复 `type-check` 失败的 1 项检查',
+      '- 补充键盘导航的端到端测试',
+      '如果你需要，我可以先帮你把这 14 个文件的改动整理成提交说明。',
+    ].join('\n');
+    appendTranscriptEntry(conversationId, { role: 'user', content: '帮我完成键盘交互改造', timestamp: 10 });
+    appendTranscriptEntry(conversationId, { role: 'assistant', content: [{ type: 'text', text: assistantText }] } as never);
+    appendTranscriptEntry(conversationId, {
+      type: 'custom',
+      customType: 'turn_outcome',
+      timestamp: new Date().toISOString(),
+      data: {
+        version: 1,
+        outcomeId: 'out-1',
+        runId,
+        turnId: 'turn-1',
+        status: 'partial',
+        deliverables: [],
+        changeSet: {
+          changeSetId: 'cs-1',
+          files: [{ path: 'web/src/a.tsx', status: 'modified' }, { path: 'web/src/b.tsx', status: 'modified' }],
+          added: 42,
+          removed: 10,
+          diff: 'SECRET_DIFF_CONTENT',
+          environment: 'workspace',
+        },
+        evidence: [
+          { evidenceId: 'e1', kind: 'check', label: 'unit tests', status: 'passed', command: 'SECRET_CMD_1' },
+          { evidenceId: 'e2', kind: 'check', label: 'lint', status: 'passed', command: 'SECRET_CMD_2' },
+          { evidenceId: 'e3', kind: 'check', label: 'keyboard e2e check', status: 'failed', command: 'SECRET_CMD_3' },
+        ],
+        createdAt: new Date().toISOString(),
+      },
+    } as never);
+
+    const snapshot = readSuggestionSnapshot(conversationId)!;
+    const latestReply = snapshot.messages.at(-1)?.text ?? '';
+    expect(latestReply.length).toBeLessThanOrEqual(1600);
+    expect(latestReply).toContain('下一步建议');
+    expect(latestReply).toContain('补充键盘导航的端到端测试');
+    expect(snapshot.latestTurnOutcome).toEqual({
+      status: 'partial',
+      changedFileCount: 2,
+      passedCheckCount: 2,
+      failedChecks: ['keyboard e2e check'],
+    });
+    expect(JSON.stringify(snapshot)).not.toMatch(/SECRET_DIFF_CONTENT|SECRET_CMD_/);
   });
 
   it('regenerates from a delivered personal reply and discards the prediction made before it arrived', async () => {
