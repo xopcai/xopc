@@ -80,6 +80,8 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('POST', '/api/notes/note/ai/edit-other')).toBe('workspace.write');
     expect(requiredGatewayScope('GET', '/api/sessions/a')).toBe('sessions.read');
     expect(requiredGatewayScope('POST', '/api/sessions/a/inputs')).toBe('sessions.write');
+    expect(requiredGatewayScope('GET', '/api/sidebar/chat-list')).toBe('sessions.read');
+    expect(requiredGatewayScope('PUT', '/api/sidebar/layouts/projects')).toBe('sessions.write');
     expect(requiredGatewayScope('GET', '/api/chat-schedules')).toBe('sessions.read');
     expect(requiredGatewayScope('POST', '/api/chat-schedules')).toBe('gateway.admin');
     expect(requiredGatewayScope('GET', '/api/chat-schedules/extra')).toBe('gateway.admin');
