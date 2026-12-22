@@ -189,7 +189,6 @@ const initialGatewayUi: GatewayUi = {
 
 export function GatewaySettingsPanel() {
   const language = useLocaleStore((state) => state.language);
-  const zh = language === 'zh';
   const m = messages(language);
   const [searchParams] = useSearchParams();
   const rawTab = searchParams.get('tab');
@@ -203,15 +202,11 @@ export function GatewaySettingsPanel() {
   }
 
   const hasDesktopConnection = Boolean(typeof window !== 'undefined' && window.electronAPI?.gateway?.connection);
-  const subtitle = zh
-    ? '查看当前连接，管理网关的网络与安全设置。'
-    : 'View your current connection and manage the Gateway’s network and security settings.';
 
   return (
     <SettingsPageFrame gap="gap-6">
       <SettingsPageHeader
         title={m.settingsSections.gateway}
-        subtitle={subtitle}
         docsLink={docsGuidePageUrl(language, 'gateway')}
         docsLabel={m.gatewaySettings.docsLink}
       />

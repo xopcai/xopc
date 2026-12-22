@@ -79,11 +79,6 @@ function AgentDefaultsEditor({
     <SettingsPageFrame gap="gap-5" onBlurCapture={autosave.onBlurCapture}>
       <SettingsPageHeader
         title={messages(zh ? 'zh' : 'en').settingsSections['agent-defaults']}
-        subtitle={
-          zh
-            ? '所有智能体默认继承以下技能、工具权限与运行限制，也可在单个智能体中单独覆盖。'
-            : 'Inherited by every agent for skills, tool permissions, and runtime limits unless overridden per agent.'
-        }
         actions={(
           <AutosaveStatus status={autosave.status} error={autosave.error} />
         )}

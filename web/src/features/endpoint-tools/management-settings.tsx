@@ -155,7 +155,6 @@ export function EndpointToolsManagementSettings() {
     <SettingsPageFrame>
       <SettingsPageHeader
         title={copy.title}
-        subtitle={copy.subtitle}
         actions={(
           <>
             <RefreshButton className="size-9 shrink-0 p-0" label={copy.refresh} onClick={refresh} />

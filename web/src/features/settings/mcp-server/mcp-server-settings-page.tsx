@@ -15,7 +15,6 @@ export function McpServerSettingsPage() {
     <SettingsPageFrame gap="gap-6">
       <SettingsPageHeader
         title={m.settingsSections['mcp-server']}
-        subtitle={g.mcpServerTabHint}
         docsLink={docsGuidePageUrl(language, 'cli/mcp')}
         docsLabel={language === 'zh' ? 'MCP 文档' : 'MCP documentation'}
       />

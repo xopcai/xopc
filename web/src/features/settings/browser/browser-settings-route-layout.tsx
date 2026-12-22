@@ -25,7 +25,7 @@ export function BrowserSettingsRouteLayout(props: {
 
   const pageTitle = m.settingsSections[sectionId] ?? sectionId;
 
-  const header = <SettingsPageHeader title={pageTitle} aiSetup={aiSetup} subtitle={zh ? '连接浏览器，让 AI 帮你完成网页任务。' : 'Connect a browser and let AI help with web tasks.'}
+  const header = <SettingsPageHeader title={pageTitle} aiSetup={aiSetup}
     meta={vm.hasToken && vm.form ? <AutosaveStatus className="mt-2 max-w-full" status={vm.autosaveStatus} error={vm.error} /> : undefined} />;
 
   if (!vm.hasToken) {

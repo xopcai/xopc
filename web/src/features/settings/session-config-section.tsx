@@ -90,7 +90,7 @@ export function SessionConfigSection({ hasToken }: { hasToken: boolean }) {
 
   return (
     <SettingsFormSection onBlurCapture={autosave.onBlurCapture}>
-      <SettingsFormSectionHeader icon={Database} title={t.title} subtitle={t.hint} trailing={<AutosaveStatus status={autosave.status} error={autosave.error} />} />
+      <SettingsFormSectionHeader icon={Database} title={t.title} trailing={<AutosaveStatus status={autosave.status} error={autosave.error} />} />
       <div className="grid gap-4 sm:grid-cols-2">
         <SettingsAdvancedSection title={t.dmScope} summary={form.dmScope}>
           <div className="sm:col-span-2">
