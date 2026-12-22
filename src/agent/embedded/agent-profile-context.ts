@@ -51,7 +51,8 @@ export function createAgentProfileContextExtension(conversationId: string): Exte
         customType: AGENT_PROFILE_UPDATE_EVENT,
         content: JSON.stringify({ event: 'agent_configuration_updated', source: 'xopc-runtime',
           ...(changed ? { changedFields: changedFields.length ? changedFields : ['instructions'], updates } : {}),
-          scope: 'agent_defaults', current: projected }),
+          scope: 'agent_defaults', current: projected,
+          note: 'Saved agent defaults (not a user request or permission change); replace only changed fields.' }),
         display: false,
       };
     };

@@ -258,7 +258,7 @@ export class AgentManager implements AgentInstanceGateway {
   ): AgentCapabilityCatalogEntry[] {
     return resolveAgentCapabilityCatalog({
       registeredToolNames,
-      lazyToolNames: this.toolsFactory.getLazyCapabilityToolNames(),
+      lazyToolNames: [],
       deniedToolNames: instance ? [...instance.effectiveProfile.tools.denied] : [],
     });
   }
@@ -667,32 +667,15 @@ export class AgentManager implements AgentInstanceGateway {
     if (!inst) return run();
     if (inst.effectiveProfile.skillsAllowlist?.length === 0) return run();
 
-    const activatedTools = this.toolsFactory.createCapabilityTools(requested, {
-      disabledTools: inst.effectiveProfile.tools.denied,
-      toolAllowlist: inst.effectiveProfile.config.toolAllowlist,
-    });
-    const existingNames = new Set(inst.registeredToolNames);
-    const newTools = activatedTools.filter((tool) => !existingNames.has(tool.name));
-
-    const originalTools = inst.agent.state.tools as AgentTool<any, any>[];
-    const originalRegisteredToolNames = inst.registeredToolNames;
     const originalSystemPrompt = inst.agent.state.systemPrompt;
-    const nextRegisteredToolNames = [...originalRegisteredToolNames, ...newTools.map((tool) => tool.name)];
-
-    inst.agent.state.tools = newTools.length > 0
-      ? sortToolsForPromptCache([...originalTools, ...newTools])
-      : originalTools;
-    inst.registeredToolNames = nextRegisteredToolNames;
     replaceAgentSystemPrompt(inst.agent, this.buildSystemPromptForInstance(
       inst,
-      nextRegisteredToolNames,
+      inst.registeredToolNames,
       requested,
     ));
     try {
       return await run();
     } finally {
-      inst.agent.state.tools = originalTools;
-      inst.registeredToolNames = originalRegisteredToolNames;
       replaceAgentSystemPrompt(inst.agent, originalSystemPrompt);
     }
   }
@@ -735,7 +718,6 @@ export class AgentManager implements AgentInstanceGateway {
     );
     const buildOptions: SystemPromptBuildOptions = {
       workspaceOverride: resolvedWorkspacePath,
-      profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
       customInstructions: instance.effectiveProfile.customInstructions,
       agentProfile: instance.effectiveProfile.config.profile,
       skillAllowlist: instance.effectiveProfile.skillsAllowlist,
@@ -1254,7 +1236,6 @@ export class AgentManager implements AgentInstanceGateway {
       initialState: {
         systemPrompt: rt.systemPromptBuilder.build(contextFiles, {
           workspaceOverride: resolvedWorkspacePath,
-          profileMarkdownPathRoot: resolveAgentProfileDir(profile.agentId),
           customInstructions: profile.customInstructions,
           agentProfile: profile.config.profile,
           skillAllowlist: profile.skillsAllowlist,

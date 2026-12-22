@@ -59,6 +59,8 @@ export function createSessionStatusTool(): AgentTool {
     description:
       'Show a compact status card including the current timestamp (UTC + formatted local time). Useful when you need the current date/time without relying on the system prompt.',
     parameters: SessionStatusSchema,
+    supportsParallel: true,
+    idempotent: true,
     async execute(
       _toolCallId: string,
       params: any,

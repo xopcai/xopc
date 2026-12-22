@@ -373,7 +373,7 @@ describe('personal Agent identity', () => {
     expect(section).toContain('shared user profile');
     expect(section).toContain('Handle requests directly by default using your full standard capabilities');
     expect(section).toContain('delegate_task(command="submit")');
-    expect(section).toContain('set `requirements.requestedAgentId` directly when a specialist clearly fits the work');
+    expect(section).toContain('set `requirements.requestedAgentId` directly when a specialist clearly fits');
     expect(section).toContain('Concise conversational default');
     expect(section).toContain('publish_artifacts');
     expect(section).toContain('delegate_task(command="follow_up")');

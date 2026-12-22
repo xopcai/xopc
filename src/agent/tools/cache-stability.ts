@@ -1,7 +1,7 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 const TOOL_ORDER = new Map([
-  ['xopc_tool_search', 10],
+  ['tool_search', 10],
   ['xopc_tool_describe', 20],
   ['xopc_tool_execute', 30],
 ]);

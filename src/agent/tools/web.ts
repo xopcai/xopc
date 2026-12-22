@@ -116,7 +116,7 @@ export function createWebSearchTool(getConfig: () => Config | undefined): WebSea
   return {
     name: 'web_search',
     description: 'Search the web using authorized configured providers, academic arXiv search (topic="academic"), or region-aware HTML fallback. Supports timeRange, topic, depth, includeDomains, and excludeDomains filters. Research reuses recent successful queries; permission refusals are not bypassed.',
-    parameters: WebSearchSchema, label: '🔍 Web Search', supportsParallel: true,
+    parameters: WebSearchSchema, label: '🔍 Web Search', supportsParallel: true, idempotent: true,
     async execute(_id: string, params: WebSearchParams, signal?: AbortSignal): Promise<AgentToolResult<any>> {
       const cfg = resolveWebSearchConfig(getConfig()?.tools?.web);
       const registry = new SearchProviderRegistry(cfg);
@@ -334,6 +334,7 @@ export function createWebFetchTool(getConfigOrDeps: (() => Config | undefined) |
     parameters: WebFetchSchema,
     label: '🌐 Web Fetch',
     supportsParallel: true,
+    idempotent: true,
 
     async execute(
       toolCallId: string,

@@ -76,7 +76,7 @@ describe('Agent profile runtime context', () => {
       expect(sent.some(message => message.role === 'user' && JSON.stringify(message.content)
         .includes('agent_configuration_updated'))).toBe(true);
       expect(prompt).toContain('Write user-facing prose in the language of the current user request.');
-      expect(prompt).toContain('Only when neither the current nor any earlier user message has an identifiable language, fall back to the Agent primary language: French.');
+      expect(prompt).toContain('(fall back to French)');
       expect(prompt).not.toContain('Write all user-facing prose in French.');
       expect(prompt).toContain('<cwd>');
       expect(getCurrentTools(captured as never).map(tool => tool.name)).toContain('identity_probe');
@@ -93,7 +93,7 @@ describe('Agent profile runtime context', () => {
       const continued = JSON.stringify(captured);
       expect(continued).toContain(standingPreference);
       expect(continued).toContain(exception);
-      expect(getCurrentSystemPrompt(captured as never)).toContain('A single-turn exception does not erase that preference');
+      expect(getCurrentSystemPrompt(captured as never)).toContain('one-turn exceptions do not erase a standing preference');
       expect((captured as { role: string; content: unknown }[]).filter(message => message.role === 'custom')).toHaveLength(0);
       expect((captured as { content: unknown }[]).at(-1)).toMatchObject({ content: [{ type: 'text', text: '继续解释。' }] });
 

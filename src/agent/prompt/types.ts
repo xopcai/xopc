@@ -12,5 +12,3 @@ export type PromptRole = 'personal' | 'executor';
 
 /** Controls the generic silent-reply section. Channel-aware callers can set "none". */
 export type SilentReplyPromptMode = 'generic' | 'none';
-
-export type MemoryCitationsMode = 'on' | 'off' | 'source-only';

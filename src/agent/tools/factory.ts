@@ -58,6 +58,7 @@ import {
   createXopcUseTool,
   createXopcSettingsTool,
   createXopcAgentTool,
+  createXopcChatPreviewTool,
   createEmitA2uiSurfaceTool,
   createUpdateA2uiSurfaceTool,
   createMcpSetupTool,
@@ -111,7 +112,6 @@ import { createSkillsListTool, createSkillViewTool } from './skills-tools.js';
 import { createSkillManageTool } from './skill-manage-tool.js';
 import { createTextToSpeechTool } from './tts-tool.js';
 import { mergeTtsConfigFromAppConfig } from '../../voice/tts/merge-config.js';
-import { getAgentCapabilityToolNames } from '../capabilities/index.js';
 import { sortToolsForPromptCache } from './cache-stability.js';
 import {
   getSessionMetadata,
@@ -271,7 +271,7 @@ export class AgentToolsFactory {
     const registered = new Set(tools.map(tool => tool.name));
     const discoveryActivatable = !denied.has('xopc_tool_search')
       && (!candidate.toolAllowlist || candidate.toolAllowlist.includes('tool_search') || candidate.toolAllowlist.includes('xopc_tool_search'));
-    const activatable = new Set([...this.getLazyCapabilityToolNames(), ...TASK_EXECUTION_TOOL_IDS]
+    const activatable = new Set([...TASK_EXECUTION_TOOL_IDS]
       .filter(name => !denied.has(name) && (!candidate.toolAllowlist || candidate.toolAllowlist.includes(name))));
     if (discoveryActivatable && !denied.has('tool_search')) activatable.add('tool_search');
     const value = { candidate, registered, activatable };
@@ -372,6 +372,7 @@ export class AgentToolsFactory {
     if (disabled.has('xopc_use')) {
       disabled.add('xopc_settings');
       disabled.add('xopc_agent');
+      disabled.add('xopc_chat_preview');
     }
     const allowed = options?.toolAllowlist ? new Set(options.toolAllowlist) : undefined;
     if (allowed?.has('delegate_task')) allowed.add(DELEGATE_SUBAGENT_TOOL_ID);
@@ -766,6 +767,7 @@ export class AgentToolsFactory {
         ? [
             createXopcUseTool(productToolDeps),
             ...(this.deps.getSelfConfigService ? [createXopcSettingsTool(productToolDeps)] : []),
+            ...(this.deps.getChatPreviewService ? [createXopcChatPreviewTool(productToolDeps)] : []),
             createXopcAgentTool(productToolDeps),
             ...((options?.toolAllowlist?.includes('emit_a2ui_surface')
               || options?.toolAllowlist?.includes('update_a2ui_surface')
@@ -983,6 +985,7 @@ export class AgentToolsFactory {
       ...(activeNames.has('automation') ? ['automation' as const] : []),
       ...(activeNames.has('xopc_settings') ? ['settings' as const] : []),
       ...(activeNames.has('mcp_setup') ? ['mcp_setup' as const] : []),
+      ...(activeNames.has('xopc_chat_preview') ? ['chat_preview' as const] : []),
     ];
     const finalized = supersededModes.length > 0 && activeNames.has('xopc_use')
       ? filtered.map(tool => tool.name === 'xopc_use'
@@ -1007,25 +1010,6 @@ export class AgentToolsFactory {
       ...(restoreSecretRef ? { restoreSecretRef } : {}),
       getSecretConversationId,
     };
-  }
-
-  createCapabilityTools(
-    capabilityNames: readonly string[],
-    options?: Pick<CreateCoreToolsOptions, 'disabledTools' | 'toolAllowlist'>,
-  ): AgentTool<any, any>[] {
-    const disabled = options?.disabledTools;
-    const allowed = options?.toolAllowlist ? new Set(options.toolAllowlist) : undefined;
-    const raw: AgentTool<any, any>[] = [];
-    const toolNames = new Set<string>();
-    for (const toolName of getAgentCapabilityToolNames(capabilityNames)) {
-      if (disabled?.has(toolName) || (allowed && !allowed.has(toolName)) || toolNames.has(toolName)) continue;
-      toolNames.add(toolName);
-    }
-    return wrapToolsWithProtection(raw, this.executorConfigFor());
-  }
-
-  getLazyCapabilityToolNames(): string[] {
-    return [];
   }
 
   createAllTools(coreOptions?: CreateCoreToolsOptions): AgentTool<any, any>[] {

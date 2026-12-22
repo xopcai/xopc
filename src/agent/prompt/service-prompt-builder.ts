@@ -20,7 +20,6 @@ import type { SkillManager } from '../skills/skill-manager.js';
 import { buildSystemPrompt as buildBaseSystemPrompt } from './system-prompt.js';
 import { resolveSystemPromptBuildParams } from './system-prompt-params.js';
 import type { PromptMode, SilentReplyPromptMode } from './types.js';
-import type { ProviderSystemPromptContribution } from './contribution.js';
 import { resolveResponseLanguageForSession } from './response-language.js';
 import { mergeTtsConfigFromAppConfig } from '../../voice/tts/merge-config.js';
 import { buildTtsSystemPromptHint } from '../../voice/tts/directives.js';
@@ -34,7 +33,6 @@ const log = createLogger('SystemPromptBuilder');
 
 export interface SystemPromptBuildOptions {
   workspaceOverride?: string;
-  profileMarkdownPathRoot?: string;
   customInstructions?: string;
   agentProfile?: AgentProfile;
   skillPromptText?: string;
@@ -51,7 +49,6 @@ export interface SystemPromptBuildOptions {
   browserRuntimeContext?: string;
   activeProjectContext?: string;
   silentReplyPromptMode?: SilentReplyPromptMode;
-  promptContribution?: ProviderSystemPromptContribution;
 }
 
 export interface SystemPromptBuilderConfig {
@@ -120,7 +117,6 @@ export class SystemPromptBuilder {
       thinkingLevel: options.thinkingLevel,
       promptMode: options.promptMode,
       silentReplyPromptMode: options.silentReplyPromptMode,
-      promptContribution: options.promptContribution,
     });
 
     const basePrompt = buildBaseSystemPrompt(ws, {
@@ -129,7 +125,6 @@ export class SystemPromptBuilder {
       promptRole: resolved.promptRole,
       toolNames: resolved.toolNames,
       toolSummaries: resolved.toolSummaries,
-      memoryCitationsMode: resolved.memoryCitationsMode,
       includeMemorySection: resolved.includeMemorySection,
       userTimezone: resolved.userTimezone,
       runtime: resolved.runtimeInfo,
@@ -141,9 +136,6 @@ export class SystemPromptBuilder {
       browserRuntimeContext: options.browserRuntimeContext,
       activeProjectContext: resolved.activeProjectContext,
       silentReplyPromptMode: resolved.silentReplyPromptMode,
-      promptContribution: resolved.promptContribution,
-      includeProblemSolving: resolved.includeProblemSolving,
-      includeToneSection: resolved.includeToneSection,
       actionTrustLevel,
       responseLanguage,
       userLocale,
@@ -218,7 +210,6 @@ export class SystemPromptBuilder {
     contextFiles: EmbeddedContextFile[],
     options?: {
       workspaceOverride?: string;
-      profileMarkdownPathRoot?: string;
       registeredToolNames?: string[];
       conversationId?: string;
     },

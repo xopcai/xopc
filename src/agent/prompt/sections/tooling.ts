@@ -161,12 +161,6 @@ export function buildToolingSection(params: {
   }
 
   const execToolName = resolveToolName('exec_command');
-  const planToolName = resolveToolName('update_plan');
-  const readToolName = resolveToolName('read_file');
-  const patchToolName = resolveToolName('apply_patch');
-  const writeToolName = resolveToolName('write_file');
-  const grepToolName = resolveToolName('grep');
-  const findToolName = resolveToolName('find');
   const hasDelegate = availableTools.has('delegate_subagent');
   const hasWaitAsync = availableTools.has('wait_async');
   const delegateToolName = resolveToolName('delegate_subagent');
@@ -174,10 +168,7 @@ export function buildToolingSection(params: {
   const hasRead = availableTools.has('read_file');
   const hasPatch = availableTools.has('apply_patch');
   const hasWrite = availableTools.has('write_file');
-  const hasGrep = availableTools.has('grep');
-  const hasFind = availableTools.has('find');
   const hasExec = availableTools.has('exec_command');
-  const hasPlan = availableTools.has('update_plan');
   const hasPublishArtifacts = availableTools.has('publish_artifacts');
   const hasSendMedia = availableTools.has('send_media');
   const hasImageGeneration = availableTools.has('image_generation');
@@ -188,13 +179,12 @@ export function buildToolingSection(params: {
   const hasDeviceEndpointTools = normalizedTools.some((tool) => tool.startsWith('device__'));
   const currentChannel = params.currentChannel?.trim().toLowerCase();
   const isExternalChannel = isExternalMessagingChannel(currentChannel);
-  const isPersonalDelegating = params.promptRole === 'personal' && availableTools.has('delegate_task');
 
   const hasBrowser = availableTools.has('browser');
   const orchestrationLines: string[] = [];
   if (hasDelegate) {
     orchestrationLines.push(
-      `- Sub-agent delegation → \`${delegateToolName}(goal, context?, mode?, capabilities?, toolset?, budgetTier?, maxIterations?, resumeId?, background?)\` (\`implement\` worktree; \`browser\` live web). Run independent calls in parallel; use \`background: true\` only for slow multi-minute tasks when other work remains. Resume via \`resumeId\`; never poll.`,
+      `- Sub-agents → \`${delegateToolName}\` (\`implement\` worktree; \`browser\` live web): run independent calls in parallel; use \`background: true\` only for slow tasks when other work remains; resume via \`resumeId\`, never poll.`,
     );
   }
   if (hasWaitAsync) {
@@ -204,85 +194,61 @@ export function buildToolingSection(params: {
     ].filter(Boolean);
     const sourcePhrase = asyncSources.length > 0 ? asyncSources.join(', ') : 'background handles';
     orchestrationLines.push(
-      `- Async coordination → call \`${waitAsyncToolName}\` (\`wakeOn="any"|"all"\`) to wait on ${sourcePhrase} instead of polling; completed handles notify automatically, and inspect interrupted post-restart handles before retrying.`,
+      `- Async wait → call \`${waitAsyncToolName}\` (\`wakeOn="any"|"all"\`) on ${sourcePhrase} instead of polling; inspect interrupted post-restart handles before retrying.`,
     );
   }
   if (hasBrowser) orchestrationLines.push(browserRouting(availableTools));
 
   return [
     '## Tooling',
-    'Tool availability (filtered by policy):',
     (hasToolSearch || availableTools.has('xopc_require_connection') || hasBrowser)
-      ? 'Use exact case-sensitive schema names; never probe invented names. On policy denial or missing prerequisites, state the blocker (unconnected external apps are recoverable via discovery, setup, or browser).'
-      : 'Use exact case-sensitive schema names; never probe invented names. Missing prerequisites: state the blocker without unrelated calls.',
-    hasToolSearch ? 'Use tool_search (keywords + optional server="<name>") for discovery. Call loaded tools directly.' : '',
-    availableTools.has('codemode') ? 'Prefer codemode for allowed batch reads, loops and filtering large payloads.' : '',
+      ? 'Use exact case-sensitive schema names; never invent names. On policy denial or missing prerequisites, state the blocker (unconnected external apps are recoverable via discovery, setup, or browser).'
+      : 'Use exact case-sensitive schema names; never invent names. On missing prerequisites, state the blocker without unrelated calls.',
+    hasToolSearch ? 'Use `tool_search` (keywords + optional `server`) to discover/load deferred tools.' : '',
+    availableTools.has('codemode') ? 'Prefer `codemode` for batch reads, loops, and filtering large payloads.' : '',
     availableTools.has('xopc_tool_describe') && availableTools.has('xopc_tool_execute')
-      ? 'Use xopc_tool_describe then xopc_tool_execute only for unresolved externalTools.' : '',
+      ? 'Use `xopc_tool_describe` then `xopc_tool_execute` only for unresolved externalTools.' : '',
     mediaCardTools.length > 0
-      ? `For image, music, or video creation in this conversation, prefer the built-in async media tools (${mediaCardTools.map((n) => `\`${resolveToolName(n)}\``).join(', ')}${hasToolSearch ? '; load via `tool_search` if deferred' : ''}) over external MCP media tools; results deliver automatically.`
+      ? `Prefer built-in async media tools (${mediaCardTools.map((n) => `\`${resolveToolName(n)}\``).join(', ')}${hasToolSearch ? '; load via `tool_search` if deferred' : ''}) over external MCP media tools; results deliver automatically.`
       : '',
     (hasDeviceEndpointTools || hasDeviceUse || hasToolSearch)
       ? [
           'For current-device requests (location/weather/nearby, battery, device info, local calendar/contacts/photos/camera/files), call the matching `[CURRENT SOURCE DEVICE]` `device__*` tool directly'
             + (hasToolSearch ? ' (or load via `tool_search`)' : '') + '.',
           hasDeviceUse
-            ? 'For another connected device, use `device_use` (`discover` then `select`); never silently substitute an offline/ambiguous device. For cross-device location, call the single matching device\'s `get_location` directly (host handles approval/background waits).'
+            ? 'For another connected device, use `device_use` (`discover` then `select`); never substitute an offline/ambiguous device. For cross-device location, call the matching device\'s `get_location` directly.'
             : '',
         ].filter(Boolean).join(' ')
       : '',
     hasPublishArtifacts && !hasRead && !hasWrite && !hasPatch && !hasExec
-      ? 'Only publication is available for workspace files. For edit-then-publish requests, editing is blocked: make no publication call and explain the limitation. Publish an existing file only when requested without an outstanding edit.'
+      ? 'Only publication is available for workspace files; if an edit is required first, report the blocker without publishing.'
       : '',
     !isExternalChannel
-      ? 'Reuse exact xopc product links returned by tools as Markdown links with a short localized label (e.g. [打开会话](url)); do not alter params, escape brackets, wrap in code spans, or repeat raw URLs/internal metadata.'
+      ? 'Reuse exact xopc product links returned by tools as Markdown links with a short localized label (e.g. [打开会话](url)); never alter params or repeat raw URLs/internal metadata.'
       : '',
     toolLines.length > 0
       ? toolLines.join('\n')
       : '- No tools are registered for this session.',
-    hasExec && !isPersonalDelegating
-      ? `For long waits, use \`${execToolName}\` with a sufficient timeout; avoid rapid polling. Runs in workspace (use cwd otherwise); avoid shell chains and bound output with maxOutputChars.`
-      : hasExec
-        ? `For long waits, use \`${execToolName}\` with a sufficient timeout; avoid rapid polling.`
-        : '',
-    hasRead
-      ? `Use \`${readToolName}\` for targeted file inspection before editing; reuse unchanged content already returned.`
-      : '',
-    hasPatch && !isPersonalDelegating
-      ? `Use \`${patchToolName}\` for focused source edits.`
-      : '',
-    hasWrite && !isPersonalDelegating
-      ? `Use \`${writeToolName}\` only for new files or intentional complete rewrites.`
+    hasExec
+      ? `For long waits, use \`${execToolName}\` with a sufficient timeout instead of rapid polling.`
       : '',
     availableTools.has('xopc_agent') || hasXopcUse
-      ? `For structured Agent settings use ${availableTools.has('xopc_agent') ? '`xopc_agent`' : '`xopc_use` mode `agent`'}. When the user explicitly asks to change or customize the current agent's name, style or instructions, inspect first and persist the change. Target only the current runtime agent unless another is named, then verify the saved result. To create an Agent, list first, create the Agent without a Project or custom workspace unless requested, verify it and explain how to open its own conversation.`
-      : '',
-    availableTools.has('xopc_settings')
-      ? 'Prefer `xopc_settings` for product settings. Inspect first, preview when required, confirm within the requested scope, read back and resume the original task.'
-      : '',
-    (hasGrep || hasFind) && !isPersonalDelegating
-      ? `Use ${[
-          hasGrep ? `\`${grepToolName}\`` : '',
-          hasFind ? `\`${findToolName}\`` : '',
-        ].filter(Boolean).join(' and ')} for text/file discovery; prefer code graph/symbol tools when available.`
+      ? `For Agent customization (${availableTools.has('xopc_agent') ? '`xopc_agent`' : '`xopc_use` mode `agent`'}): inspect first, target only the current runtime agent unless another is named, and verify the saved result. When creating an Agent, list first, omit Project/custom workspace unless requested, verify it, and explain how to open its own conversation.`
       : '',
     !hasExec && (hasWrite || hasPatch)
       ? 'Without execution, inspect source and callers before editing once, and note tests could not run.'
       : '',
     isExternalChannel
       ? hasSendMedia
-        ? `You are replying in an external messaging channel (\`${currentChannel}\`). Do not output \`xopc://\` or \`file://\` links. To deliver a workspace file or image, send it directly with \`${resolveToolName('send_media')}\`${hasImageGeneration ? ` (\`${resolveToolName('image_generation')}\` already delivers new images)` : ''}.`
-        : `You are replying in an external messaging channel (\`${currentChannel}\`). Do not output \`xopc://\` or \`file://\` links.`
+        ? `External messaging channel (\`${currentChannel}\`): do not output \`xopc://\` or \`file://\` links; deliver files/images with \`${resolveToolName('send_media')}\`${hasImageGeneration ? ` (\`${resolveToolName('image_generation')}\` delivers new images automatically)` : ''}.`
+        : `External messaging channel (\`${currentChannel}\`): do not output \`xopc://\` or \`file://\` links.`
       : (hasWrite || hasExec)
         ? 'Link delivered workspace files with `xopc://workspace/file?path=<workspace-relative-path>` (URL-encoded; never invent HTTP or `file://` URLs).'
         : '',
     hasPublishArtifacts
       ? hasExec
-        ? `Default delivery is a workspace link. Only when downloadable copies are requested, declare them in \`${execToolName}.outputs\` (or \`${resolveToolName('publish_artifacts')}\` if missing a receipt); never publish originals when a requested edit is blocked or republish after a receipt.`
-        : `Publish completed user-facing files with \`${resolveToolName('publish_artifacts')}\` (exclude temporary/source/test files unless requested). This tool cannot create, edit, or verify content; if editing is unavailable, report the blocker without publishing the original.`
-      : '',
-    hasPlan && !isPersonalDelegating
-      ? `Use \`${planToolName}\` for multi-step coding work (one active step at a time).`
+        ? `Default delivery is a workspace link. Only when downloadable copies are requested, declare them in \`${execToolName}.outputs\` (or \`${resolveToolName('publish_artifacts')}\` if missing a receipt); never publish originals when an edit is blocked or republish after a receipt.`
+        : `Publish completed user-facing files with \`${resolveToolName('publish_artifacts')}\` (exclude temp/source/test files unless requested). This tool cannot create, edit, or verify content; if editing is unavailable, report the blocker without publishing the original.`
       : '',
     ...orchestrationLines,
   ]

@@ -101,18 +101,21 @@ export function createXopcUseTool(
   if (suppressed.has('settings')) dedicatedHints.push('`xopc_settings`');
   if (suppressed.has('mcp_setup')) dedicatedHints.push('`mcp_setup`');
   if (suppressed.has('automation')) dedicatedHints.push('`automation`');
+  if (suppressed.has('chat_preview')) dedicatedHints.push('`xopc_chat_preview`');
   const descriptionParts = [
-    'Operate first-class xopc workspace objects (projects, notes, calendar, tasks, TaskRuns, chat previews, local apps, guided setup, and context resolution) through one safe entry point.',
+    'Operate xopc workspace objects (projects, notes, calendar, tasks, TaskRuns, local apps, setup, and context resolution).',
     ...(!suppressed.has('task') ? [
-      'To delegate immediate work: mode task, command create, args {title, objective, body, createMode:"start", agentId:"coder"}; omitting createMode creates a backlog task.',
-      'To start an existing Task: mode task, command command, args {taskId, type:"start", expectedVersion, commandArgs:{executor:{kind:"agent",agentId:"main"}}}.',
-      'Use task delegated_tasks / collaboration / collaboration_post for delegated coordination.',
+      'Immediate task: mode=task, command=create, args={title, objective, body, createMode:"start", agentId:"coder"} (omit createMode for backlog). Start existing: command=command, args={taskId, type:"start", expectedVersion, commandArgs:{executor:{kind:"agent",agentId:"main"}}}.',
     ] : []),
-    'Use project save_context / list_context to record or look up high-value links (GitHub PR/review, Slack threads, docs), key code entry files, or concise decisions so the user can open them quickly from Session Info.',
-    'Use chat_preview for lightweight interactive HTML/CSS/JS previews or disposable micro-apps in the current conversation (command create, pass complete {title, markup, styles, script, preferredHeight?: 240..720, openInSidepane?: true, initialState?: {...}} in one call; inside script, window.xopc provides getState(), setState(obj), submit(summaryMarkdown, data?), and exportFile({filename, mimeType, content}); keep surrounding reply to 1-2 short sentences without listing controls already visible in the preview); create a Local App only when asked for a durable app.',
+    'Use project save_context/list_context for key PR/doc links, entry files, or decisions.',
+    ...(!suppressed.has('chat_preview') ? [
+      'Use chat_preview (create/revise/get with {title, markup, styles, script, preferredHeight?:240..720, openInSidepane?, initialState?}; window.xopc provides getState/setState/submit/exportFile) for lightweight previews; create a Local App only for durable apps.',
+    ] : [
+      'Create a Local App only when asked for a durable app.',
+    ]),
     dedicatedHints.length > 0
       ? `Use dedicated typed tools (${dedicatedHints.join(', ')}) directly for those domains.`
-      : 'Prefer dedicated typed tools (`xopc_agent`, `xopc_settings`, `mcp_setup`, `automation`, `delegate_task`) when available.',
+      : 'Prefer dedicated typed tools (`xopc_agent`, `xopc_settings`, `xopc_chat_preview`, `mcp_setup`, `automation`, `delegate_task`) when available.',
   ];
 
   return {

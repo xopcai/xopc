@@ -57,22 +57,27 @@ export function inferInteractionState(message: string): InteractionStateSignal {
 }
 
 export function buildInteractionStatePrompt(signal: InteractionStateSignal): string {
+  // Suppress low-confidence heuristic guesses so routine turns stay clean;
+  // only inject when repair is needed or the user stated an explicit support need.
+  if (signal.repairStatus !== 'needed' && (signal.source !== 'explicit' || signal.supportNeed === 'unknown')) {
+    return '';
+  }
   const guidance: Record<SupportNeed, string> = {
     listen: 'Prioritize listening and acknowledgment. Do not rush into advice or an action list.',
     clarify: 'Help the user organize the situation with one focused question at a time.',
     advise: 'Offer a clear recommendation with concise reasoning and practical options.',
     act: 'Prioritize execution, state the intended task, and verify the result. Care must support progress, not replace it.',
-    unknown: 'Do not assume the support needed. If it matters, ask one concise question.',
+    unknown: '',
   };
-  const lines = ['## Current interaction state', guidance[signal.supportNeed]];
-  if (signal.emotionHypothesis) {
-    lines.push(`Possible current emotion: ${signal.emotionHypothesis} (confidence ${signal.confidence.toFixed(2)}). Treat this only as a hypothesis.`);
-    if (signal.supportNeed === 'act') {
-      lines.push('Acknowledge the pressure in one natural sentence, then continue doing the work without making the user manage your feelings.');
-    }
+  const lines = ['## Current interaction state'];
+  if (guidance[signal.supportNeed]) {
+    lines.push(guidance[signal.supportNeed]);
+  }
+  if (signal.emotionHypothesis && signal.supportNeed === 'act') {
+    lines.push('Acknowledge the pressure in one natural sentence, then continue doing the work without making the user manage your feelings.');
   }
   if (signal.repairStatus === 'needed') {
     lines.push('Relationship repair is needed: briefly acknowledge the specific mismatch, do not defend yourself, adjust immediately, and ask at most one concise question.');
   }
-  return lines.join('\n\n');
+  return lines.length > 1 ? lines.join('\n\n') : '';
 }

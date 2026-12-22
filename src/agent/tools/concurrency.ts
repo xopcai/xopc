@@ -2,13 +2,17 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
-import { getToolMetadata } from './metadata.js';
+import { getToolMetadata, type XopcToolMetadata } from './metadata.js';
 
 export type ToolLockMode = 'none' | 'exclusive';
 
 export function resolveToolLockMode(tool: AgentTool<any, any>): ToolLockMode {
   const meta = getToolMetadata(tool);
   if (meta.supportsParallel && !meta.mutatesWorkspace && meta.mutationScope === 'none') {
+    return 'none';
+  }
+  const explicitLock = (tool as XopcToolMetadata).requiresExclusiveWorkspaceLock;
+  if (explicitLock === false && meta.mutationScope === 'external') {
     return 'none';
   }
   return 'exclusive';

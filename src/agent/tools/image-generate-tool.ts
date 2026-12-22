@@ -30,60 +30,37 @@ import type {
 import { applyImageGenerationModelConfigDefaults } from '../image/image-helpers.js';
 import type { ToolModelConfig } from '../image/tool-model-config.js';
 import { buildOutboundMediaMetadata, persistToolMedia } from './tool-media.js';
+import {
+  buildSharedImageGenerationProperties,
+  IMAGE_BACKGROUNDS,
+  IMAGE_OUTPUT_FORMATS,
+  IMAGE_QUALITIES,
+  IMAGE_RESOLUTIONS,
+} from './image-generation-contract.js';
 import { isExternalMessagingChannel } from '../../channels/internal-outbound.js';
 import { buildCapabilityPlansForConfig } from '../../capabilities/readiness/index.js';
 import type { MessageBus } from '../../infra/bus/index.js';
 
 const DEFAULT_COUNT = 1;
 const MAX_COUNT = 9;
-const ALLOWED_QUALITIES: ImageGenerationQuality[] = ['low', 'medium', 'high', 'xhigh', 'max', 'auto'];
-const ALLOWED_OUTPUT_FORMATS: ImageGenerationOutputFormat[] = ['png', 'jpeg', 'webp'];
-const ALLOWED_BACKGROUNDS: ImageGenerationBackground[] = ['transparent', 'opaque', 'auto'];
-const ALLOWED_RESOLUTIONS: ImageGenerationResolution[] = ['1K', '2K', '4K'];
+const ALLOWED_QUALITIES: ImageGenerationQuality[] = [...IMAGE_QUALITIES];
+const ALLOWED_OUTPUT_FORMATS: ImageGenerationOutputFormat[] = [...IMAGE_OUTPUT_FORMATS];
+const ALLOWED_BACKGROUNDS: ImageGenerationBackground[] = [...IMAGE_BACKGROUNDS];
+const ALLOWED_RESOLUTIONS: ImageGenerationResolution[] = [...IMAGE_RESOLUTIONS];
 
 const ImageGenerateToolSchema = Type.Object({
-  action: Type.Optional(
-    Type.String({
-      description: 'Optional: "generate" (default) or "list" available image-generation providers.',
-    }),
-  ),
-  prompt: Type.Optional(Type.String({ description: 'Image generation prompt.' })),
-  model: Type.Optional(
-    Type.String({
-      description:
-        'Optional provider/model override, e.g. openai/gpt-image-2.5-flare / dashscope/wan2.7-image-pro / minimax/image-01.',
-    }),
-  ),
+  action: Type.Optional(Type.Union([Type.Literal('generate'), Type.Literal('list')])),
+  ...buildSharedImageGenerationProperties(MAX_COUNT),
+  model: Type.Optional(Type.String({ description: 'Optional provider/model override.' })),
   filename: Type.Optional(Type.String({ description: 'Optional basename hint for saved files.' })),
-  size: Type.Optional(Type.String({ description: 'Optional pixel size, e.g. 1024x1024.' })),
-  aspectRatio: Type.Optional(
-    Type.String({ description: 'Optional aspect ratio, e.g. 16:9 / 9:16 / 1:1.' }),
-  ),
-  resolution: Type.Optional(
-    Type.String({
-      description: 'Optional resolution tier: 1K / 2K / 4K (provider-dependent).',
-    }),
-  ),
-  count: Type.Optional(
-    Type.Number({ minimum: 1, maximum: MAX_COUNT, description: `Number of images (1–${MAX_COUNT}).` }),
-  ),
-  quality: Type.Optional(
-    Type.String({ description: 'Optional quality: low / medium / high / xhigh / max / auto.' }),
-  ),
-  outputFormat: Type.Optional(
-    Type.String({ description: 'Optional output format: png / jpeg / webp.' }),
-  ),
-  background: Type.Optional(
-    Type.String({ description: 'Optional background: transparent / opaque / auto.' }),
-  ),
+  size: Type.Optional(Type.String({ description: 'Optional pixel size (e.g. 1024x1024).' })),
+  imageUri: Type.Optional(Type.String({ description: 'Reference workspace path or data:image/... URL for editing.' })),
   inputImages: Type.Optional(
     Type.Array(
       Type.Object({
-        source: Type.String({
-          description: 'Workspace-relative file path or `data:image/...;base64,...` URL.',
-        }),
+        source: Type.String({ description: 'Workspace-relative path or data:image/... URL.' }),
       }),
-      { description: 'Reference images for edit mode (provider must support edit).' },
+      { description: 'Reference images for edit mode.' },
     ),
   ),
   providerOptions: Type.Optional(
@@ -301,7 +278,7 @@ export function createImageGenerateTool(options: {
     name: 'image_generation',
     label: 'Image Generation',
     description:
-      `Generate and attach images with the configured image-generation model (${primaryRef}). ${capabilities ? `Configured model capabilities: ${JSON.stringify(capabilities)}. ` : ''}Omit optional image parameters unless needed. Keep the configured model unless the user asks for another provider/model. Use action="list" to see providers. Also saves files under workspace/media/generated/. Do not call send_media for generated images.`,
+      `Generate/edit images with ${primaryRef}${capabilities ? ` (${JSON.stringify(capabilities)})` : ''}. Omit optional params unless needed; use action="list" to inspect providers. Saves under workspace/media/generated/ and attaches automatically—do not call send_media.`,
     parameters: ImageGenerateToolSchema,
     async execute(
       _toolCallId: string,
@@ -353,9 +330,14 @@ export function createImageGenerateTool(options: {
 
       let inputImages: ImageGenerationSourceImage[] = [];
       try {
+        const imageUri = readStringParam(params, 'imageUri');
+        const sources = [
+          ...((params.inputImages as Array<{ source: string }>) ?? []),
+          ...(imageUri ? [{ source: imageUri }] : []),
+        ];
         inputImages = await loadInputImages({
           workspace: options.workspace,
-          sources: (params.inputImages as Array<{ source: string }>) ?? [],
+          sources,
         });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);

@@ -47,7 +47,7 @@ describe('prompt tool capability boundaries', () => {
 
   it('chooses proportionate verification without requiring scripts for prose', () => {
     const prompt = buildSystemPrompt('/ws', { toolNames: ['read_file', 'write_file', 'exec_command'] });
-    expect(prompt).toContain('tests for executable behavior, content or layout inspection for documents');
+    expect(prompt).toContain('use tests for executable behavior and content/layout inspection for documents');
     expect(prompt).toContain('do not create assertion scripts for simple prose edits');
     expect(prompt).not.toContain('verify.test.cjs');
     expect(prompt).not.toContain('run the smallest meaningful assertion test');
@@ -68,8 +68,8 @@ describe('prompt tool capability boundaries', () => {
       runtime: { channel: 'dingtalk' },
       channels: ['dingtalk', 'webchat'],
     });
-    expect(external).toContain('external messaging channel (`dingtalk`)');
-    expect(external).toContain('send it directly with `send_media`');
+    expect(external).toContain('External messaging channel (`dingtalk`)');
+    expect(external).toContain('deliver files/images with `send_media`');
     expect(external).not.toContain('xopc://workspace/file?path=');
 
     const webchat = buildSystemPrompt('/ws', {
@@ -88,7 +88,7 @@ describe('prompt tool capability boundaries', () => {
     const withAsync = buildSystemPrompt('/ws', {
       toolNames: ['read_file', 'exec_command', 'delegate_subagent', 'wait_async'],
     });
-    expect(withAsync).toContain('Run independent calls in parallel');
+    expect(withAsync).toContain('run independent calls in parallel');
     expect(withAsync).toContain('`background: true`');
     expect(withAsync).toContain('call `wait_async`');
     expect(withAsync).toContain('`wakeOn="any"|"all"`');

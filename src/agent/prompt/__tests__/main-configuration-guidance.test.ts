@@ -12,7 +12,7 @@ const builder = () => new SystemPromptBuilder({
 
 describe('Tool-gated conversational configuration guidance', () => {
   it('ships core safeguards without referring to tool_manual', () => {
-    expect(conversationalConfigurationGuide).toContain('agent patch_profile');
+    expect(conversationalConfigurationGuide).toContain('patch_profile');
     expect(conversationalConfigurationGuide).not.toContain('tool_manual');
   });
 
@@ -37,7 +37,7 @@ describe('Tool-gated conversational configuration guidance', () => {
 
   it('keeps core safeguards without referring to an unavailable manual tool', () => {
     const prompt = builder().build([], { agentId: 'coder', registeredToolNames: ['xopc_use'] });
-    expect(prompt).toContain('agent patch_profile');
+    expect(prompt).toContain('patch_profile');
     expect(prompt).toContain('Never bypass a denial');
     expect(prompt).not.toContain('tool_manual');
   });

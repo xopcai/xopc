@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createXopcAgentTool, createXopcSettingsTool } from '../xopc-typed-tools.js';
+import { createXopcAgentTool, createXopcChatPreviewTool, createXopcSettingsTool } from '../xopc-typed-tools.js';
 import { errorText } from '../xopc-use-shared.js';
 
 it('typed rollback preview cannot mutate settings', async () => {
@@ -52,5 +52,23 @@ describe('typed xopc product tools', () => {
     const cmdErr = errorText('Unknown command: bogus', { mode: 'settings', command: 'bogus', dryRun: false });
     const cmdText = (cmdErr.content[0] as { text: string }).text;
     expect(cmdText).toContain('Valid commands for mode "settings"');
+  });
+
+  it('routes xopc_chat_preview create directly with typed parameters', async () => {
+    const create = vi.fn().mockReturnValue({ preview: { id: 'cp-1' }, revision: { sourceHash: 'abc' } });
+    const tool = createXopcChatPreviewTool({
+      getCurrentConversationId: () => 'conv-1',
+      getChatPreviewService: () => ({ create } as never),
+    });
+
+    const result = await tool.execute(
+      'call-preview',
+      { command: 'create', title: 'Demo', markup: '<div>Hi</div>', styles: 'div{}', script: '' },
+      new AbortController().signal,
+      undefined,
+    );
+    expect(create).toHaveBeenCalledWith('conv-1', expect.objectContaining({ title: 'Demo', markup: '<div>Hi</div>' }));
+    const text = result.content.map(c => ('text' in c ? c.text : '')).join('\n');
+    expect(text).toContain('cp-1');
   });
 });

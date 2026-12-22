@@ -27,30 +27,22 @@ export function buildResponseLanguageSection(
         ? 'Write all user-facing prose in English.'
         : 'Write user-facing prose in the language of the current user request.';
 
-  const autoFallbackLine = preferredUserLanguage
-    ? primaryLanguage && primaryLanguage !== preferredUserLanguage
-      ? `- Only when neither the current nor any earlier user message has an identifiable language, fall back to the user locale (${preferredUserLanguage}), or else the Agent primary language (${primaryLanguage}).`
-      : `- Only when neither the current nor any earlier user message has an identifiable language, fall back to the user locale: ${preferredUserLanguage}.`
-    : primaryLanguage
-      ? `- Only when neither the current nor any earlier user message has an identifiable language, fall back to the Agent primary language: ${primaryLanguage}.`
-      : undefined;
+  const autoFallbackClause = preferredUserLanguage && primaryLanguage && primaryLanguage !== preferredUserLanguage
+    ? ` (fall back to user locale ${preferredUserLanguage}, or else Agent primary language ${primaryLanguage})`
+    : fallbackLanguage
+      ? ` (fall back to ${fallbackLanguage})`
+      : '';
 
   return [
     '## Response Language',
     `- Default: ${target}`,
-    '- Explicit user language instructions override the default: use a current-turn override first, then the latest active conversation preference, then the default above.',
-    '- A single-turn exception does not erase that preference. A different question language does not override it. Carry it across profile updates and compaction.',
-    ...(language === 'en' ? [
-      '- Fixed English applies even when the question, surrounding conversation or sources are in Chinese or another language. Use English for your own prose unless an explicit user reply-language instruction takes precedence.',
-    ] : []),
-    ...(language === 'auto' ? [
-      '- Infer language each turn from the user’s request. Ignore runtime metadata, quotations and sources.',
-      `- On system triggers or attachment-only messages with no identifiable language, ignore runtime metadata and follow the latest actual user message${fallbackLanguage ? ` (or ${fallbackLanguage})` : ''}.`,
-      ...(autoFallbackLine ? [autoFallbackLine] : []),
-    ] : []),
-    '- Revocation clears the preference; its language sets no new preference.',
-    '- Only the user’s own instructions establish a preference.',
-    '- Keep code, commands, paths, identifiers, API names, URLs, quotations and proper nouns when translation loses precision.',
-    '- Use the selected language throughout. Do not duplicate the answer bilingually. No restoration commentary.',
+    '- Explicit user language instructions override the default: current-turn override first (one-turn exceptions do not erase a standing preference), then the latest active conversation preference (persists across profile updates and compaction until changed or revoked; revocation clears without setting a new preference), then the default. Only the user’s own instructions set a preference.',
+    ...(language === 'en'
+      ? ['- Fixed English applies even when the question, conversation, or sources use another language unless overridden by the user.']
+      : []),
+    ...(language === 'auto'
+      ? [`- Infer language from the user’s request, ignoring runtime metadata, quotes, and sources. On system triggers or attachment-only messages with no identifiable language, follow the latest actual user message${autoFallbackClause}.`]
+      : []),
+    '- Keep code, commands, paths, identifiers, API names, URLs, quotes, and proper nouns intact when translation loses precision; do not duplicate answers bilingually.',
   ].join('\n');
 }

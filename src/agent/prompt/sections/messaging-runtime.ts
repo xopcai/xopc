@@ -1,5 +1,7 @@
 import { NO_REPLY } from '../../messaging/no-reply.js';
 
+const LOCAL_ONLY_CHANNELS = new Set(['webchat', 'cli']);
+
 export function buildMessagingSection(params: {
   channels: string[];
   isMinimal: boolean;
@@ -8,16 +10,22 @@ export function buildMessagingSection(params: {
   if (params.isMinimal || params.channels.length === 0) {
     return '';
   }
+  const hasExternalChannel = params.channels.some(
+    (channel) => !LOCAL_ONLY_CHANNELS.has(channel.trim().toLowerCase()),
+  );
+  // Skip routing boilerplate on local-only sessions with no outbound messaging tool.
+  if (!params.hasSendMessage && !hasExternalChannel) {
+    return '';
+  }
   const channelList = params.channels.join(', ');
   const messageToolLine = params.hasSendMessage
-    ? `- Use \`send_message\` for proactive sends + channel actions; provide \`channel\` (and \`chat_id\` when targeting a specific peer, or omit \`chat_id\` in an authorized owner conversation to use the channel's single default recipient)`
-    : '- Outbound messaging tools are not available in this session';
+    ? `- Use \`send_message\` for proactive/cross-channel sends (\`channel\`, plus \`chat_id\` unless using the channel's single default recipient). After replying to the current conversation via \`send_message\`, output only ${NO_REPLY}; for cross-channel sends, confirm the outcome here.`
+    : '- Outbound messaging tools are not available in this session.';
 
   return [
     '## Messaging',
-    `- Reply in current session → automatically routes to the source channel (${channelList})`,
+    `- Replies in this session route to the source channel (${channelList}).`,
     messageToolLine,
-    ...(params.hasSendMessage ? [`- After delivering your reply to the current conversation with \`send_message\`, respond only ${NO_REPLY} to avoid duplicates. For a cross-channel send, confirm the outcome in the current conversation.`] : []),
   ].join('\n');
 }
 
@@ -31,9 +39,7 @@ export function buildSilentRepliesSection(params: {
   }
   return [
     '## Silent Replies',
-    `Use ${NO_REPLY} only for background or system events needing no update${params.hasSendMessage ? ', or after delivering the reply with send_message' : ''}.`,
-    'Always answer a direct message from a person, even if brief, unclear, repeated, or a test. Profile updates/tool results do not cancel it.',
-    `The marker must be the entire message, without Markdown or other text.`,
+    `Reply with only ${NO_REPLY} (exact token, no Markdown/extra text) solely for background/system events needing no update${params.hasSendMessage ? ', or after already delivering the reply via `send_message`' : ''}. Always answer direct messages from a person, even if brief, unclear, repeated, or a test.`,
   ].join('\n');
 }
 
@@ -46,7 +52,7 @@ export function buildOutputDirectivesSection(isMinimal: boolean, toolNames: stri
   }
   return [
     '## Assistant Output Directives',
-    hasFiles ? 'Deliver attachments through available artifact or messaging tools using confirmed references. MEDIA:<path-or-url> and host paths do not publish files.' : '',
+    hasFiles ? 'Deliver attachments only via available artifact/messaging tools with confirmed references.' : '',
     hasVoice ? '`[[audio_as_voice]]` requests voice-note delivery for attached audio when supported.' : '',
   ].filter(Boolean).join('\n');
 }
@@ -58,10 +64,9 @@ export function buildTimeSection(timezone?: string, toolNames: string[] = []): s
   }
   return [
     '## Current Date & Time',
-    `Time zone: ${timezone}`,
-    '',
+    `Time zone: ${timezone}.`,
     status
-      ? `For current date/time and upcoming dates, use the per-turn \`<turn_context>\` block, the inbound timestamp envelope, or \`${status}\`.`
-      : 'Use the per-turn `<turn_context>` block or inbound timestamp envelope for current date/time when present; otherwise verify with an available clock source rather than guessing.',
+      ? `Read current/upcoming dates from \`<turn_context>\`, inbound timestamps, or \`${status}\`.`
+      : 'Read current/upcoming dates from `<turn_context>` or inbound timestamps rather than guessing.',
   ].join('\n');
 }

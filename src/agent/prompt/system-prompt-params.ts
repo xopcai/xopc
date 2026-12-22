@@ -3,9 +3,7 @@ import { listChannelPlugins } from '../../channels/plugins/registry.js';
 import { PACKAGE_VERSION } from '../../package-version.js';
 import { isAssistantConversation } from '../../assistant/repository.js';
 import { isCronConversationId, isSubagentConversationId, getConversationRouting } from '../../routing/session-key.js';
-import type { ProviderSystemPromptContribution } from './contribution.js';
-import { normalizePromptSection } from './cache-boundary.js';
-import type { MemoryCitationsMode, PromptMode, PromptRole, SilentReplyPromptMode } from './types.js';
+import type { PromptMode, PromptRole, SilentReplyPromptMode } from './types.js';
 
 export type { RuntimeInfoInput } from './sections/workspace-runtime.js';
 
@@ -47,25 +45,6 @@ export function resolveDeliverableChannels(config: Config): string[] {
   return [...channels].sort();
 }
 
-export function normalizeProviderPromptBlock(value?: string): string | undefined {
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-  const normalized = normalizePromptSection(value);
-  return normalized || undefined;
-}
-
-export function buildOverridablePromptSection(params: {
-  override?: string;
-  fallback: string;
-}): string {
-  const override = normalizeProviderPromptBlock(params.override);
-  if (override) {
-    return override;
-  }
-  return params.fallback;
-}
-
 export interface SystemPromptBuildParams {
   workspaceDir: string;
   conversationId?: string;
@@ -76,15 +55,11 @@ export interface SystemPromptBuildParams {
   runtimeInfo?: import('./sections/workspace-runtime.js').RuntimeInfoInput;
   userTimezone?: string;
   channels?: string[];
-  memoryCitationsMode?: MemoryCitationsMode;
   includeMemorySection?: boolean;
   ttsSystemHint?: string;
   extraSystemPrompt?: string;
   activeProjectContext?: string;
   silentReplyPromptMode?: SilentReplyPromptMode;
-  promptContribution?: ProviderSystemPromptContribution;
-  includeProblemSolving?: boolean;
-  includeToneSection?: boolean;
 }
 
 export function resolveSystemPromptBuildParams(
@@ -103,8 +78,6 @@ export function resolveSystemPromptBuildParams(
     thinkingLevel?: string;
     promptMode?: PromptMode;
     silentReplyPromptMode?: SilentReplyPromptMode;
-    promptContribution?: ProviderSystemPromptContribution;
-    memoryCitationsMode?: MemoryCitationsMode;
     includeMemorySection?: boolean;
   },
 ): SystemPromptBuildParams {
@@ -126,14 +99,10 @@ export function resolveSystemPromptBuildParams(
     },
     userTimezone: params.userTimezone,
     channels: resolveDeliverableChannels(config),
-    memoryCitationsMode: params.memoryCitationsMode,
     includeMemorySection: params.includeMemorySection,
     ttsSystemHint: params.ttsSystemHint,
     extraSystemPrompt: params.extraSystemPrompt,
     activeProjectContext: params.activeProjectContext,
     silentReplyPromptMode: params.silentReplyPromptMode,
-    promptContribution: params.promptContribution,
-    includeProblemSolving: true,
-    includeToneSection: true,
   };
 }

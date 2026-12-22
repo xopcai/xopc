@@ -5,48 +5,32 @@ import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 
 const ChoiceSchema = Type.Object({
   id: Type.String(),
-  label: Type.String(),
-  description: Type.Optional(Type.String()),
+  label: Type.String({ description: 'Short title (2–10 chars / 1–4 words).' }),
+  description: Type.Optional(Type.String({ description: 'Optional 1-phrase nuance if ambiguous.' })),
 }, { additionalProperties: false });
-const QuestionSchema = Type.Union([
-  Type.Object({
-    id: Type.String(),
-    header: Type.String(),
-    question: Type.String(),
-    type: Type.Literal('text'),
-  }, { additionalProperties: false }),
-  Type.Object({
-    id: Type.String(),
-    header: Type.String(),
-    question: Type.String(),
-    type: Type.Literal('single_choice'),
-    choices: Type.Array(ChoiceSchema, { minItems: 2, maxItems: 10 }),
-    recommendedChoiceId: Type.Optional(Type.String()),
-  }, { additionalProperties: false }),
-  Type.Object({
-    id: Type.String(),
-    header: Type.String(),
-    question: Type.String(),
-    type: Type.Literal('multi_choice'),
-    choices: Type.Array(ChoiceSchema, { minItems: 2, maxItems: 10 }),
-    recommendedChoiceIds: Type.Optional(Type.Array(Type.String(), { minItems: 1, maxItems: 10 })),
-  }, { additionalProperties: false }),
-]);
+
+const QuestionSchema = Type.Object({
+  id: Type.String(),
+  header: Type.String({ description: '1–3 word topic header (2–6 Chinese chars).' }),
+  question: Type.String({ description: 'One crisp sentence (<=35 Chinese chars / <=18 words); do not repeat choices.' }),
+  type: Type.Union([Type.Literal('single_choice'), Type.Literal('multi_choice'), Type.Literal('text')]),
+  choices: Type.Optional(Type.Array(ChoiceSchema, { minItems: 2, maxItems: 10, description: 'Required for single_choice/multi_choice (2–4 distinct options; never add "Other/Custom").' })),
+  recommendedChoiceId: Type.Optional(Type.String()),
+  recommendedChoiceIds: Type.Optional(Type.Array(Type.String(), { minItems: 1, maxItems: 10 })),
+}, { additionalProperties: false });
 
 const ClarifySchema = Type.Object({
-  question: Type.Optional(Type.String({
-    description: 'One direct, concise question (<= 35 Chinese chars / <= 18 words). Put background context in your normal message, not here, and never repeat choices inside the question.',
-  })),
-  interactionMode: Type.Optional(Type.Union([Type.Literal('quick'), Type.Literal('compose')], { description: 'quick submits a choice immediately; compose lets the user select and add details before submitting.' })),
-  choiceDetails: Type.Optional(Type.Array(Type.Object({
-    id: Type.String(),
-    label: Type.String({ description: 'Short, scannable option title (aim for 2–10 characters / 1–4 words).' }),
-    description: Type.Optional(Type.String({ description: 'Optional 1-phrase nuance (<= 25 chars). Omit if self-explanatory.' })),
-  }), { minItems: 2, maxItems: 10, description: 'Prefer 2–4 clear, mutually exclusive choices with stable IDs. Never add an "Other/Custom" option (the UI includes it automatically).' })),
-  recommendedChoiceId: Type.Optional(Type.String()),
   schemaVersion: Type.Optional(Type.Literal(2)),
-  questions: Type.Optional(Type.Array(QuestionSchema, { minItems: 1, maxItems: 3, description: '1–3 independent decisions answered together. Use 1 question when possible. Supported by capable Web/Electron/Mobile main chats and delegated MCP runs. Never use for approvals.' })),
-}, { additionalProperties: false, anyOf: [{ required: ['question'] }, { required: ['schemaVersion', 'questions'] }] });
+  questions: Type.Optional(Type.Array(QuestionSchema, {
+    minItems: 1,
+    maxItems: 3,
+    description: 'Preferred: 1–3 independent blocking decisions answered together (set schemaVersion=2). Never use for approvals.',
+  })),
+  question: Type.Optional(Type.String({ description: 'Legacy single-question shorthand (prefer `questions`).' })),
+  interactionMode: Type.Optional(Type.Union([Type.Literal('quick'), Type.Literal('compose')])),
+  choiceDetails: Type.Optional(Type.Array(ChoiceSchema, { minItems: 2, maxItems: 10 })),
+  recommendedChoiceId: Type.Optional(Type.String()),
+}, { additionalProperties: false, anyOf: [{ required: ['questions'] }, { required: ['question'] }] });
 
 export type ClarifyRequestPayload = ClarificationPresentation & {
   kind?: 'approval';
@@ -94,28 +78,10 @@ export function createClarifyTool(deps: ClarifyToolDeps): AgentTool {
     name: 'clarify',
     label: '❓ Clarify',
     description:
-      'Ask the user a clarifying question and pause the objective until they respond.\n\n' +
-      'Use this when you need more information to proceed correctly, rather than guessing.\n\n' +
-      'WHEN TO USE:\n' +
-      '- Ambiguous instructions with multiple valid interpretations\n' +
-      '- Missing critical information (which file, which approach, etc.)\n' +
-      '- Tailored, high-impact deliverables (e.g. executive deck, vendor/tool selection, architecture plan) where missing key premises (team size, budget, deployment, business domain, audience priority) would force you to guess or fill the answer with generic "[ ]" placeholders — even if the user casually says "help me decide" without explicitly opting out of questions\n' +
-      '- Confirming destructive or irreversible actions\n\n' +
-      'WHEN NOT TO USE:\n' +
-      '- When you can reasonably infer the answer from context\n' +
-      '- For trivial decisions that do not affect the task\n' +
-      '- When the user explicitly opted out of questions (e.g. "don\'t ask me", "pick the style yourself") on a low-stakes drafting or creative task where reasonable defaults are harmless\n' +
-      '- When the user explicitly asks for an interactive comparison card, preference form, chart, or HTML preview — render the requested UI directly (marking estimated/illustrative fields clearly if needed) instead of blocking with clarify\n\n' +
-      'WRITING & STRUCTURE RULES (strictly follow to minimize user reading effort):\n' +
-      '- Keep each question to one crisp sentence (aim for <= 35 Chinese chars or <= 18 words); never repeat options inside the question\n' +
-      '- Use 2–4 distinct, mutually exclusive decision choices for `single_choice`; use schemaVersion=2 `multi_choice` whenever the user should be able to pick multiple non-exclusive items at once (e.g. selecting data sources, sections, or targets); keep labels short (2–10 chars / 1–4 words)\n' +
-      '- Never fabricate pseudo-choices that merely ask the user to type information (e.g. "Provide path" vs "Share scope"); when free-form input is needed, use a schemaVersion=2 `text` question and pair it with a separate `single_choice` question for real decision branches\n' +
-      '- Use a 1–3 word topic header (2–6 Chinese characters) for each question in schemaVersion=2\n' +
-      '- Add choice descriptions only when the label alone is ambiguous (<= 1 short phrase)\n' +
-      '- Never include an "Other / Custom" choice — the UI natively provides custom input\n' +
-      '- Set recommendedChoiceId when one option is clearly the best default\n' +
-      '- Use 1 question when one decision suffices; use multi-question (schemaVersion=2, 2–3 questions) whenever there are 2–3 genuinely independent blocking decisions (e.g. missing context + compatibility strategy/tone) instead of cramming multiple blanks into one question\n' +
-      '- Keep any accompanying assistant prose to at most 1 short sentence; never repeat the card question or choices in prose',
+      'Ask the user 1–3 blocking clarifying questions and pause until they answer.\n' +
+      'Use when instructions are genuinely ambiguous, critical premises are missing for high-impact deliverables (e.g. architecture/vendor selection/executive deck where guessing produces placeholders), or confirming destructive actions.\n' +
+      'Skip when answerable from context, trivial, user opted out on low-stakes defaults, or user asked directly for a comparison card/form/chart/HTML preview.\n' +
+      'Rules: prefer `schemaVersion: 2` + `questions` (`single_choice` for mutually exclusive branches, `multi_choice` for multi-select, `text` for free-form input—never fake choices that just say "Provide X"); never include an "Other/Custom" choice (UI adds it); set `recommendedChoiceId` when a clear default exists; keep accompanying prose <= 1 short sentence without repeating the card.',
     parameters: ClarifySchema,
     supportsParallel: false,
     executionMode: 'sequential',
@@ -139,7 +105,9 @@ export function createClarifyTool(deps: ClarifyToolDeps): AgentTool {
         };
       }
 
-      const batch = params?.schemaVersion === 2 ? clarifyToolInputV2Schema.parse(params) : undefined;
+      const batch = (params?.schemaVersion === 2 || Array.isArray(params?.questions))
+        ? clarifyToolInputV2Schema.parse({ ...params, schemaVersion: 2 })
+        : undefined;
       const payload: ClarifyRequestPayload = normalizeClarificationQuestion(batch ? {
         ...batch, question: batch.questions.map(q => q.header).join(' / '),
       } : {
