@@ -14,8 +14,7 @@ export interface MemoryV2ToolOptions {
 
 const MemoryWriteSchema = Type.Object({
   target: Type.String({
-    description:
-      'Target memory document: "profile" (global user profile & preferences), "project:<name>" (project-scoped decisions/lessons/todos), "topic:<name>" (global topic notes), "agent:<id>" (agent-specific notes), "journal" (monthly episodic log), or an existing docId.',
+    description: '"profile", "project:<name>", "topic:<name>", "agent:<id>", "journal", or an existing docId.',
   }),
   action: Type.Union([
     Type.Literal('add'),
@@ -25,27 +24,23 @@ const MemoryWriteSchema = Type.Object({
     Type.Literal('toggle_check'),
     Type.Literal('set_summary'),
   ]),
-  section: Type.Optional(
-    Type.String({
-      description: 'Target ## section heading (e.g., "协作偏好与规则", "身份与背景", "当前重点与目标", "决策与规范", "踩坑与经验", "待办与承诺").',
-    }),
-  ),
-  content: Type.Optional(Type.String({ maxLength: 1_200, description: 'Concise, self-contained memory statement or summary.' })),
-  match: Type.Optional(Type.String({ description: 'Substring or existing statement to locate the entry for replace/remove/toggle actions.' })),
-  entryKey: Type.Optional(Type.String({ description: 'Exact entryKey if known from memory_search or memory_read.' })),
-  pinned: Type.Optional(Type.Boolean({ description: 'Pin entry so it never decays in recall.' })),
-  isHardRule: Type.Optional(Type.Boolean({ description: 'Mark as a strict rule or boundary.' })),
-  checked: Type.Optional(Type.Boolean({ description: 'For todo items: false = open [ ], true = done [x].' })),
-  recordHistory: Type.Optional(Type.Boolean({ description: 'When replacing a decision/fact, preserve the previous version under ## 历史变更.' })),
+  section: Type.Optional(Type.String({ description: 'Target ## section heading.' })),
+  content: Type.Optional(Type.String({ maxLength: 1_200, description: 'Concise memory statement or summary.' })),
+  match: Type.Optional(Type.String({ description: 'Existing substring to locate for replace/remove/toggle.' })),
+  entryKey: Type.Optional(Type.String({ description: 'Exact entryKey if known.' })),
+  pinned: Type.Optional(Type.Boolean()),
+  isHardRule: Type.Optional(Type.Boolean()),
+  checked: Type.Optional(Type.Boolean({ description: 'Todo state: false=[ ], true=[x].' })),
+  recordHistory: Type.Optional(Type.Boolean({ description: 'Preserve replaced version in history.' })),
 });
 
 const MemoryReadSchema = Type.Object({
-  docId: Type.String({ description: 'Document ID or relative path from INDEX.md (e.g., "profile", "project-xopc", "projects/xopc.md", "topics/coding.md").' }),
+  docId: Type.String({ description: 'docId or relative path from INDEX.md (e.g. "profile", "projects/xopc.md").' }),
 });
 
 const MemorySearchSchema = Type.Object({
-  query: Type.String({ description: 'Keywords or phrase to search across ~/.xopc/memory/ Markdown notes.' }),
-  includeArchive: Type.Optional(Type.Boolean({ description: 'Whether to include archived notes.' })),
+  query: Type.String({ description: 'Keywords to search across ~/.xopc/memory/ notes.' }),
+  includeArchive: Type.Optional(Type.Boolean()),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 30 })),
 });
 
@@ -54,7 +49,7 @@ export function createMemoryWriteTool(options: MemoryV2ToolOptions): AgentTool {
     name: 'memory_write',
     label: 'Memory Write',
     description:
-      'Immediately save, update, pin, or forget durable user or project memory in ~/.xopc/memory/ Markdown files. Use immediately whenever the user asks to remember, correct, or forget something, and report the returned receipt accurately.',
+      'Save, update, pin, or forget durable Markdown memory in ~/.xopc/memory/. Call immediately when asked to remember, correct, or forget.',
     parameters: MemoryWriteSchema,
     async execute(_toolCallId, raw): Promise<AgentToolResult<{}>> {
       if (!options.canWrite()) {
@@ -149,6 +144,7 @@ export function createMemoryReadTool(options: MemoryV2ToolOptions): AgentTool {
       'Read a complete Markdown memory document listed in INDEX.md (such as a project brief, topic note, or monthly journal) when it is semantically relevant to the user request.',
     parameters: MemoryReadSchema,
     supportsParallel: true,
+    idempotent: true,
     async execute(_toolCallId, raw): Promise<AgentToolResult<{}>> {
       if (!options.canRead()) {
         return {
@@ -201,6 +197,7 @@ export function createMemorySearchTool(options: MemoryV2ToolOptions): AgentTool 
       'Search across ~/.xopc/memory/ Markdown notes (profile, projects, topics, journals) using full-text BM25 + recency ranking.',
     parameters: MemorySearchSchema,
     supportsParallel: true,
+    idempotent: true,
     async execute(_toolCallId, raw): Promise<AgentToolResult<{}>> {
       if (!options.canRead()) {
         return {

@@ -26,4 +26,9 @@ describe('interaction state', () => {
     });
     expect(buildInteractionStatePrompt(signal)).toContain('do not defend yourself');
   });
+
+  it('suppresses prompt injection for low-confidence inferred or unknown signals', () => {
+    expect(buildInteractionStatePrompt(inferInteractionState('今天天气怎么样'))).toBe('');
+    expect(buildInteractionStatePrompt(inferInteractionState('这个 bug 看得我好累'))).toBe('');
+  });
 });

@@ -1,4 +1,4 @@
-import type { AgentTool } from '@earendil-works/pi-agent-core';
+import type { AgentToolWithMetadata } from './metadata.js';
 import { Type, type Static } from '@sinclair/typebox';
 import { productReferenceDeepLink, productReferenceRoute } from '@xopcai/gateway-contract';
 
@@ -16,13 +16,15 @@ export function createProductSearchTool(
   deps: XopcUseToolDeps,
   getHistoryContext: () => Parameters<typeof canSearchConversation>[1],
   canReadHistory: () => boolean,
-): AgentTool<typeof schema> {
+): AgentToolWithMetadata<typeof schema> {
   const searchProducts = createProductSearch(deps.getNotesService, deps.getProjectService?.(), deps.getCalendarService);
   return {
     name: 'product_search',
     label: 'Find chats, projects, tasks, and notes',
     description: 'Find or open an existing xopc chat, project, task, or note at the user’s request. Returns matching items with verified IDs and xopc://open Markdown links you can include in your reply when presenting results. Use instead of web search for these objects. Leave ambiguous matches for the user to choose. Use session_search when the user wants to read or summarize conversation content.',
     parameters: schema,
+    supportsParallel: true,
+    idempotent: true,
     async execute(_id, params, signal) {
       const input = params as Static<typeof schema>;
       const query = input.query.trim();

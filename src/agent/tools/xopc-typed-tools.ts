@@ -104,6 +104,42 @@ export function createXopcSettingsTool(deps: XopcUseToolDeps): AgentToolWithMeta
   };
 }
 
+const XopcChatPreviewSchema = Type.Object({
+  command: Type.Union([Type.Literal('create'), Type.Literal('revise'), Type.Literal('get')]),
+  previewId: Type.Optional(Type.String({ description: 'For revise/get: target preview ID.' })),
+  title: Type.Optional(Type.String({ description: 'Preview title.' })),
+  markup: Type.Optional(Type.String({ description: 'HTML body markup.' })),
+  styles: Type.Optional(Type.String({ description: 'CSS stylesheet.' })),
+  script: Type.Optional(Type.String({ description: 'JS code (window.xopc exposes getState, setState, submit, exportFile).' })),
+  preferredHeight: Type.Optional(Type.Integer({ minimum: 240, maximum: 720 })),
+  openInSidepane: Type.Optional(Type.Boolean()),
+  initialState: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  sourceHash: Type.Optional(Type.String({ description: 'For get: optional revision hash.' })),
+  dryRun: Type.Optional(Type.Boolean({ description: 'Validate without writing.' })),
+}, { additionalProperties: false });
+
+/** Strongly typed interactive HTML/CSS/JS preview tool delegating to the unified xopc_use chat_preview handler. */
+export function createXopcChatPreviewTool(deps: XopcUseToolDeps): AgentToolWithMetadata<typeof XopcChatPreviewSchema, XopcUseDetails> {
+  let xopcUse: ReturnType<typeof createXopcUseTool> | undefined;
+  return {
+    name: 'xopc_chat_preview',
+    label: 'XOPC Chat Preview',
+    description:
+      'Create, revise, or inspect a lightweight interactive HTML/CSS/JS preview or micro-app in the current conversation. Pass complete {title, markup, styles, script} in one call; keep surrounding reply to 1–2 short sentences without listing controls already visible in the preview.',
+    parameters: XopcChatPreviewSchema,
+    mutatesWorkspace: true,
+    mutationScope: 'external',
+    requiresExclusiveWorkspaceLock: false,
+    finalGuardRelevant: true,
+    async execute(toolCallId, rawInput, signal, onUpdate): Promise<AgentToolResult<XopcUseDetails>> {
+      const input = rawInput as Static<typeof XopcChatPreviewSchema>;
+      const { command, dryRun, ...rest } = input;
+      xopcUse ??= createXopcUseTool(deps, { typed: true });
+      return xopcUse.execute(toolCallId, { mode: 'chat_preview', command, args: rest, dryRun }, signal, onUpdate);
+    },
+  };
+}
+
 /** Strongly typed Agent catalog/profile management tool delegating to the unified xopc_use agent handler. */
 export function createXopcAgentTool(deps: XopcUseToolDeps): AgentToolWithMetadata<typeof XopcAgentSchema, XopcUseDetails> {
   let xopcUse: ReturnType<typeof createXopcUseTool> | undefined;

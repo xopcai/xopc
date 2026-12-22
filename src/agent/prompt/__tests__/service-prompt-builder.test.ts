@@ -68,18 +68,15 @@ describe('SystemPromptBuilder runtime responsibility', () => {
     expect(prompt).toContain('## Safety');
     expect(prompt).toContain('## Action Trust Boundary');
     expect(prompt).toContain('## Response Language');
-    expect(prompt).toContain('## Execution Bias');
-    expect(prompt).toContain('## Problem Solving');
-    expect(prompt).toContain('## Human Collaboration');
+    expect(prompt).toContain('## Working Principles');
+    expect(prompt).toContain('## Collaboration');
 
     const workerPrompt = builder.build([], { conversationId: worker, registeredToolNames: ['read_file'] });
     expect(workerPrompt).not.toContain('## Personal Assistant');
     const fullWorkerPrompt = builder.build([], { conversationId: worker, promptMode: 'full', registeredToolNames: ['read_file'] });
-    expect(fullWorkerPrompt).toContain('## Execution Bias');
-    expect(fullWorkerPrompt).toContain('## Problem Solving');
-    expect(fullWorkerPrompt).toContain('## Human Collaboration');
-    expect(fullWorkerPrompt).toContain('### Task Contract');
-    expect(fullWorkerPrompt).toContain('Read named inputs directly. Search only if missing');
+    expect(fullWorkerPrompt).toContain('## Working Principles');
+    expect(fullWorkerPrompt).toContain('## Tone & Collaboration');
+    expect(fullWorkerPrompt).toContain('read named inputs directly');
     expect(fullWorkerPrompt).not.toContain('## Personal Assistant');
   });
 
@@ -94,10 +91,7 @@ describe('SystemPromptBuilder runtime responsibility', () => {
     });
 
     expect(prompt).toContain(
-      'On system triggers or attachment-only messages with no identifiable language, ignore runtime metadata and follow the latest actual user message (or Simplified Chinese).',
-    );
-    expect(prompt).toContain(
-      'Only when neither the current nor any earlier user message has an identifiable language, fall back to the user locale (Simplified Chinese), or else the Agent primary language (English).',
+      'On system triggers or attachment-only messages with no identifiable language, follow the latest actual user message (fall back to user locale Simplified Chinese, or else Agent primary language English).',
     );
   });
 });

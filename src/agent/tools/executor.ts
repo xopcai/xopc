@@ -50,7 +50,7 @@ const log = createLogger('ToolExecutor');
 const SECRET_REF_SCAN_PATTERN = /secret-ref:[0-9a-f]{32}/g;
 const EXACT_SECRET_REF_PATTERN = /^secret-ref:[0-9a-f]{32}$/;
 
-/** Tools that handle metadata/planning/messaging and must never consume one-use `secret-ref:<32hex>` handles. */
+/** Tools that handle metadata/planning/messaging/memory and must never consume one-use `secret-ref:<32hex>` handles. */
 const NON_SECRET_CONSUMING_TOOLS = new Set([
   'request_secret',
   'clarify',
@@ -58,10 +58,8 @@ const NON_SECRET_CONSUMING_TOOLS = new Set([
   'delegate_subagent',
   'wait_async',
   'send_message',
-  'todo',
   'update_plan',
-  'user_context_update',
-  'knowledge_write',
+  'memory_write',
 ]);
 
 export type ConsumedSecretRef = ConsumedSecretRefValue;

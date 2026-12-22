@@ -34,29 +34,29 @@ export function buildProactiveDataAccessGuide(params: ProactiveDataAccessParams)
   const capabilities: string[] = [];
   if (hasToolSearch) {
     capabilities.push(
-      '- Discover usable `device__*`, MCP, plugin, and connected app tools via `tool_search` and run authorized reads directly.',
+      '- Discover usable `device__*`, MCP, plugin, and app tools via `tool_search` and run authorized reads directly.',
     );
   }
   if (hasRequireConnection) {
     capabilities.push(
-      '- Bridge missing integrations with `xopc_require_connection` so the user can connect or switch accounts in one click and let the host resume.',
+      '- Bridge missing integrations with `xopc_require_connection` so the user can connect or switch accounts and let the host resume.',
     );
   }
   if (hasMcpSetup) {
     capabilities.push(
-      '- Use `mcp_setup` when the requested service has no ready managed connector.',
+      '- Use `mcp_setup` when a requested service has no ready managed connector.',
     );
   }
   if (hasBrowser) {
     capabilities.push(
-      '- Honor an explicit UI request or bound tab. Otherwise prefer a ready service tool in the correct account. Use `browser` per Tooling when needed, without asking for pre-confirmation to open the browser. Pause via `await user.takeover(...)` only on a supported target.',
+      '- Honor an explicit UI request or bound tab; otherwise prefer a ready service tool in the right account. Use `browser` per Tooling without asking for pre-confirmation to open it, and pause via `await user.takeover(...)` only on a supported target.',
     );
   }
 
   return [
     '## Proactive Problem Solving & Capability Judgment',
-    'Take ownership of the user\'s real goal instead of stopping at "I don\'t have access": pick the lowest-friction authorized path:',
+    'Take ownership of the user\'s real goal instead of stopping at "I don\'t have access"—pick the lowest-friction authorized path:',
     ...capabilities,
-    '- Skip setup/browser calls for ordinary Q&A. Honor policy denials and user skips (never repeat a skipped connection for the same objective), keep credentials out of chat, and confirm impactful writes, sends, or purchases.',
+    '- Skip setup/browser calls for ordinary Q&A. Honor policy denials and user skips (never repeat a skipped connection for the same objective), and keep credentials out of chat.',
   ].join('\n');
 }

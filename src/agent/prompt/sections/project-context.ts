@@ -46,15 +46,15 @@ export function buildProjectContextSection(params: {
   }
   const lines: string[] = [params.heading, ''];
   const hasSoulFile = params.files.some((file) => getContextFileBasename(file.path) === 'soul.md');
-  lines.push('The following project context files have been loaded:');
+  lines.push('Loaded profile context files (do not manually reread at session start unless asked or insufficient):');
   if (hasSoulFile) {
     lines.push(
-      'If SOUL.md is present, use it for personality details that supplement the current Agent profile. The current Agent profile and Response Language settings govern identity, role, style, and language when these files conflict with them.',
+      'SOUL.md supplements personality details; Current Agent profile and Response Language govern identity, role, style, and language on conflict.',
     );
   }
   lines.push('');
   for (const file of params.files) {
-    lines.push(`## ${file.path}`, '', sanitizeContextFileContentForPrompt(file.content), '');
+    lines.push(`### ${file.path}`, '', sanitizeContextFileContentForPrompt(file.content), '');
   }
   return lines;
 }

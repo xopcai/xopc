@@ -384,7 +384,7 @@ describe('Device tool scenarios eval (P0-P2)', () => {
     const personal = buildAssistantPromptSection(['delegate_task', 'device_use']);
     expect(personal).toContain('device tools');
     expect(personal).toContain('Handle requests directly by default');
-    expect(personal).toContain('Use `delegate_task(command="submit")` when the user wants background work');
+    expect(personal).toContain('Use `delegate_task(command="submit")` for background work');
     expect(personal).toContain('Tool count alone does not determine whether to delegate');
   });
 

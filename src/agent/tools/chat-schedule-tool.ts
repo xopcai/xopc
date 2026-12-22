@@ -47,78 +47,43 @@ const ChatScheduleToolSchema = Type.Object({
     Type.Literal('resume'),
     Type.Literal('get'),
   ], {
-    description:
-      'create: directly create and activate a watch or scheduled task attached to this conversation (use when the user explicitly requests a concrete low-risk monitor, alert, reminder, or periodic check-in with clear target and cadence); ' +
-      'propose: create a pending draft and show a confirmation card for the user to enable (use when targets/gates are ambiguous or when the task involves high-risk write actions like auto-merging a PR or deploying); ' +
-      'stop: stop an active schedule in this conversation when its stop condition is objectively met or user asks to stop; ' +
-      'pause/resume: pause or resume a schedule; ' +
-      'get: inspect the current conversation schedules and recent check/run status.',
+    description: 'create (activate low-risk concrete watch/schedule), propose (confirmation card for ambiguous/high-risk actions), stop, pause, resume, or get.',
   }),
   mode: Type.Optional(Type.Union([Type.Literal('watch'), Type.Literal('direct')], {
-    description:
-      'For create/propose: "watch" (default, recommended for monitoring) runs an isolated read-only sidecar Watcher (with local + read-only MCP tools) and only messages this chat when actionable changes occur (avoiding noisy heartbeat clutter); ' +
-      '"direct" sends `prompt` directly into this chat on every tick (use for fixed periodic check-ins/reports or when checking requires full main-chat context or non-readOnlyHint tools).',
+    description: 'watch (default: silent read-only sidecar Watcher that notifies only on actionable changes) or direct (sends prompt every tick).',
   })),
   watchPrompt: Type.Optional(Type.String({
-    description:
-      'For propose with mode="watch": concise, natural, human-readable check instructions shown directly to the user in the UI (exact repo/PR/file/target, what changes to notify on, ignoring self-replies, and strict preconditions for any high-risk action like merge). Avoid internal jargon like noop/dispatch/[BRANCH:...]/nextState.',
+    description: 'create/propose (watch): concise user-facing check instructions (exact target, trigger criteria, ignore self-replies; no internal jargon).',
   })),
   initialWatcherState: Type.Optional(Type.String({
-    description:
-      'For propose with mode="watch": optional compact JSON baseline snapshot captured from read-only inspection BEFORE creating the watch (e.g. {"target":"PR #418","headSha":"...","selfLogin":"...","seenCommentIds":[...]}), preventing duplicate first-round triggers and self-reply echo loops.',
+    description: 'create/propose (watch): compact JSON baseline from read-only probe to prevent duplicate first-round triggers.',
   })),
   missingDetails: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), {
     maxItems: 6,
-    description:
-      'For propose: optional list of short user-facing items that still need user review/input in the prefilled modal form before enabling (e.g. target PR number or merge gate confirmation). Omit or pass [] when everything is concrete.',
+    description: 'propose: short items still needing user input before enabling.',
   })),
-  watcherAgentId: Type.Optional(Type.String({
-    description: 'For propose with mode="watch": optional native agent ID to run the sidecar Watcher.',
-  })),
-  watcherModel: Type.Optional(Type.String({
-    description: 'For propose with mode="watch": optional explicit model ref (provider/modelId) to run the sidecar Watcher.',
-  })),
+  watcherAgentId: Type.Optional(Type.String()),
+  watcherModel: Type.Optional(Type.String()),
   prompt: Type.Optional(Type.String({
-    description:
-      'For propose: concise, human-readable instruction dispatched into the main chat when triggered (place any /skill:<name> reference at the very start). Shown directly to the user in the UI — avoid internal tool syntax like `chat_schedule action=stop` or `[BRANCH: ...]`.',
+    description: 'create/propose: concise user-facing instruction dispatched into chat when triggered (start with /skill:<name> if needed; no internal syntax).',
   })),
-  intervalMinutes: Type.Optional(Type.Number({
-    minimum: 1,
-    maximum: 10080,
-    description: 'For propose: interval in minutes (minimum 1, e.g. 10, 15, 30, 60). Mutually exclusive with cron.',
-  })),
-  cron: Type.Optional(Type.String({
-    description: 'For propose: optional 5-field cron expression when the user specifies a calendar schedule instead of a fixed interval.',
-  })),
-  timezone: Type.Optional(Type.String({
-    description: 'For propose with cron: optional IANA timezone such as Asia/Shanghai.',
-  })),
-  stopCondition: Type.Optional(Type.String({
-    description: 'For create/propose: natural-language condition describing when the watch/schedule should automatically stop (e.g. "Stop when PR #418 is merged or closed").',
-  })),
+  intervalMinutes: Type.Optional(Type.Number({ minimum: 1, maximum: 10080, description: 'Interval in minutes (mutually exclusive with cron).' })),
+  cron: Type.Optional(Type.String({ description: '5-field cron expression (mutually exclusive with intervalMinutes).' })),
+  timezone: Type.Optional(Type.String({ description: 'IANA timezone for cron (e.g. Asia/Shanghai).' })),
+  stopCondition: Type.Optional(Type.String({ description: 'Natural-language condition for auto-stopping.' })),
   busyPolicy: Type.Optional(Type.Union([Type.Literal('skip'), Type.Literal('queue')], {
-    description:
-      'For create/propose: "skip" (default) skips the round when the main chat is busy; ' +
-      '"queue" queues at most one pending execution behind an active turn (recommended for high-priority anomaly alerts or critical follow-ups so ticks are not dropped when another turn is running).',
+    description: 'skip (default) or queue (recommended for high-priority alerts).',
   })),
   maxRuns: Type.Optional(Type.Union([Type.Integer({ minimum: 1, maximum: 1000 }), Type.Null()], {
-    description: `For create/propose: optional safety cap on check/execution rounds (default ${DEFAULT_CHAT_SCHEDULE_MAX_RUNS} when no explicit expiry is given; defaults to null when expiresInHours or expiresAt is explicitly set).`,
+    description: `Optional safety cap (default ${DEFAULT_CHAT_SCHEDULE_MAX_RUNS} unless expiry is set).`,
   })),
   expiresInHours: Type.Optional(Type.Union([Type.Number({ minimum: 0.25, maximum: 720 }), Type.Null()], {
-    description: `For create/propose: optional relative auto-expiration window in hours (default ${DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS}; null for no expiration). Mutually exclusive with expiresAt.`,
+    description: `Relative expiry in hours (default ${DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS}; null=none; mutually exclusive with expiresAt).`,
   })),
-  expiresAt: Type.Optional(Type.String({
-    description: 'For create/propose: optional absolute ISO 8601 expiration timestamp with timezone (e.g. "2026-12-18T10:23:00+08:00"). Mutually exclusive with expiresInHours.',
-  })),
-  scheduleId: Type.Optional(Type.String({
-    description: 'For stop/pause/resume: optional schedule ID (e.g. cs_...) when the conversation has multiple schedules.',
-  })),
-  reason: Type.Optional(Type.String({
-    description: 'For stop: concise explanation of why the schedule is being stopped.',
-  })),
-  evidence: Type.Optional(Type.String({
-    description: 'For stop: objective facts or tool output proving the stop condition is satisfied.',
-  })),
+  expiresAt: Type.Optional(Type.String({ description: 'ISO 8601 expiry timestamp with timezone (mutually exclusive with expiresInHours).' })),
+  scheduleId: Type.Optional(Type.String({ description: 'Target schedule ID for stop/pause/resume.' })),
+  reason: Type.Optional(Type.String({ description: 'stop: why the schedule is stopped.' })),
+  evidence: Type.Optional(Type.String({ description: 'stop: objective facts proving stopCondition is met.' })),
 });
 
 type ChatScheduleToolInput = {
@@ -183,18 +148,7 @@ export function createChatScheduleTool(
     name: 'chat_schedule',
     label: '⏱ Chat Watch / Schedule',
     description:
-      'Manage sidecar watches or recurring scheduled tasks attached to the CURRENT conversation (a conversation can have multiple active schedules, e.g. a 20m periodic report plus a 2m anomaly monitor).\n' +
-      '- Natural-language workflow (Probe -> Clarify if needed -> Create or Propose):\n' +
-      '  1. First run a quick read-only probe when helpful to resolve concrete targets (PR number, repo, branch, service name, baseline cursor) so you do not guess.\n' +
-      '  2. Choose `action: "create"` vs `action: "propose"`:\n' +
-      '     - Use `create` (activates immediately) when the user explicitly requests a concrete low-risk recurring check, anomaly monitor, alert/DM notification, or periodic status check-in with clear cadence and target.\n' +
-      '     - Use `propose` (draft confirmation card) when critical targets are missing (`missingDetails`), or when the scheduled action performs high-risk writes (such as auto-merging a PR, deploying, or mutating production state) — call `clarify` once first if gates are ambiguous.\n' +
-      '  3. Choose `mode: "watch"` vs `mode: "direct"`:\n' +
-      '     - Prefer `mode: "watch"` (default) for condition/anomaly monitoring so unchanged rounds stay silent in the background without cluttering this chat. The sidecar Watcher has read-only local tools plus read-only MCP tools.\n' +
-      '     - Use `mode: "direct"` for unconditional periodic check-ins/reports or when checking requires full conversation history or tools not annotated read-only.\n' +
-      '  4. Keep `watchPrompt`/`prompt`/`stopCondition` in clean natural language (no internal protocol words like `noop`, `dispatch`, `[BRANCH: ...]`, or `chat_schedule action=stop`). Use `expiresAt` (ISO timestamp) or `expiresInHours` for bounded observation windows, and set `busyPolicy: "queue"` for high-priority anomaly alerts that should not be skipped when another turn is running.\n' +
-      '- Use `stop` when objective facts/tool outputs confirm the stop condition is met, or when the user asks to stop.\n' +
-      '- Use `pause`, `resume`, or `get` to manage or inspect the current conversation schedules.',
+      'Manage watches or recurring schedules attached to the CURRENT conversation. Probe read-only first to resolve concrete targets and `initialWatcherState`. Use `action="create"` for explicit concrete low-risk monitors/check-ins, or `propose` for ambiguous (`missingDetails`) or high-risk write gates. Prefer `mode="watch"` for condition/anomaly monitoring (silent until actionable) and `mode="direct"` for unconditional periodic check-ins. Keep prompts in plain language without internal protocol tags; use `stop`/`pause`/`resume`/`get` to manage active schedules.',
     parameters: ChatScheduleToolSchema,
     async execute(_toolCallId, rawParams) {
       const params = rawParams as ChatScheduleToolInput;

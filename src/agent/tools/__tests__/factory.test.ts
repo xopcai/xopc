@@ -49,19 +49,21 @@ describe('AgentToolsFactory', () => {
   it('keeps core execution eager and preserves specialized capabilities through native discovery', () => {
     const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null });
     const tools = factory.createAllTools();
-    for (const name of ['read_file', 'write_file', 'exec_command', 'web_search', 'web_fetch', 'clarify', 'memory_search']) {
+    for (const name of ['read_file', 'write_file', 'exec_command', 'web_search', 'web_fetch', 'clarify', 'memory_search', 'memory_read', 'memory_write']) {
       expect(getXopcToolMetadata(tools.find(tool => tool.name === name)!)?.exposure).not.toBe('deferred');
     }
-    for (const name of ['browser', 'send_message', 'memory_write', 'memory_read', 'update_plan', 'session_status']) {
+    for (const name of ['browser', 'send_message', 'publish_artifacts', 'update_plan', 'session_status']) {
       expect(getXopcToolMetadata(tools.find(tool => tool.name === name)!)?.exposure).toBe('deferred');
     }
     const coderTools = factory.createAllTools({ agentId: 'coder' });
     expect(getXopcToolMetadata(coderTools.find(tool => tool.name === 'worktree_delivery')!)?.exposure).not.toBe('deferred');
     expect(getXopcToolMetadata(tools.find(tool => tool.name === 'worktree_delivery')!)?.exposure).toBe('deferred');
-    const eager = tools.filter(tool => getXopcToolMetadata(tool)?.exposure !== 'deferred')
-      .reduce((sum, tool) => sum + JSON.stringify(tool.parameters).length, 0);
-    // Bound the schemas loaded eagerly regardless of changes to deferred tools.
+    const eagerTools = tools.filter(tool => getXopcToolMetadata(tool)?.exposure !== 'deferred');
+    const eager = eagerTools.reduce((sum, tool) => sum + JSON.stringify(tool.parameters).length, 0);
+    const eagerTotal = eagerTools.reduce((sum, tool) => sum + tool.description.length + JSON.stringify(tool.parameters).length, 0);
+    // Bound the schemas and descriptions loaded eagerly regardless of changes to deferred tools.
     expect(eager).toBeLessThanOrEqual(12_000);
+    expect(eagerTotal).toBeLessThanOrEqual(17_000);
     expect(factory.createCoreTools({ disabledTools: new Set(['web_search']) }).some(tool => tool.name === 'web_search')).toBe(false);
   });
 
@@ -155,7 +157,6 @@ describe('AgentToolsFactory', () => {
     expect(names).toContain('clarify');
     expect(names).not.toContain('exec_command');
     expect(names).toHaveLength(2);
-    expect(factory.createCapabilityTools(['extension-authoring'], { toolAllowlist })).toEqual([]);
   });
   it('does not expose Personal tools to ordinary or unidentified conversations despite an explicit allowlist', () => {
     const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus,
@@ -312,7 +313,6 @@ describe('AgentToolsFactory', () => {
     });
 
     expect(factory.createCoreTools().map((tool) => tool.name)).not.toContain('create_desktop_pet');
-    expect(factory.createCapabilityTools(['missing-capability'])).toEqual([]);
   });
 
   it('registers marketplace discovery without requiring a CLI or local skill manager', () => {
@@ -366,7 +366,6 @@ describe('AgentToolsFactory', () => {
     });
 
     expect(factory.createCoreTools().map((tool) => tool.name)).toContain('skill_manage');
-    expect(factory.getLazyCapabilityToolNames()).not.toContain('skill_manage');
   });
 
   it('resolves declared capability tool names from the registry', () => {

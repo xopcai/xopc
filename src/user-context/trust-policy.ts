@@ -26,19 +26,17 @@ export function resolveAutomationSafetyForTrust(
 }
 
 export function buildActionTrustPrompt(level: UserTrustLevel): string {
-  const shared = [
+  const instruction = level === 'observe'
+    ? 'For proactive work, observe and build context only; do not prepare or initiate actions.'
+    : level === 'suggest'
+      ? 'For proactive work, explain the recommendation and let the user decide.'
+      : level === 'confirm'
+        ? 'For proactive work, prepare the action and request approval before any mutating or external step.'
+        : 'For proactive work, execute within already-authorized, recoverable boundaries without asking each time.';
+  return [
     '## Action Trust Boundary',
     `Current default: ${level}.`,
-    '- This controls agent-initiated or proactive actions. A direct user request in the current turn is explicit approval to carry out that request within existing safety and permission boundaries.',
-    '- Never expand connector permissions, execution scope, credentials, or access because of this setting.',
+    `- Applies to proactive/agent-initiated actions; a direct user request authorizes carrying out that request within existing safety and permission boundaries. ${instruction}`,
     '- Irreversible, destructive, financial, permission-expanding, or public external actions still require explicit confirmation.',
-  ];
-  const instruction = level === 'observe'
-    ? '- For proactive work, observe and build context only; do not prepare or initiate actions.'
-    : level === 'suggest'
-      ? '- For proactive work, explain the recommendation and rationale, then let the user decide whether to proceed.'
-      : level === 'confirm'
-        ? '- For proactive work, prepare the action, but request approval before executing any mutating or external step.'
-        : '- For proactive work, you may execute within already-authorized, recoverable boundaries without asking each time.';
-  return [...shared, instruction].join('\n');
+  ].join('\n');
 }

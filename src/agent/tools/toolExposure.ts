@@ -2,18 +2,16 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 import { getXopcToolMetadata, setXopcToolMetadata } from '../embedded/tool-metadata.js';
 
-// Keep hot file/exec/research/data/memory/delegation loops eager so routine turns never mutate `tools[]`
-// and bust the KV prompt cache, while deferring low-frequency schemas to `tool_search`.
+// Keep hot file/exec/research/memory/delegation loops eager so routine turns never mutate `tools[]`
+// and bust the KV prompt cache, while deferring low-frequency admin/setup schemas to `tool_search`.
 export const EAGER_CORE_TOOLS: ReadonlySet<string> = new Set([
   'read_file', 'write_file', 'apply_patch', 'grep', 'find', 'list_dir', 'exec_command',
-  // High-frequency web, document, and clarification tools stay eager.
-  'web_search', 'web_fetch', 'clarify',
-  // Instruction readers & direct setup bootstrap on-demand discovery without loading all schemas.
-  'skill_view', 'skills_list', 'mcp_setup',
-  // Active Memory 2.0 recall stays eager; legacy SQLite memory tools are deferred.
-  'memory_search',
+  // High-frequency web, clarification, and skill loading stay eager.
+  'web_search', 'web_fetch', 'clarify', 'skill_view',
+  // Active Memory 2.0 read/write/search stays eager so remember/recall avoids an extra tool_search RTT.
+  'memory_search', 'memory_read', 'memory_write',
   'delegate_task', 'delegate_subagent', 'wait_async',
-  'publish_artifacts', 'task_collaboration',
+  'task_collaboration',
 ]);
 
 const AGENT_EAGER_TOOLS: Readonly<Record<string, ReadonlySet<string>>> = {

@@ -29,4 +29,24 @@ describe('clarify tool', () => {
     const r = await tool.execute('4', { question: 'x', choiceDetails: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], recommendedChoiceId: 'a' });
     expect(r.details).toMatchObject({ answer: '', waitId: 'wait-1', status: 'waiting' });
   });
+
+  it('accepts unified questions[] with or without explicit schemaVersion and keeps schema compact', async () => {
+    const ask = vi.fn().mockResolvedValue({ status: 'answered', answer: 'a' });
+    const tool = createClarifyTool({ resolveAskUser: () => ask });
+    const r = await tool.execute('5', {
+      questions: [{
+        id: 'q1',
+        header: 'Target',
+        question: 'Which environment?',
+        type: 'single_choice',
+        choices: [{ id: 'staging', label: 'Staging' }, { id: 'prod', label: 'Prod' }],
+      }],
+    });
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({
+      schemaVersion: 2,
+      question: 'Target',
+    }));
+    expect(r.details?.answer).toBe('a');
+    expect(tool.description.length + JSON.stringify(tool.parameters).length).toBeLessThanOrEqual(3_000);
+  });
 });

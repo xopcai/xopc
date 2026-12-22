@@ -1,8 +1,5 @@
-import type { MemoryCitationsMode } from '../types.js';
-
 export function buildMemorySection(params: {
   availableTools: Set<string>;
-  citationsMode?: MemoryCitationsMode;
   hasProfileMemory?: boolean;
   includeMemorySection?: boolean;
 }): string {
@@ -15,23 +12,21 @@ export function buildMemorySection(params: {
   const lines = [
     '## Context and memory',
     ...(hasMarkdownMemory || params.hasProfileMemory
-      ? ['Your persistent user profile and memory index (`PROFILE.md` and `INDEX.md`) are provided in `<user_memory_profile>` when available. Use them naturally without announcing you read memory unless asked.']
+      ? ['Persistent user profile and memory index (`PROFILE.md`, `INDEX.md`) appear in `<user_memory_profile>` when available—use them naturally without announcing recall unless asked.']
       : []),
-    'Before relying on prior decisions, commitments, dates, people, or preferences not shown in context, retrieve them with memory/history tools—never reconstruct past events by guessing.',
-    'Never claim a memory was saved, corrected, or forgotten without a successful tool receipt.',
+    'Retrieve prior decisions, commitments, dates, people, or preferences with memory/history tools instead of guessing. Never claim a memory was saved, corrected, or forgotten without a successful tool receipt.',
   ];
-  if (names.has('memory_write')) {
-    lines.push('- `memory_write`: use IMMEDIATELY when the user asks to remember, update, pin, or forget a preference, rule, goal, or project decision (`target`: `profile`, `project:<name>`, `topic:<name>`, `agent:<id>`, or `journal`).');
+  const toolHints = [
+    names.has('memory_write') ? '`memory_write` (call immediately when asked to remember, update, pin, or forget)' : '',
+    names.has('memory_read') ? '`memory_read` (load full notes listed in `INDEX.md`)' : '',
+    names.has('memory_search') ? '`memory_search` (search `~/.xopc/memory/` notes)' : '',
+    names.has('session_search') ? '`session_search` (exact raw turns in `scope="current"` or other sessions)' : '',
+  ].filter(Boolean);
+  if (toolHints.length > 0) {
+    lines.push(`- Tools: ${toolHints.join('; ')}.`);
   }
-  if (names.has('memory_read')) {
-    lines.push('- `memory_read`: read a full Markdown memory file listed in `INDEX.md` whenever its summary is semantically relevant to the user question.');
-  }
-  if (names.has('memory_search')) {
-    lines.push('- `memory_search`: full-text BM25 + recency search across `~/.xopc/memory/` Markdown notes.');
-  }
-  if (names.has('session_search')) lines.push('- `session_search` for exact raw turns in the current session (`scope="current"`) or other conversations across agents and projects (`since`/`until`/`agentId`/`projectId`, keyword, or `conversationId`).');
   if (hasMarkdownMemory || params.hasProfileMemory) {
-    lines.push('User facts and project notes belong in Markdown memory; reusable multi-step procedures belong in skills.');
+    lines.push('Store durable user/project facts in Markdown memory; store reusable multi-step procedures in skills.');
   }
   return lines.join('\n');
 }
@@ -41,11 +36,11 @@ export function buildSkillsSection(toolNames: string[]): string {
   if (!view) return '';
   const list = toolNames.find(name => name.trim().toLowerCase() === 'skills_list')?.trim();
   const discoveryLine = list
-    ? `Scan <available_skills> descriptions before replying. Load the most specific applicable skill with ${view}(name); if <more_skills> indicates omitted skills and none shown applies, search with ${list}(query) first. Load no skill when none applies, and at most one up front.`
-    : `Scan <available_skills> descriptions before replying. Load the most specific applicable skill with ${view}(name); load no skill when none applies, and at most one up front.`;
+    ? `Scan <available_skills> before replying. Load the most specific applicable skill with ${view}(name); if <more_skills> omits skills and none shown fits, search with ${list}(query) first. Load at most one up front, or none if inapplicable.`
+    : `Scan <available_skills> before replying. Load the most specific applicable skill with ${view}(name); load at most one up front, or none if inapplicable.`;
   return [
     '## Skills (mandatory)',
     discoveryLine,
-    'Follow its procedures within the authorized task. For external writes, batch requests, serialize bursts, and respect 429/Retry-After.',
+    'Follow loaded skill procedures within the authorized task; for external writes, batch requests and respect 429/Retry-After.',
   ].join('\n');
 }

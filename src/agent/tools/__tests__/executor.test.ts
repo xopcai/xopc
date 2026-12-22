@@ -201,6 +201,28 @@ describe('executeToolWithProtection secret-ref consumption & output scrubbing', 
     expect(consumeSecretRef).not.toHaveBeenCalled();
     expect(receivedInSendMessage).toEqual({ text: refB });
     expect((res.content[0] as { text: string }).text).toBe('leaked [REDACTED]');
+
+    let receivedInMemoryWrite: unknown;
+    const memoryWriteTool = {
+      name: 'memory_write',
+      description: 'memory write',
+      parameters: { type: 'object', properties: {} },
+      execute: async (_id: string, p: any) => {
+        receivedInMemoryWrite = p;
+        return { content: [{ type: 'text' as const, text: 'saved' }], details: {} };
+      },
+    } as AgentTool<any, any>;
+
+    await executeToolWithProtection(
+      memoryWriteTool,
+      'tc-mem',
+      { target: 'profile', action: 'add', content: `token=${refB}` },
+      undefined,
+      undefined,
+      { consumeSecretRef, getSecretConversationId: () => 'conv-1' },
+    );
+    expect(consumeSecretRef).not.toHaveBeenCalled();
+    expect(receivedInMemoryWrite).toEqual({ target: 'profile', action: 'add', content: `token=${refB}` });
   });
 
   it('fails closed when secret-ref is passed without conversationId or consumeSecretRef', async () => {

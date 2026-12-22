@@ -18,14 +18,6 @@ export function buildWorkspaceSection(workspaceDir: string): string {
   ].join('\n');
 }
 
-export function buildWorkspaceFilesIntroSection(): string {
-  return [
-    '## Workspace Files (injected)',
-    '',
-    'Profile bootstrap files are injected below as Project Context. Do not manually reread them at session start unless the user asks or injected content is insufficient.',
-  ].join('\n');
-}
-
 export function buildRuntimeSection(runtime?: RuntimeInfoInput): string {
   if (!runtime) {
     return '';

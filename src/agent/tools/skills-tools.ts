@@ -105,8 +105,10 @@ export function createSkillsListTool(deps: SkillsToolsDeps): AgentTool {
     name: 'skills_list',
     label: '📚 Skills',
     description:
-      'Search or browse installed skills (default source="installed") or search remote skill marketplaces (source="marketplace": XOPC Store, SkillHub, ClawHub, skills.sh; read-only, never installs). Use skill_view(name) to load SKILL.md or supporting files.',
+      'Search or browse installed skills (default source="installed") or search remote skill marketplaces (source="marketplace"; read-only). Use skill_view(name) to load SKILL.md.',
     parameters: SkillsListSchema,
+    supportsParallel: true,
+    idempotent: true,
     async execute(
       _toolCallId: string,
       params: any,
@@ -218,6 +220,8 @@ export function createSkillViewTool(deps: SkillsToolsDeps): AgentTool {
     description:
       'Load a skill\'s SKILL.md (default) or a supporting file under references/, templates/, scripts/, or assets/.',
     parameters: SkillViewSchema,
+    supportsParallel: true,
+    idempotent: true,
     async execute(
       _toolCallId: string,
       params: any,

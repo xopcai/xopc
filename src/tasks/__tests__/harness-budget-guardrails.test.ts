@@ -85,9 +85,9 @@ describe('Harness zero-LLM & context budget guardrails', () => {
     const attentionSchemaChars = JSON.stringify(personalAttention.parameters).length + personalAttention.description.length;
     const xopcUseSchemaChars = JSON.stringify(xopcUse.parameters).length + xopcUse.description.length;
 
-    expect(taskSchemaChars).toBeLessThanOrEqual(6_500);
-    expect(attentionSchemaChars).toBeLessThanOrEqual(5_200);
-    expect(xopcUseSchemaChars).toBeLessThanOrEqual(4_000);
+    expect(taskSchemaChars).toBeLessThanOrEqual(5_000);
+    expect(attentionSchemaChars).toBeLessThanOrEqual(3_000);
+    expect(xopcUseSchemaChars).toBeLessThanOrEqual(3_500);
   });
 
   it('keeps specialist and Personal Agent base system prompts compact', () => {

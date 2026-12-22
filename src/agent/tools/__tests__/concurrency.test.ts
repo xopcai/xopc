@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 import { wrapToolsWithProtection } from '../executor.js';
-import { ToolConcurrencyController } from '../concurrency.js';
+import { resolveToolLockMode, ToolConcurrencyController } from '../concurrency.js';
 
 function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
@@ -83,5 +83,26 @@ describe('tool concurrency wrapper', () => {
     gate.resolve();
     await Promise.all([pa, pb]);
     expect(events).toEqual(['a:start', 'a:end', 'b:start', 'b:end']);
+  });
+
+  it('honors explicit requiresExclusiveWorkspaceLock: false on external-mutation tools', () => {
+    const externalNoLock = makeTool('ext', [], undefined, {
+      mutatesWorkspace: true,
+      mutationScope: 'external',
+      requiresExclusiveWorkspaceLock: false,
+    });
+    const externalWithLock = makeTool('ext_locked', [], undefined, {
+      mutatesWorkspace: true,
+      mutationScope: 'external',
+      requiresExclusiveWorkspaceLock: true,
+    });
+    const workspaceNoLock = makeTool('ws', [], undefined, {
+      mutatesWorkspace: true,
+      mutationScope: 'workspace',
+      requiresExclusiveWorkspaceLock: false,
+    });
+    expect(resolveToolLockMode(externalNoLock)).toBe('none');
+    expect(resolveToolLockMode(externalWithLock)).toBe('exclusive');
+    expect(resolveToolLockMode(workspaceNoLock)).toBe('exclusive');
   });
 });

@@ -10,26 +10,14 @@ import {
   publicImageJob,
 } from '../../image-generation/repository.js';
 import { getCurrentTranscriptId } from '../../storage/sqlite/session-repository.js';
+import { buildSharedImageGenerationProperties } from './image-generation-contract.js';
 
 const schema = Type.Object({
   action: Type.Union([Type.Literal('generate'), Type.Literal('inspect')]),
-  title: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: 'Short descriptive title for the image card.' })),
-  prompt: Type.Optional(Type.String({ minLength: 1, maxLength: 4000, description: 'Detailed visual prompt describing the image to generate or the edits to apply.' })),
-  aspectRatio: Type.Optional(Type.String({ maxLength: 20, description: 'Optional aspect ratio, e.g. 1:1, 16:9, 9:16, 4:3.' })),
-  resolution: Type.Optional(Type.Union([Type.Literal('1K'), Type.Literal('2K'), Type.Literal('4K')])),
-  quality: Type.Optional(Type.Union([
-    Type.Literal('low'),
-    Type.Literal('medium'),
-    Type.Literal('high'),
-    Type.Literal('xhigh'),
-    Type.Literal('max'),
-    Type.Literal('auto'),
-  ])),
-  outputFormat: Type.Optional(Type.Union([Type.Literal('png'), Type.Literal('jpeg'), Type.Literal('webp')])),
-  background: Type.Optional(Type.Union([Type.Literal('transparent'), Type.Literal('opaque'), Type.Literal('auto')])),
-  count: Type.Optional(Type.Integer({ minimum: 1, maximum: 4, description: 'Number of images to generate (1–4, default 1).' })),
-  parentId: Type.Optional(Type.String({ pattern: '^[0-9a-f]{64}$', description: 'Completed image job ID in this chat to revise or iterate on.' })),
-  imageUri: Type.Optional(Type.String({ maxLength: 512, description: 'Optional uploaded media:// URI to use as reference image for editing.' })),
+  title: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: 'Short card title.' })),
+  ...buildSharedImageGenerationProperties(4),
+  parentId: Type.Optional(Type.String({ pattern: '^[0-9a-f]{64}$', description: 'Completed job ID to revise.' })),
+  imageUri: Type.Optional(Type.String({ maxLength: 512, description: 'Uploaded media:// URI for reference editing.' })),
 }, { additionalProperties: false });
 
 type ImageGenerationToolInput = Static<typeof schema>;
@@ -45,13 +33,7 @@ export function createImageGenerationTool(deps: ImageGenerationToolDeps): AgentT
     name: 'image_generation',
     label: 'Generate image',
     description:
-      'Generate or revise images asynchronously in this conversation, or inspect existing image requests in this chat. '
-      + 'Call generate only when the user asks to create or edit an image. '
-      + 'For a new image provide a short title and a clear visual prompt; omit optional parameters unless requested. '
-      + 'For revisions of a previously generated image in this chat, inspect completed versions and pass parentId with the updated prompt. '
-      + 'For editing an uploaded image, pass its media:// URI in imageUri. '
-      + 'Each call enqueues one job immediately and returns without waiting; do not repeat generation to poll progress. '
-      + 'Use inspect to check status or prior prompts, and tell the user the image will be delivered in this conversation once ready.',
+      'Generate or revise images asynchronously in this chat, or inspect prior jobs (`action="inspect"`). Pass `title` + `prompt` for new images, `parentId` to revise a prior job, or `imageUri` (`media://`) to edit an upload. Enqueues immediately without waiting—do not poll by regenerating.',
     parameters: schema,
     async execute(toolCallId, rawParams, signal) {
       const params = rawParams as ImageGenerationToolInput;
