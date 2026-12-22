@@ -1,33 +1,19 @@
-// Mock os.homedir for consistent paths across environments
-vi.mock('os', () => ({
-  homedir: () => '/root',
-}));
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-
-// Set consistent HOME for tests
-process.env.HOME = '/root';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createStatusCommand } from '../status.js';
-import { loadConfig } from '../../../../config/index.js';
 import { acquireGatewayLock } from '../../../../gateway/lock.js';
+import { getContextWithOpts } from '../../../context.js';
 import * as gatewayClient from '../../../utils/gateway-client.js';
 
-// Mock dependencies
-vi.mock('../../../../config/index.js', () => ({
-  loadConfig: vi.fn(),
-  DEFAULT_PATHS: {
-    config: '/test/config.json',
-  },
+vi.mock('../../../../config/loader.js', () => ({
+  loadDotenvIfAllowed: vi.fn(),
 }));
 
-vi.mock('../../../context.js', () => ({
-  getContextWithOpts: vi.fn(() => ({
-    configPath: '/root/.xopc/xopc.json',
-    workspacePath: '/root/.xopc/workspace/main',
-    isVerbose: false,
-  })),
-}));
+vi.mock('../../../context.js', () => ({ getContextWithOpts: vi.fn() }));
 
 vi.mock('../../../../gateway/lock.js', () => ({
   acquireGatewayLock: vi.fn(),
@@ -64,12 +50,22 @@ describe('Gateway Status Command', () => {
   let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
   let processExitSpy: ReturnType<typeof vi.spyOn>;
 
+  let stateDir: string;
+  let configPath: string;
+
   beforeEach(() => {
-    delete process.env.XOPC_CONFIG_PATH;
+    vi.resetAllMocks();
+    stateDir = mkdtempSync(join(tmpdir(), 'xopc-gateway-command-'));
+    configPath = join(stateDir, 'xopc.json');
+    vi.mocked(getContextWithOpts).mockReturnValue({
+      configPath,
+      workspacePath: join(stateDir, 'workspace'),
+      isVerbose: false,
+      argv: [],
+    });
     consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     processExitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {}) as any);
-    vi.clearAllMocks();
     vi.mocked(gatewayClient.callGatewayApi).mockResolvedValue({
       ok: false,
       status: 0,
@@ -82,6 +78,7 @@ describe('Gateway Status Command', () => {
     consoleLogSpy.mockRestore();
     consoleErrorSpy.mockRestore();
     processExitSpy.mockRestore();
+    rmSync(stateDir, { recursive: true, force: true });
   });
 
   describe('createStatusCommand', () => {
@@ -99,7 +96,7 @@ describe('Gateway Status Command', () => {
           port: 18790,
         },
       };
-      vi.mocked(loadConfig).mockReturnValue(mockConfig as any);
+      writeFileSync(configPath, JSON.stringify(mockConfig));
       vi.mocked(acquireGatewayLock).mockResolvedValue({
         release: vi.fn().mockResolvedValue(undefined),
       } as any);
@@ -107,7 +104,7 @@ describe('Gateway Status Command', () => {
       const cmd = createStatusCommand();
       await cmd.parseAsync(['node', 'test']);
 
-      expect(acquireGatewayLock).toHaveBeenCalledWith(expect.stringMatching(/[\\/]root[\\/]\.xopc[\\/]xopc\.json$/), {
+      expect(acquireGatewayLock).toHaveBeenCalledWith(configPath, {
         timeoutMs: 100,
         port: 18790,
       });
@@ -124,7 +121,7 @@ describe('Gateway Status Command', () => {
           },
         },
       };
-      vi.mocked(loadConfig).mockReturnValue(mockConfig as any);
+      writeFileSync(configPath, JSON.stringify(mockConfig));
       vi.mocked(acquireGatewayLock).mockRejectedValue(
         new (await import('../../../../gateway/lock.js')).GatewayLockError('Lock exists'),
       );
@@ -146,7 +143,7 @@ describe('Gateway Status Command', () => {
           },
         },
       };
-      vi.mocked(loadConfig).mockReturnValue(mockConfig as any);
+      writeFileSync(configPath, JSON.stringify(mockConfig));
       vi.mocked(acquireGatewayLock).mockRejectedValue(
         new (await import('../../../../gateway/lock.js')).GatewayLockError('Lock exists'),
       );
@@ -161,7 +158,7 @@ describe('Gateway Status Command', () => {
       const mockConfig = {
         gateway: {},
       };
-      vi.mocked(loadConfig).mockReturnValue(mockConfig as any);
+      writeFileSync(configPath, JSON.stringify(mockConfig));
       vi.mocked(acquireGatewayLock).mockResolvedValue({
         release: vi.fn().mockResolvedValue(undefined),
       } as any);
@@ -183,7 +180,7 @@ describe('Gateway Status Command', () => {
           port: 18790,
         },
       };
-      vi.mocked(loadConfig).mockReturnValue(mockConfig as any);
+      writeFileSync(configPath, JSON.stringify(mockConfig));
       vi.mocked(acquireGatewayLock).mockRejectedValue(new Error('Unexpected error'));
 
       const cmd = createStatusCommand();
