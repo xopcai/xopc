@@ -31,6 +31,10 @@ import SwiftUI
             return
         }
         guard page == "chat" else { destination = link; return }
+        openChat(id: id, appState: appState)
+    }
+
+    private func openChat(id: String, appState: AppState) {
         let configuration = appState.gatewayConfiguration
         let sourceID = appState.activeConversation?.id
         if sourceID == id {
