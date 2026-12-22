@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
-import { CheckCircle2, ChevronLeft, ChevronRight, Clock3, Download, ExternalLink, FolderOpen, Laptop, Loader2, Network, PanelRight, Radio, RefreshCw, Smartphone, X, type LucideIcon } from 'lucide-react';
+import { Check, CheckCircle2, ChevronLeft, ChevronRight, Clock3, Copy, Download, ExternalLink, FolderOpen, Globe, Laptop, Link2, Loader2, Network, PanelRight, QrCode, RefreshCw, Smartphone, Wifi, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
@@ -8,7 +8,6 @@ import useSWR, { useSWRConfig } from 'swr';
 import { Button } from '@/components/ui/button';
 import { CopyTextRow } from '@/components/ui/copy-text-row';
 import { Skeleton } from '@/components/ui/skeleton';
-import { P2pLinkSection } from '@/features/remote-access/p2p-link-section';
 import { startP2pLink } from '@/features/remote-access/remote-access-api';
 import { TailscaleServeSection } from '@/features/remote-access/tailscale-serve-section';
 import { ReverseProxySection } from '@/features/remote-access/reverse-proxy-section';
@@ -18,8 +17,16 @@ import {
   openBrowserExtension,
 } from '@/features/settings/browser/browser-control-api';
 import { encodeMobilePairQr } from '@/features/tunnel/mobile-pair-qr';
+import {
+  fetchTunnelStatus,
+  TUNNEL_CONSOLE_REGISTRATION_KEY_URL,
+  tunnelRecoveryProofRejected,
+  tunnelRegistrationKeyRejected,
+} from '@/features/tunnel/tunnel-api';
+import { closeOAuthAuthorizationWindow, reserveOAuthAuthorizationWindow } from '@/features/settings/oauth-authorization-window';
 import { messages } from '@/i18n/messages';
 import { openExternalHttpLink } from '@/lib/app-link';
+import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { useAsyncResource } from '@/lib/use-async-resource';
 import { useLocaleStore } from '@/stores/locale-store';
 import type { DevicePairingTargetKind } from '@xopcai/gateway-contract';
@@ -29,6 +36,12 @@ import {
   cancelDevicePairingSetup, createDevicePairingSetup, decideDevicePairing, DEVICE_PAIRING_READINESS_KEY,
   downloadBrowserExtensionArchive, fetchDevicePairingReadiness, fetchDevicePairingSetup, type DevicePairingSetup,
 } from './device-access-api';
+import {
+  needsCloudRegistration,
+  runEnableCloudRoute,
+  type CloudRouteError,
+  type CloudRoutePhase,
+} from './cloud-route-starter';
 import { DevicePairingRouteSetup } from './device-pairing-route-setup';
 
 const WIZARD_DIALOG_CLASS = 'xopc-dialog-content fixed left-1/2 top-1/2 flex h-[min(600px,calc(100dvh-48px))] w-[min(560px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay';
@@ -470,9 +483,10 @@ function MobilePairingRoutes({
 }) {
   const language = useLocaleStore((state) => state.language);
   const m = messages(language);
-  const copy = m.endpointToolsSettings.deviceAccess.mobileRoutes;
+  const deviceCopy = m.endpointToolsSettings.deviceAccess;
+  const copy = deviceCopy.mobileRoutes;
   const [httpsFirst, ...httpsFallbacks] = routes;
-  const first = p2p ? { name: m.remoteAccess.p2pLink.title } : httpsFirst && {
+  const first = p2p ? { name: deviceCopy.dualChannel.directLabel } : httpsFirst && {
     name: copy.kind[httpsFirst.kind], url: httpsFirst.url, tailscale: httpsFirst.kind === 'tailscale',
   };
   const fallbacks = p2p ? routes : httpsFallbacks;
@@ -480,71 +494,233 @@ function MobilePairingRoutes({
   if (!first) return null;
 
   return (
-    <section aria-label={copy.title} className="mt-3 rounded-xl bg-surface-grouped px-3 py-2.5">
+    <section aria-label={copy.title} className="mt-auto border-t border-edge-subtle pt-3">
       {isDualChannel ? (
-        <div className="mb-2 flex items-start gap-2 rounded-lg bg-emerald-500/10 px-2.5 py-2 text-xs text-emerald-700 dark:text-emerald-300">
-          <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          <div className="space-y-0.5">
-            <div className="font-medium">{copy.dualChannelBadge}</div>
-            <div className="opacity-90">{copy.dualChannelHint}</div>
-          </div>
-        </div>
-      ) : null}
-      <div className="flex items-start gap-2.5">
-        <Network className="mt-0.5 size-4 shrink-0 text-fg-muted" aria-hidden />
-        <div className="min-w-0 space-y-0.5">
-          <p className="flex flex-wrap items-baseline gap-x-2 text-xs text-fg-muted">
-            {fallbacks.length > 0 ? copy.first : copy.title}
-            <span className="text-sm font-medium text-fg">{first.name}</span>
-          </p>
-          {'url' in first ? <p className="break-all font-mono text-xs text-fg-muted">{first.url}</p> : null}
-          {'tailscale' in first && first.tailscale ? <p className="text-xs leading-relaxed text-fg-muted">{copy.tailscaleHint}</p> : null}
-        </div>
-      </div>
-      {fallbacks.length > 0 ? (
-        <details className="group mt-2 border-t border-edge-subtle pt-1 text-xs text-fg-muted">
-          <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
-            {copy.fallbacks}
-            <ChevronRight className="size-3.5 shrink-0 group-open:rotate-90" aria-hidden />
+        <details className="group text-xs text-fg-muted">
+          <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
+            <span className="inline-flex items-center gap-1.5 font-medium text-success-fg">
+              <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
+              <span>{copy.dualChannelBadge}</span>
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-fg-subtle transition-colors group-hover:text-fg-muted">
+              <span>{deviceCopy.routeDetails}</span>
+              <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" aria-hidden />
+            </span>
           </summary>
-          <p>{copy.fallbackHint}</p>
-          <ol className="mt-2 space-y-2">
-            {fallbacks.map((route) => (
-              <li key={route.id} className="space-y-0.5">
-                <p className="font-medium text-fg">{copy.kind[route.kind]}</p>
-                <p className="break-all font-mono">{route.url}</p>
-                {route.kind === 'tailscale' ? <p className="leading-relaxed">{copy.tailscaleHint}</p> : null}
-              </li>
-            ))}
-          </ol>
+          <div className="mt-2 space-y-2 px-1 pb-1">
+            <p>{copy.dualChannelHint}</p>
+            <p className="flex flex-wrap items-baseline gap-x-2">
+              <span>{copy.first}</span>
+              <span className="font-medium text-fg">{first.name}</span>
+            </p>
+            <ol className="space-y-1.5">
+              {fallbacks.map((route) => (
+                <li key={route.id} className="space-y-0.5">
+                  <p className="font-medium text-fg">{copy.kind[route.kind]}</p>
+                  <p className="break-all font-mono">{route.url}</p>
+                  {route.kind === 'tailscale' ? <p className="leading-relaxed">{copy.tailscaleHint}</p> : null}
+                </li>
+              ))}
+            </ol>
+          </div>
         </details>
-      ) : null}
-      {!isDualChannel && p2p && onAddPublicFallback ? (
-        <div className="mt-2 border-t border-edge-subtle pt-2">
-          <button
-            type="button"
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-accent-fg transition-colors hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            onClick={onAddPublicFallback}
-          >
-            <Network className="size-3.5" aria-hidden />
-            {copy.addPublicFallback}
-          </button>
+      ) : (
+        <div className="space-y-2 px-1">
+          <div className="flex items-start gap-2.5">
+            <Wifi className="mt-0.5 size-4 shrink-0 text-fg-muted" aria-hidden />
+            <div className="min-w-0 space-y-0.5">
+              <p className="flex flex-wrap items-baseline gap-x-2 text-xs text-fg-muted">
+                {fallbacks.length > 0 ? copy.first : copy.title}
+                <span className="text-sm font-medium text-fg">{first.name}</span>
+              </p>
+              {'url' in first ? <p className="break-all font-mono text-xs text-fg-muted">{first.url}</p> : null}
+              {'tailscale' in first && first.tailscale ? <p className="text-xs leading-relaxed text-fg-muted">{copy.tailscaleHint}</p> : null}
+            </div>
+          </div>
+          {fallbacks.length > 0 ? (
+            <details className="group border-t border-edge-subtle pt-1 text-xs text-fg-muted">
+              <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
+                {copy.fallbacks}
+                <ChevronRight className="size-3.5 shrink-0 transition-transform group-open:rotate-90" aria-hidden />
+              </summary>
+              <p>{copy.fallbackHint}</p>
+              <ol className="mt-2 space-y-2">
+                {fallbacks.map((route) => (
+                  <li key={route.id} className="space-y-0.5">
+                    <p className="font-medium text-fg">{copy.kind[route.kind]}</p>
+                    <p className="break-all font-mono">{route.url}</p>
+                    {route.kind === 'tailscale' ? <p className="leading-relaxed">{copy.tailscaleHint}</p> : null}
+                  </li>
+                ))}
+              </ol>
+            </details>
+          ) : null}
+          {p2p && onAddPublicFallback ? (
+            <div>
+              <button
+                type="button"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-accent-fg transition-colors hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                onClick={onAddPublicFallback}
+              >
+                <Globe className="size-3.5" aria-hidden />
+                {copy.addPublicFallback}
+              </button>
+            </div>
+          ) : null}
+          {!p2p && onAddDirectP2p ? (
+            <div>
+              <button
+                type="button"
+                disabled={addingDirectP2p}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-accent-fg transition-colors hover:bg-accent-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                onClick={onAddDirectP2p}
+              >
+                {addingDirectP2p ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Wifi className="size-3.5" aria-hidden />}
+                {addingDirectP2p ? copy.addingDirectP2p : copy.addDirectP2p}
+              </button>
+            </div>
+          ) : null}
         </div>
-      ) : null}
-      {!isDualChannel && !p2p && onAddDirectP2p ? (
-        <div className="mt-2 border-t border-edge-subtle pt-2">
-          <button
-            type="button"
-            disabled={addingDirectP2p}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-accent-fg transition-colors hover:bg-accent-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            onClick={onAddDirectP2p}
-          >
-            {addingDirectP2p ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Radio className="size-3.5" aria-hidden />}
-            {addingDirectP2p ? copy.addingDirectP2p : copy.addDirectP2p}
-          </button>
-        </div>
-      ) : null}
+      )}
     </section>
+  );
+}
+
+function MobilePairingCodeStage({
+  mode,
+  invitation,
+  qrData,
+  qrError,
+  expiryLabel,
+  expiresSoon,
+  onSwitchToLink,
+}: {
+  mode: 'qr' | 'link';
+  invitation: string;
+  qrData: string | null;
+  qrError: boolean;
+  expiryLabel: string;
+  expiresSoon: boolean;
+  onSwitchToLink: () => void;
+}) {
+  const language = useLocaleStore((state) => state.language);
+  const m = messages(language);
+  const copy = m.endpointToolsSettings.deviceAccess;
+  const f = copy.flow;
+  const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const linkInputRef = useRef<HTMLInputElement>(null);
+  const copyTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+  }, []);
+
+  const handleQuickCopy = async () => {
+    setCopyFailed(false);
+    const ok = await copyTextToClipboard(invitation);
+    if (ok) {
+      setCopied(true);
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 2000);
+      return;
+    }
+    onSwitchToLink();
+    setCopyFailed(true);
+    window.setTimeout(() => {
+      linkInputRef.current?.focus();
+      linkInputRef.current?.select();
+    }, 0);
+  };
+
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center py-6">
+      {mode === 'qr' ? (
+        <>
+          <div className="rounded-2xl border border-edge bg-white p-3 shadow-surface">
+            {qrData ? (
+              <img
+                src={qrData}
+                alt={copy.qrAlt}
+                width={200}
+                height={200}
+                className="size-[min(200px,52vw)] rounded-lg bg-white"
+              />
+            ) : (
+              <Skeleton className="size-[min(200px,52vw)] rounded-lg" />
+            )}
+          </div>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs">
+            <span
+              className={cn(
+                'inline-flex items-center gap-1.5 font-medium',
+                expiresSoon ? 'text-warning-fg' : 'text-fg-muted',
+              )}
+              aria-live="polite"
+            >
+              <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{expiryLabel}</span>
+            </span>
+            <span className="text-fg-disabled" aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => void handleQuickCopy()}
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                copied
+                  ? 'bg-success-soft text-success-fg'
+                  : 'text-accent-fg hover:bg-accent-soft',
+              )}
+            >
+              {copied ? <Check className="size-3.5 shrink-0" aria-hidden="true" /> : <Copy className="size-3.5 shrink-0" aria-hidden="true" />}
+              <span>{copied ? copy.copied : copy.copyLink}</span>
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="flex w-full flex-col items-center">
+          {qrError ? (
+            <p role="status" className="mb-3 text-center text-xs text-warning-fg">
+              {f.qrFailed}
+            </p>
+          ) : null}
+          <div className="flex w-full items-center gap-2">
+            <input
+              ref={linkInputRef}
+              readOnly
+              type="text"
+              value={invitation}
+              aria-label={copy.linkCardTitle}
+              onFocus={(e) => e.currentTarget.select()}
+              onClick={(e) => e.currentTarget.select()}
+              className="min-w-0 flex-1 truncate rounded-xl border border-edge bg-surface-grouped px-3.5 py-2.5 font-mono text-xs text-fg focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
+            />
+            <Button
+              type="button"
+              variant="primary"
+              className="h-10 shrink-0 gap-1.5 px-4 text-xs"
+              onClick={() => void handleQuickCopy()}
+            >
+              {copied ? <Check className="size-3.5 shrink-0" aria-hidden="true" /> : <Copy className="size-3.5 shrink-0" aria-hidden="true" />}
+              <span>{copied ? copy.copied : copy.copyLink}</span>
+            </Button>
+          </div>
+          {copyFailed ? (
+            <p role="alert" className="mt-2.5 text-xs text-danger-fg">{m.clipboard.copyFailed}</p>
+          ) : null}
+          <span
+            className={cn(
+              'mt-4 inline-flex items-center gap-1.5 text-xs font-medium',
+              expiresSoon ? 'text-warning-fg' : 'text-fg-muted',
+            )}
+            aria-live="polite"
+          >
+            <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>{expiryLabel}</span>
+          </span>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -568,23 +744,33 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
   const [setup, setSetup] = useState<DevicePairingSetup>();
   const [error, setError] = useState<'create' | 'decision' | 'background' | 'download' | null>(null);
   const [busy, setBusy] = useState(false);
-  const [enablingP2p, setEnablingP2p] = useState(false);
+  const [dualStarting, setDualStarting] = useState(false);
   const [addingDirectToQr, setAddingDirectToQr] = useState(false);
   const [dualChannelMode, setDualChannelMode] = useState(preferDualChannel && targetKind === 'mobile');
   const [dualChannelSkipped, setDualChannelSkipped] = useState(false);
   const [dualP2pState, setDualP2pState] = useState<'idle' | 'starting' | 'unavailable' | 'failed'>('idle');
+  const [cloudPhase, setCloudPhase] = useState<CloudRoutePhase>('idle');
+  const [cloudError, setCloudError] = useState<CloudRouteError>(null);
+  const [cloudErrorDetail, setCloudErrorDetail] = useState('');
+  const [cloudAuthUrl, setCloudAuthUrl] = useState('');
   const [clock, setClock] = useState(Date.now());
-  const [alternative, setAlternative] = useState<'choices' | 'p2p-link' | 'tailscale' | 'https' | null>(null);
-  const [preferLegacyQr, setPreferLegacyQr] = useState(false);
+  const [alternative, setAlternative] = useState<'choices' | 'cloud' | 'tailscale' | 'https' | null>(null);
+  const [mobilePairView, setMobilePairView] = useState<'qr' | 'link'>('qr');
   const mounted = useRef(true);
   const activeSetup = useRef<string | null>(null);
   const creating = useRef(false);
   const delivered = useRef(false);
   const autoStartedDualP2p = useRef(false);
+  const autoStartedDualCloud = useRef(false);
   const status = useSWR(setup ? ['device-pairing-setup', setup.id] : null, () => fetchDevicePairingSetup(setup!.id), { refreshInterval: 1500 });
   const request = status.data?.request;
   const credentialsCommitted = request?.status === 'completed';
   const connected = credentialsCommitted && request.connectedAt !== undefined;
+  const tunnelStatus = useSWR(
+    targetKind === 'mobile' && started && !connected && !request ? 'tunnel-status' : null,
+    fetchTunnelStatus,
+    { refreshInterval: 1500, shouldRetryOnError: false },
+  );
   const background = useSWR(connected && window.electronAPI?.system ? 'system-behavior' : null, () => window.electronAPI!.system!.getBehavior());
   const p2pReady = readiness.data?.p2pLink?.active === true;
   const httpsReady = (readiness.data?.routes.length ?? 0) > 0;
@@ -607,15 +793,8 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
     && !request,
   );
   const readyToCreateSetup = targetReady && !waitingForDualChannel;
-  const hasLegacyFallback = Boolean(
-    setup?.targetKind === 'mobile'
-    && setup.universalLinkV5
-    && setup.universalLink
-    && setup.universalLink !== setup.universalLinkV5,
-  );
-  const usingLegacyQr = preferLegacyQr && hasLegacyFallback;
   const mobileInvitation = setup?.targetKind === 'mobile'
-    ? (usingLegacyQr ? setup.universalLink : (setup.universalLinkV5 ?? setup.universalLink))
+    ? (setup.universalLinkV5 ?? setup.universalLink)
     : '';
   const qr = useAsyncResource(() => encodeMobilePairQr(mobileInvitation), [mobileInvitation], {
     enabled: Boolean(mobileInvitation), initial: null as string | null, errorData: null,
@@ -637,7 +816,7 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
     creating.current = true; setBusy(true); setError(null);
     try {
       if (activeSetup.current) await cancelDevicePairingSetup(activeSetup.current);
-      activeSetup.current = null; setSetup(undefined); setPreferLegacyQr(false);
+      activeSetup.current = null; setSetup(undefined); setMobilePairView('qr');
       const result = await createDevicePairingSetup(targetKind);
       if (result.kind === 'ready') {
         if (!mounted.current) { await cancelDevicePairingSetup(result.setup.id); return; }
@@ -665,29 +844,82 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
     setDualP2pState('starting');
     try {
       const next = await startP2pLink({ autoStart: true });
-      if (!mounted.current) return;
+      if (!mounted.current) return false;
       if (next.binaryAvailable === false) {
         setDualP2pState('unavailable');
-        return;
+        return false;
       }
       void mutate('p2p-link-status', next, { revalidate: false });
       void mutate('exposure-status');
       await readiness.mutate();
-      setDualP2pState(next.state === 'running' ? 'idle' : 'failed');
+      const running = next.state === 'running';
+      setDualP2pState(running ? 'idle' : 'failed');
+      return running;
     } catch {
       if (mounted.current) setDualP2pState('failed');
+      return false;
     }
   }, [mutate, readiness]);
   useEffect(() => {
-    if (!waitingForDualChannel || p2pReady || autoStartedDualP2p.current) return;
+    if (!waitingForDualChannel || p2pReady || autoStartedDualP2p.current || dualStarting) return;
     autoStartedDualP2p.current = true;
     void startDualP2p();
-  }, [waitingForDualChannel, p2pReady, startDualP2p]);
+  }, [waitingForDualChannel, p2pReady, dualStarting, startDualP2p]);
+  useEffect(() => {
+    if (
+      !waitingForDualChannel
+      || httpsReady
+      || autoStartedDualCloud.current
+      || dualStarting
+      || !tunnelStatus.data
+      || tunnelStatus.data.consentRequired
+      || !tunnelStatus.data.registrationSecret?.configured
+      || tunnelStatus.data.state === 'error'
+      || tunnelStatus.data.state === 'connecting'
+      || tunnelStatus.data.state === 'reconnecting'
+    ) {
+      return;
+    }
+    autoStartedDualCloud.current = true;
+    void runEnableCloudRoute({
+      data: tunnelStatus.data,
+      autoStart: true,
+      registrationRejected: false,
+      recoveryRejected: false,
+      reservedPopup: null,
+      isAlive: () => mounted.current,
+      onPhaseChange: setCloudPhase,
+      onAuthorizationUrl: setCloudAuthUrl,
+      onMutateStatus: async () => {
+        await tunnelStatus.mutate();
+        void mutate('exposure-status');
+        await readiness.mutate();
+      },
+    }).then((result) => {
+      if (mounted.current && !result.ok && result.error) {
+        setCloudError(result.error);
+        setCloudErrorDetail(result.errorDetail);
+      }
+    });
+  }, [waitingForDualChannel, httpsReady, dualStarting, tunnelStatus, mutate, readiness]);
   useEffect(() => {
     if (p2pReady && dualP2pState !== 'idle') {
       setDualP2pState('idle');
     }
   }, [p2pReady, dualP2pState]);
+  useEffect(() => {
+    if (httpsReady && (cloudError !== null || cloudPhase !== 'idle')) {
+      setCloudError(null);
+      setCloudErrorDetail('');
+      setCloudPhase('idle');
+      setCloudAuthUrl('');
+    }
+  }, [httpsReady, cloudError, cloudPhase]);
+  useEffect(() => {
+    if (targetReady && alternative) {
+      setAlternative(null);
+    }
+  }, [targetReady, alternative]);
   useEffect(() => {
     if (connected && !delivered.current) {
       delivered.current = true;
@@ -723,6 +955,36 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
   const preparationTitle = copy.browserPrepareTitle;
   const preparationHint = copy.browserPrepareHint;
   const needsRouteSetup = Boolean(started && readiness.data && (!targetReady || waitingForDualChannel) && !setup && !connected && !request && !ended && !expired);
+  const isRouteSetupStep = Boolean(needsRouteSetup);
+  const isMobileSmartSetup = Boolean(isRouteSetupStep && targetKind === 'mobile' && !alternative);
+  const hasOneChannelReady = p2pReady !== httpsReady;
+  const routeSetupTitle = alternative === 'choices'
+    ? copy.otherOptionsTitle
+    : alternative === 'cloud'
+      ? copy.cloudOptionTitle
+      : alternative === 'tailscale'
+        ? copy.tailscaleOptionTitle
+        : alternative === 'https'
+          ? copy.httpsOptionTitle
+          : targetKind === 'mobile'
+            ? (hasOneChannelReady ? copy.dualChannel.title : copy.mobileRouteSetupTitle)
+            : copy.routeSetupTitle;
+  const routeSetupDescription = alternative === 'choices'
+    ? (targetKind === 'mobile' ? copy.otherOptionsMobileHint : copy.otherOptionsBrowserHint)
+    : alternative === 'cloud'
+      ? copy.cloudSetupHint
+      : alternative === 'tailscale'
+        ? copy.tailscaleOptionHint
+        : alternative === 'https'
+          ? copy.httpsOptionHint
+          : targetKind === 'mobile'
+            ? (hasOneChannelReady ? copy.dualChannel.subtitle : copy.mobileRouteSetupHint)
+            : copy.routeSetupReturnHint;
+  const handleHeaderBack = isRouteSetupStep && alternative
+    ? () => setAlternative(alternative === 'choices' ? null : 'choices')
+    : onBack;
+  const showingMobilePairing = Boolean(started && readiness.data && setup?.targetKind === 'mobile' && !connected && !request && !ended && !expired);
+  const effectiveMobilePairView: 'qr' | 'link' = qr.error ? 'link' : mobilePairView;
   const title = !started
     ? preparationTitle
     : connected
@@ -731,12 +993,12 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
         ? targetCopy.allowTitle
         : credentialsCommitted || request?.status === 'approved'
           ? f.waiting
-          : setup
-            ? targetCopy.connect
-            : waitingForDualChannel
-              ? copy.dualChannel.title
+          : showingMobilePairing
+            ? (effectiveMobilePairView === 'link' ? copy.linkCardTitle : targetCopy.connect)
+            : setup
+              ? targetCopy.connect
               : needsRouteSetup
-                ? copy.routeSetupTitle
+                ? routeSetupTitle
                 : f.title;
   const errorMessage = error === 'create' ? f.createFailed
     : error === 'decision' ? f.decisionFailed
@@ -749,7 +1011,102 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
     catch { setError('download'); }
     finally { if (mounted.current) setBusy(false); }
   };
+  const enableSmartConnection = async () => {
+    if (dualStarting) return;
+    const existingTunnel = tunnelStatus.data;
+    const regRejected = cloudError === 'registration-rejected'
+      || (existingTunnel?.state === 'error' && tunnelRegistrationKeyRejected(new Error(existingTunnel.lastError ?? '')));
+    const recRejected = cloudError === 'recovery-rejected'
+      || (existingTunnel?.state === 'error' && tunnelRecoveryProofRejected(new Error(existingTunnel.lastError ?? '')));
+    const shouldStartCloud = !httpsReady;
+    const shouldStartP2p = !p2pReady;
+    const reservedPopup = shouldStartCloud && needsCloudRegistration(existingTunnel, regRejected)
+      ? reserveOAuthAuthorizationWindow()
+      : null;
+
+    setDualChannelMode(true);
+    setDualChannelSkipped(false);
+    setDualStarting(true);
+    setError(null);
+    setCloudError(null);
+    setCloudErrorDetail('');
+    setCloudAuthUrl('');
+    autoStartedDualP2p.current = true;
+    autoStartedDualCloud.current = true;
+
+    let p2pSucceeded = p2pReady;
+    let cloudSucceeded = httpsReady;
+
+    const p2pTask = shouldStartP2p
+      ? startDualP2p().then((ok) => { p2pSucceeded = ok; })
+      : Promise.resolve();
+
+    const cloudTask = shouldStartCloud
+      ? (async () => {
+          try {
+            const data = existingTunnel ?? await fetchTunnelStatus();
+            if (!mounted.current) {
+              closeOAuthAuthorizationWindow(reservedPopup);
+              return;
+            }
+            if (data.state === 'connected') {
+              closeOAuthAuthorizationWindow(reservedPopup);
+              cloudSucceeded = true;
+              return;
+            }
+            const effectiveRegRejected = regRejected
+              || (data.state === 'error' && tunnelRegistrationKeyRejected(new Error(data.lastError ?? '')));
+            const effectiveRecRejected = recRejected
+              || (data.state === 'error' && tunnelRecoveryProofRejected(new Error(data.lastError ?? '')));
+            const result = await runEnableCloudRoute({
+              data,
+              autoStart: true,
+              registrationRejected: effectiveRegRejected,
+              recoveryRejected: effectiveRecRejected,
+              reservedPopup,
+              isAlive: () => mounted.current,
+              onPhaseChange: setCloudPhase,
+              onAuthorizationUrl: setCloudAuthUrl,
+              onMutateStatus: async () => {
+                await tunnelStatus.mutate();
+                void mutate('exposure-status');
+              },
+            });
+            if (!mounted.current) return;
+            if (result.ok) {
+              cloudSucceeded = true;
+            } else if (result.error) {
+              setCloudError(result.error);
+              setCloudErrorDetail(result.errorDetail);
+            }
+          } catch (cause) {
+            closeOAuthAuthorizationWindow(reservedPopup);
+            if (mounted.current) {
+              setCloudError('failed');
+              setCloudErrorDetail(cause instanceof Error ? cause.message : '');
+            }
+          }
+        })()
+      : (closeOAuthAuthorizationWindow(reservedPopup), Promise.resolve());
+
+    try {
+      await Promise.allSettled([p2pTask, cloudTask]);
+      if (!mounted.current) return;
+      await readiness.mutate();
+      if (cloudSucceeded && !p2pSucceeded) {
+        setDualChannelSkipped(true);
+      }
+    } finally {
+      if (mounted.current) setDualStarting(false);
+    }
+  };
   const handleAddPublicFallbackFromQr = async () => {
+    const existingTunnel = tunnelStatus.data;
+    const regRejected = existingTunnel?.state === 'error'
+      && tunnelRegistrationKeyRejected(new Error(existingTunnel.lastError ?? ''));
+    const reservedPopup = needsCloudRegistration(existingTunnel, regRejected)
+      ? reserveOAuthAuthorizationWindow()
+      : null;
     if (activeSetup.current) {
       const prevId = activeSetup.current;
       activeSetup.current = null;
@@ -758,7 +1115,53 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
     setSetup(undefined);
     setDualChannelSkipped(false);
     setDualChannelMode(true);
-    await readiness.mutate();
+    setDualStarting(true);
+    setCloudError(null);
+    setCloudErrorDetail('');
+    setCloudAuthUrl('');
+    autoStartedDualCloud.current = true;
+    try {
+      const data = existingTunnel ?? await fetchTunnelStatus();
+      if (!mounted.current) {
+        closeOAuthAuthorizationWindow(reservedPopup);
+        return;
+      }
+      if (data.state !== 'connected') {
+        const effectiveRegRejected = regRejected
+          || (data.state === 'error' && tunnelRegistrationKeyRejected(new Error(data.lastError ?? '')));
+        const effectiveRecRejected = data.state === 'error'
+          && tunnelRecoveryProofRejected(new Error(data.lastError ?? ''));
+        const result = await runEnableCloudRoute({
+          data,
+          autoStart: true,
+          registrationRejected: effectiveRegRejected,
+          recoveryRejected: effectiveRecRejected,
+          reservedPopup,
+          isAlive: () => mounted.current,
+          onPhaseChange: setCloudPhase,
+          onAuthorizationUrl: setCloudAuthUrl,
+          onMutateStatus: async () => {
+            await tunnelStatus.mutate();
+            void mutate('exposure-status');
+          },
+        });
+        if (mounted.current && !result.ok && result.error) {
+          setCloudError(result.error);
+          setCloudErrorDetail(result.errorDetail);
+        }
+      } else {
+        closeOAuthAuthorizationWindow(reservedPopup);
+      }
+      if (mounted.current) await readiness.mutate();
+    } catch (cause) {
+      closeOAuthAuthorizationWindow(reservedPopup);
+      if (mounted.current) {
+        setCloudError('failed');
+        setCloudErrorDetail(cause instanceof Error ? cause.message : '');
+      }
+    } finally {
+      if (mounted.current) setDualStarting(false);
+    }
   };
   const handleAddDirectP2pFromQr = async () => {
     setAddingDirectToQr(true);
@@ -783,37 +1186,22 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
       if (mounted.current) setAddingDirectToQr(false);
     }
   };
-  const enableDirectP2p = async () => {
-    setEnablingP2p(true);
-    setError(null);
-    try {
-      const next = await startP2pLink({ autoStart: true });
-      if (!mounted.current) return;
-      if (next.state !== 'running' || next.binaryAvailable === false) {
-        onClose();
-        navigate('/settings/remote-access?tab=p2p-link');
-        return;
-      }
-      void mutate('p2p-link-status', next, { revalidate: false });
-      void mutate('exposure-status');
-      await readiness.mutate();
-    } catch {
-      if (!mounted.current) return;
-      onClose();
-      navigate('/settings/remote-access?tab=p2p-link');
-    } finally {
-      if (mounted.current) setEnablingP2p(false);
-    }
-  };
+  const cloudTunnelConnecting = cloudPhase === 'provisioning'
+    || cloudPhase === 'starting'
+    || tunnelStatus.data?.state === 'connecting'
+    || tunnelStatus.data?.state === 'reconnecting';
+  const smartBusy = dualStarting || dualP2pState === 'starting' || cloudTunnelConnecting || cloudPhase === 'authorizing';
+  const cloudFailed = !httpsReady && cloudPhase === 'idle' && !cloudTunnelConnecting && cloudError !== null;
+  const anySmartFailed = cloudFailed || (!p2pReady && dualP2pState === 'failed');
   return <Dialog.Portal>
     <Dialog.Overlay className={cn('xopc-dialog-overlay fixed inset-0 bg-scrim', SETTINGS_SHELL_OVERLAY_Z)} />
     <Dialog.Content ref={setDialogContentEl} className={cn(WIZARD_DIALOG_CLASS, SETTINGS_SHELL_CONTENT_Z)}>
       <header className="flex shrink-0 items-center justify-between border-b border-edge-subtle px-6 py-3">
-        {onBack && !connected ? (
+        {handleHeaderBack && !connected ? (
           <button
             type="button"
             className="-ml-2 inline-flex min-h-10 cursor-pointer items-center gap-1 rounded-lg px-2 text-sm font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            onClick={onBack}
+            onClick={handleHeaderBack}
           >
             <ChevronLeft className="size-4" aria-hidden="true" />
             <span>{f.back}</span>
@@ -846,7 +1234,7 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
       </header>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-7">
         {connected ? <CheckCircle2 className="mb-5 size-7 text-success" /> : null}
-        {needsRouteSetup ? (
+        {needsRouteSetup && !alternative ? (
           <div className="mb-4 flex flex-wrap items-center gap-1.5 text-xs font-medium" aria-label={copy.stepOne}>
             <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-accent-fg">{copy.stepSetupRoute}</span>
             <ChevronRight className="size-3.5 text-fg-subtle" aria-hidden="true" />
@@ -855,7 +1243,30 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
             </span>
           </div>
         ) : null}
-        <Dialog.Title className="text-xl font-semibold tracking-tight text-fg">{title}</Dialog.Title>
+        <div className="flex items-start justify-between gap-3">
+          <Dialog.Title className="text-xl font-semibold tracking-tight text-fg">{title}</Dialog.Title>
+          {showingMobilePairing && !qr.error ? (
+            <button
+              type="button"
+              aria-label={effectiveMobilePairView === 'qr' ? copy.switchToLinkAria : copy.switchToQrAria}
+              aria-pressed={effectiveMobilePairView === 'link'}
+              onClick={() => setMobilePairView((prev) => (prev === 'qr' ? 'link' : 'qr'))}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {effectiveMobilePairView === 'qr' ? (
+                <>
+                  <Link2 className="size-3.5" aria-hidden="true" />
+                  <span>{copy.switchToLink}</span>
+                </>
+              ) : (
+                <>
+                  <QrCode className="size-3.5" aria-hidden="true" />
+                  <span>{copy.switchToQr}</span>
+                </>
+              )}
+            </button>
+          ) : null}
+        </div>
         <Dialog.Description className="mt-2 text-sm leading-relaxed text-fg-muted">
           {!started
             ? preparationHint
@@ -865,12 +1276,12 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
                 ? f.waitingForDevice
                 : request
                   ? request.displayName
-                  : setup
-                    ? targetCopy.connectHint
-                    : waitingForDualChannel
-                      ? copy.dualChannel.subtitle
+                  : showingMobilePairing
+                    ? (effectiveMobilePairView === 'link' ? copy.linkCardHint : targetCopy.connectHint)
+                    : setup
+                      ? targetCopy.connectHint
                       : needsRouteSetup
-                        ? copy.routeSetupReturnHint
+                        ? routeSetupDescription
                         : f.intro}
         </Dialog.Description>
         {errorMessage ? <p role="alert" className="mt-4 text-sm text-danger">{errorMessage}</p> : null}
@@ -902,47 +1313,22 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
             <p className="mt-3 text-xs text-fg-muted">{f.compare}</p>
             <details className="mt-6 text-xs text-fg-muted"><summary className="cursor-pointer py-2">{f.access}</summary><p>{f.accessHint}</p></details>
           </> : setup?.targetKind === 'mobile' ? <>
+            <MobilePairingCodeStage
+              mode={effectiveMobilePairView}
+              invitation={mobileInvitation}
+              qrData={qr.data}
+              qrError={Boolean(qr.error)}
+              expiryLabel={expiryLabel}
+              expiresSoon={expiresSoon}
+              onSwitchToLink={() => setMobilePairView('link')}
+            />
             <MobilePairingRoutes
               routes={setup.routes}
-              p2p={Boolean(setup.universalLinkV5) && !usingLegacyQr}
+              p2p={Boolean(setup.universalLinkV5)}
               addingDirectP2p={addingDirectToQr}
               onAddPublicFallback={setup.routes.length === 0 ? () => void handleAddPublicFallbackFromQr() : undefined}
               onAddDirectP2p={!setup.universalLinkV5 ? () => void handleAddDirectP2pFromQr() : undefined}
             />
-            <div className="my-3 flex flex-col items-center">
-              <div className="rounded-[1.75rem] border border-edge bg-surface-hover/55 p-2.5 shadow-surface">
-                <div className="rounded-[1.25rem] bg-white p-2 shadow-sm ring-1 ring-black/5">
-                  {qr.data
-                    ? <img src={qr.data} alt={copy.qrAlt} width={224} height={224} className="size-[min(224px,54vw)] rounded-xl bg-white" />
-                    : qr.error ? null : <Skeleton className="size-[min(224px,54vw)] rounded-xl" />}
-                </div>
-              </div>
-              {!qr.error ? <p
-                className={cn('mt-2.5 inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium', expiresSoon ? 'bg-warning-soft text-warning' : 'bg-surface-hover text-fg-muted')}
-                aria-live="polite"
-              >
-                <Clock3 className="size-3.5" aria-hidden="true" />
-                {expiryLabel}
-              </p> : null}
-              {hasLegacyFallback ? (
-                <button
-                  type="button"
-                  className="mt-1.5 cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-accent-fg transition-colors hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                  onClick={() => setPreferLegacyQr((prev) => !prev)}
-                >
-                  {usingLegacyQr ? m.remoteAccess.p2pLink.useDirectQr : m.remoteAccess.p2pLink.useLegacyQr}
-                </button>
-              ) : null}
-            </div>
-            {qr.error ? <p role="status" className="text-center text-sm text-warning">{f.qrFailed}</p> : null}
-            {qr.error ? <div className="mt-5"><CopyTextRow text={mobileInvitation} labels={{ copy: copy.copy, copied: copy.copied, copyFailed: m.clipboard.copyFailed }} /></div>
-              : <details className="group mx-auto mt-1 w-full max-w-sm rounded-xl border border-edge bg-surface-panel text-xs text-fg-muted">
-                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-3.5 transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
-                  <span>{f.fallback}</span>
-                  <ChevronRight className="size-3.5 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
-                </summary>
-                <div className="border-t border-edge-subtle p-3"><CopyTextRow text={mobileInvitation} labels={{ copy: copy.copy, copied: copy.copied, copyFailed: m.clipboard.copyFailed }} /></div>
-              </details>}
           </> : setup ? <>
             <ol className="mt-7 space-y-2 text-sm leading-6 text-fg-muted">
               <li><span className="mr-2 text-fg-subtle">1.</span>{copy.browserConnectStep1}</li>
@@ -951,122 +1337,220 @@ function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onB
             </ol>
             <div className="mt-6"><CopyTextRow text={setup.browserInvitation} labels={{ copy: copy.copy, copied: copy.copied, copyFailed: m.clipboard.copyFailed }} /></div>
             <p className="mt-3 text-center text-xs text-fg-muted">{setup.expiresAt - serverNow < 60_000 ? `${Math.max(0, Math.ceil((setup.expiresAt - serverNow) / 1000))}s` : f.valid}</p>
-          </> : waitingForDualChannel ? (
-            <div className="mt-5 flex flex-1 flex-col gap-3">
-              <div className="rounded-xl border border-edge bg-surface-panel p-3.5">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2.5">
-                    <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg', p2pReady ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-accent-soft text-accent-fg')}>
-                      <Radio className="size-4" aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-fg">{copy.dualChannel.directLabel}</p>
-                      <p className="mt-0.5 text-xs text-fg-muted">{copy.dualChannel.directHint}</p>
-                    </div>
-                  </div>
-                  <span className={cn('inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium', p2pReady ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-surface-hover text-fg-muted')}>
-                    {p2pReady ? <CheckCircle2 className="size-3.5" aria-hidden="true" /> : dualP2pState === 'starting' ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-                    {p2pReady
-                      ? copy.dualChannel.statusReady
-                      : dualP2pState === 'starting'
-                        ? copy.dualChannel.statusStarting
-                        : dualP2pState === 'unavailable'
-                          ? copy.dualChannel.statusUnavailable
-                          : copy.dualChannel.statusPending}
-                  </span>
-                </div>
-                {!p2pReady && dualP2pState === 'failed' ? (
-                  <Button variant="secondary" className="mt-3 h-8 px-3 text-xs" onClick={() => void startDualP2p()}>
-                    {copy.dualChannel.retryDirect}
-                  </Button>
-                ) : null}
-              </div>
-
-              <div className="rounded-xl border border-edge bg-surface-panel p-3.5">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2.5">
-                    <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg', httpsReady ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-surface-hover text-fg-muted')}>
-                      <Network className="size-4" aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-fg">{copy.dualChannel.tunnelLabel}</p>
-                      <p className="mt-0.5 text-xs text-fg-muted">{copy.dualChannel.tunnelHint}</p>
-                    </div>
-                  </div>
-                  <span className={cn('inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium', httpsReady ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-surface-hover text-fg-muted')}>
-                    {httpsReady ? <CheckCircle2 className="size-3.5" aria-hidden="true" /> : null}
-                    {httpsReady ? copy.dualChannel.statusReady : copy.dualChannel.statusPending}
-                  </span>
-                </div>
-                {!httpsReady ? (
-                  <div className="mt-3 border-t border-edge-subtle pt-3">
-                    <DevicePairingRouteSetup onEnabled={() => void readiness.mutate()} />
-                  </div>
-                ) : null}
-              </div>
-
-              {targetReady ? (
-                <Button variant="ghost" className="w-full text-xs text-fg-muted" onClick={() => setDualChannelSkipped(true)}>
-                  {copy.dualChannel.skipWaitAndScan}
-                </Button>
-              ) : null}
-            </div>
-          ) : readyToCreateSetup ? <div className="mt-8"><Skeleton className="mx-auto size-[216px]" /></div> :
+          </> : readyToCreateSetup ? <div className="mt-8"><Skeleton className="mx-auto size-[216px]" /></div> :
           <div className="mt-6 flex flex-1 flex-col">
-            {alternative === 'p2p-link' ? <P2pLinkSection /> : alternative === 'tailscale' ? <TailscaleServeSection embedded /> : alternative === 'https' ? <ReverseProxySection /> : alternative === 'choices' ? <div className="space-y-3">
-              {targetKind === 'mobile' ? (
-                <Button variant="secondary" className="w-full" onClick={() => setAlternative('p2p-link')}>
-                  <span>{m.remoteAccess.p2pLink.title}</span>
-                  <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg">
-                    {m.remoteAccess.guide.recommended}
-                  </span>
-                </Button>
-              ) : null}
-              <Button variant="secondary" className="w-full" onClick={() => setAlternative('tailscale')}>{copy.useTailscale}</Button>
-              <Button variant="secondary" className="w-full" onClick={() => setAlternative('https')}>{copy.useOwnHttps}</Button>
-            </div> : (
-              <>
+            {alternative === 'cloud' ? (
+              <DevicePairingRouteSetup hideHint onEnabled={() => void readiness.mutate()} />
+            ) : alternative === 'tailscale' ? (
+              <TailscaleServeSection embedded />
+            ) : alternative === 'https' ? (
+              <ReverseProxySection />
+            ) : alternative === 'choices' ? (
+              <div className="flex flex-col gap-3">
                 {targetKind === 'mobile' ? (
-                  <>
-                    <div className="mb-4 rounded-xl border border-accent/30 bg-accent-soft/40 p-4">
-                      <div className="flex items-start gap-3">
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-fg">
-                          <Radio className="size-4" aria-hidden="true" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-sm font-semibold text-fg">{m.remoteAccess.p2pLink.title}</p>
-                            <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg">
-                              {m.remoteAccess.guide.recommended}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-xs leading-5 text-fg-muted">{m.remoteAccess.p2pLink.wizardHint}</p>
-                        </div>
-                      </div>
-                      <Button
-                        className="mt-3 w-full"
-                        variant="primary"
-                        disabled={enablingP2p}
-                        onClick={() => void enableDirectP2p()}
-                      >
-                        {enablingP2p ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Radio className="size-4" aria-hidden="true" />}
-                        {enablingP2p ? m.remoteAccess.p2pLink.enabling : m.remoteAccess.p2pLink.oneClickEnable}
-                      </Button>
-                    </div>
-                    <div className="mb-4 flex items-center gap-2 text-xs text-fg-subtle">
-                      <span className="h-px flex-1 bg-edge-subtle" aria-hidden="true" />
-                      <span>{m.remoteAccess.p2pLink.otherMethodsDivider}</span>
-                      <span className="h-px flex-1 bg-edge-subtle" aria-hidden="true" />
-                    </div>
-                  </>
+                  <DeviceChoice
+                    icon={Globe}
+                    title={copy.cloudOptionTitle}
+                    hint={copy.cloudOptionHint}
+                    onClick={() => setAlternative('cloud')}
+                  />
                 ) : null}
-                <DevicePairingRouteSetup />
+                <DeviceChoice
+                  icon={Network}
+                  title={copy.tailscaleOptionTitle}
+                  hint={copy.tailscaleOptionHint}
+                  onClick={() => setAlternative('tailscale')}
+                />
+                <DeviceChoice
+                  icon={Link2}
+                  title={copy.httpsOptionTitle}
+                  hint={copy.httpsOptionHint}
+                  onClick={() => setAlternative('https')}
+                />
+              </div>
+            ) : targetKind === 'mobile' ? (
+              <div className="space-y-3">
+                <div className="rounded-xl border border-edge-subtle bg-surface-grouped p-4">
+                  <div className="flex items-start gap-3">
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-fg">
+                      <Wifi className="size-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-fg">{copy.directMethodTitle}</p>
+                        <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg">
+                          {m.remoteAccess.guide.recommended}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs leading-5 text-fg-muted">{m.remoteAccess.p2pLink.wizardHint}</p>
+                    </div>
+                  </div>
+                  <div className="mt-4 space-y-2.5 border-t border-edge-subtle pt-3.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-fg">{copy.dualChannel.directLabel}</p>
+                        <p className="text-xs text-fg-muted">{copy.dualChannel.directHint}</p>
+                      </div>
+                      <span className={cn(
+                        'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
+                        p2pReady
+                          ? 'bg-success-soft text-success-fg'
+                          : dualP2pState === 'failed'
+                            ? 'bg-danger-soft text-danger-fg'
+                            : 'bg-surface-hover text-fg-muted',
+                      )}>
+                        {p2pReady ? <CheckCircle2 className="size-3.5" aria-hidden="true" /> : dualP2pState === 'starting' ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+                        {p2pReady
+                          ? copy.dualChannel.statusReady
+                          : dualP2pState === 'starting'
+                            ? copy.dualChannel.statusStarting
+                            : dualP2pState === 'unavailable'
+                              ? copy.dualChannel.statusUnavailable
+                              : dualP2pState === 'failed'
+                                ? copy.dualChannel.statusFailed
+                                : copy.dualChannel.statusPending}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 border-t border-edge-subtle pt-2.5">
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-fg">{copy.dualChannel.tunnelLabel}</p>
+                        <p className="text-xs text-fg-muted">{copy.dualChannel.tunnelHint}</p>
+                      </div>
+                      <span className={cn(
+                        'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
+                        httpsReady
+                          ? 'bg-success-soft text-success-fg'
+                          : cloudFailed
+                            ? 'bg-danger-soft text-danger-fg'
+                            : 'bg-surface-hover text-fg-muted',
+                      )}>
+                        {httpsReady
+                          ? <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                          : (cloudTunnelConnecting || cloudPhase === 'authorizing')
+                            ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                            : null}
+                        {httpsReady
+                          ? copy.dualChannel.statusReady
+                          : cloudPhase === 'authorizing'
+                            ? copy.dualChannel.statusAuthorizing
+                            : cloudTunnelConnecting
+                              ? copy.dualChannel.statusStarting
+                              : cloudFailed
+                                ? copy.dualChannel.statusFailed
+                                : copy.dualChannel.statusPending}
+                      </span>
+                    </div>
+                  </div>
+                  {tunnelStatus.data?.consentRequired && !httpsReady ? (
+                    <div className="mt-3 border-t border-edge-subtle pt-3 text-xs text-fg-muted">
+                      <p>{copy.dualChannel.consentNote}</p>
+                      <details className="group mt-1.5">
+                        <summary className="inline-flex cursor-pointer list-none items-center gap-1 font-medium text-fg-subtle hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
+                          <span>{f.details}</span>
+                          <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" aria-hidden="true" />
+                        </summary>
+                        <ul className="mt-2 list-disc space-y-1 pl-4 leading-5">
+                          {[m.tunnelSettings.consentBullet1, m.tunnelSettings.consentBullet2, m.tunnelSettings.consentBullet3].map((line) => (
+                            <li key={line}>{line}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    </div>
+                  ) : null}
+                </div>
+                {cloudAuthUrl && cloudPhase === 'authorizing' ? (
+                  <a
+                    href={cloudAuthUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-9 items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+                  >
+                    {f.openAuthorization}
+                    <ExternalLink className="size-3.5" aria-hidden="true" />
+                  </a>
+                ) : null}
+                {cloudFailed && cloudError === 'key-limit' ? (
+                  <div role="alert" className="rounded-xl bg-warning-soft p-3.5">
+                    <p className="text-xs font-medium text-warning-fg">{f.routeKeyLimitTitle}</p>
+                    <p className="mt-1 text-xs leading-5 text-fg-muted">{f.routeKeyLimitHint}</p>
+                    <Button
+                      variant="secondary"
+                      className="mt-2.5 h-8 px-3 text-xs"
+                      onClick={() => void openExternalHttpLink(TUNNEL_CONSOLE_REGISTRATION_KEY_URL)}
+                    >
+                      {f.manageTunnelKeys}
+                      <ExternalLink className="size-3" aria-hidden="true" />
+                    </Button>
+                  </div>
+                ) : cloudFailed ? (
+                  <div role="alert" className="rounded-xl bg-danger-soft px-3.5 py-2.5 text-xs text-danger-fg">
+                    <p>
+                      {p2pReady
+                        ? copy.dualChannel.partialHint
+                        : cloudError === 'registration-rejected'
+                          ? f.routeAuthorizationRequired
+                          : cloudError === 'recovery-rejected'
+                            ? f.routeRecoveryRequired
+                            : f.routeSetupFailed}
+                    </p>
+                    {cloudErrorDetail ? (
+                      <details className="mt-1.5 text-fg-muted">
+                        <summary className="cursor-pointer py-0.5">{f.details}</summary>
+                        <p className="mt-1 break-words whitespace-pre-wrap">{cloudErrorDetail}</p>
+                      </details>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                <DevicePairingRouteSetup onEnabled={() => void readiness.mutate()} />
+                <Button variant="ghost" className="mt-3 w-full text-fg-muted" onClick={() => setAlternative('choices')}>
+                  {f.existing}
+                </Button>
               </>
             )}
-            <Button variant="ghost" className="mt-3 w-full" onClick={() => setAlternative(alternative ? null : 'choices')}>{alternative ? f.back : f.existing}</Button>
           </div>}
       </div>
-      {!started || readiness.error || connected || request?.status === 'pending' || error === 'create' || error === 'decision' ? <footer className="shrink-0 px-8 pb-6">
+      {isMobileSmartSetup ? (
+        <footer className="shrink-0 space-y-2 border-t border-edge-subtle px-8 py-5">
+          <Button
+            className="w-full"
+            variant="primary"
+            disabled={smartBusy}
+            onClick={() => void enableSmartConnection()}
+          >
+            {smartBusy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+            {cloudPhase === 'authorizing'
+              ? f.authorizing
+              : smartBusy
+                ? m.remoteAccess.p2pLink.enabling
+                : anySmartFailed
+                  ? f.retry
+                  : hasOneChannelReady
+                    ? copy.dualChannel.upgradeAction
+                    : copy.dualChannel.enableAction}
+          </Button>
+          {targetReady ? (
+            <Button
+              variant="ghost"
+              className="w-full text-fg-muted"
+              onClick={() => setDualChannelSkipped(true)}
+            >
+              {copy.dualChannel.skipWaitAndScan}
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              className="w-full text-fg-muted"
+              disabled={smartBusy}
+              onClick={() => setAlternative('choices')}
+            >
+              {f.existing}
+            </Button>
+          )}
+        </footer>
+      ) : !started || readiness.error || connected || request?.status === 'pending' || error === 'create' || error === 'decision' ? <footer className="shrink-0 px-8 pb-6">
         {!started ? <Button className="w-full" variant="primary" onClick={() => { setError(null); setStarted(true); }}>{copy.browserReady}</Button> : connected ? <Button className="w-full" variant="primary" onClick={onClose}>{f.done}</Button> : request?.status === 'pending' ? <div className="flex flex-col gap-2">
           <Button className="w-full" variant="primary" disabled={busy} onClick={() => void decide('approve')}>{f.allow}</Button>
           <Button className="w-full" variant="ghost" disabled={busy} onClick={() => void decide('reject')}>{f.cancel}</Button>

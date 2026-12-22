@@ -151,8 +151,6 @@
       "cancelRevoke": "Cancel",
       "revokePeerFailed": "Failed to revoke peer access",
       "unknownDevice": "Unbound device",
-      "useLegacyQr": "Trouble scanning? Try compatibility QR",
-      "useDirectQr": "Switch back to standard QR",
       "endpointIdLabel": "Host EndpointId",
       "copyEndpointId": "Copy",
       "copied": "Copied",

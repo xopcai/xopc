@@ -106,9 +106,9 @@ describe('RemoteAccessGuideTab & tabs IA', () => {
       await Promise.resolve();
     });
 
-    expect(container.textContent).toContain('双通道智能连接');
+    expect(container.textContent).toContain('智能连接');
     const cta = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('开启双通道并扫码'),
+      b.textContent?.includes('一键开启并扫码'),
     );
     expect(cta).toBeDefined();
     await act(async () => {
@@ -145,8 +145,8 @@ describe('RemoteAccessGuideTab & tabs IA', () => {
       await Promise.resolve();
     });
 
-    expect(container.textContent).toContain('扫码配对手机');
-    expect(container.textContent).toContain('双通道已就绪');
+    expect(container.textContent).toContain('扫码连接手机');
+    expect(container.textContent).toContain('Wi-Fi 与移动网络均已就绪');
     expect(container.textContent).toContain('https://demo.frp.xopc.ai');
   });
 });
