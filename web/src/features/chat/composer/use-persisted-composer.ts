@@ -158,16 +158,23 @@ export function usePersistedComposer(id: string | null | undefined, editor: UseC
   shouldPreserveUnboundDraft?: () => boolean): void {
   const editorIdentity = editModeIdentity(editSession?.snapshot().mode);
   const identity = useGatewayStore(state => state.conversationId);
-  const scope = identity && id ? JSON.stringify([identity, id]) : '';
+  const storageId = id ?? (unboundDraftKey ? `unbound:${unboundDraftKey}` : null);
+  const scope = identity && storageId ? JSON.stringify([identity, storageId]) : '';
   const current = useRef({ editor, attachments, refs, setRefs, editSession });
   current.current = { editor, attachments, refs, setRefs, editSession };
   const active = useRef<ActiveDraft | undefined>(undefined);
-  const previousDraft = useRef<{ identity: string | undefined; id: typeof id; unboundDraftKey?: string } | undefined>(undefined);
+  const previousDraft = useRef<{
+    identity: string | undefined;
+    id: typeof id;
+    unboundDraftKey?: string;
+    storageId: string | null;
+    scope: string;
+  } | undefined>(undefined);
   const [hydration, setHydration] = useState(0);
 
   useLayoutEffect(() => {
     const previous = previousDraft.current;
-    previousDraft.current = { identity, id, unboundDraftKey };
+    previousDraft.current = { identity, id, unboundDraftKey, storageId, scope };
     const isProjectHandoff = previous?.identity === identity && previous?.id === null
       && Boolean(id) && id === getDraftHandoffTarget?.();
     const isUnboundContextSwitch = previous?.identity === identity
@@ -176,6 +183,11 @@ export function usePersistedComposer(id: string | null | undefined, editor: UseC
       && Boolean(shouldPreserveUnboundDraft?.());
     const draftChanged = previous && (previous.identity !== identity || previous.id !== id || previous.unboundDraftKey !== unboundDraftKey);
     const resetDraft = draftChanged && !isProjectHandoff && !isUnboundContextSwitch;
+    if (previous?.id === null && previous.storageId && previous.scope && (isProjectHandoff || isUnboundContextSwitch)) {
+      const previousStorage = composerDraftStorage<SavedComposer>(previous.storageId);
+      void enqueueWrite(previous.scope, () => previousStorage.write(undefined))
+        .catch(error => { console.warn('Composer draft cleanup failed', error); });
+    }
     if (resetDraft) {
       current.current.editor.resetEditor();
       // Empty arrays are already cleared. Replacing them schedules another synchronous
@@ -183,7 +195,7 @@ export function usePersistedComposer(id: string | null | undefined, editor: UseC
       if (current.current.attachments.attachmentsRef.current.length) current.current.attachments.clearAttachments();
       if (current.current.refs.length) current.current.setRefs([]);
     }
-    if (!scope || !id) { active.current = undefined; return; }
+    if (!scope || !storageId) { active.current = undefined; return; }
     const entry: ActiveDraft = { receipts: [], scope, ready: false, dirty: false, observe: false, hasPersisted: false,
       snapshot: {
         text: current.current.editor.valueRef.current,
@@ -191,7 +203,7 @@ export function usePersistedComposer(id: string | null | undefined, editor: UseC
         refs: resetDraft ? [] : current.current.refs,
         editSession: current.current.editSession?.snapshot(),
       },
-      storage: composerDraftStorage<SavedComposer>(id) };
+      storage: composerDraftStorage<SavedComposer>(storageId) };
     active.current = entry;
     let loaded = false;
     const pendingWrite = pendingWrites.get(scope);
@@ -242,7 +254,7 @@ export function usePersistedComposer(id: string | null | undefined, editor: UseC
       }
       if (active.current === entry) active.current = undefined;
     };
-  }, [scope, id, identity, unboundDraftKey, getDraftHandoffTarget, shouldPreserveUnboundDraft]);
+  }, [scope, storageId, id, identity, unboundDraftKey, getDraftHandoffTarget, shouldPreserveUnboundDraft]);
 
   useLayoutEffect(() => {
     const entry = active.current;
@@ -264,7 +276,7 @@ export function usePersistedComposer(id: string | null | undefined, editor: UseC
 
   useEffect(() => {
     const entry = active.current;
-    if (!entry?.ready || !scope) return;
+    if (!entry?.ready || !scope || !id) return;
     return registerExternalIntakeReceiver(scope, async (intakeId, incoming) => {
       await pendingWrites.get(scope)?.catch(() => {});
       if (active.current !== entry) throw new Error('Conversation changed. Please retry.');
@@ -285,6 +297,6 @@ export function usePersistedComposer(id: string | null | undefined, editor: UseC
         throw error;
       }
     });
-  }, [scope, hydration]);
+  }, [scope, id, hydration]);
 
 }

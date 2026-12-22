@@ -1379,7 +1379,9 @@ export function ChatPage({
                 embeddedAttachmentHandoffId,
                 attachmentHandoffReady: (!embedded || personal || Boolean(embeddedAttachmentHandoffId)) && !taskId && !readOnly
                   && (Boolean(session.projectPreparation) || Boolean(session.conversationId && !isSessionTransitioning)),
-                unboundDraftKey: session.conversationId ? undefined : JSON.stringify([pathname, searchParams.get('projectId')]),
+                unboundDraftKey: session.conversationId || !session.projectPreparation || session.projectPreparation.temporary
+                  ? undefined
+                  : JSON.stringify([pathname, session.projectPreparation.project.id, session.projectPreparation.agentId]),
                 getDraftHandoffTarget: projectComposer.getDraftHandoffTarget,
                 shouldPreserveUnboundDraft: projectComposer.shouldPreserveUnboundDraft,
                 prepareContextSession: session.projectPreparation ? projectComposer.prepareSession : undefined,

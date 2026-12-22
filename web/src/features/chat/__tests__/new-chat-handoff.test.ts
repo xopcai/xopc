@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SessionInfo } from '@/features/chat/chat.types';
+import { composerDraftStorage, saveLocalSessionDraft } from '@/features/chat/session/local-session-drafts';
 import { openNewChatHandoff, resetNewChatHandoffInflightForTests } from '@/features/chat/session/new-chat-handoff';
 import type { SessionManager } from '@/features/chat/session/session-manager';
 import { useGatewayStore } from '@/stores/gateway-store';
@@ -75,6 +77,7 @@ describe('openNewChatHandoff', () => {
     expect(opts.onOpened).toHaveBeenCalledOnce();
   });
   beforeEach(() => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
     useGatewayStore.setState({ conversationId: 'test-token', baseUrl: 'http://gateway-a' });
     resetNewChatHandoffInflightForTests();
   });
@@ -159,5 +162,31 @@ describe('openNewChatHandoff', () => {
     expect(sessionMgr.createSession).toHaveBeenCalledTimes(2);
     expect(navigateToSession).toHaveBeenCalledOnce();
     expect(navigateToSession).toHaveBeenCalledWith(secondSession.key, false, undefined);
+  });
+
+  it('skips reusing an existing local draft when handoff search carries a composer seed', async () => {
+    await saveLocalSessionDraft({
+      conversationId: 'existing-draft',
+      createdAt: '2026-07-14T00:00:00.000Z',
+      creation: { agentId: 'main', projectId: null, execution: null, temporary: false, model: '', thinkingLevel: 'off' },
+    });
+    await composerDraftStorage('existing-draft').write({ text: 'manual draft', attachments: [], refs: [] });
+
+    const sessionMgr = { createSession: vi.fn(async () => createdSession) } as unknown as SessionManager;
+    const navigateToSession = vi.fn();
+    const onOpened = vi.fn();
+
+    await openNewChatHandoff({
+      sessionMgr,
+      agentId: 'main',
+      projectId: null,
+      reuseLocalDraft: true,
+      search: '?draft=injected',
+      navigateToSession,
+      onOpened,
+    });
+
+    expect(sessionMgr.createSession).toHaveBeenCalledOnce();
+    expect(onOpened).toHaveBeenCalledWith(createdSession.key);
   });
 });

@@ -149,6 +149,76 @@ export async function readLocalSessionDraft(id: string): Promise<LocalSessionDra
   return transaction('readonly', store => store.get(storageKey));
 }
 
+function hasComposerDraftPayload(saved: unknown): boolean {
+  if (!saved || typeof saved !== 'object') return false;
+  const record = saved as { text?: unknown; attachments?: unknown; refs?: unknown };
+  return Boolean(
+    (typeof record.text === 'string' && record.text.length > 0)
+    || (Array.isArray(record.attachments) && record.attachments.length > 0)
+    || (Array.isArray(record.refs) && record.refs.length > 0),
+  );
+}
+
+/**
+ * Find an unsent, non-temporary local draft matching the exact `(agentId, projectId)` scope.
+ * Prefers a draft with unsent composer content, then the most recently created draft.
+ */
+export async function findReusableLocalSessionDraft(opts: {
+  agentId: string;
+  projectId?: string | null;
+}): Promise<LocalSessionDraft | undefined> {
+  const prefix = `${scope()}:`;
+  const targetAgentId = opts.agentId.trim().toLowerCase() || 'main';
+  const targetProjectId = opts.projectId?.trim() || null;
+  const index = resolvedKeyIndex && databaseInstance === indexedDB ? resolvedKeyIndex : await ensureKeyIndex();
+  const candidateKeys = [...index.drafts].filter((k) => k.startsWith(prefix) && !temporarySessions.has(k));
+  if (candidateKeys.length === 0) return undefined;
+
+  const db = await openDatabase();
+  const hasComposersStore = db.objectStoreNames.contains('composers');
+  const candidates = await new Promise<Array<{ draft: LocalSessionDraft; hasComposer: boolean }>>((resolve, reject) => {
+    const storeNames = hasComposersStore ? ['drafts', 'composers'] : ['drafts'];
+    const tx = db.transaction(storeNames, 'readonly');
+    const draftsStore = tx.objectStore('drafts');
+    const composersStore = hasComposersStore ? tx.objectStore('composers') : null;
+    const matched: Array<{ draft: LocalSessionDraft; hasComposer: boolean }> = [];
+
+    for (const storageKey of candidateKeys) {
+      const draftReq = draftsStore.get(storageKey);
+      draftReq.onsuccess = () => {
+        const draft = draftReq.result as LocalSessionDraft | undefined;
+        if (!draft || typeof draft.conversationId !== 'string') return;
+        if (draft.creation.temporary || draft.creation.agentSetup || draft.creation.execution) return;
+        if (draft.submission || draft.materialization) return;
+        const draftAgentId = draft.creation.agentId?.trim().toLowerCase() || 'main';
+        const draftProjectId = draft.creation.projectId?.trim() || null;
+        if (draftAgentId !== targetAgentId || draftProjectId !== targetProjectId) return;
+
+        if (!composersStore) {
+          matched.push({ draft, hasComposer: hasComposerDraftPayload(memoryComposerFallbacks.get(storageKey)) });
+          return;
+        }
+        const composerReq = composersStore.get(storageKey);
+        composerReq.onsuccess = () => {
+          const saved = composerReq.result ?? memoryComposerFallbacks.get(storageKey);
+          matched.push({ draft, hasComposer: hasComposerDraftPayload(saved) });
+        };
+      };
+    }
+
+    tx.oncomplete = () => resolve(matched);
+    tx.onabort = () => reject(tx.error ?? new Error('Draft lookup failed'));
+    tx.onerror = () => reject(tx.error);
+  });
+
+  if (candidates.length === 0) return undefined;
+  candidates.sort((left, right) => {
+    if (left.hasComposer !== right.hasComposer) return left.hasComposer ? -1 : 1;
+    return right.draft.createdAt.localeCompare(left.draft.createdAt);
+  });
+  return candidates[0].draft;
+}
+
 export async function saveLocalSessionDraft(draft: LocalSessionDraft): Promise<void> {
   const storageKey = key(draft.conversationId);
   if (draft.creation.temporary) {
