@@ -30,7 +30,7 @@ struct NoteRecordingLiveBanner: View {
 
                 if controller.isFinishing {
                     HStack(spacing: 6) {
-                        ProgressView().controlSize(.small)
+                        ProgressView().controlSize(.small).tint(mobileTheme.action)
                         Text("正在保存并转写…")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(mobileTheme.secondary)
@@ -91,7 +91,7 @@ struct NoteRecordingLiveBanner: View {
                     .accessibilityLabel("取消录音")
                     .accessibilityIdentifier("note-recording-cancel")
                 } else if controller.isStarting {
-                    ProgressView().controlSize(.small)
+                    ProgressView().controlSize(.small).tint(mobileTheme.action)
                 }
             }
 
@@ -309,7 +309,7 @@ struct NoteRecordingsBar: View {
         } label: {
             Group {
                 if isLoading {
-                    ProgressView().controlSize(.small)
+                    ProgressView().controlSize(.small).tint(mobileTheme.onAction)
                 } else {
                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                         .font(.subheadline.weight(.semibold))

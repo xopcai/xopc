@@ -315,7 +315,7 @@
 "分享会话" = "分享对话";
 "%lld 个" = "已选 %lld 个";
 "该链接将立即停止访问。" = "该链接将立即失效。";
-"请在 Gateway 上重新授权 XOPC Cloud。" = "请在网关上重新授权 XOPC Cloud。";
+"请在 Gateway 上重新授权 XOPC Cloud。" = "请在电脑端重新开启推送授权。";
 "未能关闭通知，请检查 Gateway 连接后重试。" = "未能关闭通知，请检查网关连接后重试。";
 "将请求中止当前正在执行的运行，不会关闭任务。" = "将请求中止当前运行，不会关闭任务。";
 "尚有未通过的验收项，请先完成逐项验收后再签收。" = "尚有未通过的验收项，请先完成逐项核对后再验收。";
@@ -326,7 +326,7 @@
 "手机网络已断开" = "手机网络已断开";
 "正在重连…" = "正在重连…";
 "网络恢复后会自动重连" = "网络恢复后会自动重连";
-"暂时连不上网关" = "暂时连不上网关";
+"暂时连不上网关" = "暂时连不上电脑端";
 "会继续自动重试" = "会继续自动重试";
 "立即重连" = "立即重连";
 "会话同步中断" = "对话同步中断";
@@ -393,7 +393,7 @@
 "chat_schedule_action_reenable" = "重新开启";
 "chat_schedule_action_resume" = "继续";
 "chat_schedule_action_run_now" = "立即执行";
-"chat_schedule_baseline_synced" = "已同步基线";
+"chat_schedule_baseline_synced" = "已同步";
 "chat_schedule_busy_skip_hint" = "对话忙碌时自动跳过本轮";
 "chat_schedule_advanced_section" = "高级选项";
 "chat_schedule_advanced_summary_custom" = "已自定义";
@@ -403,7 +403,7 @@
 "chat_schedule_cadence_section" = "频率";
 "chat_schedule_cancelling" = "取消中…";
 "chat_schedule_complete_setup" = "完善配置";
-"chat_schedule_cron_hint" = "5 段标准 Cron（分 时 日 月 周）";
+"chat_schedule_cron_hint" = "标准 5 段定时格式（分 时 日 月 周）";
 "chat_schedule_delete_button" = "删除定时跟进";
 "chat_schedule_delete_confirm_message" = "将删除当前对话的定时跟进配置。";
 "chat_schedule_delete_confirm_title" = "删除定时跟进？";
@@ -513,7 +513,7 @@
 "chat_schedule_tab_setup" = "配置";
 "chat_schedule_unit_hours" = "小时";
 "chat_schedule_unit_minutes" = "分钟";
-"chat_schedule_validation_cron_required" = "请填写 Cron 表达式。";
+"chat_schedule_validation_cron_required" = "请填写定时规则。";
 "chat_schedule_validation_interval_required" = "执行间隔至少为 1 分钟。";
 "chat_schedule_validation_prompt_required" = "请填写要发送的消息内容。";
 "chat_schedule_watch_prompt_hint" = "说明要在后台检查什么，以及如何判断是否有新变化。";
@@ -523,7 +523,7 @@
 "chat_schedule_watcher_agent_label" = "检查助手";
 "chat_schedule_watcher_model_default" = "跟随默认模型";
 "chat_schedule_watcher_model_label" = "检查模型";
-"chat_schedule_watcher_state_label" = "最近基线 / 游标";
+"chat_schedule_watcher_state_label" = "最近同步进度";
 "运行本地命令" = "运行本地命令";
 "读取本地文件信息" = "读取本地文件信息";
 "读取工作区外的本地文件" = "读取工作区外的本地文件";
@@ -626,7 +626,7 @@
 "storage_confirm_media_title" = "清理媒体与临时文件？";
 "storage_confirm_media_msg" = "将释放约 %@ 空间。下次预览媒体或打开分享页时会重新下载。";
 "storage_confirm_chat_title" = "清理对话与列表缓存？";
-"storage_confirm_chat_msg" = "将释放约 %@ 空间。返回对话时会自动从 Gateway 重新拉取最新数据。";
+"storage_confirm_chat_msg" = "将释放约 %@ 空间，打开对话时会自动重新同步最新数据。";
 "storage_confirm_spaces_title" = "清理应用离线包？";
 "storage_confirm_spaces_msg" = "将释放约 %@ 空间。清理后，下次打开已安装的应用需要联网重新下载。";
 "storage_cleared_toast" = "已清理 %@ 缓存";
@@ -634,7 +634,7 @@
 "storage_cleared_partial_toast" = "已清理 %@，正在使用的临时文件已保留";
 "storage_cleared_partial_minimal_toast" = "缓存已清理，正在使用的临时文件已保留";
 "storage_protected_title" = "不会被清理的数据";
-"storage_protected_credentials" = "Gateway 连接、账号凭据与设备密钥";
+"storage_protected_credentials" = "设备连接、登录信息与本地密钥";
 "storage_protected_preferences" = "应用偏好设置、语言与外观";
 "storage_protected_drafts" = "未发送的聊天/笔记草稿与待投递分享";
 "storage_protected_spaces" = "应用离线包中未同步的修改与本地数据";

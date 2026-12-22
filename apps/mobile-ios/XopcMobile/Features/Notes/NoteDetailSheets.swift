@@ -128,7 +128,7 @@ struct NoteAiEditSheet: View {
                     } label: {
                         HStack {
                             if isLoading {
-                                ProgressView().controlSize(.small)
+                                ProgressView().controlSize(.small).tint(mobileTheme.onAction)
                             } else {
                                 Image(systemName: "sparkles")
                             }

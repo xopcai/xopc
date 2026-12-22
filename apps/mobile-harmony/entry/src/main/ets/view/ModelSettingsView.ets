@@ -297,7 +297,7 @@ export struct XopcModelSettingsView {
             .onClick((): void => { this.confirm(); })
         }
       }
-      if (this.saving) { LoadingProgress().width(24).height(24) }
+      if (this.saving) { LoadingProgress().width(24).height(24).color(this.colors.accent) }
     }.width('100%').height('100%').padding({ left: 18, right: 18, top: 20, bottom: 24 })
   }
 

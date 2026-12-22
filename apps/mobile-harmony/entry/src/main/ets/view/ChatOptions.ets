@@ -297,7 +297,7 @@ export struct XopcChatOptions {
             } else if (!this.model.workspaceProjects.length) {
               ListItem() {
                 Text(appSettings.effectiveLanguage().startsWith('zh')
-                  ? '该外部智能体运行在电脑宿主机，请先在电脑端为至少一个项目绑定本地工作目录后再使用。'
+                  ? '该外部助手运行在电脑端，请先在电脑端为至少一个项目绑定本地目录后再使用。'
                   : 'This external agent runs on your host computer. Bind a local workspace folder to a project on desktop first.')
                   .fontSize(13)
                   .fontColor(this.colors.secondary)

@@ -896,7 +896,7 @@ private struct MemoryEntryAddSheet: View {
                     TextEditor(text: $text).frame(minHeight: 90)
                 }
                 Section {
-                    Toggle("置顶（永不衰减）", isOn: $pinned)
+                    Toggle("置顶（长期记住）", isOn: $pinned)
                     if allowHardRule {
                         Toggle("标记为硬规则", isOn: $isHardRule)
                     }

@@ -737,7 +737,9 @@ final class GatewayPairingService {
 
         lastProactiveEvaluationAt[profileID] = Date()
         guard let peer = stored.p2pLink else { return nil }
-        await linkTransport.notifyNetworkChanged()
+        if stored.origin != peer.routeURL {
+            await linkTransport.notifyNetworkChanged()
+        }
 
         return await evaluatePeerRoute(
             profileID: profileID,
@@ -754,7 +756,7 @@ final class GatewayPairingService {
         networkEnvironment: NetworkEnvironment
     ) async -> GatewayPairedConnection? {
         if stored.origin == peer.routeURL {
-            // Currently on P2P: verify P2P stays healthy on the new network; fail over to HTTPS if broken.
+            // Currently on P2P: verify P2P stays healthy first without shaking a working tunnel.
             do {
                 _ = try await verifyRefreshRoute(
                     logicalOrigin: peer.routeURL,
@@ -764,6 +766,7 @@ final class GatewayPairingService {
                 )
                 return nil
             } catch {
+                await linkTransport.notifyNetworkChanged()
                 return try? await refresh(
                     profileID: profileID,
                     requiredOrigin: nil,

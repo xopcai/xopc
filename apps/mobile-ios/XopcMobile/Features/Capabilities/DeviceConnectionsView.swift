@@ -163,7 +163,7 @@ extension DeviceConnectionsView {
                     .font(.subheadline.weight(.semibold)).foregroundStyle(theme.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if reported.isEmpty {
-                    Text(word("设备连接后会在这里显示已上报的能力。", "Reported capabilities appear here when connected."))
+                    Text(word("设备连接后会在这里显示可用能力。", "Available capabilities appear here when connected."))
                         .font(.footnote).foregroundStyle(theme.secondary)
                 }
                 ForEach(reported) { capability in

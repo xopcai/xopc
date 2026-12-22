@@ -701,6 +701,9 @@ export struct XopcChatMediaView {
     Slider({ value: clampVideoTime(this.audioScrub < 0 ? this.audioPlayer.position : this.audioScrub, Math.max(1, this.audioPlayer.duration)),
       min: 0, max: Math.max(1, this.audioPlayer.duration), step: 1 })
       .id('chat-audio-progress-' + this.activeFile().id).width('100%')
+      .trackColor(this.colors.active)
+      .selectedColor(this.colors.accent)
+      .blockColor(this.colors.accent)
       .accessibilityText($r('app.string.music_progress'))
       .onChange((seconds: number, mode: SliderChangeMode): void => {
         if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving) this.audioScrub = seconds;

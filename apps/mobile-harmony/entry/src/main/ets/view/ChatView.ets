@@ -1692,7 +1692,7 @@ export struct XopcChatView {
           : 'Wait for the current reply to finish or stop it before carrying context over.')
         : runtimeBadge
           ? (zh
-            ? `首条消息将把本对话摘要提供给外部 ${runtimeBadge} 运行时。`
+            ? `首条消息将把本对话摘要同步给外部 ${runtimeBadge} 助手。`
             : `A summary of this conversation will be shared with ${runtimeBadge} on your first message.`)
           : (zh
             ? `将与 ${sourceName} 的上下文带入 ${targetName} 继续，或开启空白对话。`

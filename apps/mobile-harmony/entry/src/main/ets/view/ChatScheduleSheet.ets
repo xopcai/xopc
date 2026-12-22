@@ -473,7 +473,7 @@ export struct XopcChatScheduleSheet {
 
     if (this.ruleKind === 'cron') {
       if (!this.cronExpr.trim()) {
-        this.localError = this.isZh() ? '请填写 Cron 表达式' : 'Please enter a Cron expression';
+        this.localError = this.isZh() ? '请填写定时规则' : 'Please enter a schedule expression';
         return;
       }
       const cron = buildCronRule(this.cronExpr, this.cronTz);

@@ -490,7 +490,7 @@ extension AssistantView {
         }
         if let badge = targetAgent?.externalRuntimeBadge {
             return isChineseLocale
-                ? "首条消息将把本对话摘要提供给外部 \(badge) 运行时。"
+                ? "首条消息将把本对话摘要同步给外部 \(badge) 助手。"
                 : "A summary of this conversation will be shared with \(badge) on your first message."
         }
         return isChineseLocale
