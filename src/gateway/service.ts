@@ -64,7 +64,7 @@ import { flushTracing } from '../observability/runtime.js';
 import { PACKAGE_VERSION } from '../package-version.js';
 import { allowsAssistantTaskNotification, assistantRunDelegated } from '../assistant/notifications.js';
 import { getAssistantByConversation } from '../assistant/repository.js';
-import type { MatterInvestigatorService, ProactiveHubService } from '../proactive-hub/index.js';
+import type { ProactiveHubService } from '../proactive-hub/index.js';
 import { ProjectService } from '../projects/index.js';
 import { ModelCatalogSyncService } from '../providers/model-catalog-sync-service.js';
 import { getXopcCloudCatalogCoordinator } from '../providers/xopc-cloud-catalog-coordinator.js';
@@ -798,7 +798,6 @@ export class GatewayService {
       chatPreviews: this.chatPreviews,
       agentRunner: this.agentRunner,
       getProactiveHub: () => this.proactiveAutomationCoordinator.proactiveHub,
-      getMatterInvestigator: () => this.proactiveAutomationCoordinator.matterInvestigator,
       getBrowserSetup: () => this.browserSetup,
       getMcpSetup: () => this.mcpSetup,
       getSelfConfig: () => this.selfConfig,
@@ -1564,7 +1563,6 @@ export class GatewayService {
   get notesServiceInstance(): NotesService { return this.notesService; }
   get sessionIndexInstance(): SessionIndex { return this.sessionIndex; }
   get proactiveHubInstance(): ProactiveHubService { return this.proactiveAutomationCoordinator.proactiveHub; }
-  get matterInvestigatorInstance(): MatterInvestigatorService { return this.proactiveAutomationCoordinator.matterInvestigator; }
 
   async processDirect(
     content: string,

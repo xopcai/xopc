@@ -2,6 +2,7 @@ export { ChatScheduleService, buildChatScheduleSourceContext, describeScheduleRu
 export {
   composeWatchedDispatchContent,
   createWatcherReadOnlyMcpGuard,
+  createWatcherWorkInspectTool,
   draftScheduleFromNaturalLanguage,
   draftScheduleFromNaturalLanguageWithMeta,
   isWatcherReadOnlyMcpTool,

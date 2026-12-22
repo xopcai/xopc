@@ -15,7 +15,7 @@ import type { ExtensionLoader } from '../../extensions/index.js';
 import type { MessageBus } from '../../infra/bus/index.js';
 import type { LocalAppService } from '../../local-apps/index.js';
 import { buildNoteAgentContext, type NotesService } from '../../notes/index.js';
-import type { MatterInvestigatorService, ProactiveHubService } from '../../proactive-hub/index.js';
+import type { ProactiveHubService } from '../../proactive-hub/index.js';
 import type { ProjectService } from '../../projects/index.js';
 import type { BrowserPreviewRuntime, BrowserPreviewTarget } from '../../realtime/browser-preview.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
@@ -51,7 +51,6 @@ export interface GatewayAgentServiceFactoryDeps {
   chatPreviews: ChatPreviewService;
   agentRunner: GatewayAgentRunner;
   getProactiveHub: () => ProactiveHubService;
-  getMatterInvestigator: () => MatterInvestigatorService;
   getBrowserSetup: () => BrowserSetupService;
   getMcpSetup: () => McpConversationSetup;
   getSelfConfig: () => SelfConfigService;
@@ -90,14 +89,8 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
     getCalendarService: () => deps.calendarService,
     getChatScheduleService: () => deps.chatSchedules,
     getProactiveHubService: () => deps.getProactiveHub(),
-    getMatterInvestigator: () => deps.getMatterInvestigator(),
     onMatterMutated: (info) => {
       deps.emit('proactivity.follow_up.updated', info);
-      if (info.kind === 'created') {
-        void deps.getMatterInvestigator().investigate(info.matterId, { triggerReason: 'initial_check' }).catch((err) => {
-          log.debug({ err, matterId: info.matterId, phase: 'matter_initial_check' }, 'Initial matter investigation deferred');
-        });
-      }
     },
     getBrowserSetupService: () => deps.getBrowserSetup(),
     getBrowserVault: () => deps.browserVault,

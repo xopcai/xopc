@@ -302,7 +302,6 @@ export class AgentService {
       getChatScheduleService: config.getChatScheduleService,
       getCalendarService: config.getCalendarService,
       getProactiveHubService: config.getProactiveHubService,
-      getMatterInvestigator: config.getMatterInvestigator,
       onMatterMutated: config.onMatterMutated,
       getBrowserSetupService: config.getBrowserSetupService,
       getBrowserVault: config.getBrowserVault,

@@ -48,7 +48,6 @@ export interface AgentServiceConfig {
   getCalendarService?: () => import('../calendar/index.js').CalendarService | undefined;
   getChatScheduleService?: () => import('../chat-schedules/index.js').ChatScheduleService | undefined;
   getProactiveHubService?: () => import('../proactive-hub/triage-service.js').ProactiveHubService | undefined;
-  getMatterInvestigator?: () => import('../proactive-hub/matter-investigator.js').MatterInvestigatorService | undefined;
   onMatterMutated?: (info: { matterId: string; kind: 'created' | 'updated' | 'resolved' }) => void;
   canConfigureEndpoint?: (endpointId: string) => boolean;
   /** Gateway: direct verified outbound delivery for proactive cross-channel sends. */

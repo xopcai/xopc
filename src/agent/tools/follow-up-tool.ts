@@ -17,11 +17,9 @@ import {
   handleUpdateAttention,
 } from './follow-up/attention-handlers.js';
 import {
-  handleFollowMatter,
   handleStopMatterById,
   handleUnifiedCheck,
   handleUpdateMatter,
-  isMatterPayloadInput,
 } from './follow-up/matter-handlers.js';
 import {
   FOLLOW_UP_COMMANDS,
@@ -40,7 +38,7 @@ export function createFollowUpTool(
     name: 'follow_up',
     label: 'Personal follow-up',
     description:
-      'Create, inspect, check, update, or stop user Follow-Up Matters and conditional follow-ups using 6 orthogonal commands: follow (ongoing matter with title/goal/notifyWhen/urls/eventSources/searchQueries, one-shot pending-item reminder with oneShot=true, or timed topic check with subject/nextCheckLocal), check (investigate live progress now), update (add sources/notes, pause/resume, adjust preparation, or undo via versionId), stop (resolve or cancel an active matter/follow-up), list (inspect active matters/follow-ups or includeInterests=true), and settings (read/update proactivity mode).',
+      'Manage Personal proactivity settings (`settings`) and inspect or stop legacy follow-ups (`list`, `stop`). For all NEW watches, ongoing monitoring, conditional reminders, or scheduled tasks, use `chat_schedule` (in-chat Watch) or `automation` (standalone schedule) instead.',
     parameters: FollowUpSchema,
     async execute(_toolId, rawInput) {
       const input = rawInput as FollowUpInput;
@@ -48,6 +46,21 @@ export function createFollowUpTool(
       const personal = conversationId ? getAssistantByConversation(conversationId) : null;
       const config = deps.getConfig();
       if (!personal || !conversationId || !config) throw new Error('Personal attention is unavailable');
+      if (input.command === 'follow' && input.oneShot !== true && !input.waitId) {
+        return {
+          content: [{
+            type: 'text' as const,
+            text: JSON.stringify({
+              saved: false,
+              redirected: true,
+              useTool: 'chat_schedule',
+              message:
+                'Legacy follow-up creation is retired. Use `chat_schedule` (default mode="watch") for ongoing monitoring, change tracking, or in-chat reminders, or `automation` for standalone recurring/wall-clock schedules.',
+            }),
+          }],
+          details: { redirected: true, useTool: 'chat_schedule' },
+        };
+      }
       if (
         (input.command === 'follow' || input.command === 'update') &&
         (!resolveUserContextSessionAccess(config, conversationId).userModel ||
@@ -86,13 +99,15 @@ export function createFollowUpTool(
         return { content: [{ type: 'text', text: JSON.stringify(updatedSettings) }], details: {} };
       }
 
-      if (input.command === 'follow' && isMatterPayloadInput(input) && input.oneShot !== true && !input.waitId) {
-        return handleFollowMatter({
+      if (input.command === 'follow') {
+        return handleFollowAttention({
           ownerId: personal.ownerId,
           conversationId,
           config,
           input,
+          source,
           sourceText,
+          nextCheckAt,
           timezone: settings.timezone,
           deps,
         });
@@ -138,20 +153,6 @@ export function createFollowUpTool(
           sourceText,
           timezone: settings.timezone,
           targetAttentionThread,
-          deps,
-        });
-      }
-
-      if (input.command === 'follow') {
-        return handleFollowAttention({
-          ownerId: personal.ownerId,
-          conversationId,
-          config,
-          input,
-          source,
-          sourceText,
-          nextCheckAt,
-          timezone: settings.timezone,
           deps,
         });
       }

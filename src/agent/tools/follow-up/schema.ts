@@ -6,7 +6,6 @@ import {
 import { Type, type Static } from '@sinclair/typebox';
 
 import type { Config } from '../../../config/schema.js';
-import type { MatterInvestigatorService } from '../../../proactive-hub/matter-investigator.js';
 
 export const NEGATED_FOLLOW_UP_RE =
   /^(?:请)?(?:不要|别|不用|无需|不必).*(?:跟进|关注|盯|监控|提醒)|^(?:please\s+)?(?:don't|do\s+not|never)\s+(?:follow|watch|monitor|track|remind)/iu;
@@ -75,7 +74,6 @@ export interface FollowUpToolDeps {
   getConfig: () => Config | undefined;
   canReadTask?: (taskId: string) => boolean;
   onFollowUpUpdated?: (info: { followUpId: string; taskId: string; conversationId: string }) => void;
-  getMatterInvestigator?: () => MatterInvestigatorService | undefined;
   onMatterMutated?: (info: { matterId: string; kind: 'created' | 'updated' | 'resolved' }) => void;
 }
 
