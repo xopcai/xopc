@@ -181,8 +181,7 @@ export function withSelectedAgent(
 ): XopcNewSessionPreferences {
   const normalized = normalizeAgentId(agentId);
   const next = copyBasePreferences(preferences);
-  if (normalized) next.selectedAgentId = normalized;
-  else delete next.selectedAgentId;
+  next.selectedAgentId = normalized || undefined;
   return next;
 }
 
@@ -202,8 +201,7 @@ export function withLastConversation(
 ): XopcNewSessionPreferences {
   const next = copyBasePreferences(preferences);
   const sanitized = parseLastConversation(reference);
-  if (sanitized) next.lastConversation = sanitized;
-  else delete next.lastConversation;
+  next.lastConversation = sanitized;
   return next;
 }
 
@@ -238,8 +236,7 @@ export function withLastChatTab(
 ): XopcNewSessionPreferences {
   const next = copyBasePreferences(preferences);
   const normalized = normalizeLastChatTab(tab);
-  if (normalized) next.lastChatTab = normalized;
-  else delete next.lastChatTab;
+  next.lastChatTab = normalized;
   return next;
 }
 
