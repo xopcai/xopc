@@ -112,22 +112,6 @@ export function WorkspaceOpenLocationMenu({
     setOpen(false);
   }, [m.copyPathFailed, m.pathCopied, resourceId, shell]);
 
-  if (!available) return null;
-
-  if (!compatible) {
-    return (
-      <Button
-        variant="ghost"
-        className={cn('min-w-0 max-w-40 shrink rounded-md px-2 py-1.5 text-xs', className)}
-        disabled
-        title={m.desktopUpdateRequired}
-      >
-        <MonitorUp className="size-4 shrink-0" aria-hidden />
-        <span className="truncate">{displayName || m.openLocation}</span>
-      </Button>
-    );
-  }
-
   const actionClass = 'flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-fg hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50';
   const defaultApp = recommendedApps[0] ?? recentApps[0];
   const otherRecommendedApps = useMemo(
@@ -175,6 +159,22 @@ export function WorkspaceOpenLocationMenu({
     isDisabled: (item) => item.disabled,
     onSelect: (item) => item.run(),
   });
+
+  if (!available) return null;
+
+  if (!compatible) {
+    return (
+      <Button
+        variant="ghost"
+        className={cn('min-w-0 max-w-40 shrink rounded-md px-2 py-1.5 text-xs', className)}
+        disabled
+        title={m.desktopUpdateRequired}
+      >
+        <MonitorUp className="size-4 shrink-0" aria-hidden />
+        <span className="truncate">{displayName || m.openLocation}</span>
+      </Button>
+    );
+  }
 
   const itemProps = (key: string) => {
     const idx = indexByKey.get(key) ?? -1;
