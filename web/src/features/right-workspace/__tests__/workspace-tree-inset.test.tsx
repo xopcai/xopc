@@ -32,3 +32,13 @@ it('keeps the overlay below the visible toolbar and follows wrapped header heigh
   expect(container.querySelector('aside')?.style.top).toBe('0px');
   expect(disconnect).toHaveBeenCalled();
 });
+
+it('ignores floating overlay toolbars so the tree starts flush below the tab bar', async () => {
+  function FloatingHarness() {
+    const ref = useRef<HTMLDivElement>(null);
+    const inset = useWorkspaceTreeInset(ref, true, 'file-1');
+    return <div ref={ref}><div id="workspace-content"><header data-workspace-toolbar="floating" /><aside style={{ top: inset }} /></div></div>;
+  }
+  await act(async () => root.render(<FloatingHarness />));
+  expect(container.querySelector('aside')?.style.top).toBe('0px');
+});

@@ -59,13 +59,19 @@ export function usePreparedSessionModel(
           },
         };
       }
-      const [models, modelRef] = await Promise.all([
-        fetchConfiguredModelsCached(),
-        preference?.modelRef ?? fetchGatewayAgentEffectiveConfig(preparation!.agentId)
-          .then((result) => result.config.models.chat.primary),
-      ]);
-      const matches = models.filter((model) => model.id === modelRef || model.id.endsWith(`/${modelRef}`));
-      const selected = models.find((model) => model.id === modelRef) ?? (matches.length === 1 ? matches[0] : undefined);
+      const models = await fetchConfiguredModelsCached();
+      const preferredRef = preference?.modelRef?.trim();
+      const findBuiltinModel = (ref: string) => {
+        const matches = models.filter((model) => model.id === ref || model.id.endsWith(`/${ref}`));
+        return models.find((model) => model.id === ref) ?? (matches.length === 1 ? matches[0] : undefined);
+      };
+      const preferredMatch = preferredRef ? findBuiltinModel(preferredRef) : undefined;
+      const usePreference = Boolean(preferredRef && (preferredMatch || preferredRef.includes('/')));
+      const modelRef = usePreference
+        ? preferredRef!
+        : await fetchGatewayAgentEffectiveConfig(preparation!.agentId)
+            .then((result) => result.config.models.chat.primary);
+      const selected = usePreference ? preferredMatch : findBuiltinModel(modelRef);
       return {
         models,
         selection: {

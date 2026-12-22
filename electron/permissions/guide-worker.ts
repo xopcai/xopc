@@ -5,45 +5,45 @@ import type { PermissionGuideState } from './guide.js';
 const copy = {
   en: {
     title: 'System permission',
-    close: 'Close permission guide',
+    close: 'Close',
     accessibility: 'Accessibility',
     screen: 'Screen & System Audio Recording',
     fullDisk: 'Full Disk Access',
     why: {
-      accessibility: 'Allow xopc to read and interact with controls in the selected app.',
-      screen: 'Allow xopc to capture and annotate your screen.',
-      fullDisk: 'Allow xopc to access protected files when a feature requires them.',
+      accessibility: 'Control UI elements in other apps.',
+      screen: 'Capture and annotate your screen.',
+      fullDisk: 'Access protected files when needed.',
     },
-    waiting: 'Waiting for macOS to confirm access.',
-    done: 'Permission confirmed',
-    doneDetail: 'Close this guide and return to xopc.',
+    waiting: 'Waiting for access…',
+    done: 'Access granted',
+    doneDetail: 'Close this window to return to xopc.',
     settings: 'Open System Settings',
-    reopen: 'Reopen System Settings',
-    reveal: 'Show app in Finder',
-    drop: 'Drag the app into the Settings list or use Add (+), then turn it on.',
-    restart: 'If macOS asks you to quit and reopen, follow that prompt.',
-    failed: 'Open Privacy & Security in System Settings and select this permission.',
+    reopen: 'Reopen Settings',
+    reveal: 'Show in Finder',
+    drop: 'Drag into the list or click +, then enable.',
+    restart: 'Restart if prompted.',
+    failed: 'Open Privacy & Security to enable.',
   },
   zh: {
     title: '系统权限',
-    close: '关闭权限引导',
+    close: '关闭',
     accessibility: '辅助功能',
     screen: '录屏与系统录音',
     fullDisk: '完全磁盘访问权限',
     why: {
-      accessibility: '允许 xopc 读取并操作所选应用中的控件。',
-      screen: '允许 xopc 进行框选标注截图和屏幕采集。',
-      fullDisk: '允许有此需要的功能访问受保护的文件。',
+      accessibility: '用于操作其他应用中的界面元素',
+      screen: '用于屏幕截图与标注',
+      fullDisk: '用于访问受保护的文件',
     },
-    waiting: '正在等待 macOS 确认授权。',
-    done: '权限已确认',
-    doneDetail: '关闭此引导即可返回 xopc。',
+    waiting: '等待授权…',
+    done: '已授权',
+    doneDetail: '关闭此窗口即可返回 xopc。',
     settings: '打开系统设置',
-    reopen: '重新打开系统设置',
-    reveal: '在访达中显示应用',
-    drop: '将应用拖入设置列表，或点击「+」添加，再打开开关。',
-    restart: '如果 macOS 提示退出并重新打开，请按系统提示操作。',
-    failed: '请在系统设置的「隐私与安全性」中找到此权限。',
+    reopen: '重新打开设置',
+    reveal: '在访达中显示',
+    drop: '拖入设置列表或点「+」添加后开启。',
+    restart: '如提示重启，按提示操作即可。',
+    failed: '请手动在「隐私与安全性」中开启。',
   },
 };
 
@@ -93,11 +93,13 @@ window.addEventListener('DOMContentLoaded', () => {
         setText('description', pane ? t.why[pane] : t.doneDetail);
         setText('app-name', `${state.appName}.app`);
         app.setAttribute('aria-label', `${t.reveal}: ${state.appName}`);
+        app.title = t.reveal;
         icon.hidden = !state.icon;
         if (state.icon) icon.src = state.icon;
         app.hidden = !showApp;
         app.draggable = showApp && Boolean(state.icon);
-        setText('hint', !showApp ? '' : pane === 'screen' ? `${t.drop} ${t.restart}` : t.drop);
+        const hintSeparator = state.language === 'zh' ? '' : ' ';
+        setText('hint', !showApp ? '' : pane === 'screen' ? `${t.drop}${hintSeparator}${t.restart}` : t.drop);
         setText('status', failed ? t.failed : opened ? t.waiting : '');
         settings.textContent = opened ? t.reopen : t.settings;
         settings.hidden = !pane;

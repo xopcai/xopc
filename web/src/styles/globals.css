@@ -1263,36 +1263,22 @@ html[data-nav-more-open="true"] iframe {
 }
 
 [data-side-chat-shell]:has(> [data-side-chat-toolbar]) {
-  --app-chat-header-height: 2.75rem;
-}
-
-[data-side-chat-toolbar] {
-  isolation: isolate;
-}
-
-/* Keep the side chat toolbar opaque and start the fade softly below its controls. */
-[data-side-chat-toolbar]::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0 0 -0.75rem;
-  pointer-events: none;
-  background-color: var(--chat-surface-bg, var(--color-surface-base));
-  mask-image: linear-gradient(to bottom, black var(--app-chat-header-height, 2.75rem), transparent);
+  --app-chat-header-height: 2.5rem;
 }
 
 [data-side-chat-scroll-viewport] {
   padding-block-start: calc(var(--app-chat-header-height, 0px) + 1rem);
-  scroll-padding-block-start: var(--app-chat-header-height, 0px);
+  scroll-padding-block-start: calc(var(--app-chat-header-height, 0px) + 0.5rem);
 }
 
-/* Soft top feathering when the side chat toolbar is hidden (ended state). */
+/* Soft top feathering beneath the workspace tab bar without an opaque secondary header. */
 .side-chat-top-fade {
-  height: 1rem;
+  height: 1.5rem;
   background-image: linear-gradient(
     to bottom,
-    var(--chat-surface-bg, var(--color-surface-base)),
-    transparent
+    var(--chat-surface-bg, var(--color-surface-base)) 0%,
+    color-mix(in srgb, var(--chat-surface-bg, var(--color-surface-base)) 72%, transparent) 45%,
+    transparent 100%
   );
 }
 
@@ -1363,8 +1349,20 @@ body:not(:has(dialog[open], [aria-modal="true"], :is([role="menu"], [role="dialo
 
 /* Previews must occlude the workspace even when the theme uses translucent surfaces. */
 .file-preview-surface {
+  --file-preview-surface-bg: var(--color-surface-inset);
   background-color: var(--color-surface-base);
   background-image: linear-gradient(var(--color-surface-inset), var(--color-surface-inset));
+}
+
+/* Soft top feathering for minimal-overlay file previews inside RightWorkspace. */
+.file-preview-top-fade {
+  height: 1.5rem;
+  background-image: linear-gradient(
+    to bottom,
+    var(--file-preview-surface-bg, var(--color-surface-panel)) 0%,
+    color-mix(in srgb, var(--file-preview-surface-bg, var(--color-surface-panel)) 72%, transparent) 45%,
+    transparent 100%
+  );
 }
 
 /* Composite translucent theme panels over a solid base so history never shows through. */

@@ -251,7 +251,7 @@ describe('SideChatConversation composer', () => {
     const save = toolbar?.querySelector<HTMLButtonElement>('button[aria-label="Save as chat"]') ?? null;
     expect(toolbar).not.toBeNull();
     expect(save).not.toBeNull();
-    expect(save?.textContent?.trim()).toBe('');
+    expect(save?.textContent?.trim()).toBe('Save as chat');
     expect(save?.classList.contains('rounded-full')).toBe(true);
     expect(composer?.querySelector('button[aria-label="Save as chat"]')).toBeNull();
     expect(save?.disabled).toBe(false);
@@ -1228,26 +1228,36 @@ describe('SideChatConversation composer', () => {
     expect(composerFrame?.className).toContain('max-w-[calc(var(--max-width-chat-frame)+14px)]');
   });
 
-  it('uses borderless header and floating composer overlays with edge fades matching main chat', async () => {
+  it('shows a floating top-right save pill only when messages exist and keeps top/bottom edge fades', async () => {
     await renderConversation();
 
     const shell = container.querySelector('[data-side-chat-shell]');
-    const toolbar = container.querySelector('[data-side-chat-toolbar]');
     const viewport = container.querySelector<HTMLDivElement>('[data-side-chat-scroll-viewport]');
     const bottomFade = container.querySelector('.chat-composer-bottom-fade');
     const dock = container.querySelector<HTMLDivElement>('[data-side-chat-composer-dock]');
     const scrollToBottomDock = dock?.querySelector('[data-scroll-to-bottom-dock]');
 
     expect(shell).not.toBeNull();
-    expect(toolbar?.classList.contains('absolute')).toBe(true);
-    expect(toolbar?.classList.contains('border-b')).toBe(false);
+    expect(container.querySelector('[data-side-chat-toolbar]')).toBeNull();
+    expect(container.querySelector('.side-chat-top-fade')).not.toBeNull();
     expect(viewport?.hasAttribute('data-app-chat-scroll')).toBe(false);
     expect(viewport?.style.paddingBottom).toBe('16px');
     expect(viewport?.style.scrollPaddingBottom).toBe('16px');
     expect(bottomFade).not.toBeNull();
     expect(dock?.classList.contains('absolute')).toBe(true);
     expect(scrollToBottomDock?.className).toContain('-translate-y-full');
-    expect(container.querySelector('.side-chat-top-fade')).toBeNull();
+
+    getSideChatMessages.mockResolvedValue([
+      { role: 'user', content: [{ type: 'text', text: 'hello' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'hi there' }] },
+    ]);
+    await renderConversation();
+
+    const toolbar = container.querySelector('[data-side-chat-toolbar]');
+    expect(toolbar?.classList.contains('absolute')).toBe(true);
+    expect(toolbar?.classList.contains('border-b')).toBe(false);
+    expect(toolbar?.classList.contains('inset-x-0')).toBe(false);
+    expect(container.querySelector('.side-chat-top-fade')).not.toBeNull();
 
     await act(async () => realtime.onExpiry?.({ event: 'expired', data: { reason: 'idle' } }));
     expect(container.querySelector('[data-side-chat-toolbar]')).toBeNull();

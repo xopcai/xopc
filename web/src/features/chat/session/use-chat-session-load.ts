@@ -326,10 +326,12 @@ export function useChatSessionLoad(deps: {
       const cfg = taskId
         ? await sessionMgrRef.current.patchTaskConversationModel(taskId, modelId, level, current?.configVersion)
         : await sessionMgrRef.current.patchSessionAgentConfig(conversationId, {
-            model: modelId, thinkingLevel: level, configVersion: current?.configVersion,
+            model: modelId, thinkingLevel: level, configVersion: current?.configVersion, expectedAgentId: sessionAgentId,
           });
       patchSessionAgentConfigView(conversationId, cfg);
-      rememberAgentModel(sessionAgentId, { modelRef: cfg.model, thinkingLevel: cfg.thinkingLevel });
+      if (externalAgentId || cfg.model.includes('/')) {
+        rememberAgentModel(sessionAgentId, { modelRef: cfg.model, thinkingLevel: cfg.thinkingLevel });
+      }
       if (cfg.model !== current?.model) void refreshModelThinkingSupport(cfg.model);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to update model configuration';
@@ -396,6 +398,8 @@ export function useChatSessionLoad(deps: {
   const onEmptySessionAgentChange = useCallback(
     async (targetConversationId: string, agentId: string, nextExternalAgentId?: string | null): Promise<boolean> => {
       if (!targetConversationId) return false;
+      const previousModel = store().sessions[targetConversationId]?.model;
+      store().patchSessionMeta(targetConversationId, { model: '' });
       try {
         store().setShellError(null);
         const result = await sessionMgrRef.current.updateEmptySessionAgent(targetConversationId, agentId);
@@ -403,6 +407,9 @@ export function useChatSessionLoad(deps: {
         void refreshModelThinkingSupport(result.config.model, nextExternalAgentId ?? null);
         return true;
       } catch {
+        if (previousModel && !store().sessions[targetConversationId]?.model) {
+          store().patchSessionMeta(targetConversationId, { model: previousModel });
+        }
         return false;
       }
     },

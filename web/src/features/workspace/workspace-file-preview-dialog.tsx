@@ -6,7 +6,6 @@ import { registerFileCloseGuard } from '@/features/right-workspace/file-close-gu
 import { useRightWorkspaceStore, type FileTab } from '@/stores/right-workspace-store';
 import { FilePreview } from '@/features/file-preview/file-preview';
 import { FilePreviewSurface } from '@/features/file-preview/file-preview-surface';
-import { Skeleton } from '@/components/ui/skeleton';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import {
   getPreviewFileName,
@@ -185,30 +184,35 @@ export function WorkspaceFilePreviewPanel({
     return null;
   }
 
+  const hasActiveStatus = Boolean(
+    state.externalChange
+    || resultRevision
+    || (isEditableText && state.sourceEditMode && state.saveStatus !== 'idle'),
+  );
+
   const previewPanel = (
     <FilePreviewSurface expanded={embeddedExpand ? false : expanded}>
       <FilePreview
         header={{
           leading: embeddedHeaderLeading,
-          subtitle: (
+          subtitle: !state.loading && state.mtimeMs != null ? (
+            <p
+              suppressHydrationWarning
+              className="min-w-0 truncate"
+              title={new Date(state.mtimeMs).toISOString()}
+            >
+              {m.workspace.lastModified}: {formatWorkspaceFileMtime(state.mtimeMs, language)}
+              {targetLine ? ` · Line ${targetLine}` : ''}
+            </p>
+          ) : undefined,
+          status: hasActiveStatus ? (
             <>
-              {!state.loading && state.mtimeMs != null ? (
-                <p
-                  suppressHydrationWarning
-                  className="min-w-0 truncate"
-                  title={new Date(state.mtimeMs).toISOString()}
-                >
-                  {m.workspace.lastModified}: {formatWorkspaceFileMtime(state.mtimeMs, language)}
-                  {targetLine ? ` · Line ${targetLine}` : ''}
-                </p>
-              ) : null}
-              {state.externalChange ? <span role="status" className="text-fg-muted">{language === 'zh' ? '文件已更新，请先处理当前编辑' : 'File changed; review your current edits'}</span> : null}
+              {state.externalChange ? <span role="status" className="truncate text-fg-muted">{language === 'zh' ? '文件已更新，请先处理当前编辑' : 'File changed; review your current edits'}</span> : null}
               {resultRevision ? (
                 <span className="shrink-0" data-result-revision>
                   {language === 'zh' ? '成果版本' : 'Result version'} {resultRevision}
                 </span>
               ) : null}
-              {state.loading ? <Skeleton className="h-3.5 w-32" /> : null}
               {isEditableText && state.sourceEditMode && state.saveStatus !== 'idle' ? (
                 <span className={cn('shrink-0', state.saveStatus === 'error' && 'text-red-600 dark:text-red-400')}>
                   {state.saveStatus === 'saving'
@@ -219,7 +223,7 @@ export function WorkspaceFilePreviewPanel({
                 </span>
               ) : null}
             </>
-          ),
+          ) : undefined,
           expanded: embeddedExpand ? embeddedExpand.expanded : expanded,
           onRefresh: state.refresh,
           onRetrySave: state.saveStatus === 'error' ? () => void state.flushSource() : undefined,

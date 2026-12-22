@@ -461,7 +461,23 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     else if (active.kind === 'terminal') setTerminalTreeOpen(!terminalTreeOpen);
     else store.setTreeOpen(active.kind === 'sidechat' ? 'sidechat' : 'file', !treePreference);
   }
-  const treeControl = active && !treeHome && active.kind !== 'home' && active.kind !== 'ui-surface' && !personalTasks ? <button type="button" className={cn(buttonClass, 'rounded-full border border-edge-subtle', treeShown && 'border-accent/20 bg-accent-soft text-accent-fg')} aria-label={zh ? '切换文件树' : 'Toggle file tree'} aria-pressed={treeShown} onClick={toggleTree}><Folders className="size-4" strokeWidth={1.75} aria-hidden /></button> : null;
+  const treeControl = active && !treeHome && active.kind !== 'home' && active.kind !== 'ui-surface' && !personalTasks ? (
+    <button
+      type="button"
+      className={cn(
+        buttonClass,
+        singleFileHeader && 'rounded-full border border-edge-subtle',
+        treeShown && 'bg-accent-soft text-accent-fg',
+        singleFileHeader && treeShown && 'border-accent/20',
+      )}
+      title={zh ? (treeShown ? '隐藏文件树' : '显示文件树') : (treeShown ? 'Hide file tree' : 'Show file tree')}
+      aria-label={zh ? '切换文件树' : 'Toggle file tree'}
+      aria-pressed={treeShown}
+      onClick={toggleTree}
+    >
+      <Folders className="size-4" strokeWidth={1.75} aria-hidden />
+    </button>
+  ) : null;
   function drag(event: ReactPointerEvent<HTMLDivElement>, tree = false) {
     if (event.button !== 0 || dragCleanup.current) return;
     event.preventDefault();
@@ -629,7 +645,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
         })}
       </SlidingTabList> : null}
       {!personalTasks ? <button className={buttonClass} aria-label={zh ? '新建标签' : 'New tab'} title={zh ? '新建标签' : 'New tab'} onClick={() => store.openTools(scope)}><Plus className="size-5" aria-hidden /></button> : null}
-
+      {treeControl}
       {!personalTasks ? <button className={buttonClass} aria-label={expanded ? (zh ? '还原工作区' : 'Restore workspace') : (zh ? '放大工作区' : 'Expand workspace')} onClick={() => setExpanded(!expanded)}>{expanded ? <Minimize2 className="size-4" aria-hidden /> : <Maximize2 className="size-4" aria-hidden />}</button> : null}
       <button className={cn(buttonClass, (personalTasks || assistantBrowserModal) && 'transition-[background-color,transform] duration-150 active:scale-90 motion-reduce:active:scale-100')} data-personal-task-close={personalTasks || undefined}
         title={assistantBrowserModal ? (zh ? '关闭浏览器' : 'Close browser') : personalTasks ? (zh ? '收起任务' : 'Close tasks') : (zh ? `收起工作区 · ${pane.tabs.length} 个标签` : `Collapse workspace · ${pane.tabs.length} tabs`)}
@@ -649,7 +665,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
         <div className="mt-2 flex gap-3"><button className="text-accent" onClick={() => setDiscardRequested(false)}>{zh ? '保留草稿' : 'Keep draft'}</button><button onClick={() => void closeFile(saveFailed, true)}>{zh ? '确认放弃' : 'Confirm discard'}</button></div>
       </div> : null}
     </div> : null}
-    <WorkspaceTreeControlContext.Provider value={treeControl ? { button: treeControl, label: zh ? (treeShown ? '隐藏文件树' : '显示文件树') : (treeShown ? 'Hide file tree' : 'Show file tree'), active: treeShown, onToggle: toggleTree } : null}>
+    <WorkspaceTreeControlContext.Provider value={singleFileHeader && treeControl ? { button: treeControl, label: zh ? (treeShown ? '隐藏文件树' : '显示文件树') : (treeShown ? 'Hide file tree' : 'Show file tree'), active: treeShown, onToggle: toggleTree } : null}>
     <div id="workspace-content" role={showWorkspaceTabs ? 'tabpanel' : undefined} aria-labelledby={showWorkspaceTabs && active ? `workspace-tab-${active.id}` : undefined} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className={cn('min-h-0 min-w-0 flex-1 flex-col overflow-hidden', !treeOnly ? 'flex' : 'hidden')}>
         {(visible || present) && hasPersonalTasks ? <div ref={taskDock} hidden={!personalTasks} className={cn(personalTasks && 'flex', 'min-h-0 flex-1 flex-col')}>

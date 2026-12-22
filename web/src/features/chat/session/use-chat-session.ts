@@ -523,6 +523,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     if (pref?.modelRef) {
       const models = modelRegistry.data ?? getCachedConfiguredModelsSync() ?? [];
       const selected = models.find((m) => m.id === pref.modelRef);
+      if (!selected && !pref.modelRef.includes('/')) return null;
       const thinking = selected?.thinking
         ? chooseModelThinking(selected.thinking, pref.thinkingLevel, pref.thinkingByModel?.[selected.id])
         : pref.thinkingLevel ?? DEFAULT_THINKING;

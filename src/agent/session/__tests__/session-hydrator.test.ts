@@ -150,4 +150,36 @@ describe('SessionHydrator execution environment safety', () => {
     expect(getResolvedModelForSession).not.toHaveBeenCalled();
     expect(setThinkingLevel).not.toHaveBeenCalled();
   });
+
+  it('clears stale in-memory model overrides when a built-in session has no override or a bare external model id', async () => {
+    seedTestAgentCatalog({
+      agents: [{ id: 'main', enabled: true }],
+    });
+    const emptyOverrideConv = createConversation({ agentId: 'main' }, stateDir!);
+    const leakedExternalModelConv = createConversation({ agentId: 'main' }, stateDir!);
+
+    const restoreSessionModel = vi.fn();
+    const clearSessionModelOverride = vi.fn();
+    const findByRef = vi.fn(() => undefined);
+    const hydrator = new SessionHydrator({
+      sessionConfigStore: {
+        get: vi.fn(async (id: string) =>
+          id === leakedExternalModelConv.key
+            ? { modelOverride: 'gemini-4-neon', fixedModel: true }
+            : {},
+        ),
+      } as never,
+      agentManager: {} as never,
+      modelManager: { restoreSessionModel, clearSessionModelOverride, findByRef } as never,
+      getConfig: () => config,
+    });
+
+    await hydrator.model(emptyOverrideConv.key);
+    expect(restoreSessionModel).not.toHaveBeenCalled();
+    expect(clearSessionModelOverride).toHaveBeenCalledWith(emptyOverrideConv.key);
+
+    await hydrator.model(leakedExternalModelConv.key);
+    expect(restoreSessionModel).not.toHaveBeenCalled();
+    expect(clearSessionModelOverride).toHaveBeenCalledWith(leakedExternalModelConv.key);
+  });
 });

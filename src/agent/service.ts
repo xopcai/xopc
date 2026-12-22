@@ -1219,6 +1219,8 @@ export class AgentService {
    */
   evictSessionAgent(conversationId: string): void {
     this.agentManager.removeAgent(conversationId);
+    this.modelManager.clearSessionModelOverride(conversationId);
+    this.modelManager.clearSessionProfileDefault(conversationId);
   }
 
   /**

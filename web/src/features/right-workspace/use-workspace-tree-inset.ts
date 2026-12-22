@@ -5,7 +5,7 @@ export function useWorkspaceTreeInset(ref: RefObject<HTMLElement | null>, open: 
   const [inset, setInset] = useState(0);
   useLayoutEffect(() => {
     const content = ref.current?.querySelector<HTMLElement>('#workspace-content');
-    const toolbar = content && [...content.querySelectorAll<HTMLElement>('[data-workspace-toolbar]')]
+    const toolbar = content && [...content.querySelectorAll<HTMLElement>('[data-workspace-toolbar]:not([data-workspace-toolbar="floating"])')]
       .find(node => node.getClientRects().length > 0);
     if (!open || !content || !toolbar) { setInset(0); return; }
     const update = () => setInset(Math.max(0, toolbar.getBoundingClientRect().bottom - content.getBoundingClientRect().top));

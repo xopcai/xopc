@@ -216,4 +216,31 @@ describe('SessionManager in-place empty session project & agent updates', () => 
     expect(mocks.patchSessionAgent).toHaveBeenCalledWith('persisted-1', 'reviewer');
     expect(agentResult.config.model).toBe('openai/gpt-5');
   });
+
+  it('heals a built-in draft with a leaked external model id and ignores stale cross-agent draft patches', async () => {
+    const manager = new SessionManager();
+    mocks.drafts.set('draft-3', {
+      conversationId: 'draft-3',
+      createdAt: '2026-12-16T00:00:00.000Z',
+      creation: {
+        agentId: 'reviewer',
+        projectId: null,
+        execution: null,
+        temporary: false,
+        model: 'gemini-4-neon',
+        thinkingLevel: 'medium',
+      },
+    });
+
+    const healed = await manager.loadSessionAgentConfig('draft-3');
+    expect(healed.model).toBe('openai/gpt-5');
+    expect(mocks.drafts.get('draft-3').creation.model).toBe('openai/gpt-5');
+
+    const ignored = await manager.patchSessionAgentConfig('draft-3', {
+      model: 'gemini-4-neon',
+      expectedAgentId: 'antigravity',
+    });
+    expect(ignored.model).toBe('openai/gpt-5');
+    expect(mocks.drafts.get('draft-3').creation.model).toBe('openai/gpt-5');
+  });
 });
