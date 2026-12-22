@@ -237,4 +237,43 @@ describe('Harmony new-session preferences & context preservation', () => {
     );
     expect((await newSessionPreferences.read('gw-a')).lastChatScope).toEqual({ kind: 'none' });
   });
+
+  it('persists lastConversation and lastChatTab per gateway across reloads and clears on match', async () => {
+    const store = new XopcNewSessionPreferencesStore(new XopcSecureStore());
+    await store.rememberLastConversation('gw-a', {
+      id: ' conv-42 ',
+      title: ' Release Plan ',
+      agentId: ' Coder ',
+      projectId: ' proj-2 ',
+    });
+    await store.rememberLastChatTab('gw-a', 'ada');
+    await store.rememberSelectedAgent('gw-a', 'research');
+    await store.updateLastConversationTitle('gw-a', 'conv-42', 'Release Plan v2');
+    await store.clearLastConversation('gw-a', 'unrelated-conv');
+
+    const reloaded = new XopcNewSessionPreferencesStore(new XopcSecureStore());
+    const prefsA = await reloaded.read('gw-a');
+    expect(prefsA.selectedAgentId).toBe('research');
+    expect(prefsA.lastChatTab).toBe('ada');
+    expect(prefsA.lastConversation).toEqual({
+      id: 'conv-42',
+      title: 'Release Plan v2',
+      agentId: 'coder',
+      projectId: 'proj-2',
+    });
+
+    const prefsB = await reloaded.read('gw-b');
+    expect(prefsB.lastConversation).toBeUndefined();
+    expect(prefsB.lastChatTab).toBeUndefined();
+
+    // Clearing matching conversation updates hot cache immediately and persists removal.
+    const clearPromise = reloaded.clearLastConversation('gw-a', 'conv-42');
+    expect(reloaded.peek('gw-a')?.lastConversation).toBeUndefined();
+    await clearPromise;
+
+    const afterClear = new XopcNewSessionPreferencesStore(new XopcSecureStore());
+    const clearedPrefs = await afterClear.read('gw-a');
+    expect(clearedPrefs.lastConversation).toBeUndefined();
+    expect(clearedPrefs.lastChatTab).toBe('ada');
+  });
 });

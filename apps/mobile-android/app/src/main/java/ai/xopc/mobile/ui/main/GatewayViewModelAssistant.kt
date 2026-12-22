@@ -484,7 +484,10 @@ internal fun GatewayViewModel.openAssistant(remember: Boolean) {
         agentCreating = false, agentError = false)) }
       if (revision == historyRevision) {
         selectConversationScoped(agent.conversationId, null, remember = remember, fallbackToAssistant = false)
-        if (remember) mutableState.update { it.copy(chatNavigationId = agent.conversationId) }
+        if (remember) {
+          rememberChatTab(MobileTab.Ada)
+          mutableState.update { it.copy(chatNavigationId = agent.conversationId) }
+        }
       }
       loadConversations()
       if (agent.appearance == "custom") {

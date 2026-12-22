@@ -201,22 +201,20 @@ export function buildToolingSection(params: {
 
   return [
     '## Tooling',
-    (hasToolSearch || availableTools.has('xopc_require_connection') || hasBrowser)
-      ? 'Use exact case-sensitive schema names; never invent names. On policy denial or missing prerequisites, state the blocker (unconnected external apps are recoverable via discovery, setup, or browser).'
-      : 'Use exact case-sensitive schema names; never invent names. On missing prerequisites, state the blocker without unrelated calls.',
+    'Use exact case-sensitive schema names; state blockers honestly on policy denials or missing prerequisites.',
     hasToolSearch ? 'Use `tool_search` (keywords + optional `server`) to discover/load deferred tools.' : '',
     availableTools.has('codemode') ? 'Prefer `codemode` for batch reads, loops, and filtering large payloads.' : '',
     availableTools.has('xopc_tool_describe') && availableTools.has('xopc_tool_execute')
       ? 'Use `xopc_tool_describe` then `xopc_tool_execute` only for unresolved externalTools.' : '',
     mediaCardTools.length > 0
-      ? `Prefer built-in async media tools (${mediaCardTools.map((n) => `\`${resolveToolName(n)}\``).join(', ')}${hasToolSearch ? '; load via `tool_search` if deferred' : ''}) over external MCP media tools; results deliver automatically.`
+      ? `Prefer built-in async media tools (${mediaCardTools.map((n) => `\`${resolveToolName(n)}\``).join(', ')}${hasToolSearch ? '; load via `tool_search` if deferred' : ''}) over external MCP media tools.`
       : '',
     (hasDeviceEndpointTools || hasDeviceUse || hasToolSearch)
       ? [
-          'For current-device requests (location/weather/nearby, battery, device info, local calendar/contacts/photos/camera/files), call the matching `[CURRENT SOURCE DEVICE]` `device__*` tool directly'
-            + (hasToolSearch ? ' (or load via `tool_search`)' : '') + '.',
+          'Current-device requests (location/weather/battery/calendar/contacts/photos/files): call matching `[CURRENT SOURCE DEVICE]` `device__*` directly'
+            + (hasToolSearch ? ' (or via `tool_search`)' : '') + '.',
           hasDeviceUse
-            ? 'For another connected device, use `device_use` (`discover` then `select`); never substitute an offline/ambiguous device. For cross-device location, call the matching device\'s `get_location` directly.'
+            ? 'Other devices: `device_use` (`discover`→`select`, never substitute offline/ambiguous; call target `get_location` directly).'
             : '',
         ].filter(Boolean).join(' ')
       : '',
@@ -224,7 +222,7 @@ export function buildToolingSection(params: {
       ? 'Only publication is available for workspace files; if an edit is required first, report the blocker without publishing.'
       : '',
     !isExternalChannel
-      ? 'Reuse exact xopc product links returned by tools as Markdown links with a short localized label (e.g. [打开会话](url)); never alter params or repeat raw URLs/internal metadata.'
+      ? 'Reuse tool-returned xopc links verbatim as short Markdown links (never alter params or repeat raw URLs).'
       : '',
     toolLines.length > 0
       ? toolLines.join('\n')
@@ -247,7 +245,7 @@ export function buildToolingSection(params: {
         : '',
     hasPublishArtifacts
       ? hasExec
-        ? `Default delivery is a workspace link. Only when downloadable copies are requested, declare them in \`${execToolName}.outputs\` (or \`${resolveToolName('publish_artifacts')}\` if missing a receipt); never publish originals when an edit is blocked or republish after a receipt.`
+        ? `Default delivery: workspace link. For downloadable copies, declare \`${execToolName}.outputs\` (or \`${resolveToolName('publish_artifacts')}\` if missing a receipt); never republish or publish unedited originals.`
         : `Publish completed user-facing files with \`${resolveToolName('publish_artifacts')}\` (exclude temp/source/test files unless requested). This tool cannot create, edit, or verify content; if editing is unavailable, report the blocker without publishing the original.`
       : '',
     ...orchestrationLines,

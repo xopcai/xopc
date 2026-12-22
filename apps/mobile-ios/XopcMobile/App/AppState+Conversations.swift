@@ -24,6 +24,24 @@ extension AppState {
         ComposerDraftStore.accountScope(gatewayConfiguration)
     }
 
+    func makeInitialRootConversation() -> ConversationSelection {
+        let prefs = newSessionPreferences.read(scope: currentAccountScope)
+        if let last = prefs.lastConversation {
+            return .existing(
+                id: last.id,
+                title: last.title ?? "",
+                agentId: last.agentId ?? prefs.selectedAgentId ?? "main",
+                projectId: last.projectId
+            )
+        }
+        return makeInitialRootDraft()
+    }
+
+    func initialStartupTab() -> MobileTab {
+        let prefs = newSessionPreferences.read(scope: currentAccountScope)
+        return prefs.lastChatTab == .ada ? .ada : .conversations
+    }
+
     func makeInitialRootDraft() -> ConversationSelection {
         let prefs = newSessionPreferences.read(scope: currentAccountScope)
         let agentID = prefs.selectedAgentId ?? "main"
@@ -34,6 +52,32 @@ extension AppState {
             thinkingLevel: modelPref?.thinkingLevel,
             projectId: prefs.lastChatScope.projectID
         )
+    }
+
+    func rememberLastOpenedConversation(_ conversation: ConversationSelection) {
+        guard !conversation.isDraft,
+              conversation.id != assistantConversation?.id,
+              conversation.taskID == nil,
+              conversation.agentSetupLanguage == nil,
+              NewSessionPreferences.normalized(conversation.id) != nil
+        else { return }
+        newSessionPreferences.rememberLastConversation(
+            LastConversationReference(
+                id: conversation.id,
+                title: conversation.title,
+                agentId: conversation.agentId,
+                projectId: conversation.projectId
+            ),
+            scope: currentAccountScope
+        )
+    }
+
+    func rememberLastChatTab(_ tab: LastChatTab) {
+        newSessionPreferences.rememberLastChatTab(tab, scope: currentAccountScope)
+    }
+
+    func clearRememberedConversation(matchingID id: String) {
+        newSessionPreferences.clearLastConversation(matchingID: id, scope: currentAccountScope)
     }
 
     func makeDraft(
@@ -145,6 +189,7 @@ extension AppState {
             assistant.title = title
             assistantConversation = assistant
         }
+        newSessionPreferences.updateLastConversationTitle(id: id, title: title, scope: currentAccountScope)
     }
 
     func replaceDeletedConversationWithNewDraft(_ id: String, defaultAgentId: String) {
@@ -163,6 +208,7 @@ extension AppState {
 
     func conversationUnavailable(_ id: String) {
         guard id != assistantConversation?.id else { return }
+        newSessionPreferences.clearLastConversation(matchingID: id, scope: currentAccountScope)
         let draftScope = ComposerDraftStore.scope(gatewayConfiguration, conversationID: id)
         try? ComposerDraftStore().save(SavedComposerDraft(), scope: draftScope)
         if let current = sessionConversations[ordinaryRootRoute.slotID], current.id == id {

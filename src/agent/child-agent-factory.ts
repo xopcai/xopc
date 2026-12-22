@@ -20,6 +20,7 @@ import { createAgentTurnPolicy } from './orchestration/agent-turn-policy.js';
 import { createPreEffectGatePolicy, resolveTaskPreEffectGateForSession } from './orchestration/pre-effect-gate-policy.js';
 import { classifyToolSideEffect } from './orchestration/tool-side-effect.js';
 import { createDelegationBudgetPolicy, resolveDelegationBudget, type DelegationBudgetTier, type DelegationStopReason } from './orchestration/delegation-budget.js';
+import { appendDynamicPromptSection, appendStablePromptSection } from './prompt/cache-boundary.js';
 import { buildSubagentSystemPrompt } from './prompt/subagent-context.js';
 import type { BrowserRuntimeProfile } from '../browser/runtime/browser-profile.js';
 import { resolveResponseLanguageForSession } from './prompt/response-language.js';
@@ -32,6 +33,12 @@ import { executeWithTimeout } from './lifecycle/timeout-wrapper.js';
 import type { ToolExecutorConfig } from './tools/executor.js';
 
 const log = createLogger('DelegateChild');
+
+const STATIC_RESEARCH_CHECKPOINT_RULES =
+  'Use research_checkpoint after each verified source, before further searching. Address every requested field, including not_disclosed; keep nextSteps current. A final answer alone does not save findings.';
+
+const STATIC_DELEGATION_BUDGET_RULES =
+  'Delegation budget rules: Tokens are cumulative across requests. Search before reading targeted chunks; continue truncated reads from their returned next position. If asked for a budget handoff, stop tools and summarize evidence, incomplete work and precise next steps.';
 
 export interface BuildChildToolsOptions {
   workspace: string;
@@ -353,14 +360,26 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
               : 'medium',
           verifyChanges: options.verifyChanges,
           timeoutExtensionMs: options.researchCheckpoint ? () => budget.snapshot().handoffRequestStarted ? budget.remainingMs() : 0 : undefined,
-          systemPrompt: buildSubagentSystemPrompt({ goal: options.goal, context: options.context,
-            workspace: options.workspace, toolNames: tools.map(tool => tool.name),
-            mode: options.mode,
-            browserProfile: options.browserProfile,
-            modelSupportsVision: Boolean(options.model.input?.includes('image')),
-            responseLanguage: resolveResponseLanguageForSession(options.getConfig(), options.requesterConversationId) })
-            + (options.researchCheckpoint ? '\n\nUse research_checkpoint after each verified source, before further searching. Address every requested field, including not_disclosed; keep nextSteps current. A final answer alone does not save findings.' : '')
-            + `\n\nDelegation budget: ${JSON.stringify(budget.snapshot().limits)}. Tokens are cumulative across requests. Search before reading targeted chunks; continue truncated reads from their returned next position. If asked for a budget handoff, stop tools and summarize evidence, incomplete work and precise next steps.`,
+          systemPrompt: (() => {
+            let prompt = buildSubagentSystemPrompt({
+              goal: options.goal,
+              context: options.context,
+              workspace: options.workspace,
+              toolNames: tools.map(tool => tool.name),
+              mode: options.mode,
+              browserProfile: options.browserProfile,
+              modelSupportsVision: Boolean(options.model.input?.includes('image')),
+              responseLanguage: resolveResponseLanguageForSession(options.getConfig(), options.requesterConversationId),
+            });
+            if (options.researchCheckpoint) {
+              prompt = appendStablePromptSection(prompt, STATIC_RESEARCH_CHECKPOINT_RULES);
+            }
+            prompt = appendStablePromptSection(prompt, STATIC_DELEGATION_BUDGET_RULES);
+            return appendDynamicPromptSection(
+              prompt,
+              `Delegation budget: ${JSON.stringify(budget.snapshot().limits)}.`,
+            );
+          })(),
           onEvent: event => {
             if (event.type === 'message_end') void runtime.loadMessages().then(messages => monitor.snapshot(messages)).catch(error => log.warn({ err: error }, 'Child transcript snapshot failed'));
             if (event.type === 'tool_execution_start') monitor.append(`\n[tool] ${event.toolName}\n`);

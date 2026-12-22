@@ -12,21 +12,18 @@ export function buildMemorySection(params: {
   const lines = [
     '## Context and memory',
     ...(hasMarkdownMemory || params.hasProfileMemory
-      ? ['Persistent user profile and memory index (`PROFILE.md`, `INDEX.md`) appear in `<user_memory_profile>` when available—use them naturally without announcing recall unless asked.']
+      ? ['Use `<user_memory_profile>` (`PROFILE.md`, `INDEX.md`) silently when present; store durable facts in memory and reusable procedures in skills.']
       : []),
-    'Retrieve prior decisions, commitments, dates, people, or preferences with memory/history tools instead of guessing. Never claim a memory was saved, corrected, or forgotten without a successful tool receipt.',
+    'Look up prior decisions, dates, or preferences via tools instead of guessing; never claim a memory change without a tool receipt.',
   ];
   const toolHints = [
-    names.has('memory_write') ? '`memory_write` (call immediately when asked to remember, update, pin, or forget)' : '',
-    names.has('memory_read') ? '`memory_read` (load full notes listed in `INDEX.md`)' : '',
-    names.has('memory_search') ? '`memory_search` (search `~/.xopc/memory/` notes)' : '',
+    names.has('memory_write') ? '`memory_write` (remember/update/pin/forget)' : '',
+    names.has('memory_read') ? '`memory_read` (load `INDEX.md` notes)' : '',
+    names.has('memory_search') ? '`memory_search` (search `~/.xopc/memory/`)' : '',
     names.has('session_search') ? '`session_search` (exact raw turns in `scope="current"` or other sessions)' : '',
   ].filter(Boolean);
   if (toolHints.length > 0) {
     lines.push(`- Tools: ${toolHints.join('; ')}.`);
-  }
-  if (hasMarkdownMemory || params.hasProfileMemory) {
-    lines.push('Store durable user/project facts in Markdown memory; store reusable multi-step procedures in skills.');
   }
   return lines.join('\n');
 }
@@ -36,11 +33,11 @@ export function buildSkillsSection(toolNames: string[]): string {
   if (!view) return '';
   const list = toolNames.find(name => name.trim().toLowerCase() === 'skills_list')?.trim();
   const discoveryLine = list
-    ? `Scan <available_skills> before replying. Load the most specific applicable skill with ${view}(name); if <more_skills> omits skills and none shown fits, search with ${list}(query) first. Load at most one up front, or none if inapplicable.`
-    : `Scan <available_skills> before replying. Load the most specific applicable skill with ${view}(name); load at most one up front, or none if inapplicable.`;
+    ? `Scan <available_skills> first; load at most one matching skill via ${view}(name) (or search via ${list}(query) if omitted).`
+    : `Scan <available_skills> first; load at most one matching skill via ${view}(name).`;
   return [
     '## Skills (mandatory)',
     discoveryLine,
-    'Follow loaded skill procedures within the authorized task; for external writes, batch requests and respect 429/Retry-After.',
+    'Stay within the authorized task; batch external writes and respect 429/Retry-After.',
   ].join('\n');
 }

@@ -459,6 +459,28 @@ class MobileTabNavigationTest {
   }
 
   @Test
+  fun gatewaySwitchCanRestoreAdaTabWhilePrebindingLastOrdinaryConversation() {
+    val dirty = MobileNavSnapshot(pinnedSpaceIds = setOf("space-alpha"))
+      .selectTab(MobileTab.More)
+      .push(MobileRoute.ProjectDetail("p1"))
+      .setSidebarOpen(true)
+
+    val switched = dirty.resetForGatewaySwitch(
+      initialConversationId = "conv-last",
+      initialAgentId = "coder",
+      initialTab = MobileTab.Ada,
+      initialTitle = "Sprint Plan",
+    )
+    assertEquals(MobileTab.Ada, switched.selectedTab)
+    assertFalse(switched.sidebarOpen)
+    assertTrue(switched.isAtRoot)
+    assertEquals(
+      listOf(MobileRoute.SessionChat(conversationId = "conv-last", agentId = "coder", title = "Sprint Plan")),
+      switched.stackFor(MobileTab.Conversations),
+    )
+  }
+
+  @Test
   fun pinnedSpaceArbitrationRoutesToTabWhenPinnedElseLibraryStack() {
     val unpinned = MobileNavSnapshot().openSpace("space-alpha")
     assertEquals(MobileTab.Library, unpinned.selectedTab)

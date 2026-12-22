@@ -1913,6 +1913,8 @@ struct AppRootView: View {
                   configuration == appState.gatewayConfiguration else { return }
             if action == .delete {
                 handleConversationDeleted(conversation.id)
+            } else if action == .archive {
+                appState.clearRememberedConversation(matchingID: conversation.id)
             }
             let scope = ComposerDraftStore.accountScope(configuration)
             MobileListCache.shared.remove(.conversations, scope: scope)

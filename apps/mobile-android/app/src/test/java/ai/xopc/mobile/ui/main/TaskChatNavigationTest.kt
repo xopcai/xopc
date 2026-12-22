@@ -2,10 +2,27 @@ package ai.xopc.mobile.ui.main
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TaskChatNavigationTest {
+  @Test fun chatReadingPositionStoreIsolatesConversationsAndPreservesLruEntries() {
+    val store = ChatReadingPositionStore()
+    val ada = store.positionFor("ada-session")
+    val history = store.positionFor("history-session")
+    assertNotSame(ada, history)
+    ada.positionedAtLatest.value = true
+    ada.followBottom.value = false
+    ada.transcriptId.value = "tx-ada"
+    assertFalse(history.positionedAtLatest.value)
+    assertTrue(history.followBottom.value)
+    assertEquals(null, history.transcriptId.value)
+    assertSame(ada, store.positionFor("ada-session"))
+    assertSame(history, store.positionFor("history-session"))
+  }
+
   @Test fun nestedTasksReturnToTheirOriginConversation() {
     val navigation = TaskChatNavigation()
     val origin = ConnectionUiState(selectedConversationId = "origin")

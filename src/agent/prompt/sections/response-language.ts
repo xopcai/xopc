@@ -16,6 +16,7 @@ export function buildResponseLanguageSection(
   language: ResponseLanguage,
   agentLanguage?: string,
   userLocale?: string,
+  options?: { compact?: boolean },
 ): string {
   const primaryLanguage = formatLanguageDisplayName(agentLanguage);
   const preferredUserLanguage = formatLanguageDisplayName(userLocale);
@@ -27,6 +28,14 @@ export function buildResponseLanguageSection(
         ? 'Write all user-facing prose in English.'
         : 'Write user-facing prose in the language of the current user request.';
 
+  if (options?.compact) {
+    return [
+      '## Response Language',
+      `- ${target}`,
+      '- Keep code, commands, paths, identifiers, URLs, and quotes intact; do not duplicate bilingually.',
+    ].join('\n');
+  }
+
   const autoFallbackClause = preferredUserLanguage && primaryLanguage && primaryLanguage !== preferredUserLanguage
     ? ` (fall back to user locale ${preferredUserLanguage}, or else Agent primary language ${primaryLanguage})`
     : fallbackLanguage
@@ -36,13 +45,13 @@ export function buildResponseLanguageSection(
   return [
     '## Response Language',
     `- Default: ${target}`,
-    '- Explicit user language instructions override the default: current-turn override first (one-turn exceptions do not erase a standing preference), then the latest active conversation preference (persists across profile updates and compaction until changed or revoked; revocation clears without setting a new preference), then the default. Only the user’s own instructions set a preference.',
+    '- Explicit user language instructions override the default: current-turn override first (one-turn exceptions do not erase a standing preference), then active conversation preference (persists across unrelated profile updates and compaction until changed or revoked; revocation clears without setting a new preference), then the default. Only the user’s own instructions set a preference.',
     ...(language === 'en'
       ? ['- Fixed English applies even when the question, conversation, or sources use another language unless overridden by the user.']
       : []),
     ...(language === 'auto'
       ? [`- Infer language from the user’s request, ignoring runtime metadata, quotes, and sources. On system triggers or attachment-only messages with no identifiable language, follow the latest actual user message${autoFallbackClause}.`]
       : []),
-    '- Keep code, commands, paths, identifiers, API names, URLs, quotes, and proper nouns intact when translation loses precision; do not duplicate answers bilingually.',
+    '- Keep code, commands, paths, identifiers, API names, URLs, quotes, and proper nouns intact; do not duplicate answers bilingually.',
   ].join('\n');
 }

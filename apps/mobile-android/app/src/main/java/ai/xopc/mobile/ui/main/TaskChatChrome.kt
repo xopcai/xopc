@@ -39,16 +39,27 @@ internal class ChatReadingPosition {
   val transcriptId = mutableStateOf<String?>(null)
 }
 
-@Composable
-internal fun rememberChatReadingPosition(gatewayId: String?, deviceId: String?, conversationId: String?): ChatReadingPosition {
-  val positions = remember(gatewayId, deviceId) { linkedMapOf<String, ChatReadingPosition>() }
-  return remember(gatewayId, deviceId, conversationId) {
+@Stable
+internal class ChatReadingPositionStore {
+  private val positions = linkedMapOf<String, ChatReadingPosition>()
+
+  fun positionFor(conversationId: String?): ChatReadingPosition {
     val key = conversationId.orEmpty()
     val position = positions.remove(key) ?: ChatReadingPosition()
     positions[key] = position
     if (positions.size > 50) positions.remove(positions.keys.first())
-    position
+    return position
   }
+}
+
+@Composable
+internal fun rememberChatReadingPositionStore(gatewayId: String?, deviceId: String?): ChatReadingPositionStore =
+  remember(gatewayId, deviceId) { ChatReadingPositionStore() }
+
+@Composable
+internal fun rememberChatReadingPosition(gatewayId: String?, deviceId: String?, conversationId: String?): ChatReadingPosition {
+  val store = rememberChatReadingPositionStore(gatewayId, deviceId)
+  return remember(store, conversationId) { store.positionFor(conversationId) }
 }
 
 internal fun isTaskChat(connection: ConnectionUiState): Boolean = connection.taskConversationTaskId != null

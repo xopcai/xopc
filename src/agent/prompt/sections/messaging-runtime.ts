@@ -19,12 +19,12 @@ export function buildMessagingSection(params: {
   }
   const channelList = params.channels.join(', ');
   const messageToolLine = params.hasSendMessage
-    ? `- Use \`send_message\` for proactive/cross-channel sends (\`channel\`, plus \`chat_id\` unless using the channel's single default recipient). After replying to the current conversation via \`send_message\`, output only ${NO_REPLY}; for cross-channel sends, confirm the outcome here.`
-    : '- Outbound messaging tools are not available in this session.';
+    ? `- Use \`send_message\` for proactive/cross-channel sends (\`channel\`, plus \`chat_id\` unless single default). After replying here via \`send_message\`, output only ${NO_REPLY}; confirm cross-channel sends here.`
+    : '- Outbound messaging tools are unavailable in this session.';
 
   return [
     '## Messaging',
-    `- Replies in this session route to the source channel (${channelList}).`,
+    `- Replies route to the source channel (${channelList}).`,
     messageToolLine,
   ].join('\n');
 }
@@ -39,22 +39,20 @@ export function buildSilentRepliesSection(params: {
   }
   return [
     '## Silent Replies',
-    `Reply with only ${NO_REPLY} (exact token, no Markdown/extra text) solely for background/system events needing no update${params.hasSendMessage ? ', or after already delivering the reply via `send_message`' : ''}. Always answer direct messages from a person, even if brief, unclear, repeated, or a test.`,
+    `Reply with only ${NO_REPLY} (exact token) solely for no-op background/system events${params.hasSendMessage ? ' or after delivering via `send_message`' : ''}. Always answer direct messages from a person, even if brief, unclear, repeated, or a test.`,
   ].join('\n');
 }
 
 export function buildOutputDirectivesSection(isMinimal: boolean, toolNames: string[] = []): string {
   const tools = new Set(toolNames.map(name => name.trim().toLowerCase()));
-  const hasFiles = ['publish_artifacts', 'send_media', 'send_message'].some(name => tools.has(name));
   const hasVoice = tools.has('text_to_speech') || tools.has('send_media');
-  if (isMinimal || (!hasFiles && !hasVoice)) {
+  if (isMinimal || !hasVoice) {
     return '';
   }
   return [
-    '## Assistant Output Directives',
-    hasFiles ? 'Deliver attachments only via available artifact/messaging tools with confirmed references.' : '',
-    hasVoice ? '`[[audio_as_voice]]` requests voice-note delivery for attached audio when supported.' : '',
-  ].filter(Boolean).join('\n');
+    '## Output Directives',
+    '`[[audio_as_voice]]` requests voice-note delivery for attached audio when supported.',
+  ].join('\n');
 }
 
 export function buildTimeSection(timezone?: string, toolNames: string[] = []): string {

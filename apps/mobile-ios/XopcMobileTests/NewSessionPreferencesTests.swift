@@ -253,4 +253,44 @@ struct NewSessionPreferencesTests {
         #expect(fallbackDraft.model == "anthropic/claude")
         #expect(prefs.read(scope: scope).lastChatScope == .none)
     }
+
+    @Test func appStateRestoresLastConversationAndAdaTabOnColdLaunch() throws {
+        let fixture = try makeStore()
+        let prefs = fixture.store
+        let defaults = fixture.defaults
+        defer { defaults.removePersistentDomain(forName: fixture.suiteName) }
+
+        // First launch with empty preferences falls back to a blank draft on conversations tab.
+        let initialState = AppState(newSessionPreferences: prefs)
+        #expect(initialState.selectedTab == .conversations)
+        #expect(initialState.activeSessionConversation?.isDraft == true)
+
+        // Opening a persisted ordinary conversation remembers it across restarts.
+        initialState.openConversation(id: "conv-42", title: "Release Checklist", agentId: "Coder")
+        initialState.updateConversationTitle(id: "conv-42", title: "Release Checklist v2")
+
+        // Starting a new unsent draft must NOT overwrite the remembered persisted conversation.
+        initialState.startConversation(agentId: "main")
+        #expect(initialState.activeSessionConversation?.isDraft == true)
+
+        let relaunched = AppState(newSessionPreferences: prefs)
+        #expect(relaunched.selectedTab == .conversations)
+        #expect(relaunched.activeSessionConversation?.isDraft == false)
+        #expect(relaunched.activeSessionConversation?.id == "conv-42")
+        #expect(relaunched.activeSessionConversation?.title == "Release Checklist v2")
+        #expect(relaunched.activeSessionConversation?.agentId == "coder")
+
+        // Switching to Ada remembers Ada tab while keeping last ordinary conversation intact.
+        relaunched.switchTab(.ada)
+        let relaunchedOnAda = AppState(newSessionPreferences: prefs)
+        #expect(relaunchedOnAda.selectedTab == .ada)
+        #expect(relaunchedOnAda.sessionConversations[relaunchedOnAda.ordinaryRootRoute.slotID]?.id == "conv-42")
+
+        // Marking the remembered conversation unavailable clears it and falls back to a blank draft on next launch.
+        relaunchedOnAda.switchTab(.conversations)
+        relaunchedOnAda.conversationUnavailable("conv-42")
+        let afterUnavailable = AppState(newSessionPreferences: prefs)
+        #expect(afterUnavailable.selectedTab == .conversations)
+        #expect(afterUnavailable.activeSessionConversation?.isDraft == true)
+    }
 }

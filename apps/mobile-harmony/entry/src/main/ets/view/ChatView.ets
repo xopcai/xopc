@@ -1438,6 +1438,25 @@ export struct XopcChatView {
   onSelectedConversation(): void {
     this.observeDesktopTarget();
     if (this.activePage && this.chat.selectedId) this.onConversationChange(this.chat.selectedId);
+    this.rememberLastPersistedConversationIfEligible();
+  }
+
+  @Monitor('chat.selectedId', 'chat.localDraft', 'chat.transcriptId', 'chat.title', 'chat.agentId', 'chat.projectId')
+  onPersistedConversationStateChange(): void {
+    this.rememberLastPersistedConversationIfEligible();
+  }
+
+  private rememberLastPersistedConversationIfEligible(): void {
+    if (!this.activePage || this.assistantConversation || this.automationSetup || !!this.taskId || this.embedded) return;
+    if (!this.chat.selectedId || this.chat.localDraft || !this.chat.transcriptId) return;
+    const gatewayId = gatewaySession.currentProfile()?.gatewayId;
+    if (!gatewayId) return;
+    void newSessionPreferences.rememberLastConversation(gatewayId, {
+      id: this.chat.selectedId,
+      title: this.chat.title || undefined,
+      agentId: this.chat.agentId || this.options.agentId || undefined,
+      projectId: this.context.summary?.work.project?.id || this.chat.projectId || undefined,
+    });
   }
 
   @Monitor('assistantConversation', 'chat.selectedId', 'chat.transcriptId', 'chat.loading', 'chat.cachedHistory', 'chat.error',

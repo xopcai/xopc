@@ -322,6 +322,56 @@ class MainScreenTest {
     assertEquals(top, composeTestRule.onNodeWithText("Reply 0").fetchSemanticsNode().boundsInRoot.top, 2f)
   }
 
+  @Test fun switchingFromAssistantToHistoricalConversationScrollsToBottomAcrossAsyncHistoryLoads() {
+    val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
+    val agent = ai.xopc.mobile.gateway.AssistantRecord("ada", "assistant-chat", "ready", "Ada", "loopi", null)
+    val adaMessages = (0 until 15).map { index -> ConversationMessage("ada-$index", "assistant", "Ada $index") }
+    val cachedHistory = (0 until 20).map { index -> ConversationMessage("hist-$index", "assistant", "History $index") }
+    val fullHistory = (0 until 35).map { index -> ConversationMessage("hist-$index", "assistant", "History $index") }
+    val nav = MobileTabNavState(MobileNavSnapshot(selectedTab = MobileTab.Ada))
+    val state = mutableStateOf(ConnectionUiState(
+      profile = profile,
+      me = MeUiState(gatewayId = "gateway", agent = agent),
+      selectedConversationId = "assistant-chat",
+      messages = adaMessages,
+      historyTranscriptId = "tx-ada",
+    ))
+    composeTestRule.setContent {
+      XopcTheme {
+        MainContent(navState = nav, connection = state.value)
+      }
+    }
+    composeTestRule.onNodeWithText("Ada 14").assertIsDisplayed()
+
+    composeTestRule.runOnIdle {
+      nav.openOrdinaryChat(conversationId = "history-chat", title = "History")
+      state.value = state.value.copy(
+        selectedConversationId = "history-chat",
+        messages = emptyList(),
+        historyLoading = true,
+        historyTranscriptId = null,
+      )
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.runOnIdle {
+      state.value = state.value.copy(
+        historyLoading = false,
+        messages = cachedHistory,
+        historyTranscriptId = "tx-history",
+      )
+    }
+    composeTestRule.onNodeWithText("History 19").assertIsDisplayed()
+
+    composeTestRule.runOnIdle {
+      state.value = state.value.copy(
+        messages = fullHistory,
+        historyTranscriptId = "tx-history",
+      )
+    }
+    composeTestRule.onNodeWithText("History 34").assertIsDisplayed()
+  }
+
   @Test fun assistantFollowsNewMessagesAtBottomAndOffersJumpAfterReadingBack() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     val id = "11111111-2222-3333-4444-555555555555"

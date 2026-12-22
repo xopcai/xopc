@@ -66,6 +66,28 @@ struct AgentModelPreference: Codable, Equatable, Sendable {
     }
 }
 
+enum LastChatTab: String, Codable, Equatable, Sendable {
+    case conversations
+    case ada
+}
+
+struct LastConversationReference: Codable, Equatable, Sendable {
+    let id: String
+    let title: String?
+    let agentId: String?
+    let projectId: String?
+
+    func sanitized() -> LastConversationReference? {
+        guard let normalizedID = NewSessionPreferences.normalized(id) else { return nil }
+        return LastConversationReference(
+            id: normalizedID,
+            title: NewSessionPreferences.normalized(title),
+            agentId: NewSessionPreferences.normalizedAgentID(agentId),
+            projectId: NewSessionPreferences.normalized(projectId)
+        )
+    }
+}
+
 struct NewSessionPreferences: Codable, Equatable, Sendable {
     static let currentVersion = 1
 
@@ -73,13 +95,33 @@ struct NewSessionPreferences: Codable, Equatable, Sendable {
     var selectedAgentId: String?
     var modelByAgent: [String: AgentModelPreference]
     var lastChatScope: ChatProjectScope
+    var lastConversation: LastConversationReference?
+    var lastChatTab: LastChatTab?
+
+    init(
+        version: Int,
+        selectedAgentId: String?,
+        modelByAgent: [String: AgentModelPreference],
+        lastChatScope: ChatProjectScope,
+        lastConversation: LastConversationReference? = nil,
+        lastChatTab: LastChatTab? = nil
+    ) {
+        self.version = version
+        self.selectedAgentId = selectedAgentId
+        self.modelByAgent = modelByAgent
+        self.lastChatScope = lastChatScope
+        self.lastConversation = lastConversation
+        self.lastChatTab = lastChatTab
+    }
 
     static var `default`: NewSessionPreferences {
         NewSessionPreferences(
             version: currentVersion,
             selectedAgentId: nil,
             modelByAgent: [:],
-            lastChatScope: .none
+            lastChatScope: .none,
+            lastConversation: nil,
+            lastChatTab: nil
         )
     }
 
@@ -122,7 +164,9 @@ struct NewSessionPreferences: Codable, Equatable, Sendable {
             version: Self.currentVersion,
             selectedAgentId: Self.normalizedAgentID(selectedAgentId),
             modelByAgent: normalizedModels,
-            lastChatScope: cleanedScope
+            lastChatScope: cleanedScope,
+            lastConversation: lastConversation?.sanitized(),
+            lastChatTab: lastChatTab
         )
     }
 
@@ -135,6 +179,42 @@ struct NewSessionPreferences: Codable, Equatable, Sendable {
     func withLastChatScope(projectID: String?) -> NewSessionPreferences {
         var copy = self
         copy.lastChatScope = Self.normalized(projectID).map { .project($0) } ?? .none
+        return copy
+    }
+
+    func withLastConversation(_ reference: LastConversationReference?) -> NewSessionPreferences {
+        var copy = self
+        copy.lastConversation = reference?.sanitized()
+        return copy
+    }
+
+    func withUpdatedLastConversationTitle(id: String, title: String?) -> NewSessionPreferences {
+        guard let normalizedID = Self.normalized(id),
+              let existing = lastConversation,
+              existing.id == normalizedID
+        else { return self }
+        var copy = self
+        copy.lastConversation = LastConversationReference(
+            id: existing.id,
+            title: Self.normalized(title),
+            agentId: existing.agentId,
+            projectId: existing.projectId
+        )
+        return copy
+    }
+
+    func clearingLastConversation(matchingID id: String) -> NewSessionPreferences {
+        guard let normalizedID = Self.normalized(id),
+              lastConversation?.id == normalizedID
+        else { return self }
+        var copy = self
+        copy.lastConversation = nil
+        return copy
+    }
+
+    func withLastChatTab(_ tab: LastChatTab?) -> NewSessionPreferences {
+        var copy = self
+        copy.lastChatTab = tab
         return copy
     }
 
@@ -265,6 +345,26 @@ final class NewSessionPreferencesStore {
     @discardableResult
     func rememberLastChatScope(projectID: String?, scope: String) -> NewSessionPreferences {
         update(scope: scope) { $0.withLastChatScope(projectID: projectID) }
+    }
+
+    @discardableResult
+    func rememberLastConversation(_ reference: LastConversationReference?, scope: String) -> NewSessionPreferences {
+        update(scope: scope) { $0.withLastConversation(reference) }
+    }
+
+    @discardableResult
+    func updateLastConversationTitle(id: String, title: String?, scope: String) -> NewSessionPreferences {
+        update(scope: scope) { $0.withUpdatedLastConversationTitle(id: id, title: title) }
+    }
+
+    @discardableResult
+    func clearLastConversation(matchingID id: String, scope: String) -> NewSessionPreferences {
+        update(scope: scope) { $0.clearingLastConversation(matchingID: id) }
+    }
+
+    @discardableResult
+    func rememberLastChatTab(_ tab: LastChatTab?, scope: String) -> NewSessionPreferences {
+        update(scope: scope) { $0.withLastChatTab(tab) }
     }
 
     @discardableResult
