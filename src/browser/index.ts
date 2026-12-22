@@ -47,19 +47,15 @@ export {
   isSensitiveUploadPath,
 } from './upload-staging.js';
 export type {
-  BrowserDriver,
   BrowserInteractiveInput,
   BrowserInteractiveKey,
   BrowserOverlayStatus,
-  BrowserPrimitiveInput,
   ManagedBrowserFrame,
   ManagedBrowserLiveHandle,
   ManagedBrowserViewport,
   ManagedWebRtcPublisherCallbacks,
   ManagedWebRtcPublisherSession,
 } from './drivers/browser-driver.js';
-export { classifyBrowserRisk } from './policy/browser-policy.js';
-export { verifyBrowserExpectation } from './verification/expectation.js';
 export {
   BrowserNotReadyError,
   buildBrowserSetupDeepLink,

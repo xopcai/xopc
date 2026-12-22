@@ -67,7 +67,10 @@ afterAll(async () => {
 async function createTestSession(overrides?: {
   allowedPrivateHosts?: string[];
   consequentialActions?: 'allow' | 'ask' | 'deny';
+  crossDomainNavigation?: 'allow' | 'ask' | 'deny';
   uploads?: 'allow' | 'ask' | 'deny';
+  maxCharacters?: number;
+  attachedTabConstraint?: { readOnly?: boolean; allowedOrigin?: string };
   requestApproval?: (approval: unknown) => Promise<boolean>;
   getControlEpoch?: () => number;
   vault?: BrowserVaultService;
@@ -77,9 +80,11 @@ async function createTestSession(overrides?: {
   const page: Page = await context.newPage();
   const config = BrowserConfigSchema.parse({
     enabled: true,
+    ...(overrides?.maxCharacters !== undefined ? { observation: { maxCharacters: overrides.maxCharacters } } : {}),
     security: {
       allowedPrivateHosts: overrides?.allowedPrivateHosts ?? ['127.0.0.1'],
       consequentialActions: overrides?.consequentialActions ?? 'ask',
+      crossDomainNavigation: overrides?.crossDomainNavigation ?? 'allow',
       uploads: overrides?.uploads ?? 'ask',
     },
   });
@@ -98,6 +103,7 @@ async function createTestSession(overrides?: {
     config,
     liveHandle,
     vault: overrides?.vault,
+    attachedTabConstraint: overrides?.attachedTabConstraint,
     requestApproval: overrides?.requestApproval as never,
     getControlEpoch: overrides?.getControlEpoch,
   });
@@ -341,6 +347,48 @@ describe('BrowserCodeEngine (QuickJS-WASM + Guarded Playwright)', () => {
       expect(aborted.error?.code).toBe('ABORTED');
     } finally {
       await sess.cleanup();
+    }
+  }, 30_000);
+
+  it('blocks page.evaluate on read-only attached tabs and blocks JS-initiated cross-domain navigation when denied', async () => {
+    const readOnlySess = await createTestSession({
+      attachedTabConstraint: { readOnly: true, allowedOrigin: baseUrl },
+    });
+    try {
+      await readOnlySess.page.goto(`${baseUrl}/login`, { waitUntil: 'domcontentloaded' });
+      const evalRes = await readOnlySess.engine.run(readOnlySess.controller, {
+        code: `return await page.evaluate(() => document.title);`,
+      });
+      expect(evalRes.ok).toBe(false);
+      expect(evalRes.text).toMatch(/read-only/i);
+
+      const snapRes = await readOnlySess.engine.run(readOnlySess.controller, {
+        code: `return await page.ariaSnapshot();`,
+      });
+      expect(snapRes.ok).toBe(true);
+      expect(String(snapRes.value)).toContain('Sign in');
+    } finally {
+      await readOnlySess.cleanup();
+    }
+
+    const crossDomainSess = await createTestSession({
+      allowedPrivateHosts: ['127.0.0.1', 'localhost'],
+      crossDomainNavigation: 'deny',
+    });
+    try {
+      const port = new URL(baseUrl).port;
+      const r = await crossDomainSess.engine.run(crossDomainSess.controller, {
+        code: `
+          await page.goto(${JSON.stringify(`${baseUrl}/login`)});
+          await page.evaluate((target) => { window.location.href = target; }, ${JSON.stringify(`http://localhost:${port}/`)});
+          await page.waitForTimeout(150);
+          return page.url();
+        `,
+      });
+      // Main-frame route guard aborts cross-domain navigation initiated via JS.
+      expect(String(r.ok ? r.value : r.factsHeader)).not.toContain(`http://localhost:${port}`);
+    } finally {
+      await crossDomainSess.cleanup();
     }
   }, 30_000);
 });

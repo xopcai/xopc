@@ -35,7 +35,12 @@ export class ElectronManagedCdpBridge {
     if (existing) return existing.server.wsEndpoint;
 
     const listeners = new Set<(event: CdpRelayEvent) => void>();
-    const attachedContents = new Map<string, { contents: WebContents; handler: (_e: unknown, method: string, params: Record<string, unknown>) => void }>();
+    const tabClosedListeners = new Set<(tabId: string) => void>();
+    const attachedContents = new Map<string, {
+      contents: WebContents;
+      handler: (_e: unknown, method: string, params: Record<string, unknown>) => void;
+      onDestroyed: () => void;
+    }>();
 
     const ensureDebuggerAttached = (tab: ElectronManagedCdpTab) => {
       if (tab.contents.isDestroyed()) {
@@ -54,8 +59,19 @@ export class ElectronManagedCdpBridge {
             }
           }
         };
+        const onDestroyed = () => {
+          attachedContents.delete(tab.tabId);
+          for (const listener of tabClosedListeners) {
+            try {
+              listener(tab.tabId);
+            } catch {
+              // Isolate listener errors.
+            }
+          }
+        };
         tab.contents.debugger.on('message', handler);
-        attachedContents.set(tab.tabId, { contents: tab.contents, handler });
+        tab.contents.once('destroyed', onDestroyed);
+        attachedContents.set(tab.tabId, { contents: tab.contents, handler, onDestroyed });
       }
     };
 
@@ -86,6 +102,7 @@ export class ElectronManagedCdpBridge {
         if (entry) {
           if (!entry.contents.isDestroyed()) {
             entry.contents.debugger.removeListener('message', entry.handler);
+            entry.contents.removeListener('destroyed', entry.onDestroyed);
           }
           attachedContents.delete(tabId);
         }
@@ -104,6 +121,12 @@ export class ElectronManagedCdpBridge {
           listeners.delete(listener);
         };
       },
+      onTabClosed(listener: (tabId: string) => void): () => void {
+        tabClosedListeners.add(listener);
+        return () => {
+          tabClosedListeners.delete(listener);
+        };
+      },
       async getVersion() {
         const chromeVer = process.versions.chrome || '130.0.0.0';
         return {
@@ -118,13 +141,15 @@ export class ElectronManagedCdpBridge {
     const endpoint = await server.start();
 
     const cleanup = () => {
-      for (const { contents, handler } of attachedContents.values()) {
+      for (const { contents, handler, onDestroyed } of attachedContents.values()) {
         if (!contents.isDestroyed()) {
           contents.debugger.removeListener('message', handler);
+          contents.removeListener('destroyed', onDestroyed);
         }
       }
       attachedContents.clear();
       listeners.clear();
+      tabClosedListeners.clear();
     };
 
     this.servers.set(sessionId, { server, cleanup });

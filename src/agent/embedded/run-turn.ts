@@ -1,7 +1,6 @@
 import { getSessionInteractionPolicy, PLAN_MODE_INSTRUCTIONS } from '../session/interaction-policy.js';
 import { captureTurnCheckpoint } from '../external/checkpoint.js';
 import { countCanonicalUserRounds, recordTurnCheckpointIndex } from '../../tui/rewind-service.js';
-import { withBrowserWriteGuard } from '../../browser/runtime/write-guard.js';
 import { isBrowserAssistanceSuspended } from '../../browser/assistance.js';
 import { ProviderUsageScopeError } from '../../providers/model-usage.js';
 import { traceRun, traceTools, traceOperation, setTraceIdentity, recordTraceLatency } from '../../observability/runtime.js';
@@ -252,7 +251,7 @@ export async function runXopcEmbeddedTurn(params: RunXopcEmbeddedTurnParams): Pr
   return withCloudCreditBudget({ conversationId: params.conversationId, runId: params.runId, limitCreditMicro }, async () => {
     try {
       const result = await traceRun('agent.run', { conversationId: params.conversationId, runId: params.runId },
-        () => runWithEmbeddedExecutionSession(params.conversationId, () => withBrowserWriteGuard(() => runXopcEmbeddedTurnInner(params)), params.runId, {
+        () => runWithEmbeddedExecutionSession(params.conversationId, () => runXopcEmbeddedTurnInner(params), params.runId, {
           secretConversationId: params.toolPolicyConversationId ?? params.conversationId,
           onUiSurfaceUpdate: payload => params.onEvent?.({ type: 'ui_surface', runId: params.runId, payload }),
         }), params.userMessage);

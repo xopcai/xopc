@@ -40,6 +40,7 @@ export interface CdpTabBackend {
     params?: Record<string, unknown>,
   ): Promise<Record<string, unknown>>;
   onEvent(listener: (event: CdpRelayEvent) => void): () => void;
+  onTabClosed?(listener: (tabId: string) => void): () => void;
   getVersion?(): Promise<{ product?: string; userAgent?: string; revision?: string }>;
 }
 
@@ -92,6 +93,7 @@ export class VirtualCdpServer {
   private readonly tabInfoCache = new Map<string, CdpRelayTabInfo>();
   private nextSessionSeq = 1;
   private unsubscribeEvents?: () => void;
+  private unsubscribeTabClosed?: () => void;
   private port = 0;
 
   constructor(
@@ -138,6 +140,11 @@ export class VirtualCdpServer {
       }
     });
 
+    this.unsubscribeTabClosed = this.backend.onTabClosed?.((tabId) => {
+      if (this.constraint && tabId !== this.constraint.singleTabId) return;
+      this.notifyTabClosed(tabId);
+    });
+
     this.wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
       if (!this.isAuthorized(req)) {
         ws.close(1008, 'Unauthorized');
@@ -158,6 +165,8 @@ export class VirtualCdpServer {
   async close(): Promise<void> {
     this.unsubscribeEvents?.();
     this.unsubscribeEvents = undefined;
+    this.unsubscribeTabClosed?.();
+    this.unsubscribeTabClosed = undefined;
     for (const ws of this.clients) {
       ws.close();
     }

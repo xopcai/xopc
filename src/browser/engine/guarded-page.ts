@@ -154,6 +154,7 @@ export class GuardedPageController {
   private routeInstalled = false;
   private closed = false;
   private activeOrigin: string | undefined;
+  private approvedNavigationOrigins = new Set<string>();
 
   // Per-script execution state (set for the duration of one `executeScript` call).
   private currentAbort?: AbortController;
@@ -224,6 +225,16 @@ export class GuardedPageController {
       }
 
       if (req.isNavigationRequest() && req.frame().parentFrame() === null) {
+        if (this.options.attachedTabConstraint?.allowedOrigin) {
+          const targetOrigin = safeOrigin(rawUrl);
+          if (targetOrigin && targetOrigin !== this.options.attachedTabConstraint.allowedOrigin) {
+            const msg = `Navigation outside attached tab origin (${this.options.attachedTabConstraint.allowedOrigin}) is blocked.`;
+            this.recordBlocked('route', 'BLOCKED_URL', msg, rawUrl);
+            await route.abort('blockedbyclient').catch(() => {});
+            return;
+          }
+        }
+
         const decision = evaluateDomainPolicy(rawUrl, this.options.config.security.domainPolicy);
         if (decision.decision === 'deny') {
           this.recordBlocked('route', decision.code, decision.reason, rawUrl);
@@ -241,6 +252,27 @@ export class GuardedPageController {
             ));
           }
           return;
+        }
+
+        const nextOrigin = safeOrigin(rawUrl);
+        if (this.activeOrigin && nextOrigin && nextOrigin !== this.activeOrigin && !this.approvedNavigationOrigins.has(nextOrigin)) {
+          const policy = this.options.config.security.crossDomainNavigation;
+          if (policy === 'deny') {
+            const msg = `Cross-domain navigation from ${this.activeOrigin} to ${nextOrigin} is denied by browser security policy.`;
+            this.recordBlocked('route', 'BLOCKED_URL', msg, rawUrl);
+            await route.abort('blockedbyclient').catch(() => {});
+            return;
+          }
+          if (policy === 'ask' && this.options.requestCrossDomainApproval) {
+            const approved = await this.options.requestCrossDomainApproval(this.activeOrigin, redactBrowserUrl(rawUrl));
+            if (!approved) {
+              this.recordBlocked('route', 'BLOCKED_URL', `Cross-domain navigation to ${nextOrigin} was denied by the user.`, rawUrl);
+              await route.abort('blockedbyclient').catch(() => {});
+              return;
+            }
+            this.options.uploadStaging?.clearTaskUploads(this.options.taskKey);
+            this.activeOrigin = nextOrigin;
+          }
         }
       }
 
@@ -392,7 +424,7 @@ export class GuardedPageController {
 
       case 'page.ariaSnapshot': {
         const snap = await this.activePage.locator('body').ariaSnapshot({ timeout: timeoutMs });
-        return this.ok(truncateText(snap, MAX_SNAPSHOT_CHARS));
+        return this.ok(truncateText(snap, this.maxSnapshotChars()));
       }
 
       case 'page.screenshot': {
@@ -411,6 +443,7 @@ export class GuardedPageController {
       }
 
       case 'page.evaluate': {
+        this.assertWritable('page.evaluate');
         const expression = String(args.expression ?? '');
         const isFunction = Boolean(args.isFunction);
         const evalArg = args.arg;
@@ -424,6 +457,7 @@ export class GuardedPageController {
           },
           { expr: expression, isFn: isFunction, arg: evalArg },
         );
+        await this.verifyPostActionUrl();
         const sanitized = redactEvalResult(result);
         const json = JSON.stringify(sanitized);
         if (json && json.length > MAX_EVAL_RESULT_CHARS) {
@@ -730,7 +764,7 @@ export class GuardedPageController {
         return this.ok(await locator.boundingBox({ timeout: timeoutMs }));
 
       case 'locator.ariaSnapshot':
-        return this.ok(truncateText(await locator.ariaSnapshot({ timeout: timeoutMs }), MAX_SNAPSHOT_CHARS));
+        return this.ok(truncateText(await locator.ariaSnapshot({ timeout: timeoutMs }), this.maxSnapshotChars()));
 
       default:
         throw new Error(`Unsupported locator operation: ${op}`);
@@ -836,12 +870,17 @@ export class GuardedPageController {
         if (!approved) {
           throw new Error(`Cross-domain navigation to ${nextOrigin} was denied by the user.`);
         }
+        this.approvedNavigationOrigins.add(nextOrigin);
       }
       this.options.uploadStaging?.clearTaskUploads(this.options.taskKey);
     }
 
-    await this.activePage.goto(rawUrl, navOptions);
-    await this.verifyPostActionUrl();
+    try {
+      await this.activePage.goto(rawUrl, navOptions);
+      await this.verifyPostActionUrl();
+    } finally {
+      if (nextOrigin) this.approvedNavigationOrigins.delete(nextOrigin);
+    }
   }
 
   private async verifyPostActionUrl(): Promise<void> {
@@ -1266,6 +1305,14 @@ export class GuardedPageController {
 
   markClosed(): void {
     this.closed = true;
+  }
+
+  private maxSnapshotChars(): number {
+    const configured = this.options.config.observation?.maxCharacters;
+    if (typeof configured === 'number' && Number.isFinite(configured) && configured >= 1_000) {
+      return Math.min(configured, 50_000);
+    }
+    return MAX_SNAPSHOT_CHARS;
   }
 }
 

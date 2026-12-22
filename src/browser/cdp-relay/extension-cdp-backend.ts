@@ -24,6 +24,7 @@ export class ExtensionCdpBackend implements CdpTabBackend {
   private static readonly MAX_CONCURRENT_COMMANDS = 3;
 
   private readonly listeners = new Set<(event: CdpRelayEvent) => void>();
+  private readonly tabClosedListeners = new Set<(tabId: string) => void>();
   private polling = false;
   private pollAbort: AbortController | null = null;
   private inFlightCommands = 0;
@@ -75,7 +76,18 @@ export class ExtensionCdpBackend implements CdpTabBackend {
     this.startPolling();
     return () => {
       this.listeners.delete(listener);
-      if (this.listeners.size === 0) {
+      if (this.listeners.size === 0 && this.tabClosedListeners.size === 0) {
+        this.stopPolling();
+      }
+    };
+  }
+
+  onTabClosed(listener: (tabId: string) => void): () => void {
+    this.tabClosedListeners.add(listener);
+    this.startPolling();
+    return () => {
+      this.tabClosedListeners.delete(listener);
+      if (this.listeners.size === 0 && this.tabClosedListeners.size === 0) {
         this.stopPolling();
       }
     };
@@ -84,6 +96,7 @@ export class ExtensionCdpBackend implements CdpTabBackend {
   async dispose(): Promise<void> {
     this.stopPolling();
     this.listeners.clear();
+    this.tabClosedListeners.clear();
     await this.invokeCommand({ action: 'cdp_relay', op: 'detach_all' }).catch(() => {});
   }
 
@@ -130,6 +143,16 @@ export class ExtensionCdpBackend implements CdpTabBackend {
   private emitEvents(events?: CdpRelayEvent[]): void {
     if (!events?.length) return;
     for (const event of events) {
+      if (event.method === 'xopc.tabClosed') {
+        for (const listener of this.tabClosedListeners) {
+          try {
+            listener(event.tabId);
+          } catch {
+            // Isolate broken listener.
+          }
+        }
+        continue;
+      }
       for (const listener of this.listeners) {
         try {
           listener(event);

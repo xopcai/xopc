@@ -7,9 +7,7 @@
     ".": "./src/index.ts",
     "./remote": "./src/remote.ts",
     "./embedded": "./src/embedded.ts",
-    "./observe-script": "./src/observe-script.ts",
     "./managed-live": "./src/managed-live.ts",
-    "./agent-overlay": "./src/agent-overlay.ts",
-    "./cdp-engine": "./src/cdp-engine.ts"
+    "./agent-overlay": "./src/agent-overlay.ts"
   }
 }
