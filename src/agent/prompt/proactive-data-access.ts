@@ -33,30 +33,23 @@ export function buildProactiveDataAccessGuide(params: ProactiveDataAccessParams)
 
   const capabilities: string[] = [];
   if (hasToolSearch) {
-    capabilities.push(
-      '- Discover usable `device__*`, MCP, plugin, and app tools via `tool_search` and run authorized reads directly.',
-    );
+    capabilities.push('- Discover `device__*`/MCP/app tools via `tool_search` and run authorized reads directly.');
   }
   if (hasRequireConnection) {
-    capabilities.push(
-      '- Bridge missing integrations with `xopc_require_connection` so the user can connect or switch accounts and let the host resume.',
-    );
+    capabilities.push('- Use `xopc_require_connection` for missing integrations or account switches.');
   }
   if (hasMcpSetup) {
-    capabilities.push(
-      '- Use `mcp_setup` when a requested service has no ready managed connector.',
-    );
+    capabilities.push('- Use `mcp_setup` when no ready managed connector exists.');
   }
   if (hasBrowser) {
     capabilities.push(
-      '- Honor an explicit UI request or bound tab; otherwise prefer a ready service tool in the right account. Use `browser` per Tooling without asking for pre-confirmation to open it, and pause via `await user.takeover(...)` only on a supported target.',
+      '- Prefer a ready service tool unless UI/tab is requested; use `browser` per Tooling without asking for pre-confirmation to open it, pausing via `await user.takeover(...)` when needed.',
     );
   }
 
   return [
     '## Proactive Problem Solving & Capability Judgment',
-    'Take ownership of the user\'s real goal instead of stopping at "I don\'t have access"—pick the lowest-friction authorized path:',
+    'Take ownership of the user\'s real goal via the lowest-friction authorized path (skip for ordinary Q&A; honor denials/skips without repeating; keep secrets out of chat):',
     ...capabilities,
-    '- Skip setup/browser calls for ordinary Q&A. Honor policy denials and user skips (never repeat a skipped connection for the same objective), and keep credentials out of chat.',
   ].join('\n');
 }

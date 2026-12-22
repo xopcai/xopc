@@ -2,11 +2,12 @@ import type { AgentProfile } from '../../../agent-config/index.js';
 
 /** Identity comes from the Agent catalog, never from workspace Markdown. */
 export function buildAgentIdentitySection(profile: AgentProfile | undefined): string | undefined {
-  const lines = profile ? [`You are ${JSON.stringify(profile.name)}.`] : [];
-  if (profile?.description) lines.push(`Your current role is ${JSON.stringify(profile.description)}.`);
-  if (profile?.creature) lines.push(`Your type: ${JSON.stringify(profile.creature)}.`);
-  if (profile?.style) lines.push(`Your communication style: ${JSON.stringify(profile.style)}.`);
-  if (profile?.language) {
+  if (!profile) return undefined;
+  const lines = [`You are ${JSON.stringify(profile.name)}.`];
+  if (profile.description) lines.push(`Your current role is ${JSON.stringify(profile.description)}.`);
+  if (profile.creature) lines.push(`Your type: ${JSON.stringify(profile.creature)}.`);
+  if (profile.style) lines.push(`Your communication style: ${JSON.stringify(profile.style)}.`);
+  if (profile.language) {
     lines.push(`Your primary language: ${JSON.stringify(profile.language)}.`);
   }
   return [

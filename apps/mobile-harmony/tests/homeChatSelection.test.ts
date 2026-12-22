@@ -8,6 +8,10 @@ const methods = source.slice(
   source.indexOf('  private async restoreInitialChat('),
   source.indexOf('  private async openOrdinaryChat('),
 );
+const ensureOrdinaryRootMethod = source.slice(
+  source.indexOf('  private async ensureOrdinaryRoot('),
+  source.indexOf('  private closeSidebar('),
+);
 const placeDestination = source.slice(
   source.indexOf('  private placeDestination('),
   source.indexOf('  private updateTabStackMetrics('),
@@ -16,10 +20,23 @@ const visibleConversation = source.slice(
   source.indexOf('get visibleConversationId()'),
   source.indexOf('  @Computed get notesListVisible()'),
 );
-const compiled = ts.transpileModule(`class Home { ${visibleConversation} ${placeDestination} ${methods} }`, {
+const compiled = ts.transpileModule(`class Home { ${visibleConversation} ${placeDestination} ${ensureOrdinaryRootMethod} ${methods} }`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const Home = new Function('isActiveMobileDestination', `${compiled}; return Home;`)(isActiveMobileDestination);
+const newSessionPreferencesStub = {
+  read: vi.fn(async () => ({ version: 1, modelByAgent: {}, lastChatScope: { kind: 'none' } })),
+  clearLastConversation: vi.fn(async () => ({ version: 1, modelByAgent: {}, lastChatScope: { kind: 'none' } })),
+};
+const gatewaySessionStub = {
+  currentProfile: vi.fn(() => ({ gatewayId: 'gw-1', deviceId: 'dev-1' })),
+  connectionRevision: vi.fn(() => 1),
+};
+const Home = new Function(
+  'isActiveMobileDestination',
+  'newSessionPreferences',
+  'gatewaySession',
+  `${compiled}; return Home;`,
+)(isActiveMobileDestination, newSessionPreferencesStub, gatewaySessionStub);
 
 const assistantRecord = { conversationId: 'assistant', displayName: 'Ada', state: 'ready' };
 
@@ -63,6 +80,16 @@ function setup() {
     detailRoute: '',
     detailVisible: false,
     selectedTab: 'conversations',
+    gatewayId: 'gw-1',
+    ordinaryRootError: '',
+    activeGatewayId: vi.fn(() => 'gw-1'),
+    currentAssistantConversationId: vi.fn(() => home.assistant.record?.conversationId || home.adaConversationId || ''),
+    rememberChatTab: vi.fn(),
+    rememberOpenedOrdinarySession: vi.fn(async () => {}),
+    chatRepository: {
+      draft: vi.fn(async () => undefined),
+      createRemembered: vi.fn(async () => 'draft-fallback-1'),
+    },
     ensureOrdinaryRoot: vi.fn(async () => {}),
     disposed: false,
     layout: { reduceMotion: false },
@@ -184,5 +211,32 @@ describe('HarmonyOS home chat selection & state isolation', () => {
     expect(home.ordinaryRootId).toBe('');
     expect(home.ensureOrdinaryRoot).toHaveBeenCalledOnce();
     expect(home.adaConversationId).toBe('assistant');
+    expect(newSessionPreferencesStub.clearLastConversation).toHaveBeenCalledWith('gw-1', 'root-1');
+  });
+
+  it('restores lastConversation in ensureOrdinaryRoot without creating a draft, and falls back when empty', async () => {
+    const home = setup();
+    delete home.ensureOrdinaryRoot;
+    newSessionPreferencesStub.read.mockResolvedValueOnce({
+      version: 1,
+      modelByAgent: {},
+      lastChatScope: { kind: 'none' },
+      lastConversation: { id: 'conv-last-1', title: 'Previous Chat', agentId: 'main' },
+    });
+
+    await home.ensureOrdinaryRoot();
+    expect(home.ordinaryRootId).toBe('conv-last-1');
+    expect(home.chatRepository.createRemembered).not.toHaveBeenCalled();
+
+    // Without a remembered conversation, ensureOrdinaryRoot falls back to creating a draft.
+    home.ordinaryRootId = '';
+    newSessionPreferencesStub.read.mockResolvedValueOnce({
+      version: 1,
+      modelByAgent: {},
+      lastChatScope: { kind: 'none' },
+    });
+    await home.ensureOrdinaryRoot();
+    expect(home.ordinaryRootId).toBe('draft-fallback-1');
+    expect(home.chatRepository.createRemembered).toHaveBeenCalledOnce();
   });
 });

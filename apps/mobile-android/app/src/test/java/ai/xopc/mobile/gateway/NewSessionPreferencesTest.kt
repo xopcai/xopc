@@ -115,4 +115,43 @@ class NewSessionPreferencesTest {
     assertEquals(NewSessionPreferences(), NewSessionPreferences.parse("{bad json"))
     assertEquals(NewSessionPreferences(), NewSessionPreferences.parse("""{"version":0,"selectedAgentId":"coder"}"""))
   }
+
+  @Test fun storePersistsLastConversationAndLastChatTabPerGateway() {
+    val backing = HashMap<String, String>()
+    val first = NewSessionPreferencesStore(
+      readRaw = { key -> backing[key] },
+      writeRaw = { key, value -> backing[key] = value },
+      removeRaw = { key -> backing.remove(key) },
+    )
+    first.rememberLastConversation(
+      "gw-a",
+      LastConversationReference(
+        id = " conv-99 ",
+        title = " Daily Sync ",
+        agentId = " Coder ",
+        projectId = " proj-7 ",
+      ),
+    )
+    first.rememberLastChatTab("gw-a", LastChatTab.Ada)
+    first.updateLastConversationTitle("gw-a", "conv-99", "Daily Sync v2")
+    first.clearLastConversation("gw-a", "other-conv")
+
+    val restarted = NewSessionPreferencesStore(
+      readRaw = { key -> backing[key] },
+      writeRaw = { key, value -> backing[key] = value },
+      removeRaw = { key -> backing.remove(key) },
+    )
+    val prefsA = restarted.read("gw-a")
+    assertEquals(
+      LastConversationReference(id = "conv-99", title = "Daily Sync v2", agentId = "coder", projectId = "proj-7"),
+      prefsA.lastConversation,
+    )
+    assertEquals(LastChatTab.Ada, prefsA.lastChatTab)
+    assertNull(restarted.read("gw-b").lastConversation)
+    assertNull(restarted.read("gw-b").lastChatTab)
+
+    restarted.clearLastConversation("gw-a", "conv-99")
+    assertNull(restarted.read("gw-a").lastConversation)
+    assertEquals(LastChatTab.Ada, restarted.read("gw-a").lastChatTab)
+  }
 }

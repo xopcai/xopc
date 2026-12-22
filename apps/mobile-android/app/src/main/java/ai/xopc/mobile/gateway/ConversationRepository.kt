@@ -475,6 +475,26 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     newSessionPrefs.rememberLastChatScope(gatewayId, projectId)
   }
 
+  fun rememberLastConversation(reference: LastConversationReference?) {
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: return
+    newSessionPrefs.rememberLastConversation(gatewayId, reference)
+  }
+
+  fun updateLastConversationTitle(id: String, title: String?) {
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: return
+    newSessionPrefs.updateLastConversationTitle(gatewayId, id, title)
+  }
+
+  fun clearLastConversation(matchingId: String) {
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: return
+    newSessionPrefs.clearLastConversation(gatewayId, matchingId)
+  }
+
+  fun rememberLastChatTab(tab: LastChatTab?) {
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: return
+    newSessionPrefs.rememberLastChatTab(gatewayId, tab)
+  }
+
   fun rememberAgentModel(agentId: String, modelRef: String?, thinkingLevel: String?) {
     val gatewayId = gateway.currentProfile()?.gatewayId ?: return
     newSessionPrefs.rememberAgentModel(gatewayId, agentId, modelRef, thinkingLevel)

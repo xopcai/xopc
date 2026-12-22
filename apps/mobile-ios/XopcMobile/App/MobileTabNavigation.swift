@@ -139,6 +139,11 @@ extension AppState {
         } else {
             selectedTab = tab
         }
+        if tab == .ada {
+            rememberLastChatTab(.ada)
+        } else if tab == .conversations {
+            rememberLastChatTab(.conversations)
+        }
     }
 
     func openAssistant(_ record: AssistantRecord? = nil) {
@@ -147,6 +152,7 @@ extension AppState {
         }
         selectedTab = .ada
         popToRoot(in: .ada)
+        rememberLastChatTab(.ada)
     }
 
     func openSpace(extensionID: String) {
@@ -167,6 +173,10 @@ extension AppState {
         selectedTab = .conversations
         sessionConversations[ordinaryRootRoute.slotID] = conversation
         setPath([], for: .conversations)
+        if !conversation.isDraft {
+            rememberLastOpenedConversation(conversation)
+            rememberLastChatTab(.conversations)
+        }
     }
 
     func pushLinkedConversation(_ conversation: ConversationSelection) {
@@ -176,6 +186,9 @@ extension AppState {
         let route = SessionChatRoute()
         sessionConversations[route.slotID] = conversation
         push(.sessionChat(route))
+        if !conversation.isDraft {
+            rememberLastOpenedConversation(conversation)
+        }
     }
 
     func replaceTopSessionChat(_ conversation: ConversationSelection, in tab: MobileTab? = nil) {
@@ -183,6 +196,10 @@ extension AppState {
         var stack = path(for: targetTab)
         if targetTab == .conversations, stack.isEmpty {
             sessionConversations[ordinaryRootRoute.slotID] = conversation
+            if !conversation.isDraft {
+                rememberLastOpenedConversation(conversation)
+                rememberLastChatTab(.conversations)
+            }
             return
         }
         if let existingRoute = stack.last?.sessionChatRoute {
@@ -192,6 +209,9 @@ extension AppState {
             sessionConversations[route.slotID] = conversation
             stack.append(.sessionChat(route))
             setPath(stack, for: targetTab)
+        }
+        if !conversation.isDraft {
+            rememberLastOpenedConversation(conversation)
         }
     }
 
@@ -204,6 +224,10 @@ extension AppState {
         }
         if !updated.isDraft {
             sessionPromotionRevision += 1
+            rememberLastOpenedConversation(updated)
+            if selectedTab == .conversations {
+                rememberLastChatTab(.conversations)
+            }
         }
     }
 
@@ -213,6 +237,12 @@ extension AppState {
         sessionConversations[route.slotID] = updated
         if wasDraft, !updated.isDraft {
             sessionPromotionRevision += 1
+            rememberLastOpenedConversation(updated)
+            if selectedTab == .conversations {
+                rememberLastChatTab(.conversations)
+            }
+        } else if !updated.isDraft, updated.title != existing.title {
+            newSessionPreferences.updateLastConversationTitle(id: updated.id, title: updated.title, scope: currentAccountScope)
         }
     }
 
@@ -226,12 +256,17 @@ extension AppState {
             assistant.title = title
             assistantConversation = assistant
         }
+        newSessionPreferences.updateLastConversationTitle(id: id, title: title, scope: currentAccountScope)
     }
 
     func openFromSearch(_ conversation: ConversationSelection) {
         if let assistantID = assistantConversation?.id, conversation.id == assistantID {
             openAssistant()
             return
+        }
+        if !conversation.isDraft {
+            rememberLastOpenedConversation(conversation)
+            rememberLastChatTab(.conversations)
         }
         let targetTab = selectedTab
         var stack = path(for: targetTab)
@@ -307,6 +342,7 @@ extension AppState {
                 if id == assistantConversationID || id == assistantConversation?.id {
                     selectedTab = .ada
                     setPath([], for: .ada)
+                    rememberLastChatTab(.ada)
                 } else {
                     openOrdinaryConversation(.existing(id: id, title: "", agentId: defaultAgentID))
                 }
@@ -333,9 +369,9 @@ extension AppState {
 
     func clearAllStacksForGatewaySwitch() {
         tabPaths.removeAll()
-        sessionConversations = [ordinaryRootRoute.slotID: makeInitialRootDraft()]
+        sessionConversations = [ordinaryRootRoute.slotID: makeInitialRootConversation()]
         assistantConversation = nil
-        selectedTab = .conversations
+        selectedTab = initialStartupTab()
         externalIntake = nil
         externalIntakeError = nil
         assistantDraftHandoff = nil

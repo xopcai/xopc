@@ -60,6 +60,7 @@ import { XopcUnreadClearOverlay } from './UnreadClearOverlay';
 import { XopcUnreadSwipeState } from '../common/unreadSwipeClear';
 import { XopcEvent } from '../model/realtime';
 import { realtimeClient } from '../service/realtimeClient';
+import { newSessionPreferences, XopcLastChatTab } from '../service/newSessionPreferences';
 import {
   canStartChatSidebarPan,
   CHAT_MESSAGE_TAP_SLOP_VP,
@@ -737,7 +738,7 @@ export struct XopcHomeView {
     void this.sidebarDisplay.restorePreferences(this.gatewayId).then((): void => {
       if (this.sidebarDisplay.groupBy === 'recent') void this.loadSidebarRecents();
     });
-    void this.ensureOrdinaryRoot();
+    void this.restoreStartupConversationState();
     void this.restoreInitialChat();
     void this.refreshSpaces();
     this.attentionTimer = setInterval((): void => {
@@ -813,7 +814,7 @@ export struct XopcHomeView {
     if (!this.gatewayId) return;
     this.resetForGatewaySwitch();
     void this.loadSidebarRecents();
-    void this.ensureOrdinaryRoot();
+    void this.restoreStartupConversationState();
     this.refreshAssistantUnread();
     void this.restoreInitialChat();
     void this.refreshSpaces();
@@ -937,6 +938,47 @@ export struct XopcHomeView {
     return false;
   }
 
+  private activeGatewayId(): string {
+    return this.gatewayId || gatewaySession.currentProfile()?.gatewayId || '';
+  }
+
+  private rememberChatTab(tab: XopcLastChatTab): void {
+    const gatewayId = this.activeGatewayId();
+    if (!gatewayId) return;
+    void newSessionPreferences.rememberLastChatTab(gatewayId, tab);
+  }
+
+  private async rememberOpenedOrdinarySession(id: string): Promise<void> {
+    if (!id || id === this.currentAssistantConversationId()) return;
+    const gatewayId = this.activeGatewayId();
+    if (!gatewayId) return;
+    try {
+      const draft = await this.chatRepository.draft(id);
+      if (draft) return;
+      await newSessionPreferences.rememberLastConversation(gatewayId, { id });
+      await newSessionPreferences.rememberLastChatTab(gatewayId, 'conversations');
+    } catch (_error) {}
+  }
+
+  private async restoreStartupConversationState(): Promise<void> {
+    const profile = gatewaySession.currentProfile();
+    const gatewayId = this.activeGatewayId() || profile?.gatewayId || '';
+    if (!profile || !gatewayId) return;
+    const connection = gatewaySession.connectionRevision();
+    const navRevision = this.navigationRevision;
+    try {
+      const prefs = await newSessionPreferences.read(gatewayId);
+      if (this.disposed || gatewaySession.connectionRevision() !== connection) return;
+      if (prefs.lastChatTab === 'ada' && this.navigationRevision === navRevision && !this.openSettingsOnMount) {
+        this.tabNav.selectedTab = 'ada';
+        this.selectedTab = 'ada';
+      }
+    } catch (_error) {}
+    if (!this.disposed && gatewaySession.connectionRevision() === connection) {
+      await this.ensureOrdinaryRoot();
+    }
+  }
+
   private selectTab(tab: XopcMobileTab): void {
     this.closeDockSearch();
     this.notesSearchOpen = false;
@@ -945,7 +987,11 @@ export struct XopcHomeView {
     this.closeSidebar();
     const result = this.tabNav.selectTab(tab);
     this.selectedTab = this.tabNav.selectedTab;
-    if (tab === 'conversations') void this.ensureOrdinaryRoot();
+    if (tab === 'ada') this.rememberChatTab('ada');
+    else if (tab === 'conversations') {
+      this.rememberChatTab('conversations');
+      void this.ensureOrdinaryRoot();
+    }
     if (result === 'popped-to-root') {
       this.stackFor(tab).clear();
       return;
@@ -965,6 +1011,7 @@ export struct XopcHomeView {
     this.tabNav.clearTab('ada');
     this.selectedTab = 'ada';
     this.adaStack.clear();
+    this.rememberChatTab('ada');
   }
 
   private draftInAdaChat(prompt: string): void {
@@ -1244,6 +1291,10 @@ export struct XopcHomeView {
         if (action === 'delete') {
           this.onSessionDeleted(item.key);
         } else {
+          if (action === 'archive') {
+            const gatewayId = this.activeGatewayId();
+            if (gatewayId) void newSessionPreferences.clearLastConversation(gatewayId, item.key);
+          }
           void this.loadSidebarRecents();
           if (this.sidebarDisplay.groupBy === 'projects' && !this.sidebarDisplay.archivedOnly) {
             void this.sidebarDisplay.loadProjects(
@@ -1261,6 +1312,10 @@ export struct XopcHomeView {
       if (sessions.actionError) {
         xopcToast(this.getUIContext(), userErrorMessage(sessions.actionError, 'save'));
       } else {
+        if (action === 'archive') {
+          const gatewayId = this.activeGatewayId();
+          if (gatewayId) void newSessionPreferences.clearLastConversation(gatewayId, item.key);
+        }
         this.sidebarDisplay.applyLocalMutation(item, action);
         if ((action === 'pin' || action === 'unpin')
           && this.sidebarDisplay.groupBy === 'projects' && !this.sidebarDisplay.archivedOnly) {
@@ -1277,9 +1332,19 @@ export struct XopcHomeView {
   private async ensureOrdinaryRoot(): Promise<void> {
     if (this.ordinaryRootId || !gatewaySession.currentProfile()) return;
     const connection = gatewaySession.connectionRevision();
+    const gatewayId = this.activeGatewayId();
     this.ordinaryRootError = '';
     try {
-      const id = await this.chatRepository.createRemembered();
+      let restoredId = '';
+      if (gatewayId) {
+        const prefs = await newSessionPreferences.read(gatewayId);
+        const candidateId = prefs.lastConversation?.id ?? '';
+        if (candidateId && candidateId !== this.currentAssistantConversationId()) {
+          const localDraft = await this.chatRepository.draft(candidateId);
+          if (!localDraft) restoredId = candidateId;
+        }
+      }
+      const id = restoredId || await this.chatRepository.createRemembered();
       if (!this.disposed && gatewaySession.connectionRevision() === connection && !this.ordinaryRootId) {
         this.ordinaryRootId = id;
         this.sessionChatRequestRevision++;
@@ -1385,7 +1450,7 @@ export struct XopcHomeView {
     this.ordinaryRootId = id;
     this.sessionChatRequestRevision++;
     if (focusComposer) this.sessionChatFocusRevision++;
-
+    void this.rememberOpenedOrdinarySession(id);
   }
 
   private openConversationTarget(id: string): void {
@@ -1404,12 +1469,14 @@ export struct XopcHomeView {
     if (result.operation === 'switch-ada-root') {
       this.selectedTab = 'ada';
       this.adaStack.clear();
+      this.rememberChatTab('ada');
       return;
     }
     if (result.route) {
       this.sessionChatId = id;
       this.sessionChatRequestRevision++;
       this.placeDestination(this.stackFor(result.tab), result.route);
+      void this.rememberOpenedOrdinarySession(id);
     }
   }
 
@@ -1423,6 +1490,7 @@ export struct XopcHomeView {
     if (!route || isActiveMobileDestination(this.selectedTab, this.tabTopEntries, route.stackEntryId)) {
       this.sessionChatId = conversationId;
     }
+    void this.rememberOpenedOrdinarySession(conversationId);
   }
 
   private onSessionDeleted(id: string): void {
@@ -1433,6 +1501,8 @@ export struct XopcHomeView {
   private onSessionChatUnavailable(id: string): void {
     if (this.disposed || !id) return;
     if (id === (this.assistant.record?.conversationId || this.adaConversationId)) return;
+    const gatewayId = this.activeGatewayId();
+    if (gatewayId) void newSessionPreferences.clearLastConversation(gatewayId, id);
     const wasCurrentVisible = this.visibleConversationId === id;
     if (this.ordinaryRootId === id) {
       this.ordinaryRootId = '';
@@ -2479,7 +2549,11 @@ export struct XopcHomeView {
             },
             onRename: async (id: string, name: string): Promise<boolean> => {
               const ok = await this.sidebarSessions.rename(id, name);
-              if (ok) this.sidebarDisplay.applyRename(id, name);
+              if (ok) {
+                this.sidebarDisplay.applyRename(id, name);
+                const gatewayId = this.activeGatewayId();
+                if (gatewayId) void newSessionPreferences.updateLastConversationTitle(gatewayId, id, name);
+              }
               return ok;
             },
             onMutate: (item: XopcSessionItem, action: string): void => {

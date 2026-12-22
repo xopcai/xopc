@@ -30,6 +30,8 @@ import ai.xopc.mobile.gateway.SessionHandoffLinkMeta
 import ai.xopc.mobile.gateway.ContextEnvironmentOptions
 import ai.xopc.mobile.gateway.ContextDirectoryPage
 import ai.xopc.mobile.gateway.ConnectionWaitSnapshot
+import ai.xopc.mobile.gateway.LastChatTab
+import ai.xopc.mobile.gateway.LastConversationReference
 import ai.xopc.mobile.gateway.TaskWelcomeInfo
 import ai.xopc.mobile.gateway.ProjectWelcomeInfo
 import ai.xopc.mobile.gateway.ProgressTask
@@ -266,6 +268,8 @@ data class ConnectionUiState(
   val conversationTaskGroups: Map<String, ConversationTaskGroup> = emptyMap(),
   val conversationSearch: String = "",
   val selectedConversationId: String? = null,
+  val startupChatTab: LastChatTab = LastChatTab.Conversations,
+  val rememberedLastConversation: LastConversationReference? = null,
   val desktopChatTarget: DesktopChatTarget? = null,
   val taskConversationTaskId: String? = null,
   val automationConfigurationChat: Boolean = false,

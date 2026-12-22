@@ -34,6 +34,8 @@ import ai.xopc.mobile.gateway.ChatOutbox
 import ai.xopc.mobile.gateway.QueuedChatInput
 import ai.xopc.mobile.gateway.PendingInput
 import ai.xopc.mobile.gateway.ConversationModel
+import ai.xopc.mobile.gateway.LastChatTab
+import ai.xopc.mobile.gateway.LastConversationReference
 import ai.xopc.mobile.gateway.NewSessionPreferences
 import ai.xopc.mobile.gateway.NewSessionProjectIntent
 import ai.xopc.mobile.gateway.ConnectionWaitRepository
@@ -923,7 +925,15 @@ class GatewayViewModel internal constructor(application: Application, internal v
     unfilteredNotes = null
     cachedChatSnapshots.clear()
     knownLocalDraftIds.clear()
-    val startupDraft = if (profile != null && preferOrdinaryHomeDraft) {
+    val savedStartupPrefs = if (profile != null && preferOrdinaryHomeDraft) {
+      withContext(Dispatchers.IO) {
+        runCatching { conversations.newSessionPreferences() }.getOrNull()
+      }
+    } else null
+    val savedLastTab = savedStartupPrefs?.lastChatTab ?: LastChatTab.Conversations
+    val savedLastConversation = savedStartupPrefs?.lastConversation
+    val startupDraft = if (profile != null && preferOrdinaryHomeDraft &&
+      savedLastTab != LastChatTab.Ada && savedLastConversation == null) {
       withContext(Dispatchers.IO) {
         runCatching {
           val resolved = resolveOrdinaryDraftArgs(ConnectionUiState(profile = profile), inheritCurrent = false)
@@ -940,7 +950,37 @@ class GatewayViewModel internal constructor(application: Application, internal v
         }.getOrNull()
       }
     } else null
-    if (startupDraft != null) {
+    if (profile != null && preferOrdinaryHomeDraft && savedLastTab == LastChatTab.Ada) {
+      mutableState.value = ConnectionUiState(
+        profile = profile,
+        restoring = false,
+        gatewayProfiles = profiles,
+        gatewayChange = change,
+        recentConversations = recent,
+        conversationsLoading = true,
+        progress = ProgressUiState(gatewayId = profile.gatewayId),
+        restoringHomeChat = true,
+        startupChatTab = LastChatTab.Ada,
+        rememberedLastConversation = savedLastConversation,
+      )
+    } else if (profile != null && preferOrdinaryHomeDraft && savedLastConversation != null) {
+      mutableState.value = ConnectionUiState(
+        profile = profile,
+        restoring = false,
+        gatewayProfiles = profiles,
+        gatewayChange = change,
+        recentConversations = recent,
+        conversationsLoading = true,
+        progress = ProgressUiState(gatewayId = profile.gatewayId),
+        restoringHomeChat = false,
+        startupChatTab = LastChatTab.Conversations,
+        rememberedLastConversation = savedLastConversation,
+        selectedConversationId = savedLastConversation.id,
+        localChatDraft = false,
+        historyLoading = true,
+        selectedAgentId = savedLastConversation.agentId.orEmpty(),
+      )
+    } else if (startupDraft != null) {
       val (draft, cachedModel) = startupDraft
       knownLocalDraftIds += draft.conversationId
       val resolvedModelId = draft.model.trim().ifBlank { cachedModel?.selectedId.orEmpty() }
@@ -957,6 +997,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
         conversationsLoading = true,
         progress = ProgressUiState(gatewayId = profile?.gatewayId),
         restoringHomeChat = false,
+        startupChatTab = LastChatTab.Conversations,
+        rememberedLastConversation = null,
         selectedConversationId = draft.conversationId,
         localChatDraft = true,
         historyLoading = false,
@@ -972,7 +1014,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
     } else {
       mutableState.value = ConnectionUiState(profile = profile, restoring = false, gatewayProfiles = profiles,
         gatewayChange = change, recentConversations = recent, conversationsLoading = profile != null,
-        progress = ProgressUiState(gatewayId = profile?.gatewayId), restoringHomeChat = profile != null)
+        progress = ProgressUiState(gatewayId = profile?.gatewayId), restoringHomeChat = profile != null,
+        startupChatTab = savedLastTab, rememberedLastConversation = savedLastConversation)
     }
     if (profile == null) return
     withContext(Dispatchers.IO) {
@@ -986,6 +1029,15 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
     connectRealtime()
     loadConversations()
+    if (preferOrdinaryHomeDraft && savedLastTab == LastChatTab.Ada) {
+      openAssistant(remember = false)
+      return
+    }
+    if (preferOrdinaryHomeDraft && savedLastConversation != null) {
+      loadAssistant()
+      selectConversationScoped(savedLastConversation.id, taskId = null, remember = false, fallbackToAssistant = false)
+      return
+    }
     if (startupDraft != null) {
       val draft = startupDraft.first
       val draftId = draft.conversationId
@@ -1249,6 +1301,53 @@ class GatewayViewModel internal constructor(application: Application, internal v
   }
 
 
+  internal fun rememberChatTab(tab: MobileTab) {
+    val chatTab = when (tab) {
+      MobileTab.Ada -> LastChatTab.Ada
+      MobileTab.Conversations -> LastChatTab.Conversations
+      else -> return
+    }
+    if (mutableState.value.profile == null) return
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching { conversations.rememberLastChatTab(chatTab) }
+    }
+  }
+
+  private fun rememberLastOrdinaryConversation(
+    id: String,
+    title: String? = null,
+    agentId: String? = null,
+    projectId: String? = null,
+    markConversationsTab: Boolean = true,
+  ) {
+    val state = mutableState.value
+    if (state.profile == null || id.isBlank() || id == state.me.agent?.conversationId || id in knownLocalDraftIds) return
+    val existingSummary = state.conversationSummary(id)
+    val ref = LastConversationReference(
+      id = id,
+      title = title?.takeIf(String::isNotBlank) ?: existingSummary?.title?.takeIf(String::isNotBlank),
+      agentId = agentId?.takeIf(String::isNotBlank) ?: existingSummary?.agentId?.takeIf(String::isNotBlank),
+      projectId = projectId?.takeIf(String::isNotBlank) ?: existingSummary?.projectId?.takeIf(String::isNotBlank),
+    ).sanitized() ?: return
+    mutableState.update { it.copy(rememberedLastConversation = ref) }
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching {
+        conversations.rememberLastConversation(ref)
+        if (markConversationsTab) conversations.rememberLastChatTab(LastChatTab.Conversations)
+      }
+    }
+  }
+
+  private fun clearLastOrdinaryConversation(id: String) {
+    if (id.isBlank()) return
+    mutableState.update { state ->
+      if (state.rememberedLastConversation?.id == id) state.copy(rememberedLastConversation = null) else state
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching { conversations.clearLastConversation(id) }
+    }
+  }
+
   internal fun saveCurrentChatSnapshot() {
     val current = mutableState.value
     val snap = current.snapshotCurrentChat() ?: return
@@ -1301,6 +1400,16 @@ class GatewayViewModel internal constructor(application: Application, internal v
     val summary = mutableState.value.conversationSummary(id)
     val isKnownLocalDraft = !hasCachedContent &&
       (summary?.isLocalDraft == true || (summary == null && id in knownLocalDraftIds))
+    if (remember && !isKnownLocalDraft && taskId == null && !automationConfiguration &&
+      id != mutableState.value.me.agent?.conversationId) {
+      rememberLastOrdinaryConversation(
+        id = id,
+        title = summary?.title,
+        agentId = summary?.agentId ?: cached?.selectedAgentId,
+        projectId = summary?.projectId,
+        markConversationsTab = true,
+      )
+    }
     mutableState.update { it.copy(selectedConversationId = id, desktopChatTarget = cached?.desktopChatTarget,
       sending = (inFlightSendsByConversation[id] ?: 0) > 0,
       approvalTier = "auto", interactionMode = "default", approvalGrants = emptyList(),
@@ -1439,6 +1548,17 @@ class GatewayViewModel internal constructor(application: Application, internal v
               historyLastSeq = history.lastSeq,
               historyBefore = history.nextBeforeCursor?.takeIf { _ -> history.transcriptId != null },
               selectedAgentId = history.agentId ?: it.conversationSummary(id)?.agentId.orEmpty()) }
+            if (remember && taskId == null && !automationConfiguration &&
+              id != mutableState.value.me.agent?.conversationId) {
+              val latestSummary = mutableState.value.conversationSummary(id)
+              rememberLastOrdinaryConversation(
+                id = id,
+                title = latestSummary?.title,
+                agentId = history.agentId ?: latestSummary?.agentId,
+                projectId = latestSummary?.projectId,
+                markConversationsTab = true,
+              )
+            }
           }
           if (revision == historyRevision) refreshRunState(id)
           val resolvedAgentId = history.agentId?.takeIf(String::isNotBlank)
@@ -1475,14 +1595,15 @@ class GatewayViewModel internal constructor(application: Application, internal v
         if (networkError && realtimeReadyRevision != connectionRevision && mutableState.value.realtimeStatus == "connected") {
           refreshChatAfterConnection(id)
         }
-        if (fallbackToAssistant && id != mutableState.value.me.agent?.conversationId &&
+        if (id != mutableState.value.me.agent?.conversationId &&
           error is ai.xopc.mobile.gateway.GatewayHttpException && error.status == 404) {
           cachedChatSnapshots.remove(id)
+          clearLastOrdinaryConversation(id)
           withContext(Dispatchers.IO) { session.clearMainConversationId(id) }
           mutableState.update {
             it.copy(unavailableConversationId = id, unavailableConversationRevision = it.unavailableConversationRevision + 1)
           }
-          if (revision == historyRevision) openAssistant(remember = false)
+          if (fallbackToAssistant && revision == historyRevision) openAssistant(remember = false)
         }
       }
     }
@@ -2518,8 +2639,12 @@ class GatewayViewModel internal constructor(application: Application, internal v
                 group.copy(sessions = group.sessions.map { row -> if (row.id == id) row.copy(title = name) else row })
               },
             ),
+            rememberedLastConversation = state.rememberedLastConversation?.let { ref ->
+              if (ref.id == id) ref.copy(title = name) else ref
+            },
           )
         }
+        withContext(Dispatchers.IO) { runCatching { conversations.updateLastConversationTitle(id, name) } }
         persistRecentConversations()
         loadConversations()
       } catch (error: CancellationException) {
@@ -2639,6 +2764,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
       try {
         runInterruptible(Dispatchers.IO) { conversations.setArchived(id, archived) }
         if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
+        if (archived) clearLastOrdinaryConversation(id)
         mutableState.update { state ->
           val display = state.sidebarDisplay
           val updatedDisplay = if (archived) {
@@ -2756,6 +2882,9 @@ class GatewayViewModel internal constructor(application: Application, internal v
             completed += item.id
             if (action == "delete" && mutableState.value.profile?.gatewayId == gatewayId) {
               finishConversationDeletion(item.id, gatewayId)
+            } else if (action == "archive" && item.status != "archived" &&
+              mutableState.value.profile?.gatewayId == gatewayId) {
+              clearLastOrdinaryConversation(item.id)
             }
           } catch (error: CancellationException) { throw error }
           catch (_: Exception) { failed += item.id }
@@ -2849,6 +2978,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
     val wasSelected = current.selectedConversationId == id
     knownLocalDraftIds -= id
     cachedChatSnapshots.remove(id)
+    clearLastOrdinaryConversation(id)
     // Offset pagination can overlap after a deletion. The next page deduplicates rows by ID.
     if (remoteConversationCursor == null && current.conversations.any { it.id == id }) {
       remoteConversationOffset = (remoteConversationOffset - 1).coerceAtLeast(0)
@@ -3076,7 +3206,17 @@ class GatewayViewModel internal constructor(application: Application, internal v
           continue
         }
         withContext(Dispatchers.IO) { outbox.finish(profile, head.input.clientMessageId, transcript = transcript) }
-        if (current() && head.startsConversation) knownLocalDraftIds -= head.conversationId
+        if (current() && head.startsConversation) {
+          knownLocalDraftIds -= head.conversationId
+          if (head.input.taskId == null && !mutableState.value.automationConfigurationChat &&
+            head.conversationId != mutableState.value.me.agent?.conversationId) {
+            rememberLastOrdinaryConversation(
+              id = head.conversationId,
+              agentId = mutableState.value.selectedAgentId,
+              markConversationsTab = true,
+            )
+          }
+        }
         retryMs = 1_000L
         if (current() && mutableState.value.selectedConversationId == head.conversationId) {
           mutableState.update { state ->

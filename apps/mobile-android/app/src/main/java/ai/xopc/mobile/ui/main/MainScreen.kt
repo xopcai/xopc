@@ -2,6 +2,7 @@ package ai.xopc.mobile.ui.main
 
 import org.json.JSONObject
 
+import ai.xopc.mobile.gateway.LastChatTab
 import ai.xopc.mobile.gateway.ReplaceableMobileTab
 import ai.xopc.mobile.gateway.ChatAttachmentStore
 import ai.xopc.mobile.gateway.ConversationHistoryScope
@@ -544,10 +545,22 @@ internal fun MainScreen(
       if (navState.topRoute !is MobileRoute.Settings) {
         val cid = connection.selectedConversationId
         val assistantId = connection.me.agent?.conversationId
-        if (cid != null && cid != assistantId && connection.localChatDraft) {
+        val restored = connection.rememberedLastConversation
+        val initialTab = if (connection.startupChatTab == LastChatTab.Ada) MobileTab.Ada else MobileTab.Conversations
+        if (initialTab == MobileTab.Ada) {
+          navState.resetForGatewaySwitch(
+            initialConversationId = restored?.id,
+            initialAgentId = restored?.agentId ?: connection.defaultAgentId,
+            initialTab = MobileTab.Ada,
+            initialTitle = restored?.title,
+          )
+        } else if (cid != null && cid != assistantId &&
+          (connection.localChatDraft || restored?.id == cid)) {
           navState.resetForGatewaySwitch(
             initialConversationId = cid,
             initialAgentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
+            initialTab = MobileTab.Conversations,
+            initialTitle = restored?.takeIf { it.id == cid }?.title,
           )
         } else {
           navState.resetForGatewaySwitch()
@@ -765,6 +778,7 @@ internal fun MainScreen(
     onClearSecretRequestError = resolvedClearSecretRequestError,
     appUpdateState = appUpdateState,
     appUpdateActions = appUpdateActions,
+    onRememberChatTab = { gatewayVm?.rememberChatTab(it) },
     modifier = modifier)
   }
   }
@@ -811,6 +825,7 @@ internal fun MainScreen(
 internal fun MainContent(
   selectedTab: HomeTab? = null,
   onSelectTab: (HomeTab) -> Unit = {},
+  onRememberChatTab: (MobileTab) -> Unit = {},
   connection: ConnectionUiState = ConnectionUiState(),
   mobilePush: ai.xopc.mobile.gateway.MobilePushClient? = null,
   onPair: (String) -> Unit = {},
@@ -1040,10 +1055,12 @@ internal fun MainContent(
   val assistantConversationId = connection.me.agent?.conversationId
   val preboundStartupDraftRoute = if (activeTab == MobileTab.Conversations && rawTopRoute == null &&
     connection.selectedConversationId != null && connection.selectedConversationId != assistantConversationId &&
-    connection.localChatDraft) {
+    connection.taskConversationTaskId == null && !connection.automationConfigurationChat &&
+    (connection.localChatDraft || connection.rememberedLastConversation?.id == connection.selectedConversationId)) {
     MobileRoute.SessionChat(
       conversationId = connection.selectedConversationId,
       agentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
+      title = connection.rememberedLastConversation?.takeIf { it.id == connection.selectedConversationId }?.title,
     )
   } else null
   val topRoute = rawTopRoute ?: preboundStartupDraftRoute
@@ -1570,7 +1587,16 @@ internal fun MainContent(
         navState.openOrdinaryChat(
           conversationId = preboundStartupDraftRoute.conversationId,
           agentId = preboundStartupDraftRoute.agentId,
+          title = preboundStartupDraftRoute.title,
         )
+      } else if (connection.rememberedLastConversation != null) {
+        val last = connection.rememberedLastConversation
+        navState.openOrdinaryChat(
+          conversationId = last.id,
+          agentId = last.agentId ?: connection.defaultAgentId,
+          title = last.title,
+        )
+        onSelectConversation(last.id)
       } else {
         openNewOrdinaryDraft(fromRoot = true)
       }
@@ -1628,12 +1654,24 @@ internal fun MainContent(
   var linkedMcp by remember(gatewayId, conversationId) { mutableStateOf<ConversationTarget?>(null) }
   var previousGatewayId by remember { mutableStateOf(gatewayId) }
   LaunchedEffect(gatewayId, connection.gatewayChange) {
+    val restored = connection.rememberedLastConversation
+    val initialTab = if (connection.startupChatTab == LastChatTab.Ada) MobileTab.Ada else MobileTab.Conversations
     if (connection.gatewayChange == GatewayChange.Switch && previousGatewayId != gatewayId) {
       val cid = connection.selectedConversationId
-      if (cid != null && cid != assistantConversationId && connection.localChatDraft) {
+      if (initialTab == MobileTab.Ada) {
+        navState.resetForGatewaySwitch(
+          initialConversationId = restored?.id,
+          initialAgentId = restored?.agentId ?: connection.defaultAgentId,
+          initialTab = MobileTab.Ada,
+          initialTitle = restored?.title,
+        )
+      } else if (cid != null && cid != assistantConversationId &&
+        (connection.localChatDraft || restored?.id == cid)) {
         navState.resetForGatewaySwitch(
           initialConversationId = cid,
           initialAgentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
+          initialTab = MobileTab.Conversations,
+          initialTitle = restored?.takeIf { it.id == cid }?.title,
         )
       } else {
         navState.resetForGatewaySwitch()
@@ -1645,20 +1683,40 @@ internal fun MainContent(
     } else if (previousGatewayId != null && previousGatewayId != gatewayId &&
       !(topRoute is MobileRoute.Settings && (topRoute.section == "gateways" || topRoute.section == "add"))) {
       val cid = connection.selectedConversationId
-      if (cid != null && cid != assistantConversationId && connection.localChatDraft) {
+      if (initialTab == MobileTab.Ada) {
+        navState.resetForGatewaySwitch(
+          initialConversationId = restored?.id,
+          initialAgentId = restored?.agentId ?: connection.defaultAgentId,
+          initialTab = MobileTab.Ada,
+          initialTitle = restored?.title,
+        )
+      } else if (cid != null && cid != assistantConversationId &&
+        (connection.localChatDraft || restored?.id == cid)) {
         navState.resetForGatewaySwitch(
           initialConversationId = cid,
           initialAgentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
+          initialTab = MobileTab.Conversations,
+          initialTitle = restored?.takeIf { it.id == cid }?.title,
         )
       } else {
         navState.resetForGatewaySwitch()
       }
       sidebar.open = false
-    } else if (previousGatewayId == null && gatewayId != null && preboundStartupDraftRoute != null) {
-      navState.openOrdinaryChat(
-        conversationId = preboundStartupDraftRoute.conversationId,
-        agentId = preboundStartupDraftRoute.agentId,
-      )
+    } else if (previousGatewayId == null && gatewayId != null) {
+      if (initialTab == MobileTab.Ada && rawTopRoute == null && activeTab == MobileTab.Conversations) {
+        navState.resetForGatewaySwitch(
+          initialConversationId = restored?.id,
+          initialAgentId = restored?.agentId ?: connection.defaultAgentId,
+          initialTab = MobileTab.Ada,
+          initialTitle = restored?.title,
+        )
+      } else if (preboundStartupDraftRoute != null) {
+        navState.openOrdinaryChat(
+          conversationId = preboundStartupDraftRoute.conversationId,
+          agentId = preboundStartupDraftRoute.agentId,
+          title = preboundStartupDraftRoute.title,
+        )
+      }
     }
     previousGatewayId = gatewayId
   }
@@ -2068,6 +2126,7 @@ internal fun MainContent(
       onSelectTab = { tab ->
         closeKeyboard()
         navState.selectTab(tab)
+        onRememberChatTab(tab)
       },
       assistantAvatar = connection.me.agentAvatar,
       assistantAppearance = connection.me.agent?.appearance ?: "loopi",
@@ -2384,8 +2443,8 @@ internal fun MainContent(
       }
     },
     page = { insets, sidebarGesture ->
-    val readingPosition = rememberChatReadingPosition(connection.profile?.gatewayId,
-      connection.profile?.deviceId, conversationId)
+    val readingPositionStore = rememberChatReadingPositionStore(connection.profile?.gatewayId,
+      connection.profile?.deviceId)
     val rootInsets = if (showBottomChrome) PaddingValues(
       start = insets.calculateLeftPadding(layoutDirection),
       top = if (isChatRoute) 0.dp else insets.calculateTopPadding(),
@@ -2454,9 +2513,16 @@ internal fun MainContent(
             projectChatRoute: MobileRoute.ProjectChat? = null,
             automationSetupRoute: MobileRoute.AutomationSetupChat? = null,
           ) {
+            val surfaceConversationId = sessionChatRoute?.effectiveConversationId
+              ?: projectChatRoute?.conversationId
+              ?: automationSetupRoute?.conversationId
+              ?: chatConn.selectedConversationId
+            val surfaceReadingPosition = remember(readingPositionStore, surfaceConversationId) {
+              readingPositionStore.positionFor(surfaceConversationId)
+            }
             AssistantScreen(
               connection = chatConn,
-                readingPosition = readingPosition,
+                readingPosition = surfaceReadingPosition,
                 insets = rootInsets,
                 bottomChromeInsets = insets,
                 onRetryConversation = onRetryConversation,

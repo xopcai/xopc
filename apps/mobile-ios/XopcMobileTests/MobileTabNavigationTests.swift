@@ -345,11 +345,19 @@ extension MobileTabNavigationTests {
         state.switchTab(.library)
         state.push(.shareCenter, in: .library)
 
+        // Switching while the scope has a remembered conversation restores it and clears other stacks.
         state.clearAllStacksForGatewaySwitch()
         #expect(state.selectedTab == .conversations)
         #expect(state.tabPaths.isEmpty)
         #expect(state.sessionConversations.count == 1)
         #expect(state.assistantConversation == nil)
+        #expect(state.activeSessionConversation?.id == "chat-1")
+        #expect(state.activeSessionConversation?.isDraft == false)
+
+        // Switching to a fresh scope without a remembered conversation falls back to a blank draft.
+        state.clearRememberedConversation(matchingID: "chat-1")
+        state.clearAllStacksForGatewaySwitch()
+        #expect(state.selectedTab == .conversations)
         #expect(state.activeSessionConversation?.isDraft == true)
     }
 

@@ -71,6 +71,8 @@ export interface SystemPromptOptions {
   silentReplyPromptMode?: SilentReplyPromptMode;
   actionTrustLevel?: UserTrustLevel;
   responseLanguage?: ResponseLanguage;
+  /** Emit a compact single-task language rule (e.g. for ephemeral subagents). */
+  compactResponseLanguage?: boolean;
   userLocale?: string;
   customInstructions?: string;
   agentProfile?: AgentProfile;
@@ -103,6 +105,7 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
     silentReplyPromptMode = 'generic',
     actionTrustLevel,
     responseLanguage = 'auto',
+    compactResponseLanguage = false,
     userLocale,
     customInstructions,
     agentProfile,
@@ -119,7 +122,9 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
       isPersonal ? buildAssistantPromptSection(toolNames) : undefined,
       activeProjectContext,
       buildAgentIdentitySection(agentProfile),
-      buildResponseLanguageSection(responseLanguage, agentProfile?.language, userLocale),
+      buildResponseLanguageSection(responseLanguage, agentProfile?.language, userLocale, {
+        compact: compactResponseLanguage,
+      }),
     ]);
   }
 
@@ -219,7 +224,9 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
   }
 
   stableSections.push(
-    buildResponseLanguageSection(responseLanguage, agentProfile?.language, userLocale),
+    buildResponseLanguageSection(responseLanguage, agentProfile?.language, userLocale, {
+      compact: compactResponseLanguage,
+    }),
   );
 
   const dynamicSections: string[] = [];

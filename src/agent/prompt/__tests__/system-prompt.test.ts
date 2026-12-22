@@ -557,9 +557,9 @@ describe('conversation communication preferences', () => {
     const main = splitBuiltSystemPrompt(assemble('executor', 'main', fullExecutorTools))!;
     const coder = splitBuiltSystemPrompt(assemble('executor', 'coder', fullExecutorTools))!;
 
-    expect(personal.stablePrefix.length).toBeLessThanOrEqual(17_500);
-    expect(main.stablePrefix.length).toBeLessThanOrEqual(14_500);
-    expect(coder.stablePrefix.length).toBeLessThanOrEqual(14_000);
+    expect(personal.stablePrefix.length).toBeLessThanOrEqual(14_500);
+    expect(main.stablePrefix.length).toBeLessThanOrEqual(11_500);
+    expect(coder.stablePrefix.length).toBeLessThanOrEqual(11_000);
     // Keep dynamic suffix lean so per-turn token overhead stays minimal.
     expect(personal.dynamicSuffix.length).toBeLessThanOrEqual(750);
     expect(main.dynamicSuffix.length).toBeLessThanOrEqual(750);

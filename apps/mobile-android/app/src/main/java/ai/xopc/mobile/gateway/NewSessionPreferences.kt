@@ -30,11 +30,43 @@ data class AgentModelPreference(
   }
 }
 
+enum class LastChatTab(val wireValue: String) {
+  Conversations("conversations"),
+  Ada("ada");
+
+  companion object {
+    fun fromWire(raw: String?): LastChatTab? = when (raw?.trim()?.lowercase()) {
+      "conversations" -> Conversations
+      "ada" -> Ada
+      else -> null
+    }
+  }
+}
+
+data class LastConversationReference(
+  val id: String,
+  val title: String? = null,
+  val agentId: String? = null,
+  val projectId: String? = null,
+) {
+  fun sanitized(): LastConversationReference? {
+    val normalizedId = NewSessionPreferences.normalized(id) ?: return null
+    return LastConversationReference(
+      id = normalizedId,
+      title = NewSessionPreferences.normalized(title),
+      agentId = NewSessionPreferences.normalizedAgentId(agentId),
+      projectId = NewSessionPreferences.normalized(projectId),
+    )
+  }
+}
+
 data class NewSessionPreferences(
   val version: Int = VERSION,
   val selectedAgentId: String? = null,
   val modelByAgent: Map<String, AgentModelPreference> = emptyMap(),
   val lastChatScope: ChatProjectScope = ChatProjectScope.None,
+  val lastConversation: LastConversationReference? = null,
+  val lastChatTab: LastChatTab? = null,
 ) {
   fun withSelectedAgent(agentId: String?): NewSessionPreferences =
     copy(selectedAgentId = normalizedAgentId(agentId))
@@ -43,6 +75,25 @@ data class NewSessionPreferences(
     val normalized = normalized(projectId)
     return copy(lastChatScope = if (normalized != null) ChatProjectScope.Project(normalized) else ChatProjectScope.None)
   }
+
+  fun withLastConversation(reference: LastConversationReference?): NewSessionPreferences =
+    copy(lastConversation = reference?.sanitized())
+
+  fun withUpdatedLastConversationTitle(id: String, title: String?): NewSessionPreferences {
+    val normalizedId = normalized(id) ?: return this
+    val existing = lastConversation ?: return this
+    if (existing.id != normalizedId) return this
+    return copy(lastConversation = existing.copy(title = normalized(title)))
+  }
+
+  fun clearingLastConversation(matchingId: String): NewSessionPreferences {
+    val normalizedId = normalized(matchingId) ?: return this
+    if (lastConversation?.id != normalizedId) return this
+    return copy(lastConversation = null)
+  }
+
+  fun withLastChatTab(tab: LastChatTab?): NewSessionPreferences =
+    copy(lastChatTab = tab)
 
   fun withAgentModelPreference(
     agentId: String,
@@ -103,6 +154,15 @@ data class NewSessionPreferences(
         }
       }
     })
+    lastConversation?.sanitized()?.let { ref ->
+      put("lastConversation", JSONObject().apply {
+        put("id", ref.id)
+        if (ref.title != null) put("title", ref.title)
+        if (ref.agentId != null) put("agentId", ref.agentId)
+        if (ref.projectId != null) put("projectId", ref.projectId)
+      })
+    }
+    if (lastChatTab != null) put("lastChatTab", lastChatTab.wireValue)
   }
 
   companion object {
@@ -144,11 +204,25 @@ data class NewSessionPreferences(
         } else {
           ChatProjectScope.None
         }
+        val lastConvObj = root.optJSONObject("lastConversation")
+        val lastConversation = lastConvObj?.let { obj ->
+          normalized(obj.optString("id"))?.let { id ->
+            LastConversationReference(
+              id = id,
+              title = normalized(obj.optString("title")),
+              agentId = normalizedAgentId(obj.optString("agentId")),
+              projectId = normalized(obj.optString("projectId")),
+            )
+          }
+        }
+        val lastChatTab = LastChatTab.fromWire(root.optString("lastChatTab"))
         NewSessionPreferences(
           version = VERSION,
           selectedAgentId = selectedAgentId,
           modelByAgent = modelByAgent,
           lastChatScope = scope,
+          lastConversation = lastConversation,
+          lastChatTab = lastChatTab,
         )
       }.getOrDefault(NewSessionPreferences())
     }
@@ -220,6 +294,22 @@ class NewSessionPreferencesStore(
   @Synchronized
   fun rememberLastChatScope(gatewayId: String, projectId: String?): NewSessionPreferences =
     update(gatewayId) { it.withLastChatScope(projectId) }
+
+  @Synchronized
+  fun rememberLastConversation(gatewayId: String, reference: LastConversationReference?): NewSessionPreferences =
+    update(gatewayId) { it.withLastConversation(reference) }
+
+  @Synchronized
+  fun updateLastConversationTitle(gatewayId: String, id: String, title: String?): NewSessionPreferences =
+    update(gatewayId) { it.withUpdatedLastConversationTitle(id, title) }
+
+  @Synchronized
+  fun clearLastConversation(gatewayId: String, matchingId: String): NewSessionPreferences =
+    update(gatewayId) { it.clearingLastConversation(matchingId) }
+
+  @Synchronized
+  fun rememberLastChatTab(gatewayId: String, tab: LastChatTab?): NewSessionPreferences =
+    update(gatewayId) { it.withLastChatTab(tab) }
 
   @Synchronized
   fun rememberAgentModel(

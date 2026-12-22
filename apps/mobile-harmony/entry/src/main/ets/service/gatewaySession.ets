@@ -3,6 +3,7 @@ import { XopcDeviceCrypto } from './deviceCrypto';
 import { chatHistoryCache } from './chatHistoryCache';
 import { chatModelCache } from './chatModelCache';
 import { chatSessionCache } from './chatSessionCache';
+import { newSessionPreferences } from './newSessionPreferences';
 import { XopcSecureStore } from './secureStore';
 import { XopcTransport, XopcHttpError } from './transport';
 import { XopcTransferAuth } from '../model/files';
@@ -413,6 +414,7 @@ export class XopcGatewaySession {
       await chatHistoryCache.remove(gatewayId);
       await chatModelCache.remove(gatewayId);
       await chatSessionCache.remove(gatewayId);
+      await newSessionPreferences.remove(gatewayId);
       await this.profiles.remove(gatewayId);
       if (active) { this.profile = this.profiles.active(); this.tokens = undefined; this.verifiedUntil.clear(); }
       // Device and endpoint keys are shared by the remaining profiles and must survive removal.

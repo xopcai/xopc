@@ -61,7 +61,8 @@ final class AppState {
             gatewayConfiguration = configurationStore.load()
         #endif
         selectionScope = ComposerDraftStore.accountScope(gatewayConfiguration)
-        sessionConversations[ordinaryRootRoute.slotID] = makeInitialRootDraft()
+        sessionConversations[ordinaryRootRoute.slotID] = makeInitialRootConversation()
+        selectedTab = initialStartupTab()
         registerLifecycleObservers()
         registerRouteSelectionHandlers()
     }
@@ -231,6 +232,7 @@ final class AppState {
             try configurationStore.removeProfile(id: id)
             MobileListCache.shared.remove(scope: scope)
             ChatModelOptionsCache.shared.remove(scope: scope)
+            newSessionPreferences.remove(scope: scope)
             Task {
                 await RecentConversationsStore.shared.remove(scope: scope)
                 await ConversationHistoryCacheStore.shared.remove(scope: scope)

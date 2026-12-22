@@ -632,6 +632,8 @@ internal data class MobileNavSnapshot(
   fun resetForGatewaySwitch(
     initialConversationId: String? = null,
     initialAgentId: String = "main",
+    initialTab: MobileTab = MobileTab.Conversations,
+    initialTitle: String? = null,
   ): MobileNavSnapshot {
     val initialStacks = if (initialConversationId != null) {
       defaultStacks() + (
@@ -639,6 +641,7 @@ internal data class MobileNavSnapshot(
           MobileRoute.SessionChat(
             conversationId = initialConversationId,
             agentId = initialAgentId,
+            title = initialTitle,
           ),
         )
       )
@@ -646,7 +649,7 @@ internal data class MobileNavSnapshot(
       defaultStacks()
     }
     return MobileNavSnapshot(
-      selectedTab = MobileTab.Conversations,
+      selectedTab = initialTab,
       stacks = initialStacks,
       sidebarOpen = false,
       pinnedSpaceIds = emptySet(),
@@ -804,8 +807,10 @@ internal class MobileTabNavState(initial: MobileNavSnapshot = MobileNavSnapshot(
   fun resetForGatewaySwitch(
     initialConversationId: String? = null,
     initialAgentId: String = "main",
+    initialTab: MobileTab = MobileTab.Conversations,
+    initialTitle: String? = null,
   ) {
-    snapshot = snapshot.resetForGatewaySwitch(initialConversationId, initialAgentId)
+    snapshot = snapshot.resetForGatewaySwitch(initialConversationId, initialAgentId, initialTab, initialTitle)
   }
 
   fun replaceTop(route: MobileRoute, tab: MobileTab = selectedTab) {

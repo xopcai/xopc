@@ -13,11 +13,22 @@ export interface XopcAgentModelPreference {
   thinkingByModel?: Record<string, string>;
 }
 
+export type XopcLastChatTab = 'conversations' | 'ada';
+
+export interface XopcLastConversationReference {
+  id: string;
+  title?: string;
+  agentId?: string;
+  projectId?: string;
+}
+
 export interface XopcNewSessionPreferences {
   version: number;
   selectedAgentId?: string;
   modelByAgent: Record<string, XopcAgentModelPreference>;
   lastChatScope: XopcChatProjectScope;
+  lastConversation?: XopcLastConversationReference;
+  lastChatTab?: XopcLastChatTab;
 }
 
 export interface XopcNewSessionProjectIntent {
@@ -56,6 +67,29 @@ function parseProjectScope(scope?: XopcChatProjectScope): XopcChatProjectScope {
     if (projectId) return { kind: 'project', projectId };
   }
   return { kind: 'none' };
+}
+
+export function normalizeLastChatTab(value?: string | null): XopcLastChatTab | undefined {
+  const normalized = normalizePrefValue(value).toLowerCase();
+  if (normalized === 'ada') return 'ada';
+  if (normalized === 'conversations') return 'conversations';
+  return undefined;
+}
+
+export function parseLastConversation(
+  source?: XopcLastConversationReference,
+): XopcLastConversationReference | undefined {
+  if (!source) return undefined;
+  const id = normalizePrefValue(source.id);
+  if (!id) return undefined;
+  const result: XopcLastConversationReference = { id };
+  const title = normalizePrefValue(source.title);
+  if (title) result.title = title;
+  const agentId = normalizeAgentId(source.agentId);
+  if (agentId) result.agentId = agentId;
+  const projectId = normalizePrefValue(source.projectId);
+  if (projectId) result.projectId = projectId;
+  return result;
 }
 
 function copyThinkingByModel(source?: Record<string, string>): Record<string, string> {
@@ -101,6 +135,10 @@ export function parseNewSessionPreferences(raw?: string): XopcNewSessionPreferen
       lastChatScope: parseProjectScope(parsed.lastChatScope),
     };
     if (selectedAgentId) result.selectedAgentId = selectedAgentId;
+    const lastConversation = parseLastConversation(parsed.lastConversation);
+    if (lastConversation) result.lastConversation = lastConversation;
+    const lastChatTab = normalizeLastChatTab(parsed.lastChatTab);
+    if (lastChatTab) result.lastChatTab = lastChatTab;
     return result;
   } catch (_) {
     return fallback;
@@ -123,17 +161,28 @@ function cloneModelByAgent(source: Record<string, XopcAgentModelPreference>): Re
   return copy;
 }
 
-export function withSelectedAgent(
-  preferences: XopcNewSessionPreferences,
-  agentId?: string | null,
-): XopcNewSessionPreferences {
-  const normalized = normalizeAgentId(agentId);
+function copyBasePreferences(preferences: XopcNewSessionPreferences): XopcNewSessionPreferences {
   const next: XopcNewSessionPreferences = {
     version: NEW_SESSION_PREFERENCES_VERSION,
     modelByAgent: cloneModelByAgent(preferences.modelByAgent),
     lastChatScope: parseProjectScope(preferences.lastChatScope),
   };
+  if (preferences.selectedAgentId) next.selectedAgentId = preferences.selectedAgentId;
+  const lastConversation = parseLastConversation(preferences.lastConversation);
+  if (lastConversation) next.lastConversation = lastConversation;
+  const lastChatTab = normalizeLastChatTab(preferences.lastChatTab);
+  if (lastChatTab) next.lastChatTab = lastChatTab;
+  return next;
+}
+
+export function withSelectedAgent(
+  preferences: XopcNewSessionPreferences,
+  agentId?: string | null,
+): XopcNewSessionPreferences {
+  const normalized = normalizeAgentId(agentId);
+  const next = copyBasePreferences(preferences);
   if (normalized) next.selectedAgentId = normalized;
+  else delete next.selectedAgentId;
   return next;
 }
 
@@ -142,12 +191,55 @@ export function withLastChatScope(
   projectId?: string | null,
 ): XopcNewSessionPreferences {
   const normalized = normalizePrefValue(projectId);
-  const next: XopcNewSessionPreferences = {
-    version: NEW_SESSION_PREFERENCES_VERSION,
-    modelByAgent: cloneModelByAgent(preferences.modelByAgent),
-    lastChatScope: normalized ? { kind: 'project', projectId: normalized } : { kind: 'none' },
-  };
-  if (preferences.selectedAgentId) next.selectedAgentId = preferences.selectedAgentId;
+  const next = copyBasePreferences(preferences);
+  next.lastChatScope = normalized ? { kind: 'project', projectId: normalized } : { kind: 'none' };
+  return next;
+}
+
+export function withLastConversation(
+  preferences: XopcNewSessionPreferences,
+  reference?: XopcLastConversationReference,
+): XopcNewSessionPreferences {
+  const next = copyBasePreferences(preferences);
+  const sanitized = parseLastConversation(reference);
+  if (sanitized) next.lastConversation = sanitized;
+  else delete next.lastConversation;
+  return next;
+}
+
+export function withUpdatedLastConversationTitle(
+  preferences: XopcNewSessionPreferences,
+  id: string,
+  title?: string | null,
+): XopcNewSessionPreferences {
+  const normalizedId = normalizePrefValue(id);
+  const existing = parseLastConversation(preferences.lastConversation);
+  if (!normalizedId || !existing || existing.id !== normalizedId) return preferences;
+  const updated: XopcLastConversationReference = { id: existing.id };
+  const normalizedTitle = normalizePrefValue(title);
+  if (normalizedTitle) updated.title = normalizedTitle;
+  if (existing.agentId) updated.agentId = existing.agentId;
+  if (existing.projectId) updated.projectId = existing.projectId;
+  return withLastConversation(preferences, updated);
+}
+
+export function clearingLastConversation(
+  preferences: XopcNewSessionPreferences,
+  matchingId: string,
+): XopcNewSessionPreferences {
+  const normalizedId = normalizePrefValue(matchingId);
+  if (!normalizedId || preferences.lastConversation?.id !== normalizedId) return preferences;
+  return withLastConversation(preferences, undefined);
+}
+
+export function withLastChatTab(
+  preferences: XopcNewSessionPreferences,
+  tab?: XopcLastChatTab,
+): XopcNewSessionPreferences {
+  const next = copyBasePreferences(preferences);
+  const normalized = normalizeLastChatTab(tab);
+  if (normalized) next.lastChatTab = normalized;
+  else delete next.lastChatTab;
   return next;
 }
 
@@ -167,12 +259,8 @@ export function withAgentModelPreference(
     for (let i = 0; i < keys.length; i++) {
       if (keys[i] !== agentKey) filtered[keys[i]] = modelByAgent[keys[i]];
     }
-    const nextRemoved: XopcNewSessionPreferences = {
-      version: NEW_SESSION_PREFERENCES_VERSION,
-      modelByAgent: filtered,
-      lastChatScope: parseProjectScope(preferences.lastChatScope),
-    };
-    if (preferences.selectedAgentId) nextRemoved.selectedAgentId = preferences.selectedAgentId;
+    const nextRemoved = copyBasePreferences(preferences);
+    nextRemoved.modelByAgent = filtered;
     return nextRemoved;
   }
   const existing = modelByAgent[agentKey];
@@ -189,12 +277,8 @@ export function withAgentModelPreference(
   if (normalizedThinking) entry.thinkingLevel = normalizedThinking;
   if (Object.keys(thinkingByModel).length > 0) entry.thinkingByModel = thinkingByModel;
   modelByAgent[agentKey] = entry;
-  const next: XopcNewSessionPreferences = {
-    version: NEW_SESSION_PREFERENCES_VERSION,
-    modelByAgent,
-    lastChatScope: parseProjectScope(preferences.lastChatScope),
-  };
-  if (preferences.selectedAgentId) next.selectedAgentId = preferences.selectedAgentId;
+  const next = copyBasePreferences(preferences);
+  next.modelByAgent = modelByAgent;
   return next;
 }
 
@@ -328,6 +412,40 @@ export class XopcNewSessionPreferencesStore {
   async rememberLastChatScope(gatewayId: string, projectId?: string | null): Promise<XopcNewSessionPreferences> {
     return this.update(gatewayId, (current: XopcNewSessionPreferences): XopcNewSessionPreferences =>
       withLastChatScope(current, projectId));
+  }
+
+  async rememberLastConversation(
+    gatewayId: string,
+    reference?: XopcLastConversationReference,
+  ): Promise<XopcNewSessionPreferences> {
+    return this.update(gatewayId, (current: XopcNewSessionPreferences): XopcNewSessionPreferences =>
+      withLastConversation(current, reference));
+  }
+
+  async updateLastConversationTitle(
+    gatewayId: string,
+    id: string,
+    title?: string | null,
+  ): Promise<XopcNewSessionPreferences> {
+    return this.update(gatewayId, (current: XopcNewSessionPreferences): XopcNewSessionPreferences =>
+      withUpdatedLastConversationTitle(current, id, title));
+  }
+
+  async clearLastConversation(gatewayId: string, matchingId: string): Promise<XopcNewSessionPreferences> {
+    const scope = normalizePrefValue(gatewayId);
+    if (scope) {
+      const cached = this.hot.get(scope);
+      if (cached) {
+        this.hot.set(scope, clearingLastConversation(cached, matchingId));
+      }
+    }
+    return this.update(gatewayId, (current: XopcNewSessionPreferences): XopcNewSessionPreferences =>
+      clearingLastConversation(current, matchingId));
+  }
+
+  async rememberLastChatTab(gatewayId: string, tab?: XopcLastChatTab): Promise<XopcNewSessionPreferences> {
+    return this.update(gatewayId, (current: XopcNewSessionPreferences): XopcNewSessionPreferences =>
+      withLastChatTab(current, tab));
   }
 
   async rememberAgentModel(
