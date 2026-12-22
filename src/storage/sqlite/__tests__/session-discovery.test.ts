@@ -67,6 +67,10 @@ describe('session discovery across stored history', () => {
     expect(listSessionMetadata({ ...query, projectId: 'project-a' }).total).toBe(1);
     // Execution transcripts remain discoverable for the automation history UI.
     expect(listSessionMetadata({ purposes: ['automation'] }).total).toBe(33);
+    // sidebarFilter=automation includes automation runs, cron runs, and configuration chats.
+    expect(listSessionMetadata({ sidebarFilter: 'automation', excludeArchived: true }).total).toBe(36);
+    expect(listSessionMetadata({ sidebarFilter: 'chat', excludeArchived: true }).items.map((row) => row.name).sort())
+      .toEqual(['invalid-marker', 'normal-chat']);
   });
 
   it('searches message content beyond 500 sessions and still applies source filters', () => {

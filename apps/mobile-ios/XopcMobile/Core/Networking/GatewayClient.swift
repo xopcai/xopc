@@ -210,44 +210,25 @@ struct GatewayClient: GatewayServing, Sendable {
         try await fetchConversationHistory(search: "", offset: offset, scope: scope, pinnedOnly: true)
     }
 
-    private func fetchConversationHistory(search: String, offset: Int, scope: ConversationHistoryScope,
-                                          pinnedOnly: Bool) async throws -> ConversationPage
+    func fetchConversationHistory(search: String, offset: Int, scope: ConversationHistoryScope,
+                                  pinnedOnly: Bool, sidebarFilter: SidebarSessionFilter = .all) async throws -> ConversationPage
     {
         try await request(path: "/api/sessions", queryItems: conversationHistoryQuery(
-            search: search, offset: offset, scope: scope, pinnedOnly: pinnedOnly
+            search: search, offset: offset, scope: scope, pinnedOnly: pinnedOnly, sidebarFilter: sidebarFilter
         ))
     }
 
     func fetchMobileConversations(
         scope: ConversationHistoryScope, cursor: String?, sidebar: Bool, excluding: String?
     ) async throws -> ConversationPage? {
-        var query = conversationHistoryQuery(search: "", offset: 0, scope: scope, pinnedOnly: false)
-        query.append(URLQueryItem(name: "view", value: "mobile"))
-        if sidebar {
-            query.append(URLQueryItem(name: "sidebar", value: "true"))
-        }
-        if let cursor {
-            query.append(URLQueryItem(name: "cursor", value: cursor))
-        }
-        if let excluding {
-            query.append(URLQueryItem(name: "excludeConversationId", value: excluding))
-        }
-        let response: MobileConversationListResponse = try await request(path: "/api/sessions", queryItems: query)
-        guard response.view == "mobile" else {
-            if cursor != nil {
-                throw GatewayClientError.invalidResponse
-            }
-            return nil
-        }
-        guard response.hasMore == (response.nextCursor?.isEmpty == false),
-              !response.hasMore || !response.items.isEmpty, response.nextCursor != cursor || cursor == nil
-        else { throw GatewayClientError.invalidResponse }
-        return ConversationPage(items: response.items, total: response.items.count, hasMore: response.hasMore,
-                                childrenByConversationId: response.childrenByConversationId, nextCursor: response.nextCursor)
+        try await fetchMobileConversations(
+            scope: scope, cursor: cursor, sidebar: sidebar, excluding: excluding, sidebarFilter: .all
+        )
     }
 
-    private func conversationHistoryQuery(
-        search: String, offset: Int, scope: ConversationHistoryScope, pinnedOnly: Bool
+    func conversationHistoryQuery(
+        search: String, offset: Int, scope: ConversationHistoryScope, pinnedOnly: Bool,
+        sidebarFilter: SidebarSessionFilter = .all
     ) -> [URLQueryItem] {
         var query = [
             URLQueryItem(name: "limit", value: "50"),
@@ -282,7 +263,9 @@ struct GatewayClient: GatewayServing, Sendable {
             }
             return query
         }
-        query.append(URLQueryItem(name: "excludeAutomationRuns", value: "true"))
+        if sidebarFilter != .all {
+            query.append(URLQueryItem(name: "sidebarFilter", value: sidebarFilter.rawValue))
+        }
         return query
     }
 
@@ -400,7 +383,7 @@ struct GatewayClient: GatewayServing, Sendable {
     }
 }
 
-private struct MobileConversationListResponse: Decodable, Sendable {
+struct MobileConversationListResponse: Decodable, Sendable {
     let view: String?
     let items: [ConversationSummary]
     let hasMore: Bool

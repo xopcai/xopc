@@ -11,6 +11,7 @@ import {
   sessionListDedupeKey,
   type SidebarChatListProject as GatewaySidebarChatListProject,
   type SidebarChatListResponse as GatewaySidebarChatListResponse,
+  type SidebarSessionFilter,
 } from '@xopcai/gateway-contract';
 
 import { apiFetchWithStartupRetry } from '@/lib/gateway-startup-retry';
@@ -70,6 +71,7 @@ export async function fetchSidebarChatList(query?: {
   inboxOffset?: number;
   staleDays?: number;
   includeConversationId?: string;
+  sidebarFilter?: SidebarSessionFilter;
 }): Promise<SidebarChatListResponse> {
   return parseSidebarChatListResponse(
     await fetchJson<unknown>(apiUrl(buildSidebarChatListPath(query))),

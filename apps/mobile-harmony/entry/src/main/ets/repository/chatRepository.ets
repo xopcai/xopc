@@ -29,9 +29,11 @@ import {
 } from '../model/chat';
 import { XopcProject, XopcProjectResult } from '../model/workspace';
 import {
+  matchesSidebarFilter,
   XopcSidebarChatListPayload,
   XopcSidebarProjectGroup,
   XopcSidebarProjectInfo,
+  XopcSidebarSessionFilter,
 } from '../common/sidebarPreferences';
 
 interface XopcSuggestionFeedback { suggestionId: string; impressionId: string; event: string; edited?: boolean; }
@@ -83,6 +85,7 @@ interface XopcProjectSessionsResponse {
 
 let recentLoad: Promise<XopcRecentConversationPage> | undefined;
 let recentConnection: number = -1;
+let recentFilter: XopcSidebarSessionFilter = 'all';
 const SIDEBAR_MIN_CONVERSATIONS = 7;
 
 interface XopcConversationDeleteResponse {
@@ -164,16 +167,17 @@ export class XopcChatRepository {
     return cached;
   }
 
-  refreshRecent(excludedId: string = ''): Promise<XopcRecentConversationPage> {
+  refreshRecent(excludedId: string = '', sidebarFilter: XopcSidebarSessionFilter = 'all'): Promise<XopcRecentConversationPage> {
     const profile = gatewaySession.currentProfile();
     if (!profile) return Promise.reject(new Error('NOT_PAIRED'));
     const connection = gatewaySession.connectionRevision();
-    if (recentLoad && recentConnection === connection) return recentLoad;
+    if (recentLoad && recentConnection === connection && recentFilter === sidebarFilter) return recentLoad;
     recentConnection = connection;
-    const request = this.recentPage(0, undefined, excludedId).then(async (recent: XopcRecentConversationPage): Promise<XopcRecentConversationPage> => {
-      const page = recent.view === 'mobile' ? recent : await this.mergeLegacyPinned(recent);
+    recentFilter = sidebarFilter;
+    const request = this.recentPage(0, undefined, excludedId, sidebarFilter).then(async (recent: XopcRecentConversationPage): Promise<XopcRecentConversationPage> => {
+      const page = recent.view === 'mobile' ? recent : await this.mergeLegacyPinned(recent, sidebarFilter);
       gatewaySession.assertConnection(connection);
-      if (recentLoad === request) {
+      if (recentLoad === request && sidebarFilter === 'all') {
         void chatSessionCache.write(profile.gatewayId, profile.deviceId, page).catch((): void => {});
       }
       return page;
@@ -182,30 +186,39 @@ export class XopcChatRepository {
     return request;
   }
 
-  private async mergeLegacyPinned(recent: XopcRecentConversationPage): Promise<XopcRecentConversationPage> {
-    const pinned = await this.pinnedRecent();
+  private async mergeLegacyPinned(
+    recent: XopcRecentConversationPage,
+    sidebarFilter: XopcSidebarSessionFilter = 'all',
+  ): Promise<XopcRecentConversationPage> {
+    const pinned = await this.pinnedRecent(sidebarFilter);
     const ids = new Set<string>(pinned.map((item: XopcSessionItem): string => item.key));
     return { items: pinned.concat(recent.items.filter((item: XopcSessionItem): boolean => !ids.has(item.key))),
       total: recent.total, hasMore: recent.hasMore, nextOffset: recent.nextOffset };
   }
 
-  private async pinnedRecent(): Promise<XopcSessionItem[]> {
+  private async pinnedRecent(sidebarFilter: XopcSidebarSessionFilter = 'all'): Promise<XopcSessionItem[]> {
     const connection = gatewaySession.connectionRevision();
     const items: XopcSessionItem[] = [];
     let offset = 0;
     let page: XopcSessionList;
+    const filterParam = sidebarFilter !== 'all' ? '&sidebarFilter=' + encodeURIComponent(sidebarFilter) : '';
     do {
-      page = await this.list('', offset, 20, '', true, '&excludeAutomationRuns=true&status=pinned');
+      page = await this.list('', offset, 20, '', true, filterParam + '&status=pinned');
       gatewaySession.assertConnection(connection);
       for (const item of page.items) {
-        if (item.status === 'pinned' && item.messageCount > 0) items.push(item);
+        if (item.status === 'pinned' && item.messageCount > 0 && matchesSidebarFilter(item, sidebarFilter)) items.push(item);
       }
       offset += page.items.length;
     } while (page.hasMore && page.items.length > 0);
     return items;
   }
 
-  async recentPage(startOffset: number, cursor?: string, excludedId: string = ''): Promise<XopcRecentConversationPage> {
+  async recentPage(
+    startOffset: number,
+    cursor?: string,
+    excludedId: string = '',
+    sidebarFilter: XopcSidebarSessionFilter = 'all',
+  ): Promise<XopcRecentConversationPage> {
     const connection = gatewaySession.connectionRevision();
     const items: XopcSessionItem[] = [];
     const seen = new Set<string>();
@@ -213,14 +226,20 @@ export class XopcChatRepository {
     let page: XopcSessionList;
     let hasMore = false;
     do {
-      page = await this.historyList('', offset, {}, offset === 0 || !!cursor, cursor, true, excludedId);
+      page = await this.historyList('', offset, {}, offset === 0 || !!cursor, cursor, true, excludedId, sidebarFilter);
       gatewaySession.assertConnection(connection);
       if (page.view === 'mobile') {
-        return { items: page.items, total: page.total, hasMore: page.hasMore, view: page.view,
-          nextCursor: page.nextCursor, nextOffset: page.hasMore ? offset + page.items.length : null };
+        return {
+          items: page.items.filter((item: XopcSessionItem): boolean => matchesSidebarFilter(item, sidebarFilter)),
+          total: page.total,
+          hasMore: page.hasMore,
+          view: page.view,
+          nextCursor: page.nextCursor,
+          nextOffset: page.hasMore ? offset + page.items.length : null,
+        };
       }
       for (const item of page.items) {
-        if (item.messageCount > 0 && item.status !== 'archived' && !seen.has(item.key)) {
+        if (item.messageCount > 0 && item.status !== 'archived' && matchesSidebarFilter(item, sidebarFilter) && !seen.has(item.key)) {
           seen.add(item.key);
           items.push(item);
         }
@@ -232,20 +251,21 @@ export class XopcChatRepository {
     return { items, total: page.total, hasMore, nextOffset: hasMore ? offset : null };
   }
 
-  private historyScopeFilters(scope: XopcSessionHistoryScope): string {
+  private historyScopeFilters(scope: XopcSessionHistoryScope, sidebarFilter: XopcSidebarSessionFilter = 'all'): string {
+    const filterParam = sidebarFilter !== 'all' ? '&sidebarFilter=' + encodeURIComponent(sidebarFilter) : '';
     return '&excludeArchived=true'
       + (scope.expertId ? '&sources=workbench&purposes=chat&activity=manual&agentId=' + encodeURIComponent(scope.expertId)
-        : '&excludeAutomationRuns=true')
+        : filterParam)
       + (scope.projectId ? '&projectId=' + encodeURIComponent(scope.projectId) : '')
       + (scope.unassigned ? '&unassigned=true' : '');
   }
 
   async historyList(search: string, offset: number, scope: XopcSessionHistoryScope, mobileView: boolean = false,
-    cursor?: string, sidebar: boolean = false, excludedId: string = ''): Promise<XopcSessionList> {
+    cursor?: string, sidebar: boolean = false, excludedId: string = '', sidebarFilter: XopcSidebarSessionFilter = 'all'): Promise<XopcSessionList> {
     const view = mobileView ? '&view=mobile' + (sidebar ? '&sidebar=true' : '')
       + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')
       + (excludedId ? '&excludeConversationId=' + encodeURIComponent(excludedId) : '') : '';
-    const page = await this.list(search, offset, 20, '', !search || !!scope.expertId, this.historyScopeFilters(scope) + view);
+    const page = await this.list(search, offset, 20, '', !search || !!scope.expertId, this.historyScopeFilters(scope, sidebarFilter) + view);
     if (cursor && page.view !== 'mobile') throw new Error('SESSION_LIST_CURSOR_UNSUPPORTED');
     if (page.view === 'mobile') {
       if (page.hasMore !== !!page.nextCursor || (page.hasMore && page.items.length === 0) || (cursor && cursor === page.nextCursor)) {
@@ -294,11 +314,17 @@ export class XopcChatRepository {
     return result;
   }
 
-  async sidebarChatList(includeConversationId: string = ''): Promise<XopcSidebarChatListPayload> {
+  async sidebarChatList(
+    includeConversationId: string = '',
+    sidebarFilter: XopcSidebarSessionFilter = 'all',
+  ): Promise<XopcSidebarChatListPayload> {
     const connection = gatewaySession.connectionRevision();
     let path = '/api/sidebar/chat-list?projectLimit=12&projectOffset=0&sessionPreviewLimit=5&inboxLimit=20&inboxOffset=0&staleDays=60';
     if (includeConversationId.trim()) {
       path += '&includeConversationId=' + encodeURIComponent(includeConversationId.trim());
+    }
+    if (sidebarFilter !== 'all') {
+      path += '&sidebarFilter=' + encodeURIComponent(sidebarFilter);
     }
     const raw = JSON.parse(await gatewaySession.request(path)) as XopcSidebarChatListResponse;
     gatewaySession.assertConnection(connection);
@@ -339,19 +365,29 @@ export class XopcChatRepository {
     return { projects, inbox, pinned, layouts };
   }
 
-  async archivedList(offset: number = 0, limit: number = 20): Promise<XopcSessionList> {
-    return this.list('', offset, limit, '', true, '&excludeAutomationRuns=true&status=archived');
+  async archivedList(
+    offset: number = 0,
+    limit: number = 20,
+    sidebarFilter: XopcSidebarSessionFilter = 'all',
+  ): Promise<XopcSessionList> {
+    const filterParam = sidebarFilter !== 'all' ? '&sidebarFilter=' + encodeURIComponent(sidebarFilter) : '';
+    return this.list('', offset, limit, '', true, filterParam + '&status=archived');
   }
 
-  async projectSessions(projectId: string): Promise<XopcSessionItem[]> {
+  async projectSessions(
+    projectId: string,
+    sidebarFilter: XopcSidebarSessionFilter = 'all',
+  ): Promise<XopcSessionItem[]> {
     const connection = gatewaySession.connectionRevision();
+    const filterParam = sidebarFilter !== 'all' ? '&sidebarFilter=' + encodeURIComponent(sidebarFilter) : '';
     const raw = JSON.parse(await gatewaySession.request(
-      '/api/projects/' + encodeURIComponent(projectId) + '/sessions?limit=100',
+      '/api/projects/' + encodeURIComponent(projectId) + '/sessions?limit=100' + filterParam,
     )) as XopcProjectSessionsResponse;
     gatewaySession.assertConnection(connection);
     const list = Array.isArray(raw.sessions) ? raw.sessions : Array.isArray(raw.items) ? raw.items : [];
     return list.filter((item: XopcSessionItem): boolean =>
-      !!item && typeof item.key === 'string' && item.key.length > 0 && item.status !== 'archived');
+      !!item && typeof item.key === 'string' && item.key.length > 0 && item.status !== 'archived'
+      && matchesSidebarFilter(item, sidebarFilter));
   }
 
   private async draftProject(projectId: string): Promise<XopcProject | undefined> {

@@ -21,6 +21,7 @@ import {
   sessionListDedupeKey,
   tryParseSessionListItem,
 } from './sessions.js';
+import { matchesSidebarSessionFilter } from './session-identity.js';
 
 describe('sessions contract', () => {
   it('builds list paths with gateway query names', () => {
@@ -52,7 +53,23 @@ describe('sessions contract', () => {
     const recent = { ...root, sidebarOrder: 'recent' } as const;
     const manual = { ...root, sidebarOrder: 'manual' } as const;
     expect(buildSessionListPath(manual)).toBe('/api/sessions?sidebarOrder=manual&rootConversationsOnly=true');
-    expect(new Set([{}, root, recent, manual].map(sessionListDedupeKey)).size).toBe(4);
+    expect(buildSessionListPath({ ...recent, sidebarFilter: 'automation' }))
+      .toBe('/api/sessions?sidebarFilter=automation&sidebarOrder=recent&rootConversationsOnly=true');
+    expect(buildSessionListPath({ ...recent, sidebarFilter: 'all' }))
+      .toBe('/api/sessions?sidebarOrder=recent&rootConversationsOnly=true');
+    expect(buildSidebarChatListPath({ sidebarFilter: 'chat' })).toBe('/api/sidebar/chat-list?sidebarFilter=chat');
+    expect(buildSidebarChatListPath({ sidebarFilter: 'all' })).toBe('/api/sidebar/chat-list');
+    expect(new Set([{}, root, recent, manual, { ...recent, sidebarFilter: 'automation' as const }].map(sessionListDedupeKey)).size).toBe(5);
+  });
+
+  it('matches sidebar session filter for chats, automation runs, setup chats, and active schedules', () => {
+    const chat = { sourceChannel: 'webchat' };
+    const scheduledChat = { sourceChannel: 'webchat', activeSchedule: { id: 'cs_1', mode: 'watch' } };
+    const setupChat = { sourceChannel: 'webchat', customData: { automationSetup: { automationId: 'auto-1' } } };
+    const run = { sourceChannel: 'automation', customData: { origin: 'automation' } };
+    expect([chat, scheduledChat, setupChat, run].map((s) => matchesSidebarSessionFilter(s, 'all'))).toEqual([true, true, true, true]);
+    expect([chat, scheduledChat, setupChat, run].map((s) => matchesSidebarSessionFilter(s, 'chat'))).toEqual([true, true, false, false]);
+    expect([chat, scheduledChat, setupChat, run].map((s) => matchesSidebarSessionFilter(s, 'automation'))).toEqual([false, true, true, true]);
   });
 
   it('parses paginated session lists without rejecting extra row fields', () => {

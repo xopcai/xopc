@@ -17,6 +17,9 @@ export const SESSION_SOURCES = [...Object.keys(SESSION_SOURCE_CHANNELS), 'other'
 export type SessionSource = keyof typeof SESSION_SOURCE_CHANNELS | 'other';
 export const SESSION_PURPOSES = ['chat', 'automation', 'subagent', 'system'] as const;
 export type SessionPurpose = typeof SESSION_PURPOSES[number];
+export const SIDEBAR_SESSION_FILTERS = ['all', 'chat', 'automation'] as const;
+export type SidebarSessionFilter = typeof SIDEBAR_SESSION_FILTERS[number];
+export const SidebarSessionFilterSchema = z.enum(SIDEBAR_SESSION_FILTERS);
 
 export interface SessionIdentityInput {
   sourceChannel: string;
@@ -31,6 +34,7 @@ export interface SessionDiscoveryQuery {
   agentId?: string;
   excludeArchived?: boolean;
   excludeAutomationRuns?: boolean;
+  sidebarFilter?: SidebarSessionFilter;
 }
 
 export const SessionDiscoveryQuerySchema = z.object({
@@ -40,6 +44,7 @@ export const SessionDiscoveryQuerySchema = z.object({
   agentId: z.string().trim().min(1).max(128).optional(),
   excludeArchived: z.boolean().optional(),
   excludeAutomationRuns: z.boolean().optional(),
+  sidebarFilter: SidebarSessionFilterSchema.optional(),
 });
 
 /** Includes unsaved automation setup drafts, without treating them as automatic executions. */
@@ -48,12 +53,29 @@ export function isAutomationConfigurationSession(session: SessionIdentityInput):
   return setup !== null && typeof setup === 'object' && !Array.isArray(setup);
 }
 
+export function isScheduledOrAutomationSession(
+  session: SessionIdentityInput & { activeSchedule?: unknown },
+): boolean {
+  return resolveSessionIdentity(session).source === 'automation'
+    || isAutomationConfigurationSession(session)
+    || Boolean(session.activeSchedule);
+}
+
+export function matchesSidebarSessionFilter(
+  session: SessionIdentityInput & { activeSchedule?: unknown },
+  filter: SidebarSessionFilter = 'all',
+): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'automation') return isScheduledOrAutomationSession(session);
+  return resolveSessionIdentity(session).source !== 'automation' && !isAutomationConfigurationSession(session);
+}
+
 export function resolveSessionIdentity(session: SessionIdentityInput): {
   source: SessionSource;
   purpose: SessionPurpose;
   automatic: boolean;
 } {
-  const channel = session.sourceChannel.trim().toLowerCase();
+  const channel = (session.sourceChannel ?? '').trim().toLowerCase();
   const custom = session.customData ?? {};
   let source: SessionSource = 'other';
   for (const [name, aliases] of Object.entries(SESSION_SOURCE_CHANNELS)) {

@@ -1,3 +1,4 @@
+import type { SidebarSessionFilter } from '@xopcai/gateway-contract';
 import type { PaginatedResult } from '../session/types.js';
 
 export type ProjectStatus = 'planned' | 'active' | 'paused' | 'completed' | 'cancelled' | 'archived';
@@ -60,6 +61,7 @@ export interface SidebarProjectListQuery {
   updatedAfter?: number;
   includePinned?: boolean;
   includeConversationId?: string;
+  sidebarFilter?: SidebarSessionFilter;
   limit?: number;
   offset?: number;
 }

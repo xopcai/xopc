@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
-import { ProductReadContracts, ProjectResolveWorkspaceOutputSchema, ProjectDeleteOutputSchema, ProjectMutationOutputSchema, ProjectMilestoneOutputSchema, ProjectMilestoneDeleteOutputSchema, ProjectUpdateOutputSchema, ProjectContextSaveOutputSchema, ProjectContextRemoveOutputSchema } from '@xopcai/gateway-contract';
+import { matchesSidebarSessionFilter, ProductReadContracts, ProjectResolveWorkspaceOutputSchema, ProjectDeleteOutputSchema, ProjectMutationOutputSchema, ProjectMilestoneOutputSchema, ProjectMilestoneDeleteOutputSchema, ProjectUpdateOutputSchema, ProjectContextSaveOutputSchema, ProjectContextRemoveOutputSchema, SidebarSessionFilterSchema, type SidebarSessionFilter } from '@xopcai/gateway-contract';
 import { CapabilityError, type CapabilityDispatcher } from '../../../capabilities/runtime/dispatcher.js';
 import { capabilityHttpContext, capabilityHttpError } from '../../../capabilities/adapters/http.js';
 
@@ -23,7 +23,8 @@ import {
   TaskReadModelProjector,
   TaskRepository,
 } from '../../../tasks/index.js';
-import { getSessionMetadata, loadTranscriptRowsForSession } from '../../../storage/sqlite/index.js';
+import { listActiveChatSchedulesByConversation } from '../../../chat-schedules/repository.js';
+import { getSessionMetadata, isXopcDatabaseOpen, loadTranscriptRowsForSession } from '../../../storage/sqlite/index.js';
 import { listKnowledgeItems, writeKnowledgeItem } from '../../../knowledge-memory/index.js';
 import { parseActivityIncludeRelated, parseActivityQuery } from './activity.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -471,12 +472,31 @@ export function registerProjectsRoutes(authenticated: Hono, deps: AuthenticatedR
   });
 
   authenticated.get('/api/projects/:id/sessions', async (c) => {
+    const rawSidebarFilter = c.req.query('sidebarFilter')?.trim();
+    let sidebarFilter: SidebarSessionFilter = 'all';
+    if (rawSidebarFilter) {
+      const parsedFilter = SidebarSessionFilterSchema.safeParse(rawSidebarFilter);
+      if (!parsedFilter.success) {
+        return c.json({ ok: false, error: 'Invalid sidebarFilter' }, 400);
+      }
+      sidebarFilter = parsedFilter.data;
+    }
     try {
       const keys = service.projects.listConversationIds(c.req.param('id'), parseLimit(c.req.query('limit'), 100));
-      const sessions = await Promise.all(keys.map((key) => service.sessions.getSessionMetadata(key)));
+      const sessions = (await Promise.all(keys.map((key) => service.sessions.getSessionMetadata(key))))
+        .filter((session): session is NonNullable<typeof session> => Boolean(session && !session.hiddenFromSessionList));
+      const activeSchedules = isXopcDatabaseOpen()
+        ? listActiveChatSchedulesByConversation(sessions.map((session) => session.key))
+        : new Map();
+      const enriched = sessions.map((session) => {
+        const activeSchedule = activeSchedules.get(session.key);
+        return activeSchedule ? { ...session, activeSchedule } : session;
+      });
       return c.json({
         ok: true,
-        sessions: sessions.filter((session) => session && !session.hiddenFromSessionList),
+        sessions: sidebarFilter === 'all'
+          ? enriched
+          : enriched.filter((session) => matchesSidebarSessionFilter({ ...session, sourceChannel: session.sourceChannel ?? '' }, sidebarFilter)),
       });
     } catch (error) {
       return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 404);

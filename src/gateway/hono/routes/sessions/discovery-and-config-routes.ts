@@ -51,8 +51,8 @@ function listMobileSessions(query: SessionListQuery, limit: number, cursor?: Mob
 }
 
 function mobileSummary(item: SessionMetadata) {
-  const { key, name, agentId, status, updatedAt, messageCount, projectId, transcriptId, customData } = item;
-  return { key, name, agentId, status, updatedAt, messageCount, projectId, transcriptId, customData };
+  const { key, name, agentId, status, updatedAt, messageCount, projectId, transcriptId, sourceChannel, customData } = item;
+  return { key, name, agentId, status, updatedAt, messageCount, projectId, transcriptId, sourceChannel, customData };
 }
 
 export function registerSessionDiscoveryAndConfigRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
@@ -70,6 +70,7 @@ export function registerSessionDiscoveryAndConfigRoutes(authenticated: Hono, dep
       purposes: query.purposes?.split(','),
       activity: query.activity,
       excludeAutomationRuns: query.excludeAutomationRuns === 'true',
+      sidebarFilter: query.sidebarFilter,
       agentId: query.agentId,
       excludeArchived: query.excludeArchived === 'true',
     });

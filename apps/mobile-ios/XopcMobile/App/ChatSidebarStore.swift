@@ -4,6 +4,7 @@ import Foundation
 final class ChatSidebarStore: ObservableObject {
     @Published var groupBy: SidebarGroupBy = SidebarPreferencesStore.readGroupBy()
     @Published var sortBy: SidebarSortBy = SidebarPreferencesStore.readSortBy()
+    @Published var filter: SidebarSessionFilter = SidebarPreferencesStore.readFilter()
     @Published var archivedOnly = false
     @Published var collapseState = SidebarProjectCollapseState()
     @Published var inboxCollapsed = false
@@ -77,6 +78,14 @@ final class ChatSidebarStore: ObservableObject {
         archivedOnly = next
     }
 
+    func setFilter(_ next: SidebarSessionFilter) {
+        guard filter != next else { return }
+        filter = next
+        SidebarPreferencesStore.writeFilter(next)
+        expandedProjectIDs = []
+        archivedNextOffset = nil
+    }
+
     func isProjectCollapsed(_ projectID: String, index: Int, activeProjectID: String?) -> Bool {
         SidebarPreferencesStore.isProjectCollapsed(
             projectID: projectID, index: index, activeProjectID: activeProjectID, state: collapseState
@@ -131,33 +140,19 @@ final class ChatSidebarStore: ObservableObject {
             }
         }
         do {
-            let response = try await gateway.fetchSidebarChatList(includeConversationID: includeConversationID)
+            let activeFilter = filter
+            let response = try await gateway.fetchSidebarChatList(
+                includeConversationID: includeConversationID, sidebarFilter: activeFilter
+            )
             guard projectsRequestID == requestID, !Task.isCancelled else { return }
-            let filteredPinned = response.pinned.filter { $0.key != assistantID && $0.status != "archived" }
-            let rawLayouts = response.layouts ?? [:]
-            layouts = rawLayouts
-            pinnedSessions = SidebarOrdering.orderItems(filteredPinned, order: rawLayouts["pinned"]?.itemIds, idOf: \.key)
-            let rawGroups = response.projects.items.map { entry -> SidebarProjectGroup in
-                let sessions = entry.sessions.filter { $0.key != assistantID && $0.status != "archived" }
-                return SidebarProjectGroup(
-                    project: entry.project,
-                    sessions: sessions,
-                    sessionTotal: max(entry.sessionTotal ?? sessions.count, sessions.count),
-                    sessionHasMore: entry.sessionHasMore
-                )
-            }
-            projectGroups = SidebarOrdering.orderProjectGroups(rawGroups, sortBy: sortBy, layouts: rawLayouts)
-            let filteredInbox = response.inbox.items.filter { $0.key != assistantID && $0.status != "archived" }
-            inboxSessions = orderedInbox(filteredInbox)
-            var names = projectNames
-            for group in projectGroups {
-                names[group.project.id] = group.project.name
-            }
-            projectNames = names
+            applyProjectsResponse(response, assistantID: assistantID, activeFilter: activeFilter)
         } catch {
             guard projectsRequestID == requestID, !Task.isCancelled else { return }
+            let activeFilter = filter
             let recents = if recentFallback.isEmpty {
-                await (try? gateway.fetchSidebarConversations(startOffset: 0, excluding: assistantID))?.items ?? []
+                await (try? gateway.fetchSidebarConversations(
+                    startOffset: 0, excluding: assistantID, sidebarFilter: activeFilter
+                ))?.items ?? []
             } else {
                 recentFallback
             }
@@ -195,8 +190,9 @@ final class ChatSidebarStore: ObservableObject {
         loadingProjectIDs.insert(projectID)
         defer { loadingProjectIDs.remove(projectID) }
         do {
-            let allSessions = try await gateway.fetchProjectSessions(id: projectID)
-                .filter { $0.key != assistantID && $0.status != "archived" && $0.status != "pinned" }
+            let activeFilter = filter
+            let allSessions = try await gateway.fetchProjectSessions(id: projectID, sidebarFilter: activeFilter)
+                .filter { $0.key != assistantID && $0.status != "archived" && $0.status != "pinned" && $0.matchesSidebarFilter(activeFilter) }
             guard let refreshedIndex = projectGroups.firstIndex(where: { $0.id == projectID }) else { return }
             let ordered = sortBy == .recent
                 ? allSessions.sorted { SidebarOrdering.parseTimestamp($0.updatedAt) > SidebarOrdering.parseTimestamp($1.updatedAt) }
@@ -225,9 +221,10 @@ final class ChatSidebarStore: ObservableObject {
             }
         }
         do {
-            let page = try await gateway.fetchArchivedConversations(offset: offset)
+            let activeFilter = filter
+            let page = try await gateway.fetchArchivedConversations(offset: offset, sidebarFilter: activeFilter)
             guard archivedRequestID == requestID, !Task.isCancelled else { return }
-            let filtered = page.items.filter { $0.key != assistantID }
+            let filtered = page.items.filter { $0.key != assistantID && $0.matchesSidebarFilter(activeFilter) }
             if refresh {
                 archivedConversations = filtered
             } else {
@@ -280,13 +277,51 @@ extension ChatSidebarStore {
 }
 
 private extension ChatSidebarStore {
+    func applyProjectsResponse(
+        _ response: SidebarChatListResponse, assistantID: String?, activeFilter: SidebarSessionFilter
+    ) {
+        let filteredPinned = response.pinned.filter {
+            $0.key != assistantID && $0.status != "archived" && $0.matchesSidebarFilter(activeFilter)
+        }
+        let rawLayouts = response.layouts ?? [:]
+        layouts = rawLayouts
+        pinnedSessions = SidebarOrdering.orderItems(filteredPinned, order: rawLayouts["pinned"]?.itemIds, idOf: \.key)
+        let rawGroups: [SidebarProjectGroup] = response.projects.items.compactMap { entry -> SidebarProjectGroup? in
+            let sessions = entry.sessions.filter {
+                $0.key != assistantID && $0.status != "archived" && $0.matchesSidebarFilter(activeFilter)
+            }
+            if activeFilter == .automation, sessions.isEmpty, !entry.sessionHasMore {
+                return nil
+            }
+            return SidebarProjectGroup(
+                project: entry.project,
+                sessions: sessions,
+                sessionTotal: max(entry.sessionTotal ?? sessions.count, sessions.count),
+                sessionHasMore: entry.sessionHasMore
+            )
+        }
+        projectGroups = SidebarOrdering.orderProjectGroups(rawGroups, sortBy: sortBy, layouts: rawLayouts)
+        let filteredInbox = response.inbox.items.filter {
+            $0.key != assistantID && $0.status != "archived" && $0.matchesSidebarFilter(activeFilter)
+        }
+        inboxSessions = orderedInbox(filteredInbox)
+        var names = projectNames
+        for group in projectGroups {
+            names[group.project.id] = group.project.name
+        }
+        projectNames = names
+    }
+
     func loadProjectsFallback(
         gateway: GatewayClient, assistantID: String?, recentFallback: [ConversationSummary]
     ) async {
         do {
             let page = try await gateway.fetchProjects()
             guard !Task.isCancelled else { return }
-            let eligible = recentFallback.filter { $0.key != assistantID && $0.status != "archived" }
+            let activeFilter = filter
+            let eligible = recentFallback.filter {
+                $0.key != assistantID && $0.status != "archived" && $0.matchesSidebarFilter(activeFilter)
+            }
             pinnedSessions = eligible.filter { $0.status == "pinned" }
             let unpinned = eligible.filter { $0.status != "pinned" }
             var byProject: [String: [ConversationSummary]] = [:]
@@ -298,8 +333,11 @@ private extension ChatSidebarStore {
                     unassigned.append(item)
                 }
             }
-            let groups = page.items.filter { $0.status != "archived" }.map { project in
+            let groups: [SidebarProjectGroup] = page.items.filter { $0.status != "archived" }.compactMap { project in
                 let list = byProject[project.id] ?? []
+                if activeFilter == .automation, list.isEmpty {
+                    return nil
+                }
                 return SidebarProjectGroup(project: project, sessions: list, sessionTotal: list.count, sessionHasMore: false)
             }
             projectGroups = SidebarOrdering.orderProjectGroups(groups, sortBy: sortBy, layouts: [:])

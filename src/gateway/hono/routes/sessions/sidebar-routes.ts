@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { ProjectContextSaveInputSchema } from '@xopcai/gateway-contract';
+import { ProjectContextSaveInputSchema, SidebarSessionFilterSchema, type SidebarSessionFilter } from '@xopcai/gateway-contract';
 
 import type { AuthenticatedRouteDeps } from '../deps.js';
 import { removeSessionContextItem, upsertSessionContextItem } from '../../../session-context-items.js';
@@ -84,9 +84,17 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
     const staleDays = parsePositiveInt(c.req.query('staleDays'), DEFAULT_SIDEBAR_STALE_DAYS, 3650);
     const updatedAfter = Date.now() - staleDays * 24 * 60 * 60 * 1000;
     const includeConversationId = c.req.query('includeConversationId')?.trim() || undefined;
+    const rawSidebarFilter = c.req.query('sidebarFilter')?.trim();
+    let sidebarFilter: SidebarSessionFilter = 'all';
+    if (rawSidebarFilter) {
+      const parsedFilter = SidebarSessionFilterSchema.safeParse(rawSidebarFilter);
+      if (!parsedFilter.success) return c.json({ error: 'Invalid sidebarFilter' }, 400);
+      sidebarFilter = parsedFilter.data;
+    }
+    const excludeAutomationRuns = c.req.query('excludeAutomationRuns') === 'true' ? true : undefined;
 
     const projectLayout = getSidebarLayout('projects');
-    const projectFilters = { updatedAfter, includePinned: true, includeConversationId };
+    const projectFilters = { updatedAfter, includePinned: true, includeConversationId, sidebarFilter };
     const orderedProjects = projectLayout.itemIds.length
       ? sortBySidebarLayout(listAllSidebarProjects(service, projectFilters), projectLayout, (project) => project.id)
       : undefined;
@@ -102,7 +110,7 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
     const projectsWithLayouts = projects.items.map((project) => ({
       project, layout: getSidebarLayout(`project:${project.id}`),
     }));
-    const projectItems = await Promise.all(
+    const rawProjectItems = await Promise.all(
       projectsWithLayouts.map(async ({ project, layout }) => {
         const sessions = await service.sessions.listSessions({
           projectId: project.id,
@@ -113,7 +121,8 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
           excludePinned: true,
           includeConversationId,
           rootConversationsOnly: true,
-          excludeAutomationRuns: true,
+          sidebarFilter,
+          excludeAutomationRuns,
           sortBy: 'updatedAt',
           sortOrder: 'desc',
         });
@@ -125,6 +134,9 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
         };
       }),
     );
+    const projectItems = sidebarFilter === 'automation'
+      ? rawProjectItems.filter((entry) => entry.sessionTotal > 0)
+      : rawProjectItems;
     const inboxLayout = getSidebarLayout('inbox');
     const hasInboxLayout = inboxLayout.itemIds.length > 0;
     const inboxPageSize = hasInboxLayout ? Math.min(inboxLimit, Math.max(0, 5000 - inboxOffset)) : inboxLimit;
@@ -137,7 +149,8 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
       includePinned: true,
       includeConversationId,
       rootConversationsOnly: true,
-      excludeAutomationRuns: true,
+      sidebarFilter,
+      excludeAutomationRuns,
       sortBy: 'updatedAt',
       sortOrder: 'desc',
     });
@@ -157,7 +170,8 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
       includePinned: true,
       includeConversationId,
       rootConversationsOnly: true,
-      excludeAutomationRuns: true,
+      sidebarFilter,
+      excludeAutomationRuns,
       sortBy: 'updatedAt',
       sortOrder: 'desc',
     });

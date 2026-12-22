@@ -52,11 +52,11 @@ describe('session manager Gateway requests', () => {
     expect(mock.request.mock.calls.map(([path]) =>
       Object.fromEntries(new URL(path, 'https://gateway.invalid').searchParams)).filter(query => !query.status)).toEqual(
       ['0', '4', '10'].map(offset => ({ limit: '20', offset, rootConversationsOnly: 'true', excludeArchived: 'true',
-        excludeAutomationRuns: 'true', sortBy: 'updatedAt', sortOrder: 'desc', search: '',
+        sortBy: 'updatedAt', sortOrder: 'desc', search: '',
         ...(offset === '0' ? { view: 'mobile', sidebar: 'true' } : {}) })));
     expect(mock.request.mock.calls.map(([path]) =>
       Object.fromEntries(new URL(path, 'https://gateway.invalid').searchParams)).find(query => query.status))
-      .toMatchObject({ offset: '0', status: 'pinned', rootConversationsOnly: 'true', excludeAutomationRuns: 'true' });
+      .toMatchObject({ offset: '0', status: 'pinned', rootConversationsOnly: 'true' });
     expect(mock.cacheWrite).toHaveBeenCalledWith('gateway', 'device', page);
     expect(mock.cacheWrite).toHaveBeenCalledTimes(1);
   });
@@ -85,7 +85,7 @@ describe('session manager Gateway requests', () => {
     const [project, inbox, expert] = mock.request.mock.calls.map(call =>
       Object.fromEntries(new URL(call[0], 'https://gateway.invalid').searchParams));
     expect(project).toMatchObject({ projectId: 'id/a?', search: 'term', offset: '20',
-      excludeArchived: 'true', excludeAutomationRuns: 'true' });
+      excludeArchived: 'true' });
     expect(inbox).toMatchObject({ unassigned: 'true', rootConversationsOnly: 'true' });
     expect(expert).toMatchObject({ agentId: 'expert', sources: 'workbench', purposes: 'chat',
       activity: 'manual', excludeArchived: 'true', rootConversationsOnly: 'true', search: 'term' });
@@ -101,9 +101,9 @@ describe('session manager Gateway requests', () => {
     expect(mock.request.mock.calls.map(([path]) =>
       Object.fromEntries(new URL(path, 'https://gateway.invalid').searchParams))).toEqual([
       { limit: '20', offset: '0', rootConversationsOnly: 'true', excludeArchived: 'true',
-        excludeAutomationRuns: 'true', projectId: 'proj-1', status: 'pinned', sortBy: 'updatedAt', sortOrder: 'desc', search: '' },
+        projectId: 'proj-1', status: 'pinned', sortBy: 'updatedAt', sortOrder: 'desc', search: '' },
       { limit: '20', offset: '1', rootConversationsOnly: 'true', excludeArchived: 'true',
-        excludeAutomationRuns: 'true', projectId: 'proj-1', status: 'pinned', sortBy: 'updatedAt', sortOrder: 'desc', search: '' },
+        projectId: 'proj-1', status: 'pinned', sortBy: 'updatedAt', sortOrder: 'desc', search: '' },
     ]);
   });
   it('rejects malformed pages before the list accesses row properties', async () => {

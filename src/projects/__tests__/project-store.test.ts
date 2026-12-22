@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -5,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { seedTestDatabase } from '../../../test/sqlite-fixture.js';
 
+import { saveChatSchedule } from '../../chat-schedules/repository.js';
 import {
   closeXopcDatabase,
   ensureSessionRecord,
@@ -427,5 +429,91 @@ describe('ProjectService', () => {
     expect(projects.get(project.id)).toBeNull();
     expect(new TaskRepository().get(created.model.task.id)).toBeDefined();
     expect(new TaskRepository().get(created.model.task.id)?.projectId).toBeUndefined();
+  });
+
+  it('filters sidebar projects for sidebarFilter=automation consistently with project previews', () => {
+    const emptyProject = projects.create({ name: 'Empty Project' });
+    const chatOnlyProject = projects.create({ name: 'Chat Only Project' });
+    const pinnedOnlyProject = projects.create({ name: 'Pinned Automation Only Project' });
+    const internalOnlyProject = projects.create({ name: 'Internal Memory Only Project' });
+    const runProject = projects.create({ name: 'Automation Run Project' });
+    const cronProject = projects.create({ name: 'Cron Project' });
+    const setupProject = projects.create({ name: 'Automation Setup Project' });
+    const scheduledProject = projects.create({ name: 'Scheduled Chat Project' });
+
+    ensureSessionRecord(randomUUID(), process.cwd(), {
+      agentId: 'main',
+      projectId: chatOnlyProject.id,
+      sourceChannel: 'webchat',
+    });
+    ensureSessionRecord(randomUUID(), process.cwd(), {
+      agentId: 'main',
+      projectId: pinnedOnlyProject.id,
+      status: 'pinned',
+      sourceChannel: 'automation',
+      customData: { origin: 'automation', automationId: 'pinned-job' },
+    });
+    ensureSessionRecord(randomUUID(), process.cwd(), {
+      agentId: 'main',
+      projectId: internalOnlyProject.id,
+      sourceChannel: 'automation',
+      customData: { origin: 'automation', automationId: 'system-memory-nightly', systemInternal: true },
+    });
+    ensureSessionRecord(randomUUID(), process.cwd(), {
+      agentId: 'main',
+      projectId: runProject.id,
+      sourceChannel: 'automation',
+      customData: { origin: 'automation', automationId: 'daily-brief' },
+    });
+    ensureSessionRecord(randomUUID(), process.cwd(), {
+      agentId: 'main',
+      projectId: cronProject.id,
+      sourceChannel: 'cron',
+      sessionType: 'cron',
+    });
+    ensureSessionRecord(randomUUID(), process.cwd(), {
+      agentId: 'main',
+      projectId: setupProject.id,
+      sourceChannel: 'webchat',
+      customData: { automationSetup: { automationId: 'weekly-sync' } },
+    });
+    const scheduledSession = ensureSessionRecord(randomUUID(), process.cwd(), {
+      agentId: 'main',
+      projectId: scheduledProject.id,
+      sourceChannel: 'webchat',
+    });
+    const now = Date.now();
+    saveChatSchedule({
+      id: 'cs_project_filter',
+      conversationId: scheduledSession.key,
+      transcriptId: scheduledSession.transcriptId!,
+      mode: 'direct',
+      status: 'active',
+      prompt: 'Check build status',
+      schedule: { kind: 'interval', everyMs: 60_000 },
+      busyPolicy: 'skip',
+      runCount: 0,
+      skipCount: 0,
+      consecutiveFailures: 0,
+      maxConsecutiveFailures: 3,
+      nextRunAtMs: now + 60_000,
+      createdAtMs: now,
+      updatedAtMs: now,
+    });
+
+    const filtered = projects.listWithSidebarSessions({
+      status: 'active',
+      sidebarFilter: 'automation',
+      limit: 20,
+    });
+    const filteredIds = filtered.items.map((project) => project.id).sort();
+    expect(filtered.total).toBe(4);
+    expect(filteredIds).toEqual(
+      [runProject.id, cronProject.id, setupProject.id, scheduledProject.id].sort(),
+    );
+    expect(filteredIds).not.toContain(emptyProject.id);
+    expect(filteredIds).not.toContain(chatOnlyProject.id);
+    expect(filteredIds).not.toContain(pinnedOnlyProject.id);
+    expect(filteredIds).not.toContain(internalOnlyProject.id);
   });
 });

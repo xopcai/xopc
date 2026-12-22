@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { buildGlobalSearchFtsQuery, buildTrigramSearchQuery } from '../storage/sqlite/fts.js';
+import { SESSION_IS_AUTOMATION_OR_SCHEDULED_SQL } from '../storage/sqlite/session-identity-sql.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import type {
   CreateProjectInput,
@@ -425,11 +426,18 @@ export class ProjectStore {
       sessionConditions.push(`(${clauses.join(' OR ')})`);
     }
 
-    // A new project must be visible before its first conversation is created.
+    // A new project must be visible before its first conversation is created,
+    // except when filtering specifically for automation/scheduled sessions.
+    const systemInternalExclusion = `NOT (s.source_channel = 'automation' AND (COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.systemInternal') END, 0) = 1 OR COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.automationId') END, '') LIKE 'system-memory-%'))`;
     const whereParts = [
       ...projectConditions,
-      ...(sessionConditions.length ? [`(s.conversation_id IS NULL OR (${sessionConditions.join(' AND ')}))`] : []),
+      ...(query.sidebarFilter === 'automation'
+        ? [`(s.conversation_id IS NOT NULL AND s.status NOT IN ('archived', 'pinned') AND ${systemInternalExclusion} AND ${SESSION_IS_AUTOMATION_OR_SCHEDULED_SQL}${sessionConditions.length ? ` AND ${sessionConditions.join(' AND ')}` : ''})`]
+        : sessionConditions.length ? [`(s.conversation_id IS NULL OR (${sessionConditions.join(' AND ')}))`] : []),
     ];
+    const joinSessionType = query.sidebarFilter === 'automation'
+      ? `s.session_type IN ('chat', 'cron')`
+      : `s.session_type = 'chat'`;
     const where = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';
     const limit = clampLimit(query.limit, 50);
     const offset = Math.max(0, Math.floor(query.offset ?? 0));
@@ -439,7 +447,7 @@ export class ProjectStore {
         `SELECT COUNT(DISTINCT p.project_id) AS total
          FROM projects p
          LEFT JOIN sessions s ON s.project_id = p.project_id
-           AND s.hidden_from_session_list = 0 AND s.session_type = 'chat'
+           AND s.hidden_from_session_list = 0 AND ${joinSessionType}
          ${where}`,
       )
       .get(...params) as { total: number }).total;
@@ -448,7 +456,7 @@ export class ProjectStore {
         `SELECT p.*
          FROM projects p
          LEFT JOIN sessions s ON s.project_id = p.project_id
-           AND s.hidden_from_session_list = 0 AND s.session_type = 'chat'
+           AND s.hidden_from_session_list = 0 AND ${joinSessionType}
          ${where}
          GROUP BY p.project_id
          ORDER BY

@@ -1,4 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
+import type { SidebarSessionFilter } from '@xopcai/gateway-contract';
 import {
   Check,
   ChevronRight,
@@ -13,13 +14,15 @@ import { cn } from '@/lib/cn';
 
 import type { SessionView, SidebarSortMode } from './sidebar-task-list-shared';
 
-type ExpandedSection = 'group' | 'sort' | null;
+type ExpandedSection = 'group' | 'sort' | 'filter' | null;
 
 export function SidebarDisplayOptionsMenu({
   view,
   onChangeView,
   sortMode,
   onChangeSortMode,
+  sidebarFilter,
+  onChangeSidebarFilter,
   archivedOnly,
   onChangeArchivedOnly,
   canToggleCollapseAll,
@@ -31,6 +34,8 @@ export function SidebarDisplayOptionsMenu({
   onChangeView: (next: SessionView) => void;
   sortMode: SidebarSortMode;
   onChangeSortMode: (next: SidebarSortMode) => void;
+  sidebarFilter: SidebarSessionFilter;
+  onChangeSidebarFilter: (next: SidebarSessionFilter) => void;
   archivedOnly: boolean;
   onChangeArchivedOnly: (next: boolean) => void;
   canToggleCollapseAll: boolean;
@@ -48,6 +53,12 @@ export function SidebarDisplayOptionsMenu({
 
   const groupLabel = view === 'projects' ? sb.displayOptionsGroupProject : sb.displayOptionsGroupRecent;
   const sortLabel = sortMode === 'recent' ? sb.displayOptionsSortRecent : sb.displayOptionsSortManual;
+  const filterLabel = sidebarFilter === 'chat'
+    ? sb.displayOptionsFilterChat
+    : sidebarFilter === 'automation'
+      ? sb.displayOptionsFilterAutomation
+      : sb.displayOptionsFilterAll;
+  const hasActiveFilter = archivedOnly || sidebarFilter !== 'all';
 
   return (
     <Popover.Root open={open} onOpenChange={handleOpenChange}>
@@ -57,7 +68,7 @@ export function SidebarDisplayOptionsMenu({
           className={cn(
             'flex size-6 shrink-0 items-center justify-center rounded-md transition-colors',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface-base',
-            archivedOnly
+            hasActiveFilter
               ? 'bg-accent-soft text-accent-fg hover:bg-accent-soft'
               : open
                 ? 'bg-surface-hover text-fg'
@@ -185,6 +196,58 @@ export function SidebarDisplayOptionsMenu({
                   </div>
                 ) : null}
               </>
+            ) : null}
+
+            <button
+              type="button"
+              className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-medium text-fg transition-colors hover:bg-surface-hover"
+              aria-expanded={expanded === 'filter'}
+              onClick={() => setExpanded((current) => (current === 'filter' ? null : 'filter'))}
+            >
+              <span>{sb.displayOptionsFilterBy}</span>
+              <span className="flex items-center gap-1 text-xs font-normal text-fg-subtle">
+                <span>{filterLabel}</span>
+                <ChevronRight
+                  className={cn(
+                    'size-3.5 transition-transform duration-150',
+                    expanded === 'filter' && 'rotate-90',
+                  )}
+                  strokeWidth={1.75}
+                  aria-hidden
+                />
+              </span>
+            </button>
+            {expanded === 'filter' ? (
+              <div className="mb-0.5 ml-2 flex flex-col gap-0.5 border-l border-edge-subtle pl-1.5">
+                {(
+                  [
+                    { value: 'all', label: sb.displayOptionsFilterAll },
+                    { value: 'chat', label: sb.displayOptionsFilterChat },
+                    { value: 'automation', label: sb.displayOptionsFilterAutomation },
+                  ] as const
+                ).map((option) => {
+                  const selected = sidebarFilter === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={selected}
+                      className={cn(
+                        'flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-surface-hover',
+                        selected ? 'font-medium text-fg' : 'text-fg-muted',
+                      )}
+                      onClick={() => {
+                        onChangeSidebarFilter(option.value);
+                        setExpanded(null);
+                      }}
+                    >
+                      <span>{option.label}</span>
+                      {selected ? <Check className="size-3.5 text-accent-fg" strokeWidth={2} aria-hidden /> : null}
+                    </button>
+                  );
+                })}
+              </div>
             ) : null}
 
             <div className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-fg">

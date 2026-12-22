@@ -5,8 +5,10 @@ import {
   formatCompactSidebarTime,
   groupSidebarRecentByPeriod,
   isSidebarProjectCollapsed,
+  matchesSidebarFilter,
   orderSidebarProjectGroups,
   parseSidebarCollapseState,
+  parseSidebarFilter,
   parseSidebarGroupBy,
   parseSidebarSortBy,
   resolveSidebarPinnedVisibility,
@@ -220,5 +222,22 @@ describe('sidebarPreferences', () => {
     const activeUnpinned = resolveSidebarProjectVisibility(group, new Set<string>(['pin-set']), 'reg-4', false);
     expect(activeUnpinned.hasActiveSession).toBe(true);
     expect(activeUnpinned.visibleSessions.map((item) => item.key)).toEqual(['reg-1', 'reg-2', 'reg-3', 'reg-4']);
+  });
+
+  it('parses sidebar filter and matches chats, automation runs, setup chats, and active schedules', () => {
+    expect(parseSidebarFilter(undefined)).toBe('all');
+    expect(parseSidebarFilter('bogus')).toBe('all');
+    expect(parseSidebarFilter('chat')).toBe('chat');
+    expect(parseSidebarFilter('automation')).toBe('automation');
+
+    const ordinary: XopcSessionItem = { ...makeSession('ordinary', '2026-12-07T12:00:00Z'), sourceChannel: 'webchat' };
+    const run: XopcSessionItem = { ...makeSession('run', '2026-12-07T12:00:00Z'), sourceChannel: 'automation', customData: { origin: 'automation' } };
+    const setup: XopcSessionItem = { ...makeSession('setup', '2026-12-07T12:00:00Z'), sourceChannel: 'webchat', customData: { automationSetup: { automationId: 'a1' } } };
+    const scheduled: XopcSessionItem = { ...makeSession('scheduled', '2026-12-07T12:00:00Z'), sourceChannel: 'webchat', activeSchedule: { id: 'cs_1', mode: 'watch' } };
+    const all = [ordinary, run, setup, scheduled];
+
+    expect(all.filter((s) => matchesSidebarFilter(s, 'all')).map((s) => s.key)).toEqual(['ordinary', 'run', 'setup', 'scheduled']);
+    expect(all.filter((s) => matchesSidebarFilter(s, 'chat')).map((s) => s.key)).toEqual(['ordinary', 'scheduled']);
+    expect(all.filter((s) => matchesSidebarFilter(s, 'automation')).map((s) => s.key)).toEqual(['run', 'setup', 'scheduled']);
   });
 });

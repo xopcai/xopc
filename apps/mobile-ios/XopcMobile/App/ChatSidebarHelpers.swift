@@ -9,6 +9,9 @@ struct SidebarConversationRowLabel: View {
     let selected: Bool
     let menuTarget: Bool
     let showsIndicator: Bool
+    var isAutomationRun = false
+    var isAutomationSetup = false
+    var activeScheduleMode: String?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -28,6 +31,23 @@ struct SidebarConversationRowLabel: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if let mode = activeScheduleMode {
+                Image(systemName: mode == "direct" ? "clock" : "eye")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.green)
+                    .accessibilityHidden(true)
+            }
+            if isAutomationSetup {
+                Image(systemName: "bolt")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(mobileTheme.secondary)
+                    .accessibilityHidden(true)
+            } else if isAutomationRun {
+                Image(systemName: "clock")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(mobileTheme.secondary)
+                    .accessibilityHidden(true)
+            }
             if !relativeTime.isEmpty {
                 Text(verbatim: relativeTime)
                     .font(.caption2.monospacedDigit())

@@ -1,5 +1,5 @@
-import type { SidebarTaskGroup } from '@xopcai/gateway-contract';
-import { isAutomationConfigurationSession, resolveSessionIdentity } from '@xopcai/gateway-contract';
+import type { SidebarSessionFilter, SidebarTaskGroup } from '@xopcai/gateway-contract';
+import { isAutomationConfigurationSession, matchesSidebarSessionFilter, resolveSessionIdentity } from '@xopcai/gateway-contract';
 import { createContext, useContext, useState, type ReactNode } from 'react';
 
 import { sidebarSectionLabelClass } from '@/components/shell/sidebar-create-section-header';
@@ -20,8 +20,11 @@ export const SidebarAgentsContext = createContext<{
   byId: new Map(),
 });
 
-export function isSidebarConversation(session: SessionMetadata): boolean {
-  return resolveSessionIdentity(session).source !== 'automation';
+export function isSidebarConversation(
+  session: SessionMetadata,
+  filter: SidebarSessionFilter = 'all',
+): boolean {
+  return matchesSidebarSessionFilter(session, filter);
 }
 
 export function canChangeSessionProject(session: SessionMetadata): boolean {
@@ -97,7 +100,25 @@ export type SidebarSortMode = (typeof SIDEBAR_SORT_MODES)[number];
 export const SESSION_VIEW_STORAGE_KEY = 'xopc-web-sidebar-session-view';
 export const SESSION_VIEW_ORDER_STORAGE_KEY = 'xopc-web-sidebar-session-view-order';
 export const SIDEBAR_SORT_MODE_STORAGE_KEY = 'xopc-web-sidebar-sort-mode-v1';
+export const SIDEBAR_FILTER_STORAGE_KEY = 'xopc-web-sidebar-session-filter-v1';
 export const COLLAPSED_PROJECTS_STORAGE_KEY_PREFIX = 'xopc-web-sidebar-collapsed-projects-v1';
+
+export function readSidebarFilter(): SidebarSessionFilter {
+  try {
+    const saved = globalThis.localStorage?.getItem(SIDEBAR_FILTER_STORAGE_KEY);
+    return saved === 'chat' || saved === 'automation' ? saved : 'all';
+  } catch {
+    return 'all';
+  }
+}
+
+export function writeSidebarFilter(filter: SidebarSessionFilter): void {
+  try {
+    globalThis.localStorage?.setItem(SIDEBAR_FILTER_STORAGE_KEY, filter);
+  } catch {
+    /* Optional preference; storage may be unavailable. */
+  }
+}
 
 export function readSidebarSortMode(): SidebarSortMode {
   try {

@@ -41,14 +41,15 @@ struct ChatSidebarView: View {
             ?? store.projectGroups.first(where: { $0.sessions.contains(where: { $0.id == selectedConversationID }) })?.id
     }
 
+    private var filteredRecentConversations: [ConversationSummary] {
+        recentConversations.filter { isVisible($0) && $0.matchesSidebarFilter(store.filter) }
+    }
     private var allVisibleConversations: [ConversationSummary] {
-        if store.archivedOnly {
-            return archivedRows
-        }
+        if store.archivedOnly { return archivedRows }
         if store.groupBy == .projects {
             return (store.pinnedSessions + store.projectGroups.flatMap(\.sessions) + store.inboxSessions).filter(isVisible)
         }
-        return recentConversations
+        return filteredRecentConversations
     }
 
     private var archivedRows: [ConversationSummary] {
@@ -64,6 +65,7 @@ struct ChatSidebarView: View {
             topBar
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
+                    SidebarActiveFilterChip(filter: store.filter) { store.setFilter(.all); onDisplayOptionsChanged() }
                     if store.archivedOnly {
                         archivedContent
                     } else if store.groupBy == .projects {
@@ -146,8 +148,8 @@ struct ChatSidebarView: View {
 
     @ViewBuilder
     private var recentContent: some View {
-        let pinned = recentConversations.filter { $0.status == "pinned" }
-        let unpinned = recentConversations.filter { $0.status != "pinned" }
+        let pinned = filteredRecentConversations.filter { $0.status == "pinned" }
+        let unpinned = filteredRecentConversations.filter { $0.status != "pinned" }
         if !pinned.isEmpty {
             pinnedSection(pinned)
         }
@@ -244,13 +246,13 @@ struct ChatSidebarView: View {
         } else if let nextOffset {
             row("加载更多", symbol: "chevron.down", action: onLoadMore)
                 .accessibilityIdentifier("chat-sidebar-load-more").onAppear(perform: onLoadMore).id(nextOffset)
-        } else if recentConversations.isEmpty {
+        } else if filteredRecentConversations.isEmpty {
             Text("暂无对话").font(.subheadline).foregroundStyle(mobileTheme.secondary).padding(.horizontal, 10).padding(.vertical, 12)
         }
     }
 
     private var displayOptionsTrigger: some View {
-        SidebarDisplayOptionsButton(isActiveFilter: store.archivedOnly, isOpen: displayOptionsOpen) {
+        SidebarDisplayOptionsButton(isActiveFilter: store.archivedOnly || store.filter != .all, isOpen: displayOptionsOpen) {
             displayOptionsOpen.toggle()
         }
         .anchorPreference(key: SidebarDisplayOptionsAnchor.self, value: .bounds) { displayOptionsOpen ? $0 : nil }
@@ -351,7 +353,10 @@ private extension ChatSidebarView {
         } label: {
             SidebarConversationRowLabel(
                 name: conversation.displayName, projectName: projectName, relativeTime: relativeTime,
-                selected: selected, menuTarget: menuTarget, showsIndicator: running || count > 0
+                selected: selected, menuTarget: menuTarget, showsIndicator: running || count > 0,
+                isAutomationRun: conversation.isAutomationRun,
+                isAutomationSetup: conversation.isAutomationSetup,
+                activeScheduleMode: conversation.activeSchedule?.mode
             )
         }
         .buttonStyle(SidebarConversationButtonStyle { openConversationMenu(conversation, haptic: true) })
@@ -371,18 +376,19 @@ private extension ChatSidebarView {
                     .onTapGesture { displayOptionsOpen = false }
                     .accessibilityHidden(true)
                 SidebarDisplayOptionsMenu(
-                    groupBy: store.groupBy, sortBy: store.sortBy, archivedOnly: store.archivedOnly,
+                    groupBy: store.groupBy, sortBy: store.sortBy, filter: store.filter, archivedOnly: store.archivedOnly,
                     canToggleCollapseAll: store.projectGroups.count > 1,
                     allProjectsCollapsed: store.allProjectsCollapsed(activeProjectID: activeProjectID),
                     onSelectGroupBy: { store.setGroupBy($0); onDisplayOptionsChanged() },
                     onSelectSortBy: { store.setSortBy($0) },
+                    onSelectFilter: { store.setFilter($0); onDisplayOptionsChanged() },
                     onToggleArchivedOnly: { store.setArchivedOnly($0); onDisplayOptionsChanged() },
                     onToggleCollapseAll: { store.toggleAllProjectsCollapsed(activeProjectID: activeProjectID) },
                     onDismiss: { displayOptionsOpen = false }
                 )
                 .position(
                     x: min(max(128, rect.maxX - 116), geometry.size.width - 124),
-                    y: min(rect.maxY + 104, geometry.size.height - 130)
+                    y: min(rect.maxY + 122, geometry.size.height - 150)
                 )
             }
         }

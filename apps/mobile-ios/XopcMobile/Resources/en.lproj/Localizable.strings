@@ -1194,6 +1194,8 @@
 
 "搜索自动化" = "Search automations";
 "清除筛选" = "Clear filters";
+"筛选：自动化" = "Filter: Automations";
+"筛选：对话" = "Filter: Chats";
 "你想安排什么？" = "What would you like to schedule?";
 "下次运行 · %@" = "Next run · %@";
 "高优先级" = "High priority";

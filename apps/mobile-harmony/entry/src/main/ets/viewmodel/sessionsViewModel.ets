@@ -1,3 +1,4 @@
+import { XopcSidebarSessionFilter } from '../common/sidebarPreferences';
 import { XopcSessionItem, XopcSessionHistoryScope, XopcSessionList, XopcSidebarTaskGroup } from '../model/chat';
 import { XopcChatRepository } from '../repository/chatRepository';
 import { gatewaySession } from '../service/gatewaySession';
@@ -21,6 +22,7 @@ export class XopcSessionsViewModel {
   @Trace undoId: string = '';
   private repository: XopcChatRepository = new XopcChatRepository();
   private scope: XopcSessionHistoryScope = {};
+  private sidebarFilter: XopcSidebarSessionFilter = 'all';
   private generation: number = 0;
   private offset: number = 0;
   private cursor?: string;
@@ -99,6 +101,18 @@ export class XopcSessionsViewModel {
     void this.load();
   }
 
+  setSidebarFilter(filter: XopcSidebarSessionFilter): void {
+    if (this.sidebarFilter === filter) return;
+    this.sidebarFilter = filter;
+    this.generation++;
+    this.offset = 0;
+    this.cursor = undefined;
+    this.hasMore = false;
+    this.loading = false;
+    this.loadingMore = false;
+    this.error = '';
+  }
+
   setSearch(text: string): void {
     if (this.busy) return;
     clearTimeout(this.searchTimer); this.generation++;
@@ -115,7 +129,7 @@ export class XopcSessionsViewModel {
     this.loading = !more; this.loadingMore = more; this.error = '';
     this.refreshing = !more && userRefresh;
     try {
-      if (this.sidebar && !this.hasSnapshot) {
+      if (this.sidebar && this.sidebarFilter === 'all' && !this.hasSnapshot) {
         const cached = await this.repository.restoreRecent().catch((): undefined => undefined);
         if (generation !== this.generation || !this.current()) return;
         if (cached) { this.items = cached.items; this.hasSnapshot = true; }
@@ -124,8 +138,13 @@ export class XopcSessionsViewModel {
       let pinnedPage: XopcSessionList | undefined;
       let nextOffset: number | null;
       if (this.sidebar) {
-        const recent = more ? await this.repository.recentPage(offset, cursor, excludedId)
-          : await this.repository.refreshRecent(excludedId);
+        const recent = more
+          ? (this.sidebarFilter === 'all'
+            ? await this.repository.recentPage(offset, cursor, excludedId)
+            : await this.repository.recentPage(offset, cursor, excludedId, this.sidebarFilter))
+          : (this.sidebarFilter === 'all'
+            ? await this.repository.refreshRecent(excludedId)
+            : await this.repository.refreshRecent(excludedId, this.sidebarFilter));
         page = recent;
         nextOffset = recent.nextOffset;
       } else {

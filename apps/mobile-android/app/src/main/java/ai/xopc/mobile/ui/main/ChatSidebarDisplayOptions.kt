@@ -41,6 +41,7 @@ internal fun SidebarDisplayOptionsButton(
     }
   }
   val label = stringResource(R.string.sidebar_display_options)
+  val hasActiveFilter = display.archivedOnly || display.filter != SidebarSessionFilter.All
 
   Box {
     IconButton(
@@ -53,7 +54,7 @@ internal fun SidebarDisplayOptionsButton(
         .clip(RoundedCornerShape(8.dp))
         .background(
           when {
-            display.archivedOnly -> scheme.primaryContainer
+            hasActiveFilter -> scheme.primaryContainer
             open -> scheme.secondaryContainer
             else -> Color.Transparent
           },
@@ -64,7 +65,7 @@ internal fun SidebarDisplayOptionsButton(
         painterResource(R.drawable.settings_sliders),
         contentDescription = label,
         modifier = Modifier.size(16.dp),
-        tint = if (display.archivedOnly) scheme.primary else scheme.onSurfaceVariant,
+        tint = if (hasActiveFilter) scheme.primary else scheme.onSurfaceVariant,
       )
     }
 
@@ -144,6 +145,50 @@ internal fun SidebarDisplayOptionsButton(
                 },
               )
             }
+          }
+        }
+
+        ExpandableOptionHeader(
+          title = stringResource(R.string.sidebar_filter_by),
+          value = stringResource(
+            when (display.filter) {
+              SidebarSessionFilter.All -> R.string.sidebar_filter_all
+              SidebarSessionFilter.Chat -> R.string.sidebar_filter_chat
+              SidebarSessionFilter.Automation -> R.string.sidebar_filter_automation
+            },
+          ),
+          expanded = expandedSection == "filter",
+          onClick = { expandedSection = if (expandedSection == "filter") null else "filter" },
+        )
+        if (expandedSection == "filter") {
+          Column(Modifier.padding(start = 14.dp, end = 6.dp)) {
+            OptionRadioRow(
+              title = stringResource(R.string.sidebar_filter_all),
+              selected = display.filter == SidebarSessionFilter.All,
+              tag = "chat-sidebar-filter-all",
+              onClick = {
+                actions.onSelectFilter(SidebarSessionFilter.All)
+                expandedSection = null
+              },
+            )
+            OptionRadioRow(
+              title = stringResource(R.string.sidebar_filter_chat),
+              selected = display.filter == SidebarSessionFilter.Chat,
+              tag = "chat-sidebar-filter-chat",
+              onClick = {
+                actions.onSelectFilter(SidebarSessionFilter.Chat)
+                expandedSection = null
+              },
+            )
+            OptionRadioRow(
+              title = stringResource(R.string.sidebar_filter_automation),
+              selected = display.filter == SidebarSessionFilter.Automation,
+              tag = "chat-sidebar-filter-automation",
+              onClick = {
+                actions.onSelectFilter(SidebarSessionFilter.Automation)
+                expandedSection = null
+              },
+            )
           }
         }
 

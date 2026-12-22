@@ -25,22 +25,70 @@ extension GatewayServing {
 }
 
 extension GatewayClient {
-    func fetchSidebarConversations(startOffset: Int, cursor: String? = nil, excluding: String? = nil) async throws -> RecentConversationPage {
-        if startOffset == 0 || cursor != nil, let page = try await fetchMobileConversations(
-            scope: .recent, cursor: cursor, sidebar: true, excluding: excluding
-        ) {
-            return RecentConversationPage(items: page.items, nextOffset: page.hasMore ? startOffset + page.items.count : nil,
-                                          nextCursor: page.nextCursor)
+    func fetchMobileConversations(
+        scope: ConversationHistoryScope,
+        cursor: String?,
+        sidebar: Bool,
+        excluding: String?,
+        sidebarFilter: SidebarSessionFilter
+    ) async throws -> ConversationPage? {
+        var query = conversationHistoryQuery(
+            search: "", offset: 0, scope: scope, pinnedOnly: false, sidebarFilter: sidebarFilter
+        )
+        query.append(URLQueryItem(name: "view", value: "mobile"))
+        if sidebar {
+            query.append(URLQueryItem(name: "sidebar", value: "true"))
         }
-        guard startOffset == 0 else { return try await fetchRecentConversations(startOffset: startOffset) }
-        async let recents = fetchRecentConversations()
+        if let cursor {
+            query.append(URLQueryItem(name: "cursor", value: cursor))
+        }
+        if let excluding {
+            query.append(URLQueryItem(name: "excludeConversationId", value: excluding))
+        }
+        let response: MobileConversationListResponse = try await request(path: "/api/sessions", queryItems: query)
+        guard response.view == "mobile" else {
+            if cursor != nil {
+                throw GatewayClientError.invalidResponse
+            }
+            return nil
+        }
+        guard response.hasMore == (response.nextCursor?.isEmpty == false),
+              !response.hasMore || !response.items.isEmpty, response.nextCursor != cursor || cursor == nil
+        else { throw GatewayClientError.invalidResponse }
+        return ConversationPage(items: response.items, total: response.items.count, hasMore: response.hasMore,
+                                childrenByConversationId: response.childrenByConversationId, nextCursor: response.nextCursor)
+    }
+
+    func fetchSidebarConversations(
+        startOffset: Int,
+        cursor: String? = nil,
+        excluding: String? = nil,
+        sidebarFilter: SidebarSessionFilter = .all
+    ) async throws -> RecentConversationPage {
+        if startOffset == 0 || cursor != nil, let page = try await fetchMobileConversations(
+            scope: .recent, cursor: cursor, sidebar: true, excluding: excluding, sidebarFilter: sidebarFilter
+        ) {
+            return RecentConversationPage(
+                items: page.items.filter { $0.matchesSidebarFilter(sidebarFilter) },
+                nextOffset: page.hasMore ? startOffset + page.items.count : nil,
+                nextCursor: page.nextCursor
+            )
+        }
+        guard startOffset == 0 else {
+            return try await fetchFilteredRecentConversations(startOffset: startOffset, sidebarFilter: sidebarFilter)
+        }
+        async let recents = fetchFilteredRecentConversations(sidebarFilter: sidebarFilter)
         var pinned: [ConversationSummary] = []
         var seen: Set<String> = []
         var offset = 0
         while true {
             try Task.checkCancellation()
-            let page = try await fetchPinnedConversationHistory(offset: offset, scope: .recent)
-            pinned += page.items.filter { $0.status == "pinned" && $0.isRecentSidebarCandidate && seen.insert($0.id).inserted }
+            let page = try await fetchConversationHistory(
+                search: "", offset: offset, scope: .recent, pinnedOnly: true, sidebarFilter: sidebarFilter
+            )
+            pinned += page.items.filter {
+                $0.status == "pinned" && $0.isRecentSidebarCandidate && $0.matchesSidebarFilter(sidebarFilter) && seen.insert($0.id).inserted
+            }
             guard page.hasMore, !page.items.isEmpty else { break }
             offset += page.items.count
         }
@@ -49,13 +97,36 @@ extension GatewayClient {
                                       nextOffset: recent.nextOffset)
     }
 
+    private func fetchFilteredRecentConversations(
+        startOffset: Int = 0, sidebarFilter: SidebarSessionFilter
+    ) async throws -> RecentConversationPage {
+        var recent: [ConversationSummary] = []
+        var seen: Set<String> = []
+        var offset = startOffset
+        repeat {
+            try Task.checkCancellation()
+            let page = try await fetchConversationHistory(
+                search: "", offset: offset, scope: .recent, pinnedOnly: false, sidebarFilter: sidebarFilter
+            )
+            recent.append(contentsOf: page.items.filter {
+                $0.isRecentSidebarCandidate && $0.matchesSidebarFilter(sidebarFilter) && seen.insert($0.id).inserted
+            })
+            offset += page.items.count
+            let more = page.hasMore && !page.items.isEmpty
+            if recent.count >= 7 || !more {
+                return RecentConversationPage(items: recent, nextOffset: more ? offset : nil)
+            }
+        } while true
+    }
+
     func fetchSidebarChatList(
         projectLimit: Int = 12,
         projectOffset: Int = 0,
         sessionPreviewLimit: Int = 5,
         inboxLimit: Int = 20,
         staleDays: Int = 60,
-        includeConversationID: String? = nil
+        includeConversationID: String? = nil,
+        sidebarFilter: SidebarSessionFilter = .all
     ) async throws -> SidebarChatListResponse {
         var query = [
             URLQueryItem(name: "projectLimit", value: String(projectLimit)),
@@ -68,20 +139,25 @@ extension GatewayClient {
         if let includeConversationID, !includeConversationID.isEmpty {
             query.append(URLQueryItem(name: "includeConversationId", value: includeConversationID))
         }
+        if sidebarFilter != .all {
+            query.append(URLQueryItem(name: "sidebarFilter", value: sidebarFilter.rawValue))
+        }
         return try await request(path: "/api/sidebar/chat-list", queryItems: query)
     }
 
-    func fetchArchivedConversations(offset: Int = 0, limit: Int = 20) async throws -> ConversationPage {
-        try await request(
-            path: "/api/sessions",
-            queryItems: [
-                URLQueryItem(name: "status", value: "archived"),
-                URLQueryItem(name: "limit", value: String(limit)),
-                URLQueryItem(name: "offset", value: String(offset)),
-                URLQueryItem(name: "rootConversationsOnly", value: "true"),
-                URLQueryItem(name: "excludeAutomationRuns", value: "true")
-            ]
-        )
+    func fetchArchivedConversations(
+        offset: Int = 0, limit: Int = 20, sidebarFilter: SidebarSessionFilter = .all
+    ) async throws -> ConversationPage {
+        var query = [
+            URLQueryItem(name: "status", value: "archived"),
+            URLQueryItem(name: "limit", value: String(limit)),
+            URLQueryItem(name: "offset", value: String(offset)),
+            URLQueryItem(name: "rootConversationsOnly", value: "true")
+        ]
+        if sidebarFilter != .all {
+            query.append(URLQueryItem(name: "sidebarFilter", value: sidebarFilter.rawValue))
+        }
+        return try await request(path: "/api/sessions", queryItems: query)
     }
 
     func ensureTaskConversation(taskID: String) async throws -> String {

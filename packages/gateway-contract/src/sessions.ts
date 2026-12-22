@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ChatScheduleModeSchema, type ChatScheduleMode } from './chat-schedules.js';
 import { transcriptIdSchema } from './conversation-identity.js';
-import type { SessionDiscoveryQuery } from './session-identity.js';
+import type { SessionDiscoveryQuery, SidebarSessionFilter } from './session-identity.js';
 
 export type SessionStatus = 'active' | 'idle' | 'archived' | 'pinned';
 
@@ -684,6 +684,7 @@ export function buildSessionListQueryString(query?: SessionListQuery): string {
   if (query.purposes?.length) params.set('purposes', query.purposes.join(','));
   if (query.activity) params.set('activity', query.activity);
   if (query.excludeAutomationRuns) params.set('excludeAutomationRuns', 'true');
+  if (query.sidebarFilter && query.sidebarFilter !== 'all') params.set('sidebarFilter', query.sidebarFilter);
   if (query.agentId) params.set('agentId', query.agentId);
   if (query.excludeArchived) params.set('excludeArchived', 'true');
   if (query.projectId) params.set('projectId', query.projectId);
@@ -765,6 +766,7 @@ export function buildSidebarChatListPath(query?: {
   inboxOffset?: number;
   staleDays?: number;
   includeConversationId?: string;
+  sidebarFilter?: SidebarSessionFilter;
 }): string {
   const params = new URLSearchParams();
   if (query?.projectLimit != null) params.set('projectLimit', String(query.projectLimit));
@@ -774,6 +776,7 @@ export function buildSidebarChatListPath(query?: {
   if (query?.inboxOffset != null) params.set('inboxOffset', String(query.inboxOffset));
   if (query?.staleDays != null) params.set('staleDays', String(query.staleDays));
   if (query?.includeConversationId) params.set('includeConversationId', query.includeConversationId);
+  if (query?.sidebarFilter && query.sidebarFilter !== 'all') params.set('sidebarFilter', query.sidebarFilter);
   const qs = params.toString();
   return `/api/sidebar/chat-list${qs ? `?${qs}` : ''}`;
 }
@@ -805,6 +808,7 @@ export function sessionListDedupeKey(query?: SessionListQuery): string {
     purposes: query.purposes,
     activity: query.activity,
     excludeAutomationRuns: query.excludeAutomationRuns,
+    sidebarFilter: query.sidebarFilter,
     agentId: query.agentId,
     excludeArchived: query.excludeArchived,
     projectId: query.projectId,

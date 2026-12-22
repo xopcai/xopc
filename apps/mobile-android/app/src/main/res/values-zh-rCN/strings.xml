@@ -338,6 +338,12 @@
     <string name="sidebar_sort_by">排序方式</string>
     <string name="sidebar_sort_manual">手动排序</string>
     <string name="sidebar_sort_recent">最近活动</string>
+    <string name="sidebar_filter_by">筛选</string>
+    <string name="sidebar_filter_all">全部</string>
+    <string name="sidebar_filter_chat">对话</string>
+    <string name="sidebar_filter_automation">自动化</string>
+    <string name="sidebar_filter_clear">清除筛选</string>
+    <string name="sidebar_filter_chip">筛选：%1$s</string>
     <string name="sidebar_archived_only">仅看已归档</string>
     <string name="sidebar_archived_empty">暂无已归档对话</string>
     <string name="sidebar_projects_heading">项目</string>

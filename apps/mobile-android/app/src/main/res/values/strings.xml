@@ -340,6 +340,12 @@
     <string name="sidebar_sort_by">Sort By</string>
     <string name="sidebar_sort_manual">Manual Order</string>
     <string name="sidebar_sort_recent">Recent Activity</string>
+    <string name="sidebar_filter_by">Filter</string>
+    <string name="sidebar_filter_all">All</string>
+    <string name="sidebar_filter_chat">Chats</string>
+    <string name="sidebar_filter_automation">Automations</string>
+    <string name="sidebar_filter_clear">Clear filter</string>
+    <string name="sidebar_filter_chip">Filter: %1$s</string>
     <string name="sidebar_archived_only">Archived Only</string>
     <string name="sidebar_archived_empty">No archived chats</string>
     <string name="sidebar_projects_heading">Projects</string>
