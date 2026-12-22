@@ -99,36 +99,6 @@ export interface EmbeddedBrowserControlBridge {
 const OAUTH_POPUP_HOST_PATTERN = /(?:^|\.)(?:accounts\.google\.com|accounts\.youtube\.com|login\.microsoftonline\.com|login\.live\.com|appleid\.apple\.com|auth0\.com|okta\.com|github\.com|gitlab\.com|slack\.com|feishu\.cn|larksuite\.com|dingtalk\.com|id\.atlassian\.com|notion\.so|linear\.app|figma\.com|vercel\.com|auth\.openai\.com|claude\.ai)$/i;
 const OAUTH_POPUP_PATH_PATTERN = /\/(?:oauth|oauth2|authorize|login|signin|sso|auth|saml|oidc)(?:\/|$|\?)/i;
 
-function isSafeLoopbackScreencastUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'ws:') return false;
-    if (parsed.hostname !== '127.0.0.1') return false;
-    const port = Number(parsed.port);
-    if (!Number.isInteger(port) || port < 1024 || port > 65535) return false;
-    if (parsed.pathname !== '/') return false;
-    const token = parsed.searchParams.get('token');
-    return Boolean(token && token.length >= 16);
-  } catch {
-    return false;
-  }
-}
-
-function isSafeLoopbackPublisherUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'http:') return false;
-    if (parsed.hostname !== '127.0.0.1') return false;
-    const port = Number(parsed.port);
-    if (!Number.isInteger(port) || port < 1024 || port > 65535) return false;
-    if (parsed.pathname !== '/') return false;
-    const token = parsed.searchParams.get('token');
-    return Boolean(token && token.length >= 16);
-  } catch {
-    return false;
-  }
-}
-
 function shouldAllowControlledAuthPopup(details: Electron.HandlerDetails, safeUrl: string): boolean {
   const features = (details.features ?? '').toLowerCase();
   const hasPopupDimensions = /\b(?:width|height|popup)\s*=/.test(features);
@@ -191,8 +161,6 @@ export class EmbeddedBrowserHost {
     reason?: string;
   }>();
   private readonly activePickers = new Map<string, () => void>();
-  private readonly publisherWindows = new Map<string, { sessionId: string; window: BrowserWindow }>();
-  private readonly screencastStreams = new Map<string, { sessionId: string; stop: () => Promise<void> }>();
   private readonly profileStore?: EmbeddedBrowserProfileStore;
   private readonly siteLogins?: SiteLoginStore;
   readonly handoff: SiteSessionHandoffManager;
@@ -1237,8 +1205,6 @@ export class EmbeddedBrowserHost {
 
       if (request.op === 'closeSession') {
         await this.managedCdpBridge.closeSession(request.sessionId);
-        this.closePublisherWindowsForSession(request.sessionId);
-        await this.stopScreencastStreamsForSession(request.sessionId);
         const session = this.managedSessions.get(request.sessionId);
         if (session) {
           session.status = 'idle';
@@ -1260,84 +1226,6 @@ export class EmbeddedBrowserHost {
           this.managedSessions.delete(request.sessionId);
         }
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
-      }
-
-      if (request.op === 'openPublisherPage') {
-        if (!isSafeLoopbackPublisherUrl(request.url)) {
-          return {
-            version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
-            ok: false,
-            error: { code: 'INVALID_PUBLISHER_URL', message: 'Publisher URL must be a token-authenticated 127.0.0.1 loopback page.' },
-          };
-        }
-        this.closePublisherWindow(request.publisherId);
-        const allowedOrigin = new URL(request.url).origin;
-        const pubWin = new BrowserWindow({
-          show: false,
-          width: 390,
-          height: 844,
-          paintWhenInitiallyHidden: true,
-          webPreferences: {
-            nodeIntegration: false,
-            contextIsolation: true,
-            sandbox: true,
-            backgroundThrottling: false,
-            partition: `ephemeral-webrtc-pub-${request.publisherId}`,
-          },
-        });
-        pubWin.webContents.setAudioMuted(true);
-        pubWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-        pubWin.webContents.on('will-navigate', (event, navUrl) => {
-          if (!isSafeLoopbackPublisherUrl(navUrl)) event.preventDefault();
-        });
-        pubWin.webContents.session.setPermissionCheckHandler((_wc, permission, requestingOrigin) => (
-          permission === 'media' && requestingOrigin === allowedOrigin
-        ));
-        pubWin.webContents.session.setPermissionRequestHandler((_wc, permission, callback, details) => {
-          const origin = details.requestingUrl ? (() => { try { return new URL(details.requestingUrl).origin; } catch { return ''; } })() : '';
-          callback(permission === 'media' && origin === allowedOrigin);
-        });
-        this.publisherWindows.set(request.publisherId, { sessionId: request.sessionId, window: pubWin });
-        pubWin.on('closed', () => {
-          const current = this.publisherWindows.get(request.publisherId);
-          if (current?.window === pubWin) this.publisherWindows.delete(request.publisherId);
-        });
-        await pubWin.loadURL(request.url);
-        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
-      }
-
-      if (request.op === 'closePublisherPage') {
-        this.closePublisherWindow(request.publisherId);
-        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
-      }
-
-      if (request.op === 'stopScreencast') {
-        await this.stopScreencastStream(request.streamId);
-        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
-      }
-
-      if (request.op === 'startScreencast') {
-        if (!isSafeLoopbackScreencastUrl(request.url) || typeof WebSocket !== 'function') {
-          return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, screencastStarted: false };
-        }
-        const { session, tab } = this.ensureManagedSessionTab(request.sessionId);
-        await this.stopScreencastStream(request.streamId);
-        try {
-          const started = await this.openNativeScreencastStream(request.streamId, session, tab, {
-            url: request.url,
-            maxWidth: request.maxWidth,
-            maxHeight: request.maxHeight,
-            quality: request.quality,
-          });
-          return {
-            version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
-            ok: true,
-            screencastStarted: started,
-            tabs: this.buildManagedTabList(session),
-          };
-        } catch {
-          return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, screencastStarted: false };
-        }
       }
 
       if (request.op === 'setStatus') {
@@ -1375,81 +1263,6 @@ export class EmbeddedBrowserHost {
           }
         }
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
-      }
-
-      const { session, tab } = this.ensureManagedSessionTab(
-        request.sessionId,
-        request.op === 'action' ? request.conversationId : undefined,
-      );
-
-      if (request.op === 'captureFrame') {
-        const frame = await this.managedExecutor.captureFrame(tab.contents, {
-          includeFocus: request.includeFocus === true,
-          bounds: tab.lastPresentedBounds ?? (typeof tab.view.getBounds === 'function' ? tab.view.getBounds() : undefined),
-        });
-        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, frame, tabs: this.buildManagedTabList(session) };
-      }
-
-      if (request.op === 'setViewportPreset') {
-        const viewport = await this.managedExecutor.setViewportPreset(tab.contents, request.preset);
-        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, viewport };
-      }
-
-      if (request.op === 'dispatchInput') {
-        if (request.event.kind === 'tab') {
-          const action = String(request.event.action ?? '');
-          const tabId = typeof request.event.tabId === 'string' ? request.event.tabId : undefined;
-          const rawUrl = typeof request.event.url === 'string' ? request.event.url : undefined;
-          if (action === 'create') {
-            const newWorkspaceTabId = `managed-browser:${session.conversationId}:${randomUUID().slice(0, 6)}`;
-            const identity = this.identity || this.options.resolveVerifiedGatewayId?.() || 'managed-desktop';
-            const created = this.ensure({ workspaceTabId: newWorkspaceTabId, scope: session.conversationId, identity });
-            const newTab = this.entry(created.id);
-            session.tabIds.push(newTab.state.id);
-            session.activeTabId = newTab.state.id;
-            newTab.state.managed = { sessionId: session.sessionId, conversationId: session.conversationId, status: session.status };
-            this.emit({ kind: 'open-managed-tab', workspaceTabId: newWorkspaceTabId, scope: session.conversationId, title: 'Browser', url: rawUrl });
-            if (rawUrl) {
-              try {
-                const safeUrl = browserHttpUrl(rawUrl);
-                newTab.requested = safeUrl;
-                void newTab.contents.loadURL(safeUrl).catch(() => {});
-              } catch { /* ignore invalid url */ }
-            }
-          } else if (action === 'activate' && tabId && session.tabIds.includes(tabId) && this.tabs.has(tabId)) {
-            session.activeTabId = tabId;
-            const switched = this.tabs.get(tabId)!;
-            this.emit({ kind: 'open-managed-tab', workspaceTabId: switched.state.workspaceTabId, scope: session.conversationId, title: switched.state.title, url: switched.state.url });
-          } else if (action === 'close' && tabId && session.tabIds.length > 1) {
-            const targetTab = this.tabs.get(tabId);
-            if (targetTab && !targetTab.contents.isDestroyed()) targetTab.contents.close();
-            session.tabIds = session.tabIds.filter((id) => id !== tabId);
-            if (session.activeTabId === tabId && session.tabIds.length > 0) {
-              session.activeTabId = session.tabIds[0]!;
-            }
-          }
-          return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, tabs: this.buildManagedTabList(session) };
-        }
-        if (request.event.kind === 'navigate' && request.event.action === 'goto' && typeof request.event.url === 'string') {
-          try {
-            const safeUrl = browserHttpUrl(request.event.url);
-            tab.requested = safeUrl;
-            this.update(tab, { error: undefined, notice: undefined, crashed: false, url: safeUrl });
-            await tab.contents.loadURL(safeUrl).catch(() => {});
-          } catch { /* reject unsupported protocol silently */ }
-          return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, tabs: this.buildManagedTabList(session) };
-        }
-        tab.programmaticInputDepth += 1;
-        try {
-          await this.managedExecutor.dispatchInteractiveInput(
-            tab.contents,
-            request.event,
-            tab.lastPresentedBounds ?? (typeof tab.view.getBounds === 'function' ? tab.view.getBounds() : undefined),
-          );
-        } finally {
-          tab.programmaticInputDepth = Math.max(0, tab.programmaticInputDepth - 1);
-        }
-        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, tabs: this.buildManagedTabList(session) };
       }
 
       return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: false, error: { code: 'INVALID_INPUT', message: 'Unsupported managed browser operation' } };
@@ -1500,108 +1313,6 @@ export class EmbeddedBrowserHost {
       return filled === true ? { ok: true, saved: true } : { ok: false, saved: true, error: 'Open the site’s supported sign-in form and try again.' };
     } catch {
       return { ok: false, error: 'The saved login operation could not be completed.' };
-    }
-  }
-
-  private async openNativeScreencastStream(
-    streamId: string,
-    session: { sessionId: string; activeTabId: string; tabIds: string[] },
-    initialTab: Entry,
-    opts: { url: string; maxWidth?: number; maxHeight?: number; quality?: number },
-  ): Promise<boolean> {
-    const ws = new WebSocket(opts.url);
-    let stopped = false;
-    let stopCdp: (() => Promise<void>) | undefined;
-    let lastMetaJson = '';
-
-    const sendFrame = (frame: { bytes: Uint8Array; width: number; height: number; url: string; title: string }) => {
-      if (stopped || ws.readyState !== WebSocket.OPEN) return;
-      const meta = JSON.stringify({
-        type: 'meta',
-        url: frame.url,
-        title: frame.title,
-        tabs: this.buildManagedTabList(session),
-      });
-      if (meta !== lastMetaJson) {
-        lastMetaJson = meta;
-        try { ws.send(meta); } catch { /* ignore */ }
-      }
-      const packet = Buffer.allocUnsafe(4 + frame.bytes.byteLength);
-      packet.writeUInt16BE(Math.max(1, Math.min(65535, Math.round(frame.width))), 0);
-      packet.writeUInt16BE(Math.max(1, Math.min(65535, Math.round(frame.height))), 2);
-      packet.set(frame.bytes, 4);
-      try { ws.send(packet); } catch { /* ignore */ }
-    };
-
-    const cleanup = async () => {
-      if (stopped) return;
-      stopped = true;
-      this.screencastStreams.delete(streamId);
-      const stop = stopCdp;
-      stopCdp = undefined;
-      await stop?.().catch(() => {});
-      try {
-        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-          ws.close();
-        }
-      } catch { /* ignore */ }
-    };
-
-    const opened = await new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(false), 1500);
-      ws.addEventListener('open', () => { clearTimeout(timer); resolve(true); }, { once: true });
-      ws.addEventListener('error', () => { clearTimeout(timer); resolve(false); }, { once: true });
-      ws.addEventListener('close', () => { clearTimeout(timer); resolve(false); }, { once: true });
-    });
-    if (!opened) {
-      await cleanup();
-      return false;
-    }
-
-    ws.addEventListener('close', () => { void cleanup(); }, { once: true });
-    ws.addEventListener('error', () => { void cleanup(); }, { once: true });
-
-    try {
-      stopCdp = await this.managedExecutor.startNativeScreencast(
-        initialTab.contents,
-        { maxWidth: opts.maxWidth, maxHeight: opts.maxHeight, quality: opts.quality },
-        sendFrame,
-      );
-    } catch {
-      await cleanup();
-      return false;
-    }
-
-    this.screencastStreams.set(streamId, { sessionId: session.sessionId, stop: cleanup });
-    return true;
-  }
-
-  private async stopScreencastStream(streamId: string): Promise<void> {
-    const entry = this.screencastStreams.get(streamId);
-    if (!entry) return;
-    this.screencastStreams.delete(streamId);
-    await entry.stop().catch(() => {});
-  }
-
-  private async stopScreencastStreamsForSession(sessionId: string): Promise<void> {
-    const matches = [...this.screencastStreams.entries()].filter(([, entry]) => entry.sessionId === sessionId);
-    await Promise.allSettled(matches.map(([streamId]) => this.stopScreencastStream(streamId)));
-  }
-
-  private closePublisherWindow(publisherId: string): void {
-    const entry = this.publisherWindows.get(publisherId);
-    if (!entry) return;
-    this.publisherWindows.delete(publisherId);
-    if (!entry.window.isDestroyed()) {
-      entry.window.destroy();
-    }
-  }
-
-  private closePublisherWindowsForSession(sessionId: string): void {
-    for (const [publisherId, entry] of [...this.publisherWindows.entries()]) {
-      if (entry.sessionId === sessionId) {
-        this.closePublisherWindow(publisherId);
-      }
     }
   }
 
@@ -1810,12 +1521,6 @@ export class EmbeddedBrowserHost {
   dispose() {
     for (const cancel of [...this.activePickers.values()]) cancel();
     this.activePickers.clear();
-    for (const publisherId of [...this.publisherWindows.keys()]) {
-      this.closePublisherWindow(publisherId);
-    }
-    for (const streamId of [...this.screencastStreams.keys()]) {
-      void this.stopScreencastStream(streamId);
-    }
     void this.managedCdpBridge.closeAll();
     this.managedSessions.clear();
     this.revokeAllGrants('host_disposed');

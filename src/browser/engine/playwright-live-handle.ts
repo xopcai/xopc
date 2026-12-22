@@ -33,6 +33,11 @@ export interface PlaywrightLiveHandleDelegates {
     ice: BrowserPreviewIce,
     callbacks: ManagedWebRtcPublisherCallbacks,
   ) => Promise<ManagedWebRtcPublisherSession | undefined>;
+  /** Optional screencast encoding overrides (e.g. lower rate/quality for extension relay). */
+  screencastOptions?: {
+    quality?: number;
+    everyNthFrame?: number;
+  };
   /** Optional Electron HKDF sealed credential fill bridge. */
   fillCredentials?: (
     origin: string,
@@ -157,10 +162,10 @@ export class PlaywrightLiveHandle implements ManagedBrowserLiveHandle {
     const vp = this.getViewport();
     await cdp.send('Page.startScreencast', {
       format: 'jpeg',
-      quality: 70,
+      quality: this.delegates.screencastOptions?.quality ?? 70,
       maxWidth: vp.width,
       maxHeight: vp.height,
-      everyNthFrame: 1,
+      everyNthFrame: this.delegates.screencastOptions?.everyNthFrame ?? 1,
     });
 
     return async () => {

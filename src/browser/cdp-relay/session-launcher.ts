@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import {
@@ -13,10 +13,31 @@ import {
 
 import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
+import { writeTextAtomic } from '../../infra/write-file-atomic.js';
+import { createLogger } from '../../utils/logger.js';
+import { resolveBrowserProfilePath, useBrowserProfile } from '../profile-storage.js';
 import { findSystemChromiumExecutable, loadPlaywrightCoreModule } from '../providers/playwright-doctor.js';
 import { sealDesktopFill } from '../vault/desktop-fill.js';
 import { ExtensionCdpBackend } from './extension-cdp-backend.js';
 import { VirtualCdpServer, type CdpAttachedTabConstraint } from './virtual-cdp-server.js';
+
+const log = createLogger('BrowserSessionLauncher');
+
+function loadReadableStorageStatePath(profilePath: string | undefined): string | undefined {
+  if (!profilePath || !existsSync(profilePath)) return undefined;
+  try {
+    const parsed = JSON.parse(readFileSync(profilePath, 'utf-8')) as unknown;
+    if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { cookies?: unknown }).cookies)) {
+      return profilePath;
+    }
+    log.warn({ path: profilePath }, 'Ignoring browser profile storageState with invalid structure');
+    return undefined;
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    log.warn({ path: profilePath, errorMessage }, `Ignoring unreadable browser profile storageState: ${errorMessage}`);
+    return undefined;
+  }
+}
 
 export type UnifiedBrowserBackendKind =
   | 'playwright'
@@ -267,27 +288,58 @@ export async function launchUnifiedPlaywrightSession(
     : await findSystemChromiumExecutable();
   const headless = config.driver.kind === 'playwright' ? config.driver.headless : true;
 
-  const browser = await chromium.launch({
-    headless,
-    ...(executablePath ? { executablePath } : {}),
-  });
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 800 },
-    ...(config.environment.locale !== 'auto' ? { locale: config.environment.locale } : {}),
-    ...(config.environment.timezoneId !== 'auto' ? { timezoneId: config.environment.timezoneId } : {}),
-  });
-  const initialPage = await context.newPage();
+  const profilePath = resolveBrowserProfilePath(config);
+  const storageStatePath = loadReadableStorageStatePath(profilePath);
+  const releaseProfile = profilePath ? useBrowserProfile(profilePath) : undefined;
+  let browser: Browser | undefined;
+  let context: BrowserContext | undefined;
+  try {
+    browser = await chromium.launch({
+      headless,
+      ...(executablePath ? { executablePath } : {}),
+    });
+    context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      ...(storageStatePath ? { storageState: storageStatePath } : {}),
+      ...(config.environment.locale !== 'auto' ? { locale: config.environment.locale } : {}),
+      ...(config.environment.timezoneId !== 'auto' ? { timezoneId: config.environment.timezoneId } : {}),
+    });
+    const initialPage = await context.newPage();
+    const activeBrowser = browser;
+    const activeContext = context;
+    let released = false;
+    const releaseOnce = () => {
+      if (released) return;
+      released = true;
+      releaseProfile?.();
+    };
 
-  return {
-    sessionId,
-    backendKind: 'playwright',
-    driverKind: 'playwright',
-    browser,
-    context,
-    initialPage,
-    close: async () => {
-      await context.close().catch(() => {});
-      await browser.close().catch(() => {});
-    },
-  };
+    return {
+      sessionId,
+      backendKind: 'playwright',
+      driverKind: 'playwright',
+      browser: activeBrowser,
+      context: activeContext,
+      initialPage,
+      close: async () => {
+        try {
+          if (profilePath) {
+            const state = await activeContext.storageState().catch(() => undefined);
+            if (state) {
+              await writeTextAtomic(profilePath, JSON.stringify(state), { ensureDirMode: 0o700 }).catch(() => {});
+            }
+          }
+          await activeContext.close().catch(() => {});
+          await activeBrowser.close().catch(() => {});
+        } finally {
+          releaseOnce();
+        }
+      },
+    };
+  } catch (err) {
+    await context?.close().catch(() => {});
+    await browser?.close().catch(() => {});
+    releaseProfile?.();
+    throw err;
+  }
 }

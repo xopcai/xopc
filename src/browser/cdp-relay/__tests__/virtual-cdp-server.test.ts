@@ -51,6 +51,7 @@ async function createTabScopedBackend() {
   const hostContext = await hostBrowser.newContext({ viewport: { width: 1280, height: 800 } });
   const tabs = new Map<string, { page: Page; cdp: CDPSession }>();
   const listeners = new Set<(event: CdpRelayEvent) => void>();
+  const tabClosedListeners = new Set<(tabId: string) => void>();
   let nextId = 1;
 
   const attachTab = async (url?: string): Promise<string> => {
@@ -106,11 +107,18 @@ async function createTabScopedBackend() {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
+    onTabClosed(listener) {
+      tabClosedListeners.add(listener);
+      return () => { tabClosedListeners.delete(listener); };
+    },
   };
 
   return {
     firstTabId,
     backend,
+    emitTabClosed: (tabId: string) => {
+      for (const listener of tabClosedListeners) listener(tabId);
+    },
     cleanup: async () => {
       for (const { cdp } of tabs.values()) {
         await cdp.detach().catch(() => {});
@@ -177,6 +185,26 @@ describe('VirtualCdpServer (Playwright connectOverCDP over tab-scoped CDP)', () 
       // Clicking (Input.*) is blocked on read-only attached tab.
       await expect(page.mouse.click(10, 10)).rejects.toThrow(/read-only/i);
       expect(await page.locator('#out').innerText()).toBe('none');
+    } finally {
+      await clientBrowser?.close().catch(() => {});
+      await relay.close();
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
+  it('propagates backend onTabClosed notifications to Playwright page close events', async () => {
+    const fixture = await createTabScopedBackend();
+    const relay = new VirtualCdpServer(fixture.backend);
+    let clientBrowser: Browser | null = null;
+    try {
+      const wsUrl = await relay.start();
+      clientBrowser = await chromium.connectOverCDP(wsUrl);
+      const page = clientBrowser.contexts()[0]!.pages()[0]!;
+      const closedPromise = new Promise<void>((resolve) => page.once('close', () => resolve()));
+
+      fixture.emitTabClosed(fixture.firstTabId);
+      await closedPromise;
+      expect(page.isClosed()).toBe(true);
     } finally {
       await clientBrowser?.close().catch(() => {});
       await relay.close();

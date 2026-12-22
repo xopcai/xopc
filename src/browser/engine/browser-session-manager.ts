@@ -55,6 +55,8 @@ export interface BrowserSessionManagerOptions {
   allowedUploadRoots?: () => string[];
   navigationOrigin?: string;
   desktopFillSecret?: string;
+  /** Optional override for idle-session reaper sweep cadence (primarily for tests). */
+  idleSweepIntervalMs?: number;
   requestApproval?: (conversationId: string, approval: BrowserActionApproval) => Promise<boolean>;
   requestCrossDomainApproval?: (conversationId: string, fromOrigin: string, toUrl: string) => Promise<boolean>;
 }
@@ -85,6 +87,7 @@ export class BrowserSessionManager {
   readonly hostFacts = new BrowserHostFactsLedger();
   readonly supportsUserTakeover = true;
   private readonly uploadStaging: BrowserUploadStaging;
+  private idleSweepTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly options: BrowserSessionManagerOptions) {
     this.uploadStaging = new BrowserUploadStaging(join(resolveStateDir(), 'browser-staging'));
@@ -240,6 +243,7 @@ export class BrowserSessionManager {
     try {
       outcome = await runPromise;
     } finally {
+      active.lastUsedAt = Date.now();
       params.signal?.removeEventListener('abort', onCallerAbort);
       if (active.inflight === runPromise) active.inflight = undefined;
       if (active.activeAbort === runAbort) active.activeAbort = undefined;
@@ -279,6 +283,9 @@ export class BrowserSessionManager {
     const active = this.sessions.get(conversationId);
     if (!active) return;
     this.sessions.delete(conversationId);
+    if (this.sessions.size === 0) {
+      this.stopIdleReaper();
+    }
     active.controller.markClosed();
     active.engine.clearState();
     this.uploadStaging.clearTaskUploads(conversationId);
@@ -287,8 +294,61 @@ export class BrowserSessionManager {
     await active.unified.close().catch(() => {});
   }
 
+  /** Reap idle browser sessions exceeding `config.limits.sessionTimeoutMs`. */
+  async reapIdleSessions(now = Date.now()): Promise<string[]> {
+    let timeoutMs = 900_000;
+    try {
+      const configured = this.options.getConfig().limits?.sessionTimeoutMs;
+      if (typeof configured === 'number' && Number.isFinite(configured) && configured > 0) {
+        timeoutMs = configured;
+      }
+    } catch {
+      // Fallback to default timeout if config is temporarily unavailable.
+    }
+
+    const expired: string[] = [];
+    for (const [conversationId, entry] of this.sessions.entries()) {
+      if (entry.pinned || entry.humanControlled || entry.inflight) continue;
+      if (now - entry.lastUsedAt >= timeoutMs) {
+        expired.push(conversationId);
+      }
+    }
+    if (expired.length > 0) {
+      await Promise.all(expired.map((id) => this.closeTaskSession(id)));
+    }
+    return expired;
+  }
+
   async shutdown(): Promise<void> {
+    this.stopIdleReaper();
     await Promise.all([...this.sessions.keys()].map((id) => this.closeTaskSession(id)));
+  }
+
+  private ensureIdleReaper(): void {
+    if (this.idleSweepTimer) return;
+    let intervalMs = this.options.idleSweepIntervalMs;
+    if (intervalMs === undefined) {
+      let timeoutMs = 900_000;
+      try {
+        const configured = this.options.getConfig().limits?.sessionTimeoutMs;
+        if (typeof configured === 'number' && Number.isFinite(configured) && configured > 0) {
+          timeoutMs = configured;
+        }
+      } catch {
+        // Use default cadence.
+      }
+      intervalMs = Math.min(30_000, Math.max(5_000, Math.floor(timeoutMs / 4)));
+    }
+    this.idleSweepTimer = setInterval(() => {
+      void this.reapIdleSessions();
+    }, intervalMs);
+    this.idleSweepTimer.unref?.();
+  }
+
+  private stopIdleReaper(): void {
+    if (!this.idleSweepTimer) return;
+    clearInterval(this.idleSweepTimer);
+    this.idleSweepTimer = null;
   }
 
   private async ensureSession(
@@ -347,6 +407,9 @@ export class BrowserSessionManager {
       createWebRtcPublisher: unified.backendKind === 'playwright'
         ? (ice, callbacks) => createChromiumWebRtcPublisher(unified.browser, ice, callbacks)
         : undefined,
+      screencastOptions: unified.driverKind === 'extension'
+        ? { quality: 55, everyNthFrame: 2 }
+        : undefined,
       fillCredentials: unified.fillCredentials,
       fillTotpCode: unified.fillTotpCode,
     });
@@ -391,6 +454,7 @@ export class BrowserSessionManager {
       controlEpoch: 0,
     };
     this.sessions.set(conversationId, entry);
+    this.ensureIdleReaper();
 
     this.options.liveSink?.setSource(conversationId, {
       browserSessionId: sessionId,

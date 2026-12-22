@@ -11,7 +11,7 @@ import {
   embeddedBrowserRevokeSigningPayload,
   embeddedBrowserTakeoverSigningPayload,
 } from './embedded.js';
-import { buildEmbeddedDomScript, redactBrowserUrl } from './observe-script.js';
+import { redactBrowserUrl } from './url-redact.js';
 
 describe('embedded browser contract', () => {
   it('accepts managed tab, screencast, and cdpEndpoint replies under the Gateway output schema', () => {
@@ -113,12 +113,5 @@ describe('embedded browser contract', () => {
 
     const longHash = redactBrowserUrl('https://example.com/#eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9_longtoken');
     expect(longHash).toBe('https://example.com/#[REDACTED]');
-  });
-
-  it('serializes self-contained isolated-world script string', () => {
-    const script = buildEmbeddedDomScript({ op: 'observe', maxNodes: 50 });
-    expect(script).toContain('"op":"observe"');
-    expect(script).toContain('"maxNodes":50');
-    expect(script.startsWith('(')).toBe(true);
   });
 });

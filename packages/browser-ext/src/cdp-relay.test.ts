@@ -5,7 +5,8 @@ const cdpMocks = vi.hoisted(() => ({
   detach: vi.fn(async () => {}),
   assertTabControl: vi.fn(async () => {}),
   sendCommand: vi.fn(async () => ({ frameTree: { frame: { id: 'F1' } } })),
-  onTabCdpEvent: vi.fn(() => () => {}),
+  sendCommandIfAttached: vi.fn(async () => undefined),
+  onTabCdpEvent: vi.fn((_tabId: number, _handler: (m: string, p: unknown) => void) => () => {}),
   isDebuggableUrl: vi.fn((url?: string) => !url || url.startsWith('http')),
 }));
 
@@ -68,6 +69,58 @@ describe('Chrome Extension CDP Relay', () => {
     if (polled.ok) {
       expect(polled.data.events).toEqual([
         { tabId: '10', method: 'Page.loadEventFired', params: { timestamp: 123 } },
+      ]);
+    }
+  });
+
+  it('coalesces Page.screencastFrame per tab, acks superseded frames, and propagates tab close', async () => {
+    let emitCdpEvent: ((method: string, params: unknown) => void) | undefined;
+    let onTabRemoved: ((tabId: number) => void) | undefined;
+    cdpMocks.onTabCdpEvent.mockImplementation((_tabId: number, handler: (m: string, p: unknown) => void) => {
+      emitCdpEvent = handler;
+      return () => {};
+    });
+    (globalThis as unknown as { chrome: { tabs: { onRemoved: { addListener: (fn: (id: number) => void) => void } } } }).chrome.tabs.onRemoved = {
+      addListener: (fn: (id: number) => void) => { onTabRemoved = fn; },
+    };
+
+    await executeExtensionRelayInput({
+      action: 'cdp_relay',
+      op: 'send_command',
+      tabId: '10',
+      method: 'Page.enable',
+      params: {},
+    });
+
+    emitCdpEvent?.('Page.screencastFrame', { sessionId: 1, data: 'frame-1' });
+    emitCdpEvent?.('Page.frameNavigated', { frame: { url: 'https://example.com/a' } });
+    emitCdpEvent?.('Page.screencastFrame', { sessionId: 2, data: 'frame-2' });
+
+    expect(cdpMocks.sendCommandIfAttached).toHaveBeenCalledWith(10, 'Page.screencastFrameAck', { sessionId: 1 });
+
+    const polled = await executeExtensionRelayInput({
+      action: 'cdp_relay',
+      op: 'poll_events',
+      waitMs: 50,
+    });
+    expect(polled.ok).toBe(true);
+    if (polled.ok) {
+      expect(polled.data.events).toEqual([
+        { tabId: '10', method: 'Page.frameNavigated', params: { frame: { url: 'https://example.com/a' } } },
+        { tabId: '10', method: 'Page.screencastFrame', params: { sessionId: 2, data: 'frame-2' } },
+      ]);
+    }
+
+    onTabRemoved?.(10);
+    const closedPoll = await executeExtensionRelayInput({
+      action: 'cdp_relay',
+      op: 'poll_events',
+      waitMs: 50,
+    });
+    expect(closedPoll.ok).toBe(true);
+    if (closedPoll.ok) {
+      expect(closedPoll.data.events).toEqual([
+        { tabId: '10', method: 'xopc.tabClosed', params: { reason: 'tab_removed' } },
       ]);
     }
   });

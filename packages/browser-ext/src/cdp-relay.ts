@@ -14,10 +14,12 @@ import {
   isDebuggableUrl,
   onTabCdpEvent,
   sendCommand,
+  sendCommandIfAttached,
 } from './cdp';
 
 const MAX_BUFFERED_EVENTS = 500;
 const VAULT_ISOLATED_WORLD_NAME = 'xopc-vault-fill';
+const TAB_CLOSED_SYNTHETIC_METHOD = 'xopc.tabClosed';
 
 export interface ExtensionCdpEvent {
   tabId: string;
@@ -26,21 +28,78 @@ export interface ExtensionCdpEvent {
 }
 
 const eventQueue: ExtensionCdpEvent[] = [];
+/** Coalesced latest `Page.screencastFrame` per tab so screencast frames never evict control events. */
+const pendingScreencastFrames = new Map<number, ExtensionCdpEvent>();
 const subscribedTabs = new Map<number, () => void>();
 const waiters = new Set<() => void>();
+const registeredTabRemovedEvents = new WeakSet<object>();
+const registeredDebuggerDetachEvents = new WeakSet<object>();
 
 function notifyWaiters(): void {
   for (const wake of waiters) wake();
   waiters.clear();
 }
 
+function enqueueTabClosed(tabId: number, reason: string): void {
+  const unsub = subscribedTabs.get(tabId);
+  if (!unsub) return;
+  unsub();
+  subscribedTabs.delete(tabId);
+  pendingScreencastFrames.delete(tabId);
+  eventQueue.push({
+    tabId: String(tabId),
+    method: TAB_CLOSED_SYNTHETIC_METHOD,
+    params: { reason },
+  });
+  if (eventQueue.length > MAX_BUFFERED_EVENTS) {
+    eventQueue.splice(0, eventQueue.length - MAX_BUFFERED_EVENTS);
+  }
+  notifyWaiters();
+}
+
+function ensureLifecycleListeners(): void {
+  const onRemoved = chrome.tabs?.onRemoved;
+  if (onRemoved && !registeredTabRemovedEvents.has(onRemoved)) {
+    registeredTabRemovedEvents.add(onRemoved);
+    onRemoved.addListener((tabId) => {
+      enqueueTabClosed(tabId, 'tab_removed');
+    });
+  }
+  const onDetach = chrome.debugger?.onDetach;
+  if (onDetach && !registeredDebuggerDetachEvents.has(onDetach)) {
+    registeredDebuggerDetachEvents.add(onDetach);
+    onDetach.addListener((source, reason) => {
+      if (typeof source.tabId === 'number') {
+        enqueueTabClosed(source.tabId, reason || 'detached');
+      }
+    });
+  }
+}
+
 function ensureTabEventSubscription(tabId: number): void {
+  ensureLifecycleListeners();
   if (subscribedTabs.has(tabId)) return;
   const unsub = onTabCdpEvent(tabId, (method, params) => {
+    const normalizedParams = (params && typeof params === 'object' ? params : {}) as Record<string, unknown>;
+    if (method === 'Page.screencastFrame') {
+      const previous = pendingScreencastFrames.get(tabId);
+      const prevSessionId = previous?.params?.sessionId;
+      if (typeof prevSessionId === 'number') {
+        // Ack superseded frame without re-attaching so Chromium continues streaming newer frames.
+        void sendCommandIfAttached(tabId, 'Page.screencastFrameAck', { sessionId: prevSessionId }).catch(() => {});
+      }
+      pendingScreencastFrames.set(tabId, {
+        tabId: String(tabId),
+        method,
+        params: normalizedParams,
+      });
+      notifyWaiters();
+      return;
+    }
     eventQueue.push({
       tabId: String(tabId),
       method,
-      params: (params && typeof params === 'object' ? params : {}) as Record<string, unknown>,
+      params: normalizedParams,
     });
     if (eventQueue.length > MAX_BUFFERED_EVENTS) {
       eventQueue.splice(0, eventQueue.length - MAX_BUFFERED_EVENTS);
@@ -51,12 +110,19 @@ function ensureTabEventSubscription(tabId: number): void {
 }
 
 function drainEvents(): ExtensionCdpEvent[] {
-  if (!eventQueue.length) return [];
-  return eventQueue.splice(0, eventQueue.length);
+  if (!eventQueue.length && pendingScreencastFrames.size === 0) return [];
+  const drained = eventQueue.length ? eventQueue.splice(0, eventQueue.length) : [];
+  if (pendingScreencastFrames.size > 0) {
+    for (const frameEvent of pendingScreencastFrames.values()) {
+      drained.push(frameEvent);
+    }
+    pendingScreencastFrames.clear();
+  }
+  return drained;
 }
 
 async function waitForEvents(waitMs: number, signal?: AbortSignal): Promise<ExtensionCdpEvent[]> {
-  if (eventQueue.length > 0 || waitMs <= 0) return drainEvents();
+  if (eventQueue.length > 0 || pendingScreencastFrames.size > 0 || waitMs <= 0) return drainEvents();
   await new Promise<void>((resolve) => {
     const timer = setTimeout(() => {
       waiters.delete(done);
@@ -82,6 +148,7 @@ export async function detachAllRelayTabs(): Promise<void> {
     subscribedTabs.delete(tabId);
   }
   eventQueue.length = 0;
+  pendingScreencastFrames.clear();
   await Promise.all(tabIds.map((id) => detach(id).catch(() => {})));
 }
 
@@ -172,6 +239,7 @@ async function handleCdpRelay(
         unsub();
         subscribedTabs.delete(tabId);
       }
+      pendingScreencastFrames.delete(tabId);
       await detach(tabId).catch(() => {});
       await chrome.tabs.remove(tabId).catch(() => {});
       return { closed: true, events: drainEvents() };

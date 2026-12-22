@@ -1,18 +1,5 @@
 import type {
-  BrowserActionInput,
-  BrowserControlResult,
   BrowserInteractiveModifier,
-  BrowserLiveFocusInput,
-  BrowserLiveFocusTabInput,
-  BrowserLiveFrameInput,
-  BrowserLiveInputInput,
-  BrowserLiveVaultFillInput,
-  BrowserLiveViewportInput,
-  BrowserNavigateInput,
-  BrowserObservation,
-  BrowserObserveInput,
-  BrowserTabsInput,
-  BrowserTarget,
   ManagedBrowserTabSummary,
   ManagedDataChannelClientMessage,
   ManagedDataChannelServerMessage,
@@ -20,21 +7,6 @@ import type {
   RemoteFocusInfo,
 } from '@xopcai/browser-control-contract';
 import type { BrowserPreviewIce, BrowserPreviewQuality, BrowserPreviewSignal } from '@xopcai/realtime-protocol';
-import type { BrowserActionApproval } from '../browser-approval.js';
-
-export type BrowserPrimitiveInput = Exclude<
-  BrowserActionInput,
-  | BrowserNavigateInput
-  | BrowserObserveInput
-  | BrowserTabsInput
-  | BrowserLiveFrameInput
-  | BrowserLiveInputInput
-  | BrowserLiveFocusInput
-  | BrowserLiveVaultFillInput
-  | BrowserLiveViewportInput
-  | BrowserLiveFocusTabInput
-  | { action: 'close' }
->;
 
 export type BrowserInteractiveKey =
   | 'Enter'
@@ -136,10 +108,6 @@ export interface ManagedBrowserLiveHandle {
   invalidateRefs(): void;
 }
 
-export interface BrowserCreateSessionOptions {
-  viewportPreset?: ManagedViewportPreset;
-}
-
 export interface BrowserOverlayStatus {
   phase: 'idle' | 'thinking' | 'acting' | 'needs_user';
   label?: string;
@@ -147,25 +115,4 @@ export interface BrowserOverlayStatus {
   y?: number;
   targetRect?: { x: number; y: number; width: number; height: number } | null;
   ripple?: boolean;
-}
-
-export interface BrowserDriver {
-  readonly kind: 'playwright' | 'extension' | 'desktop';
-  readonly activityDriver?: 'cdp' | 'remote' | 'device';
-  readonly abortClosesSession?: boolean;
-  previewEndpoint?(sessionId: string): string | undefined;
-  getLiveHandle?(sessionId: string): ManagedBrowserLiveHandle | undefined;
-  setOverlayStatus?(sessionId: string, status: BrowserOverlayStatus, signal?: AbortSignal): Promise<void>;
-  prepareActionApproval?(sessionId: string, input: BrowserPrimitiveInput, observation: BrowserObservation, signal?: AbortSignal): Promise<{
-    approval: BrowserActionApproval;
-    execute: () => Promise<BrowserControlResult>;
-  } | undefined>;
-  connect(): Promise<void>;
-  disconnect(): Promise<void>;
-  createSession(sessionId: string, options?: BrowserCreateSessionOptions): Promise<void>;
-  closeSession(sessionId: string, target?: BrowserTarget): Promise<void>;
-  navigate(sessionId: string, input: BrowserNavigateInput, signal?: AbortSignal, approvedOrigin?: string): Promise<BrowserControlResult>;
-  observe(sessionId: string, input: BrowserObserveInput, signal?: AbortSignal): Promise<BrowserObservation>;
-  perform(sessionId: string, input: BrowserPrimitiveInput, signal?: AbortSignal, onMutation?: () => void): Promise<BrowserControlResult>;
-  tabs(sessionId: string, input: BrowserTabsInput, signal?: AbortSignal): Promise<BrowserControlResult>;
 }

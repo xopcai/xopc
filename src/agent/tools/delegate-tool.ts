@@ -19,7 +19,6 @@ import { DELEGATION_CAPABILITIES, DELEGATION_TOOL_CAPABILITIES, resolveDelegatio
 import { formatBrowserHostFacts, type BrowserHostFacts } from '../../browser/host-facts.js';
 import type { BrowserRuntimeProfile } from '../../browser/runtime/browser-profile.js';
 import type { BrowserPreferredTarget } from '../../browser/engine/browser-session-manager.js';
-import { withBrowserWriteGuard } from '../../browser/runtime/write-guard.js';
 import { browserDelegateContext, browserSubagentRegistry } from '../../browser/subagent-registry.js';
 import type { AgentTurnPolicy } from '../orchestration/agent-turn-policy.js';
 import { getDelegationScope } from '../orchestration/delegation-scope.js';
@@ -297,7 +296,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
             childSignal.addEventListener('abort', abort, { once: true });
             if (childSignal.aborted) abort();
             const runChild = child.run.bind(child);
-            result = browserTranscriptRuntime ? await withBrowserWriteGuard(runChild, browserTranscriptRuntime) : await runChild();
+            result = await runChild();
             attemptBudgets.push(result.budget);
             if (research && checkpointSink) {
               const checkpoint = checkpointSink.read();

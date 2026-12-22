@@ -1,12 +1,8 @@
 export type BrowserVisualMode = 'never' | 'auto' | 'always';
 export * from './dom.js';
 export * from './expectation.js';
-export * from './query-dom.js';
-export * from './network.js';
-export * from './ax-tree.js';
 export * from './managed-live.js';
 export * from './agent-overlay.js';
-export * from './cdp-engine.js';
 export { redactBrowserUrl, SENSITIVE_URL_PARAM_PATTERN } from './url-redact.js';
 import type { BrowserSemanticTarget } from './dom.js';
 export type BrowserRiskLevel = 'read' | 'draft' | 'external_effect' | 'destructive' | 'sensitive';
@@ -474,7 +470,6 @@ export interface BrowserActionReceipt {
   observation?: BrowserObservation;
   extracted?: BrowserExtractedText;
   domQuery?: BrowserDomQueryResult;
-  network?: import('./network.js').BrowserNetworkResult;
   screenshotPath?: string;
   tabs?: BrowserTab[];
   live?: BrowserLiveActionResult;

@@ -8,7 +8,6 @@
 import {
   AGENT_OVERLAY_STOP_BINDING,
   buildAgentOverlayScript,
-  type CdpTransport,
 } from '@xopcai/browser-control-contract';
 
 import { createLogger } from './logger';
@@ -232,6 +231,21 @@ export async function sendCommand(
   return chrome.debugger.sendCommand({ tabId }, method, params ?? {});
 }
 
+/** Send a CDP command to a tab only when already attached and not paused (never triggers re-attach). */
+export async function sendCommandIfAttached(
+  tabId: number,
+  method: string,
+  params?: Record<string, unknown>,
+): Promise<unknown> {
+  if (!attached.has(tabId)) return undefined;
+  if (controlPaused || pausedTabs.has(tabId)) return undefined;
+  try {
+    return await chrome.debugger.sendCommand({ tabId }, method, params ?? {});
+  } catch {
+    return undefined;
+  }
+}
+
 /** Subscribe to raw CDP events for a specific tab. */
 export function onTabCdpEvent(
   tabId: number,
@@ -248,15 +262,6 @@ export function onTabCdpEvent(
     if (!current) return;
     current.delete(handler);
     if (current.size === 0) eventListeners.delete(tabId);
-  };
-}
-
-/** Build a transport-agnostic CDP 1.3 adapter for the shared CDP engine. */
-export function createTabTransport(tabId: number): CdpTransport {
-  return {
-    send: <T = unknown>(method: string, params?: Record<string, unknown>) =>
-      sendCommand(tabId, method, params) as Promise<T>,
-    onEvent: (handler) => onTabCdpEvent(tabId, handler),
   };
 }
 
