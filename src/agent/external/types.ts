@@ -293,7 +293,7 @@ export interface ExternalAgentDriver {
   forkSession?(context: ExternalSessionControlContext): Promise<{ nativeSessionId: string; resumeCursor?: string } | null>;
   rollbackSession?(
     context: ExternalSessionControlContext & { numTurns: number },
-  ): Promise<{ rolledBack: boolean }>;
+  ): Promise<{ rolledBack: boolean; nativeSessionId?: string; resumeCursor?: string }>;
 }
 
 export type ExternalTurnEvent = { type: string; [key: string]: unknown };
