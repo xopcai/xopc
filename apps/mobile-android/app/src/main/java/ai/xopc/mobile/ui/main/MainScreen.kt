@@ -2097,8 +2097,13 @@ internal fun MainContent(
           .padding(top = ROOT_DOCK_TOP_PADDING),
       ) {
           if (conversationId != null) ChatConnectionNotice(
-            activeChatConnection.realtimeStatus, activeChatConnection.realtimeNoticeStage,
-            activeChatConnection.chatSyncError, onRetryChatNetwork)
+            status = activeChatConnection.realtimeStatus,
+            stage = activeChatConnection.realtimeNoticeStage,
+            syncFailed = activeChatConnection.chatSyncError,
+            onRetry = onRetryChatNetwork,
+            transportPhase = activeChatConnection.transportPhase,
+            blockedReason = activeChatConnection.blockedReason,
+          )
           if (showMusicMini) MusicMiniPlayer(activeMusic, openMusicPlayer,
             Modifier.padding(horizontal = 12.dp).padding(bottom = 4.dp))
           if (conversationId != null) ConversationMcpAction(conversationId,

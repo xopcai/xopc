@@ -201,11 +201,16 @@ class RealtimeClientStateMachineTest {
     )
     var healthError: Throwable? = null
     var healthCallCount = 0
+    var selectBestRouteCalls = 0
     var ticketError: Throwable? = null
     var ticketPayloadOverride: JSONObject? = null
     var compatError: Throwable? = null
 
     override fun currentProfile(): GatewayProfile? = profile
+    override fun selectBestRoute(forceFailover: Boolean): Boolean {
+      selectBestRouteCalls++
+      return false
+    }
     var ticketOrigin: String? = null
     override fun requestWithOrigin(path: String, method: String, body: String, expectedGatewayId: String): RoutedGatewayResponse {
       val route = if (path == "/api/realtime/tickets") ticketOrigin ?: origin else origin
@@ -1195,6 +1200,100 @@ class RealtimeClientStateMachineTest {
     assertEquals(2L, h.client.topicState("sessions")?.cursor)
 
     collector.cancel()
+    job.cancel()
+  }
+
+  @Test
+  fun foregroundResumeAfterBackgroundLongerThanForegroundTimeoutKeepsHealthySocket() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+
+    val socket = h.latestSocket()
+    socket.emitOpen()
+    socket.emitReady(foregroundTimeoutMs = 45_000L, backgroundTimeoutMs = 120_000L)
+    runCurrent()
+    assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
+
+    h.client.notifyBackground()
+    // Stay in background longer than foregroundTimeoutMs (45s), still within backgroundTimeoutMs (120s).
+    advanceTimeBy(60_000L)
+    runCurrent()
+    assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
+    assertFalse(socket.closed)
+
+    // Returning to foreground must probe instead of immediately killing the socket with REALTIME_HEARTBEAT_TIMEOUT.
+    h.client.onWakeup(WakeupReason.APPLICATION_ACTIVE_LONG)
+    runCurrent()
+    assertFalse("Healthy socket must not be closed before wakeup probe completes", socket.closed)
+    assertEquals(1, h.sockets.size)
+
+    socket.emitPong()
+    runCurrent()
+    assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
+    assertEquals(1, h.verifiedCount)
+    assertEquals(1, h.sockets.size)
+    assertFalse(socket.closed)
+
+    job.cancel()
+  }
+
+  @Test
+  fun establishedSessionFailurePreservesLastErrorUntilReconnected() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+
+    val first = h.latestSocket()
+    first.emitOpen()
+    first.emitReady()
+    runCurrent()
+    assertNull(h.client.transportState().lastError)
+
+    first.simulateFailure(IOException("peer reset"))
+    runCurrent()
+    assertEquals(TransportPhase.BACKOFF, h.client.transportState().phase)
+    assertEquals("peer reset", h.client.transportState().lastError)
+
+    advanceTimeBy(250L)
+    runCurrent()
+    val second = h.latestSocket()
+    second.emitOpen()
+    second.emitReady()
+    runCurrent()
+    assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
+    assertNull(h.client.transportState().lastError)
+
+    job.cancel()
+  }
+
+  @Test
+  fun firstRecoveryDoesNotForceRouteFailoverUntilAnAttemptFails() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+
+    val first = h.latestSocket()
+    first.emitOpen()
+    first.emitReady()
+    runCurrent()
+    assertEquals(0, h.gateway.selectBestRouteCalls)
+
+    // First drop after established session: should try active route /api/health directly without forced failover.
+    first.simulateDrop(1006, "transient")
+    runCurrent()
+    advanceTimeBy(250L)
+    runCurrent()
+    assertEquals(0, h.gateway.selectBestRouteCalls)
+
+    // Subsequent failure during recovery (failureCount > 0): should trigger forced route failover.
+    h.gateway.healthError = IOException("route down")
+    h.latestSocket().simulateFailure(IOException("handshake fail"))
+    runCurrent()
+    advanceTimeBy(4_000L)
+    runCurrent()
+    assertTrue("Expected forced failover after recovery attempt failed", h.gateway.selectBestRouteCalls >= 1)
+
     job.cancel()
   }
 }

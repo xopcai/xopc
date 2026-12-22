@@ -271,7 +271,7 @@ internal class RealtimeClient internal constructor(
     gateway: GatewaySession,
     deviceTools: DeviceTools? = null,
     identity: DeviceIdentity = DeviceIdentity("xopc.gateway.endpoint.p256.v1"),
-    http: OkHttpClient = OkHttpClient.Builder().withLoopbackNoProxy().followRedirects(false).pingInterval(25, TimeUnit.SECONDS).build(),
+    http: OkHttpClient = OkHttpClient.Builder().withLoopbackNoProxy().followRedirects(false).build(),
   ) : this(
     hostGateway = SessionGatewayAdapter(gateway, http),
     webSocketFactory = http,
@@ -291,7 +291,7 @@ internal class RealtimeClient internal constructor(
 
   private sealed interface AttemptResult {
     data object Disconnected : AttemptResult
-    data class ReplaceNow(val resetRetry: Boolean, val ignoreOffline: Boolean) : AttemptResult
+    data class ReplaceNow(val resetRetry: Boolean, val ignoreOffline: Boolean, val reason: String = "REPLACE") : AttemptResult
     data object NetworkOffline : AttemptResult
     data class Blocked(val reason: BlockedReason, val error: String) : AttemptResult
     data class Failed(val established: Boolean, val connectedForMs: Long, val error: String) : AttemptResult
@@ -341,6 +341,7 @@ internal class RealtimeClient internal constructor(
   @Volatile private var currentGeneration: Long = 0L
   @Volatile private var claim: TurnClaim? = null
   @Volatile private var appForeground = true
+  @Volatile private var foregroundResumedAtMs = 0L
   @Volatile private var reportedNetwork = NetworkStatus.UNKNOWN
   @Volatile private var activeOrigin: String? = null
   @Volatile private var pendingProbe: CompletableDeferred<ProbeOutcome>? = null
@@ -414,7 +415,9 @@ internal class RealtimeClient internal constructor(
       reason == WakeupReason.APPLICATION_ACTIVE_PROBE ||
       reason == WakeupReason.APPLICATION_ACTIVE_LONG) {
       appForeground = true
+      foregroundResumedAtMs = clockMs()
     }
+    logInfo("wakeup reason=$reason fg=$appForeground phase=${transportSnapshot.phase}")
     signals.trySend(RealtimeSignal.Wakeup(reason))
   }
 
@@ -423,6 +426,7 @@ internal class RealtimeClient internal constructor(
     appForeground = false
     pendingProbe?.complete(ProbeOutcome.CANCELLED)
     pendingProbe = null
+    logInfo("background phase=${transportSnapshot.phase} socketOpen=${readySocket != null}")
     readySocket?.let { sendPing(it, false) }
   }
 
@@ -668,6 +672,7 @@ internal class RealtimeClient internal constructor(
             recovering = recoveringNow,
             ignoreOffline = attemptIgnoreOffline,
             emitPhase = { phase, stage ->
+              if (phase == TransportPhase.CONNECTED) lastError = null
               emitTransport(currentSnapshot(phase, stage, attempt = attemptNum), recovering = recoveringNow, onState, onTransportState)
             },
             onStabilityReached = {
@@ -703,32 +708,32 @@ internal class RealtimeClient internal constructor(
           }
           is AttemptResult.ReplaceNow -> {
             nextGeneration()
+            logInfo("session replace reason=${result.reason} resetRetry=${result.resetRetry} ignoreOffline=${result.ignoreOffline}")
             if (result.resetRetry) failureCount = 0
             ignoreOffline = result.ignoreOffline
             recoveringNow = true
           }
           is AttemptResult.NetworkOffline -> {
             nextGeneration()
+            logInfo("session paused: network offline")
             recoveringNow = true
           }
           is AttemptResult.Blocked -> {
             nextGeneration()
+            logWarn("session blocked reason=${result.reason} error=${result.error}")
             blockedReason = result.reason
             lastError = result.error
             recoveringNow = false
           }
           is AttemptResult.Failed -> {
             nextGeneration()
-            if (result.established) {
-              lastError = null
-              if (BackoffPolicy.shouldResetOnConnectedDuration(result.connectedForMs)) {
-                failureCount = 0
-              }
-            } else {
-              lastError = result.error
+            lastError = result.error
+            if (result.established && BackoffPolicy.shouldResetOnConnectedDuration(result.connectedForMs)) {
+              failureCount = 0
             }
             // Check if resolved network became offline before scheduling backoff timer.
             if (resolvedNetwork() == NetworkStatus.OFFLINE && !attemptIgnoreOffline) {
+              logInfo("session failed while network offline error=${result.error}")
               recoveringNow = true
               continue
             }
@@ -738,6 +743,7 @@ internal class RealtimeClient internal constructor(
               randomUnit = randomUnit(),
               foreground = appForeground,
             )
+            logWarn("session failed established=${result.established} connectedForMs=${result.connectedForMs} error=${result.error} failureCount=$failureCount delayMs=$delayMs fg=$appForeground")
             failureCount += 1
             recoveringNow = true
             val retryAt = clockMs() + delayMs
@@ -829,7 +835,7 @@ internal class RealtimeClient internal constructor(
     val clientId = "android:${profile.deviceId}"
     val displayName = "xopc Android"
     val (bootstrapOrigin, health) = runInterruptible(ioDispatcher) {
-      if (failureCount > 0 || recovering) {
+      if (failureCount > 1) {
         runCatching { hostGateway.selectBestRoute(forceFailover = true) }
       }
       hostGateway.requestWithOrigin("/api/health", "GET", "", profile.gatewayId)
@@ -905,7 +911,7 @@ internal class RealtimeClient internal constructor(
       val pending = signals.tryReceive().getOrNull() ?: break
       when (pending) {
         is RealtimeSignal.Disconnect -> return AttemptResult.Disconnected
-        is RealtimeSignal.RetryNow -> return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true)
+        is RealtimeSignal.RetryNow -> return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true, reason = "RETRY_BEFORE_WS")
         is RealtimeSignal.NetworkChanged -> {
           reportedNetwork = pending.status
           if (ConnectionStateMachine.resolveNetworkStatus(pending.status, origin) == NetworkStatus.OFFLINE && !ignoreOffline) {
@@ -1037,7 +1043,7 @@ internal class RealtimeClient internal constructor(
         }
         when (event) {
           null -> {
-            if (handoff) return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = false)
+            if (handoff) return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = false, reason = "HANDOFF_TIMEOUT")
             break
           }
           is HandshakeEvent.Message -> {
@@ -1046,7 +1052,7 @@ internal class RealtimeClient internal constructor(
           }
           is HandshakeEvent.Signal -> when (val signal = event.signal) {
             is RealtimeSignal.Disconnect -> return AttemptResult.Disconnected
-            is RealtimeSignal.RetryNow -> return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true)
+            is RealtimeSignal.RetryNow -> return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true, reason = "RETRY_DURING_HELLO")
             is RealtimeSignal.NetworkChanged -> {
               reportedNetwork = signal.status
               if (ConnectionStateMachine.resolveNetworkStatus(signal.status, origin) == NetworkStatus.OFFLINE && !ignoreOffline) {
@@ -1114,6 +1120,7 @@ internal class RealtimeClient internal constructor(
 
       established = true
       connectedAtMs = clockMs()
+      logInfo("connected gen=$attemptGen routeKind=${ConnectionStateMachine.classifyRouteKind(origin)} p2p=${ConnectionStateMachine.isP2pLinkOrigin(origin)} fgTimeoutMs=$foregroundTimeoutMs bgTimeoutMs=$backgroundTimeoutMs")
       emitPhase(TransportPhase.CONNECTED, null)
 
       if (appForeground && isAppForeground()) sendPing(socket, true)
@@ -1161,8 +1168,14 @@ internal class RealtimeClient internal constructor(
           while (isActive && attemptGen == currentGeneration) {
             publishProviderState()
             val now = clockMs()
-            val foreground = appForeground && isAppForeground()
-            val activeTimeout = if (foreground) foregroundTimeoutMs else backgroundTimeoutMs
+            val foreground = appForeground
+            val inResumeGrace = foreground && foregroundResumedAtMs > lastReceived &&
+              now - foregroundResumedAtMs < foregroundTimeoutMs
+            val activeTimeout = if (foreground && !inResumeGrace) {
+              foregroundTimeoutMs
+            } else {
+              maxOf(foregroundTimeoutMs, backgroundTimeoutMs)
+            }
             if (pendingProbe == null && now - lastReceived > activeTimeout) {
               leaseResult.complete(
                 AttemptResult.Failed(
@@ -1174,7 +1187,7 @@ internal class RealtimeClient internal constructor(
               break
             }
             val pingInterval = if (foreground) 15_000L else 25_000L
-            if (foreground && pendingProbe == null && lastPingSent > lastReceived &&
+            if (foreground && !inResumeGrace && pendingProbe == null && lastPingSent > lastReceived &&
               now - lastReceived >= 20_000L && now - lastPingSent >= 5_000L) {
               missedHeartbeat.trySend(inboundFrames.get())
             } else if (now - lastPingSent >= pingInterval) {
@@ -1406,7 +1419,7 @@ internal class RealtimeClient internal constructor(
                     break
                   }
                   ProbeOutcome.SILENT, ProbeOutcome.FAILED, ProbeOutcome.TIMED_OUT -> {
-                    leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true))
+                    leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true, reason = "RETRY_PROBE_FAILED"))
                     break
                   }
                 }
@@ -1433,14 +1446,14 @@ internal class RealtimeClient internal constructor(
                     break
                   }
                   ProbeOutcome.SILENT -> {
-                    leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true))
+                    leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true, reason = "NETWORK_PROBE_SILENT"))
                     break
                   }
                   ProbeOutcome.FAILED, ProbeOutcome.TIMED_OUT -> {
                     if (ConnectionStateMachine.resolveNetworkStatus(reportedNetwork, origin) == NetworkStatus.OFFLINE) {
                       leaseResult.complete(AttemptResult.NetworkOffline)
                     } else {
-                      leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = false))
+                      leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = false, reason = "NETWORK_PROBE_FAILED"))
                     }
                     break
                   }
@@ -1472,14 +1485,14 @@ internal class RealtimeClient internal constructor(
                     break
                   }
                   ProbeOutcome.SILENT -> {
-                    leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true))
+                    leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true, reason = "WAKEUP_PROBE_SILENT"))
                     break
                   }
                   ProbeOutcome.FAILED, ProbeOutcome.TIMED_OUT -> {
                     if (ConnectionStateMachine.resolveNetworkStatus(reportedNetwork, origin) == NetworkStatus.OFFLINE) {
                       leaseResult.complete(AttemptResult.NetworkOffline)
                     } else {
-                      leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = false))
+                      leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = false, reason = "WAKEUP_PROBE_FAILED"))
                     }
                     break
                   }
@@ -1526,10 +1539,11 @@ internal class RealtimeClient internal constructor(
   ): ProbeOutcome {
     val routeKind = ConnectionStateMachine.classifyRouteKind(origin)
     val isP2pLink = ConnectionStateMachine.isP2pLinkOrigin(origin)
+    val probeStartedAtMs = clockMs()
     var currentSpec = ProbePlan.specFor(initialReason, routeKind, initialReportedNetwork, isP2pLink) ?: return ProbeOutcome.ALIVE
     var toleratesMiss = currentSpec.toleratesMiss
 
-    return coroutineScope {
+    val outcome = coroutineScope {
       val raceChannel = Channel<ProbeRaceEvent>(Channel.UNLIMITED)
       var probeId = 0
       var timeoutToken = 0
@@ -1685,6 +1699,20 @@ internal class RealtimeClient internal constructor(
         }
       }
     }
+    logInfo("probe reason=$initialReason outcome=$outcome routeKind=$routeKind p2p=$isP2pLink elapsedMs=${(clockMs() - probeStartedAtMs).coerceAtLeast(0L)}")
+    return outcome
+  }
+
+  private fun logInfo(message: String) {
+    runCatching { android.util.Log.i(LOG_TAG, message) }
+  }
+
+  private fun logWarn(message: String) {
+    runCatching { android.util.Log.w(LOG_TAG, message) }
+  }
+
+  private companion object {
+    const val LOG_TAG = "XopcRealtime"
   }
 
   private var environment: Pair<String, String>? = null

@@ -67,6 +67,36 @@ class ChatRenderingTest {
     assertEquals(R.string.chat_network_offline, chatConnectionNoticeTitle("network_offline", 2, true))
     assertEquals(R.string.chat_sync_interrupted, chatConnectionNoticeTitle("connected", 0, true))
     assertNull(chatConnectionNoticeTitle("connected", 2, false))
+    assertEquals(
+      R.string.chat_gateway_auth_expired,
+      chatConnectionNoticeTitle(
+        "offline",
+        0,
+        false,
+        transportPhase = ai.xopc.mobile.gateway.TransportPhase.BLOCKED,
+        blockedReason = ai.xopc.mobile.gateway.BlockedReason.AUTHENTICATION,
+      ),
+    )
+    assertEquals(
+      R.string.chat_gateway_update_required,
+      chatConnectionNoticeTitle(
+        "offline",
+        0,
+        false,
+        transportPhase = ai.xopc.mobile.gateway.TransportPhase.BLOCKED,
+        blockedReason = ai.xopc.mobile.gateway.BlockedReason.UNSUPPORTED,
+      ),
+    )
+    assertEquals(
+      R.string.chat_gateway_blocked,
+      chatConnectionNoticeTitle(
+        "offline",
+        0,
+        false,
+        transportPhase = ai.xopc.mobile.gateway.TransportPhase.BLOCKED,
+        blockedReason = ai.xopc.mobile.gateway.BlockedReason.CONFIGURATION,
+      ),
+    )
   }
 
   @Test fun workspaceImagesCollapseOnlyMatchingViewLinks() {
