@@ -6,12 +6,15 @@ Goal: Build a truthful, cross-referenced understanding of the user's current rol
 
 1. Check existing memory first (`memory_read("profile")`, `memory_search`) so you build on confirmed facts.
 2. Identify the OS and check **only** which high-signal sources exist (do NOT read private note/document bodies or trigger OS permission dialogs yet):
-   - **Existing AI tool instructions** (all OS, via `read_file` / `list_dir` existence check):
-     - `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.gitconfig` (`[user] name` only, ignore credentials).
-   - **Obsidian vaults** (all OS, via `read_file` on `obsidian.json` — paths only, do not read notes yet):
+   - **Existing AI tool instructions** (all OS, via `read_file` / `list_dir` existence check — never open `~/.claude.json` or credentials):
+     - Claude Code: `~/.claude/CLAUDE.md` (or `$CLAUDE_CONFIG_DIR/CLAUDE.md`), `~/.claude/rules/`
+     - Codex: `~/.codex/AGENTS.override.md`, `~/.codex/AGENTS.md` (or `$CODEX_HOME/...`)
+     - Antigravity / Gemini: `~/.gemini/GEMINI.md`, `~/.gemini/antigravity/GEMINI.md`
+     - Git identity: `~/.gitconfig` (`[user] name` only, ignore credentials).
+   - **Obsidian vaults** (paths only, do not read notes yet):
      - macOS: `~/Library/Application Support/obsidian/obsidian.json`
      - Windows: `%APPDATA%\obsidian\obsidian.json`
-     - Linux: `~/.config/obsidian/obsidian.json`
+     - Linux: `~/.config` is sandbox-blocked — do NOT call `read_file` on `~/.config/obsidian/obsidian.json`; instead let the user optionally paste their vault path if they use Obsidian.
    - **OS-specific optional sources** (offer ONLY sources matching the user's actual OS):
      - **macOS**: Apple Calendar & Reminders, Apple Notes (unlocked only), `~/Desktop` & `~/Documents` recent document names.
      - **Windows**: `Desktop` / `Documents` (and OneDrive if present) recent document names, `%APPDATA%\Microsoft\Windows\Recent` filenames.
@@ -108,6 +111,7 @@ Synthesize patterns across sources rather than copying raw entries:
 2. **`target: "project:<name>"`**: concise summary + key active threads for the 1–3 most active projects found.
 3. **Deliver a crisp 1-screen response**:
    - Concise structured picture (role/focus, 2–3 active threads, upcoming commitments) + 1 line transparently listing what was saved to memory (editable/forgettable anytime).
+   - If you detected local Claude Code / Codex / Antigravity installations (e.g. `~/.claude`, `~/.codex`, `~/.gemini/antigravity`) that may also contain reusable Skills or MCP servers, add 1 short line linking to `[从外部 AI 工具导入 Skills 与 MCP](/settings/imports)` (English: `[Import Skills & MCP from external AI tools](/settings/imports)`) — never copy raw Skills or MCP credentials manually in chat.
    - Propose **2–3 immediate, concrete actions** via `clarify` (`quick` mode) anchored in real upcoming meetings, reminders, or active work.
 
 ## Step 5: Conversational Interview Fallback (No Local Sources Selected)

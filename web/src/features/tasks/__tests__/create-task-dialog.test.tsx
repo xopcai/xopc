@@ -4,7 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createTask } from '@/features/tasks/home-api';
-import { CreateTaskDialog } from '../create-task-dialog';
+import {
+  buildDefineTaskChatHref,
+  CreateTaskDialog,
+  DEFINE_TASK_SKILL_NAME,
+} from '../create-task-dialog';
 
 vi.mock('@/features/tasks/home-api', () => ({
   createTask: vi.fn(),
@@ -143,6 +147,61 @@ describe('CreateTaskDialog', () => {
         }),
       }));
       expect(onOpenChange).toHaveBeenCalledWith(false);
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
+  it('hands off current draft to define-task chat when user clicks define in chat', async () => {
+    const onOpenChange = vi.fn();
+    const onCreated = vi.fn();
+    const onDefineInChat = vi.fn();
+
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const container = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(container);
+
+    try {
+      await act(async () => root.render(
+        <CreateTaskDialog
+          open
+          onOpenChange={onOpenChange}
+          language="zh"
+          projects={[{ id: 'proj-1', name: '核心产品' }]}
+          agents={[]}
+          defaultProjectId="proj-1"
+          onCreated={onCreated}
+          onDefineInChat={onDefineInChat}
+        />,
+      ));
+
+      const titleInput = document.body.querySelector<HTMLInputElement>('#new-task-title')!;
+      const bodyInput = document.body.querySelector<HTMLTextAreaElement>('#new-task-body')!;
+      await act(async () => {
+        setInputValue(titleInput, '重构认证模块');
+        setInputValue(bodyInput, '需要补齐端到端回归测试');
+      });
+
+      const defineButton = [...document.body.querySelectorAll('button')]
+        .find((button) => button.textContent?.includes('在对话中完善'))!;
+      await act(async () => defineButton.click());
+
+      expect(createTask).not.toHaveBeenCalled();
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      expect(onDefineInChat).toHaveBeenCalledWith({
+        title: '重构认证模块',
+        body: '需要补齐端到端回归测试',
+        projectId: 'proj-1',
+        projectName: '核心产品',
+        priority: 'normal',
+        criteria: [],
+      });
+
+      const href = buildDefineTaskChatHref(onDefineInChat.mock.calls[0][0], 'zh');
+      expect(href).toContain('projectId=proj-1');
+      expect(href).toContain(`skill=${DEFINE_TASK_SKILL_NAME}`);
+      expect(decodeURIComponent(href)).toContain('重构认证模块');
     } finally {
       await act(async () => root.unmount());
       container.remove();

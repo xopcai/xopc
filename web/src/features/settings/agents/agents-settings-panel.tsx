@@ -409,6 +409,23 @@ export function AgentsSettingsPanel({
     navigateToNewChat(navigate, '/chat/new', { state: { forceNewChat: true, agentId: id, fromAgentEditor: true } });
   };
 
+  const tuneAgentInChat = (agent: GatewayAgentRow) => {
+    if (!data) return;
+    const displayName = agentListDisplayName(agent, agentsMessages);
+    const draft = zh
+      ? `帮我微调助手「${displayName}」（ID: ${agent.id}）的定位、风格或能力边界：`
+      : `Help me refine the agent "${displayName}" (ID: ${agent.id}) — its role, style, or capability boundaries: `;
+    const params = new URLSearchParams({
+      projectScope: 'none',
+      skill: 'design-agent',
+      draft,
+    });
+    rememberSelectedAgent(data.defaultId);
+    navigateToNewChat(navigate, `/chat/new?${params.toString()}`, {
+      state: { forceNewChat: true, agentId: data.defaultId, fromAgentEditor: true },
+    });
+  };
+
   const openAgent = (id: string) => {
     // Mount the Radix dialog after the originating card click has completed so
     // that the same pointer event cannot be interpreted as an outside click.
@@ -527,6 +544,7 @@ export function AgentsSettingsPanel({
             onClose={closeAgent}
             onOpenDefaults={openDefaults}
             onChat={() => startChat(selected.id)}
+            onTuneInChat={() => tuneAgentInChat(selected)}
             onDelete={() => setPendingConfirmation({
               kind: 'delete',
               agentId: selected.id,

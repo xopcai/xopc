@@ -1,10 +1,15 @@
 import { taskRunResultKind, type ProjectOperatingView } from '@xopcai/gateway-contract';
-import { AlertCircle, Clock, Plus, Save } from 'lucide-react';
+import { AlertCircle, Clock, Plus, Save, Sparkles } from 'lucide-react';
 import type { Dispatch, FormEvent, MouseEvent, SetStateAction } from 'react';
 import { Link } from 'react-router-dom';
 
 import { MarkdownView } from '@/components/markdown/markdown-view';
 import { Button } from '@/components/ui/button';
+import { NewChatLink } from '@/features/chat/session/new-chat-navigation';
+import {
+  buildProjectBriefDraft,
+  WORKSPACE_BRIEF_SKILL_NAME,
+} from '@/features/chat/welcome/welcome-ideas';
 import type { ProjectSession, ProjectWithDetails } from '@/features/projects/api';
 import { selectOverviewTasks } from '@/features/projects/project-overview-model';
 import { taskCopy } from '@/features/tasks/task-copy';
@@ -92,6 +97,23 @@ export function ProjectOverviewTab({
     return withDetailReturnTo(href, projectTabHref('overview'));
   };
 
+  const hasProjectContext = Boolean(project.outcome?.trim() || project.description?.trim() || project.brief?.trim());
+  const briefProjectHref = (() => {
+    const params = new URLSearchParams({
+      projectId: project.id,
+      skill: WORKSPACE_BRIEF_SKILL_NAME,
+      draft: buildProjectBriefDraft({
+        projectName: project.name,
+        workspaceRoot: project.workspaceRoot,
+        language,
+      }),
+    });
+    if (project.workspaceRoot?.trim()) {
+      params.set('autoSend', '1');
+    }
+    return `/chat/new?${params.toString()}`;
+  })();
+
   return (
     <section id="project-panel-overview" role="tabpanel" aria-labelledby="project-primary-tab-overview" className="grid min-h-full gap-4 xl:h-full xl:min-h-0 xl:grid-cols-[minmax(0,1fr)_20rem] xl:overflow-hidden">
       <div className="grid min-w-0 content-start gap-4 xl:min-h-0 xl:overflow-y-auto xl:pr-1 xl:[scrollbar-gutter:stable]">
@@ -108,6 +130,23 @@ export function ProjectOverviewTab({
                 <p className="mt-2 max-w-3xl text-base font-medium leading-7 text-fg">
                   {project.outcome || project.description || project.brief || pm.overview.directionFallback}
                 </p>
+                {!hasProjectContext ? (
+                  <div className="mt-3">
+                    <NewChatLink
+                      to={briefProjectHref}
+                      state={{ forceNewChat: true, agentId: project.defaultAgentId }}
+                      onClick={onProjectTabLinkClick('sessions')}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-edge-subtle bg-surface-hover px-3 py-1.5 text-xs font-medium text-accent-fg transition-colors hover:bg-surface-active"
+                    >
+                      <Sparkles className="size-3.5 shrink-0" aria-hidden />
+                      <span>
+                        {project.workspaceRoot?.trim()
+                          ? (language === 'zh' ? '让 AI 熟悉目录并沉淀项目背景' : 'Let AI brief this folder & save context')
+                          : (language === 'zh' ? '对话梳理项目目标与背景' : 'Outline project goals in chat')}
+                      </span>
+                    </NewChatLink>
+                  </div>
+                ) : null}
                 {operatingView?.digest.recommendedAction ? (
                   <p className="mt-3 max-w-3xl rounded-lg bg-surface-hover px-3 py-2.5 text-sm font-medium leading-6 text-fg">
                     {interpolate(pm.overview.recommendedNext, { action: operatingView.digest.recommendedAction })}

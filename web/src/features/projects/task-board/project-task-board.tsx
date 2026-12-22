@@ -1,8 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import type { TaskPriority, ProjectTaskCard, ProjectTaskDependencyEdge, TaskPhase } from '@xopcai/gateway-contract';
-import { AlertCircle, ArrowRight, CalendarClock, CheckCircle2, Circle, CircleCheck, CircleDot, GitBranch, Hourglass, LayoutGrid, ListChecks, Paperclip, Search, UserRound } from 'lucide-react';
+import { AlertCircle, ArrowRight, CalendarClock, CheckCircle2, Circle, CircleCheck, CircleDot, GitBranch, Hourglass, LayoutGrid, ListChecks, Paperclip, Search, Sparkles, UserRound } from 'lucide-react';
 import { type FormEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { DatePicker } from '@/components/ui/date-picker';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { ComposerAttachmentChips } from '@/features/chat/composer/composer-attachment-chips';
 import { useComposerAttachments } from '@/features/chat/composer/use-composer-attachments';
+import { buildDefineTaskChatHref } from '@/features/tasks/create-task-dialog';
 import { DependencyPicker } from '@/features/tasks/dependency-picker';
 import { taskDetailModalHref } from '@/features/tasks/task-detail-route';
 import { formatTaskResolution } from '@/features/tasks/task-status';
@@ -281,7 +282,8 @@ function TaskCard({ task, returnTo, copy, busy, onAction, onDragStart, onDropBef
   );
 }
 
-export function ProjectTaskBoard({ tasks, dependencyEdges, returnTo, copy, onAction, onReorder, onUndoMove, onDependenciesChange, onCreate, actionBusyId, ref }: {
+export function ProjectTaskBoard({ projectId, tasks, dependencyEdges, returnTo, copy, onAction, onReorder, onUndoMove, onDependenciesChange, onCreate, actionBusyId, ref }: {
+  projectId?: string;
   tasks: ProjectTaskCard[];
   dependencyEdges: ProjectTaskDependencyEdge[];
   returnTo: string;
@@ -294,6 +296,7 @@ export function ProjectTaskBoard({ tasks, dependencyEdges, returnTo, copy, onAct
   actionBusyId?: string | null;
   ref?: Ref<ProjectTaskBoardHandle>;
 }) {
+  const navigate = useNavigate();
   const boardScrollerRef = useRef<HTMLDivElement | null>(null);
   const boardPanRef = useRef<BoardPanState | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
@@ -682,13 +685,39 @@ export function ProjectTaskBoard({ tasks, dependencyEdges, returnTo, copy, onAct
                 </fieldset>
                 {createError ? <p className="text-sm text-red-600 dark:text-red-400">{createError}</p> : null}
               </div>
-              <div className="flex shrink-0 justify-end gap-2 border-t border-edge px-5 py-4">
-                <Dialog.Close asChild>
-                  <Button type="button" variant="ghost" className="rounded-lg" disabled={creating}>{copy.cancel}</Button>
-                </Dialog.Close>
-                <Button type="submit" variant="primary" className="rounded-lg" disabled={creating || !objective.trim()}>
-                  {creating ? copy.creating : language === 'zh' ? '保存待安排任务' : 'Save for later'}
-                </Button>
+              <div className="flex shrink-0 items-center justify-between gap-2 border-t border-edge px-5 py-4">
+                {projectId ? (
+                  <button
+                    type="button"
+                    disabled={creating}
+                    onClick={() => {
+                      const href = buildDefineTaskChatHref(
+                        {
+                          title: '',
+                          body: objective.trim(),
+                          projectId,
+                          priority,
+                          criteria: [],
+                        },
+                        language,
+                      );
+                      setCreateOpen(false);
+                      navigate(href, { state: { forceNewChat: true } });
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-accent-fg transition-colors hover:bg-surface-hover disabled:opacity-50"
+                  >
+                    <Sparkles className="size-3.5 shrink-0" aria-hidden />
+                    <span>{language === 'zh' ? '在对话中完善' : 'Define in chat'}</span>
+                  </button>
+                ) : <span />}
+                <div className="flex items-center gap-2">
+                  <Dialog.Close asChild>
+                    <Button type="button" variant="ghost" className="rounded-lg" disabled={creating}>{copy.cancel}</Button>
+                  </Dialog.Close>
+                  <Button type="submit" variant="primary" className="rounded-lg" disabled={creating || !objective.trim()}>
+                    {creating ? copy.creating : language === 'zh' ? '保存待安排任务' : 'Save for later'}
+                  </Button>
+                </div>
               </div>
             </form>
           </Dialog.Content>

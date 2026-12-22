@@ -32,13 +32,14 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import { useDebounce } from 'use-debounce';
 
 import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { WORKSPACE_BRIEF_SKILL_NAME } from '@/features/chat/welcome/welcome-ideas';
 import { SettingsAdvancedGate } from '@/features/settings/settings-advanced-gate';
 import { cn } from '@/lib/cn';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
@@ -114,6 +115,7 @@ function navigateToSourceChat(sourceRef: string): void {
 export function MemoryCenterPage() {
   const language = useLocaleStore((s) => s.language);
   const zh = language === 'zh';
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const setPageHeader = usePageHeaderStore((s) => s.setPageHeader);
   const clearPageHeader = usePageHeaderStore((s) => s.clearPageHeader);
@@ -243,6 +245,18 @@ export function MemoryCenterPage() {
     }
   }, [consolidating, mutateDoc, mutateRevisions, mutateTree, zh]);
 
+  const handleRefreshUnderstanding = useCallback(() => {
+    const draft = zh
+      ? '帮我重新深入了解一下我当前的工作重点、常用工具和协作偏好，更新我的核心记忆。'
+      : 'Help refresh your understanding of my current work priorities, tools, and collaboration preferences, and update my core memory.';
+    const params = new URLSearchParams({
+      projectScope: 'none',
+      skill: WORKSPACE_BRIEF_SKILL_NAME,
+      draft,
+    });
+    navigate(`/chat/new?${params.toString()}`, { state: { forceNewChat: true } });
+  }, [navigate, zh]);
+
   useLayoutEffect(() => {
     setPageHeader({
       startExtra: null,
@@ -253,17 +267,16 @@ export function MemoryCenterPage() {
             type="button"
             variant="secondary"
             className="h-8 gap-1.5 px-2.5 text-xs"
-            onClick={() => void handleConsolidate()}
-            disabled={consolidating}
+            onClick={handleRefreshUnderstanding}
           >
-            {consolidating ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5 text-accent-fg" />}
-            <span>{zh ? '立即整理' : 'Consolidate'}</span>
+            <Sparkles className="size-3.5 text-accent-fg" aria-hidden />
+            <span>{zh ? '对话加深了解' : 'Refresh via chat'}</span>
           </Button>
         </div>
       ),
     });
     return () => clearPageHeader();
-  }, [clearPageHeader, consolidating, handleConsolidate, setPageHeader, zh]);
+  }, [clearPageHeader, handleRefreshUnderstanding, setPageHeader, zh]);
 
   const handleQuickCorrect = async (e: FormEvent) => {
     e.preventDefault();
@@ -855,21 +868,8 @@ export function MemoryCenterPage() {
             )}
           >
             <Settings2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-            <span className="flex-1">{zh ? '隐私与设置' : 'Privacy & Engine'}</span>
+            <span className="flex-1">{zh ? '隐私与设置' : 'Privacy & Settings'}</span>
           </button>
-          {tree?.memoryDir ? (
-            <button
-              type="button"
-              onClick={() => void handleCopyDir()}
-              title={tree.memoryDir}
-              className="mt-1 flex w-full items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg-muted"
-            >
-              {copiedPath ? <Check className="size-3 shrink-0 text-emerald-500" /> : <Copy className="size-3 shrink-0" />}
-              <span className="truncate">
-                {copiedPath ? (zh ? '已复制目录路径' : 'Path copied') : '~/.xopc/memory'}
-              </span>
-            </button>
-          ) : null}
         </div>
       </aside>
 
@@ -1127,18 +1127,14 @@ export function MemoryCenterPage() {
 
                 <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
                   <div>
-                    <p className="text-sm font-medium text-fg">{zh ? '数据迁移与索引维护' : 'Index & Data'}</p>
+                    <p className="text-sm font-medium text-fg">{zh ? '数据导出与导入' : 'Export & Import'}</p>
                     <p className="text-xs text-fg-muted">
                       {zh
-                        ? `共 ${tree?.totalEntries ?? 0} 条索引记忆 · 外部编辑器修改文件后通常自动同步，也可手动重建。`
-                        : `${tree?.totalEntries ?? 0} indexed entries · External file edits sync automatically.`}
+                        ? `共 ${tree?.totalEntries ?? 0} 条记忆，支持随时完整导出或从其他 AI 工具导入。`
+                        : `${tree?.totalEntries ?? 0} memories stored locally. Export anytime or import from other AI tools.`}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button type="button" variant="secondary" className="h-7 gap-1 px-2.5 text-xs" onClick={() => void handleReindex()} disabled={reindexing}>
-                      {reindexing ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
-                      <span>{zh ? '重建 FTS5 索引' : 'Rebuild Index'}</span>
-                    </Button>
                     <Button type="button" variant="secondary" className="h-7 gap-1 px-2.5 text-xs" onClick={() => void handleExport()}>
                       <Download className="size-3.5" />
                       <span>{zh ? '导出全部记忆' : 'Export'}</span>
@@ -1155,7 +1151,55 @@ export function MemoryCenterPage() {
               )}
 
               <SettingsAdvancedGate>
-                <MemoryRecallDebugger zh={zh} />
+                <div className="space-y-4">
+                  <section className="rounded-xl border border-edge-subtle bg-surface-panel px-4 py-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-fg">{zh ? '维护与本地目录' : 'Maintenance & Local Storage'}</p>
+                        <p className="text-xs text-fg-muted">
+                          {zh
+                            ? '手动触发记忆整理、重建全文检索索引，或复制本地 Markdown 存储路径。'
+                            : 'Manually trigger consolidation, rebuild the FTS5 index, or copy the local Markdown folder path.'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="h-7 gap-1 px-2.5 text-xs"
+                          onClick={() => void handleConsolidate()}
+                          disabled={consolidating}
+                        >
+                          {consolidating ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                          <span>{zh ? '立即整理' : 'Consolidate'}</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="h-7 gap-1 px-2.5 text-xs"
+                          onClick={() => void handleReindex()}
+                          disabled={reindexing}
+                        >
+                          {reindexing ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+                          <span>{zh ? '重建 FTS5 索引' : 'Rebuild Index'}</span>
+                        </Button>
+                        {tree?.memoryDir ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            className="h-7 gap-1 px-2.5 text-xs"
+                            onClick={() => void handleCopyDir()}
+                            title={tree.memoryDir}
+                          >
+                            {copiedPath ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
+                            <span>{copiedPath ? (zh ? '已复制路径' : 'Copied') : '~/.xopc/memory'}</span>
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </section>
+                  <MemoryRecallDebugger zh={zh} />
+                </div>
               </SettingsAdvancedGate>
             </div>
           ) : docLoading ? (
@@ -1193,7 +1237,8 @@ export function MemoryCenterPage() {
                     <span className="rounded-full border border-edge-subtle bg-surface-panel px-2.5 py-0.5 text-[11px] font-medium text-fg-muted">
                       {scopeBadgeLabel(activeDoc)}
                     </span>
-                    {activeDoc.frontmatter.kind === 'profile' ? (
+                    {activeDoc.frontmatter.kind === 'profile'
+                      && (viewMode !== 'cards' || activeDoc.charCount > Math.floor((tree?.profileCharLimit ?? 2500) * 0.8)) ? (
                       <span
                         className={cn(
                           'rounded-full px-2 py-0.5 text-[11px] tabular-nums',
@@ -1211,50 +1256,58 @@ export function MemoryCenterPage() {
                   ) : null}
                 </div>
 
-                {/* Top-Right View Mode Switch: Cards <-> Visual Editor <-> Markdown Source */}
+                {/* Top-Right Source Toggle: Calm single action by default; Visual/Markdown bar only when editing source */}
                 <div className="flex shrink-0 items-center gap-2">
-                  <div
-                    role="group"
-                    aria-label={zh ? '视图模式' : 'View mode'}
-                    className="inline-flex rounded-lg border border-edge-subtle bg-surface-panel p-0.5"
-                  >
+                  {viewMode === 'cards' ? (
                     <button
                       type="button"
-                      aria-pressed={viewMode === 'cards'}
-                      onClick={() => setViewMode('cards')}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                        viewMode === 'cards' ? 'bg-surface-base text-fg shadow-xs' : 'text-fg-muted hover:text-fg',
-                      )}
-                    >
-                      <LayoutGrid className="size-3.5" aria-hidden />
-                      <span>{zh ? '卡片视图' : 'Cards'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={viewMode === 'visual'}
                       onClick={() => setViewMode('visual')}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                        viewMode === 'visual' ? 'bg-surface-base text-fg shadow-xs' : 'text-fg-muted hover:text-fg',
-                      )}
-                    >
-                      <Pencil className="size-3.5" aria-hidden />
-                      <span>{zh ? '可视化编辑' : 'Visual'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={viewMode === 'markdown'}
-                      onClick={() => setViewMode('markdown')}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                        viewMode === 'markdown' ? 'bg-surface-base text-fg shadow-xs' : 'text-fg-muted hover:text-fg',
-                      )}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-edge-subtle bg-surface-panel px-2.5 py-1.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
                     >
                       <Code2 className="size-3.5" aria-hidden />
-                      <span>{zh ? 'Markdown 源码' : 'Markdown'}</span>
+                      <span>{zh ? '编辑原文' : 'Edit source'}</span>
                     </button>
-                  </div>
+                  ) : (
+                    <div
+                      role="group"
+                      aria-label={zh ? '视图模式' : 'View mode'}
+                      className="inline-flex rounded-lg border border-edge-subtle bg-surface-panel p-0.5"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={false}
+                        onClick={() => setViewMode('cards')}
+                        className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-fg-muted transition-colors hover:text-fg"
+                      >
+                        <LayoutGrid className="size-3.5" aria-hidden />
+                        <span>{zh ? '返回卡片' : 'Cards'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={viewMode === 'visual'}
+                        onClick={() => setViewMode('visual')}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                          viewMode === 'visual' ? 'bg-surface-base text-fg shadow-xs' : 'text-fg-muted hover:text-fg',
+                        )}
+                      >
+                        <Pencil className="size-3.5" aria-hidden />
+                        <span>{zh ? '可视化' : 'Visual'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={viewMode === 'markdown'}
+                        onClick={() => setViewMode('markdown')}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                          viewMode === 'markdown' ? 'bg-surface-base text-fg shadow-xs' : 'text-fg-muted hover:text-fg',
+                        )}
+                      >
+                        <Code2 className="size-3.5" aria-hidden />
+                        <span>{zh ? 'Markdown' : 'Markdown'}</span>
+                      </button>
+                    </div>
+                  )}
 
                   {activeDoc.frontmatter.kind !== 'profile' ? (
                     <button
@@ -1273,9 +1326,18 @@ export function MemoryCenterPage() {
               {activeDoc.frontmatter.kind === 'profile' && viewMode === 'cards' ? (
                 <section className="overflow-hidden rounded-2xl border border-edge bg-surface-panel">
                   <div className="space-y-2.5 px-5 py-4">
-                    <div className="flex items-center gap-2 text-xs font-medium text-accent-fg">
-                      <Sparkles className="size-3.5" aria-hidden />
-                      <span>{zh ? 'AI 眼中的你' : 'How xopc understands you'}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-medium text-accent-fg">
+                        <Sparkles className="size-3.5" aria-hidden />
+                        <span>{zh ? 'AI 眼中的你' : 'How xopc understands you'}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRefreshUnderstanding}
+                        className="text-xs font-medium text-accent-fg transition-opacity hover:opacity-80"
+                      >
+                        {zh ? '重新了解我 →' : 'Refresh via chat →'}
+                      </button>
                     </div>
                     <p className="text-sm leading-7 text-fg">
                       {activeDoc.narrativeSummary || (zh

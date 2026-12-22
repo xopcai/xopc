@@ -43,7 +43,12 @@ const BLOCKED_HOME_SUBPATHS: readonly string[] = [
   '.npmrc',
   '.cargo/credentials',
   '.kube',
+  '.claude.json',
+  'Library/Keychains',
 ];
+
+const SAFE_ENV_TEMPLATE_RE = /(?:^|\/)\.env\.(?:example|sample|template|dist)$/i;
+const BLOCKED_CREDENTIAL_FILE_RE = /(?:^|\/)(?:id_rsa|id_ed25519|id_ecdsa|id_dsa|auth\.json|credentials\.json|service-account[^/]*\.json|[^/]+\.(?:pem|key|p12|pfx))$/i;
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -110,14 +115,16 @@ export function containsBlockedCredentialSegment(target: string): string | null 
   const normalized = process.platform === 'win32'
     ? path.toLowerCase().split('/').map(segment => segment.split(':', 1)[0].replace(/[. ]+$/, '')).join('/')
     : path;
+  const lowerNormalized = normalized.toLowerCase();
   for (const sub of BLOCKED_HOME_SUBPATHS) {
-    const prefix = `/${sub.replace(/\\/g, '/')}`;
-    if (normalized.endsWith(prefix) || normalized.includes(`${prefix}/`)) {
+    const prefix = `/${sub.replace(/\\/g, '/').toLowerCase()}`;
+    if (lowerNormalized.endsWith(prefix) || lowerNormalized.includes(`${prefix}/`)) {
       return sub;
     }
   }
-  if (/(?:^|\/)\.xopc\/(?:xopc\.json|xopc\.db(?:-[^/]*)?)(?:\/|$)/.test(normalized)) return '.xopc config/state';
-  if (/(?:^|\/)\.env(?:\.[^/]*)?(?:\/|$)/.test(normalized)) return '.env';
+  if (/(?:^|\/)\.xopc(?:-dev)?\/(?:xopc\.json|xopc\.db(?:-[^/]*)?)(?:\/|$)/.test(lowerNormalized)) return '.xopc config/state';
+  if (/(?:^|\/)\.env(?:\.[^/]*)?(?:\/|$)/.test(lowerNormalized) && !SAFE_ENV_TEMPLATE_RE.test(lowerNormalized)) return '.env';
+  if (BLOCKED_CREDENTIAL_FILE_RE.test(normalized)) return 'credential/private key file';
   return null;
 }
 
@@ -189,12 +196,13 @@ export function validatePath(
     ...(options?.extraBlockedPaths?.map(normalizePosixPath) ?? []),
   ];
 
+  const ignoreCase = process.platform === 'win32' || process.platform === 'darwin';
   for (const blocked of blockedPaths) {
-    if (isPathInsideOrEqual(blocked, target, process.platform === 'win32')) {
+    if (isPathInsideOrEqual(blocked, target, ignoreCase)) {
       return { allowed: false, reason: `Path targets blocked directory: ${blocked}` };
     }
     // Also block if the target *covers* a blocked path (e.g. mounting "/" covers "/etc")
-    if (isPathInsideOrEqual(target, blocked) && target !== blocked) {
+    if (isPathInsideOrEqual(target, blocked, ignoreCase) && target !== blocked) {
       // Only block covering for very sensitive roots
       if (target === '/' || target === '/private') {
         return { allowed: false, reason: `Path covers blocked directory: ${blocked}` };
@@ -213,7 +221,7 @@ export function validatePath(
 
   if (canonicalNormalized !== target) {
     for (const blocked of blockedPaths) {
-      if (isPathInsideOrEqual(blocked, canonicalNormalized, process.platform === 'win32')) {
+      if (isPathInsideOrEqual(blocked, canonicalNormalized, ignoreCase)) {
         return {
           allowed: false,
           reason: `Path resolves (via symlink) to blocked directory: ${blocked}`,
@@ -259,7 +267,7 @@ export function validateWritePath(
 
   // Config & Git hook/config write protection (blocks host-side Git hook execution escape)
   const configProtectedPatterns = [
-    /\/\.xopc\/xopc\.json$/,
+    /\/\.xopc(?:-dev)?\/xopc\.json$/,
     /\/\.env$/,
     /\/\.env\.local$/,
     /\/\.env\.production$/,

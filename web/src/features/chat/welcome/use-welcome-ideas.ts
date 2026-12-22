@@ -78,11 +78,15 @@ export function useWelcomeIdeas({
 
   useEffect(() => {
     if (!enabled || !hasSession || typeof window === 'undefined') return;
-    const onConfigReload = () => {
+    const refreshReadiness = () => {
       void mutateReadiness();
     };
-    window.addEventListener('config-reload', onConfigReload);
-    return () => window.removeEventListener('config-reload', onConfigReload);
+    window.addEventListener('config-reload', refreshReadiness);
+    window.addEventListener('project-updated', refreshReadiness);
+    return () => {
+      window.removeEventListener('config-reload', refreshReadiness);
+      window.removeEventListener('project-updated', refreshReadiness);
+    };
   }, [enabled, hasSession, mutateReadiness]);
 
   const readiness = useMemo(

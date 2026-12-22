@@ -47,7 +47,7 @@ describe('GET /api/chat/welcome-readiness', () => {
         currentConfig: config,
         notesServiceInstance: { listNotes: vi.fn(async () => ({ items: [], total: 3 })) },
         localApps: { list: vi.fn(() => [{ id: 'app-1' }]) },
-        projects: { list: vi.fn(() => ({ items: [], total: 2 })) },
+        projects: { list: vi.fn(() => ({ items: [{ id: 'proj-1', name: 'xopc' }], total: 2 })) },
         marketplace: {
           getSkillsApi: () => ({
             catalog: [
@@ -74,6 +74,8 @@ describe('GET /api/chat/welcome-readiness', () => {
       hasNotes: true,
       hasLocalApps: true,
       hasProjects: true,
+      recentProject: { id: 'proj-1', name: 'xopc' },
     });
+    expect(typeof body.payload.hasUserProfile).toBe('boolean');
   });
 });

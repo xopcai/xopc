@@ -21,6 +21,8 @@ export interface WelcomeReadinessSnapshot {
   hasNotes: boolean;
   hasLocalApps: boolean;
   hasProjects: boolean;
+  hasUserProfile?: boolean;
+  recentProject?: { id: string; name: string };
   agentCount: number;
   hasExternalAgents?: boolean;
   detectedExternalRuntimes?: string[];

@@ -67,6 +67,26 @@ it('localizes the built-in overview while retaining the stored name in the edito
   expect(api.update).not.toHaveBeenCalled();
 });
 
+it('exposes a conversational tune-in-chat trigger in the overview when provided', async () => {
+  const onTuneInChat = vi.fn();
+  await act(async () => root.render(
+    <AgentEditor
+      agent={agent}
+      toolIds={['read_file', 'write_file']}
+      zh
+      messages={messages('zh').agentsSettings}
+      onDirtyChange={() => undefined}
+      onClose={() => undefined}
+      onOpenDefaults={() => undefined}
+      onChat={() => undefined}
+      onTuneInChat={onTuneInChat}
+      onDelete={() => undefined}
+    />,
+  ));
+  await click(button('对话微调'));
+  expect(onTuneInChat).toHaveBeenCalledOnce();
+});
+
 it('groups settings into four outer tabs and links summaries to capability subpanels', async () => {
   expect([...container.querySelectorAll('[role="tab"]')].map(node => node.textContent)).toEqual(['概览', '个性', '能力', '工作设置']);
   await click(button('对话模型test/model继承全局'));
@@ -182,20 +202,48 @@ it('restores each main tab and capability/work subtab scroll position independen
   expect(main.scrollTop).toBe(40);
 });
 
-it('exposes core 3-tier model roles up front and groups specialist intents under advanced options', async () => {
+it('exposes primary chat model up front and collapses secondary model tiers and tool matrix by default', async () => {
   const m = messages('zh').agentsSettings;
   await click(tab('能力'));
   await click(tab('模型'));
   const modelsPanel = container.querySelector('#agent-capability-panel-models')!;
-  expect(modelsPanel.textContent).toContain('核心三层角色');
+  expect(modelsPanel.textContent).toContain('主对话模型');
   expect(modelsPanel.textContent).toContain(m.editorChatModel);
-  expect(modelsPanel.textContent).toContain(m.editorIntentFast);
-  expect(modelsPanel.textContent).toContain('后台省流巡检（巡检 / 摘要 / 压缩）');
-  const advanced = modelsPanel.querySelector('details')!;
-  expect(advanced.open).toBe(false);
-  expect(advanced.querySelector('summary')?.textContent).toContain('专项任务意图');
-  expect(advanced.textContent).toContain(m.editorIntentReasoning);
-  expect(advanced.textContent).toContain(m.editorIntentCoding);
-  expect(advanced.textContent).toContain(m.editorIntentReview);
-  expect(advanced.textContent).not.toContain(m.editorIntentFast);
+
+  const modelDetails = [...modelsPanel.querySelectorAll('details')];
+  expect(modelDetails).toHaveLength(3);
+  const [fastBackground, specialist, image] = modelDetails;
+
+  expect(fastBackground.open).toBe(false);
+  expect(fastBackground.querySelector('summary')?.textContent).toContain('快响应与后台模型');
+  expect(fastBackground.textContent).toContain(m.editorIntentFast);
+  expect(fastBackground.textContent).toContain('后台省流巡检（巡检 / 摘要 / 压缩）');
+
+  expect(specialist.open).toBe(false);
+  expect(specialist.querySelector('summary')?.textContent).toContain('专项任务意图');
+  expect(specialist.textContent).toContain(m.editorIntentReasoning);
+  expect(specialist.textContent).toContain(m.editorIntentCoding);
+  expect(specialist.textContent).toContain(m.editorIntentReview);
+  expect(specialist.textContent).not.toContain(m.editorIntentFast);
+
+  expect(image.open).toBe(false);
+  expect(image.querySelector('summary')?.textContent).toContain('图片能力');
+
+  await click(tab('技能与工具'));
+  const toolsPanel = container.querySelector('#agent-capability-panel-tools')!;
+  const toolDetails = toolsPanel.querySelector('details')!;
+  expect(toolDetails.open).toBe(false);
+  expect(toolDetails.querySelector('summary')?.textContent).toContain('工具权限明细');
+
+  // Opening an AdvancedSection and interacting with a child control must not snap it shut on re-render.
+  await act(async () => {
+    toolDetails.open = true;
+    toolDetails.dispatchEvent(new Event('toggle'));
+  });
+  expect(toolDetails.open).toBe(true);
+  const firstToolToggle = toolDetails.querySelector<HTMLButtonElement>('button[role="switch"], button');
+  if (firstToolToggle) {
+    await click(firstToolToggle);
+  }
+  expect(toolDetails.open).toBe(true);
 });

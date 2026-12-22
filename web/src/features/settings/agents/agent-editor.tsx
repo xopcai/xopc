@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   MessageSquarePlus,
   RotateCcw,
+  Sparkles,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -87,11 +88,21 @@ function SummaryCard({ label, value, detail, onClick }: { label: string; value: 
   );
 }
 
-function AdvancedSection({ title, summary, children }: { title: string; summary?: React.ReactNode; children: React.ReactNode }) {
-  return <details className="rounded-xl border border-edge bg-surface-base p-4">
-    <summary className="cursor-pointer text-sm font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">{title}{summary ? <span className="ml-2 text-xs font-normal text-fg-muted">{summary}</span> : null}</summary>
-    <div className="mt-4">{children}</div>
-  </details>;
+function AdvancedSection({ title, summary, defaultOpen = false, children }: { title: string; summary?: React.ReactNode; defaultOpen?: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <details
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="rounded-xl border border-edge bg-surface-base p-4"
+    >
+      <summary className="cursor-pointer text-sm font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+        {title}
+        {summary ? <span className="ml-2 text-xs font-normal text-fg-muted">{summary}</span> : null}
+      </summary>
+      <div className="mt-4">{children}</div>
+    </details>
+  );
 }
 
 function cleanObject<T extends Record<string, unknown>>(value: T): T | undefined {
@@ -109,6 +120,7 @@ export function AgentEditor({
   onClose,
   onOpenDefaults,
   onChat,
+  onTuneInChat,
   onDelete,
 }: {
   agent: GatewayAgentRow;
@@ -121,6 +133,7 @@ export function AgentEditor({
   onClose: () => void;
   onOpenDefaults: () => void;
   onChat: () => void;
+  onTuneInChat?: () => void;
   onDelete: () => void;
 }) {
   const [panel, setPanel] = useState<AgentPanel>('overview');
@@ -358,7 +371,17 @@ export function AgentEditor({
               <SectionTitle
                 title={agentListDisplayName({ id: agent.id, name: profileName, storeLocalizations: agent.storeLocalizations }, messages)}
                 description={externalRuntimeShortDescription(externalExecution.kind, zh)}
-                action={<Button onClick={onChat}><MessageSquarePlus className="size-4" />{zh ? '开始对话' : 'Start chat'}</Button>}
+                action={(
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onTuneInChat ? (
+                      <Button variant="secondary" onClick={onTuneInChat}>
+                        <Sparkles className="size-4" />
+                        {zh ? '对话微调' : 'Tune in chat'}
+                      </Button>
+                    ) : null}
+                    <Button onClick={onChat}><MessageSquarePlus className="size-4" />{zh ? '开始对话' : 'Start chat'}</Button>
+                  </div>
+                )}
               />
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-edge bg-surface-base p-4">
                 <div className="min-w-0">
@@ -581,7 +604,17 @@ export function AgentEditor({
               <SectionTitle
                 title={agentListDisplayName({ id: agent.id, name: profileName, storeLocalizations: agent.storeLocalizations }, messages)}
                 description={zh ? '查看当前真正生效的配置。未覆盖的部分会持续跟随全局默认值。' : 'Review what actually takes effect. Anything not overridden keeps following global defaults.'}
-                action={<Button onClick={onChat}><MessageSquarePlus className="size-4" />{zh ? '开始对话' : 'Start chat'}</Button>}
+                action={(
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onTuneInChat ? (
+                      <Button variant="secondary" onClick={onTuneInChat}>
+                        <Sparkles className="size-4" />
+                        {zh ? '对话微调' : 'Tune in chat'}
+                      </Button>
+                    ) : null}
+                    <Button onClick={onChat}><MessageSquarePlus className="size-4" />{zh ? '开始对话' : 'Start chat'}</Button>
+                  </div>
+                )}
               />
               <section className="space-y-3 rounded-2xl border border-edge bg-surface-base p-4">
                 <p className="text-sm leading-6 text-fg-muted">{agentListDisplayDescription({ id: agent.id, description: draft.profile?.description, storeLocalizations: agent.storeLocalizations }, messages) || (zh ? '添加介绍，让这个智能体的定位更清晰。' : 'Add a description to explain this agent’s role.')}</p>
@@ -669,18 +702,24 @@ export function AgentEditor({
             <div role="tabpanel" id="agent-capability-panel-models" aria-labelledby="agent-capability-tab-models" className="space-y-6">
               <SectionTitle
                 title={zh ? '模型路由' : 'Model routing'}
-                description={zh ? '围绕主工作、前台快响应、后台省流巡检三层核心角色分配模型；专项意图按需在高级选项中覆盖。' : 'Assign models across three core tiers—primary work, fast foreground, and low-cost background—with optional specialist overrides below.'}
+                description={zh ? '默认只需关注主对话模型；快响应、后台巡检、专项意图与图片能力按需在下方展开覆盖，默认继承全局设置。' : 'Focus on the primary chat model by default; expand fast, background, specialist intent, or image overrides below only when needed.'}
                 action={draft.models ? <Button variant="ghost" onClick={() => setDraft({ ...draft, models: undefined })}><RotateCcw className="size-4" />{zh ? '全部继承' : 'Inherit all'}</Button> : undefined}
               />
               <div>
-                <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-fg-subtle">{zh ? '核心三层角色' : 'Core model tiers'}</h4>
+                <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-fg-subtle">{zh ? '主对话模型' : 'Primary chat model'}</h4>
+                <ModelRouteEditor label={messages.editorChatModel} inherited={agent.effective.models.chat} value={draft.models?.chat} zh={zh} onChange={(chat) => {
+                  const models = { ...(draft.models ?? {}) };
+                  if (chat) models.chat = chat;
+                  else delete models.chat;
+                  setDraft({ ...draft, models: Object.keys(models).length > 0 ? models : undefined });
+                }} />
+              </div>
+              <AdvancedSection
+                title={zh ? '快响应与后台模型' : 'Fast & background tiers'}
+                summary={draft.models?.intents?.fast || draft.models?.background ? (zh ? '已自定义' : 'Customized') : (zh ? '继承全局' : 'Inherited globally')}
+                defaultOpen={Boolean(draft.models?.intents?.fast || draft.models?.background)}
+              >
                 <div className="space-y-3">
-                  <ModelRouteEditor label={messages.editorChatModel} inherited={agent.effective.models.chat} value={draft.models?.chat} zh={zh} onChange={(chat) => {
-                    const models = { ...(draft.models ?? {}) };
-                    if (chat) models.chat = chat;
-                    else delete models.chat;
-                    setDraft({ ...draft, models: Object.keys(models).length > 0 ? models : undefined });
-                  }} />
                   <ModelRouteEditor
                     label={intentLabels.fast}
                     inherited={agent.effective.models.intents.fast ?? agent.effective.models.chat}
@@ -703,8 +742,12 @@ export function AgentEditor({
                     }}
                   />
                 </div>
-              </div>
-              <AdvancedSection title={zh ? '专项任务意图' : 'Specialist task intents'} summary={zh ? '按推理、编程、评审、视觉、画像理解细化覆盖；默认继承全局设置。' : 'Optional overrides for reasoning, coding, review, vision, and understanding; inherits global defaults.'}>
+              </AdvancedSection>
+              <AdvancedSection
+                title={zh ? '专项任务意图' : 'Specialist task intents'}
+                summary={zh ? '按推理、编程、评审、视觉、画像理解细化覆盖；默认继承全局设置。' : 'Optional overrides for reasoning, coding, review, vision, and understanding; inherits global defaults.'}
+                defaultOpen={SPECIALIST_INTENTS.some((intent) => draft.models?.intents?.[intent] !== undefined)}
+              >
                 <div className="space-y-3">
                   {SPECIALIST_INTENTS.map((intent) => (
                     <ModelRouteEditor
@@ -722,8 +765,11 @@ export function AgentEditor({
                   ))}
                 </div>
               </AdvancedSection>
-              <div>
-                <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-fg-subtle">{zh ? '图片能力' : 'Image capabilities'}</h4>
+              <AdvancedSection
+                title={zh ? '图片能力' : 'Image capabilities'}
+                summary={draft.models?.imageUnderstanding !== undefined || draft.models?.imageGeneration !== undefined ? (zh ? '已自定义' : 'Customized') : (zh ? '继承全局' : 'Inherited globally')}
+                defaultOpen={draft.models?.imageUnderstanding !== undefined || draft.models?.imageGeneration !== undefined}
+              >
                 <div className="space-y-3">
                   <ModelRouteEditor
                     label={zh ? '图片理解' : 'Image understanding'}
@@ -769,7 +815,7 @@ export function AgentEditor({
                     </AdvancedSection>
                   ) : null}
                 </div>
-              </div>
+              </AdvancedSection>
             </div>
           ) : null}
 
@@ -789,9 +835,23 @@ export function AgentEditor({
                 {draft.skills?.mode === 'replace' ? <label className="mt-4 block text-xs font-medium text-fg-muted">{zh ? '仅启用这些技能' : 'Enable only these skills'}<input className={`${inputClass} mt-1.5`} value={draft.skills.include.join(', ')} onChange={(event) => setDraft({ ...draft, skills: { mode: 'replace', include: splitList(event.target.value) } })} /></label> : null}
               </section>
 
-              <section>
-                <div className="mb-3 flex items-center justify-between"><h4 className="text-sm font-semibold text-fg">{zh ? '工具权限' : 'Tool permissions'}</h4>{draft.tools ? <Button variant="ghost" onClick={() => setDraft({ ...draft, tools: undefined })}><RotateCcw className="size-4" />{zh ? '全部继承' : 'Inherit all'}</Button> : null}</div>
-                {toolAllowlist ? <p className="mb-3 text-xs text-fg-muted">{zh ? '此智能体使用限定的工具范围。可在下方启用或移除工具，保存后从下一轮对话生效。' : 'This agent uses a limited tool set. Add or remove tools below; changes apply from the next conversation turn.'}</p> : null}
+              <AdvancedSection
+                title={zh ? '工具权限明细' : 'Tool permissions'}
+                summary={toolAllowlist
+                  ? (zh ? `受限范围（${availableToolCount ?? 0} 个开放）` : `Limited scope (${availableToolCount ?? 0} enabled)`)
+                  : draft.tools
+                    ? (zh ? `${Object.keys(draft.tools).length} 个本地覆盖` : `${Object.keys(draft.tools).length} local overrides`)
+                    : (zh ? '全部继承全局默认' : 'Inherits global defaults')}
+                defaultOpen={Boolean(toolAllowlist || draft.tools)}
+              >
+                <div className="mb-3 flex items-center justify-between">
+                  <p className="text-xs text-fg-muted">
+                    {toolAllowlist
+                      ? (zh ? '此智能体使用限定的工具范围。可在下方启用或移除工具，保存后从下一轮对话生效。' : 'This agent uses a limited tool set. Add or remove tools below; changes apply from the next conversation turn.')
+                      : (zh ? '默认全部继承全局工具策略；仅在需要为该智能体单独限制或放行某个工具时覆盖。' : 'Inherits global tool policies by default; override only tools that genuinely differ for this agent.')}
+                  </p>
+                  {draft.tools ? <Button variant="ghost" onClick={() => setDraft({ ...draft, tools: undefined })}><RotateCcw className="size-4" />{zh ? '全部继承' : 'Inherit all'}</Button> : null}
+                </div>
                 <div className="divide-y divide-edge overflow-clip rounded-2xl border border-edge bg-surface-base">
                   {groupedTools.map(({ group, ids }) => (
                     <div key={group} className="divide-y divide-edge">
@@ -810,7 +870,7 @@ export function AgentEditor({
                     </div>
                   ))}
                 </div>
-              </section>
+              </AdvancedSection>
             </div>
           ) : null}
 

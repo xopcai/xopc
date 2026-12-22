@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import type { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -12,6 +15,7 @@ import {
 import { normalizeConfiguredMcpServers } from '../../../config/mcp-config-normalize.js';
 import type { Config } from '../../../config/schema.js';
 import { listConnectorInstances } from '../../../connectors/instances.js';
+import { getMemoryFileStore, parseMemoryDocument } from '../../../memory-store/index.js';
 import {
   listAutonomyPromotions,
   listProactiveInboxItems,
@@ -124,9 +128,34 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       }
     })();
 
-    const hasProjects = (() => {
+    const activeProjectsResult = (() => {
       try {
-        return service.projects.list({ status: 'active', limit: 1 }).total > 0;
+        return service.projects.list({ status: 'active', limit: 1, sortBy: 'updatedAt', sortOrder: 'desc' });
+      } catch {
+        return null;
+      }
+    })();
+    const hasProjects = (activeProjectsResult?.total ?? 0) > 0;
+    const firstActiveProject = activeProjectsResult?.items?.[0];
+    const recentProject = firstActiveProject?.id && firstActiveProject?.name
+      ? { id: firstActiveProject.id, name: firstActiveProject.name }
+      : undefined;
+
+    const hasUserProfile = (() => {
+      try {
+        const profilePath = join(getMemoryFileStore().getMemoryDir(), 'PROFILE.md');
+        if (existsSync(profilePath)) {
+          const parsed = parseMemoryDocument('PROFILE.md', readFileSync(profilePath, 'utf8'));
+          if ((parsed.narrativeSummary && parsed.narrativeSummary.trim().length > 0) || parsed.entries.length > 0) {
+            return true;
+          }
+        }
+      } catch {
+        // Fall through to structured user profile check.
+      }
+      try {
+        const snapshot = getUserProfileSnapshot();
+        return Boolean(snapshot.callName?.trim() || snapshot.role?.trim());
       } catch {
         return false;
       }
@@ -184,6 +213,8 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       hasNotes: (notesResult?.total ?? 0) > 0,
       hasLocalApps,
       hasProjects,
+      hasUserProfile,
+      ...(recentProject ? { recentProject } : {}),
       agentCount,
       hasExternalAgents,
       detectedExternalRuntimes,
