@@ -825,8 +825,8 @@ internal fun MainScreen(
 internal fun MainContent(
   selectedTab: HomeTab? = null,
   onSelectTab: (HomeTab) -> Unit = {},
-  onRememberChatTab: (MobileTab) -> Unit = {},
   connection: ConnectionUiState = ConnectionUiState(),
+  onRememberChatTab: (MobileTab) -> Unit = {},
   mobilePush: ai.xopc.mobile.gateway.MobilePushClient? = null,
   onPair: (String) -> Unit = {},
   onCancelPairing: () -> Unit = {},
