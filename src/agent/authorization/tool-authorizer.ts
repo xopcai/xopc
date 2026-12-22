@@ -38,6 +38,10 @@ import {
 } from './auto-reviewer.js';
 import { buildApprovalCommandPresentation } from './command-presentation.js';
 import {
+  evaluateHardSafetyFloor,
+  recordHardSafetyFloorAudit,
+} from './hard-safety-floor.js';
+import {
   classifyToolAction,
   evaluateAuthorizationDecision,
   readShellAction,
@@ -127,10 +131,11 @@ async function requestToolConfirmation(
 }
 
 /**
- * Builds the 7-stage tool authorization & approval pipeline for an agent turn:
- * execution-context gate -> risk classifier -> session approval memory ->
- * policy decision -> prior clarification cache -> fast-model auto-reviewer ->
- * interactive confirmation + channel exec approval + extension `beforeToolCall` hook.
+ * Builds the 8-stage tool authorization & approval pipeline for an agent turn:
+ * execution-context gate -> non-bypassable hard safety floor -> risk classifier ->
+ * session approval memory -> policy decision -> prior clarification cache ->
+ * fast-model auto-reviewer -> interactive confirmation + channel exec approval +
+ * extension `beforeToolCall` hook.
  */
 export function createAgentTurnToolPolicy(
   deps: ToolAuthorizerDeps,
@@ -175,6 +180,33 @@ export function createAgentTurnToolPolicy(
       const workspaceRoot = deps.getResolvedWorkspaceForSession(conversationId);
       const interaction = getSessionInteractionPolicy(conversationId);
       const approvalTier = resolveEffectiveApprovalTier(interaction);
+      const runId = getEmbeddedExecutionRunId();
+      const hardFloor = evaluateHardSafetyFloor({
+        toolName,
+        args,
+        workspaceRoot,
+        networkAllowed: interaction.network,
+        conversationId,
+        runId,
+        approvalTier,
+        explicitToolMode: policy?.mode,
+      });
+      if (hardFloor.blocked) {
+        recordHardSafetyFloorAudit({
+          violation: hardFloor,
+          toolName,
+          args,
+          conversationId,
+          runId,
+          approvalTier,
+          explicitToolMode: policy?.mode,
+        });
+        return {
+          block: true,
+          terminate: true,
+          reason: `Hard safety floor (${hardFloor.policy}): ${hardFloor.reason}`,
+        };
+      }
       const classification = classifyToolAction({
         toolName,
         args,
