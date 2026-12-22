@@ -6,6 +6,7 @@ import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
+import { useListKeyboardNavigation } from '@/lib/use-list-keyboard-navigation';
 import { useLocaleStore } from '@/stores/locale-store';
 
 export type ApprovalTier = 'ask' | 'auto' | 'full';
@@ -318,6 +319,23 @@ export function ComposerApprovalTierControl({
   const activeLabel = effectiveMode === 'plan'
     ? (zh ? '只读规划' : 'Plan')
     : (zh ? activeMeta.zhLabel : activeMeta.enLabel);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  const selectedTierIndex = TIER_ORDER.indexOf(effectiveTier);
+  const {
+    activeIndex: activeTierIndex,
+    registerItem: registerTierItem,
+    handleKeyDown: handleTierKeyDown,
+    handleOptionPointerHover: handleTierPointerHover,
+  } = useListKeyboardNavigation({
+    items: TIER_ORDER,
+    isOpen: open,
+    selectedIndex: selectedTierIndex,
+    isDisabled: () => saving,
+    onSelect: (candidate) => {
+      void selectTier(candidate);
+    },
+  });
 
   return (
     <div className="flex shrink-0 items-center gap-1 @max-[30rem]/composer:gap-0.5">
@@ -364,9 +382,16 @@ export function ComposerApprovalTierControl({
 
         <Popover.Portal>
           <Popover.Content
+            ref={contentRef}
+            tabIndex={-1}
             side="top"
             align="start"
             sideOffset={8}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              contentRef.current?.focus();
+            }}
+            onKeyDown={handleTierKeyDown}
             className="z-50 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-edge bg-surface-overlay p-1.5 text-sm text-fg shadow-elevated outline-none"
           >
             <div className="flex items-center justify-between px-2.5 py-2">
@@ -383,21 +408,27 @@ export function ComposerApprovalTierControl({
             </div>
 
             <div className="space-y-0.5" role="radiogroup" aria-label={zh ? '操作审批模式' : 'Action approval mode'}>
-              {TIER_ORDER.map((candidate) => {
+              {TIER_ORDER.map((candidate, tierIndex) => {
                 const meta = TIER_META[candidate];
                 const Icon = meta.icon;
                 const selected = candidate === effectiveTier;
+                const isActive = tierIndex === activeTierIndex;
                 return (
                   <button
                     key={candidate}
+                    ref={registerTierItem(tierIndex)}
                     type="button"
                     role="radio"
                     aria-checked={selected}
+                    data-list-option="true"
+                    data-active={isActive ? 'true' : undefined}
                     disabled={saving}
+                    onMouseMove={() => handleTierPointerHover(tierIndex)}
                     onClick={() => void selectTier(candidate)}
                     className={cn(
                       'flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
                       selected ? 'bg-surface-hover/80' : 'hover:bg-surface-hover/50',
+                      isActive && 'bg-surface-hover ring-1 ring-inset ring-accent/45',
                     )}
                   >
                     <Icon

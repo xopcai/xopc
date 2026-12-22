@@ -2,7 +2,7 @@ import * as Popover from '@radix-ui/react-popover';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { chooseModelThinking } from '@xopcai/gateway-contract';
 import { ArrowLeft, ChevronDown, ChevronRight, Zap } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import useSWR from 'swr';
 
@@ -73,7 +73,16 @@ export function ComposerModelConfigControl({ chat: m, sessionModel, modelDisable
   const popoverZ = settingsShellPopoverZClass(settingsShellLayer, portalContainer !== null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
   const backButtonRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => { (view === 'models' ? backButtonRef : modelButtonRef).current?.focus(); }, [view]);
+  const modelPickerKeyDownRef = useRef<((event: ReactKeyboardEvent<HTMLElement>) => void) | null>(null);
+  const handleModelPickerKeyHandlerChange = useCallback(
+    (handler: ((event: ReactKeyboardEvent<HTMLElement>) => void) | null) => {
+      modelPickerKeyDownRef.current = handler;
+    },
+    [],
+  );
+  useEffect(() => {
+    if (view === 'config') modelButtonRef.current?.focus();
+  }, [view]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const models = externalAgentId ? (externalRegistry.data?.models ?? []) : (builtinRegistry.data ?? []);
@@ -228,12 +237,19 @@ export function ComposerModelConfigControl({ chat: m, sessionModel, modelDisable
       <Popover.Portal container={portalContainer ?? undefined}>
         <Popover.Content side="top" align="end" sideOffset={8} collisionPadding={12}
           aria-label={m.modelConfigLabel}
+          onKeyDown={(event) => {
+            if (view === 'models' && !event.defaultPrevented) {
+              modelPickerKeyDownRef.current?.(event);
+            }
+          }}
           className={cn(popoverZ, 'xopc-composer-config-popover flex max-h-[min(21rem,calc(100dvh-3rem))] w-[min(20rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay p-3 shadow-popover')}>
           {view === 'models' ? <>
             <button ref={backButtonRef} type="button" onClick={() => setView('config')} className={cn('mb-2 flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-2 text-sm text-fg hover:bg-surface-hover', interaction.focusRingPanel)}>
               <ArrowLeft className="size-4" aria-hidden />{m.modelBack}
             </button>
             <ModelPickerList models={externalAgentId ? models : buildPickerModels(models, undefined, activeModelId)} value={activeModelId} disabled={busy} groupByProvider={!externalAgentId} showSearch={!externalAgentId || models.length > 10}
+              autoFocus
+              onKeyboardHandlerChange={handleModelPickerKeyHandlerChange}
               searchPlaceholder={m.modelSearchPlaceholder} noMatches={m.modelNoMatches}
               onChange={(id) => {
                 const nextModel = models.find((model) => model.id === id);

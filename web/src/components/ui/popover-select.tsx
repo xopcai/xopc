@@ -1,6 +1,6 @@
 import * as Popover from '@radix-ui/react-popover';
 import { Check, ChevronsUpDown } from 'lucide-react';
-import { Children, Fragment, isValidElement, useId, useState, type ReactNode, type SelectHTMLAttributes } from 'react';
+import { Children, Fragment, isValidElement, useCallback, useId, useMemo, useRef, useState, type ReactNode, type SelectHTMLAttributes } from 'react';
 
 import { cn } from '@/lib/cn';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -10,6 +10,7 @@ import {
   useResolvedPopoverPortalContainer,
   useSettingsShellPopoverLayer,
 } from '@/lib/settings-shell-layer-context';
+import { useListKeyboardNavigation } from '@/lib/use-list-keyboard-navigation';
 
 export type PopoverSelectOption = {
   value: string;
@@ -138,12 +139,61 @@ export function PopoverSelect({
 }) {
   const [open, setOpen] = useState(false);
   const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const settingsShellLayer = useSettingsShellPopoverLayer();
   const portalContainer = useResolvedPopoverPortalContainer(triggerElement);
   const popoverZ = settingsShellPopoverZClass(settingsShellLayer, portalContainer !== null);
   const selected = options.find((option) => option.value === value);
   const label = selectedLabel ?? selected?.label ?? (value ? `${value} · unavailable` : placeholder);
   let lastGroup: string | undefined;
+
+  const visibleOptions = useMemo(() => (loading ? [] : options), [loading, options]);
+  const navEntries = useMemo(() => {
+    const entries: Array<{ value: string; disabled: boolean }> = [];
+    if (allowEmpty) entries.push({ value: '', disabled: emptyDisabled });
+    for (const option of visibleOptions) {
+      const itemDisabled =
+        option.disabled === true || (disabledValues?.has(option.value) === true && option.value !== value);
+      entries.push({ value: option.value, disabled: itemDisabled });
+    }
+    return entries;
+  }, [allowEmpty, disabledValues, emptyDisabled, value, visibleOptions]);
+
+  const selectedNavIndex = useMemo(
+    () => navEntries.findIndex((entry) => entry.value === value),
+    [navEntries, value],
+  );
+
+  const isNavItemDisabled = useCallback(
+    (entry: { value: string; disabled: boolean }) => entry.disabled,
+    [],
+  );
+
+  const handleSelectNavEntry = useCallback(
+    (entry: { value: string; disabled: boolean }) => {
+      if (entry.disabled) return;
+      onChange(entry.value);
+      setOpen(false);
+    },
+    [onChange],
+  );
+
+  const {
+    activeIndex,
+    registerItem,
+    handleKeyDown,
+    handleOptionPointerHover,
+  } = useListKeyboardNavigation({
+    items: navEntries,
+    isOpen: open,
+    selectedIndex: selectedNavIndex,
+    isDisabled: isNavItemDisabled,
+    resetKey: searchPlaceholder ? (searchValue ?? '') : '',
+    onSelect: handleSelectNavEntry,
+  });
+
+  const optionNavOffset = allowEmpty ? 1 : 0;
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
@@ -157,6 +207,12 @@ export function PopoverSelect({
           aria-describedby={ariaDescribedBy}
           title={title}
           disabled={disabled}
+          onKeyDown={(event) => {
+            if (!open && !disabled && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+              event.preventDefault();
+              setOpen(true);
+            }
+          }}
           className={cn(
             'touch-target box-border flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-edge bg-surface-inset px-3 text-left text-sm font-normal text-fg',
             'hover:border-edge-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
@@ -171,11 +227,19 @@ export function PopoverSelect({
       </Popover.Trigger>
       <Popover.Portal container={portalContainer ?? undefined}>
         <Popover.Content
+          ref={contentRef}
+          tabIndex={-1}
           side={side}
           align={align}
           sideOffset={4}
           collisionBoundary={open ? resolvePopoverCollisionBoundary(portalContainer) : undefined}
           collisionPadding={8}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            if (searchPlaceholder) searchInputRef.current?.focus();
+            else contentRef.current?.focus();
+          }}
+          onKeyDown={handleKeyDown}
           className={cn(
             popoverZ,
             selectPopoverContentLayoutClass,
@@ -185,6 +249,7 @@ export function PopoverSelect({
         >
           {searchPlaceholder ? (
             <input
+              ref={searchInputRef}
               type="search"
               aria-label={searchPlaceholder}
               placeholder={searchPlaceholder}
@@ -193,16 +258,23 @@ export function PopoverSelect({
               className="mb-1 w-full shrink-0 rounded-md bg-surface-base px-3 py-2 text-base text-fg placeholder:text-fg-subtle sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             />
           ) : null}
-          <div data-select-scroll-region className={cn(selectPopoverScrollAreaClass, 'max-h-64')}>
+          <div role="listbox" data-select-scroll-region className={cn(selectPopoverScrollAreaClass, 'max-h-64')}>
             {allowEmpty ? (
               <button
+                ref={registerItem(0)}
                 type="button"
+                role="option"
+                aria-selected={value === ''}
+                data-list-option="true"
+                data-active={activeIndex === 0 ? 'true' : undefined}
                 disabled={emptyDisabled}
                 className={cn(
                   'touch-target flex h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-fg hover:bg-surface-hover',
                   value === '' && 'bg-surface-active font-medium',
+                  activeIndex === 0 && !emptyDisabled && 'bg-surface-hover ring-1 ring-inset ring-accent/45',
                   emptyDisabled && 'cursor-not-allowed opacity-45 hover:bg-transparent',
                 )}
+                onMouseMove={() => handleOptionPointerHover(0)}
                 onClick={() => {
                   if (emptyDisabled) return;
                   onChange('');
@@ -215,8 +287,10 @@ export function PopoverSelect({
             ) : null}
             {loading ? <div className="space-y-2 p-2" aria-busy="true">{[0, 1, 2].map((n) => <Skeleton key={n} className="h-8 w-full" />)}</div> : null}
             {statusMessage && !loading ? <p role="status" className="px-3 py-2 text-xs text-fg-muted">{statusMessage}</p> : null}
-            {(loading ? [] : options).map((option) => {
-              const disabled =
+            {visibleOptions.map((option, optionIdx) => {
+              const navIndex = optionIdx + optionNavOffset;
+              const isActive = activeIndex === navIndex;
+              const itemDisabled =
                 option.disabled === true || (disabledValues?.has(option.value) === true && option.value !== value);
               const showGroup = option.group && option.group !== lastGroup;
               lastGroup = option.group;
@@ -228,15 +302,22 @@ export function PopoverSelect({
                     </div>
                   ) : null}
                   <button
+                    ref={registerItem(navIndex)}
                     type="button"
-                    disabled={disabled}
+                    role="option"
+                    aria-selected={option.value === value}
+                    data-list-option="true"
+                    data-active={isActive ? 'true' : undefined}
+                    disabled={itemDisabled}
                     className={cn(
                       'touch-target flex h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-fg hover:bg-surface-hover',
                       option.value === value && 'bg-surface-active font-medium',
-                      disabled && 'cursor-not-allowed opacity-45 hover:bg-transparent',
+                      isActive && !itemDisabled && 'bg-surface-hover ring-1 ring-inset ring-accent/45',
+                      itemDisabled && 'cursor-not-allowed opacity-45 hover:bg-transparent',
                     )}
+                    onMouseMove={() => handleOptionPointerHover(navIndex)}
                     onClick={() => {
-                      if (disabled) return;
+                      if (itemDisabled) return;
                       onChange(option.value);
                       setOpen(false);
                     }}

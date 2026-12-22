@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { Check, Folder, FolderOpen, Loader2 } from 'lucide-react';
-import { lazy, Suspense, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, type FormEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -11,6 +11,7 @@ import type { SessionMetadata } from '@/features/sessions/session.types';
 import type { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { formControlBorderFocusClass } from '@/lib/form-field-width';
+import { useListKeyboardNavigation } from '@/lib/use-list-keyboard-navigation';
 
 import { interpolate } from './sidebar-task-list-shared';
 
@@ -97,6 +98,42 @@ export function SidebarTaskListDialogs({
   const sess = m.sessions;
   const projectsText = m.projectsPage;
   const wd = m.chat.workingDirectory;
+  const moveContentRef = useRef<HTMLDivElement>(null);
+
+  const selectedMoveIndex = useMemo(
+    () => moveProjects.findIndex((project) => project.id === selectedMoveProjectId),
+    [moveProjects, selectedMoveProjectId],
+  );
+
+  const handleConfirmMoveProject = useCallback(
+    (project: Project) => {
+      if (movingSession) return;
+      onSelectMoveProjectId(project.id);
+      onConfirmMoveSession(project.id);
+    },
+    [movingSession, onConfirmMoveSession, onSelectMoveProjectId],
+  );
+
+  const {
+    activeIndex: activeMoveIndex,
+    registerItem: registerMoveItem,
+    handleKeyDown: handleMoveKeyDown,
+    handleOptionPointerHover: handleMovePointerHover,
+  } = useListKeyboardNavigation({
+    items: moveProjects,
+    isOpen: moveTarget !== null,
+    selectedIndex: selectedMoveIndex,
+    isDisabled: () => movingSession,
+    onSelect: handleConfirmMoveProject,
+  });
+
+  useEffect(() => {
+    if (moveTarget === null || activeMoveIndex < 0) return;
+    const activeProject = moveProjects[activeMoveIndex];
+    if (activeProject && activeProject.id !== selectedMoveProjectId) {
+      onSelectMoveProjectId(activeProject.id);
+    }
+  }, [activeMoveIndex, moveProjects, moveTarget, onSelectMoveProjectId, selectedMoveProjectId]);
 
   return (
     <>
@@ -205,7 +242,16 @@ export function SidebarTaskListDialogs({
       >
         <Dialog.Portal>
           <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[70] bg-scrim" />
-          <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-[80] flex h-[min(28rem,calc(100vh-2rem))] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay shadow-float focus:outline-none">
+          <Dialog.Content
+            ref={moveContentRef}
+            tabIndex={-1}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              moveContentRef.current?.focus();
+            }}
+            onKeyDown={handleMoveKeyDown}
+            className="xopc-dialog-content fixed left-1/2 top-1/2 z-[80] flex h-[min(28rem,calc(100vh-2rem))] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay shadow-float focus:outline-none"
+          >
             <div className="shrink-0 border-b border-edge px-5 py-4">
               <Dialog.Title className="text-base font-semibold text-fg">{sb.taskMoveToProjectTitle}</Dialog.Title>
               <Dialog.Description className="mt-1 text-sm text-fg-muted">
@@ -223,23 +269,29 @@ export function SidebarTaskListDialogs({
                 <p className="px-2 py-6 text-center text-sm text-fg-muted">{sb.taskMoveToProjectEmpty}</p>
               ) : (
                 <div className="flex flex-col gap-1" role="listbox" aria-label={sb.taskMoveToProjectTitle}>
-                  {moveProjects.map((project) => {
+                  {moveProjects.map((project, idx) => {
                     const selected = selectedMoveProjectId === project.id;
+                    const isActive = idx === activeMoveIndex;
                     const workspace = project.effectiveWorkspaceRoot?.trim() || project.workspaceRoot?.trim() || '';
                     return (
                       <button
                         key={project.id}
+                        ref={registerMoveItem(idx)}
                         type="button"
                         role="option"
                         aria-selected={selected}
+                        data-list-option="true"
+                        data-active={isActive ? 'true' : undefined}
                         disabled={movingSession}
                         className={cn(
                           'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left transition-colors',
                           selected
                             ? 'bg-accent-soft text-fg ring-1 ring-accent'
                             : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
+                          isActive && !selected && 'bg-surface-hover text-fg ring-1 ring-inset ring-accent/45',
                           'disabled:cursor-not-allowed disabled:opacity-60',
                         )}
+                        onMouseMove={() => handleMovePointerHover(idx)}
                         onClick={() => onSelectMoveProjectId(project.id)}
                         onDoubleClick={() => {
                           onSelectMoveProjectId(project.id);

@@ -1,6 +1,6 @@
 import * as Popover from '@radix-ui/react-popover';
 import { ArrowUpRight, Check, ChevronDown, ChevronsUpDown, Loader2, Plus, Search, SquarePen } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import {
   comboboxTriggerLayoutClass,
@@ -34,6 +34,7 @@ import {
 import type { ExternalAgentKind } from '@/features/settings/types/agent-gateway';
 import type { AgentsSettingsMessages } from '@/i18n/messages';
 import { messages } from '@/i18n/messages';
+import { useListKeyboardNavigation } from '@/lib/use-list-keyboard-navigation';
 import { useLocaleStore } from '@/stores/locale-store';
 
 function haystack(a: ChatAgentOption, agentsMessages: AgentsSettingsMessages): string {
@@ -104,6 +105,8 @@ export function ChatAgentSelector({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const listboxRef = useRef<HTMLUListElement>(null);
   const settingsShellLayer = useSettingsShellPopoverLayer();
   const portalContainer = useResolvedPopoverPortalContainer(triggerElement);
   const popoverZ = settingsShellPopoverZClass(settingsShellLayer, portalContainer !== null);
@@ -148,6 +151,33 @@ export function ChatAgentSelector({
       setQuery('');
     }
   };
+
+  const selectedAgentIndex = useMemo(
+    () => filtered.findIndex((a) => a.id === value),
+    [filtered, value],
+  );
+
+  const handleSelectAgent = useCallback(
+    (agent: ChatAgentOption) => {
+      onChange(agent.id);
+      setOpen(false);
+      setQuery('');
+    },
+    [onChange],
+  );
+
+  const {
+    activeIndex,
+    registerItem,
+    handleKeyDown,
+    handleOptionPointerHover,
+  } = useListKeyboardNavigation({
+    items: filtered,
+    isOpen: open,
+    selectedIndex: selectedAgentIndex,
+    resetKey: showSearch ? query : '',
+    onSelect: handleSelectAgent,
+  });
 
   return (
     <Popover.Root open={open} onOpenChange={handleOpenChange}>
@@ -218,13 +248,19 @@ export function ChatAgentSelector({
             'xopc-composer-config-popover flex max-h-[min(24rem,calc(100dvh-4rem))] w-[min(22rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-popover',
             interaction,
           )}
-          onOpenAutoFocus={(e) => e.preventDefault()}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            if (showSearch) searchInputRef.current?.focus();
+            else listboxRef.current?.focus();
+          }}
+          onKeyDown={handleKeyDown}
         >
           {showSearch ? (
             <div className="shrink-0 border-b border-edge-subtle px-2.5 py-2">
               <div className="relative flex items-center">
                 <Search className="pointer-events-none absolute left-2.5 size-3.5 text-fg-subtle" aria-hidden />
                 <input
+                  ref={searchInputRef}
                   type="search"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
@@ -240,30 +276,41 @@ export function ChatAgentSelector({
             </div>
           ) : null}
           <ul
+            ref={listboxRef}
+            tabIndex={-1}
             data-select-scroll-region
-            className={cn(selectPopoverScrollAreaClass, 'max-h-72 space-y-0.5 p-1.5')}
+            className={cn(selectPopoverScrollAreaClass, 'max-h-72 space-y-0.5 p-1.5 outline-none')}
             role="listbox"
           >
             {filtered.length === 0 ? (
               <li className="px-3 py-6 text-center text-xs text-fg-muted">{noMatches}</li>
             ) : (
-              filtered.map((a) => {
+              filtered.map((a, idx) => {
                 const isSel = a.id === value;
+                const isActive = idx === activeIndex;
                 const name = agentListDisplayName(a, agentsMessages);
                 const desc = agentListDisplayDescription(a, agentsMessages);
                 const descTitle = desc.length > 0 ? desc : undefined;
                 return (
                   <li
                     key={a.id}
+                    ref={registerItem(idx)}
                     role="option"
                     aria-selected={isSel}
+                    data-active={isActive ? 'true' : undefined}
+                    onMouseMove={() => handleOptionPointerHover(idx)}
                     className={cn(
                       'group flex items-center gap-1 rounded-xl transition-colors',
-                      isSel ? 'bg-surface-hover/85 ring-1 ring-inset ring-edge-subtle' : 'hover:bg-surface-hover/70',
+                      isActive
+                        ? 'bg-surface-hover ring-1 ring-inset ring-accent/45'
+                        : isSel
+                          ? 'bg-surface-hover/85 ring-1 ring-inset ring-edge-subtle'
+                          : 'hover:bg-surface-hover/70',
                     )}
                   >
                     <button
                       type="button"
+                      data-list-option="true"
                       className={cn(
                         'flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm text-fg',
                         interaction.focusRingPanel,
