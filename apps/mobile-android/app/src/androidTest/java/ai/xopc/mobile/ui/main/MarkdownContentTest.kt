@@ -121,7 +121,7 @@ class MarkdownContentTest {
     composeTestRule.onNodeWithText("Done", useUnmergedTree = true).assertExists()
   }
 
-  @Test fun longAssistantAnswerLeavesSpaceBesideBubble() {
+  @Test fun longAssistantAnswerUsesWiderReadingLane() {
     composeTestRule.setContent {
       Box(Modifier.width(320.dp)) {
         ChatMessageCard(ConversationMessage("wide", "assistant",
@@ -130,7 +130,7 @@ class MarkdownContentTest {
           onOpenLink = {}, onCopy = {}, actionsEnabled = false)
       }
     }
-    val contentWidth = 320.dp * 0.84f - 28.dp
+    val contentWidth = 320.dp * 0.92f - 28.dp
     composeTestRule.onNodeWithTag("message-assistant-card-wide").assertWidthIsEqualTo(contentWidth)
     composeTestRule.onNodeWithTag("markdown-content").assertWidthIsEqualTo(contentWidth)
   }

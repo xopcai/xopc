@@ -118,6 +118,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val assistantWideText = Regex("""[\r\n#`*_~\[\]<>|$\\]|^(?:[-+]\s|\d+[.)]\s)""")
+private const val ASSISTANT_MESSAGE_WIDTH = 0.92f
 
 internal data class MessagePreviewRequest(val conversationId: String, val media: ConversationMedia,
   val imageGallery: List<ConversationMedia> = emptyList())
@@ -178,8 +179,11 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       }
     }
   }) {
-    // Keep the reading lane aligned with the 16dp timeline side insets across platforms.
-    val maxBubbleWidth = maxWidth.coerceIn(0.dp, 680.dp) * CHAT_MESSAGE_WIDTH
+    val maxBubbleWidth = if (isUser) {
+      maxWidth.coerceIn(0.dp, 680.dp) * CHAT_MESSAGE_WIDTH
+    } else {
+      (maxWidth * ASSISTANT_MESSAGE_WIDTH).coerceIn(0.dp, 640.dp)
+    }
     val textWidthAllowance = horizontalPadding * 2 + 2.dp
     val contentCount = message.media.size + message.references.size + message.targets.size +
       message.scheduleProposals.size + message.a2uiSurfaces.size +
