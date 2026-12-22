@@ -25,6 +25,8 @@ export interface UseWelcomeIdeasOptions {
   recommendation?: WelcomeRecommendation;
   projectName?: string | null;
   workspaceName?: string | null;
+  canPickWorkspace?: boolean;
+  useSkillToken?: boolean;
   resetKey?: string | null;
 }
 
@@ -35,6 +37,8 @@ export function useWelcomeIdeas({
   recommendation,
   projectName,
   workspaceName,
+  canPickWorkspace,
+  useSkillToken,
   resetKey,
 }: UseWelcomeIdeasOptions): {
   items: WelcomeIdeaItem[];
@@ -99,12 +103,15 @@ export function useWelcomeIdeas({
       recommendation,
       projectName,
       workspaceName,
+      canPickWorkspace,
+      useSkillToken,
       readiness,
       dismissedKeys: dismissedKeySet,
       dismissedSessionIds: sessionDismissedSet,
       limit: remainingCapacity,
     });
   }, [
+    canPickWorkspace,
     dismissedKeySet,
     enabled,
     language,
@@ -114,6 +121,7 @@ export function useWelcomeIdeas({
     sessionDismissedIds.length,
     sessionDismissedSet,
     surface,
+    useSkillToken,
     workspaceName,
   ]);
 

@@ -24,6 +24,7 @@ import {
   ChatViewportTopBanners,
 } from '@/features/chat/chat-viewport-sections';
 import { MAX_COMPOSER_CONTEXT_REFS } from '@/features/chat/composer/composer.types';
+import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import type { TouchNextTurnSuggestion } from '@/features/chat/composer/chat-composer';
 import type {
   ComposerAttachmentSummary,
@@ -76,7 +77,10 @@ import {
 import { useChatTimelineScrollSync } from '@/features/chat/use-chat-timeline-scroll-sync';
 import { useWelcomeIdeas } from '@/features/chat/welcome/use-welcome-ideas';
 import { useWelcomeSuggestionContext } from '@/features/chat/welcome/use-welcome-suggestion-context';
-import type { WelcomeIdeaItem } from '@/features/chat/welcome/welcome-ideas';
+import {
+  buildWorkspaceBriefPrompt,
+  type WelcomeIdeaItem,
+} from '@/features/chat/welcome/welcome-ideas';
 import { WelcomeIdeasList } from '@/features/chat/welcome/welcome-ideas-list';
 import {
   buildWelcomeSpotlight,
@@ -90,6 +94,8 @@ import { probeExternalAgentRuntime } from '@/features/settings/agents-admin-api'
 import type { ExternalAgentKind } from '@/features/settings/types/agent-gateway';
 import { useAssistantUnread } from '@/features/assistant/use-assistant-unread';
 import { folderDisplayName } from '@/features/fs/directory-path-utils';
+import { useDirectoryPicker } from '@/features/fs/use-directory-picker';
+import { WorkingDirectoryPickerModal } from '@/features/fs/working-directory-picker-modal';
 import { useTaskDetail } from '@/features/tasks/use-task-detail';
 import { messages } from '@/i18n/messages';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -629,6 +635,14 @@ export function ChatPage({
     !scopedProject && session.workspaceSource === 'session_override' && session.effectiveWorkspacePath
       ? folderDisplayName(session.effectiveWorkspacePath)
       : null;
+  const canPickWelcomeWorkspace = Boolean(
+    !scopedProject
+    && !welcomeWorkspaceName
+    && canChangeWorkingDirectory
+    && !agentSetup
+    && !embedded
+    && !taskId,
+  );
   const welcomeIdeas = useWelcomeIdeas({
     enabled: showWelcomeIdeas,
     language,
@@ -636,6 +650,8 @@ export function ChatPage({
     recommendation: welcomeSpotlight.recommendation,
     projectName: scopedProject?.name ?? null,
     workspaceName: welcomeWorkspaceName,
+    canPickWorkspace: canPickWelcomeWorkspace,
+    useSkillToken: !welcomeAgent.execution,
     resetKey: chatConversationId ?? scopedProject?.id ?? 'new-chat',
   });
   const displayWelcomeSpotlight = useMemo(
@@ -702,6 +718,59 @@ export function ChatPage({
     confirmVideoDraft,
     reserveReplySpace,
     navigate,
+  });
+
+  const canSendWelcomeIdeaNow = !(
+    followUp.controlPending
+    || followUp.control.phase === 'stopping'
+    || readOnly
+    || !session.modelConfigReady
+    || (!session.projectPreparation && isSessionTransitioning)
+    || Boolean((session.projectPreparation || (session.localDraft && scopedProject?.workspaceRoot?.trim())) && !projectComposer.allowed)
+    || session.modelConfigSaving
+    || projectComposer.busy
+    || updatingContext
+    || running
+  );
+
+  const handleWelcomeWorkspaceSelected = useCallback(async (path: string) => {
+    const trimmed = path.trim();
+    if (!trimmed || !canChangeWorkingDirectory || updatingContext || isSessionTransitioning || running) return;
+    try {
+      await handleComposerWorkspaceChange(trimmed);
+    } catch (error) {
+      showComposerNotification('error', m.chat.composerContext.changeFailed, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    const prompt = buildWorkspaceBriefPrompt({
+      folderName: folderDisplayName(trimmed),
+      language,
+      useSkillToken: !welcomeAgent.execution,
+    });
+    if (canSendWelcomeIdeaNow) {
+      void projectComposer.send(prompt, []);
+      return;
+    }
+    pushWelcomeDraftSeed(prompt);
+  }, [
+    canChangeWorkingDirectory,
+    canSendWelcomeIdeaNow,
+    handleComposerWorkspaceChange,
+    isSessionTransitioning,
+    language,
+    m.chat.composerContext.changeFailed,
+    projectComposer,
+    pushWelcomeDraftSeed,
+    running,
+    updatingContext,
+    welcomeAgent.execution,
+  ]);
+
+  const welcomeFolderPicker = useDirectoryPicker({
+    initialPath: session.effectiveWorkspacePath || undefined,
+    onPicked: handleWelcomeWorkspaceSelected,
   });
 
   const handleDeleteMessageRound = useCallback(
@@ -1312,30 +1381,26 @@ export function ChatPage({
                 shouldPreserveUnboundDraft: projectComposer.shouldPreserveUnboundDraft,
                 prepareContextSession: session.projectPreparation ? projectComposer.prepareSession : undefined,
                 welcomeDraftSeed: injectedDraftSeed ?? welcomeDraftSeed,
+                onDropWorkspaceFolder:
+                  showWelcomeIdeas && canChangeWorkingDirectory && !scopedProject
+                    ? handleWelcomeWorkspaceSelected
+                    : undefined,
                 welcomeIdeas: showWelcomeIdeas && welcomeIdeas.items.length > 0 ? (
                   <WelcomeIdeasList
                     items={welcomeIdeas.items}
                     language={language}
-                    disabled={readOnly || isLoadingHistory || projectComposer.busy || updatingContext}
+                    disabled={readOnly || isLoadingHistory || projectComposer.busy || updatingContext || welcomeFolderPicker.picking}
                     className="mb-2.5 px-1 sm:px-2"
                     onSelect={(item: WelcomeIdeaItem) => {
+                      if (item.submitMode === 'pick_workspace') {
+                        welcomeFolderPicker.pick();
+                        return;
+                      }
                       if (item.submitMode === 'navigate' && item.navigateTo) {
                         navigate(item.navigateTo);
                         return;
                       }
-                      const canSendNow = !(
-                        followUp.controlPending
-                        || followUp.control.phase === 'stopping'
-                        || readOnly
-                        || !session.modelConfigReady
-                        || (!session.projectPreparation && isSessionTransitioning)
-                        || Boolean((session.projectPreparation || (session.localDraft && scopedProject?.workspaceRoot?.trim())) && !projectComposer.allowed)
-                        || session.modelConfigSaving
-                        || projectComposer.busy
-                        || updatingContext
-                        || running
-                      );
-                      if (item.submitMode === 'send' && canSendNow) {
+                      if (item.submitMode === 'send' && canSendWelcomeIdeaNow) {
                         void projectComposer.send(item.prompt, []);
                         return;
                       }
@@ -1434,6 +1499,16 @@ export function ChatPage({
           </div>
           </div>
         </div>
+
+        {!welcomeFolderPicker.hasNativePicker ? (
+          <WorkingDirectoryPickerModal
+            open={welcomeFolderPicker.modalOpen}
+            onOpenChange={welcomeFolderPicker.setModalOpen}
+            initialAbsolutePath={session.effectiveWorkspacePath || undefined}
+            onConfirm={welcomeFolderPicker.confirmPick}
+            wd={m.chat.workingDirectory}
+          />
+        ) : null}
 
         <SourceNoteSaveDialog
           draft={sourceNoteSaveDraft}
