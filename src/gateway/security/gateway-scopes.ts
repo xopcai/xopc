@@ -122,7 +122,7 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (method === 'GET' && /^\/api\/image-generation\/sessions\/[^/]+\/jobs(?:\/[a-f0-9]{64}\/images\/[0-9]+)?$/.test(path)) {
     return 'sessions.read';
   }
-  if (path.startsWith('/api/sessions') || path.startsWith('/api/side-chats')) {
+  if (path.startsWith('/api/sessions') || path.startsWith('/api/side-chats') || path.startsWith('/api/sidebar/')) {
     return methodScope(method, 'sessions.read', 'sessions.write');
   }
   if (path.startsWith('/api/tasks')) return methodScope(method, 'tasks.read', 'tasks.write');

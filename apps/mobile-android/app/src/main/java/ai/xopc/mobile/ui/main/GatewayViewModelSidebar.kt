@@ -315,9 +315,69 @@ internal fun GatewayViewModel.loadSidebarProjects() {
     } catch (error: CancellationException) {
       throw error
     } catch (_: Exception) {
-      if (mutableState.value.profile?.gatewayId == gatewayId) {
+      if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
+      // Fallback to /api/projects + recent conversations when /api/sidebar/chat-list is unavailable.
+      try {
+        val projects = runInterruptible(Dispatchers.IO) { progressRepository.projects() }
+        val existingRecents = mutableState.value.recentConversations.orEmpty()
+        val recents = existingRecents.ifEmpty {
+          conversations.recent(0, null, assistantId).items
+        }
+        if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
+        val sessionsByProject = mutableMapOf<String, MutableList<ai.xopc.mobile.gateway.ConversationSummary>>()
+        val standalone = mutableListOf<ai.xopc.mobile.gateway.ConversationSummary>()
+        val pinned = mutableListOf<ai.xopc.mobile.gateway.ConversationSummary>()
+        for (item in recents) {
+          if (item.status == "archived" || item.id == assistantId) continue
+          if (item.status == "pinned") {
+            pinned += item
+            continue
+          }
+          val pid = item.projectId
+          if (!pid.isNullOrBlank()) {
+            sessionsByProject.getOrPut(pid) { mutableListOf() } += item
+          } else {
+            standalone += item
+          }
+        }
+        val fallbackGroups = projects.filter { it.status != "archived" }.map { p ->
+          val pSessions = sessionsByProject[p.id].orEmpty()
+          SidebarProjectGroup(
+            project = SidebarProjectInfo(
+              id = p.id,
+              name = p.name,
+              status = p.status.ifBlank { "active" },
+              updatedAt = p.pinnedAt ?: 0L,
+              pinnedAt = p.pinnedAt,
+            ),
+            sessions = pSessions,
+            sessionTotal = pSessions.size,
+            sessionHasMore = false,
+          )
+        }
         mutableState.update { state ->
-          state.copy(sidebarDisplay = state.sidebarDisplay.copy(projectsLoading = false, projectsError = true))
+          val display = state.sidebarDisplay
+          val orderedGroups = SidebarOrdering.orderProjectGroups(fallbackGroups, display.sortBy, emptyMap())
+          val orderedInbox = standalone.sortedByDescending { SidebarOrdering.parseTimestampMs(it.updatedAt) }
+          val names = display.projectNames.toMutableMap()
+          orderedGroups.forEach { names[it.project.id] = it.project.name }
+          state.copy(sidebarDisplay = display.copy(
+            projectGroups = orderedGroups,
+            inboxSessions = orderedInbox,
+            pinnedSessions = pinned,
+            projectNames = names,
+            layouts = emptyMap(),
+            projectsLoading = false,
+            projectsError = false,
+          ))
+        }
+      } catch (fallbackError: CancellationException) {
+        throw fallbackError
+      } catch (_: Exception) {
+        if (mutableState.value.profile?.gatewayId == gatewayId) {
+          mutableState.update { state ->
+            state.copy(sidebarDisplay = state.sidebarDisplay.copy(projectsLoading = false, projectsError = true))
+          }
         }
       }
     }
