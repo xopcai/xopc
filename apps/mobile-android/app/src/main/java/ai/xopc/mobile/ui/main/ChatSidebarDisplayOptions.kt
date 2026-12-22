@@ -163,7 +163,7 @@ internal fun SidebarDisplayOptionsButton(
             fontWeight = FontWeight.Medium,
             color = scheme.onSurface,
           )
-          Switch(
+          XopcSwitch(
             checked = display.archivedOnly,
             onCheckedChange = { actions.onToggleArchivedOnly(it) },
             modifier = Modifier

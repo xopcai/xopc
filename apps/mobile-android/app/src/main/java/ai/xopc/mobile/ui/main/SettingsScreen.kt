@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -83,7 +82,9 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
   val chatDisplay = LocalChatDisplayPreferences.current
   val context = LocalContext.current
   @Suppress("DEPRECATION")
-  val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+  val version = remember(context) {
+    runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }.getOrDefault("")
+  }
   val motionAllowed = rememberMotionAllowed()
   var storageSnapshot by remember(cacheManager) { mutableStateOf<MobileCacheUsageSnapshot?>(null) }
   var storageScanning by remember(cacheManager) { mutableStateOf(cacheManager != null) }
@@ -120,18 +121,40 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
         .padding(start = 20.dp, end = 20.dp, top = headerTopPadding + 8.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (currentSection == "appearance") {
+          val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
           SettingsSectionLabel(R.string.settings_display_mode)
-          listOf("system" to R.string.settings_system, "light" to R.string.settings_light,
-            "dark" to R.string.settings_dark).forEach { (mode, label) ->
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(themedCorners(14))
-              .background(if (appearanceMode == mode) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerLow)
-              .clickable { onAppearanceModeChange(mode) }
-              .padding(horizontal = 16.dp).testTag("appearance-$mode"),
-              verticalAlignment = Alignment.CenterVertically) {
-              Text(stringResource(label), modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyLarge)
-              if (appearanceMode == mode) Text("✓", color = MaterialTheme.colorScheme.primary)
+          val modes = listOf("system" to R.string.settings_system, "light" to R.string.settings_light,
+            "dark" to R.string.settings_dark)
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(themedCorners(16))
+              .background(MaterialTheme.colorScheme.surfaceContainerLow),
+          ) {
+            modes.forEachIndexed { idx, (mode, label) ->
+              Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                .background(if (appearanceMode == mode) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                  else androidx.compose.ui.graphics.Color.Transparent)
+                .clickable {
+                  haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                  onAppearanceModeChange(mode)
+                }
+                .padding(horizontal = 16.dp).testTag("appearance-$mode"),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(label), modifier = Modifier.weight(1f),
+                  style = MaterialTheme.typography.bodyLarge)
+                if (appearanceMode == mode) ActionIcon(
+                  R.drawable.action_check_circle,
+                  size = 18.dp,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+              if (idx < modes.lastIndex) {
+                androidx.compose.material3.HorizontalDivider(
+                  modifier = Modifier.padding(horizontal = 16.dp),
+                  color = MaterialTheme.colorScheme.outlineVariant,
+                )
+              }
             }
           }
           SettingsSectionLabel(R.string.settings_color_scheme)
@@ -139,10 +162,13 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
               row.forEach { scheme ->
                 val selected = colorScheme == scheme
-                Column(Modifier.weight(1f).heightIn(min = 96.dp).clip(themedCorners(12))
+                Column(Modifier.weight(1f).heightIn(min = 96.dp).clip(themedCorners(14))
                   .background(if (selected) MaterialTheme.colorScheme.primaryContainer
                     else MaterialTheme.colorScheme.surfaceContainerLow)
-                  .clickable { onColorSchemeChange(scheme) }
+                  .clickable {
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    onColorSchemeChange(scheme)
+                  }
                   .padding(8.dp).testTag("scheme-$scheme"),
                   verticalArrangement = Arrangement.spacedBy(8.dp)) {
                   Row(Modifier.fillMaxWidth().height(44.dp)) {
@@ -154,7 +180,11 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
                       style = MaterialTheme.typography.labelMedium,
                       color = if (selected) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (selected) Text("✓", color = MaterialTheme.colorScheme.primary)
+                    if (selected) ActionIcon(
+                      R.drawable.action_check_circle,
+                      size = 16.dp,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
                   }
                 }
               }
@@ -162,18 +192,40 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
             }
           }
         } else if (currentSection == "language") {
-          listOf("system" to R.string.settings_system,
+          val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+          val langOptions = listOf("system" to R.string.settings_system,
             "zh-CN" to R.string.settings_language_zh,
-            "en-US" to R.string.settings_language_en).forEach { (option, label) ->
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(themedCorners(14))
-              .background(if (language == option) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerLow)
-              .clickable { onLanguageChange(option) }
-              .padding(horizontal = 16.dp).testTag("language-$option"),
-              verticalAlignment = Alignment.CenterVertically) {
-              Text(stringResource(label), modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyLarge)
-              if (language == option) Text("✓", color = MaterialTheme.colorScheme.primary)
+            "en-US" to R.string.settings_language_en)
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(themedCorners(16))
+              .background(MaterialTheme.colorScheme.surfaceContainerLow),
+          ) {
+            langOptions.forEachIndexed { idx, (option, label) ->
+              Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                .background(if (language == option) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                  else androidx.compose.ui.graphics.Color.Transparent)
+                .clickable {
+                  haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                  onLanguageChange(option)
+                }
+                .padding(horizontal = 16.dp).testTag("language-$option"),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(label), modifier = Modifier.weight(1f),
+                  style = MaterialTheme.typography.bodyLarge)
+                if (language == option) ActionIcon(
+                  R.drawable.action_check_circle,
+                  size = 18.dp,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+              if (idx < langOptions.lastIndex) {
+                androidx.compose.material3.HorizontalDivider(
+                  modifier = Modifier.padding(horizontal = 16.dp),
+                  color = MaterialTheme.colorScheme.outlineVariant,
+                )
+              }
             }
           }
         } else if (currentSection == "notifications") {
@@ -208,7 +260,6 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
           SettingsSectionLabel(R.string.settings_data_sharing)
           SettingsRow(stringResource(R.string.share_center),
             stringResource(R.string.share_center_help), true, onOpenSharing)
-          val storageSkeletonAlpha = rememberSkeletonAlpha()
           val loadingLabel = stringResource(R.string.brand_loading)
           SettingsRow(
             title = stringResource(R.string.settings_storage_cache),
@@ -218,6 +269,7 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
             tag = "settings-storage",
             trailing = {
               if (storageScanning && storageSnapshot == null) {
+                val storageSkeletonAlpha = rememberSkeletonAlpha()
                 Box(
                   modifier = Modifier
                     .width(52.dp)
@@ -398,7 +450,7 @@ private fun SettingsToggleRow(
         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
         overflow = TextOverflow.Ellipsis)
     }
-    Switch(
+    XopcSwitch(
       checked = checked,
       onCheckedChange = onCheckedChange,
       modifier = (if (tag.isEmpty()) Modifier else Modifier.testTag(tag))

@@ -257,17 +257,34 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
             onCopy = onCopy, onDone = onEndSelection)
         } else if (showPreview) MessageTextPreview(message.id, message.text,
           messagePreviewLineLimit(message.role), bubbleColor)
-        else MarkdownContent(displayText,
-          modifier = Modifier.fillMaxWidth(),
-          onOpenLink = onOpenLink, onCopyCode = onCopy, streaming = activeStreaming, selectable = textSelectable,
-          renderImage = { source, alt ->
-            val target = remember(source) { messageLinkTarget(source) }
-            val media = remember(source, alt) { ConversationMedia(source, alt.ifBlank { target?.title ?: "Image" },
-              "image", if (source.startsWith("data:image/")) source.substringAfter("data:").substringBefore(';') else "image/*", 0,
-              if (target?.kind == "workspace_file") "" else source,
-              workspaceRelativePath = target?.takeIf { it.kind == "workspace_file" }?.id) }
-            MessageReadingImage(media, loadMedia) { onOpenPreview(media, listOf(media)) }
-          })
+        else {
+          val renderMarkdownImage: @Composable (String, String) -> Unit = remember(loadMedia, onOpenPreview) {
+            { source, alt ->
+              val target = remember(source) { messageLinkTarget(source) }
+              val media = remember(source, alt) {
+                ConversationMedia(
+                  source,
+                  alt.ifBlank { target?.title ?: "Image" },
+                  "image",
+                  if (source.startsWith("data:image/")) source.substringAfter("data:").substringBefore(';') else "image/*",
+                  0,
+                  if (target?.kind == "workspace_file") "" else source,
+                  workspaceRelativePath = target?.takeIf { it.kind == "workspace_file" }?.id,
+                )
+              }
+              MessageReadingImage(media, loadMedia) { onOpenPreview(media, listOf(media)) }
+            }
+          }
+          MarkdownContent(
+            displayText,
+            modifier = Modifier.fillMaxWidth(),
+            onOpenLink = onOpenLink,
+            onCopyCode = onCopy,
+            streaming = activeStreaming,
+            selectable = textSelectable,
+            renderImage = renderMarkdownImage,
+          )
+        }
       }
       if (isUser && showPreview) TextButton(onClick = onViewMore, modifier = Modifier.testTag("message-view-more-${message.id}")) {
         Text(stringResource(R.string.assistant_view_more), color = chat.action)
@@ -394,9 +411,19 @@ private fun MessageMedia(messageId: String, items: List<ConversationMedia>, isUs
   load: (suspend (ConversationMedia) -> ByteArray)?,
   loadPlaybackUrl: (suspend (ConversationMedia) -> String?)?,
   onOpen: (ConversationMedia, List<ConversationMedia>) -> Unit) {
-  val audio = items.filter { mediaPreviewKind(it) == "audio" }
-  val images = items.filter { mediaPreviewKind(it) == "image" }
-  val attachments = items.filterNot { mediaPreviewKind(it) in setOf("audio", "image") }
+  val (audio, images, attachments) = remember(items) {
+    val audioList = mutableListOf<ConversationMedia>()
+    val imageList = mutableListOf<ConversationMedia>()
+    val otherList = mutableListOf<ConversationMedia>()
+    for (item in items) {
+      when (mediaPreviewKind(item)) {
+        "audio" -> audioList.add(item)
+        "image" -> imageList.add(item)
+        else -> otherList.add(item)
+      }
+    }
+    Triple(audioList, imageList, otherList)
+  }
   var expanded by remember(messageId, attachments.size) { mutableStateOf(false) }
 
   audio.forEach { item ->
@@ -409,9 +436,10 @@ private fun MessageMedia(messageId: String, items: List<ConversationMedia>, isUs
       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
       Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("▶", style = MaterialTheme.typography.titleMedium)
-        Text("▂▄▆▃▅▇", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1)
+        ActionIcon(R.drawable.action_play, size = 18.dp, color = MaterialTheme.colorScheme.onSurface)
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+          ActionIcon(R.drawable.action_waveform, size = 20.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Text(mediaShortSize(item.size), style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
@@ -505,8 +533,7 @@ private fun MessageImageThumbnail(item: ConversationMedia, size: Int,
       contentScale = ContentScale.Crop)
     else Box(modifier = Modifier.fillMaxWidth().height(size.dp), contentAlignment = Alignment.Center) {
       if (result == null) BrandLoadingIndicator(modifier = Modifier.size(24.dp))
-      else Text("▧", style = MaterialTheme.typography.headlineMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
+      else ActionIcon(R.drawable.action_photo, size = 24.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
   }
 }

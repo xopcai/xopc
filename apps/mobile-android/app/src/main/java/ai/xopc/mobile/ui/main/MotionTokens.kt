@@ -14,9 +14,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,9 +69,11 @@ internal fun xopcSheetSkipPartiallyExpanded(preset: XopcSheetPreset): Boolean = 
   XopcSheetPreset.Immersive -> true
 }
 
-/** Observes system animator duration scale and foreground lifecycle for reduce-motion compliance. */
+internal val LocalMotionAllowed = compositionLocalOf<Boolean?> { null }
+
+/** Observes system animator duration scale and foreground lifecycle once at root. */
 @Composable
-internal fun rememberMotionAllowed(): Boolean {
+internal fun observeMotionAllowed(): Boolean {
   val context = LocalContext.current
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   var resumed by remember(lifecycle) {
@@ -95,11 +100,33 @@ internal fun rememberMotionAllowed(): Boolean {
   return allowed && resumed
 }
 
+/** Reads the root-provided motion allowance, falling back to local observation in isolated previews/tests. */
+@Composable
+internal fun rememberMotionAllowed(): Boolean = LocalMotionAllowed.current ?: observeMotionAllowed()
+
 internal fun xopcScreenTransition(motionAllowed: Boolean): ContentTransform {
   val enterMs = xopcMotionDuration(XopcMotionTokens.ExitMs, motionAllowed)
   val exitMs = xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed)
   return fadeIn(tween(enterMs, easing = XopcMotionTokens.StandardEasing)) togetherWith
     fadeOut(tween(exitMs, easing = XopcMotionTokens.StandardEasing))
+}
+
+internal fun xopcPushTransition(motionAllowed: Boolean): ContentTransform {
+  val enterMs = xopcMotionDuration(XopcMotionTokens.StandardMs, motionAllowed)
+  val exitMs = xopcMotionDuration(XopcMotionTokens.ExitMs, motionAllowed)
+  return (slideInHorizontally(tween(enterMs, easing = XopcMotionTokens.StandardEasing)) { it / 5 } +
+    fadeIn(tween(enterMs, easing = XopcMotionTokens.StandardEasing))) togetherWith
+    (slideOutHorizontally(tween(exitMs, easing = XopcMotionTokens.StandardEasing)) { -it / 12 } +
+      fadeOut(tween(exitMs, easing = XopcMotionTokens.StandardEasing)))
+}
+
+internal fun xopcPopTransition(motionAllowed: Boolean): ContentTransform {
+  val enterMs = xopcMotionDuration(XopcMotionTokens.StandardMs, motionAllowed)
+  val exitMs = xopcMotionDuration(XopcMotionTokens.ExitMs, motionAllowed)
+  return (slideInHorizontally(tween(enterMs, easing = XopcMotionTokens.StandardEasing)) { -it / 12 } +
+    fadeIn(tween(enterMs, easing = XopcMotionTokens.StandardEasing))) togetherWith
+    (slideOutHorizontally(tween(exitMs, easing = XopcMotionTokens.StandardEasing)) { it / 5 } +
+      fadeOut(tween(exitMs, easing = XopcMotionTokens.StandardEasing)))
 }
 
 internal fun xopcExpandPanelEnter(motionAllowed: Boolean, expandFrom: Alignment.Vertical = Alignment.Bottom): EnterTransition {

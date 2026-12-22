@@ -108,11 +108,11 @@ internal fun BrowserVaultSettingsScreen(
         permissionDenied = true
         errorText = "当前设备未开启全局密码本管理权限，接管网页时仍可使用安全填入与现场保存。"
       } else {
-        errorText = "加载密码本失败（HTTP ${err.status}），请重试。"
+        errorText = "加载密码本失败，请稍后重试。"
       }
     } catch (_: Exception) {
       canManage = false
-      errorText = "无法连接网关加载密码本，请检查网络后重试。"
+      errorText = "暂时连不上电脑端，请检查网络后重试。"
     } finally {
       loading = false
     }
@@ -197,7 +197,9 @@ internal fun BrowserVaultSettingsScreen(
           Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
       }
-      if (loading) {
+      if (loading && entries.isEmpty() && auditEntries.isEmpty()) {
+        item { XopcListSkeleton(rows = 4) }
+      } else if (loading) {
         item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
       }
       errorText?.let { err ->

@@ -15,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -166,7 +165,7 @@ private fun DeviceConnectionsContent(
         } else {
           Text(if (zh) "允许助手使用" else "Allow your assistant to use",
             style = MaterialTheme.typography.titleSmall)
-          if (reported.isEmpty()) Text(if (zh) "设备连接后会在这里显示已上报的能力。" else "Reported capabilities appear here when connected.")
+          if (reported.isEmpty()) Text(if (zh) "设备连接后会在这里显示可用能力。" else "Available capabilities appear here when connected.")
           reported.forEach { capability ->
             val title = if (zh) capability.titleZh else capability.title
             val known = tools.find { it.id == capability.name }
@@ -174,7 +173,7 @@ private fun DeviceConnectionsContent(
             CapabilityCard(title, status, onClick = if (!busy && known != null) ({ useTool(capability.name) }) else null,
               leading = { CapabilityLogo(reference = null, origin = null, label = "", fallback = known?.icon ?: reportedToolIcon(capability.name)) },
               trailing = {
-                Switch(checked = capability.allowed, enabled = !busy && !failed, onCheckedChange = { onCapabilityChanged(capability.name, it, current.id) },
+                XopcSwitch(checked = capability.allowed, enabled = !busy && !failed, onCheckedChange = { onCapabilityChanged(capability.name, it, current.id) },
                   modifier = Modifier.testTag("device-grant-${capability.name}").semantics {
                     contentDescription = if (zh) "允许助手使用${title}" else "Allow your assistant to use ${title}"
                   })

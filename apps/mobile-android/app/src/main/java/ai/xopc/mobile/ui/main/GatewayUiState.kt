@@ -393,7 +393,8 @@ data class ConnectionUiState(
   val activeSecretRequest: SecretRequestView?
     get() = secretRequests.firstOrNull { it.status == "pending" }
 
-  val liveText: String = liveMessages.joinToString("\n\n") { it.text }
+  val liveText: String
+    get() = liveMessages.joinToString("\n\n") { it.text }
 
   internal fun isConversationDeleting(id: String?): Boolean =
     id != null && (pendingDeleteId == id || id in hiddenConversationIds)

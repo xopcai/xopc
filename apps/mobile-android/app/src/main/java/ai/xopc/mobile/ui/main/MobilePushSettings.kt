@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -94,7 +93,7 @@ internal fun MobilePushSettings(profile: GatewayProfile, client: MobilePushClien
           style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
       if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-      else Switch(checked = device in registered && !permissionBlocked,
+      else XopcSwitch(checked = device in registered && !permissionBlocked,
         modifier = Modifier.testTag("push-switch").semantics { contentDescription = title },
         onCheckedChange = { value ->
           if (value && Build.VERSION.SDK_INT >= 33 && permissionBlocked) {

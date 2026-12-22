@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -177,9 +178,9 @@ private fun StringBuilder.appendMarkdownFingerprint(node: Node) {
   append('\u0001')
 }
 
-private val LocalMarkdownImageRenderer = staticCompositionLocalOf<(@Composable (String, String) -> Unit)?> { null }
-private val LocalMarkdownTaskToggle = staticCompositionLocalOf<((Int, Boolean) -> Unit)?> { null }
-private val LocalMarkdownTaskIndices = staticCompositionLocalOf<IdentityHashMap<Node, Int>> { IdentityHashMap() }
+private val LocalMarkdownImageRenderer = compositionLocalOf<(@Composable (String, String) -> Unit)?> { null }
+private val LocalMarkdownTaskToggle = compositionLocalOf<((Int, Boolean) -> Unit)?> { null }
+private val LocalMarkdownTaskIndices = compositionLocalOf<IdentityHashMap<Node, Int>> { IdentityHashMap() }
 
 private fun collectTaskNodeIndices(blocks: List<MarkdownRenderBlock>): IdentityHashMap<Node, Int> {
   val map = IdentityHashMap<Node, Int>()

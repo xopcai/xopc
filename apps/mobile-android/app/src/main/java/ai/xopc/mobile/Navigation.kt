@@ -46,8 +46,10 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             },
             onBackground = gateway::onBackground,
           )
+          val motionAllowed = observeMotionAllowed()
           CompositionLocalProvider(
             LocalChatA2uiRequest provides gateway::requestA2uiSurface,
+            LocalMotionAllowed provides motionAllowed,
           ) {
           MainScreen(browserPreviewAccess = gateway.browserPreview,
             mobilePush = gateway.mobilePush, connection = connection, onPair = gateway::pair,

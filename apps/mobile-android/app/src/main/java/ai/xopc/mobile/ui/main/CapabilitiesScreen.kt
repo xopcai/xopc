@@ -104,7 +104,6 @@ import org.json.JSONObject
 import org.json.JSONArray
 import androidx.compose.foundation.Image
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
@@ -1209,7 +1208,7 @@ private fun CapabilityInput(field: JSONObject, values: Map<String, String>, busy
         "toggle" -> Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, themedCorners(14))
           .padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
           Text(rawLabel, Modifier.weight(1f))
-          Switch(checked = value == "true", onCheckedChange = { change(it.toString()) }, enabled = !busy,
+          XopcSwitch(checked = value == "true", onCheckedChange = { change(it.toString()) }, enabled = !busy,
             modifier = Modifier.semantics { contentDescription = rawLabel }.testTag("capability-field-$id"))
         }
         "headers" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {

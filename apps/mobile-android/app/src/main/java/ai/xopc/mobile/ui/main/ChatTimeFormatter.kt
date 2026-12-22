@@ -21,9 +21,22 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 internal object ChatTimeFormatter {
   const val SEPARATOR_GAP_MS: Long = 30L * 60L * 1000L
+  private val patternFormatters = ConcurrentHashMap<Pair<String, String>, DateTimeFormatter>()
+  private val shortTimeFormatters = ConcurrentHashMap<String, DateTimeFormatter>()
+
+  private fun cachedPattern(pattern: String, locale: Locale): DateTimeFormatter =
+    patternFormatters.computeIfAbsent(pattern to locale.toLanguageTag()) {
+      DateTimeFormatter.ofPattern(pattern, locale)
+    }
+
+  private fun cachedShortTime(locale: Locale): DateTimeFormatter =
+    shortTimeFormatters.computeIfAbsent(locale.toLanguageTag()) {
+      DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
+    }
 
   fun shouldShowSeparator(
     timestampMs: Long?,
@@ -73,14 +86,14 @@ internal object ChatTimeFormatter {
     val day = when {
       date == today -> if (isZh) "今天" else "Today"
       date == today.minusDays(1) -> if (isZh) "昨天" else "Yesterday"
-      date.year == today.year -> DateTimeFormatter.ofPattern(if (isZh) "M月d日" else "MMM d", locale).format(zoned)
-      else -> DateTimeFormatter.ofPattern(if (isZh) "yyyy年M月d日" else "MMM d, yyyy", locale).format(zoned)
+      date.year == today.year -> cachedPattern(if (isZh) "M月d日" else "MMM d", locale).format(zoned)
+      else -> cachedPattern(if (isZh) "yyyy年M月d日" else "MMM d, yyyy", locale).format(zoned)
     }
 
     val timeFormatter = if (is24Hour) {
-      DateTimeFormatter.ofPattern("HH:mm", locale)
+      cachedPattern("HH:mm", locale)
     } else {
-      DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
+      cachedShortTime(locale)
     }
     return "$day ${timeFormatter.format(zoned)}"
   }
