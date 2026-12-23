@@ -201,7 +201,7 @@ describe('chat bottom region composition', () => {
     const header = sidebar.slice(0, start);
     const list = sidebar.slice(start, end);
     const footer = sidebar.slice(end);
-    expect(list).toContain('this.recentConversations');
+    expect(list).toContain('this.recentPeriodRows()');
     expect(list).not.toContain('chat-sidebar-search');
     expect(footer).toContain("id('chat-sidebar-toolbar').width('100%')");
     for (const action of ['new', 'search', 'settings']) {

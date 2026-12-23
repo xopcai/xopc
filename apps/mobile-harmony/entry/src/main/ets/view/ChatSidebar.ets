@@ -691,7 +691,7 @@ export struct XopcChatSidebar {
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         if (hasActiveScheduleSession(item)) {
           SymbolGlyph(item.activeSchedule?.mode === 'direct' ? $r('sys.symbol.clock') : $r('sys.symbol.eye'))
-            .fontSize(12).fontColor(['#10B981']).accessibilityLevel('no')
+            .fontSize(12).fontColor([this.colors.success]).accessibilityLevel('no')
         }
         if (isAutomationSetupSession(item)) {
           SymbolGlyph($r('sys.symbol.bolt'))
