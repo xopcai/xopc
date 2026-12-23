@@ -8,7 +8,7 @@ import { SharePreviewPage } from '@/pages/share-preview-page';
 
 const runtime = vi.hoisted(() => ({ init: vi.fn(), setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn() }));
 vi.mock('../../../components/charts/chart-runtime-loader', () => ({ loadChartRuntime: () => Promise.resolve({ init: runtime.init }) }));
-vi.mock('../../file-preview/file-preview', () => ({ FilePreview: () => null }));
+vi.mock('../../preview-runtime/file-preview', () => ({ FilePreview: () => null }));
 vi.mock('../../chat/product-delivery/inline-preview-scheduler', () => ({
   InlinePreviewSchedulerProvider: ({ children }: { children: unknown }) => children,
   useInlinePreviewLease: () => ({ active: true, containerRef: () => {}, activate: () => {} }),

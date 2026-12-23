@@ -31,7 +31,7 @@ import { randomUUID } from 'node:crypto';
 import {
   getProjectTrustOptions,
   hasTrustRequiringProjectResources,
-} from '../project-trust/trust-store.js';
+} from '../projects/trust/trust-store.js';
 import type { ReviewContext } from '../review/review-git.js';
 
 type SearchableSelectItem = SelectItem & { searchText?: string };

@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 
 import { APP_CHROME_DRAG_CLASS, APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import type { UpdateReminderController } from '@/features/updater/use-update-reminder';
-import { restartGatewayAfterConfigChange } from '@/features/tunnel/gateway-restart';
+import { restartGatewayAfterConfigChange } from '@/features/remote-access/gateway-restart';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { showActivity } from '@/stores/activity-store';

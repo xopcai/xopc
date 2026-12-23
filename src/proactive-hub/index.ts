@@ -4,7 +4,6 @@ export * from './repository.js';
 export * from './focus-rules.js';
 export * from './graduated-autonomy.js';
 export * from './metrics.js';
-export * from './matters.js';
 export * from './context-probe.js';
 export * from './triage-service.js';
 export * from './attention-governor.js';

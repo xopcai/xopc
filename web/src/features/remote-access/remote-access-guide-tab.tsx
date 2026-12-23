@@ -9,7 +9,7 @@ import {
   fetchExposureStatus,
   type P2pLinkStatusResponse,
 } from '@/features/remote-access/remote-access-api';
-import { fetchTunnelStatus } from '@/features/tunnel/tunnel-api';
+import { fetchTunnelStatus } from '@/features/remote-access/tunnel-api';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useGatewayStore } from '@/stores/gateway-store';

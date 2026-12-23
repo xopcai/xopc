@@ -27,7 +27,7 @@ import {
   commandRowDisabled,
   commandRowWillQueue,
 } from '@/features/chat/palette/use-command-palette';
-import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
+import { AgentAvatarDisplay } from '@/features/agents/agent-avatar-display';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/cn';
 

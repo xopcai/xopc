@@ -24,7 +24,7 @@ import { normalizeVerboseLevel, type VerboseLevel } from '../agent/transcript/th
 import type { AuthProfileEntry } from '../auth/profiles/index.js';
 import type { Config } from '../config/schema.js';
 import { resolveConfigPath } from '../config/index.js';
-import type { ProjectTrustStoreEntry } from '../project-trust/trust-store.js';
+import type { ProjectTrustStoreEntry } from '../projects/trust/trust-store.js';
 import {
   getProviderDisplayName,
   getSortedProviders,

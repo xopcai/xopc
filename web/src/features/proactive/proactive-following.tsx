@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, Check, Compass, Eye, EyeOff, MessageSquare, Pause, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { Bell, Check, Eye, EyeOff, MessageSquare, Pause, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
 import useSWRSubscription from 'swr/subscription';
@@ -17,45 +17,6 @@ import {
 } from '@/features/chat/composer/assistant-chat-handoff';
 import { formatScheduleDateTime as formatAssistantScheduleTime } from '@/lib/date-formatters';
 
-export type ProactiveMatterBinding =
-  | { kind: 'web_url'; watchId: string; url: string; label: string }
-  | { kind: 'event_source'; subscriptionId: string; sourcePattern: string; eventTypePattern: string; label: string; keyword?: string; sender?: string }
-  | { kind: 'web_search'; query: string; label: string }
-  | { kind: 'task'; taskId: string; label?: string }
-  | { kind: 'project'; projectId: string; label?: string };
-
-export interface ProactiveMatterProgressEntry {
-  id: string;
-  at: number;
-  kind: 'created' | 'check_silent' | 'update_sent' | 'action_proposed' | 'resolved' | 'blocked' | 'user_note' | 'state_changed';
-  summary: string;
-  evidenceRefs?: string[];
-  preparedDraft?: string;
-  inboxItemId?: string;
-  nextCheckAt?: number | null;
-}
-
-export interface ProactiveMatterItem {
-  id: string;
-  title: string;
-  goal: string;
-  notifyWhen: string;
-  doneCriteria?: string;
-  status: 'active' | 'waiting_user' | 'paused' | 'resolved' | 'expired';
-  deliveryPreference: 'auto' | 'chat' | 'inbox';
-  deadlineAt: number | null;
-  checkIntervalMs: number;
-  nextCheckAt: number | null;
-  lastCheckedAt: number | null;
-  lastSummary: string;
-  lastError: string | null;
-  bindings: ProactiveMatterBinding[];
-  progressLog: ProactiveMatterProgressEntry[];
-  revision: number;
-  createdAt: number;
-  updatedAt: number;
-}
-
 export interface ProactiveRecurringFollowingItem {
   id: string;
   subject: string;
@@ -72,10 +33,8 @@ export interface ProactiveRecurringFollowingItem {
 }
 
 export interface ProactiveFollowingSnapshot {
-  matters: ProactiveMatterItem[];
   oneShot: OneShotFollowUpDto[];
   recurring: ProactiveRecurringFollowingItem[];
-  waitingMatterCount: number;
   inboxPendingCount: number;
   digestBufferedCount: number;
   activeCount: number;
@@ -182,12 +141,11 @@ export function ProactiveFollowingSection({
   const [openOneShotId, setOpenOneShotId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const matters = Array.isArray(data?.matters) ? data.matters : [];
   const oneShot = Array.isArray(data?.oneShot) ? data.oneShot : [];
   const recurring = Array.isArray(data?.recurring) ? data.recurring : [];
   const pendingPromotions = Array.isArray(promotions) ? promotions.filter(p => p.status === 'pending') : [];
 
-  const hasItems = matters.length > 0 || oneShot.length > 0 || recurring.length > 0 || pendingPromotions.length > 0;
+  const hasItems = oneShot.length > 0 || recurring.length > 0 || pendingPromotions.length > 0;
   if (!data && !error && visible) {
     return (
       <section className="space-y-1.5 px-2" aria-busy>
@@ -197,18 +155,6 @@ export function ProactiveFollowingSection({
     );
   }
   if (!hasItems && !error) return null;
-
-  const deleteLegacyMatter = async (matterId: string) => {
-    setBusyId(matterId);
-    try {
-      await fetchJson(apiUrl(`/api/proactivity/matters/${encodeURIComponent(matterId)}`), {
-        method: 'DELETE',
-      });
-      await mutate();
-    } finally {
-      setBusyId(null);
-    }
-  };
 
   const updateRecurring = async (item: ProactiveRecurringFollowingItem, status: 'active' | 'paused' | 'completed') => {
     setBusyId(item.id);
@@ -286,37 +232,6 @@ export function ProactiveFollowingSection({
                 </div>
               </div>
             </div>
-          </li>
-        ))}
-
-        {matters.map(matter => (
-          <li key={matter.id} className="flex min-w-0 items-start gap-2 rounded-xl px-2 py-2 transition-colors hover:bg-surface-hover">
-            <span className="mt-0.5 grid size-5 shrink-0 place-items-center text-fg-muted" aria-hidden>
-              {matter.lastError
-                ? <AlertTriangle className="size-4 text-warning" strokeWidth={1.7} />
-                : <Compass className="size-4" strokeWidth={1.7} />}
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm leading-5 font-medium text-fg" title={matter.title}>
-                {matter.title}
-              </p>
-              <p className="truncate text-xs leading-5 text-fg-muted" title={matter.lastSummary}>
-                {matter.lastSummary}
-              </p>
-              <p className="text-[11px] leading-4 text-fg-subtle">
-                {zh ? '历史跟进项 · 可直接结束清理' : 'Legacy follow-up · safe to dismiss'}
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={busyId === matter.id}
-              onClick={() => void deleteLegacyMatter(matter.id)}
-              title={zh ? '结束并移除' : 'Dismiss'}
-              aria-label={zh ? '结束并移除' : 'Dismiss'}
-              className="grid size-7 shrink-0 place-items-center rounded-lg text-fg-muted hover:bg-surface-active hover:text-danger disabled:opacity-50"
-            >
-              <Trash2 className="size-3.5" aria-hidden />
-            </button>
           </li>
         ))}
 

@@ -89,9 +89,6 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
     getCalendarService: () => deps.calendarService,
     getChatScheduleService: () => deps.chatSchedules,
     getProactiveHubService: () => deps.getProactiveHub(),
-    onMatterMutated: (info) => {
-      deps.emit('proactivity.follow_up.updated', info);
-    },
     getBrowserSetupService: () => deps.getBrowserSetup(),
     getBrowserVault: () => deps.browserVault,
     getMcpSetupService: () => deps.getMcpSetup(),

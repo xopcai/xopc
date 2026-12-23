@@ -70,7 +70,7 @@ function LanBrowserQr({ url }: { url: string }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const { data, error } = useSWR(open ? ['lan-browser-qr', url] : null, async ([, address]) => {
-    const { encodeMobilePairQr } = await import('@/features/tunnel/mobile-pair-qr');
+    const { encodeMobilePairQr } = await import('@/features/remote-access/mobile-pair-qr');
     return encodeMobilePairQr(address);
   }, { revalidateOnFocus: false });
 

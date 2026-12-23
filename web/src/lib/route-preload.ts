@@ -9,7 +9,7 @@ export const loadProjectDetailPage = () => import('@/pages/project-detail-page')
 export const loadSpacePage = () => import('@/features/space/space-page');
 export const loadNotesPage = () => import('@/pages/notes-page');
 export const loadCapabilitiesPage = () => import('@/features/capabilities/capabilities-page');
-export const loadUserModelPage = () => import('@/features/user-model/user-model-page');
+export const loadUserModelPage = () => import('@/features/memory-v2/memory-center-page');
 export const loadLogsPage = () => import('@/pages/logs-page');
 export const loadSettingsPage = () => import('@/pages/settings-page');
 export const loadAgentBrowserSettingsPage = () => import('@/features/settings/browser/browser-settings-page');
@@ -76,7 +76,7 @@ function preloadSettingsSection(path: string) {
   if (section === 'updates') return preload(loadUpdatesSettingsPanel);
   if (section === 'runtimes') return preload(loadRuntimeToolsSettingsPanel);
   if (section === 'devices') return preload(loadEndpointToolsManagementSettings);
-  if (section === 'tunnel' || section === 'remote-access') return preload(loadRemoteAccessHub);
+  if (section === 'remote-access') return preload(loadRemoteAccessHub);
   if (section === 'shares') return preload(loadSharesSettingsPanel);
   if (section === 'agent-defaults') return preload(loadAgentDefaultsSettingsPanel);
   if (section === 'agent-browser') return preload(loadAgentBrowserSettingsPage);

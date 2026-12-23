@@ -10,8 +10,8 @@
  */
 
 import type { GlobalHit } from '@/features/search/global-command-palette/types';
-import { AGENTS_APP_LIST_PATH } from '@/features/settings/agents/agents-app-path';
-import { CHANNELS_HUB_PATH } from '@/features/settings/channels/channels-routes';
+import { AGENTS_APP_LIST_PATH } from '@/features/agents/agents-app-path';
+import { CHANNELS_HUB_PATH } from '@/features/channels/channels-routes';
 import type { StoredLanguage } from '@/lib/storage';
 import type { NavigateFunction } from 'react-router-dom';
 import { useSettingsModeStore } from '@/stores/settings-mode-store';

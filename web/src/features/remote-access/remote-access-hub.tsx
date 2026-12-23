@@ -26,7 +26,7 @@ import {
 } from '@/features/remote-access/remote-access-tabs';
 import { ReverseProxySection } from '@/features/remote-access/reverse-proxy-section';
 import { TailscaleServeSection } from '@/features/remote-access/tailscale-serve-section';
-import { TunnelSettingsPanel } from '@/features/tunnel/tunnel-settings';
+import { TunnelSettingsPanel } from '@/features/remote-access/tunnel-settings';
 import {
   SettingsPageFrame,
   SettingsPageHeader,

@@ -21,7 +21,7 @@ import { resolveStateDir, resolveBundledSkillsDir, resolveSkillsLockPath } from 
 import { loadConfig } from '../../config/loader.js';
 import { loadSkillsLock } from '../../agent/skills/hub-lock.js';
 import { pullSkillFromSource, updateSkillFromLock } from '../../agent/skills/hub-pull.js';
-import { ProjectTrustStore } from '../../project-trust/trust-store.js';
+import { ProjectTrustStore } from '../../projects/trust/trust-store.js';
 import { register, type CLIContext } from '../registry.js';
 import { createSkillsTestCommand } from './skills-test.js';
 

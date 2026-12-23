@@ -8,7 +8,7 @@ import {
   tunnelRecoveryProofRejected,
   tunnelRegistrationKeyRejected,
   type TunnelStatusResponse,
-} from '@/features/tunnel/tunnel-api';
+} from '@/features/remote-access/tunnel-api';
 import { cleanupOAuthSession, fetchOAuthSessionStatus, startAsyncOAuthLogin } from '@/features/settings/oauth-api';
 import {
   closeOAuthAuthorizationWindow,

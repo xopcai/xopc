@@ -35,7 +35,7 @@ import {
   fetchConfiguredModelsCached,
 } from '@/features/chat/api/registry-api';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
-import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
+import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { modelDisplayName } from '@/lib/model-display-name';

@@ -14,7 +14,7 @@ vi.mock('@/lib/fetch', () => ({
   fetchJson: vi.fn(),
 }));
 
-vi.mock('@/features/tunnel/mobile-pair-qr', () => ({
+vi.mock('@/features/remote-access/mobile-pair-qr', () => ({
   encodeMobilePairQr: vi.fn().mockResolvedValue('data:image/png;base64,downloadqr'),
 }));
 

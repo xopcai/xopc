@@ -6,13 +6,13 @@ import { SWRConfig, useSWRConfig } from 'swr';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DevicePairingRouteSetup } from '../device-pairing-route-setup';
-import { fetchTunnelStatus, patchTunnelConfig, provisionTunnelRegistrationKey, startTunnel } from '@/features/tunnel/tunnel-api';
-import type { TunnelStatusResponse } from '@/features/tunnel/tunnel-api';
+import { fetchTunnelStatus, patchTunnelConfig, provisionTunnelRegistrationKey, startTunnel } from '@/features/remote-access/tunnel-api';
+import type { TunnelStatusResponse } from '@/features/remote-access/tunnel-api';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 
-vi.mock('@/features/tunnel/tunnel-api', async importOriginal => ({
-  ...await importOriginal<typeof import('@/features/tunnel/tunnel-api')>(),
+vi.mock('@/features/remote-access/tunnel-api', async importOriginal => ({
+  ...await importOriginal<typeof import('@/features/remote-access/tunnel-api')>(),
   fetchTunnelStatus: vi.fn(),
   startTunnel: vi.fn(),
   patchTunnelConfig: vi.fn(),

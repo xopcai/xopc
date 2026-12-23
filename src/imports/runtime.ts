@@ -6,7 +6,7 @@ import { resolveWorkspaceSkillsDir } from '../agent/skills/workspace-skills-dir.
 import { loadConfig } from '../config/loader.js';
 import { resolveBundledSkillsDir, resolveSkillsDir, resolveStateDir } from '../config/paths.js';
 import type { Config } from '../config/schema.js';
-import { ProjectTrustStore } from '../project-trust/trust-store.js';
+import { ProjectTrustStore } from '../projects/trust/trust-store.js';
 import { ProjectService } from '../projects/project-service.js';
 import { ImportSelectionRepository } from '../storage/sqlite/import-selection-repository.js';
 import { ImportRepository } from '../storage/sqlite/import-repository.js';

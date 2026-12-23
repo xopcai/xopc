@@ -6,7 +6,7 @@ import { collectConfiguredChannelIds } from '../extensions/activation-context.js
 import { ExtensionLoader } from '../extensions/index.js';
 import { registerExtensionCliProgram } from '../extensions/sdk/channel-helpers.js';
 import { createDefaultContext } from './registry.js';
-import { bootstrapApplicationStateSync } from '../bootstrap/application-state.js';
+import { bootstrapApplicationStateSync } from '../agent-catalog/bootstrap/application-state.js';
 
 function argvRequestsVersionOnly(argv: string[]): boolean {
   return argv.includes('--version') || argv.includes('-V');

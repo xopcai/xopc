@@ -216,8 +216,7 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
     : 0;
   const hasFollowingItems = Boolean(
     following && (
-      (following.matters?.length ?? 0) > 0
-      || (following.oneShot?.length ?? 0) > 0
+      (following.oneShot?.length ?? 0) > 0
       || (following.recurring?.length ?? 0) > 0
     ),
   ) || pendingPromotionsCount > 0 || chatWatches.length > 0;

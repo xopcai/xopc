@@ -16,13 +16,13 @@ import {
   installBrowserExtension,
   openBrowserExtension,
 } from '@/features/settings/browser/browser-control-api';
-import { encodeMobilePairQr } from '@/features/tunnel/mobile-pair-qr';
+import { encodeMobilePairQr } from '@/features/remote-access/mobile-pair-qr';
 import {
   fetchTunnelStatus,
   TUNNEL_CONSOLE_REGISTRATION_KEY_URL,
   tunnelRecoveryProofRejected,
   tunnelRegistrationKeyRejected,
-} from '@/features/tunnel/tunnel-api';
+} from '@/features/remote-access/tunnel-api';
 import { closeOAuthAuthorizationWindow, reserveOAuthAuthorizationWindow } from '@/features/settings/oauth-authorization-window';
 import { messages } from '@/i18n/messages';
 import { openExternalHttpLink } from '@/lib/app-link';

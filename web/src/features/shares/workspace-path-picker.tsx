@@ -8,7 +8,7 @@ import {
   FileTree,
 } from '@/features/file-tree/file-tree';
 import { fetchGatewayAgents } from '@/features/settings/agents-admin-api';
-import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
+import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import { useWorkspaceTree } from '@/features/workspace/use-workspace-tree';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useWorkspaceEditorAgentStore } from '@/stores/workspace-editor-agent-store';

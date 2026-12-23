@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
 
+import { XOPC_DB_MINIMUM_SCHEMA_VERSION } from '../../storage/sqlite/schema-upgrade.js';
 import { ensureSchemaMetaTable, setSchemaVersion } from '../../storage/sqlite/schema-version.js';
 import { collectSupportReport } from '../collect-support-report.js';
 
@@ -37,7 +38,7 @@ describe('collectSupportReport', () => {
       });
 
       expect(report.doctor).toEqual(expect.arrayContaining([
-        expect.objectContaining({ id: 'database-schema', status: 'fail', message: expect.stringMatching(/v180.*v202/) }),
+        expect.objectContaining({ id: 'database-schema', status: 'fail', message: expect.stringMatching(new RegExp(`v180.*v${XOPC_DB_MINIMUM_SCHEMA_VERSION}`)) }),
         expect.objectContaining({ id: 'config-health', status: 'fail' }),
         expect.objectContaining({ id: 'tool-runtimes', status: 'skip' }),
       ]));

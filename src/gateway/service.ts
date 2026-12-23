@@ -23,7 +23,7 @@ import { AutomationService, type AutomationEvent } from '../automations/index.js
 import { installEventPreflight } from '../connectors/eventAccess.js';
 import { preflightConnectorRequirements } from '../connectors/requirements-preflight.js';
 import { CalendarService } from '../calendar/index.js';
-import { bootstrapApplicationStateSync } from '../bootstrap/application-state.js';
+import { bootstrapApplicationStateSync } from '../agent-catalog/bootstrap/application-state.js';
 import { requireBrowserAssistance } from '../browser/assistance.js';
 import { ManagedBrowserLiveRuntime } from '../browser/managed-live-runtime.js';
 import { BrowserVaultService } from '../browser/vault/browser-vault.js';

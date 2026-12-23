@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
 
-import { FilePreview } from '@/features/file-preview/file-preview';
-import { useFilePreviewExpanded } from '@/features/file-preview/use-file-preview-expanded';
+import { FilePreview } from '@/features/preview-runtime/file-preview';
+import { useFilePreviewExpanded } from '@/features/preview-runtime/use-file-preview-expanded';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { messages } from '@/i18n/messages';

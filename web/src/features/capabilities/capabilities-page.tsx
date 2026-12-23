@@ -25,8 +25,8 @@ const DeviceConnectionsPanel = lazy(() => import('@/features/endpoint-tools/devi
 const ConnectDeviceButton = lazy(() => import('@/features/endpoint-tools/device-connections-panel').then(module => ({ default: module.ConnectDeviceButton })));
 const PluginDetailsDialog = lazy(() => import('@/features/extensions/plugin-details-dialog').then(module => ({ default: module.PluginDetailsDialog })));
 const ExtensionsPage = lazy(() => import('@/features/extensions/extensions-page').then(module => ({ default: module.ExtensionsPage })));
-const AgentsPage = lazy(() => import('@/features/settings/agents').then(module => ({ default: module.AgentsSettingsPanel })));
-const ChannelsPage = lazy(() => import('@/features/settings/channels').then(module => ({ default: module.ChannelsSettingsPanel })));
+const AgentsPage = lazy(() => import('@/features/agents').then(module => ({ default: module.AgentsSettingsPanel })));
+const ChannelsPage = lazy(() => import('@/features/channels').then(module => ({ default: module.ChannelsSettingsPanel })));
 
 function parseCapabilitySection(value: string | undefined): CapabilitySection | null {
   return CAPABILITY_SECTIONS.includes(value as CapabilitySection) ? value as CapabilitySection : null;

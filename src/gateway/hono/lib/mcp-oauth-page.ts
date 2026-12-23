@@ -4,7 +4,7 @@ import type { ServerLocale } from '../../../i18n/locale.js';
 import { mcpOAuthMessages } from '../../../i18n/mcp-oauth.js';
 import { MCP_TOOLSETS } from '../../../mcp/product-tools.js';
 import { MCP_OAUTH_BASE_PATH, MCP_WRITE_SCOPE } from '../../../mcp/remote-config.js';
-import { renderStandaloneBaseCssVars } from '../../../shared/standalone-html-tokens.js';
+import { renderStandaloneBaseCssVars } from '../../../generated/standalone-html-tokens.js';
 
 const pageCss = `
   ${renderStandaloneBaseCssVars()}

@@ -8,7 +8,7 @@ import { ChatAgentSelector } from '@/features/chat/agent-selection/chat-agent-se
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
 import { SessionContextPanel, type SessionContextPanelProps } from '@/features/chat/context/session-context-panel';
 import { useSessionContext } from '@/features/chat/context/use-session-context';
-import { BrowserPreviewButton } from '@/features/browser-preview/browser-preview-button';
+import { BrowserPreviewButton } from '@/features/browser/browser-preview-button';
 import { ChatExecutionTargetPill } from '@/features/endpoint-tools/chat-execution-target-pill';
 import { ExecutionDevicePicker } from '@/features/endpoint-tools/execution-device-picker';
 import { ChatWorkspaceControl } from '@/features/chat/workspace/chat-workspace-control';

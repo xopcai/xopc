@@ -14,7 +14,7 @@ import { isSkillCatalogConfigReload } from '@/features/gateway/config-reload-eve
 import {
   agentListDisplayDescription,
   agentListDisplayName,
-} from '@/features/settings/agents/agent-display-names';
+} from '@/features/agents/agent-display-names';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 import type {

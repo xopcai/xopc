@@ -72,7 +72,6 @@ export interface FollowUpToolDeps {
   getConfig: () => Config | undefined;
   canReadTask?: (taskId: string) => boolean;
   onFollowUpUpdated?: (info: { followUpId: string; taskId: string; conversationId: string }) => void;
-  onMatterMutated?: (info: { matterId: string; kind: 'created' | 'updated' | 'resolved' }) => void;
 }
 
 export function followUpDeliveryEnvelope(

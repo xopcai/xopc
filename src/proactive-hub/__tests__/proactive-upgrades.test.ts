@@ -32,7 +32,6 @@ import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { TaskRepository } from '../../tasks/task-repository.js';
 import { collectAttentionLiveContext, collectSignalReadOnlyContext } from '../context-probe.js';
-import { createOrReuseMatter } from '../matters.js';
 import { AUTONOMY_STREAKS_NAMESPACE, listAutonomyPromotions, type AutonomyStreakRecord } from '../graduated-autonomy.js';
 import {
   saveProactiveItem,
@@ -358,12 +357,10 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
     expect(updatedThread.next_check_at).toBe(requestedNextCheck);
   });
 
-  it('redirects new FollowUpMatter creation to chat_schedule while keeping list, update, and stop for legacy matters', async () => {
-    const onMatterMutated = vi.fn();
+  it('redirects new FollowUpMatter creation to chat_schedule', async () => {
     const tool = createFollowUpTool({
       getConversationId: () => conversationId,
       getConfig: () => config,
-      onMatterMutated,
     });
     expect(tool.parameters).toMatchObject({
       properties: { command: { type: 'string', enum: ['follow', 'update', 'check', 'stop', 'list', 'settings'] } },
@@ -389,45 +386,6 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
       redirected: true,
       useTool: 'chat_schedule',
     });
-
-    const { matter } = createOrReuseMatter({
-      ownerId,
-      conversationId,
-      title: '试点发布阻塞',
-      goal: '跟踪试点发布前 GitHub 上的 release-blocker 状态',
-      notifyWhen: '出现新增或解除的 release-blocker',
-      doneCriteria: '试点发布完成或所有阻塞清零',
-      eventSources: [{ source: 'github', keyword: 'release-blocker' }],
-      deliveryPreference: 'chat',
-    }, now);
-
-    // Update adds a timeline note via unified update command
-    const updateRes = await tool.execute('tc-update', {
-      command: 'update',
-      id: matter.id,
-      userNote: '优先关注 P0 标签问题',
-    });
-    expect(JSON.parse((updateRes.content[0] as { text: string }).text).saved).toBe(true);
-
-    // Unified list exposes active legacy matters
-    const listRes = await tool.execute('tc-3', { command: 'list' });
-    const listPayload = JSON.parse((listRes.content[0] as { text: string }).text);
-    expect(listPayload.matters).toHaveLength(1);
-    expect(listPayload.matters[0].matterId).toBe(matter.id);
-
-    // Explicit stop resolves the legacy matter and its paired bindings
-    appendTranscriptEntry(conversationId, {
-      role: 'user',
-      content: '试点发布已经搞定了，不用跟了',
-      timestamp: now + 1000,
-    });
-    const resolveRes = await tool.execute('tc-4', {
-      command: 'stop',
-      id: matter.id,
-    });
-    const resolvePayload = JSON.parse((resolveRes.content[0] as { text: string }).text);
-    expect(resolvePayload.resolved).toBe(true);
-    expect(resolvePayload.status).toBe('resolved');
   });
 
   it('executes approved ProactiveHub draft/task actions and records executedAction receipt idempotently', async () => {
@@ -520,15 +478,6 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
       nextCheckAt: now + 3_600_000,
     }, now);
 
-    createOrReuseMatter({
-      ownerId,
-      conversationId,
-      title: 'Sarah Q4 预算确认',
-      goal: '确保拿到 Sarah 对 Q4 预算的确认回复',
-      notifyWhen: 'Sarah 回复或周四前未回复',
-      eventSources: [{ source: 'gmail', keyword: '预算', sender: 'sarah' }],
-    }, now + 1000);
-
     const token = 'following-test-token';
     const app = createHonoApp({
       service: {
@@ -561,12 +510,10 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
         };
       };
       expect(body.ok).toBe(true);
-      expect(body.payload.matters).toHaveLength(1);
-      expect(body.payload.matters[0]?.title).toBe('Sarah Q4 预算确认');
-      expect(body.payload.matters[0]?.bindings[0]?.kind).toBe('event_source');
+      expect(body.payload.matters).toEqual([]);
       expect(body.payload.recurring).toHaveLength(1);
       expect(body.payload.recurring[0]?.subject).toBe('发布会物料准备');
-      expect(body.payload.activeCount).toBe(2);
+      expect(body.payload.activeCount).toBe(1);
 
       const inboxRes = await fetch(`${base}/api/proactive/inbox`, {
         headers: { Authorization: `Bearer ${token}` },

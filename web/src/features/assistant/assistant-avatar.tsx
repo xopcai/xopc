@@ -1,5 +1,5 @@
 import { Loopi, type LoopiMood } from '@/components/brand/loopi';
-import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
+import { AgentAvatarDisplay } from '@/features/agents/agent-avatar-display';
 
 import './assistant-avatar.css';
 

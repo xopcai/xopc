@@ -2,7 +2,7 @@
  * Helpers for exporting chat session transcripts to workspace files (HTML wrapper).
  */
 
-import { renderStandaloneBaseCssVars } from '../shared/standalone-html-tokens.js';
+import { renderStandaloneBaseCssVars } from '../generated/standalone-html-tokens.js';
 
 export function escapeHtml(text: string): string {
   return text

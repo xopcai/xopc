@@ -123,6 +123,7 @@ describe('openXopcDatabase', () => {
     expect(tables).not.toContain('local_app_recipes');
     expect(tables).not.toContain('local_app_recipe_runs');
     expect(tables).not.toContain('local_app_decision_packs');
+    expect(tables).not.toContain('memory_source_learning_jobs');
     expect(tables).not.toContain('user_understandings');
     expect(tables).not.toContain('memory_records');
     expect(tables).not.toContain('memory_files');

@@ -8,7 +8,7 @@ import {
 } from '@/features/chat/agent-selection/session-handoff-banner';
 import { AgentSetupWelcome } from '@/features/chat/agent-setup-welcome';
 import { buildComposerDraftSeed } from '@/features/chat/session/composer-handoff-params';
-import { agentsAppDetailPath } from '@/features/settings/agents/agents-app-path';
+import { agentsAppDetailPath } from '@/features/agents/agents-app-path';
 import { SkillDiscoveryWelcome } from '@/features/skills/skill-discovery-welcome';
 import type { MessageBundle } from '@/i18n/messages';
 import type { StoredLanguage } from '@/lib/storage';

@@ -13,7 +13,7 @@ import { invalidateConfiguredModelsCache } from '@/features/chat/api/registry-ap
 import { clearConnectorPaletteCache } from '@/features/search/global-command-palette/connector-palette-api';
 import { startChatRunStateBridge } from '@/features/chat/session/chat-run-state-bridge';
 import { startAgentRunStreamEventBridge } from '@/features/gateway/agent-run-stream-event-bridge';
-import { bumpAgentAvatarCacheRevision } from '@/features/settings/agents/agent-avatar-cache';
+import { bumpAgentAvatarCacheRevision } from '@/features/agents/agent-avatar-cache';
 import { isAgentCatalogCacheKey } from '@/features/gateway/agent-catalog-cache';
 import { configReloadSection, isSkillCatalogConfigReload } from '@/features/gateway/config-reload-event';
 import { useGatewayRealtime } from '@/features/gateway/use-gateway-realtime';

@@ -43,7 +43,7 @@ vi.mock('@/features/settings/models-hub/add-provider-dialog', () => ({
     ) : null
   ),
 }));
-vi.mock('@/features/user-model/user-model-api', () => ({
+vi.mock('@/features/memory-v2/user-model-api', () => ({
   fetchUserProfile: async () => ({ profile: { callName: '' }, suggestedCallName: 'Mic' }),
   updateUserProfile: api.profile,
   detectBrowserTimezone: () => 'Asia/Shanghai',

@@ -5,7 +5,7 @@ import useSWR from 'swr';
 import { AutomationConfigurationContext } from '@/features/automations/automation-configuration-context';
 import { AutomationConfigurationPanel } from '@/features/automations/automation-task-card';
 import { ProductAutomationFeedback } from '@/features/automations/product-automation-feedback';
-import { ChatFloatingBrowserBar } from '@/features/browser-preview/chat-floating-browser-bar';
+import { ChatFloatingBrowserBar } from '@/features/browser/chat-floating-browser-bar';
 import { AgentHandoffDialog } from '@/features/chat/agent-selection/agent-handoff-dialog';
 import { ChatAgentSelector } from '@/features/chat/agent-selection/chat-agent-selector';
 import { ChatRealtimeStatus } from '@/features/chat/agent-selection/chat-realtime-status';
@@ -95,7 +95,7 @@ import {
 import {
   useExternalRuntimesFast,
   useQuickConnectExternalRuntime,
-} from '@/features/settings/agents/use-external-runtimes-discovery';
+} from '@/features/agents/use-external-runtimes-discovery';
 import { probeExternalAgentRuntime } from '@/features/settings/agents-admin-api';
 import type { ExternalAgentKind } from '@/features/settings/types/agent-gateway';
 import { useAssistantUnread } from '@/features/assistant/use-assistant-unread';

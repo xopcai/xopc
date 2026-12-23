@@ -7,7 +7,7 @@ import { Type } from '@sinclair/typebox';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 
 import type { Config } from '../../config/schema.js';
-import { extractDocumentText } from '../../document-understanding/extract.js';
+import { extractDocumentText } from '../../media/document-understanding/extract.js';
 import { readMediaReference } from '../../media/media-reference.js';
 import { MEDIA_MAX_BYTES, mimeTypeFromMediaPath } from '../../media/store.js';
 import { runWithImageModelFallback } from '../image/image-model-fallback.js';

@@ -3,7 +3,7 @@ import { memo } from 'react';
 
 import { starterAvatarRole } from '../../../../src/agent/starter-avatar';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
-import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
+import { AgentAvatarDisplay } from '@/features/agents/agent-avatar-display';
 import { Loopi } from '@/components/brand/loopi';
 import type {
   WelcomeSpotlightModel,

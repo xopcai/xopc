@@ -2,7 +2,6 @@ import { CliConnectorDialog } from './cli-connector-dialog';
 import * as Dialog from '@radix-ui/react-dialog';
 import { CheckCircle2, ExternalLink, Loader2, PackagePlus, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
@@ -35,6 +34,7 @@ import {
 import { ConnectionUsageGuide } from './connection-usage-guide';
 import { ConnectorLogo } from './connector-logo';
 import { ConnectorSetupGuide } from './connector-setup-guide';
+import { ConnectorServiceDialog } from '../connector-service-page';
 import type { InstallDraft } from './install-connector-draft';
 
 const inputClass = cn(
@@ -91,6 +91,7 @@ function StandardInstallConnectorDialog({
   const [composioAuth, setComposioAuth] = useState<ComposioToolkitAuthState | null>(null);
   const [composioAuthLoading, setComposioAuthLoading] = useState(false);
   const [learnAfterConnect, setLearnAfterConnect] = useState(false);
+  const [serviceDialogOpen, setServiceDialogOpen] = useState(false);
 
   useEffect(() => {
     if (!isComposioToolkit) return;
@@ -289,7 +290,26 @@ function StandardInstallConnectorDialog({
                   }}
                 />
               </div>
-              <Link to="/settings/connector-service" onClick={onClose} className="mt-3 block text-xs text-accent-fg">{t.composioSetupByok}</Link>
+              <button
+                type="button"
+                onClick={() => setServiceDialogOpen(true)}
+                className="mt-3 block text-xs text-accent-fg hover:underline"
+              >
+                {t.composioSetupByok}
+              </button>
+              <ConnectorServiceDialog
+                open={serviceDialogOpen}
+                onOpenChange={(open) => {
+                  setServiceDialogOpen(open);
+                  if (!open) {
+                    void getComposioSetupStatus().then((status) => {
+                      setComposioSetupStatus(status);
+                      setComposioConfigured(status.configured);
+                    });
+                  }
+                }}
+                hideTrigger
+              />
             </section>
           ) : null}
           {isComposioToolkit && canLearnFromConnection ? (

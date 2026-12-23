@@ -7,7 +7,7 @@ import useSWR from 'swr';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ChatFloatingBrowserBar } from '@/features/browser-preview/chat-floating-browser-bar';
+import { ChatFloatingBrowserBar } from '@/features/browser/chat-floating-browser-bar';
 import { ChatAgentSelector } from '@/features/chat/agent-selection/chat-agent-selector';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { MAX_CHAT_ATTACHMENTS, type Attachment } from '@/features/chat/attachments/attachment-utils';

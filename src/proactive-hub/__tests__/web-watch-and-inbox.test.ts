@@ -1,24 +1,19 @@
-import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { serve } from '@hono/node-server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { createFollowUpTool } from '../../agent/tools/follow-up-tool.js';
 import { createInboxTool } from '../../agent/tools/inbox-tool.js';
 import { ConfigSchema } from '../../config/schema.js';
-import { createHonoApp } from '../../gateway/hono/app.js';
-import type { GatewayService } from '../../gateway/service.js';
 import { getProactivitySettings, patchProactivitySettings } from '../proactivity/repository.js';
 import { assistantAgentId, assistantConversationId } from '../../assistant/repository.js';
 import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
-import { createOrReuseMatter, listMatters } from '../matters.js';
 import { saveProactiveItem } from '../repository.js';
 import { ProactiveHubService } from '../triage-service.js';
 
@@ -59,7 +54,7 @@ describe('Retired FollowUpMatter Convergence and personal_inbox Tool', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('redirects follow_up(command="follow") to chat_schedule while keeping legacy matter deletion and returning 410 on legacy check endpoint', async () => {
+  it('redirects follow_up(command="follow") to chat_schedule', async () => {
     appendTranscriptEntry(conversationId, {
       role: 'user',
       content: '帮我持续盯着这个 PR 和发布状态，有变化就叫我',
@@ -80,48 +75,6 @@ describe('Retired FollowUpMatter Convergence and personal_inbox Tool', () => {
       redirected: true,
       useTool: 'chat_schedule',
     });
-    expect(listMatters(ownerId, { includeClosed: true })).toHaveLength(0);
-
-    // Pre-existing legacy matter rows can still be inspected, patched, or deleted, while /check returns 410 Gone.
-    const { matter } = createOrReuseMatter({
-      ownerId,
-      conversationId,
-      title: '遗留跟进项',
-      goal: '历史记录',
-      notifyWhen: '状态变化',
-    }, now);
-
-    const token = 'test-token-matter-retired';
-    const app = createHonoApp({
-      service: {
-        currentConfig: config,
-        getResolvedAuth: () => ({ mode: 'token', token }),
-        getAuthToken: () => token,
-        isGatewayReady: () => true,
-        getExtensionLoader: () => null,
-        emit: vi.fn(),
-      } as unknown as GatewayService,
-    });
-    const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' });
-    await once(server, 'listening');
-    const { port } = server.address() as { port: number };
-    const base = `http://127.0.0.1:${port}`;
-    try {
-      const checkRes = await fetch(`${base}/api/proactivity/matters/${encodeURIComponent(matter.id)}/check`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      expect(checkRes.status).toBe(410);
-
-      const delRes = await fetch(`${base}/api/proactivity/matters/${encodeURIComponent(matter.id)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      expect(delRes.status).toBe(200);
-      expect(listMatters(ownerId, { includeClosed: true })).toHaveLength(0);
-    } finally {
-      server.close();
-    }
   });
 
   it('enables conversational list, disambiguation, explicit approval guardrails, edit_and_approve execution, and mute via personal_inbox', async () => {

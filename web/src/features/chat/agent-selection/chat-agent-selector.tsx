@@ -26,11 +26,11 @@ import {
 } from '@/components/brand/external-runtime-badge';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
 import { prefetchAgentRuntimeModels } from '@/features/chat/api/registry-api';
-import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
+import { AgentAvatarDisplay } from '@/features/agents/agent-avatar-display';
 import {
   agentListDisplayDescription,
   agentListDisplayName,
-} from '@/features/settings/agents/agent-display-names';
+} from '@/features/agents/agent-display-names';
 import type { ExternalAgentKind } from '@/features/settings/types/agent-gateway';
 import type { AgentsSettingsMessages } from '@/i18n/messages';
 import { messages } from '@/i18n/messages';

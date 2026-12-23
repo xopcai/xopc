@@ -72,9 +72,9 @@ describe('SQLite assets in distribution layouts', () => {
     mkdirSync(dirname(stale), { recursive: true }); writeFileSync(stale, 'STALE');
     copySqliteAssets(source, directory);
     expect(existsSync(join(directory, 'migrations'))).toBe(false);
-    expect(existsSync(join(directory, 'upgrades/203_remove_retired_proactive_contracts.sql'))).toBe(true);
-    expect(existsSync(join(directory, 'upgrades/259_personal_default_style.sql'))).toBe(true);
-    expect(existsSync(join(directory, 'upgrades/260_browser_setup.sql'))).toBe(true);
+    expect(existsSync(join(directory, 'upgrades/303_ui_surfaces_and_hidden_contexts.sql'))).toBe(true);
+    expect(existsSync(join(directory, 'upgrades/334_session_input_reply_to.sql'))).toBe(true);
+    expect(existsSync(join(directory, 'upgrades/335_retire_unused_tables.sql'))).toBe(true);
     expect(readFileSync(join(directory, 'schema.sql'), 'utf8'))
       .toBe(readFileSync(join(source, 'schema.sql'), 'utf8'));
     const runtime = join(directory, 'migrations/runner.js'); mkdirSync(dirname(runtime)); writeFileSync(runtime, 'retired runtime');

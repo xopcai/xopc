@@ -22,7 +22,6 @@ import {
   listPulseDigests,
   recordProactiveRejectionForAutonomy,
 } from '../../../proactive-hub/index.js';
-import { listMatters, patchMatter } from '../../../proactive-hub/matters.js';
 import { inspectSelfConfig } from '../../../self-config/inspect.js';
 import { DurableState } from '../../../storage/sqlite/durable-state.js';
 import { listConnectorConnections } from '../../../storage/sqlite/index.js';
@@ -249,10 +248,6 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
             ownerId, kind: item.category, projectId: item.provenance.matchedProjectId, title: item.title,
           });
         }
-      } else if (cardId.startsWith('matter:') && action === 'already_done') {
-        if (!expectedRevision) return c.json({ ok: false, error: 'Missing matter revision' }, 400);
-        const { matter } = patchMatter(ownerId, cardId.slice('matter:'.length), { expectedRevision, status: 'resolved' });
-        service.emit?.('proactivity.follow_up.updated', { matterId: matter.id, status: matter.status });
       } else {
         // Hide only this suggestion. Discussing or snoozing it must not pause a recurring watch.
         const until = action === 'snoozed' ? now + 4 * 3_600_000
@@ -358,14 +353,6 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       }
     })();
 
-    const matters = (() => {
-      try {
-        return listMatters(ownerId, { includeClosed: false });
-      } catch {
-        return [];
-      }
-    })();
-
     const pendingPromotions = (() => {
       if (rawTaskId || rawProjectId) return [];
       try {
@@ -390,7 +377,6 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       proactiveItems,
       pulseDigests,
       pendingPromotions,
-      matters,
       projectNameLookup,
     });
 
@@ -408,7 +394,6 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       proactiveItems,
       pulseDigests,
       pendingPromotions,
-      matters,
       readiness,
       projectNameLookup,
     });

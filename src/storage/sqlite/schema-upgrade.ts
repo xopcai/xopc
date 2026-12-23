@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, readdirSync, renameSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { chmodSync, readdirSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { createLogger } from '../../utils/logger.js';
@@ -9,11 +8,11 @@ import { DatabaseSchemaMigrationFailedError, DatabaseSchemaMigrationGapError } f
 import { readSchemaVersion, setSchemaVersion } from './schema-version.js';
 import { readSqliteAsset, resolveSqliteAssetPath } from './sql-assets.js';
 
-// v202 was current at the start of the supported 2026-09-24–2026-10-24 release window.
-export const XOPC_DB_MINIMUM_SCHEMA_VERSION = 202;
+// Minimum supported upgrade baseline (v302 = release v0.0.531, 2026-12-04).
+export const XOPC_DB_MINIMUM_SCHEMA_VERSION = 302;
 const log = createLogger('Sqlite:Upgrade');
 
-/** Keep the complete historical schema and data; retired features are never reactivated. */
+/** Upgrade supported installed databases transactionally from `XOPC_DB_MINIMUM_SCHEMA_VERSION`. */
 export function upgradeXopcDatabase(db: DatabaseSync, fromVersion: number, targetVersion: number): void {
   // Read the entire chain before creating a backup or changing any database content.
   let files: string[];
@@ -56,41 +55,11 @@ export function upgradeXopcDatabase(db: DatabaseSync, fromVersion: number, targe
     setSchemaVersion(db, targetVersion);
     db.exec('COMMIT');
     transactionStarted = false;
-    if (databasePath && fromVersion < 301 && targetVersion >= 301) {
-      renameLegacyPersonalAgentDirectories(dirname(databasePath));
-    }
     log.info({ fromVersion, targetVersion, backupPath }, 'Upgraded xopc SQLite database');
   } catch (error) {
     if (transactionStarted) db.exec('ROLLBACK');
     throw new DatabaseSchemaMigrationFailedError(fromVersion, targetVersion, backupPath, error);
   } finally {
     if (foreignKeysEnabled) db.exec('PRAGMA foreign_keys = ON');
-  }
-}
-
-const LEGACY_PERSONAL_AGENT_DIR_RE = /^personal-([0-9a-f]{12})$/;
-
-function renameLegacyPersonalAgentDirectories(stateDir: string): void {
-  const agentsDir = join(stateDir, 'agents');
-  if (!existsSync(agentsDir)) return;
-  let entries: string[];
-  try {
-    entries = readdirSync(agentsDir);
-  } catch (error) {
-    log.warn({ err: error, agentsDir }, 'Skipping legacy personal agent directory rename after v301 upgrade');
-    return;
-  }
-  for (const name of entries) {
-    const match = name.match(LEGACY_PERSONAL_AGENT_DIR_RE);
-    if (!match) continue;
-    const from = join(agentsDir, name);
-    const to = join(agentsDir, `assistant-${match[1]}`);
-    if (existsSync(to)) continue;
-    try {
-      renameSync(from, to);
-      log.info({ from, to }, 'Renamed legacy personal agent directory during v301 upgrade');
-    } catch (error) {
-      log.warn({ err: error, from, to }, 'Failed to rename legacy personal agent directory during v301 upgrade');
-    }
   }
 }

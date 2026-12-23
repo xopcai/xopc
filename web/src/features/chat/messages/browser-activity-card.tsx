@@ -30,10 +30,10 @@ import {
   resolveBrowserOpenAction,
   resolveBrowserSite,
   resolveBrowserSourceLabel,
-} from '@/features/browser-preview/browser-activity-presentation';
-import { BrowserAssistanceVaultPanel } from '@/features/browser-preview/browser-assistance-vault-panel';
-import { BrowserStopButton } from '@/features/browser-preview/browser-stop-button';
-import { useLiveBrowserCardRegistry } from '@/features/browser-preview/live-browser-card-registry';
+} from '@/features/browser/browser-activity-presentation';
+import { BrowserAssistanceVaultPanel } from '@/features/browser/browser-assistance-vault-panel';
+import { BrowserStopButton } from '@/features/browser/browser-stop-button';
+import { useLiveBrowserCardRegistry } from '@/features/browser/live-browser-card-registry';
 import {
   assistanceHint,
   assistanceTitle,
@@ -46,8 +46,8 @@ import {
   stopManagedBrowserTask,
   useBrowserPreviewStatus,
   type BrowserPreviewStatus,
-} from '@/features/browser-preview/managed-browser-control';
-import { ManagedBrowserThumbnail } from '@/features/browser-preview/managed-browser-thumbnail';
+} from '@/features/browser/managed-browser-control';
+import { ManagedBrowserThumbnail } from '@/features/browser/managed-browser-thumbnail';
 import { AttachmentRenderer } from '@/features/chat/attachments/attachment-renderer';
 import { attachmentFromDeliverable } from '@/features/chat/attachments/attachment-utils-core';
 import { parseToolResult } from '@/features/chat/tool-results/parse-tool-result';

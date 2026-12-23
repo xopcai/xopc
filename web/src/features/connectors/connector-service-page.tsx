@@ -2,7 +2,6 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Settings, X } from 'lucide-react';
 import { useState } from 'react';
 import useSWR from 'swr';
-import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { SecretInput } from '@/components/ui/secret-input';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -11,18 +10,6 @@ import { OAuthProviderConnect } from '@/features/settings/models-hub/oauth-provi
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 import { configureComposio, getComposioSetupStatus, selectComposioBackend, removeComposioBackend } from './connectors-api';
-
-export function ConnectorServicePage() {
-  const language = useLocaleStore(state => state.language);
-  const t = messages(language).connectorsSettings;
-  const zh = language === 'zh';
-  return <main className="mx-auto w-full max-w-2xl space-y-6 p-6">
-    <Link to="/capabilities/connectors" className="text-sm text-accent-fg">{t.title}</Link>
-    <h1 className="text-xl font-semibold">{zh ? '应用连接服务' : 'App connection service'}</h1>
-    <p className="text-sm text-fg-muted"><ConnectorServiceDescription /></p>
-    <ConnectorServiceForm />
-  </main>;
-}
 
 function ConnectorServiceDescription() {
   const zh = useLocaleStore(state => state.language) === 'zh';

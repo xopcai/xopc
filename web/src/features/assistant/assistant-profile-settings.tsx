@@ -5,7 +5,7 @@ import useSWR from 'swr';
 import type { VoiceCallPreferencesPatch } from '@xopcai/realtime-protocol/voice';
 
 import { Skeleton } from '@/components/ui/skeleton';
-import { bumpAgentAvatarCacheRevision } from '@/features/settings/agents/agent-avatar-cache';
+import { bumpAgentAvatarCacheRevision } from '@/features/agents/agent-avatar-cache';
 import { SettingsGroup, SettingsRow } from '@/features/settings/settings-group';
 import { bosonVoiceSettingsUrl, fetchBosonVoiceSettings } from '@/features/settings/voice-config-api';
 import { cn } from '@/lib/cn';

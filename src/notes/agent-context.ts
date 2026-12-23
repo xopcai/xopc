@@ -8,7 +8,7 @@ import type { Config } from '../config/schema.js';
 import { formatRecordingsForAgentContext } from './recordings/service.js';
 import type { AgentSourceContext } from '../agent/source-context/types.js';
 import { getNoteAgentContextRecord, upsertNoteAgentContextRecord } from '../storage/sqlite/index.js';
-import { extractDocumentText } from '../document-understanding/extract.js';
+import { extractDocumentText } from '../media/document-understanding/extract.js';
 import { describeImagesWithFallback } from '../agent/image/understanding/runtime.js';
 import { resolveImageModelConfigForTool } from '../agent/image/tool-model-config.js';
 import {

@@ -4,7 +4,7 @@ import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { encodeMobilePairQr } from '@/features/tunnel/mobile-pair-qr';
+import { encodeMobilePairQr } from '@/features/remote-access/mobile-pair-qr';
 import { openExternalHttpLink } from '@/lib/app-link';
 import { cn } from '@/lib/cn';
 import { useAsyncResource } from '@/lib/use-async-resource';

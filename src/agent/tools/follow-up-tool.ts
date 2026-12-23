@@ -8,19 +8,14 @@ import {
   patchProactivitySettings,
   userText,
 } from '../../proactive-hub/proactivity/repository.js';
-import { getMatter } from '../../proactive-hub/matters.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import {
   handleFollowAttention,
   handleListCommand,
+  handleUnifiedCheck,
   handleUnifiedStop,
   handleUpdateAttention,
 } from './follow-up/attention-handlers.js';
-import {
-  handleStopMatterById,
-  handleUnifiedCheck,
-  handleUpdateMatter,
-} from './follow-up/matter-handlers.js';
 import {
   FOLLOW_UP_COMMANDS,
   FollowUpSchema,
@@ -114,30 +109,11 @@ export function createFollowUpTool(
       }
 
       const targetAttentionThread = input.id ? getAttention(input.id, personal.ownerId) : undefined;
-      if (input.command === 'update' && !targetAttentionThread && !input.feedback && !input.versionId) {
-        return handleUpdateMatter({
-          ownerId: personal.ownerId,
-          config,
-          input,
-          sourceText,
-          timezone: settings.timezone,
-          deps,
-        });
-      }
 
       if (input.command === 'check') {
         return handleUnifiedCheck({
           ownerId: personal.ownerId,
           conversationId,
-          input,
-          sourceText,
-          deps,
-        });
-      }
-
-      if (input.command === 'stop' && input.id && Boolean(getMatter(personal.ownerId, input.id))) {
-        return handleStopMatterById({
-          ownerId: personal.ownerId,
           input,
           sourceText,
           deps,

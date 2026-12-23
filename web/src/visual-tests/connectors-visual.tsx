@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { InstallConnectorDialog } from '@/features/connectors/components/install-connector-dialog';
 import { buildInitialDraft } from '@/features/connectors/components/install-connector-draft';
-import { ConnectorServicePage } from '@/features/connectors/connector-service-page';
+import { ConnectorServiceDialog } from '@/features/connectors/connector-service-page';
 import { InstalledConnectorDetailDialog } from '@/features/connectors/components/installed-connector-detail-dialog';
 import { CustomMcpServersSection } from '@/features/connectors/components/custom-mcp-servers-section';
 import { InstalledConnectorRow } from '@/features/connectors/components/installed-connector-row';
@@ -69,7 +69,7 @@ export function Fixture() {
         t={m.mcpSettings} cs={m.connectorsSettings} onAdd={() => {}} onEdit={() => {}} onRemove={async () => {}} />
     </div></main>;
   }
-  return <MemoryRouter>{params.get('stage') === 'service' ? <ConnectorServicePage />
+  return <MemoryRouter>{params.get('stage') === 'service' ? <ConnectorServiceDialog open hideTrigger />
     : params.get('stage')?.startsWith('detail') ? <InstalledConnectorDetailDialog instance={{ instanceId: 'gmail', connectorId: connector.id, displayName: 'Gmail', materialized: connector.runtime, usage: {}, config: {}, secretStatus: {} } as ConnectorInstance}
       definition={connector} onClose={() => {}} onChanged={async () => {}} t={messages('zh').connectorsSettings} mcp={messages('zh').mcpSettings} />
     : <InstallConnectorDialog draft={draft} onChange={setDraft} onClose={() => {}} onInstalled={async () => {}} t={messages('zh').connectorsSettings} />}</MemoryRouter>;

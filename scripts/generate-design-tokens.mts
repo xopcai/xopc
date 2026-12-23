@@ -1036,7 +1036,7 @@ const artifacts: GeneratedArtifact[] = [
   },
   {
     target: 'standalone-html',
-    relPath: 'src/shared/standalone-html-tokens.ts',
+    relPath: 'src/generated/standalone-html-tokens.ts',
     content: renderStandaloneHtmlTokensTs(),
   },
 ];

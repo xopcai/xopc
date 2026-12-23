@@ -27,7 +27,7 @@ import {
   detectBrowserTimezone,
   fetchUserProfile,
   updateUserProfile,
-} from '@/features/user-model/user-model-api';
+} from '@/features/memory-v2/user-model-api';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 

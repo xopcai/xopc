@@ -158,7 +158,7 @@ import type {
   TuiSwitchSessionOptions,
 } from '../extensions/types/tui.js';
 import { getAllProviders, isProviderConfiguredSync } from '../providers/index.js';
-import { hasTrustRequiringProjectResources, ProjectTrustStore } from '../project-trust/trust-store.js';
+import { hasTrustRequiringProjectResources, ProjectTrustStore } from '../projects/trust/trust-store.js';
 import { transcriptTreeEntryIdToRowNumber } from './tui-transcript-tree.js';
 import {
   isActiveRunStreamStale,

@@ -3,7 +3,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 import { Command } from 'commander';
 
-import { createStateBackup, restoreStateBackup, verifyStateBackup } from '../../backup/archive.js';
+import { createStateBackup, restoreStateBackup, verifyStateBackup } from '../../storage/backup/archive.js';
 import { resolveConfigPath, resolveCredentialsDir } from '../../config/paths.js';
 import { resolveStateDir } from '../../config/paths-state.js';
 import { formatExamples, register, type CLIContext } from '../registry.js';
