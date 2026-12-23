@@ -6,6 +6,7 @@ import {
   resolveDefaultAgentId,
 } from '../../../agent/agent-scope.js';
 import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
+import { resolveDefaultTuiAgentIdFromCatalog } from '../../../routing/resolve-tui-session-key.js';
 import {
   buildChannelCatalogForConfig,
   buildChannelCatalogFromSnapshot,
@@ -221,7 +222,7 @@ export async function buildSafeWebConfigPayload(service: GatewayService, options
       contextPlanning: ContextPlanningConfigSchema.parse(config.userContext?.contextPlanning),
     },
     tui: {
-      defaultAgent: agentCatalog.surfaceDefaults.tui ?? agentCatalog.defaultAgentId,
+      defaultAgent: resolveDefaultTuiAgentIdFromCatalog(agentCatalog),
     },
     tunnel: {
       enabled: config.tunnel?.enabled === true,

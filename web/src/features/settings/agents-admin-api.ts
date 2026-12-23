@@ -93,6 +93,19 @@ export async function updateGatewayAgent(
   return response.payload;
 }
 
+export async function updateTuiDefaultAgent(agentId: string | null): Promise<string | undefined> {
+  const response = await fetchJson<{ payload?: { config?: { tui?: { defaultAgent?: string } } } }>(
+    apiUrl('/api/config'),
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tui: { defaultAgent: agentId } }),
+    },
+  );
+  await revalidateGatewayConfig();
+  return response.payload?.config?.tui?.defaultAgent;
+}
+
 export async function uploadGatewayAgentAvatar(agentId: string, image: { base64: string; mimeType: string }): Promise<void> {
   await fetchJson(apiUrl(`/api/agents/${encodeURIComponent(agentId)}/avatar`), {
     method: 'PUT',

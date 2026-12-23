@@ -9,6 +9,9 @@
     "agent": "Agent",
     "defaultBadge": "default",
     "tuiDefaultBadge": "TUI default",
+    "tuiDefaultAgentLabel": "TUI default",
+    "tuiDefaultAgentAria": "Default agent for new TUI sessions",
+    "setTuiDefault": "Set as TUI default",
     "setGlobalDefault": "Set as global default",
     "setDefault": "Set as default",
     "inheritance": {

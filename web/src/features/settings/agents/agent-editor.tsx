@@ -113,12 +113,15 @@ export function AgentEditor({
   agent,
   toolIds,
   externalRuntimes,
+  isTuiDefault = false,
+  tuiDefaultSaving = false,
   zh,
   messages,
   externalError,
   onDirtyChange,
   onClose,
   onOpenDefaults,
+  onSetTuiDefault,
   onChat,
   onTuneInChat,
   onDelete,
@@ -126,12 +129,15 @@ export function AgentEditor({
   agent: GatewayAgentRow;
   toolIds: string[];
   externalRuntimes?: ExternalRuntimeProbeResult[];
+  isTuiDefault?: boolean;
+  tuiDefaultSaving?: boolean;
   zh: boolean;
   messages: AgentsSettingsMessages;
   externalError?: string | null;
   onDirtyChange: (dirty: boolean) => void;
   onClose: () => void;
   onOpenDefaults: () => void;
+  onSetTuiDefault?: () => void;
   onChat: () => void;
   onTuneInChat?: () => void;
   onDelete: () => void;
@@ -645,7 +651,16 @@ export function AgentEditor({
                 <SummaryCard onClick={() => switchPanel('capabilities', 'tools')} label={zh ? '工具权限' : 'Tool access'} value={availableToolCount !== null ? (zh ? `${availableToolCount} 个已开放` : `${availableToolCount} in scope`) : deniedToolCount > 0 ? (zh ? `${deniedToolCount} 个禁用` : `${deniedToolCount} denied`) : (zh ? '全部可用' : 'All available')} detail={toolAllowlist ? (zh ? '受智能体工具范围限制' : 'Limited by agent tool scope') : draft.tools ? (zh ? `${Object.keys(draft.tools).length} 个本地覆盖` : `${Object.keys(draft.tools).length} local overrides`) : (zh ? '继承全局' : 'Inherited globally')} />
                 <SummaryCard onClick={() => switchPanel('work', capabilityPanel, 'directory')} label={zh ? '工作区' : 'Workspace'} value={agent.effective.workspace} detail={draft.workspace ? (zh ? '单独设置' : 'Agent specific') : (zh ? '自动工作区' : 'Automatic workspace')} />
               </div>
-              {!agent.isDefault ? <Button onClick={() => void makeDefault()} disabled={saving}>{zh ? '设为默认智能体' : 'Make default agent'}</Button> : null}
+              {!agent.isDefault || (agent.override.enabled && !isTuiDefault && onSetTuiDefault) ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {!agent.isDefault ? <Button onClick={() => void makeDefault()} disabled={saving}>{zh ? '设为默认智能体' : 'Make default agent'}</Button> : null}
+                  {agent.override.enabled && !isTuiDefault && onSetTuiDefault ? (
+                    <Button variant="secondary" onClick={onSetTuiDefault} disabled={saving || tuiDefaultSaving}>
+                      {messages.setTuiDefault}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               {!agent.isDefault ? <div className="flex items-center justify-between gap-4 rounded-2xl border border-red-500/25 bg-red-500/5 p-4"><div><h4 className="text-sm font-semibold text-red-600">{zh ? '删除智能体' : 'Delete agent'}</h4><p className="mt-1 text-xs text-fg-muted">{zh ? '配置条目会被移除，删除前仍会再次确认。' : 'The configuration entry will be removed after confirmation.'}</p></div><Button variant="ghost" className="text-red-600" onClick={onDelete}><AlertTriangle className="size-4" />{zh ? '删除' : 'Delete'}</Button></div> : <p className="rounded-2xl bg-surface-base p-4 text-sm text-fg-muted">{zh ? '默认智能体不能删除，请先将其他智能体设为默认。' : 'The default agent cannot be deleted. Make another agent the default first.'}</p>}
             </div>
           ) : null}

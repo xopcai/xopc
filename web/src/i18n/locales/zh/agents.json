@@ -9,6 +9,9 @@
     "agent": "智能体",
     "defaultBadge": "默认",
     "tuiDefaultBadge": "TUI 默认",
+    "tuiDefaultAgentLabel": "TUI 默认",
+    "tuiDefaultAgentAria": "新 TUI 会话的默认智能体",
+    "setTuiDefault": "设为 TUI 默认",
     "setGlobalDefault": "设为全局默认",
     "setDefault": "设为默认",
     "inheritance": {
