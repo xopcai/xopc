@@ -850,9 +850,14 @@ export const ChatComposer = memo(function ChatComposer({
     Boolean(editor.value.trim()) || att.attachments.length > 0 || contextRefs.length > 0;
   const canSteer = hasDraft && Boolean(onAddPendingFollowUp);
   const canQueueFollowUp = hasDraft && Boolean(onAddPendingFollowUp);
+  const formatSuggestionPlaceholder = (prompt: string) => {
+    if (!hasFinePointer) return prompt;
+    const displayPrompt = prompt.replace(/。+$/u, '');
+    return `${displayPrompt} · ${m.chat.welcomeSpotlight.acceptSuggestionHint}`;
+  };
   const contextualPlaceholder =
     !runBusyState && !editingFollowUpId && welcomeSuggestion
-      ? `${welcomeSuggestion.prompt}${hasFinePointer ? ` · ${m.chat.welcomeSpotlight.acceptSuggestionHint}` : ''}`
+      ? formatSuggestionPlaceholder(welcomeSuggestion.prompt)
       : null;
 
   return (
@@ -1162,7 +1167,7 @@ export const ChatComposer = memo(function ChatComposer({
             ariaLabel={placeholder ?? m.chat.inputPlaceholder}
             placeholder={
               (inlineNextTurnSuggestion && suggestionEligible && nextTurn.suggestion
-                ? `${nextTurn.suggestion.prompt}${hasFinePointer ? ` · ${m.chat.welcomeSpotlight.acceptSuggestionHint}` : ''}` : null)
+                ? formatSuggestionPlaceholder(nextTurn.suggestion.prompt) : null)
               ?? placeholder ?? contextualPlaceholder ?? (stoppingRun
                 ? (stoppingForEdit ? m.chat.inputStoppingForEdit : m.chat.inputStopping)
                 : runBusyState

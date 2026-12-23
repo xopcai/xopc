@@ -8,6 +8,7 @@ import { readLatestReadySuggestionForConversation } from '../../storage/sqlite/n
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import { createLogger } from '../../utils/logger.js';
+import { isCjkDominant } from './generator.js';
 import { recordActualFollowUpLength, recordPriorSignal } from './priors-repository.js';
 import { promptLexicalOverlap, type RankedSuggestionCandidate } from './ranker.js';
 
@@ -50,8 +51,9 @@ const CLOSING_RE = /^(?:谢谢[，,。!！\s]*(?:先这样|不用了|结束了)?
 const MEMORY_DENIAL_RE = /(?:不要|别|不必|无需).{0,8}(?:记住|记录|保存)|\b(?:do not|don't|never)\s+(?:remember|record|save)\b/iu;
 
 function inferObservedStyle(text: string): SuggestionStyle {
-  if (text.length <= 14) return 'terse';
-  if (/[?？]$/.test(text) && text.length >= 22) return 'conversational';
+  const cjk = isCjkDominant(text);
+  if (text.length <= (cjk ? 14 : 30)) return 'terse';
+  if (/[?？]$/.test(text) && text.length >= (cjk ? 22 : 48)) return 'conversational';
   return 'direct';
 }
 

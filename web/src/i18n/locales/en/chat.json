@@ -224,6 +224,7 @@
       "headline": "What do you want to move forward?",
       "projectHeadline": "What should we work on in {{projectName}}?",
       "acceptSuggestionHint": "Press Tab or Enter to use suggestion",
+      "sendSuggestionAria": "Send suggestion: {{prompt}}",
       "recommendations": {
         "projectBlocked": {
           "title": "Unblock this work: {{blockedReason}}",

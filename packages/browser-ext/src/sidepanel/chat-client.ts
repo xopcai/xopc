@@ -324,6 +324,15 @@ function suggestionLocale(): 'zh' | 'en' {
   return extensionLocale().toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
+function detectBrowserTimeZone(): string | undefined {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return tz && tz.trim() ? tz.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function clientId(): Promise<string> {
   const stored = await chrome.storage.local.get(CLIENT_ID_KEY);
   if (typeof stored[CLIENT_ID_KEY] === 'string') return stored[CLIENT_ID_KEY];
@@ -1557,8 +1566,10 @@ export class BrowserChatClient {
     if (await readDraft(conversationId).catch(() => undefined)) return;
     const requestId = ++this.suggestionRequest;
     const locale = suggestionLocale();
+    const tz = detectBrowserTimeZone();
+    const query = tz ? `locale=${locale}&tz=${encodeURIComponent(tz)}` : `locale=${locale}`;
     const response = await gatewayFetch(
-      `/api/sessions/${encodeURIComponent(conversationId)}/next-turn-suggestion?locale=${locale}`,
+      `/api/sessions/${encodeURIComponent(conversationId)}/next-turn-suggestion?${query}`,
     );
     if (!response.ok) return;
     const parsed = nextTurnSuggestionResponseSchema.safeParse(await response.json().catch(() => null));
@@ -1569,6 +1580,7 @@ export class BrowserChatClient {
       parsed.data.status === 'ready'
       && suggestion
       && suggestion.conversationId === conversationId
+      && suggestion.locale === locale
       && suggestion.expiresAt > Date.now()
       && (!currentTranscriptId || suggestion.transcriptId === currentTranscriptId)
     ) {
