@@ -481,7 +481,9 @@ internal class ChatPresentationHistory(history: List<ConversationMessage>) {
         if (part.answerConfirmed && part.text.isNotBlank() && previous.text.trim() == part.text.trim() &&
           previous.sourceIds.all { it in saved }) {
           rows[rows.lastIndex] = previous.copy(sourceIds = previous.sourceIds + part.sourceIds,
-            executionStepCount = maxOf(previous.executionStepCount, part.executionStepCount))
+            executionStepCount = maxOf(previous.executionStepCount, part.executionStepCount),
+            transcriptEntryId = previous.transcriptEntryId ?: part.transcriptEntryId,
+            replyTo = previous.replyTo ?: part.replyTo)
           return@forEach
         }
         rows[rows.lastIndex] = previous.copy(id = part.id, renderId = previous.renderId,
@@ -494,7 +496,9 @@ internal class ChatPresentationHistory(history: List<ConversationMessage>) {
           timestampMs = previous.timestampMs ?: part.timestampMs,
           conversationSurface = previous.conversationSurface || part.conversationSurface,
           answerConfirmed = previous.answerConfirmed && part.answerConfirmed,
-          executionStepCount = maxOf(previous.executionStepCount, part.executionStepCount))
+          executionStepCount = maxOf(previous.executionStepCount, part.executionStepCount),
+          transcriptEntryId = part.transcriptEntryId ?: previous.transcriptEntryId,
+          replyTo = previous.replyTo ?: part.replyTo)
       } else rows += part
     }
     trailingOptimistic?.let { rows += it }

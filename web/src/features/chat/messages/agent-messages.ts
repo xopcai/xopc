@@ -1,5 +1,5 @@
 import { clarificationChoiceReceiptSchema, normalizeAsyncHandleTrigger, ProactiveProvenanceSchema } from '@xopcai/gateway-contract';
-import { isUserTurnDocument, parseTaskResultDelivery, parseTurnOutcome, readRichUiDelivery, resolveToolActivity } from '@xopcai/gateway-contract';
+import { isUserTurnDocument, parseTaskResultDelivery, parseTurnOutcome, readRichUiDelivery, resolveToolActivity, toDisplayMessageReplyTo } from '@xopcai/gateway-contract';
 
 import type {
   Message,
@@ -381,6 +381,7 @@ function buildUserMessage(m: WireMessage): Message {
     ? { emoji: reaction.emoji, actorName: reaction.actorName, entryId: reaction.entryId, clientMessageId: reaction.clientMessageId }
     : undefined;
   const clarificationChoice = clarificationChoiceReceiptSchema.safeParse(metadata?.clarificationChoice);
+  const replyTo = toDisplayMessageReplyTo(metadata?.replyTo);
   const blocks =
     typeof contentRaw === 'string'
       ? (() => {
@@ -402,6 +403,7 @@ function buildUserMessage(m: WireMessage): Message {
     sourceDevice: normalizeSourceDevice(m.metadata),
     scheduledFollowUp: normalizeScheduledFollowUp(m.metadata),
     userTurnDocument: normalizeUserTurnDocument(m.metadata),
+    ...(replyTo ? { replyTo } : {}),
     timestamp: typeof m.timestamp === 'number' ? m.timestamp : parseTs(m.timestamp),
     usage: m.usage as Message['usage'],
   };

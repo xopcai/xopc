@@ -90,6 +90,7 @@ final class AssistantState {
         let content: String
         let attachments: [MessageAttachment]
         let references: [ContextReference]
+        let replyTo: ComposerReplyDraft?
     }
 
     @MainActor
@@ -419,6 +420,7 @@ final class AssistantState {
         _ text: String,
         attachments: [MessageAttachment] = [],
         references: [ContextReference] = [],
+        replyTo: ComposerReplyDraft? = nil,
         to conversation: ConversationSelection,
         using gateway: any GatewayServing,
         onMaterialized: ((ConversationSelection) -> Void)? = nil,
@@ -442,14 +444,20 @@ final class AssistantState {
             activityLabel = AppLocalization.resolve("正在准备")
         }
         let input = SendDraft(conversationID: conversation.id, content: content, attachments: attachments,
-                              references: references)
+                              references: references, replyTo: replyTo)
         let retryID = failedSend.flatMap { $0.draft == input ? $0.id : nil }
         let optimisticID = retryID ?? UUID().uuidString.lowercased()
         failedSend = nil
         let optimisticText = content.isEmpty
             ? Self.payloadSummary(attachments: attachments, references: references)
             : content
-        enqueueOptimisticMessage(id: optimisticID, text: optimisticText, retry: retryID != nil, onEnqueued: onEnqueued)
+        enqueueOptimisticMessage(
+            id: optimisticID,
+            text: optimisticText,
+            replyTo: replyTo?.optimisticReplyTo,
+            retry: retryID != nil,
+            onEnqueued: onEnqueued
+        )
 
         let previousSend = sendQueueTailByConversation[conversation.id]
         let currentSlot = SendSlot()
@@ -468,6 +476,7 @@ final class AssistantState {
                 content,
                 attachments: attachments,
                 references: references,
+                replyTo: replyTo?.command,
                 to: effectiveConversation,
                 clientMessageID: optimisticID
             )
@@ -476,6 +485,7 @@ final class AssistantState {
             loadedTranscriptID = result.receipt.transcriptId
             if let index = messages.firstIndex(where: { $0.id == optimisticID || $0.clientMessageID == optimisticID }) {
                 messages[index].isPending = false
+                messages[index].isFailed = false
             }
             onMaterialized?(materialized)
             let activeRunID = result.inputState.activeRunId
@@ -538,19 +548,28 @@ final class AssistantState {
         failedSend = (id, draft)
         if let index = messages.firstIndex(where: { $0.id == id }) {
             messages[index].isPending = false
+            messages[index].isFailed = true
         }
         errorMessage = error.localizedDescription
         return nil
     }
 
-    private func enqueueOptimisticMessage(id: String, text: String, retry: Bool, onEnqueued: ((String) -> Void)?) {
+    private func enqueueOptimisticMessage(
+        id: String,
+        text: String,
+        replyTo: MessageReplyTo?,
+        retry: Bool,
+        onEnqueued: ((String) -> Void)?
+    ) {
         if retry, let index = messages.firstIndex(where: { $0.scrollID == id }) {
             messages[index].isPending = true
+            messages[index].isFailed = false
+            messages[index].replyTo = replyTo ?? messages[index].replyTo
         } else {
             onEnqueued?(id)
             let timestampMs = max(Int64(Date().timeIntervalSince1970 * 1000), messages.compactMap(\.timestampMs).max() ?? 0)
             messages.append(.init(id: id, role: "user", text: text, isPending: true,
-                                  turnId: nil, clientMessageID: id, timestampMs: timestampMs))
+                                  turnId: nil, replyTo: replyTo, clientMessageID: id, timestampMs: timestampMs))
         }
     }
 
@@ -880,7 +899,11 @@ final class AssistantState {
            let existingIndex = messages.firstIndex(where: { $0.role == "user" && ($0.id == cid || $0.clientMessageID == cid) })
         {
             messages[existingIndex].isPending = false
+            messages[existingIndex].isFailed = false
             messages[existingIndex].turnId = runID
+            if let replyTo = userMsg.replyTo {
+                messages[existingIndex].replyTo = replyTo
+            }
             if !userMsg.attachments.isEmpty {
                 if messages[existingIndex].attachments.isEmpty, text.isEmpty {
                     messages[existingIndex].text = ""
@@ -900,6 +923,7 @@ final class AssistantState {
             isPending: false,
             turnId: runID,
             attachments: userMsg.attachments,
+            replyTo: userMsg.replyTo,
             clientMessageID: userMsg.clientMessageId,
             timestampMs: timestampMs
         ))

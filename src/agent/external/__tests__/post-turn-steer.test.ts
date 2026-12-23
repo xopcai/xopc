@@ -201,4 +201,161 @@ describe('external turn post-reply steering cutoff', () => {
       && (event.metadata as { clientMessageId?: string } | undefined)?.clientMessageId === 'steer-pre-1',
     )).toBe(true);
   });
+
+  it('carries forward the initial prompt when an interrupt_restart steer cancels attempt 0 before any runtime output', async () => {
+    root = mkdtempSync(join(tmpdir(), 'xopc-pre-output-steer-'));
+    openXopcDatabase({ path: join(root, 'xopc.db') });
+    const project = new ProjectStore().create({ name: 'Pre-output Steer', workspaceRoot: root });
+    const session = createConversation({ agentId: 'agy', projectId: project.id }, root);
+
+    let attempt0StartedResolve!: () => void;
+    const attempt0Started = new Promise<void>((resolve) => { attempt0StartedResolve = resolve; });
+    const seenPrompts: string[] = [];
+    let attempt = 0;
+
+    mockDrivers.set('agy', {
+      kind: 'agy',
+      label: 'Mock AGY',
+      transcriptProvider: 'google-antigravity',
+      transcriptApi: 'acp',
+      defaultModelName: 'antigravity',
+      capabilities: {
+        steeringMode: 'interrupt_restart',
+        supportsAttachments: true,
+        managesOwnModel: true,
+        requiresWorkspace: true,
+        requiresWorkspaceWrite: true,
+      },
+      probe: vi.fn(),
+      runTurn: vi.fn(async ({ content, emit, signal }) => {
+        attempt += 1;
+        seenPrompts.push(content);
+        if (attempt === 1) {
+          // Simulate ACP binding/loading session before session/prompt produces any output.
+          emit({ type: 'session_bound', nativeSessionId: 'native-agy-1', model: 'gemini-4-neon' });
+          attempt0StartedResolve();
+          await new Promise<void>((resolve) => {
+            signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          emit({ type: 'turn_done', status: 'interrupted' });
+          return;
+        }
+        emit({ type: 'text_delta', itemId: 'm1', delta: 'Saw both parts.' });
+        emit({ type: 'text_done', itemId: 'm1', text: 'Saw both parts.' });
+        emit({ type: 'turn_done', status: 'completed' });
+      }),
+    } as unknown as ExternalAgentDriver);
+
+    const turn = Array.fromAsync(runExternalProjectTurn({
+      conversationId: session.key,
+      transcriptId: session.transcriptId!,
+      agentId: 'agy',
+      execution: { kind: 'agy' },
+      runId: 'run-pre-output',
+      content: 'First half of sentence',
+      hasAttachmentsOrContext: false,
+      signal: new AbortController().signal,
+    }));
+
+    await attempt0Started;
+
+    const accepted = await steerExternalTurn(session.key, 'second half of sentence', 'run-pre-output', {
+      clientMessageId: 'steer-second-half',
+    });
+    expect(accepted).toBe(true);
+
+    const events = await turn;
+    expect(seenPrompts).toEqual([
+      'First half of sentence',
+      'First half of sentence\n\nsecond half of sentence',
+    ]);
+    expect(events.some((event) => event.type === 'user_message' && event.content === 'second half of sentence')).toBe(true);
+  });
+
+  it('preserves the first steer when two consecutive interrupt_restart steers arrive across a pre-output restart', async () => {
+    root = mkdtempSync(join(tmpdir(), 'xopc-consecutive-steer-'));
+    openXopcDatabase({ path: join(root, 'xopc.db') });
+    const project = new ProjectStore().create({ name: 'Consecutive Steer', workspaceRoot: root });
+    const session = createConversation({ agentId: 'agy', projectId: project.id }, root);
+
+    let attempt0StreamingResolve!: () => void;
+    const attempt0Streaming = new Promise<void>((resolve) => { attempt0StreamingResolve = resolve; });
+    let attempt1BootingResolve!: () => void;
+    const attempt1Booting = new Promise<void>((resolve) => { attempt1BootingResolve = resolve; });
+
+    const seenPrompts: string[] = [];
+    let attempt = 0;
+
+    mockDrivers.set('agy', {
+      kind: 'agy',
+      label: 'Mock AGY',
+      transcriptProvider: 'google-antigravity',
+      transcriptApi: 'acp',
+      defaultModelName: 'antigravity',
+      capabilities: {
+        steeringMode: 'interrupt_restart',
+        supportsAttachments: true,
+        managesOwnModel: true,
+        requiresWorkspace: true,
+        requiresWorkspaceWrite: true,
+      },
+      probe: vi.fn(),
+      runTurn: vi.fn(async ({ content, emit, signal }) => {
+        attempt += 1;
+        seenPrompts.push(content);
+        if (attempt === 1) {
+          emit({ type: 'session_bound', nativeSessionId: 'native-agy-2', model: 'gemini-4-neon' });
+          emit({ type: 'text_delta', itemId: 'm0', delta: 'Working on initial task...' });
+          attempt0StreamingResolve();
+          await new Promise<void>((resolve) => {
+            signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          emit({ type: 'turn_done', status: 'interrupted' });
+          return;
+        }
+        if (attempt === 2) {
+          // Attempt 1 (carrying steer 1) is still booting / waiting for first token when steer 2 arrives.
+          attempt1BootingResolve();
+          await new Promise<void>((resolve) => {
+            signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          emit({ type: 'turn_done', status: 'interrupted' });
+          return;
+        }
+        emit({ type: 'text_delta', itemId: 'm2', delta: 'Handled both steers.' });
+        emit({ type: 'text_done', itemId: 'm2', text: 'Handled both steers.' });
+        emit({ type: 'turn_done', status: 'completed' });
+      }),
+    } as unknown as ExternalAgentDriver);
+
+    const turn = Array.fromAsync(runExternalProjectTurn({
+      conversationId: session.key,
+      transcriptId: session.transcriptId!,
+      agentId: 'agy',
+      execution: { kind: 'agy' },
+      runId: 'run-consecutive-steer',
+      content: 'Initial task',
+      hasAttachmentsOrContext: false,
+      signal: new AbortController().signal,
+    }));
+
+    await attempt0Streaming;
+    expect(await steerExternalTurn(session.key, 'First steer', 'run-consecutive-steer', {
+      clientMessageId: 'steer-1',
+    })).toBe(true);
+
+    await attempt1Booting;
+    expect(await steerExternalTurn(session.key, 'Second steer', 'run-consecutive-steer', {
+      clientMessageId: 'steer-2',
+    })).toBe(true);
+
+    await turn;
+    // Attempt 0 already produced output so Initial task is not repeated,
+    // while Attempt 1 produced no output so First steer is carried forward with Second steer.
+    expect(seenPrompts).toEqual([
+      'Initial task',
+      'First steer',
+      'First steer\n\nSecond steer',
+    ]);
+  });
 });

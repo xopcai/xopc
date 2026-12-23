@@ -74,6 +74,9 @@ export const MessageList = memo(function MessageList({
   onForkAssistantTurn,
   onEditUserMessage,
   onForkEditUserMessage,
+  onReplyMessage,
+  onJumpToMessage,
+  highlightedMessageId = null,
   hasMoreHistory = false,
   readingHistory = false,
   editingUserTurnId = null,
@@ -122,6 +125,9 @@ export const MessageList = memo(function MessageList({
   onForkAssistantTurn?: (turnId: string) => Promise<void> | void;
   onEditUserMessage?: (message: Message, messageIndex: number) => void;
   onForkEditUserMessage?: (message: Message, previousTurnId: string | null) => Promise<void> | void;
+  onReplyMessage?: (message: Message) => void;
+  onJumpToMessage?: (messageId: string) => void;
+  highlightedMessageId?: string | null;
   hasMoreHistory?: boolean;
   readingHistory?: boolean;
   editingUserTurnId?: string | null;
@@ -351,6 +357,7 @@ export const MessageList = memo(function MessageList({
         data-chat-message-index={index}
         data-chat-message-row
         data-client-submission-id={msg.clientSubmissionId}
+        data-transcript-entry-id={msg.transcriptEntryId}
         data-message-render-key={msg.renderKey}
       >
         {hasFollowUpTrigger ? <span id={`chat-message-${index - 1}`} className="block h-0 scroll-mt-4" aria-hidden /> : null}
@@ -402,6 +409,12 @@ export const MessageList = memo(function MessageList({
           isStoppingForEdit={Boolean(stoppingForEditTurnId && turnTarget && turnTarget === stoppingForEditTurnId)}
           responseFeedbackEnabled={responseFeedbackEnabled}
           showAssistantWorkLog={showAssistantWorkLog}
+          onReplyMessage={onReplyMessage}
+          onJumpToMessage={onJumpToMessage}
+          highlighted={Boolean(
+            highlightedMessageId
+            && (msg.transcriptEntryId === highlightedMessageId || msg.clientMessageId === highlightedMessageId),
+          )}
         />}
       </div>
     );

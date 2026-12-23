@@ -428,9 +428,18 @@ function stripAutomationTriggerContext(text: string): string {
     .trimEnd();
 }
 
+const QUOTED_MESSAGE_ENVELOPE_RE = /^\s*<quoted_message\b[^>]*>[\s\S]*?<\/quoted_message>\s*/u;
+
+/** Remove a leading `<quoted_message>` block if present in model-facing text. */
+export function stripQuotedMessageEnvelope(text: string): string {
+  if (!text.includes('<quoted_message')) return text;
+  return text.replace(QUOTED_MESSAGE_ENVELOPE_RE, '');
+}
+
 /** Full user-bubble scrub for persisted transcript text. */
 export function stripUserMessageForDisplay(text: string): string {
   let out = stripRuntimeContextForDisplay(text);
+  out = stripQuotedMessageEnvelope(out);
   out = stripExpandedAtFileBlocks(out);
   out = stripMediaClaimCheck(out);
   out = stripImageUnderstandingContext(out);

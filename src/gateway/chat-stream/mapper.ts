@@ -1,6 +1,6 @@
 import { AgentStreamUiSurfacePayloadSchema, InternalContextOutputFilter, readClarificationPresentation, sanitizeAssistantOutput, secretRequestViewSchema, type AsyncHandleTrigger } from '@xopcai/gateway-contract';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
-import { isUserTurnDocument, parseTurnOutcome, resolveToolActivity } from '@xopcai/gateway-contract';
+import { isUserTurnDocument, parseTurnOutcome, resolveToolActivity, toDisplayMessageReplyTo } from '@xopcai/gateway-contract';
 
 import type { EmbeddedStreamEvent } from '../../agent/embedded/types.js';
 import { LeadingAssistantReasoningFilter } from '../../session/assistant-reasoning-text.js';
@@ -389,8 +389,12 @@ export class ChatStreamMapper {
       this.turnDiffAdded = 0;
       this.turnDiffRemoved = 0;
     }
+    const transcriptEntryId = typeof (raw as { transcriptEntryId?: unknown } | undefined)?.transcriptEntryId === 'string'
+      ? String((raw as { transcriptEntryId: string }).transcriptEntryId)
+      : undefined;
     events.push(this.make('assistant_message_end', {
       messageId,
+      ...(transcriptEntryId ? { transcriptEntryId } : {}),
       presentation: hasToolCall(message) ? 'narration' : 'answer',
       usage: extractUsage(message),
     }));
@@ -695,9 +699,15 @@ function userMessageDisplayMetadata(value: unknown): unknown {
   const userTurnDocument = isUserTurnDocument(metadata?.userTurnDocument)
     ? metadata.userTurnDocument
     : undefined;
-  const steer = metadata?.steered === true && typeof metadata.clientMessageId === 'string'
-    ? { steered: true, clientMessageId: metadata.clientMessageId }
+  const replyTo = toDisplayMessageReplyTo(metadata?.replyTo);
+  const clientMessageId = typeof metadata?.clientMessageId === 'string' && metadata.clientMessageId.trim()
+    ? metadata.clientMessageId
     : undefined;
+  const steer = metadata?.steered === true && clientMessageId
+    ? { steered: true, clientMessageId }
+    : clientMessageId
+      ? { clientMessageId }
+      : undefined;
   const sourceContexts = (Array.isArray(rows) ? rows : []).flatMap((value) => {
     const row = asRecord(value);
     if (
@@ -720,8 +730,13 @@ function userMessageDisplayMetadata(value: unknown): unknown {
         : {}),
     }];
   });
-  return sourceContexts.length > 0 || userTurnDocument || steer
-    ? { ...steer, ...(sourceContexts.length > 0 ? { sourceContexts } : {}), ...(userTurnDocument ? { userTurnDocument } : {}) }
+  return sourceContexts.length > 0 || userTurnDocument || steer || replyTo
+    ? {
+        ...steer,
+        ...(sourceContexts.length > 0 ? { sourceContexts } : {}),
+        ...(userTurnDocument ? { userTurnDocument } : {}),
+        ...(replyTo ? { replyTo } : {}),
+      }
     : undefined;
 }
 

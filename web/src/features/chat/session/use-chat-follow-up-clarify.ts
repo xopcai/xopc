@@ -18,6 +18,7 @@ import {
 
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import type { ClarifyPromptState } from '@/features/chat/composer/clarify-prompt';
+import { toWireReplyTo, type ComposerReplyTarget } from '@/features/chat/reply/message-reply-utils';
 import type { ComposerContextRef } from '@/features/chat/composer/composer.types';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { sessionWireToUiMessages } from '@/features/chat/messages/agent-messages';
@@ -64,6 +65,7 @@ export type ChatFollowUpClarifyApi = {
     appContext?: AppContextEnvelope,
     interrupt?: boolean,
     delivery?: 'next' | 'steer',
+    replyTo?: ComposerReplyTarget | null,
   ) => Promise<void>;
   beginEditFollowUp: (id: string) => Promise<boolean>;
   cancelEditFollowUp: () => void;
@@ -451,6 +453,7 @@ export function useChatFollowUpClarify(options: {
       appContext?: AppContextEnvelope,
       interrupt?: boolean,
       delivery?: 'next' | 'steer',
+      replyTo?: ComposerReplyTarget | null,
     ) => {
       const trimmed = content.trim();
       if (!trimmed && !attachments?.length && !contextRefs?.length) return;
@@ -465,12 +468,14 @@ export function useChatFollowUpClarify(options: {
       if (!expectedTranscriptId) throw new Error('Reload the conversation before sending');
       const configVersion = useChatSessionStore.getState().sessions[key]?.configVersion;
       if (configVersion === undefined) throw new Error('Reload the conversation before sending');
+      const wireReplyTo = toWireReplyTo(replyTo);
       const state = await submitQueuedInput(key, {
         kind: 'append', expectedTranscriptId, configVersion,
         clientMessageId: crypto.randomUUID(), delivery: delivery ?? 'next', interrupt,
         controlVersion: controlAtSubmit.version,
         input: { content: trimmed || content, attachments: attachments?.length ? attachments : undefined,
           contextRefs: contextRefs?.map(({ refId, kind, sourceId, expectedVersion }) => ({ refId, kind, sourceId, expectedVersion })),
+          ...(wireReplyTo ? { replyTo: wireReplyTo } : {}),
           appContext },
         origin,
       }, isCurrentScope);

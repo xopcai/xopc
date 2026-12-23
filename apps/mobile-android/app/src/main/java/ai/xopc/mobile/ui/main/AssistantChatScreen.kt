@@ -12,6 +12,7 @@ import android.text.format.DateFormat
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ConversationMedia
 import ai.xopc.mobile.gateway.ConversationMessage
+import ai.xopc.mobile.gateway.MessageReplyTo
 import ai.xopc.mobile.gateway.GeneratedMediaAccess
 import ai.xopc.mobile.gateway.GeneratedMediaItem
 import ai.xopc.mobile.gateway.GeneratedMediaKind
@@ -159,6 +160,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   onConnectionWaitAction: suspend (ai.xopc.mobile.gateway.ConnectionWaitSnapshot, String, String?, String?) -> String?,
   onCopyMessageText: (String) -> Unit,
   onSaveMessageAsNote: (String) -> Unit,
+  onQuoteMessage: (MessageReplyTo) -> Unit = {},
   onAskInSideChat: ((String, String) -> Unit)? = null,
   onReuseMessage: (String) -> Boolean,
   onRegenerateMessage: (String) -> Boolean,
@@ -307,6 +309,8 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         role = "user",
         text = displayText,
         timestampMs = baseTs + idx,
+        replyTo = entry.input.replyTo,
+        clientMessageId = msgId,
       )
     }
   }
@@ -556,8 +560,50 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   val showJumpBottom = positionedAtLatest && !followBottom && !latestVisible && userScrolledTowardLatest
   val jumpScope = rememberCoroutineScope()
   var jumpJob by remember(messageListState) { mutableStateOf<Job?>(null) }
+  var highlightJob by remember(messageListState) { mutableStateOf<Job?>(null) }
+  var highlightedMessageRenderId by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
+  var highlightRevision by remember(connection.selectedConversationId) { mutableIntStateOf(0) }
   DisposableEffect(messageListState) {
-    onDispose { jumpJob?.cancel() }
+    onDispose {
+      jumpJob?.cancel()
+      highlightJob?.cancel()
+    }
+  }
+  val handleJumpToMessage: (String) -> Unit = { targetId ->
+    val targetIndex = displayMessages.indexOfFirst { msg ->
+      msg.transcriptEntryId == targetId ||
+        msg.id == targetId ||
+        targetId in msg.sourceIds ||
+        msg.renderId == targetId ||
+        msg.clientMessageId == targetId
+    }
+    if (targetIndex >= 0) {
+      val targetRenderId = displayMessages[targetIndex].renderId
+      jumpJob?.cancel()
+      highlightJob?.cancel()
+      waitingForUserScrollEnd = false
+      olderAnchor = null
+      followBottom = false
+      positionedAtLatest = true
+      userScrolledTowardLatest = false
+      val job = jumpScope.launch(start = CoroutineStart.LAZY) {
+        try {
+          messageListState.animateScrollToItem(leadingRows + targetIndex)
+        } finally {
+          if (jumpJob == coroutineContext[Job]) jumpJob = null
+        }
+        highlightedMessageRenderId = targetRenderId
+        highlightRevision++
+        highlightJob = jumpScope.launch {
+          kotlinx.coroutines.delay(1_300L)
+          if (highlightedMessageRenderId == targetRenderId) {
+            highlightedMessageRenderId = null
+          }
+        }
+      }
+      jumpJob = job
+      job.start()
+    }
   }
   LaunchedEffect(readingPosition, connection.chatSendSequence) {
     if (connection.chatSendSequence != observedSendSequence &&
@@ -955,6 +1001,9 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         )
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
           val effectiveTimelineHeaderClearance = if (topBannerActive) 0.dp else timelineHeaderClearance
+          val replyAgentId = connection.selectedAgentId.ifBlank { selected?.agentId.orEmpty().ifBlank { connection.defaultAgentId } }
+          val activeReplyAssistantName = connection.me.agent?.takeIf { isAssistantChat }?.displayName
+            ?: connection.agents.firstOrNull { it.id == replyAgentId }?.let { agentDisplayName(it) }
           LazyColumn(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = timelineAlpha }.testTag("assistant-message-list")
             .nestedScroll(messageScrollDirection),
             state = messageListState,
@@ -1033,6 +1082,13 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           contentType = { _, message -> message.role },
         ) { index, message ->
           val isLive = message.sourceIds.any(liveMessageIds::contains)
+          val isStreamingMessage = !message.answerConfirmed || (connection.activeRunId != null && isLive && message.role == "assistant")
+          val isFailedMessage = message.role == "user" && message.id in failedQueuedIds
+          val messageQuotable = isMessageQuotable(message, isStreaming = isStreamingMessage, isFailed = isFailedMessage)
+          val swipeReplyEnabled = messageQuotable &&
+            selectingMessageId == null &&
+            messageActionsId == null &&
+            !connection.isConversationDeleting(connection.selectedConversationId)
           val timeSeparator = ChatTimeFormatter.separatorLabel(index, timestampNowMs, locale, is24Hour = is24HourFormat) {
             displayMessages[it].timestampMs
           }
@@ -1047,6 +1103,13 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               topPadding = if (index == 0) 0.dp else 4.dp,
             )
           }
+          SwipeToReplyRow(
+            messageId = message.renderId,
+            enabled = swipeReplyEnabled,
+            onReply = {
+              onQuoteMessage(buildMessageReplyTo(message, activeReplyAssistantName))
+            },
+          ) {
           ChatMessageCard(message, onReading = {
             val latest = latestConnection
             if (latest.activeRunId != null || latest.sending) {
@@ -1081,6 +1144,15 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                   }
                 }
                 val isPersistedMessage = actionsMessage.id in historyMessageIds
+                val actionStreaming = !actionsMessage.answerConfirmed ||
+                  (connection.activeRunId != null && actionsMessage.sourceIds.any(liveMessageIds::contains) && actionsMessage.role == "assistant")
+                val actionFailed = actionsMessage.role == "user" && actionsMessage.id in failedQueuedIds
+                if (isMessageQuotable(actionsMessage, isStreaming = actionStreaming, isFailed = actionFailed)) {
+                  MessageMenuItem(R.string.assistant_reply, R.drawable.message_reply, "reply") {
+                    messageActionsId = null
+                    onQuoteMessage(buildMessageReplyTo(actionsMessage, activeReplyAssistantName))
+                  }
+                }
                 val hasText = isPersistedMessage && actionsMessage.text.isNotBlank()
                 val codeText = remember(actionsMessage.text) { if (isPersistedMessage) extractMarkdownCodeBlocks(actionsMessage.text) else "" }
                 if (hasText) {
@@ -1187,7 +1259,12 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                   prefill = prefill,
                 ),
               )
-            })
+            },
+            onJumpToMessage = handleJumpToMessage,
+            highlighted = highlightedMessageRenderId == message.renderId,
+            highlightRevision = highlightRevision,
+            fallbackReplyAuthor = activeReplyAssistantName)
+          }
             if (message.role == "user" && message.id in failedQueuedIds) {
               Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),

@@ -575,6 +575,11 @@ export class GatewayService {
       onSessionReset: (conversationId) => {
         this.chatSchedules.pauseOnTranscriptReset(conversationId);
       },
+      onSessionDeleted: (conversationId) => {
+        void this.sideChats.disposeByParent(conversationId).catch((err) => {
+          log.warn({ err, conversationId, phase: 'side_chat_parent_delete' }, 'Side chat cleanup after session deletion failed');
+        });
+      },
     });
 
     const getChatQueueBlockReason = (conversationId: string): ChatScheduleSkipReason | null => {

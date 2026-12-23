@@ -1482,3 +1482,11 @@
 "pair_error_missing_credentials" = "Device credentials are missing. Scan the QR code to connect again.";
 "pair_error_auth_denied" = "This device's authorization is no longer valid. Pair this Gateway again.";
 "pair_error_keychain" = "Could not save device credentials (Keychain error %lld).";
+
+"引用回复" = "Reply";
+"回复消息…" = "Reply to message…";
+"回复 %@" = "Reply to %@";
+"取消引用" = "Cancel reply";
+"原消息不可用" = "Original message unavailable";
+"原消息" = "Original message";
+"跳转到被引用消息" = "Jump to quoted message";

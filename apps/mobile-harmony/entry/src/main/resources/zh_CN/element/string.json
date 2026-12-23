@@ -1270,6 +1270,15 @@
     {"name":"chat_mcp_app_opened_in_sheet","value":"工具视图已在展开视图中打开。"},
     {"name":"chat_mcp_app_approval_title","value":"需要确认操作"},
     {"name":"chat_mcp_app_approval_message","value":"「%s」（%s）执行此操作需要你的授权，请前往权限设置确认后再试。"},
-    {"name":"chat_mcp_app_open_settings","value":"前往设置"}
+    {"name":"chat_mcp_app_open_settings","value":"前往设置"},
+    {"name":"chat_reply","value":"引用回复"},
+    {"name":"chat_reply_to_author","value":"回复 %s"},
+    {"name":"chat_reply_you","value":"你"},
+    {"name":"chat_reply_assistant","value":"助手"},
+    {"name":"chat_reply_placeholder","value":"回复消息…"},
+    {"name":"chat_reply_dismiss","value":"取消引用"},
+    {"name":"chat_reply_unavailable","value":"原消息不可用"},
+    {"name":"chat_reply_jump","value":"跳转到原消息"},
+    {"name":"chat_reply_not_loaded","value":"原消息尚未加载"}
   ]
 }

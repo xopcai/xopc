@@ -65,6 +65,7 @@ struct AssistantView<Dock: View>: View {
     @State var composerSaveTask: Task<Void, Never>?
     @State var attachments: [MessageAttachment] = []
     @State var references: [ContextReference] = []
+    @State var replyTo: ComposerReplyDraft?
     @State var attachmentError: String?
     @State var showingPhotoPicker = false
     @State var importingChatPhotos = false
@@ -120,6 +121,8 @@ struct AssistantView<Dock: View>: View {
     @State var showJumpBottom = false
     @State var bottomJumpID: UUID?
     @State var userScrollingMessages = false
+    @State var highlightedMessageID: String?
+    @State var highlightClearTask: Task<Void, Never>?
 
     @State var desktopChatTarget: DesktopChatTarget?
     @State var sideChats = SideChatStore.shared

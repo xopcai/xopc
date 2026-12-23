@@ -488,6 +488,16 @@ export class EphemeralSideChatManager {
     return ids.length;
   }
 
+  async disposeByParent(parentConversationId: string): Promise<number> {
+    const normalizedParentId = parentConversationId.trim();
+    if (!normalizedParentId) return 0;
+    const targets = [...this.entries.values()]
+      .filter((entry) => entry.parentConversationId === normalizedParentId && entry.status !== 'promoting')
+      .map((entry) => ({ id: entry.id, clientInstanceId: entry.clientInstanceId }));
+    await Promise.all(targets.map(({ id, clientInstanceId }) => this.disposeEntry(id, clientInstanceId)));
+    return targets.length;
+  }
+
   async sweepExpired(at = this.now()): Promise<number> {
     this.pruneExpiredRecords(at);
     const expired = [...this.entries.values()].filter((entry) => this.isExpired(entry, at));

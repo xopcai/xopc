@@ -207,6 +207,7 @@ export function useChatComposerSend({
           },
           undefined,
           sendOptions?.submittedAt,
+          sendOptions?.replyTo ?? null,
         );
         if (!dispatched) return acceptance;
         if (pageContextKey && pageContextDraft) pageContextDrafts.remove(pageContextKey, pageContextDraft);

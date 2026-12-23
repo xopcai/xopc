@@ -176,6 +176,12 @@
     <string name="assistant_older_retry">重试加载更早消息</string>
     <string name="assistant_jump_bottom">返回最新消息</string>
     <string name="assistant_input_hint">输入消息</string>
+    <string name="chat_reply_input_hint">回复消息…</string>
+    <string name="chat_reply_to_author">回复 %1$s</string>
+    <string name="chat_reply_dismiss">取消回复</string>
+    <string name="chat_reply_author_you">我</string>
+    <string name="chat_reply_author_assistant">助手</string>
+    <string name="chat_reply_unavailable">原消息已不可见</string>
     <string name="composer_add_actions">打开消息操作</string>
     <string name="composer_close_actions">关闭消息操作</string>
     <string name="assistant_send">发送</string>
@@ -272,6 +278,7 @@
     <string name="assistant_attachment_preview_unavailable">无法预览图片</string>
     <string name="assistant_attachment_preview">预览图片</string>
     <string name="assistant_copy">复制</string>
+    <string name="assistant_reply">引用回复</string>
     <string name="assistant_copy_code">复制代码</string>
     <string name="assistant_read_aloud">语音播报</string>
     <string name="assistant_pause">暂停</string>

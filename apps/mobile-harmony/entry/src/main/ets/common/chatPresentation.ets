@@ -24,7 +24,8 @@ export function chatNeedsWideBubble(row: XopcChatRow): boolean {
 
 function copyPresentationRow(row: XopcChatRow): XopcChatRow {
   return { id: row.id, role: row.role, text: row.text, thinking: row.thinking, tools: row.tools,
-    timestampMs: row.timestampMs, a2uiUpdates: row.a2uiUpdates,
+    timestampMs: row.timestampMs, transcriptEntryId: row.transcriptEntryId, agentReaction: row.agentReaction,
+    replyTo: row.replyTo, sendState: row.sendState, a2uiUpdates: row.a2uiUpdates,
     media: row.media?.slice(), refs: row.refs, deliveries: row.deliveries?.slice(), toolCalls: row.toolCalls, blocks: row.blocks?.slice(),
     generatedMediaIds: row.generatedMediaIds?.slice(), outcome: row.outcome, turnId: row.turnId, live: row.live, progress: row.progress, sourceIds: row.sourceIds?.slice(),
     activity: row.activity, activityUpdatedAtMs: row.activityUpdatedAtMs, activityTools: row.activityTools?.slice(),

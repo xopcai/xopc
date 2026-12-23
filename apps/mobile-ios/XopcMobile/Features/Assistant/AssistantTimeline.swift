@@ -154,6 +154,8 @@ extension AssistantState {
                 mcpAppSurfaces: mcpApps,
                 generatedMediaIds: message.generatedMediaIds ?? [],
                 agentReaction: message.role == "user" ? message.agentReaction : nil,
+                transcriptEntryId: message.transcriptEntryId,
+                replyTo: message.metadata?.replyTo,
                 clientMessageID: message.role == "user" ? message.metadata?.clientMessageId : nil,
                 timestampMs: message.timestamp?.milliseconds ?? old?.timestampMs
             )

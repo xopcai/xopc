@@ -191,7 +191,27 @@ export interface XopcMcpAppSurface {
 export interface XopcProductDelivery { version: number; operation: string; primary?: XopcProductReference; related?: XopcProductReference[]; presentation?: XopcProductPresentation; searchResult?: boolean; }
 export interface XopcHistoryMedia { id: string; name: string; type: string; mimeType: string; size: number; uri: string; fileId?: string; workspaceRelativePath?: string; data?: string; extractedText?: string; duration?: number; }
 export interface XopcHistorySource { kind: string; sourceId: string; version: string; title?: string; }
-export interface XopcMessageMetadata { hiddenFromClient?: boolean; clientMessageId?: string; sourceContexts?: XopcHistorySource[]; turnOutcome?: XopcTurnOutcome; review?: XopcContentBlock; }
+export interface XopcMessageReplyToInput {
+  messageId?: string;
+  clientMessageId?: string;
+}
+export interface XopcMessageReplyTo {
+  messageId: string;
+  role: 'user' | 'assistant';
+  authorName?: string;
+  preview: string;
+  mediaSummary?: string;
+  unavailable?: boolean;
+}
+export interface XopcComposerReplyTarget {
+  messageId?: string;
+  clientMessageId?: string;
+  role: 'user' | 'assistant';
+  authorName?: string;
+  preview: string;
+  mediaSummary?: string;
+}
+export interface XopcMessageMetadata { hiddenFromClient?: boolean; clientMessageId?: string; sourceContexts?: XopcHistorySource[]; turnOutcome?: XopcTurnOutcome; review?: XopcContentBlock; replyTo?: XopcMessageReplyTo; }
 export interface XopcHistoryToolCall { id?: string; name?: string; args?: Object; result?: Object; isError?: boolean; details?: Object; }
 export interface XopcOpenAiToolCall { id: string; function: XopcToolFunction; }
 export interface XopcToolFunction { name: string; arguments?: string; }
@@ -225,6 +245,7 @@ export interface XopcInput {
   clientMessageId: string; expectedTranscriptId?: string; delivery: string; content: string; origin: XopcTurnClaim;
   attachments?: XopcChatAttachment[];
   contextRefs?: XopcContextRef[];
+  replyTo?: XopcMessageReplyToInput;
 }
 export interface XopcQueuedInput {
   id: string;
@@ -235,6 +256,7 @@ export interface XopcQueuedInput {
   text: string;
   attachments: XopcChatAttachment[];
   refs: XopcContextRef[];
+  replyTo?: XopcComposerReplyTarget;
   timestampMs?: number;
   attempted: boolean;
   failed: boolean;
@@ -255,7 +277,7 @@ export interface XopcLiveExecutionStatus {
   ambientHints?: string[];
   locale?: string;
 }
-export interface XopcStreamUserMessageMetadata { steered?: boolean; clientMessageId?: string; }
+export interface XopcStreamUserMessageMetadata { steered?: boolean; clientMessageId?: string; replyTo?: XopcMessageReplyTo; }
 export interface XopcStreamUserMessage { role?: string; turnId?: string; content?: string | XopcContentBlock[]; attachments?: XopcHistoryMedia[]; media?: XopcHistoryMedia[]; metadata?: XopcStreamUserMessageMetadata; timestamp?: number; }
 export interface XopcStreamPayload { delta?: string; messageId?: string; message?: string | XopcStreamUserMessage; toolName?: string; status?: string;
   kind?: string; surfaceId?: string; operation?: string; revision?: number; title?: string; preferredDisplayMode?: string;
@@ -301,6 +323,7 @@ export interface XopcChatRow { id: string; role: string; text: string; thinking?
   a2uiUpdates?: XopcA2uiUpdate[];
   timestampMs?: number;
   transcriptEntryId?: string; agentReaction?: XopcAgentReaction;
+  replyTo?: XopcMessageReplyTo;
   deliveries?: XopcProductDelivery[];
   generatedMediaIds?: string[];
   sendState?: string;

@@ -74,6 +74,12 @@ import {
   useChatRouteAutoSend,
   useChatRouteComposerHandoff,
 } from '@/features/chat/use-chat-route-composer-handoff';
+import type { Message } from '@/features/chat/messages/messages.types';
+import {
+  buildReplyTargetFromMessage,
+  findMessageIndexByReplyId,
+  type ComposerReplyTarget,
+} from '@/features/chat/reply/message-reply-utils';
 import { useChatTimelineScrollSync } from '@/features/chat/use-chat-timeline-scroll-sync';
 import { useWelcomeIdeas } from '@/features/chat/welcome/use-welcome-ideas';
 import { useWelcomeSuggestionContext } from '@/features/chat/welcome/use-welcome-suggestion-context';
@@ -440,6 +446,7 @@ export function ChatPage({
     timelineLabels,
     handleChatScroll,
     handleTimelineSelect,
+    scrollToLocalMessageIndex,
   } = useChatTimelineScrollSync({
     scrollRef,
     onChatViewportScroll,
@@ -806,10 +813,74 @@ export function ChatPage({
   }, [onRunningChange, running]);
 
   const [firstConnectFollowup, setFirstConnectFollowup] = useState<FirstConnectionCompletedDetail | null>(null);
+  const [replyTo, setReplyTo] = useState<ComposerReplyTarget | null>(null);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setFirstConnectFollowup(null);
+    setReplyTo(null);
+    setHighlightedMessageId(null);
   }, [chatConversationId]);
+
+  useEffect(() => () => {
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+  }, []);
+
+  const replyAssistantName = useMemo(() => {
+    if (personal && personalWelcome?.name?.trim()) return personalWelcome.name.trim();
+    return welcomeAgent.name?.trim() || undefined;
+  }, [personal, personalWelcome?.name, welcomeAgent.name]);
+
+  const handleReplyMessage = useCallback((message: Message) => {
+    const target = buildReplyTargetFromMessage(message, { assistantName: replyAssistantName });
+    if (!target) return;
+    setReplyTo(target);
+    // Synchronous focus ensures iOS Safari permits opening the soft keyboard from a touch gesture.
+    composerDockRef.current?.querySelector<HTMLElement>('[role="textbox"], textarea, [contenteditable="true"]')?.focus({
+      preventScroll: true,
+    });
+  }, [replyAssistantName]);
+
+  const handleClearReplyTo = useCallback(() => {
+    setReplyTo(null);
+  }, []);
+
+  const triggerMessageHighlight = useCallback((messageId: string) => {
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    setHighlightedMessageId(null);
+    requestAnimationFrame(() => {
+      setHighlightedMessageId(messageId);
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedMessageId((current) => (current === messageId ? null : current));
+        highlightTimerRef.current = null;
+      }, 1450);
+    });
+  }, []);
+
+  const handleJumpToMessage = useCallback(async (targetMessageId: string) => {
+    const localIdx = findMessageIndexByReplyId(msgSlice.items, targetMessageId);
+    if (localIdx >= 0) {
+      scrollToLocalMessageIndex(localIdx, () => triggerMessageHighlight(targetMessageId));
+      return;
+    }
+    const convId = session.decodedKey ?? session.conversationId;
+    if (!convId || !session.hasMore) return;
+    // Page older history up to 6 times to locate quoted older messages.
+    for (let step = 0; step < 6; step += 1) {
+      const current = useChatSessionStore.getState().sessions[convId];
+      if (!current?.hasMore) break;
+      await session.loadMoreMessages();
+      const updated = useChatSessionStore.getState().sessions[convId]?.messages ?? [];
+      const found = findMessageIndexByReplyId(updated, targetMessageId);
+      if (found >= 0) {
+        requestAnimationFrame(() => {
+          scrollToLocalMessageIndex(found, () => triggerMessageHighlight(targetMessageId));
+        });
+        return;
+      }
+    }
+  }, [msgSlice.items, scrollToLocalMessageIndex, session, triggerMessageHighlight]);
 
   useEffect(() => {
     const activeConversationId = session.decodedKey ?? session.conversationId;
@@ -1228,6 +1299,9 @@ export function ChatPage({
                         allowCommittedTurnMutation={canEditExternalTurns}
                         deleteRoundDisabled={running}
                         onEditUserMessage={taskId || !canEditExternalTurns ? undefined : handleEditUserMessage}
+                        onReplyMessage={readOnly ? undefined : handleReplyMessage}
+                        onJumpToMessage={(messageId) => { void handleJumpToMessage(messageId); }}
+                        highlightedMessageId={highlightedMessageId}
                         onForkEditUserMessage={
                           !taskId && sessionMetadata?.sessionType === 'chat' && canForkExternalTurns && !running
                             ? handleForkEditUserMessage
@@ -1351,6 +1425,8 @@ export function ChatPage({
                   onWorkspaceChange: handleComposerWorkspaceChange,
                 } : undefined,
                 contextRefs: composerContextRefs,
+                replyTo,
+                onClearReplyTo: handleClearReplyTo,
                 pageContextPreview: pageContextDraft && pageContextKey ? (
                   <PageContextPreview
                     draft={pageContextDraft}
@@ -1431,14 +1507,14 @@ export function ChatPage({
                 editingUserTurnId: editingUserTurn?.turnId,
                 onCancelUserMessageEdit: followUp.cancelEditor,
                 onAbort: () => void stream.abort().catch(() => {}),
-                onAddPendingFollowUp: async (text, atts, contextRefs, interrupt, delivery) => {
+                onAddPendingFollowUp: async (text, atts, contextRefs, interrupt, delivery, followUpReplyTo) => {
                   const prepared = beforeSend || prepareSendContext ? await prepareContext(contextRefs) : { refs: contextRefs };
                   if (!prepared) {
                     throw new Error(prepareSendContext
                       ? (language === 'zh' ? '上下文还未就绪，请重试。' : 'Context is not ready. Try again.')
                       : (language === 'zh' ? '请先保存笔记，再发送消息。' : 'Save the note before sending.'));
                   }
-                  await followUp.addPendingFollowUp(text, atts, prepared.refs, pageContextDraft?.envelope, interrupt, delivery);
+                  await followUp.addPendingFollowUp(text, atts, prepared.refs, pageContextDraft?.envelope, interrupt, delivery, followUpReplyTo);
                   if (pageContextKey && pageContextDraft) pageContextDrafts.remove(pageContextKey, pageContextDraft);
                 },
                 pendingFollowUps: followUp.pendingFollowUps,

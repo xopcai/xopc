@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
+import type { ResolvedMessageReplyTo } from '@xopcai/gateway-contract';
 import type { AgentSourceContext, SourceContextRefSummary } from '../../agent/source-context/types.js';
 
 import {
@@ -30,6 +31,7 @@ export type ReplaceLatestSessionTurnInput = {
   attachments?: unknown[];
   contextRefs?: SourceContextRefSummary[];
   contextSnapshots?: AgentSourceContext[];
+  replyTo?: ResolvedMessageReplyTo;
   thinking?: string;
   origin: TurnOrigin;
 };
@@ -241,9 +243,9 @@ export function replaceLatestSessionTurnAndQueueInput(
     db.prepare(
       `INSERT INTO session_inputs(id, conversation_id, client_message_id,
        expected_transcript_id, requested_delivery, effective_delivery, status, content, attachments_json,
-       context_refs_json, context_snapshots_json, thinking, origin_json, position,
+       context_refs_json, context_snapshots_json, reply_to_json, thinking, origin_json, position,
        target_run_id, version, created_at_ms, updated_at_ms)
-       VALUES (?, ?, ?, ?, 'next', 'next', 'queued', ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)`,
+       VALUES (?, ?, ?, ?, 'next', 'next', 'queued', ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)`,
     ).run(
       inputId,
       input.conversationId,
@@ -253,6 +255,7 @@ export function replaceLatestSessionTurnAndQueueInput(
       input.attachments ? JSON.stringify(input.attachments) : null,
       input.contextRefs ? JSON.stringify(input.contextRefs) : null,
       input.contextSnapshots ? JSON.stringify(input.contextSnapshots) : null,
+      input.replyTo ? JSON.stringify(input.replyTo) : null,
       input.thinking ?? null,
       JSON.stringify(input.origin),
       maxPosition.value + 1,

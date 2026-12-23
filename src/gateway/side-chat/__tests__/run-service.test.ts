@@ -463,6 +463,57 @@ describe('SideChatRunService', () => {
     }
   });
 
+  it('carries forward unstarted prompts across consecutive interrupt_restart steers in external side-chat', async () => {
+    const stateDir = await mkdtemp(`${tmpdir()}/xopc-side-chat-ext-carry-steer-`);
+    resetXopcDatabaseSingletonForTest();
+    openXopcDatabase({ path: `${stateDir}/xopc.db` });
+    const driver = getExternalAgentDriver('agy');
+    let attempt = 0;
+    const runTurnSpy = vi.spyOn(driver, 'runTurn').mockImplementation(async (turnCtx) => {
+      attempt += 1;
+      if (attempt === 1) {
+        turnCtx.emit({ type: 'session_bound', nativeSessionId: 'native-agy-carry', model: 'gemini-4-neon' });
+        await new Promise<void>((resolve) => {
+          turnCtx.signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        turnCtx.emit({ type: 'turn_done', status: 'interrupted' });
+        return;
+      }
+      turnCtx.emit({ type: 'text_delta', itemId: 'm1', delta: 'done' });
+      turnCtx.emit({ type: 'text_done', itemId: 'm1', text: 'done' });
+      turnCtx.emit({ type: 'turn_done', status: 'completed' });
+    });
+    try {
+      seedTestAgentCatalog({
+        agents: [
+          { id: 'main', enabled: true },
+          { id: 'agy-1', enabled: true, execution: { kind: 'agy', model: 'gemini-4-neon' } },
+        ],
+      });
+      const ctx = await setup(async () => ({ ok: true }), { getWorkspacePath: () => stateDir });
+      await ctx.manager.patchConfig(ctx.sideChat.id, 'tab-1', { agentId: 'agy-1' });
+
+      const { runId } = ctx.service.submit(ctx.sideChat.id, 'tab-1', { content: 'first half' });
+      await vi.waitFor(() => expect(runTurnSpy).toHaveBeenCalledTimes(1));
+
+      await ctx.service.steer(ctx.sideChat.id, 'tab-1', {
+        content: 'second half',
+        clientMessageId: 'cm-agy-carry',
+      });
+
+      await vi.waitFor(() => expect(ctx.completed).toContain(`run:${runId}`));
+      expect(runTurnSpy).toHaveBeenCalledTimes(2);
+      const secondCall = runTurnSpy.mock.calls[1]![0];
+      expect(secondCall.content).toContain('<current_user_request>\nfirst half\n\nsecond half\n</current_user_request>');
+      await ctx.manager.disposeAll();
+    } finally {
+      runTurnSpy.mockRestore();
+      closeXopcDatabase();
+      resetXopcDatabaseSingletonForTest();
+      await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
   it('expands @file references for external side-chat turns while keeping authored text in transcript', async () => {
     const stateDir = await mkdtemp(`${tmpdir()}/xopc-side-chat-ext-at-file-`);
     await writeFile(`${stateDir}/notes.txt`, 'important side-chat detail', 'utf8');

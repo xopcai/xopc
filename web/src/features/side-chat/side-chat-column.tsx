@@ -86,8 +86,12 @@ export function SideChatColumn({ parentConversationId, embedded = false, visible
         if (!wasOpen) setOpen(sideChat.parentConversationId, false);
       })
       .catch((error) => {
-        setCreateError(sideChatErrorMessage(error, m));
-        if (embedded) useRightWorkspaceStore.getState().setNotice(parentConversationId, sideChatErrorMessage(error, m));
+        const code = typeof (error as { body?: { code?: unknown } } | null)?.body?.code === 'string'
+          ? (error as { body: { code: string } }).body.code
+          : undefined;
+        const message = sideChatErrorMessage(error, m);
+        setCreateError(message);
+        if (embedded) useRightWorkspaceStore.getState().setNotice(parentConversationId, message, code);
       })
       .finally(() => {
         finishCreate(request.parentConversationId, request.requestId);

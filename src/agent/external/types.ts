@@ -11,6 +11,7 @@ import type { AgentSourceContext } from '../source-context/types.js';
 import type { TurnPlanStep } from '../tools/update-plan-tool.js';
 import type { GatewayPrincipal } from '../../gateway/security/gateway-principal.js';
 import type { UserTurnAttachment } from '../../gateway/user-turn-input.js';
+import type { ResolvedMessageReplyTo } from '@xopcai/gateway-contract';
 import type { ExternalMcpServerSpec } from './mcp-bridge.js';
 
 export type ExternalRuntimeStatus = 'ready' | 'not_installed' | 'unauthenticated' | 'warning' | 'error';
@@ -313,6 +314,7 @@ export interface RunExternalProjectTurnInput {
   content: string;
   attachments?: UserTurnAttachment[];
   sourceContexts?: AgentSourceContext[];
+  replyTo?: ResolvedMessageReplyTo;
   hasAttachmentsOrContext: boolean;
   runId: string;
   clientMessageId?: string;

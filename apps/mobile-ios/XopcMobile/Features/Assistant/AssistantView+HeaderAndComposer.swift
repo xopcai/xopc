@@ -292,7 +292,7 @@ extension AssistantView {
         let eligible = isActive && scenePhase == .active && !sidebarOpen && !startingVoice
             && !voiceMode && !isActionPanelExpanded && !state.isLoadingHistory && !state.isSending && !state.isRunActive
             && state.clarification == nil && state.activePendingSecretRequest == nil && draft.isEmpty
-            && attachments.isEmpty && references.isEmpty && !showingPhotoPicker && !showingFilePicker
+            && attachments.isEmpty && references.isEmpty && replyTo == nil && !showingPhotoPicker && !showingFilePicker
             && !showingCameraPicker && !showingReferencePicker
         let target = conversation.flatMap {
             !$0.isDraft && state.isCurrentConversation($0.id) &&
@@ -356,7 +356,7 @@ extension AssistantView {
     func sendNextTurnSuggestion(_ item: NextTurnSuggestion) {
         let visibleMessages = VisibleTimeline(state.messages)
         guard canSendOnChatConnection, !importingChatPhotos,
-              draft.isEmpty, attachments.isEmpty, references.isEmpty,
+              draft.isEmpty, attachments.isEmpty, references.isEmpty, replyTo == nil,
               item == activeNextTurnSuggestion(for: visibleMessages),
               let text = state.acceptNextTurnSuggestion(item, using: configuration) else { return }
         composerFocused = false
@@ -377,6 +377,7 @@ extension AssistantView {
             draft: $draft,
             attachments: $attachments,
             references: $references,
+            replyTo: $replyTo,
             showingPhotoPicker: $showingPhotoPicker,
             showingFilePicker: $showingFilePicker,
             showingCameraPicker: $showingCameraPicker,
@@ -399,6 +400,27 @@ extension AssistantView {
             externalCaretRequest: externalCaretRequest,
             isComposerFocused: $composerFocused
         )
+    }
+
+    func beginReply(to message: TimelineMessage) {
+        guard message.canQuote else { return }
+        isActionPanelExpanded = false
+        voiceMode = false
+        let author: String = if message.role == "user" {
+            isChineseLocale ? "我" : "You"
+        } else {
+            currentAgentName
+        }
+        let target = ComposerReplyDraft.from(message: message, authorName: author, locale: locale)
+        MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+            replyTo = target
+        }
+        Task { @MainActor in
+            await Task.yield()
+            if isActive, !sidebarOpen, !voiceMode, !state.isLoadingHistory {
+                composerFocused = true
+            }
+        }
     }
 
     func openComposerSideChat() {
@@ -619,10 +641,7 @@ extension AssistantView {
                 )
                 let targetScope = ComposerDraftStore.scope(configuration, conversationID: response.conversationId)
                 try? ComposerDraftStore().save(carried, scope: targetScope)
-                draft = ""
-                attachments = []
-                references = []
-                intakeReceipts = []
+                draft = ""; attachments = []; references = []; intakeReceipts = []; replyTo = nil
                 saveComposerDraft()
             }
             if let agent = state.agents.first(where: { $0.id == targetAgentID }) {

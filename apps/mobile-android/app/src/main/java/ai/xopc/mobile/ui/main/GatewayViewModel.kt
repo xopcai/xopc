@@ -24,6 +24,7 @@ import ai.xopc.mobile.gateway.ConversationContextRef
 import ai.xopc.mobile.gateway.ChatAttachment
 import ai.xopc.mobile.gateway.CameraCaptureStore
 import ai.xopc.mobile.gateway.ConversationMessage
+import ai.xopc.mobile.gateway.MessageReplyTo
 import ai.xopc.mobile.gateway.ChatA2uiSurface
 import ai.xopc.mobile.gateway.ChatMcpAppSurface
 import ai.xopc.mobile.gateway.mergeChatA2uiSurfaces
@@ -364,6 +365,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal data class SuggestionImpression(val gatewayId: String, val deviceId: String, val suggestion: NextTurnSuggestion,
     val impressionId: String = UUID.randomUUID().toString(), val acceptance: Job? = null)
   internal var refWriteJob: Job? = null
+  internal var replyWriteJob: Job? = null
   internal var deleteJob: Job? = null
   internal val draftWriteLock = Mutex()
   internal val sendLocksByConversation = mutableMapOf<String, Mutex>()
@@ -752,11 +754,18 @@ class GatewayViewModel internal constructor(application: Application, internal v
           val text = userMsg.text.trim()
           val media = userMsg.media
           val nextLive = if (alreadyExists) {
-            if (!cid.isNullOrBlank() && media.isNotEmpty()) {
+            if (!cid.isNullOrBlank() && (media.isNotEmpty() || !userMsg.transcriptEntryId.isNullOrBlank() || userMsg.replyTo != null)) {
               sealedLive.map { row ->
                 if (row.role == "user" && (row.id == cid || row.renderId == cid || cid in row.sourceIds)) {
-                  val nextText = if (row.media.isEmpty() && text.isEmpty()) "" else row.text
-                  row.copy(text = nextText, media = media, hasNonTextContent = true)
+                  val nextText = if (media.isNotEmpty() && row.media.isEmpty() && text.isEmpty()) "" else row.text
+                  row.copy(
+                    text = nextText,
+                    media = if (media.isNotEmpty()) media else row.media,
+                    hasNonTextContent = row.hasNonTextContent || media.isNotEmpty(),
+                    transcriptEntryId = userMsg.transcriptEntryId ?: row.transcriptEntryId,
+                    replyTo = userMsg.replyTo ?: row.replyTo,
+                    clientMessageId = row.clientMessageId ?: cid,
+                  )
                 } else row
               }
             } else {
@@ -778,6 +787,9 @@ class GatewayViewModel internal constructor(application: Application, internal v
               hasNonTextContent = media.isNotEmpty(),
               media = media,
               timestampMs = ts,
+              transcriptEntryId = userMsg.transcriptEntryId,
+              replyTo = userMsg.replyTo,
+              clientMessageId = cid,
             )
           }
           state.copy(
@@ -889,6 +901,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
     discardStream()
     draftWriteJob?.cancelAndJoin()
     refWriteJob?.cancelAndJoin()
+    replyWriteJob?.cancelAndJoin()
     noteDraftJob?.cancelAndJoin()
     noteAutoSaveJob?.cancelAndJoin()
     val current = mutableState.value
@@ -897,6 +910,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
       if (!current.historyLoading && !current.chatError) current.selectedConversationId?.let { id ->
         conversations.saveComposerDraft(id, current.draftText)
         conversations.saveComposerRefs(id, current.draftRefs)
+        conversations.saveComposerReplyTo(id, current.draftReplyTo)
       }
       if (oldId != null) current.notes.draft?.let { draft ->
         noteDraftLock.withLock { noteDraftStore.save(oldId, draft) }
@@ -1442,6 +1456,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
       draftText = if (initialDraft.isNotBlank()) initialDraft else cached?.draftText.orEmpty(),
       draftRefs = cached?.draftRefs.orEmpty(),
       draftAttachments = cached?.draftAttachments.orEmpty(),
+      draftReplyTo = cached?.draftReplyTo,
       attachmentLoading = it.profile?.gatewayId?.let { gatewayId ->
         (gatewayId to id) in importingDraftAttachments
       } == true,
@@ -1488,6 +1503,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
       try {
         draftWriteJob?.join()
         refWriteJob?.join()
+        replyWriteJob?.join()
         val restored = runInterruptible(Dispatchers.IO) {
           if (remember) runCatching { session.saveMainConversationId(id) }
           if (initialDraft.isNotBlank()) runCatching { conversations.saveComposerDraft(id, initialDraft) }
@@ -1506,12 +1522,14 @@ class GatewayViewModel internal constructor(application: Application, internal v
             refs = runCatching { conversations.composerRefs(id) }.getOrDefault(emptyList()),
             attachments = runCatching { conversations.composerAttachments(id) }.getOrDefault(emptyList()),
             pending = migratedPending?.input,
+            replyTo = runCatching { conversations.composerReplyTo(id) }.getOrNull(),
           )
         }
-        val (local, composer, refs, attachments, migrated) = restored
+        val (local, composer, refs, attachments, migrated, replyTo) = restored
         if (migrated != null) outboxWake.trySend(Unit)
         if (revision == historyRevision) mutableState.update {
-          it.copy(draftText = composer, draftRefs = refs, draftAttachments = attachments, pendingInput = null,
+          it.copy(draftText = composer, draftRefs = refs, draftAttachments = attachments, draftReplyTo = replyTo,
+            pendingInput = null,
             taskConversationTaskId = taskId ?: migrated?.taskId, localChatDraft = local != null,
             taskScopeLoading = local == null && taskId == null && migrated?.taskId == null,
             selectedAgentId = local?.agentId.orEmpty())
@@ -1904,11 +1922,13 @@ class GatewayViewModel internal constructor(application: Application, internal v
     val current = mutableState.value
     val conversationId = current.selectedConversationId ?: return false
     if (current.draftText.isNotEmpty() || current.draftRefs.isNotEmpty() || current.draftAttachments.isNotEmpty() ||
+      current.draftReplyTo != null ||
       current.pendingInput != null || !current.canSuggestNextTurn() || current.sending ||
       current.attachmentLoading || current.isConversationDeleting(conversationId) ||
       current.taskScopeLoading || !current.draftModelReady || current.realtimeStatus != "connected") return false
     val prompt = acceptNextTurnSuggestion(id) ?: return false
-    return sendContent(conversationId, prompt, refsOverride = emptyList(), attachmentsOverride = emptyList(), preserveDraft = false)
+    return sendContent(conversationId, prompt, refsOverride = emptyList(), attachmentsOverride = emptyList(),
+      preserveDraft = false, replyToOverride = null, useReplyToOverride = true)
   }
 
   fun acceptNextTurnSuggestion(id: String): String? {
@@ -1988,7 +2008,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
     if (source.text.isBlank() || source.hasNonTextContent || source.text.length > 32_000) return false
     val id = current.selectedConversationId ?: return false
     return sendContent(id, source.text, refsOverride = emptyList(), attachmentsOverride = emptyList(),
-      preserveDraft = true)
+      preserveDraft = true, replyToOverride = null, useReplyToOverride = true)
   }
 
   fun addDraftAttachments(gatewayId: String, conversationId: String, uris: List<Uri>) =
@@ -2192,6 +2212,31 @@ class GatewayViewModel internal constructor(application: Application, internal v
     val refs = current.draftRefs.filterNot { it.kind == kind && it.sourceId == sourceId }
     if (refs == current.draftRefs) return
     persistDraftRefs(id, refs, current.draftRefs)
+  }
+
+  fun setDraftReplyTo(replyTo: MessageReplyTo?) {
+    val current = mutableState.value
+    val id = current.selectedConversationId ?: return
+    val gatewayId = current.profile?.gatewayId ?: return
+    if (current.isConversationDeleting(id) || current.historyLoading) return
+    val previous = current.draftReplyTo
+    if (previous == replyTo) return
+    mutableState.update { it.copy(draftReplyTo = replyTo) }
+    replyWriteJob?.cancel()
+    replyWriteJob = viewModelScope.launch {
+      try {
+        runInterruptible(Dispatchers.IO) {
+          synchronized(session) {
+            if (session.currentProfile()?.gatewayId == gatewayId) conversations.saveComposerReplyTo(id, replyTo)
+          }
+        }
+      } catch (error: CancellationException) { throw error }
+      catch (_: Exception) {
+        if (mutableState.value.selectedConversationId == id) {
+          mutableState.update { it.copy(chatError = true, draftReplyTo = previous) }
+        }
+      }
+    }
   }
 
   internal fun persistDraftRefs(id: String, refs: List<ConversationContextRef>,
@@ -3045,7 +3090,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
         unavailableConversationRevision = state.unavailableConversationRevision + 1,
       )
       if (!wasSelected) updated else updated.copy(selectedConversationId = null, messages = emptyList(),
-        draftText = "", draftRefs = emptyList(), draftAttachments = emptyList(),
+        draftText = "", draftRefs = emptyList(), draftAttachments = emptyList(), draftReplyTo = null,
         historyLoading = false, activeRunId = null, liveMessages = emptyList(), clarification = null,
         clarificationBusy = false, clarificationError = null, secretRequests = emptyList(),
         secretRequestBusy = false, secretRequestError = null, runProgress = AssistantRunProgress(),
@@ -3253,6 +3298,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
                 text = displayText,
                 turnId = state.activeRunId,
                 timestampMs = ts,
+                replyTo = head.input.replyTo,
+                clientMessageId = msgId,
               )
             }
             state.copy(
@@ -3289,6 +3336,9 @@ class GatewayViewModel internal constructor(application: Application, internal v
       runCatching {
         if (conversations.composerDraft(id) == input.content) conversations.saveComposerDraft(id, "")
         if (conversations.composerRefs(id) == input.contextRefs) conversations.saveComposerRefs(id, emptyList())
+        if (input.replyTo != null && conversations.composerReplyTo(id) == input.replyTo) {
+          conversations.saveComposerReplyTo(id, null)
+        }
       }
       outbox.list(profile)
     }
@@ -3304,6 +3354,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
         draftText = if (state.draftText == input.content) "" else state.draftText,
         draftRefs = state.draftRefs - input.contextRefs.toSet(),
         draftAttachments = state.draftAttachments - input.attachments.toSet(),
+        draftReplyTo = if (input.replyTo != null && state.draftReplyTo == input.replyTo) null else state.draftReplyTo,
       )
     }
     outboxWake.trySend(Unit)
@@ -3355,13 +3406,15 @@ class GatewayViewModel internal constructor(application: Application, internal v
 
   internal fun sendContent(id: String, content: String, modelPrepared: Boolean = false,
     refsOverride: List<ConversationContextRef>? = null,
-    attachmentsOverride: List<ChatAttachment>? = null, preserveDraft: Boolean = false): Boolean {
+    attachmentsOverride: List<ChatAttachment>? = null, preserveDraft: Boolean = false,
+    replyToOverride: MessageReplyTo? = null, useReplyToOverride: Boolean = false): Boolean {
     val original = mutableState.value
     val profile = original.profile ?: return false
     val queueable = !preserveDraft && original.canQueueChat(content)
     val waiting = original.queuedInputs.any { it.conversationId == id }
     val refs = refsOverride ?: mutableState.value.draftRefs
     val attachments = attachmentsOverride ?: mutableState.value.draftAttachments
+    val replyTo = if (useReplyToOverride) replyToOverride else mutableState.value.draftReplyTo
     if ((content.isBlank() && refs.isEmpty() && attachments.isEmpty()) ||
       mutableState.value.selectedConversationId != id ||
       mutableState.value.attachmentLoading ||
@@ -3375,11 +3428,14 @@ class GatewayViewModel internal constructor(application: Application, internal v
       it.suggestion.transcriptId == mutableState.value.historyTranscriptId }
     val clientMessageId = UUID.randomUUID().toString()
     val queued = QueuedChatInput(id, if (original.localChatDraft) "" else original.historyTranscriptId.orEmpty(),
-      PendingInput(clientMessageId, content, original.taskConversationTaskId, refs, attachments),
+      PendingInput(clientMessageId, content, original.taskConversationTaskId, refs, attachments, replyTo),
       startsConversation = original.localChatDraft)
     val optimisticText = content.ifBlank { (attachments.map { it.name } + refs.map { it.title }).joinToString("\n") }
     val clearDraftImmediately = !preserveDraft
-    if (clearDraftImmediately) draftWriteJob?.cancel()
+    if (clearDraftImmediately) {
+      draftWriteJob?.cancel()
+      replyWriteJob?.cancel()
+    }
     if (original.activeRunId != null) flushStream()
     val nextInFlight = (inFlightSendsByConversation[id] ?: 0) + 1
     inFlightSendsByConversation[id] = nextInFlight
@@ -3395,6 +3451,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
       text = optimisticText,
       turnId = original.activeRunId,
       timestampMs = optimisticTs,
+      replyTo = replyTo,
+      clientMessageId = clientMessageId,
     )
     mutableState.update { it.copy(sending = true, sendError = false, sendErrorDetail = null,
       pendingInput = null,
@@ -3402,6 +3460,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
       draftText = if (clearDraftImmediately) "" else it.draftText,
       draftRefs = if (clearDraftImmediately) emptyList() else it.draftRefs,
       draftAttachments = if (clearDraftImmediately) emptyList() else it.draftAttachments,
+      draftReplyTo = if (clearDraftImmediately) null else it.draftReplyTo,
       runProgress = if (it.activeRunId == null) AssistantRunProgress() else it.runProgress,
       liveMessages = run {
         val base = if (it.activeRunId != null || nextInFlight > 1) {
@@ -3430,9 +3489,12 @@ class GatewayViewModel internal constructor(application: Application, internal v
           }
           val taskId = original.taskConversationTaskId
           val runId = runInterruptible(Dispatchers.IO) {
-            if (clearDraftImmediately) runCatching { conversations.saveComposerDraft(id, "") }
-            if (taskId != null) conversations.sendTask(taskId, id, content, realtime.turnClaim(), refs, attachments, clientMessageId)
-            else conversations.send(id, content, realtime.turnClaim(), refs, attachments, clientMessageId)
+            if (clearDraftImmediately) {
+              runCatching { conversations.saveComposerDraft(id, "") }
+              if (replyTo != null) runCatching { conversations.saveComposerReplyTo(id, null) }
+            }
+            if (taskId != null) conversations.sendTask(taskId, id, content, realtime.turnClaim(), refs, attachments, clientMessageId, replyTo)
+            else conversations.send(id, content, realtime.turnClaim(), refs, attachments, clientMessageId, replyTo = replyTo)
           }
           if (accepted != null) {
             if (acceptedSuggestion == accepted) acceptedSuggestion = null
@@ -3444,7 +3506,10 @@ class GatewayViewModel internal constructor(application: Application, internal v
           if (mutableState.value.selectedConversationId == id) {
             if (!sameRun && !hasMoreInFlight) discardStream()
             val clearDraft = !preserveDraft && !clearDraftImmediately && mutableState.value.draftText == content
-            if (clearDraft) runInterruptible(Dispatchers.IO) { conversations.saveComposerDraft(id, "") }
+            if (clearDraft) runInterruptible(Dispatchers.IO) {
+              conversations.saveComposerDraft(id, "")
+              if (replyTo != null) conversations.saveComposerReplyTo(id, null)
+            }
             mutableState.update { state ->
               val nextLive = when {
                 sameRun || hasMoreInFlight -> state.liveMessages
@@ -3455,6 +3520,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
                 draftRefs = if (clearDraft && state.draftRefs.map { ref -> ref.copy(title = "") } ==
                   refs.map { ref -> ref.copy(title = "") }) emptyList() else state.draftRefs,
                 draftAttachments = state.draftAttachments.filterNot { item -> attachments.any { sent -> sent.id == item.id } },
+                draftReplyTo = if (clearDraft && state.draftReplyTo == replyTo) null else state.draftReplyTo,
                 pendingInput = null,
                 localChatDraft = false,
                 activeRunId = runId.takeIf(String::isNotBlank),
@@ -3484,11 +3550,12 @@ class GatewayViewModel internal constructor(application: Application, internal v
           Log.w("XopcAndroid", "Send failed: ${error.javaClass.simpleName}:${error.message}")
           runCatching { withContext(Dispatchers.IO) { conversations.clearPendingInput(profile, id, clientMessageId) } }
           if (mutableState.value.selectedConversationId == id) mutableState.update { state ->
-            val restoreDraft = clearDraftImmediately && state.draftText.isEmpty() && state.draftRefs.isEmpty() && state.draftAttachments.isEmpty()
+            val restoreDraft = clearDraftImmediately && state.draftText.isEmpty() && state.draftRefs.isEmpty() && state.draftAttachments.isEmpty() && state.draftReplyTo == null
             state.copy(
               draftText = if (restoreDraft) content else state.draftText,
               draftRefs = if (restoreDraft) refs else state.draftRefs,
               draftAttachments = if (restoreDraft) attachments else state.draftAttachments,
+              draftReplyTo = if (restoreDraft) replyTo else state.draftReplyTo,
               liveMessages = state.liveMessages.filterNot { it.id == clientMessageId },
               optimisticText = if (state.chatSendMessageId == clientMessageId) "" else state.optimisticText,
               sendError = true,

@@ -48,6 +48,8 @@ import {
   type CloseActiveRequestDetail,
 } from '@/lib/close-active-shortcut';
 import { isElectron } from '@/lib/electron-env';
+import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
+import { SideChatLimitRecovery } from '@/features/side-chat/side-chat-limit-recovery';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { EMPTY_WORKSPACE_PANE, useRightWorkspaceStore, type FileTab, type TerminalTab } from '@/stores/right-workspace-store';
@@ -84,6 +86,9 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const fileTreeOpen = useRightWorkspaceStore((s) => s.fileTreeOpen);
   const sideTreeOpen = useRightWorkspaceStore((s) => s.sideTreeOpen);
   const notice = useRightWorkspaceStore((s) => s.notices[scope]);
+  const noticeCode = useRightWorkspaceStore((s) => s.noticeCodes[scope]);
+  const localDraft = useChatSessionStore((s) => scope !== 'new' && s.sessions[scope]?.localDraft === true);
+  const canCreateSideChat = scope !== 'new' && !localDraft;
   const fileStatus = useRightWorkspaceStore((s) => s.fileStatus);
   const newChatTerminal = useRightWorkspaceStore((s) => s.newChatTerminal);
   const sideTabs = useSideChatStore((s) => s.tabs);
@@ -652,7 +657,16 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
         aria-label={assistantBrowserModal ? (zh ? '关闭浏览器' : 'Close browser') : personalTasks ? (zh ? '收起任务' : 'Close tasks') : single ? (zh ? '返回聊天' : 'Back to chat') : (zh ? '收起工作区' : 'Collapse workspace')}
         onClick={personalTasks ? closeAssistantTasksPanel : () => store.setOpen(false, scope)}>{personalTasks || assistantBrowserModal ? <X className="size-5" aria-hidden /> : <PanelRight className="size-5" aria-hidden />}</button>
     </div> : null}
-    {notice ? <div role="alert" className="shrink-0 border-b border-edge px-3 py-2 text-sm text-fg-muted">{notice} <button className="text-accent" onClick={() => useSideChatStore.getState().requestCreate(scope)}>{zh ? '重试新建侧聊' : 'Retry new side chat'}</button></div> : null}
+    {notice ? <div role="alert" className="shrink-0 border-b border-edge px-3 py-2 text-sm text-fg-muted">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <span>{notice}</span>{' '}
+          <button type="button" className="text-accent hover:underline" onClick={() => useSideChatStore.getState().requestCreate(scope)}>{zh ? '重试新建侧聊' : 'Retry new side chat'}</button>
+        </div>
+        <button type="button" className="inline-flex size-6 shrink-0 items-center justify-center rounded text-fg-muted hover:bg-surface-hover hover:text-fg" aria-label={zh ? '关闭提示' : 'Dismiss'} onClick={() => store.setNotice(scope, '')}><X className="size-3.5" aria-hidden /></button>
+      </div>
+      {noticeCode === 'LIMIT_REACHED' ? <SideChatLimitRecovery currentScope={scope} zh={zh} onRetry={() => useSideChatStore.getState().requestCreate(scope)} /> : null}
+    </div> : null}
     {browserError ? <div role="alert" className="shrink-0 border-b border-edge px-3 py-2 text-sm text-fg-muted">{browserError} <button className="text-accent" onClick={() => setBrowserError('')}>{zh ? '关闭提示' : 'Dismiss'}</button></div> : null}
     {creating ? <div role="status" className="h-1 shrink-0 animate-pulse bg-surface-active" aria-label={zh ? '正在创建侧聊' : 'Creating side chat'} /> : null}
     {saveFailed ? <div role="alert" className="shrink-0 border-b border-edge p-3 text-sm">
@@ -681,7 +695,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
           <p className="text-sm font-medium text-fg">{zh ? '选择文件预览' : 'Select a file to preview'}</p>
           <p className="max-w-64 text-sm text-fg-muted">{zh ? '从右侧文件列表打开文件，在这里查看内容。' : 'Open a file from the list on the right to view its contents here.'}</p>
         </div> : null}
-        {active?.kind === 'home' && !creatingSideChat ? <WorkspaceStartPage tabs={pane.tabs} canCreateSideChat={scope !== 'new'} creating={Boolean(creating)}
+        {active?.kind === 'home' && !creatingSideChat ? <WorkspaceStartPage tabs={pane.tabs} canCreateSideChat={canCreateSideChat} creating={Boolean(creating)}
           canCreateTerminal={scope !== 'new' || newChatTerminal.available}
           creatingTerminal={scope === 'new' && newChatTerminal.preparing}
           onBrowser={window.electronAPI?.browser ? () => store.openBrowser(undefined, scope) : undefined}

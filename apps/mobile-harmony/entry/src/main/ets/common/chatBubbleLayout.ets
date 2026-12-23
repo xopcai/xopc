@@ -3,6 +3,11 @@ import { chatAnswerText, chatDeliveries } from './chatRichContent';
 import { isRichUiPresentationKind } from './chatRichUi';
 
 export const CHAT_MESSAGE_MAX_WIDTH = '84%';
+export const CHAT_REPLY_USER_BUBBLE_MIN_WIDTH_VP: number = 220;
+
+export function chatUserReplyBubbleWidth(text: string, payloadCount: number): string {
+  return chatTextBubbleWidth(text, payloadCount > 1 ? 264 : CHAT_REPLY_USER_BUBBLE_MIN_WIDTH_VP);
+}
 
 export function chatTextBubbleWidth(text: string, minimum: number): string {
   let lineUnits = 0;

@@ -58,6 +58,8 @@ export interface GatewaySessionsApiOptions {
   listActiveExecutions: () => ActiveExecution[];
   /** Invoked after a conversation transcript is reset in place. */
   onSessionReset?: (conversationId: string) => void;
+  /** Invoked after a conversation is deleted. */
+  onSessionDeleted?: (conversationId: string) => void;
 }
 
 export class GatewaySessionsApi {
@@ -320,6 +322,7 @@ export class GatewaySessionsApi {
     const result = await this.opts.sessionIndex.deleteSession(key);
     if (result) {
       this.opts.getAgentService().evictSessionAgent(key);
+      this.opts.onSessionDeleted?.(key);
       void deleteMediaForDeletedConversation(key).catch((error) => {
         log.warn({ err: error, conversationId: key }, 'Session deleted but media cleanup failed');
       });
@@ -346,6 +349,9 @@ export class GatewaySessionsApi {
     const deletableKeys = keys.filter(key => !isAssistantConversation(key));
     await Promise.all(deletableKeys.map(abortExternalTurn));
     const result = await this.opts.sessionIndex.deleteSessions(deletableKeys);
+    for (const deletedKey of result.success) {
+      this.opts.onSessionDeleted?.(deletedKey);
+    }
     return { success: result.success, failed: [...result.failed, ...protectedKeys] };
   }
 

@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
+import { parseResolvedMessageReplyTo } from '@xopcai/gateway-contract';
 import { archiveSpaceTurn } from '../../space/ingest.js';
 import type { MediaRef } from '../../media/types.js';
 import type { CompactionBoundarySummary } from '../../session/types.js';
@@ -149,10 +150,15 @@ function withSessionInputContextMetadata(
     : {};
   if (classified.role === 'user' && metadata.steered === true) return row;
   const input = db.prepare(
-    `SELECT client_message_id, context_refs_json, origin_json FROM session_inputs
+    `SELECT client_message_id, context_refs_json, reply_to_json, origin_json FROM session_inputs
      WHERE conversation_id = ? AND run_id = ?
      LIMIT 1`,
-  ).get(conversationId, turnId) as { client_message_id: string; context_refs_json: string | null; origin_json: string } | undefined;
+  ).get(conversationId, turnId) as {
+    client_message_id: string;
+    context_refs_json: string | null;
+    reply_to_json: string | null;
+    origin_json: string;
+  } | undefined;
   if (!input) return row;
   const origin = JSON.parse(input.origin_json) as { type?: string; channel?: string };
   const voiceConversation = origin.type === 'channel' && origin.channel === 'voice';
@@ -169,6 +175,14 @@ function withSessionInputContextMetadata(
   } catch {
     sourceContexts = metadata.sourceContexts;
   }
+  let replyTo = metadata.replyTo;
+  try {
+    if (!replyTo && input.reply_to_json) {
+      replyTo = parseResolvedMessageReplyTo(JSON.parse(input.reply_to_json));
+    }
+  } catch {
+    replyTo = metadata.replyTo;
+  }
   return {
     ...message,
     metadata: {
@@ -176,6 +190,7 @@ function withSessionInputContextMetadata(
       ...(voiceConversation ? { voiceConversation: true, voiceDelegation, hiddenFromClient: true } : {}),
       clientMessageId: input.client_message_id,
       ...(Array.isArray(sourceContexts) && sourceContexts.length > 0 ? { sourceContexts } : {}),
+      ...(replyTo ? { replyTo } : {}),
     },
   } as unknown as TranscriptStoredRow;
 }

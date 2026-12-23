@@ -21,6 +21,7 @@ import { getTaskContinuation } from '../../tasks/task-continuation.js';
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { ImageContent } from '@earendil-works/pi-ai';
+import { prependQuotedMessageToContent, type ResolvedMessageReplyTo } from '@xopcai/gateway-contract';
 import type { AgentSourceContext } from '../source-context/types.js';
 import { injectSourceContextsIntoUserMessage } from '../source-context/injector.js';
 
@@ -157,6 +158,7 @@ export interface RunDirectAgentTurnInput {
   deadlineAtMs?: number;
   sourceImages?: ImageContent[];
   sourceContexts?: AgentSourceContext[];
+  replyTo?: ResolvedMessageReplyTo;
   presentation?: 'voice';
   requireVisibleReply?: boolean;
   disableDeepRecall?: boolean;
@@ -210,10 +212,19 @@ export async function runDirectAgentTurn(
   const userContext = contextResult.value;
   const llmTurn = mediaResult.value;
   const sourceContexts = input.sourceContexts ?? [];
-  const sourceEnrichedMessage = injectSourceContextsIntoUserMessage(
+  const sourceEnrichedMessageBase = injectSourceContextsIntoUserMessage(
     input.userMessage,
     sourceContexts,
   );
+  const sourceEnrichedMessage = input.replyTo
+    ? ({
+        ...sourceEnrichedMessageBase,
+        content: prependQuotedMessageToContent(
+          (sourceEnrichedMessageBase as { content: string | unknown[] }).content,
+          input.replyTo,
+        ),
+      } as AgentMessage)
+    : sourceEnrichedMessageBase;
   const skipDelegatedDirective = isXopcDatabaseOpen() && isAssistantConversation(input.conversationId);
   const taskStableGuidance = taskContextAssembler.buildTaskExecutionStaticGuidance?.(input.conversationId) ?? '';
   const taskContext = [

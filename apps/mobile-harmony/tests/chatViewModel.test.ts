@@ -1356,4 +1356,82 @@ describe('chat history isolation', () => {
       chat.dispose();
     }
   });
+
+  it('sends quoted replies with optimistic replyTo, rejects empty-text-only quotes, and preserves realtime replyTo', async () => {
+    const chat = new XopcChatViewModel();
+    chat.selectedId = 'conv-reply';
+    chat.transcriptId = 'tr-1';
+    chat.connection = 'connected';
+    mocks.uuid.mockReturnValue('cm-reply-1');
+    mocks.send.mockReset().mockResolvedValue('run-reply');
+    const target = {
+      messageId: 'entry-a1',
+      role: 'assistant' as const,
+      authorName: 'Ada',
+      preview: 'Original message',
+    };
+    try {
+      // Empty-text-only-quote remains unsendable.
+      expect(await chat.send('   ', [], [], () => {}, target)).toBe(false);
+      expect(mocks.send).not.toHaveBeenCalled();
+
+      // Non-empty reply attaches optimistic replyTo and passes wire replyTo.
+      expect(await chat.send('好', [], [], () => {}, target)).toBe(true);
+      expect(chat.rows[0].replyTo).toEqual({
+        messageId: 'entry-a1',
+        role: 'assistant',
+        authorName: 'Ada',
+        preview: 'Original message',
+      });
+      expect(mocks.send).toHaveBeenCalledWith(
+        'conv-reply',
+        '好',
+        'cm-reply-1',
+        'tr-1',
+        [],
+        [],
+        '',
+        undefined,
+        { messageId: 'entry-a1' },
+      );
+
+      // Realtime user_message carries replyTo metadata.
+      chat.runId = 'run-reply';
+      chat.loading = true;
+      chat.activate();
+      chat.loading = false;
+      realtimeClient.onEvent({
+        topic: 'run:run-reply',
+        seq: 1,
+        event: 'user_message',
+        data: {
+          conversationId: 'conv-reply',
+          runId: 'run-reply',
+          payload: {
+            message: {
+              role: 'user',
+              content: 'Follow-up quote',
+              metadata: {
+                clientMessageId: 'cm-reply-2',
+                replyTo: {
+                  messageId: 'entry-u1',
+                  role: 'user',
+                  preview: 'Earlier user message',
+                },
+              },
+              timestamp: 1_730_000_003_000,
+            },
+          },
+        },
+      });
+      const realtimeRow = chat.rows.find((row) => row.id === 'cm-reply-2');
+      expect(realtimeRow?.replyTo).toEqual({
+        messageId: 'entry-u1',
+        role: 'user',
+        preview: 'Earlier user message',
+      });
+    } finally {
+      chat.dispose();
+    }
+  });
 });

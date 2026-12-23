@@ -94,7 +94,7 @@ export function compactHistory(messages: ClientHistoryMessage[], personal = fals
     });
     const outcome = message.metadata?.turnOutcome;
     if (!content && !mediaAndReview.length && !message.media?.length && !outcome && !deliveries.length && !activities.length) return [];
-    return [{ id: message.id, ...(!narration && message.transcriptEntryId ? { transcriptEntryId: message.transcriptEntryId } : {}), turnId: message.turnId, startsNewBubble: message.startsNewBubble,
+    return [{ id: message.id, ...(message.transcriptEntryId ? { transcriptEntryId: message.transcriptEntryId } : {}), turnId: message.turnId, startsNewBubble: message.startsNewBubble,
       ...(message.stopReason ? { stopReason: message.stopReason } : {}),
       role: message.role, content, timestamp: message.timestamp,
       media: message.media, deliveries,

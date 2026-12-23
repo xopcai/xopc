@@ -52,10 +52,16 @@ struct ExecutionCommand: Encodable {
     let baseRef: String?
 }
 
+struct MessageReplyToCommand: Encodable, Equatable, Sendable {
+    let messageId: String?
+    let clientMessageId: String?
+}
+
 struct MessageInputCommand: Encodable {
     let content: String
     let attachments: [MessageAttachmentCommand]?
     let contextRefs: [ContextReferenceCommand]?
+    var replyTo: MessageReplyToCommand?
     var interactionCapabilities: ClarificationCapabilities?
 }
 

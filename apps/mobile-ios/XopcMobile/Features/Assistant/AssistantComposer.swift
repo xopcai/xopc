@@ -44,6 +44,7 @@ struct AssistantComposer: View {
     @Binding var draft: String
     @Binding var attachments: [MessageAttachment]
     @Binding var references: [ContextReference]
+    @Binding var replyTo: ComposerReplyDraft?
     @Binding var showingPhotoPicker: Bool
     @Binding var showingFilePicker: Bool
     @Binding var showingCameraPicker: Bool
@@ -279,25 +280,111 @@ struct AssistantComposer: View {
     }
 
     private var controls: some View {
-        Group {
-            if rootChat {
-                rootControls
-            } else {
-                HStack(spacing: 8) {
-                    voiceToggle
-                    inputArea
-                    addAction
-                    if hasPayload {
-                        sendAction
+        VStack(alignment: .leading, spacing: 0) {
+            if let replyTo {
+                replyPreviewBar(replyTo)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+            Group {
+                if rootChat {
+                    rootControls
+                } else {
+                    HStack(spacing: 8) {
+                        voiceToggle
+                        inputArea
+                        addAction
+                        if hasPayload {
+                            sendAction
+                        }
                     }
                 }
             }
+            .foregroundStyle(mobileTheme.action)
+            .padding(.horizontal, 8)
+            .padding(.vertical, MobileDockLayout.composerVerticalPadding)
+            .frame(minHeight: rootChat ? MobileDockLayout.controlHeight : nil)
         }
-        .foregroundStyle(mobileTheme.action)
-        .padding(.horizontal, 8)
-        .padding(.vertical, MobileDockLayout.composerVerticalPadding)
-        .frame(minHeight: rootChat ? MobileDockLayout.controlHeight : nil)
+        .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: replyTo)
         .mobileDockControlSurface(mobileTheme, elevated: rootChat && !isActionPanelExpanded)
+    }
+
+    private func replyPreviewBar(_ target: ComposerReplyDraft) -> some View {
+        HStack(spacing: 8) {
+            Capsule()
+                .fill(mobileTheme.action)
+                .frame(width: 3)
+                .padding(.vertical, 2)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrowshape.turn.up.left.fill")
+                        .font(.caption2)
+                        .foregroundStyle(mobileTheme.action)
+                        .accessibilityHidden(true)
+                    Text(replyHeaderTitle(for: target))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(mobileTheme.action)
+                        .lineLimit(1)
+                }
+                Text(replyPreviewText(for: target))
+                    .font(.caption)
+                    .foregroundStyle(mobileTheme.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                    replyTo = nil
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(mobileTheme.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(mobileTheme.panel, in: Circle())
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(AppLocalization.string("取消引用", locale: locale))
+            .accessibilityIdentifier("assistant-reply-dismiss")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 7)
+        .background(mobileTheme.input, in: RoundedRectangle(cornerRadius: mobileTheme.corner(14), style: .continuous))
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("assistant-reply-bar")
+    }
+
+    private func replyHeaderTitle(for target: ComposerReplyDraft) -> String {
+        let isChinese = locale.language.languageCode?.identifier == "zh"
+        let trimmedAuthor = target.authorName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let author: String = if let trimmedAuthor, !trimmedAuthor.isEmpty {
+            trimmedAuthor
+        } else if target.role == "user" {
+            isChinese ? "我" : "You"
+        } else {
+            assistantName ?? (isChinese ? "助手" : "Assistant")
+        }
+        return String(format: AppLocalization.string("回复 %@", locale: locale), locale: locale, author)
+    }
+
+    private func replyPreviewText(for target: ComposerReplyDraft) -> String {
+        let trimmed = target.preview.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        if let media = target.mediaSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !media.isEmpty {
+            return media
+        }
+        return AppLocalization.string("原消息", locale: locale)
     }
 
     private var rootControls: some View {
@@ -579,6 +666,9 @@ struct AssistantComposer: View {
     }
 
     private var placeholder: String {
+        if replyTo != nil {
+            return AppLocalization.string("回复消息…", locale: locale)
+        }
         if let assistantName {
             return String(format: AppLocalization.string("问问 %@", locale: locale), assistantName)
         }

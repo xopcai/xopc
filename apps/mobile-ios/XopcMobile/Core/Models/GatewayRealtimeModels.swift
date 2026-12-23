@@ -21,6 +21,7 @@ struct RunStreamUserMessage: Equatable, Sendable {
     let timestampMs: Int64?
     let steered: Bool
     var attachments: [HistoryAttachment] = []
+    var replyTo: MessageReplyTo?
 }
 
 struct RunStreamEvent: Equatable, Sendable {

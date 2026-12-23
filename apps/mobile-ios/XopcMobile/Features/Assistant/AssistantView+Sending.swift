@@ -14,14 +14,16 @@ extension AssistantView {
               scope == ComposerDraftStore.scope(configuration, conversationID: conversation.id) else { return }
         guard canSendOnChatConnection || (queueConversation != nil && voice == nil) else {
             if let voice {
-                restoreDraft("", attachments: [], references: [], scope: scope, voice: voice)
+                restoreDraft(SavedComposerDraft(), scope: scope, voice: voice)
             }
             return
         }
+        let activeReply = overrideText == nil ? replyTo : nil
         let input = SavedComposerDraft(
             text: overrideText ?? (voice == nil ? draft : ""),
             attachments: voice.map { [$0] } ?? (overrideText == nil ? attachments : []),
-            references: voice == nil && overrideText == nil ? references : []
+            references: voice == nil && overrideText == nil ? references : [],
+            replyTo: activeReply
         )
         let destination = queueConversation
         let account = queueAccount
@@ -29,8 +31,12 @@ extension AssistantView {
             attachmentError = error.localizedDescription
             return
         }
-        let payload = SavedComposerDraft(text: input.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                                         attachments: input.attachments, references: input.references)
+        let payload = SavedComposerDraft(
+            text: input.text.trimmingCharacters(in: .whitespacesAndNewlines),
+            attachments: input.attachments,
+            references: input.references,
+            replyTo: input.replyTo
+        )
         func queue(_ id: String, attempted: Bool) -> Bool {
             guard let destination, !payload.text.hasPrefix("/"),
                   !payload.text.isEmpty || !payload.attachments.isEmpty || !payload.references.isEmpty else { return false }
@@ -47,6 +53,7 @@ extension AssistantView {
             draft = ""
             attachments = []
             references = []
+            replyTo = nil
             saveComposerDraft()
             return
         }
@@ -75,7 +82,10 @@ extension AssistantView {
                 draft = ""
                 attachments = []
                 references = []
+                replyTo = nil
             }
+        } else if input.replyTo != nil {
+            replyTo = nil
         }
         attachmentError = nil
         Task {
@@ -84,6 +94,7 @@ extension AssistantView {
                 input.text,
                 attachments: input.attachments,
                 references: input.references,
+                replyTo: input.replyTo,
                 to: conversation,
                 using: gateway,
                 onMaterialized: onConversationUpdated,
@@ -94,7 +105,7 @@ extension AssistantView {
                 reportSuggestedSend(impression, text: input.text)
             } else {
                 restoreSuggestionAfterFailure(impression, scope: scope)
-                restoreDraft(input.text, attachments: input.attachments, references: input.references, scope: scope, voice: voice)
+                restoreDraft(input, scope: scope, voice: voice)
             }
         }
     }
@@ -141,9 +152,10 @@ extension AssistantView {
                         draft = head.draft.text
                         attachments = head.draft.attachments
                         references = head.draft.references
+                        replyTo = head.draft.replyTo
                     } catch { attachmentError = error.localizedDescription }
                 }
-                .disabled(!draft.isEmpty || !attachments.isEmpty || !references.isEmpty)
+                .disabled(!draft.isEmpty || !attachments.isEmpty || !references.isEmpty || replyTo != nil)
             }
         }
         .font(.caption)
@@ -166,58 +178,57 @@ extension AssistantView {
         }
     }
 
-    // swiftlint:disable:next cyclomatic_complexity
-    private func restoreDraft(
-        _ text: String,
-        attachments selectedAttachments: [MessageAttachment],
-        references selectedReferences: [ContextReference],
-        scope: String,
-        voice: MessageAttachment?
-    ) {
-        if let voice {
-            do {
-                if composerDraftScope == scope {
-                    try AttachmentPolicy.validateChat(size: voice.size, current: attachments)
-                    attachments.append(voice)
-                    saveComposerDraft()
-                } else {
-                    let store = ComposerDraftStore()
-                    var saved = try store.read(scope)
-                    try AttachmentPolicy.validateChat(size: voice.size, current: saved.attachments)
-                    saved.attachments.append(voice)
-                    try store.save(saved, scope: scope)
+    private func restoreVoiceDraft(_ voice: MessageAttachment, replyTo selectedReplyTo: ComposerReplyDraft?, scope: String) {
+        do {
+            if composerDraftScope == scope {
+                try AttachmentPolicy.validateChat(size: voice.size, current: attachments)
+                attachments.append(voice)
+                if replyTo == nil {
+                    replyTo = selectedReplyTo
                 }
-            } catch { attachmentError = error.localizedDescription }
+                saveComposerDraft()
+            } else {
+                let store = ComposerDraftStore()
+                var saved = try store.read(scope)
+                try AttachmentPolicy.validateChat(size: voice.size, current: saved.attachments)
+                saved.attachments.append(voice)
+                if saved.replyTo == nil {
+                    saved.replyTo = selectedReplyTo
+                }
+                try store.save(saved, scope: scope)
+            }
+        } catch {
+            attachmentError = error.localizedDescription
+        }
+    }
+
+    private func mergeSavedDraft(_ input: SavedComposerDraft, into saved: inout SavedComposerDraft) {
+        if saved.text.isEmpty { saved.text = input.text }
+        if saved.attachments.isEmpty { saved.attachments = input.attachments }
+        if saved.references.isEmpty { saved.references = input.references }
+        if saved.replyTo == nil { saved.replyTo = input.replyTo }
+    }
+
+    private func restoreDraft(_ input: SavedComposerDraft, scope: String, voice: MessageAttachment?) {
+        if let voice {
+            restoreVoiceDraft(voice, replyTo: input.replyTo, scope: scope)
             return
         }
         guard composerDraftScope == scope else {
             let store = ComposerDraftStore()
             do {
                 var saved = try store.read(scope)
-                if saved.text.isEmpty {
-                    saved.text = text
-                }
-                if saved.attachments.isEmpty {
-                    saved.attachments = selectedAttachments
-                }
-                if saved.references.isEmpty {
-                    saved.references = selectedReferences
-                }
+                mergeSavedDraft(input, into: &saved)
                 try store.save(saved, scope: scope)
             } catch {
                 attachmentError = error.localizedDescription
             }
             return
         }
-        if draft.isEmpty {
-            draft = text
-        }
-        if attachments.isEmpty {
-            attachments = selectedAttachments
-        }
-        if references.isEmpty {
-            references = selectedReferences
-        }
+        if draft.isEmpty { draft = input.text }
+        if attachments.isEmpty { attachments = input.attachments }
+        if references.isEmpty { references = input.references }
+        if replyTo == nil { replyTo = input.replyTo }
         saveComposerDraft()
     }
 }

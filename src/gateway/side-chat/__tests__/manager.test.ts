@@ -352,4 +352,44 @@ describe('EphemeralSideChatManager', () => {
     }
   });
 
+  it('disposes side chats by parent conversation and frees per-client quota slots', async () => {
+    const parentA = { ...metadata(), key: 'parent-a', name: 'Deleted Parent' };
+    const parentB = { ...metadata(), key: 'parent-b', name: 'Remaining Parent' };
+    const manager = createManager({
+      maxPerClient: 1,
+      options: {
+        getParentMetadata: async (key) => (key === 'parent-a' ? parentA : key === 'parent-b' ? parentB : null),
+      },
+    });
+    try {
+      const chatA = await manager.create({ parentConversationId: 'parent-a', clientInstanceId: 'client-1' });
+      const chatB = await manager.create({ parentConversationId: 'parent-b', clientInstanceId: 'client-2' });
+
+      await expect(manager.create({ parentConversationId: 'parent-b', clientInstanceId: 'client-1' }))
+        .rejects.toMatchObject({ code: 'LIMIT_REACHED' });
+
+      expect(await manager.disposeByParent('parent-a')).toBe(1);
+      expect(() => manager.get(chatA.id, 'client-1')).toThrow(expect.objectContaining({ code: 'NOT_FOUND' }));
+      expect(manager.get(chatB.id, 'client-2').id).toBe(chatB.id);
+
+      const next = await manager.create({ parentConversationId: 'parent-b', clientInstanceId: 'client-1' });
+      expect(next.parentConversationId).toBe('parent-b');
+    } finally {
+      await manager.disposeAll();
+    }
+  });
+
+  it('creates a side chat while the parent conversation first turn is still in progress', async () => {
+    const manager = createManager({
+      messages: [{ role: 'user', content: 'Send Slack greeting to qiaomin', timestamp: 1 }],
+    });
+    try {
+      const sideChat = await manager.create({ parentConversationId: metadata().key, clientInstanceId: 'tab-1' });
+      expect(sideChat.context.parentMessageCount).toBe(1);
+      expect(manager.getMessages(sideChat.id, 'tab-1')).toEqual([]);
+    } finally {
+      await manager.disposeAll();
+    }
+  });
+
 });

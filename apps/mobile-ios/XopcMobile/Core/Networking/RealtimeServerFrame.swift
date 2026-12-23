@@ -85,6 +85,7 @@ struct RealtimeUserMessagePayload: Decodable {
     struct Metadata: Decodable {
         let steered: Bool?
         let clientMessageId: String?
+        let replyTo: MessageReplyTo?
     }
 
     struct ContentBlock: Decodable {
@@ -138,7 +139,8 @@ struct RealtimeUserMessagePayload: Decodable {
             text: text,
             timestampMs: timestamp.map { Int64($0) },
             steered: metadata?.steered == true,
-            attachments: mergedAttachments
+            attachments: mergedAttachments,
+            replyTo: metadata?.replyTo
         )
     }
 }

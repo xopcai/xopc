@@ -6,6 +6,7 @@ struct SavedComposerDraft: Codable, Equatable {
     var attachments: [MessageAttachment] = []
     var references: [ContextReference] = []
     var intakeReceipts: [UUID] = []
+    var replyTo: ComposerReplyDraft?
     func addingExternalFiles(_ batch: ExternalIntakeBatch, store: ExternalIntakeStore) throws -> SavedComposerDraft {
         if intakeReceipts.contains(batch.id) {
             return self

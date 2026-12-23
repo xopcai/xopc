@@ -11,9 +11,15 @@ import ai.xopc.mobile.gateway.ConversationMedia
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.ConversationReference
 import ai.xopc.mobile.gateway.ConversationTarget
+import ai.xopc.mobile.gateway.MessageReplyTo
 import ai.xopc.mobile.gateway.XopcLinkLoopback
 import ai.xopc.mobile.theme.CHAT_MESSAGE_WIDTH
 import ai.xopc.mobile.theme.LocalChatColors
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.graphics.lerp
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
@@ -139,11 +145,36 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
   chatScheduleBusy: Boolean = false,
   onActivateScheduleDraft: suspend (String, String) -> Unit = { _, _ -> },
   onCancelScheduleDraft: suspend (String, String) -> Unit = { _, _ -> },
-  onEditScheduleProposal: (ChatSchedulePrefill) -> Unit = {}) {
+  onEditScheduleProposal: (ChatSchedulePrefill) -> Unit = {},
+  onJumpToMessage: ((String) -> Unit)? = null,
+  highlighted: Boolean = false,
+  highlightRevision: Int = 0,
+  fallbackReplyAuthor: String? = null) {
   val pauseFollowing by rememberUpdatedState(onReading)
   val isUser = message.role == "user"
   val chat = LocalChatColors.current
-  val bubbleColor = if (isUser) chat.user else chat.assistant
+  val motionAllowed = rememberMotionAllowed()
+  val highlightAlpha = remember(message.renderId) { Animatable(0f) }
+  LaunchedEffect(highlighted, highlightRevision) {
+    if (highlighted) {
+      if (motionAllowed) {
+        highlightAlpha.snapTo(0f)
+        highlightAlpha.animateTo(1f, tween(180))
+        delay(480L)
+        highlightAlpha.animateTo(0f, tween(620))
+      } else {
+        highlightAlpha.snapTo(1f)
+        delay(1_250L)
+        highlightAlpha.snapTo(0f)
+      }
+    } else {
+      highlightAlpha.snapTo(0f)
+    }
+  }
+  val baseBubbleColor = if (isUser) chat.user else chat.assistant
+  val bubbleColor = if (highlightAlpha.value > 0f) {
+    lerp(baseBubbleColor, MaterialTheme.colorScheme.primaryContainer, 0.45f * highlightAlpha.value)
+  } else baseBubbleColor
   val messageImages = remember(message.media, message.outcome?.artifacts) {
     (message.media.filter { mediaPreviewKind(it) == "image" } +
       message.outcome?.artifacts.orEmpty().filter { it.availability == "available" && it.uri != null &&
@@ -154,7 +185,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
   }
   val needsPreview = remember(message.role, message.text) { messageNeedsPreview(message.role, message.text) }
   val showPreview = !selectingText && previewEligible && needsPreview
-  val voiceOnly = isUser && message.text.isBlank() && message.references.isEmpty() &&
+  val voiceOnly = isUser && message.replyTo == null && message.text.isBlank() && message.references.isEmpty() &&
     message.media.size == 1 && mediaPreviewKind(message.media.first()) == "audio"
   val horizontalPadding = if (voiceOnly) 4.dp else 14.dp
   val pacedAssistant = if (isUser) {
@@ -193,6 +224,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     val wideAssistant = !isUser && (showPreview || contentCount > 0 || message.outcome?.status == "failed" || hasWideSyntax)
     val minimumWidth = if (isUser) when {
       voiceOnly -> 132.dp
+      message.replyTo != null -> 200.dp
       message.media.size == 1 && mediaPreviewKind(message.media.first()) == "audio" -> 180.dp
       contentCount > 1 -> 264.dp
       message.media.any { mediaPreviewKind(it) == "image" } -> 148.dp
@@ -202,9 +234,14 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     val rawBubbleWidth = when {
       wideAssistant -> maxBubbleWidth
       isUser -> {
-        val longestLine = message.text.lineSequence().maxOfOrNull { line ->
+        val textLongest = message.text.lineSequence().maxOfOrNull { line ->
           line.sumOf { if (it.code > 255) 16.0 else 8.8 }
         } ?: 0.0
+        val quoteLongest = message.replyTo?.let { reply ->
+          val previewLine = reply.preview.ifBlank { reply.mediaSummary.orEmpty() }.take(32)
+          previewLine.sumOf { if (it.code > 255) 13.5 else 7.6 } + 34.0
+        } ?: 0.0
+        val longestLine = maxOf(textLongest, quoteLongest)
         (longestLine.dp + textWidthAllowance).coerceIn(minimumWidth, 360.dp)
       }
       else -> {
@@ -249,6 +286,14 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         bottom = if (voiceOnly) 0.dp else if (isUser) 11.dp else 13.dp)
       .then(if (isUser) Modifier else Modifier.testTag("message-assistant-card-${message.id}")),
       verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      if (isUser && message.replyTo != null) {
+        MessageQuoteCard(
+          messageId = message.id,
+          replyTo = message.replyTo,
+          fallbackAssistantName = fallbackReplyAuthor,
+          onJump = onJumpToMessage,
+        )
+      }
       if (!isUser) MessageReferences(message.references, onOpenTarget)
       if (message.text.isNotBlank()) {
         if (selectingText) {
@@ -358,6 +403,80 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     }
     }
 
+    }
+  }
+}
+
+@Composable
+private fun MessageQuoteCard(
+  messageId: String,
+  replyTo: MessageReplyTo,
+  fallbackAssistantName: String?,
+  onJump: ((String) -> Unit)?,
+) {
+  val chat = LocalChatColors.current
+  val scheme = MaterialTheme.colorScheme
+  val author = replyAuthorDisplayName(replyTo, fallbackAssistantName)
+  val preview = when {
+    replyTo.unavailable -> stringResource(R.string.chat_reply_unavailable)
+    replyTo.preview.isNotBlank() -> replyTo.preview
+    !replyTo.mediaSummary.isNullOrBlank() -> replyTo.mediaSummary
+    else -> ""
+  }
+  val targetId = replyTo.messageId.ifBlank { replyTo.clientMessageId.orEmpty() }
+  val canJump = !replyTo.unavailable && targetId.isNotBlank() && onJump != null
+  val accentColor = if (replyTo.unavailable) scheme.outlineVariant else chat.action
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .height(IntrinsicSize.Min)
+      .clip(themedCorners(12))
+      .background(scheme.surface.copy(alpha = 0.56f))
+      .then(if (canJump) Modifier.clickable { onJump(targetId) } else Modifier)
+      .padding(horizontal = 9.dp, vertical = 7.dp)
+      .testTag("message-quote-$messageId"),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Box(
+      modifier = Modifier
+        .width(3.dp)
+        .fillMaxHeight()
+        .clip(CircleShape)
+        .background(accentColor),
+    )
+    Column(
+      modifier = Modifier.weight(1f),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Icon(
+          painter = painterResource(R.drawable.message_reply),
+          contentDescription = null,
+          tint = if (replyTo.unavailable) scheme.onSurfaceVariant else chat.action,
+          modifier = Modifier.size(13.dp),
+        )
+        Text(
+          text = author,
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = if (replyTo.unavailable) scheme.onSurfaceVariant else chat.action,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      if (preview.isNotEmpty()) {
+        Text(
+          text = preview,
+          style = MaterialTheme.typography.bodySmall,
+          color = scheme.onSurfaceVariant,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
     }
   }
 }

@@ -9,6 +9,8 @@ import ai.xopc.mobile.gateway.ComposerPaletteItem
 import android.graphics.Bitmap
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ChatAttachment
+import ai.xopc.mobile.gateway.MessageReplyTo
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.draw.alpha
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -201,7 +203,8 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
   onDismissVoiceError: () -> Unit, onDismissError: () -> Unit,
   onObserveSuggestion: (String?) -> Unit,
   onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem>, rootChat: Boolean,
-  onFocusChange: (Boolean) -> Unit = {}) {
+  onFocusChange: (Boolean) -> Unit = {},
+  onClearDraftReplyTo: () -> Unit = {}) {
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
   var composerFocused by remember { mutableStateOf(false) }
@@ -294,6 +297,29 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
       modifier = Modifier.fillMaxWidth().testTag("assistant-composer-shell"),
     ) {
     Column(modifier = Modifier.fillMaxWidth()) {
+      val activeReply = connection.draftReplyTo
+      var lastReply by remember(connection.selectedConversationId) { mutableStateOf<MessageReplyTo?>(null) }
+      if (activeReply != null) lastReply = activeReply
+      val replyMotionAllowed = rememberMotionAllowed()
+      val activeAgentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId }
+      val fallbackReplyAssistantName = assistant?.displayName
+        ?: connection.agents.firstOrNull { it.id == activeAgentId }?.let { agentDisplayName(it) }
+      AnimatedVisibility(
+        visible = activeReply != null,
+        enter = xopcExpandPanelEnter(replyMotionAllowed, Alignment.Top),
+        exit = xopcExpandPanelExit(replyMotionAllowed, Alignment.Top),
+        label = "composer-reply-bar",
+      ) {
+        val shownReply = activeReply ?: lastReply
+        if (shownReply != null) {
+          ComposerReplyPreviewBar(
+            replyTo = shownReply,
+            fallbackAssistantName = fallbackReplyAssistantName,
+            enabled = !connection.sending,
+            onClear = onClearDraftReplyTo,
+          )
+        }
+      }
       Row(modifier = Modifier.fillMaxWidth()
         .heightIn(min = ROOT_DOCK_CONTROL_HEIGHT).padding(horizontal = 4.dp),
         verticalAlignment = if (!expandedComposer) Alignment.CenterVertically else Alignment.Bottom) {
@@ -320,6 +346,7 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
             Box {
               if (composerValue.text.isEmpty()) Text(
                 when {
+                  connection.draftReplyTo != null -> stringResource(R.string.chat_reply_input_hint)
                   assistant != null -> stringResource(R.string.chat_ask_assistant, assistant.displayName)
                   else -> stringResource(R.string.assistant_input_hint)
                 },
@@ -559,6 +586,104 @@ internal fun AssistantComposerButtons(connection: ConnectionUiState,
         .testTag("assistant-send-circle"), contentAlignment = Alignment.Center) {
         Icon(painterResource(R.drawable.action_arrow_up), contentDescription = null,
           modifier = Modifier.size(16.dp), tint = LocalChatColors.current.onAction)
+      }
+    }
+  }
+}
+
+@Composable
+internal fun replyAuthorDisplayName(
+  replyTo: MessageReplyTo,
+  fallbackAssistantName: String? = null,
+): String {
+  val explicit = replyTo.authorName?.trim()?.takeIf(String::isNotEmpty)
+  if (explicit != null) return explicit
+  return if (replyTo.role == "user") {
+    stringResource(R.string.chat_reply_author_you)
+  } else {
+    fallbackAssistantName?.trim()?.takeIf(String::isNotEmpty)
+      ?: stringResource(R.string.chat_reply_author_assistant)
+  }
+}
+
+@Composable
+private fun ComposerReplyPreviewBar(
+  replyTo: MessageReplyTo,
+  fallbackAssistantName: String?,
+  enabled: Boolean,
+  onClear: () -> Unit,
+) {
+  val chatColors = LocalChatColors.current
+  val scheme = MaterialTheme.colorScheme
+  val author = replyAuthorDisplayName(replyTo, fallbackAssistantName)
+  val preview = when {
+    replyTo.unavailable -> stringResource(R.string.chat_reply_unavailable)
+    replyTo.preview.isNotBlank() -> replyTo.preview
+    !replyTo.mediaSummary.isNullOrBlank() -> replyTo.mediaSummary
+    else -> ""
+  }
+  val dismissLabel = stringResource(R.string.chat_reply_dismiss)
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 2.dp)
+      .clip(themedCorners(14))
+      .background(scheme.surfaceContainerLow)
+      .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp)
+      .testTag("composer-reply-bar"),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Box(
+      modifier = Modifier
+        .width(3.dp)
+        .height(30.dp)
+        .clip(CircleShape)
+        .background(chatColors.action),
+    )
+    Spacer(Modifier.width(9.dp))
+    Column(
+      modifier = Modifier.weight(1f),
+      verticalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+      Text(
+        text = stringResource(R.string.chat_reply_to_author, author),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = chatColors.action,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      if (preview.isNotEmpty()) {
+        Text(
+          text = preview,
+          style = MaterialTheme.typography.bodySmall,
+          color = scheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+    IconButton(
+      onClick = onClear,
+      enabled = enabled,
+      modifier = Modifier
+        .size(32.dp)
+        .semantics { contentDescription = dismissLabel }
+        .testTag("composer-reply-dismiss"),
+    ) {
+      Box(
+        modifier = Modifier
+          .size(22.dp)
+          .background(scheme.surfaceContainerHigh, CircleShape),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          painter = painterResource(R.drawable.action_close),
+          contentDescription = null,
+          tint = scheme.onSurfaceVariant,
+          modifier = Modifier.size(12.dp),
+        )
       }
     }
   }

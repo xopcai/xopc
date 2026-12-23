@@ -64,6 +64,8 @@ import { useComposerEditor, type ComposerDraftSeed } from '@/features/chat/compo
 import { useNextTurnSuggestion } from '@/features/chat/composer/use-next-turn-suggestion';
 import { useComposerPickers } from '@/features/chat/composer/use-composer-pickers';
 import { appendTranscriptToDraft } from '@/features/chat/composer/append-transcript-to-draft';
+import { ComposerReplyBar } from '@/features/chat/reply/composer-reply-bar';
+import type { ComposerReplyTarget } from '@/features/chat/reply/message-reply-utils';
 import { ComposerVoiceInputBar } from '@/features/chat/composer/composer-voice-input-bar';
 import { useRealtimeVoice } from '@/features/voice/realtime/use-realtime-voice';
 import { useVoiceCall } from '@/features/voice/realtime/voice-call-context';
@@ -137,6 +139,8 @@ export const ChatComposer = memo(function ChatComposer({
   contextRefs,
   maxContextRefs = MAX_COMPOSER_CONTEXT_REFS,
   setContextRefs,
+  replyTo = null,
+  onClearReplyTo,
   onDraftAttachmentsChange,
   thinkingLevel,
   modelSupportsThinking,
@@ -201,6 +205,8 @@ export const ChatComposer = memo(function ChatComposer({
   contextRefs: ComposerContextRef[];
   maxContextRefs?: number;
   setContextRefs: Dispatch<SetStateAction<ComposerContextRef[]>>;
+  replyTo?: ComposerReplyTarget | null;
+  onClearReplyTo?: () => void;
   onDraftAttachmentsChange?: (attachments: ComposerAttachmentSummary[]) => void;
   addActions?: ComposerAddActions;
   welcomeDraftSeed?: ComposerDraftSeed | null;
@@ -223,7 +229,14 @@ export const ChatComposer = memo(function ChatComposer({
   onSend: ComposerSendHandler;
   onPersonalSendDispatched?: (receipt: ComposerDispatchReceipt, source: DOMRect, draft: ComposerDraft) => void;
   onAbort: () => void;
-  onAddPendingFollowUp?: (text: string, attachments?: WireAttachment[], contextRefs?: ComposerContextRef[], interrupt?: boolean, delivery?: 'next' | 'steer') => void | Promise<void>;
+  onAddPendingFollowUp?: (
+    text: string,
+    attachments?: WireAttachment[],
+    contextRefs?: ComposerContextRef[],
+    interrupt?: boolean,
+    delivery?: 'next' | 'steer',
+    replyTo?: ComposerReplyTarget | null,
+  ) => void | Promise<void>;
   pendingFollowUps: PendingFollowUp[];
   editingFollowUpId: string | null;
   onBeginEditFollowUp: (id: string) => void;
@@ -696,6 +709,9 @@ export const ChatComposer = memo(function ChatComposer({
     },
   }, unboundDraftKey, getDraftHandoffTarget, shouldPreserveUnboundDraft);
 
+  const replyToRef = useRef(replyTo);
+  replyToRef.current = replyTo;
+
   const editNeedsPause = currentMode.kind !== 'compose' && Boolean(inputControl && !inputControl.paused);
   const actions = useComposerActions({
     chat: m.chat,
@@ -709,6 +725,7 @@ export const ChatComposer = memo(function ChatComposer({
     getAttachmentCount: () => att.attachmentsRef.current.length,
     wireAttachmentsPayload: att.wireAttachmentsPayload,
     getContextRefs: () => contextRefs,
+    getReplyTo: () => replyToRef.current,
     getThinkingLevel: () => thinkingLevelRef.current,
     onSend,
     onDispatched: personal && onPersonalSendDispatched
@@ -725,6 +742,7 @@ export const ChatComposer = memo(function ChatComposer({
     },
     clearAttachments: att.clearAttachments,
     clearContextRefs: () => setContextRefs([]),
+    clearReplyTo: onClearReplyTo,
     clearEditFollowUpRef,
     onUserTextCommitted,
   });
@@ -803,6 +821,8 @@ export const ChatComposer = memo(function ChatComposer({
     editingFollowUpId,
     editingUserTurnId, onCancelUserMessageEdit,
     onCancelEditFollowUp,
+    hasReplyTo: Boolean(replyTo),
+    onClearReplyTo,
     attachmentsLen: att.attachments.length,
     contextRefsLen: contextRefs.length,
     isComposing: editor.isComposing,
@@ -1046,6 +1066,14 @@ export const ChatComposer = memo(function ChatComposer({
         </div>
       ) : null}
 
+      {!editingUserTurnId && !editingFollowUpId ? (
+        <ComposerReplyBar
+          replyTo={replyTo}
+          chatLabels={m.chat}
+          onClear={() => onClearReplyTo?.()}
+        />
+      ) : null}
+
       <ComposerAttachmentChips
         attachments={att.attachments}
         conversationId={conversationId}
@@ -1166,7 +1194,8 @@ export const ChatComposer = memo(function ChatComposer({
             isEmpty={editor.value.length === 0}
             ariaLabel={placeholder ?? m.chat.inputPlaceholder}
             placeholder={
-              (inlineNextTurnSuggestion && suggestionEligible && nextTurn.suggestion
+              (replyTo && !editingUserTurnId && !editingFollowUpId ? m.chat.replyToPlaceholder : null)
+              ?? (inlineNextTurnSuggestion && suggestionEligible && nextTurn.suggestion
                 ? formatSuggestionPlaceholder(nextTurn.suggestion.prompt) : null)
               ?? placeholder ?? contextualPlaceholder ?? (stoppingRun
                 ? (stoppingForEdit ? m.chat.inputStoppingForEdit : m.chat.inputStopping)

@@ -26,6 +26,7 @@ extension GatewayClient {
         _ text: String,
         attachments: [MessageAttachment],
         references: [ContextReference],
+        replyTo: MessageReplyToCommand? = nil,
         to conversation: ConversationSelection,
         clientMessageID: String
     ) async throws -> SessionCommandResult {
@@ -42,6 +43,7 @@ extension GatewayClient {
             text,
             attachments: attachments,
             references: references,
+            replyTo: replyTo,
             conversation: conversation,
             clientMessageID: clientMessageID,
             allowCachedConfig: true
@@ -54,6 +56,7 @@ extension GatewayClient {
                 text,
                 attachments: attachments,
                 references: references,
+                replyTo: replyTo,
                 conversation: conversation,
                 clientMessageID: clientMessageID,
                 allowCachedConfig: false
@@ -111,6 +114,7 @@ extension GatewayClient {
             try Task.checkCancellation()
             let body = try await messageBody(
                 item.draft.text, attachments: item.draft.attachments, references: item.draft.references,
+                replyTo: item.draft.replyTo?.command,
                 conversation: conversation, clientMessageID: item.id, expectedTranscript: transcript
             )
             try Task.checkCancellation()
@@ -130,10 +134,12 @@ extension GatewayClient {
         return ["new", "reset", "restart", "clear", "archive"].contains(name)
     }
 
+    // swiftlint:disable:next function_parameter_count
     private func messageBody(
         _ text: String,
         attachments: [MessageAttachment],
         references: [ContextReference],
+        replyTo: MessageReplyToCommand?,
         conversation: ConversationSelection,
         clientMessageID: String,
         expectedTranscript: String? = nil,
@@ -143,7 +149,7 @@ extension GatewayClient {
         if conversation.isDraft {
             let selection = try await startModelSelection(for: conversation)
             let readyOrigin = try await origin
-            let input = inputCommand(text: text, attachments: attachments, references: references, origin: readyOrigin)
+            let input = inputCommand(text: text, attachments: attachments, references: references, replyTo: replyTo, origin: readyOrigin)
             return try encoder.encode(StartMessageCommand(
                 clientMessageId: clientMessageID,
                 creation: .init(
@@ -165,7 +171,7 @@ extension GatewayClient {
             throw GatewayClientError.http(statusCode: 409, message: nil)
         }
         let readyOrigin = try await origin
-        let input = inputCommand(text: text, attachments: attachments, references: references, origin: readyOrigin)
+        let input = inputCommand(text: text, attachments: attachments, references: references, replyTo: replyTo, origin: readyOrigin)
         return try encoder.encode(AppendMessageCommand(
             clientMessageId: clientMessageID,
             expectedTranscriptId: resolvedConfig.transcriptId,
@@ -223,6 +229,7 @@ extension GatewayClient {
         text: String,
         attachments: [MessageAttachment],
         references: [ContextReference],
+        replyTo: MessageReplyToCommand?,
         origin: DeviceEndpointOrigin
     ) -> MessageInputCommand {
         var input = MessageInputCommand(
@@ -242,7 +249,8 @@ extension GatewayClient {
                     sourceId: $0.sourceId,
                     expectedVersion: $0.expectedVersion
                 )
-            }
+            },
+            replyTo: replyTo
         )
         if origin.supportsMultiQuestion {
             input.interactionCapabilities = ClarificationCapabilities()

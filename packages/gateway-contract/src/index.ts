@@ -17,6 +17,7 @@ export * from './session-identity.js';
 export * from './conversation-identity.js';
 export * from './session-input-reliability.js';
 export * from './session-input-command.js';
+export * from './message-reply.js';
 export * from './welcome-suggestions.js';
 export * from './next-turn-suggestions.js';
 export * from './chat-starters.js';

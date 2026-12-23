@@ -1,4 +1,4 @@
-import type { AgentStreamRunStatus, AsyncHandleTrigger, ClarificationChoiceReceipt, ProactiveProvenance } from '@xopcai/gateway-contract';
+import type { AgentStreamRunStatus, AsyncHandleTrigger, ClarificationChoiceReceipt, MessageReplyTo, ProactiveProvenance } from '@xopcai/gateway-contract';
 import type { AppContextEnvelope, TaskResultDelivery, ToolActivity, TurnOutcome, UserTurnDocument } from '@xopcai/gateway-contract';
 
 /** Canonical chat message model for the web UI (gateway chat + embedded agent chat). */
@@ -188,6 +188,8 @@ export interface Message {
   };
   /** Authored ordering of explicit @ references within the user message. */
   userTurnDocument?: UserTurnDocument;
+  /** Structured frozen quote snapshot when this user message replies to an earlier message. */
+  replyTo?: MessageReplyTo;
   usage?: {
     inputTokens?: number;
     outputTokens?: number;

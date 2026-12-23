@@ -5,6 +5,7 @@ import {
   BookOpen,
   Check,
   Copy,
+  CornerUpLeft,
   FileCode2,
   FilePlus2,
   FileText,
@@ -87,6 +88,7 @@ function AssistantActionControls({
   onSaveAssistantToSourceNote,
   onExtractAssistantTask,
   onForkAssistantTurn,
+  onReplyMessage,
   responseFeedbackEnabled,
   chatLabels,
 }: {
@@ -106,6 +108,7 @@ function AssistantActionControls({
   onSaveAssistantToSourceNote?: (content: string) => Promise<void> | void;
   onExtractAssistantTask?: (content: string) => Promise<void> | void;
   onForkAssistantTurn?: (turnId: string) => Promise<void> | void;
+  onReplyMessage?: (message: Message) => void;
   responseFeedbackEnabled: boolean;
   chatLabels: ChatMessages;
 }) {
@@ -368,6 +371,18 @@ function AssistantActionControls({
               && 'pointer-events-auto opacity-100',
           )}
         >
+          {onReplyMessage ? (
+            <ChatActionTooltip label={chatLabels.messageReply}>
+              <button
+                type="button"
+                className={messageActionIconButton}
+                onClick={() => onReplyMessage(rawMessage)}
+                aria-label={chatLabels.messageReply}
+              >
+                <CornerUpLeft className="size-4" strokeWidth={1.75} aria-hidden />
+              </button>
+            </ChatActionTooltip>
+          ) : null}
           <ChatActionTooltip
             label={copyFeedback === 'plain' ? chatLabels.messageCopied : chatLabels.messageCopyPlainText}
           >

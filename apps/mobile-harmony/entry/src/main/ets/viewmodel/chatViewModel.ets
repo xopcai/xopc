@@ -5,9 +5,10 @@ import {
   XopcQueuedInput, XopcAgentReaction, XopcChatRow, XopcStreamEvent, XopcChatAttachment, XopcContextRef, XopcInputState,
   XopcHistoryMedia, XopcMessage, XopcHistory, XopcStreamPayload, XopcNextTurnSuggestion,
   XopcSessionHandoffFromMeta, XopcSessionHandoffLinkMeta, XopcSecretRequestView, XopcSecretSubmission,
-  XopcSecretStreamPayload, extractSecretRequestErrorMessage, sanitizeSecretRequestView, upsertSecretRequest,
+  XopcSecretStreamPayload, XopcComposerReplyTarget, extractSecretRequestErrorMessage, sanitizeSecretRequestView, upsertSecretRequest,
   streamErrorMessage, streamUserMessage, streamUserMessageText, streamUserMessageRawMedia
 } from '../model/chat';
+import { normalizeMessageReplyTo, toOptimisticReplyTo, toWireReplyTo } from '../common/swipeToReply';
 import { dedupeChatHistory, chatHistoryOverlap } from '../common/chatHistory';
 import { XopcEvent } from '../model/realtime';
 import { SubscriptionSyncState, XopcSubscriptionState } from '../common/realtimeProtocol';
@@ -32,6 +33,7 @@ interface XopcPendingChatSend {
   row: XopcChatRow;
   attachments: XopcChatAttachment[];
   refs: XopcContextRef[];
+  replyTo?: XopcComposerReplyTarget;
   suggestion?: XopcSuggestionImpression;
   durable?: XopcQueuedInput;
 }
@@ -806,9 +808,9 @@ export class XopcChatViewModel {
         id: item.id + ':attachment:' + index, name: file.name, type: file.type, mimeType: file.mimeType,
         size: file.size, uri: file.uri || '', data: file.data, workspaceRelativePath: file.workspaceRelativePath, duration: file.duration }));
       const row: XopcChatRow = { id: item.id, role: 'user', text: item.text, media: chatAttachments(media, item.id),
-        refs: item.refs, timestampMs: item.timestampMs, sendState: item.failed ? 'failed' : 'queued' };
+        refs: item.refs, replyTo: toOptimisticReplyTo(item.replyTo), timestampMs: item.timestampMs, sendState: item.failed ? 'failed' : 'queued' };
       this.outbox.set(item.id, { scope, conversationId: id, transcriptId: item.transcriptId, row, attachments: item.attachments,
-        refs: item.refs, durable: item });
+        refs: item.refs, replyTo: item.replyTo, durable: item });
       if (!this.rows.some((saved: XopcChatRow): boolean => saved.id === item.id)) this.rows = this.rows.concat([row]);
     }
   }
@@ -816,7 +818,7 @@ export class XopcChatViewModel {
   private async queueInput(input: XopcPendingChatSend, attempted: boolean): Promise<boolean> {
     const item: XopcQueuedInput = { id: input.row.id, conversationId: input.conversationId,
       transcriptId: input.transcriptId || '', startsConversation: this.localDraft, taskId: this.taskId || undefined, text: input.row.text, attachments: input.attachments,
-      refs: input.refs, timestampMs: input.row.timestampMs, attempted, failed: false };
+      refs: input.refs, replyTo: input.replyTo, timestampMs: input.row.timestampMs, attempted, failed: false };
     try {
       await this.repository.enqueue(item);
       input.durable = item;
@@ -893,10 +895,19 @@ export class XopcChatViewModel {
       id: command.clientMessageId + ':attachment:' + index, name: file.name, type: file.type, mimeType: file.mimeType,
       size: file.size, uri: file.uri || '', data: file.data, workspaceRelativePath: file.workspaceRelativePath, duration: file.duration }));
     const refs = command.input.contextRefs || [];
+    const pendingReplyTo: XopcComposerReplyTarget | undefined = command.input.replyTo
+      && (command.input.replyTo.messageId || command.input.replyTo.clientMessageId)
+      ? {
+        messageId: command.input.replyTo.messageId,
+        clientMessageId: command.input.replyTo.clientMessageId,
+        role: 'assistant',
+        preview: '',
+      }
+      : undefined;
     const row: XopcChatRow = { id: command.clientMessageId, role: 'user', text: command.input.content,
       media: chatAttachments(media, command.clientMessageId), refs, sendState: 'failed' };
     this.outbox.set(row.id, { scope, conversationId: id, transcriptId: command.expectedTranscriptId,
-      row, attachments, refs });
+      row, attachments, refs, replyTo: pendingReplyTo });
     this.rows = this.rows.concat([row]);
   }
 
@@ -928,7 +939,7 @@ export class XopcChatViewModel {
   private updateSendState(input: XopcPendingChatSend, state: string): void {
     if (!this.outbox.has(input.row.id)) return;
     input.row = { id: input.row.id, role: 'user', text: input.row.text, media: input.row.media, refs: input.refs,
-      sendState: state, timestampMs: input.row.timestampMs };
+      replyTo: input.row.replyTo, sendState: state, timestampMs: input.row.timestampMs };
     if (input.conversationId === this.selectedId && !this.disposed) {
       this.rows = this.rows.map((row: XopcChatRow): XopcChatRow => row.id === input.row.id ? input.row : row);
     }
@@ -1064,7 +1075,7 @@ export class XopcChatViewModel {
   }
 
   async send(content: string, attachments: XopcChatAttachment[] = [], refs: XopcContextRef[] = [],
-    onEnqueued: (rowId: string) => void = (_rowId: string): void => {}): Promise<boolean> {
+    onEnqueued: (rowId: string) => void = (_rowId: string): void => {}, replyTo?: XopcComposerReplyTarget): Promise<boolean> {
     const queue = this.canQueue(content) && (this.connection !== 'connected' ||
       this.pendingRows().some((row: XopcChatRow): boolean => !!this.outbox.get(row.id)?.durable));
     if (this.disposed || this.creating || this.loading || (this.cachedHistory && !queue) || !this.selectedId || (!content.trim() && !attachments.length && !refs.length)) return false;
@@ -1073,7 +1084,7 @@ export class XopcChatViewModel {
       id: id + ':attachment:' + index, name: file.name, type: file.type, mimeType: file.mimeType,
       size: file.size, uri: file.uri || '', data: file.data, workspaceRelativePath: file.workspaceRelativePath, duration: file.duration }));
     const row: XopcChatRow = { id, role: 'user', text: content, media: chatAttachments(media, id), refs: refs.slice(),
-      sendState: 'sending', turnId: this.runId || undefined, timestampMs: this.nextLocalTimestampMs() };
+      replyTo: toOptimisticReplyTo(replyTo), sendState: 'sending', turnId: this.runId || undefined, timestampMs: this.nextLocalTimestampMs() };
     const accepted = this.acceptedSuggestion;
     const suggestion = accepted && accepted.scope === this.suggestionScope() && content.trim()
       && accepted.suggestion.conversationId === this.selectedId && accepted.suggestion.transcriptId === this.transcriptId
@@ -1081,7 +1092,7 @@ export class XopcChatViewModel {
     if (suggestion) this.clearAcceptedSuggestion();
     const convId = this.selectedId;
     const input: XopcPendingChatSend = { scope: this.suggestionScope(), conversationId: convId, transcriptId: this.transcriptId,
-      row, attachments: attachments.slice(), refs: refs.slice(), suggestion };
+      row, attachments: attachments.slice(), refs: refs.slice(), replyTo, suggestion };
     this.outbox.set(id, input);
     if (this.liveRow) {
       this.freezeLiveRowIntoRows();
@@ -1199,8 +1210,12 @@ export class XopcChatViewModel {
     try {
       if (this.connection !== 'connected') throw new Error('OFFLINE');
       const alreadyRunning = !!this.runId;
-      const run = await this.repository.send(input.conversationId, input.row.text, input.row.id, input.transcriptId,
-        input.attachments, input.refs, this.taskId);
+      const wireReplyTo = toWireReplyTo(input.replyTo);
+      const run = wireReplyTo
+        ? await this.repository.send(input.conversationId, input.row.text, input.row.id, input.transcriptId,
+          input.attachments, input.refs, this.taskId, undefined, wireReplyTo)
+        : await this.repository.send(input.conversationId, input.row.text, input.row.id, input.transcriptId,
+          input.attachments, input.refs, this.taskId);
       if (input.suggestion) void this.reportSuggestion(input.suggestion, 'submitted',
         input.row.text.trim() !== input.suggestion.suggestion.prompt);
       if (selection !== this.selection) return false;
@@ -1408,6 +1423,7 @@ export class XopcChatViewModel {
         const rowId = cid || ('steer:' + this.runId + ':' + Date.now().toString(36));
         const rawMedia = streamUserMessageRawMedia(userMsg);
         const media = rawMedia.length ? chatAttachments(rawMedia, rowId) : [];
+        const replyTo = normalizeMessageReplyTo(userMsg.metadata?.replyTo);
         const existingIndex = cid
           ? this.rows.findIndex((row: XopcChatRow): boolean =>
             row.role === 'user' && (row.id === cid || (row.sourceIds || []).includes(cid)))
@@ -1416,18 +1432,20 @@ export class XopcChatViewModel {
           const existingRow = this.rows[existingIndex];
           existingRow.sendState = 'sent';
           existingRow.turnId = this.runId || existingRow.turnId;
+          if (replyTo) existingRow.replyTo = replyTo;
           if (media.length && (!existingRow.media || existingRow.media.length === 0)) {
             existingRow.media = media;
           }
           this.rows = this.rows.slice();
         } else {
           const text = streamUserMessageText(userMsg).trim();
-          if (text || media.length > 0) {
+          if (text || media.length > 0 || replyTo) {
             const steerRow: XopcChatRow = {
               id: rowId,
               role: 'user',
               text,
               media: media.length ? media : undefined,
+              replyTo,
               sendState: 'sent',
               turnId: this.runId || undefined,
               timestampMs: userMsg.timestamp ?? this.nextLocalTimestampMs(),

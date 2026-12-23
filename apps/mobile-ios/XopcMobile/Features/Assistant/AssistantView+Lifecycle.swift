@@ -524,7 +524,7 @@ extension AssistantView {
     }
 
     var chatSelectionLifecycle: AnyView {
-        AnyView(chatObservation
+        AnyView(chatDraftLifecycle
             .onChange(of: scenePhase) {
                 backgroundPauseTask?.cancel()
                 backgroundPauseTask = nil
@@ -579,6 +579,11 @@ extension AssistantView {
                 state.acceptedSuggestion = nil
                 restoreComposerDraft()
             }
+            .onDisappear(perform: chatDidDisappear))
+    }
+
+    var chatDraftLifecycle: AnyView {
+        AnyView(chatObservation
             .onChange(of: draft) {
                 if draft.isEmpty {
                     state.acceptedSuggestion = nil
@@ -591,6 +596,13 @@ extension AssistantView {
             }
             .onChange(of: attachments) { scheduleComposerSave() }
             .onChange(of: references) { scheduleComposerSave() }
+            .onChange(of: replyTo) { scheduleComposerSave() }
+            .onChange(of: conversation?.transcriptId) { oldTranscriptID, newTranscriptID in
+                if let oldTranscriptID, let newTranscriptID, oldTranscriptID != newTranscriptID, replyTo != nil {
+                    replyTo = nil
+                    saveComposerDraft()
+                }
+            }
             .onChange(of: externalIntake?.id) { handleExternalIntake() }
             .onChange(of: pendingDraftHandoff?.id, initial: true) { applyPendingDraftHandoffIfNeeded() }
             .onChange(of: sidebarOpen) {
@@ -598,8 +610,7 @@ extension AssistantView {
                     isActionPanelExpanded = false
                     starterDeck.resetPresentationState()
                 }
-            }
-            .onDisappear(perform: chatDidDisappear))
+            })
     }
 
     func applyPendingDraftHandoffIfNeeded() {

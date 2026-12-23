@@ -34,6 +34,8 @@ export interface ComposerKbdContext {
   editingUserTurnId?: string | null;
   onCancelUserMessageEdit?: () => void;
   onCancelEditFollowUp: () => void;
+  hasReplyTo?: boolean;
+  onClearReplyTo?: () => void;
   attachmentsLen: number;
   contextRefsLen: number;
   isComposing: boolean;
@@ -217,6 +219,13 @@ export const ChatComposerInput = memo(function ChatComposerInput({
         if (e.key === 'Escape' && !k.isComposing && k.editingFollowUpId) {
           e.preventDefault();
           k.onCancelEditFollowUp?.();
+          return;
+        }
+
+        // 5b. Dismiss active quote/reply target.
+        if (e.key === 'Escape' && !k.isComposing && !isComposingRef.current && k.hasReplyTo && k.onClearReplyTo) {
+          e.preventDefault();
+          k.onClearReplyTo();
           return;
         }
 

@@ -1,6 +1,26 @@
 import { PROACTIVE_MESSAGE_TYPE, ProactiveProvenanceSchema, parseProactiveMessage, readRichUiDelivery, type ProactiveProvenance } from '@xopcai/gateway-contract';
-import { clarificationChoiceReceiptSchema, isAsyncHandleClientMessageId, isBrowserToolActivityId, isUserTurnDocument, normalizeAsyncHandleTrigger, parseAsyncHandleCompletionMessage, parseTurnOutcome, parseTaskResultDelivery, projectBrowserActivityDetails, sanitizeAssistantOutput, toolActivityId, stripUserMessageForDisplay, TASK_RESULT_DELIVERY_TYPE,
-  type AsyncHandleTrigger, type ClarificationChoiceReceipt, type TaskResultDelivery, type TurnOutcome, type UserTurnDocument } from '@xopcai/gateway-contract';
+import {
+  clarificationChoiceReceiptSchema,
+  isAsyncHandleClientMessageId,
+  isBrowserToolActivityId,
+  isUserTurnDocument,
+  normalizeAsyncHandleTrigger,
+  parseAsyncHandleCompletionMessage,
+  parseTurnOutcome,
+  parseTaskResultDelivery,
+  projectBrowserActivityDetails,
+  sanitizeAssistantOutput,
+  toDisplayMessageReplyTo,
+  toolActivityId,
+  stripUserMessageForDisplay,
+  TASK_RESULT_DELIVERY_TYPE,
+  type AsyncHandleTrigger,
+  type ClarificationChoiceReceipt,
+  type MessageReplyTo,
+  type TaskResultDelivery,
+  type TurnOutcome,
+  type UserTurnDocument,
+} from '@xopcai/gateway-contract';
 
 import type { Message } from './types.js';
 import { storedTranscriptEntryId } from '../storage/sqlite/row-mappers.js';
@@ -51,6 +71,7 @@ export interface ClientHistoryMessage {
       fileKind?: 'file' | 'directory';
     }>;
     userTurnDocument?: UserTurnDocument;
+    replyTo?: MessageReplyTo;
     turnOutcome?: TurnOutcome;
     taskResultDelivery?: TaskResultDelivery;
     personalProvenance?: ProactiveProvenance;
@@ -157,6 +178,7 @@ function sourceContextDisplayMetadata(metadata: unknown): ClientHistoryMessage['
   const userTurnDocument = isUserTurnDocument(record.userTurnDocument)
     ? record.userTurnDocument
     : undefined;
+  const replyTo = toDisplayMessageReplyTo(record.replyTo);
   const sourceContexts = (Array.isArray(rows) ? rows : []).flatMap((value): NonNullable<NonNullable<ClientHistoryMessage['metadata']>['sourceContexts']>[number][] => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
     const row = value as Record<string, unknown>;
@@ -184,11 +206,12 @@ function sourceContextDisplayMetadata(metadata: unknown): ClientHistoryMessage['
         : {}),
     }];
   });
-  return clientMessageId || sourceContexts.length || userTurnDocument
+  return clientMessageId || sourceContexts.length || userTurnDocument || replyTo
     ? {
         ...(clientMessageId ? { clientMessageId, ...(record.steered === true ? { steered: true } : {}) } : {}),
         ...(sourceContexts.length ? { sourceContexts } : {}),
         ...(userTurnDocument ? { userTurnDocument } : {}),
+        ...(replyTo ? { replyTo } : {}),
       }
     : undefined;
 }
@@ -749,6 +772,8 @@ function customRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessag
   const r = row as unknown as Record<string, unknown>;
   if (r.role !== 'custom' && r.type !== 'custom_message') return null;
 
+  const transcriptEntryId = storedTranscriptEntryId(row);
+  const entryMeta = transcriptEntryId ? { transcriptEntryId } : {};
   const customType = optionalString(r.customType)?.trim();
   if (!customType) return null;
   if (customType === 'secret_resume' || customType === 'secret_request_required' || customType === 'browser_resume') return null;
@@ -758,7 +783,7 @@ function customRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessag
     const parsed = clarificationChoiceReceiptSchema.safeParse(details?.choice);
     const label = parsed.success ? parsed.data.choices.find(choice => choice.id === parsed.data.choiceId)?.label : undefined;
     if (parsed.success && label && typeof details?.waitId === 'string') {
-      return { role: 'user', kind: 'message', turnId: `clarification-choice:${details.waitId}`,
+      return { ...entryMeta, role: 'user', kind: 'message', turnId: `clarification-choice:${details.waitId}`,
         content: label, timestamp: parseTimestampValue(typeof r.timestamp === 'number' ? r.timestamp : undefined),
         metadata: { clarificationChoice: parsed.data } };
     }
@@ -766,14 +791,14 @@ function customRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessag
   if (customType === 'task_allocation_status' && (r.display === false || isRoutineTaskAllocationStatus(r.details))) return null;
   if (customType === 'task_allocation_status') {
     const content = typeof r.content === 'string' ? r.content : '';
-    return { role: 'assistant', kind: 'message', startsNewBubble: true,
+    return { ...entryMeta, role: 'assistant', kind: 'message', startsNewBubble: true,
       content, rawContent: [{ type: 'text', text: content }],
       timestamp: parseTimestampValue(typeof r.timestamp === 'number' ? r.timestamp : undefined) };
   }
   if (customType === PROACTIVE_MESSAGE_TYPE) {
     const message = parseProactiveMessage(r.details);
     if (!message) return null;
-    return { role: 'assistant', kind: 'message', startsNewBubble: true,
+    return { ...entryMeta, role: 'assistant', kind: 'message', startsNewBubble: true,
       turnId: `personal-outreach:${message.outreachId}`, content: message.text,
       rawContent: [{ type: 'text', text: message.text }], timestamp: parseTimestampValue(message.createdAt),
       metadata: { personalProvenance: message.provenance } };
@@ -782,7 +807,7 @@ function customRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessag
     const delivery = parseTaskResultDelivery(r.details);
     if (!delivery) return null;
     const content = typeof r.content === 'string' ? r.content : '';
-    return { role: 'assistant', kind: 'message', startsNewBubble: true,
+    return { ...entryMeta, role: 'assistant', kind: 'message', startsNewBubble: true,
       turnId: `task-result:${delivery.deliveryId}`, content, rawContent: [{ type: 'text', text: content }],
       timestamp: parseTimestampValue(typeof r.timestamp === 'number' ? r.timestamp : undefined),
       metadata: { turnOutcome: delivery.outcome, taskResultDelivery: delivery } };
@@ -792,7 +817,7 @@ function customRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessag
     const details = r.details as Record<string, unknown> | undefined;
     if (details?.role !== 'user' && details?.role !== 'assistant') return null;
     const content = typeof r.content === 'string' ? r.content : '';
-    return { role: details.role, kind: 'message', content, rawContent: content,
+    return { ...entryMeta, role: details.role, kind: 'message', content, rawContent: content,
       ...(customType === VOICE_CHAT_MESSAGE_TYPE ? { startsNewBubble: true,
         turnId: `voice-publication:${String(details.publicationId ?? '')}` } : {}),
       timestamp: parseTimestampValue(typeof r.timestamp === 'string' || typeof r.timestamp === 'number' ? r.timestamp : undefined) };

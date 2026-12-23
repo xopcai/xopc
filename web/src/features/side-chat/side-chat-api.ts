@@ -18,6 +18,27 @@ function headers(): HeadersInit {
   return { 'x-xopc-client-instance-id': getSideChatClientInstanceId() };
 }
 
+export interface SideChatListResult {
+  sideChats: SideChatView[];
+  limit: number;
+  serverNow: string;
+}
+
+export async function listSideChats(parentConversationId?: string): Promise<SideChatListResult> {
+  const query = parentConversationId
+    ? `?parentConversationId=${encodeURIComponent(parentConversationId)}`
+    : '';
+  const response = await fetchJson<{ sideChats: SideChatView[]; limit: number; serverNow: string }>(
+    apiUrl(`/api/side-chats${query}`),
+    { headers: headers() },
+  );
+  return {
+    sideChats: response.sideChats ?? [],
+    limit: response.limit,
+    serverNow: response.serverNow,
+  };
+}
+
 export async function createSideChat(parentConversationId: string, selections: SideChatSelection[]): Promise<SideChatView> {
   const response = await fetchJson<{ sideChat: SideChatView }>(
     apiUrl(`/api/sessions/${encodeURIComponent(parentConversationId)}/side-chats`),

@@ -1,4 +1,12 @@
-import { parseUserTurnDocument, renderUserTurnDocument, type SecretRequestView, type SessionInputControlCommand } from '@xopcai/gateway-contract';
+import {
+  parseUserTurnDocument,
+  renderUserTurnDocument,
+  type MessageReplyToInput,
+  type ResolvedMessageReplyTo,
+  type SecretRequestView,
+  type SessionInputControlCommand,
+} from '@xopcai/gateway-contract';
+import { resolveReplyToInTranscript } from '../../session/reply-to-resolver.js';
 import crypto from 'node:crypto';
 import { consumeBrowserAssistance, finishBrowserAssistance, queueBrowserAssistance, reconcileBrowserAssistance } from '../../browser/assistance.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -135,6 +143,7 @@ export type SubmitSessionInput = {
   content: string;
   attachments?: UserTurnAttachment[];
   contextRefs?: TurnContextRef[];
+  replyTo?: MessageReplyToInput;
   sourceContexts?: AgentSourceContext[];
   thinking?: string;
   origin: TurnOrigin;
@@ -205,6 +214,7 @@ export class SessionInputCoordinator {
       content: string;
       attachments?: UserTurnAttachment[];
       sourceContexts?: AgentSourceContext[];
+      replyTo?: ResolvedMessageReplyTo;
       thinking?: string;
       origin: TurnOrigin;
     }) => Promise<{ status: string; summary: string }>;
@@ -219,6 +229,7 @@ export class SessionInputCoordinator {
     steer: (conversationId: string, content: string, runId?: string, options?: {
       attachments?: UserTurnAttachment[];
       sourceContexts?: AgentSourceContext[];
+      replyTo?: ResolvedMessageReplyTo;
       voiceAgentInstruction?: boolean;
       clientMessageId?: string;
       userTurnDocument?: NonNullable<ReturnType<typeof parseUserTurnDocument>>;
@@ -331,6 +342,11 @@ export class SessionInputCoordinator {
     const attachments = await this.deps.prepareAttachments(input.conversationId, input.attachments);
     const resolved = await this.deps.prepareContexts(input.conversationId, input.contextRefs) ?? [];
     const contexts = fitSourceContextsToBudget([...resolved, ...(input.sourceContexts ?? [])]);
+    const replyTo = input.replyTo
+      ? resolveReplyToInTranscript(input.conversationId, input.replyTo, {
+          expectedTranscriptId: input.expectedTranscriptId,
+        }) ?? undefined
+      : undefined;
     const wait = this.connectionTarget(input.conversationId);
     const control = wait?.principalId === 'local-owner' ? connectionControl(input, wait) : undefined;
     const payload = connectionInputPayload(wait, control);
@@ -339,7 +355,9 @@ export class SessionInputCoordinator {
       content: input.content.trim(), attachments, contextRefs: contexts.map(summarizeSourceContext),
       interruptRequested: !wait
         && input.interrupt !== false && this.deps.prioritizeInput?.(input) === true,
-      contextSnapshots: contexts, thinking: input.thinking, origin: input.origin,
+      contextSnapshots: contexts,
+      ...(replyTo ? { replyTo } : {}),
+      thinking: input.thinking, origin: input.origin,
       ...(payload ? { payload } : {}),
     };
   }
@@ -546,6 +564,9 @@ export class SessionInputCoordinator {
       if (input.controlVersion !== undefined && input.controlVersion !== controlState.version) throw new SessionInputControlConflict('Queue control changed');
       if ((controlState.paused || input.controlVersion !== undefined) && controlState.phase !== 'idle') return { ok: false, code: 'SESSION_BUSY' };
       await beforeReplace(input.controlVersion === undefined);
+      const replyTo = input.replyTo
+        ? resolveReplyToInTranscript(conversationId, input.replyTo, { expectedTranscriptId: input.expectedTranscriptId }) ?? undefined
+        : original?.replyTo;
       const replacement = {
         conversationId,
         targetTurnId,
@@ -556,6 +577,7 @@ export class SessionInputCoordinator {
         attachments,
         contextRefs: sourceContexts?.map(summarizeSourceContext),
         contextSnapshots: sourceContexts,
+        ...(replyTo ? { replyTo } : {}),
         thinking: input.thinking,
         origin: input.origin,
       };
@@ -687,6 +709,9 @@ export class SessionInputCoordinator {
       log.warn({ err, conversationId }, 'Session input context preparation failed');
       return { ok: false, code: 'CONTEXT_UNAVAILABLE' };
     }
+    const replyTo = input.replyTo
+      ? resolveReplyToInTranscript(conversationId, input.replyTo, { expectedTranscriptId: input.expectedTranscriptId }) ?? undefined
+      : undefined;
     const runtime = this.snapshot(conversationId);
     const wait = this.connectionTarget(conversationId, runtime);
     const control = wait?.principalId === 'local-owner' ? connectionControl(input, wait) : undefined;
@@ -709,6 +734,7 @@ export class SessionInputCoordinator {
         attachments,
         contextRefs: sourceContexts?.map(summarizeSourceContext),
         contextSnapshots: sourceContexts,
+        ...(replyTo ? { replyTo } : {}),
         thinking: input.thinking,
         origin: input.origin,
         targetRunId: canSteer ? runtime.activeRunId : undefined,
@@ -773,9 +799,11 @@ export class SessionInputCoordinator {
     const userTurnDocument = parseUserTurnDocument(row.content);
     const voiceAgentInstruction = isNaturalVoiceDelegation(row);
     const trackDelivery = row.origin.type === 'endpoint' || (row.taskRunId !== undefined && row.effectiveDelivery === 'steer');
-    if (!trackDelivery && !voiceAgentInstruction && !row.attachments?.length && !row.contextSnapshots?.length) return this.deps.steer(row.conversationId, text, runId);
+    if (!trackDelivery && !voiceAgentInstruction && !row.attachments?.length && !row.contextSnapshots?.length && !row.replyTo) return this.deps.steer(row.conversationId, text, runId);
     return this.deps.steer(row.conversationId, text, runId, {
-      attachments: row.attachments as UserTurnAttachment[] | undefined, sourceContexts: row.contextSnapshots,
+      attachments: row.attachments as UserTurnAttachment[] | undefined,
+      sourceContexts: row.contextSnapshots,
+      ...(row.replyTo ? { replyTo: row.replyTo } : {}),
       ...(voiceAgentInstruction ? { voiceAgentInstruction: true } : {}),
       ...(trackDelivery ? {
         clientMessageId: row.clientMessageId,
@@ -858,6 +886,7 @@ export class SessionInputCoordinator {
               content: input.content,
               attachments: input.attachments as UserTurnAttachment[] | undefined,
               sourceContexts: input.contextSnapshots,
+              ...(input.replyTo ? { replyTo: input.replyTo } : {}),
               thinking: input.thinking,
               origin: input.origin,
             });
@@ -990,6 +1019,7 @@ export class SessionInputCoordinator {
 
   async update(conversationId: string, id: string, body: {
     version: number; content?: string; attachments?: UserTurnAttachment[]; contextRefs?: TurnContextRef[];
+    replyTo?: MessageReplyToInput | null;
     thinking?: string; position?: number;
   }): Promise<{ ok: boolean; state: SessionInputState; contextUnavailable?: boolean }> {
     const attachments = body.attachments === undefined
@@ -1011,13 +1041,20 @@ export class SessionInputCoordinator {
         }
       }
     }
+    const { replyTo: rawReplyTo, ...restBody } = body;
+    const resolvedReplyTo = rawReplyTo === undefined
+      ? undefined
+      : rawReplyTo === null
+        ? null
+        : resolveReplyToInTranscript(conversationId, rawReplyTo) ?? undefined;
     const ok = mutateQueuedSessionInput({
       conversationId,
       id,
-      ...body,
+      ...restBody,
       attachments,
       contextRefs: sourceContexts?.map(summarizeSourceContext),
       contextSnapshots: sourceContexts,
+      ...(rawReplyTo !== undefined ? { replyTo: resolvedReplyTo ?? null } : {}),
     });
     return { ok, state: ok ? this.publish(conversationId) : this.snapshot(conversationId) };
   }
