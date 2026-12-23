@@ -10,9 +10,9 @@ let reduced = false;
 let finish: Array<() => void>;
 const cancel = vi.fn();
 const animate = vi.fn(() => ({ finished: new Promise<void>(resolve => finish.push(resolve)), cancel, playState: 'running' }));
-function Harness({ open, selection = 'a' }: { open: boolean; selection?: string }) {
+function Harness({ open, selection = 'a', contextKey }: { open: boolean; selection?: string; contextKey?: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  const present = useWorkspaceMotion(ref, open);
+  const present = useWorkspaceMotion(ref, open, 'default', contextKey);
   return <div ref={ref} hidden={!present}><section role="tabpanel">{selection}</section>Retained controller</div>;
 }
 beforeEach(() => {
@@ -63,4 +63,24 @@ it('skips motion with reduced motion and still closes', async () => {
   await act(async () => root.render(<Harness open={false} />));
   expect(animate).not.toHaveBeenCalled();
   expect(container.firstElementChild?.hasAttribute('hidden')).toBe(true);
+});
+it('hides immediately without exit animation when route context disables or changes', async () => {
+  await act(async () => root.render(<Harness open contextKey="assistant:conv-1" />));
+  const openCalls = animate.mock.calls.length;
+  expect(container.firstElementChild?.hasAttribute('hidden')).toBe(false);
+
+  // Navigating to a route without right workspace (e.g. /tasks/automations) hides immediately.
+  await act(async () => root.render(<Harness open={false} contextKey="" />));
+  expect(container.firstElementChild?.hasAttribute('hidden')).toBe(true);
+  expect(animate).toHaveBeenCalledTimes(openCalls);
+
+  // Navigating back to /assistant reopens cleanly.
+  await act(async () => root.render(<Harness open contextKey="assistant:conv-1" />));
+  expect(container.firstElementChild?.hasAttribute('hidden')).toBe(false);
+  expect(animate).toHaveBeenCalledTimes(openCalls + 1);
+
+  // Navigating to a different scope whose workspace is closed also hides immediately.
+  await act(async () => root.render(<Harness open={false} contextKey="workspace:conv-2" />));
+  expect(container.firstElementChild?.hasAttribute('hidden')).toBe(true);
+  expect(animate).toHaveBeenCalledTimes(openCalls + 1);
 });
