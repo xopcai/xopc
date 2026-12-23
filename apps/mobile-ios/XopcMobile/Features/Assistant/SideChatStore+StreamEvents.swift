@@ -43,8 +43,8 @@ extension SideChatStore {
         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallbackText = text.isEmpty
             ? message.attachments.compactMap { $0.name?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-                .joined(separator: "\n")
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
             : text
         guard !fallbackText.isEmpty else { return }
         let rowID = cid ?? "sc-steer-\(sequence)"

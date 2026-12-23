@@ -68,8 +68,8 @@ struct AssistantSteeredMessageTests {
         #expect(state.messages[0].isPending == false)
     }
 
-    @Test func decodesAndInsertsAttachmentOnlySteeredUserMessage() throws {
-        let json = """
+    private static var attachmentOnlySteerJSON: String {
+        """
         {
           "kind": "realtime.event",
           "payload": {
@@ -109,7 +109,10 @@ struct AssistantSteeredMessageTests {
           }
         }
         """
-        let frame = try JSONDecoder().decode(RealtimeServerFrame.self, from: Data(json.utf8))
+    }
+
+    @Test func decodesAndInsertsAttachmentOnlySteeredUserMessage() throws {
+        let frame = try JSONDecoder().decode(RealtimeServerFrame.self, from: Data(Self.attachmentOnlySteerJSON.utf8))
         let event = try #require(frame.runEvent)
         let userMessage = try #require(event.userMessage)
         #expect(userMessage.text.isEmpty)
@@ -123,6 +126,20 @@ struct AssistantSteeredMessageTests {
         #expect(state.messages[0].text.isEmpty)
         #expect(state.messages[0].attachments.count == 2)
         #expect(state.messages[0].attachments[0].name == "design.png")
+    }
+
+    private static var optimisticSteerImage: HistoryAttachment {
+        HistoryAttachment(
+            mediaID: "att-img",
+            type: "image",
+            name: "photo.png",
+            mimeType: "image/png",
+            size: 1024,
+            uri: "xopc-media:att-img.png",
+            duration: nil,
+            workspaceRelativePath: nil,
+            extractedText: nil
+        )
     }
 
     @Test func backfillsAttachmentsOntoMatchingOptimisticSteeredUserMessage() {
@@ -150,17 +167,7 @@ struct AssistantSteeredMessageTests {
         #expect(state.messages.count == 1)
         #expect(state.messages[0].attachments.isEmpty)
 
-        let image = HistoryAttachment(
-            mediaID: "att-img",
-            type: "image",
-            name: "photo.png",
-            mimeType: "image/png",
-            size: 1024,
-            uri: "xopc-media:att-img.png",
-            duration: nil,
-            workspaceRelativePath: nil,
-            extractedText: nil
-        )
+        let image = Self.optimisticSteerImage
         state.apply(
             RunStreamEvent(
                 name: "user_message",

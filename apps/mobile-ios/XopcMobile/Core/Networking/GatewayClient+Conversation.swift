@@ -455,3 +455,9 @@ struct HostDirectoryEntry: Decodable, Identifiable, Sendable {
 private struct WorkingDirectoryCommand: Encodable {
     let workingDirectory: String
 }
+
+private extension ConversationSummary {
+    var isRecentSidebarCandidate: Bool {
+        status != "archived" && messageCount > 0
+    }
+}

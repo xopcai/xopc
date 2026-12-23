@@ -132,7 +132,6 @@ struct SidebarTask: Decodable, Equatable, Identifiable, Sendable {
 }
 
 struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
-    var isRecentSidebarCandidate: Bool { status != "archived" && messageCount > 0 }
     // swiftlint:disable:next implicit_optional_initialization
     var customData: CustomData? = nil
     let key: String
