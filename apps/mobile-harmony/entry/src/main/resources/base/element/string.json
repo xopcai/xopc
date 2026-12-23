@@ -1270,6 +1270,15 @@
     {"name":"chat_mcp_app_opened_in_sheet","value":"Tool view is open in expanded view."},
     {"name":"chat_mcp_app_approval_title","value":"Action approval needed"},
     {"name":"chat_mcp_app_approval_message","value":"“%s” (%s) requires your permission before running this action. Review permissions in Settings to allow it."},
-    {"name":"chat_mcp_app_open_settings","value":"Open Settings"}
+    {"name":"chat_mcp_app_open_settings","value":"Open Settings"},
+    {"name":"chat_reply","value":"Reply"},
+    {"name":"chat_reply_to_author","value":"Reply to %s"},
+    {"name":"chat_reply_you","value":"You"},
+    {"name":"chat_reply_assistant","value":"Assistant"},
+    {"name":"chat_reply_placeholder","value":"Reply to message…"},
+    {"name":"chat_reply_dismiss","value":"Cancel reply"},
+    {"name":"chat_reply_unavailable","value":"Original message unavailable"},
+    {"name":"chat_reply_jump","value":"Jump to original message"},
+    {"name":"chat_reply_not_loaded","value":"Original message is not loaded yet"}
   ]
 }

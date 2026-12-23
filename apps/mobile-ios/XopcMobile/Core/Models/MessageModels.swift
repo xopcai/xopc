@@ -6,8 +6,126 @@ struct AgentMessageReaction: Decodable, Equatable, Sendable {
     let actorName: String
 }
 
+struct MessageReplyTo: Codable, Equatable, Hashable, Sendable {
+    let messageId: String
+    let role: String
+    let authorName: String?
+    let preview: String
+    let mediaSummary: String?
+    let unavailable: Bool?
+
+    init(
+        messageId: String,
+        role: String,
+        authorName: String? = nil,
+        preview: String,
+        mediaSummary: String? = nil,
+        unavailable: Bool? = nil
+    ) {
+        self.messageId = messageId
+        self.role = role
+        self.authorName = authorName
+        self.preview = preview
+        self.mediaSummary = mediaSummary
+        self.unavailable = unavailable
+    }
+}
+
+struct ComposerReplyDraft: Codable, Equatable, Hashable, Sendable {
+    static let maxPreviewChars = 140
+
+    let messageId: String?
+    let clientMessageId: String?
+    let role: String
+    let authorName: String?
+    let preview: String
+    let mediaSummary: String?
+
+    init(
+        messageId: String? = nil,
+        clientMessageId: String? = nil,
+        role: String,
+        authorName: String? = nil,
+        preview: String,
+        mediaSummary: String? = nil
+    ) {
+        self.messageId = messageId
+        self.clientMessageId = clientMessageId
+        self.role = role
+        self.authorName = authorName
+        self.preview = preview
+        self.mediaSummary = mediaSummary
+    }
+
+    var command: MessageReplyToCommand? {
+        let validMessageId = messageId?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        let validClientId = clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        guard validMessageId != nil || validClientId != nil else { return nil }
+        return MessageReplyToCommand(messageId: validMessageId, clientMessageId: validClientId)
+    }
+
+    var optimisticReplyTo: MessageReplyTo {
+        MessageReplyTo(
+            messageId: messageId ?? clientMessageId ?? "",
+            role: role,
+            authorName: authorName,
+            preview: preview,
+            mediaSummary: mediaSummary,
+            unavailable: nil
+        )
+    }
+
+    static func from(
+        message: TimelineMessage,
+        authorName: String?,
+        locale: Locale
+    ) -> ComposerReplyDraft {
+        let entryID = message.transcriptEntryId?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        let clientID = message.clientMessageID?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        let includeClientID = message.role == "user" || entryID == nil
+        let preview = normalizedPreview(from: message.text)
+        let mediaSummary = Self.mediaSummary(for: message.attachments, locale: locale)
+        return ComposerReplyDraft(
+            messageId: entryID,
+            clientMessageId: includeClientID ? clientID : nil,
+            role: message.role,
+            authorName: authorName?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
+            preview: preview,
+            mediaSummary: mediaSummary
+        )
+    }
+
+    static func normalizedPreview(from rawText: String) -> String {
+        let collapsed = rawText
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard collapsed.count > maxPreviewChars else { return collapsed }
+        return String(collapsed.prefix(maxPreviewChars - 1)) + "…"
+    }
+
+    private static func mediaSummary(for attachments: [HistoryAttachment], locale: Locale) -> String? {
+        guard !attachments.isEmpty else { return nil }
+        let isChinese = locale.language.languageCode?.identifier == "zh"
+        if attachments.count == 1, let first = attachments.first {
+            if first.isImage {
+                return isChinese ? "[图片]" : "[Image]"
+            }
+            if first.isAudio {
+                return isChinese ? "[语音]" : "[Audio]"
+            }
+            if let name = first.name?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty {
+                return isChinese ? "[文件] \(name)" : "[File] \(name)"
+            }
+            return isChinese ? "[文件]" : "[File]"
+        }
+        return isChinese ? "[\(attachments.count) 个附件]" : "[\(attachments.count) attachments]"
+    }
+}
+
 struct WireMessage: Decodable, Sendable {
     var display: Bool?
+    var transcriptEntryId: String?
     let id: String?
     let messageId: String?
     let turnId: String?
@@ -67,6 +185,7 @@ struct WireMessageMetadata: Decodable, Sendable {
     let sourceContexts: [SourceContextMetadata]?
     var turnOutcome: HistoryTurnOutcome?
     var clientMessageId: String?
+    var replyTo: MessageReplyTo?
 }
 
 struct HistoryTurnOutcome: Decodable, Sendable {
@@ -202,11 +321,24 @@ struct TimelineMessage: Equatable, Identifiable, Sendable {
     var mcpAppSurfaces: [ChatMcpAppSurface] = []
     var generatedMediaIds: [String] = []
     var agentReaction: AgentMessageReaction?
+    var transcriptEntryId: String?
+    var replyTo: MessageReplyTo?
     var clientMessageID: String?
     var timestampMs: Int64?
+    var isFailed = false
 
     var scrollID: String {
         clientMessageID ?? id
+    }
+
+    var canQuote: Bool {
+        guard !isPending, !isFailed, role == "user" || role == "assistant" else { return false }
+        if role == "assistant", !answerConfirmed {
+            return false
+        }
+        let hasEntry = transcriptEntryId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let hasClientID = clientMessageID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        return hasEntry || hasClientID
     }
 
     var isVisibleInTimeline: Bool {

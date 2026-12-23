@@ -1,6 +1,8 @@
 import {
+  formatQuotedMessageForLlm,
   parseUserTurnDocument,
   renderUserTurnDocument,
+  type ResolvedMessageReplyTo,
   type UserTurnDocument,
 } from '@xopcai/gateway-contract';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
@@ -104,6 +106,7 @@ function mergeSourceContextPayload(
   rawText: string,
   attachments: UserTurnAttachment[] | undefined,
   sourceContexts: readonly AgentSourceContext[] | undefined,
+  replyTo?: ResolvedMessageReplyTo,
 ): {
   promptText: string;
   attachments: UserTurnAttachment[];
@@ -124,8 +127,13 @@ function mergeSourceContextPayload(
       });
     }
   }
+  const withQuote = (text: string): string => {
+    if (!replyTo) return text;
+    const block = formatQuotedMessageForLlm(replyTo);
+    return text ? `${block}\n\n${text}` : block;
+  };
   if (relevant.length === 0) {
-    return { promptText: rawText, attachments: combinedAttachments };
+    return { promptText: withQuote(rawText), attachments: combinedAttachments };
   }
   const synthetic = injectSourceContextsIntoUserMessage(
     { role: 'user', content: rawText, timestamp: Date.now() },
@@ -138,7 +146,7 @@ function mergeSourceContextPayload(
       ? String((contentParts[0] as { text: string }).text)
       : rawText;
   return {
-    promptText,
+    promptText: withQuote(promptText),
     attachments: combinedAttachments,
     summaryMetadata: relevant.map(summarizeSourceContext),
   };
@@ -191,7 +199,7 @@ export async function* runExternalProjectTurn(
   }
   const document = parseUserTurnDocument(input.content);
   const content = document ? renderUserTurnDocument(document, () => null) : input.content;
-  const initialContextMerged = mergeSourceContextPayload(content, input.attachments, input.sourceContexts);
+  const initialContextMerged = mergeSourceContextPayload(content, input.attachments, input.sourceContexts, input.replyTo);
   if (!content.trim() && !initialContextMerged.attachments.length && !initialContextMerged.summaryMetadata?.length) {
     throw new Error(`Enter a task for ${driver.label}.`);
   }
@@ -284,10 +292,18 @@ export async function* runExternalProjectTurn(
   let fullText = '';
   let lastTextId: string | undefined;
   let bubbleStarted = false;
+  let attemptProducedOutput = false;
   let failure: string | undefined;
   let interrupted = false;
 
+  const mergeRestartPromptContent = (existing: string, incoming: string): string => {
+    if (!existing) return incoming;
+    if (!incoming) return existing;
+    return `${existing}\n\n${incoming}`;
+  };
+
   const startBubble = () => {
+    attemptProducedOutput = true;
     if (bubbleStarted) return;
     bubbleStarted = true;
     emit('message_start', { message: assistant([]) });
@@ -306,6 +322,7 @@ export async function* runExternalProjectTurn(
     const partial = thoughts.get(id) ?? '';
     const value = (final ?? partial).trim();
     if (value) {
+      attemptProducedOutput = true;
       const write = safePersist ? tryPersist : persist;
       write(`thinking:${id}`, assistant([{ type: 'thinking', thinking: value }], 'stop'));
     }
@@ -348,6 +365,7 @@ export async function* runExternalProjectTurn(
     if (final?.startsWith(partial)) appendText(id, final.slice(partial.length));
     const value = final || partial;
     if (value) {
+      attemptProducedOutput = true;
       const write = safePersist ? tryPersist : persist;
       write(`message:${id}`, assistant([{ type: 'text', text: value }], stopReason));
     }
@@ -546,7 +564,9 @@ export async function* runExternalProjectTurn(
         usage = event.usage;
         return;
       case 'turn_done':
-        if (event.status === 'interrupted') {
+        if (event.status === 'completed') {
+          attemptProducedOutput = true;
+        } else if (event.status === 'interrupted') {
           interrupted = true;
         } else if (event.status === 'failed') {
           failure = event.errorMessage || `${driver.label} did not complete the turn.`;
@@ -566,6 +586,7 @@ export async function* runExternalProjectTurn(
     promptContent: string;
     attachments: UserTurnAttachment[] | undefined;
     sourceContextsSummary?: ReturnType<typeof summarizeSourceContext>[];
+    replyTo?: ResolvedMessageReplyTo;
     clientMessageId?: string;
     userTurnDocument?: UserTurnDocument;
     onHandled?: () => void;
@@ -587,6 +608,7 @@ export async function* runExternalProjectTurn(
     displayContent: string;
     attachments?: UserTurnAttachment[];
     sourceContextsSummary?: ReturnType<typeof summarizeSourceContext>[];
+    replyTo?: ResolvedMessageReplyTo;
     clientMessageId?: string;
     userTurnDocument?: UserTurnDocument;
   }) => {
@@ -605,6 +627,7 @@ export async function* runExternalProjectTurn(
         ...(steer.clientMessageId ? { clientMessageId: steer.clientMessageId, steered: true } : { steered: true }),
         ...(steer.userTurnDocument ? { userTurnDocument: steer.userTurnDocument } : {}),
         ...(steer.sourceContextsSummary?.length ? { sourceContexts: steer.sourceContextsSummary } : {}),
+        ...(steer.replyTo ? { replyTo: steer.replyTo } : {}),
       },
     };
     if (userPersisted && !transcriptStale) {
@@ -622,7 +645,7 @@ export async function* runExternalProjectTurn(
     if (!acceptingSteers || signal.aborted) return false;
     const steerDoc = options?.userTurnDocument ?? parseUserTurnDocument(rawContent);
     const steerText = steerDoc ? renderUserTurnDocument(steerDoc, () => null) : rawContent;
-    const mergedSteer = mergeSourceContextPayload(steerText, options?.attachments, options?.sourceContexts);
+    const mergedSteer = mergeSourceContextPayload(steerText, options?.attachments, options?.sourceContexts, options?.replyTo);
     if (!steerText.trim() && !mergedSteer.attachments.length && !mergedSteer.summaryMetadata?.length) return false;
 
     if (steeringMode === 'native') {
@@ -665,6 +688,7 @@ export async function* runExternalProjectTurn(
         displayContent: steerText,
         attachments: options?.attachments,
         sourceContextsSummary: mergedSteer.summaryMetadata,
+        replyTo: options?.replyTo,
         clientMessageId: options?.clientMessageId,
         userTurnDocument: steerDoc ?? undefined,
       });
@@ -679,6 +703,7 @@ export async function* runExternalProjectTurn(
       promptContent: mergedSteer.promptText,
       attachments: mergedSteer.attachments,
       sourceContextsSummary: mergedSteer.summaryMetadata,
+      replyTo: options?.replyTo,
       clientMessageId: options?.clientMessageId,
       userTurnDocument: steerDoc ?? undefined,
       onHandled: options?.onHandled,
@@ -696,9 +721,11 @@ export async function* runExternalProjectTurn(
       const initialHandoffPrompt = !existingBinding
         ? resolveInitialExternalHandoffPrompt(conversationId)
         : undefined;
+      let handoffPromptDelivered = Boolean(existingBinding);
       const userMetadata = {
         ...(document ? { userTurnDocument: document } : {}),
         ...(initialContextMerged.summaryMetadata?.length ? { sourceContexts: initialContextMerged.summaryMetadata } : {}),
+        ...(input.replyTo ? { replyTo: input.replyTo } : {}),
       };
       const media = input.attachments?.filter(attachment => attachment.uri);
       const user = {
@@ -752,9 +779,7 @@ export async function* runExternalProjectTurn(
             cwd,
           });
           attachmentCleanups.push(preparedQueued.cleanup);
-          activeContent = activeContent
-            ? `${activeContent}\n\n${queuedSteer.promptContent}`
-            : queuedSteer.promptContent;
+          activeContent = mergeRestartPromptContent(activeContent, queuedSteer.promptContent);
           activeAttachments = [...activeAttachments, ...preparedQueued.attachments];
           activeClientMessageId = queuedSteer.clientMessageId;
         }
@@ -765,9 +790,10 @@ export async function* runExternalProjectTurn(
         currentAttemptAbort = attemptAbort;
         const attemptSignal = AbortSignal.any([signal, attemptAbort.signal]);
         let attemptFailure: string | undefined;
+        attemptProducedOutput = false;
 
         try {
-          const promptForAttempt = !existingBinding && initialHandoffPrompt && !isExternalLeadingSlashCommand(activeContent)
+          const promptForAttempt = !handoffPromptDelivered && initialHandoffPrompt && !isExternalLeadingSlashCommand(activeContent)
             ? `${initialHandoffPrompt}\n\n<current_user_request>\n${activeContent}\n</current_user_request>`
             : activeContent;
           await driver.runTurn({
@@ -824,6 +850,14 @@ export async function* runExternalProjectTurn(
         // attempt and immediately continue on the same native session with the steered prompt.
         if (!signal.aborted && pendingRestartSteers.length > 0) {
           const nextSteer = pendingRestartSteers.shift()!;
+          // When the aborted attempt never produced any runtime output (e.g. cancelled during
+          // startup/session-load or before the first response token), the external runtime may
+          // not have received or recorded `activeContent`. Carry it forward with the steer so
+          // neither the initial prompt nor an earlier consecutive steer is dropped.
+          const carryForwardActivePrompt = !attemptProducedOutput;
+          if (attemptProducedOutput && readExternalSessionBinding(identity)) {
+            handoffPromptDelivered = true;
+          }
           flushAllThinking(true);
           for (const id of [...messages.keys()]) finishMessage(id, undefined, 'aborted', true);
           for (const id of [...tools.keys()]) finishTool(id, undefined, true);
@@ -849,8 +883,12 @@ export async function* runExternalProjectTurn(
             cwd,
           });
           attachmentCleanups.push(preparedNext.cleanup);
-          activeContent = nextSteer.promptContent;
-          activeAttachments = preparedNext.attachments;
+          activeContent = carryForwardActivePrompt
+            ? mergeRestartPromptContent(activeContent, nextSteer.promptContent)
+            : nextSteer.promptContent;
+          activeAttachments = carryForwardActivePrompt
+            ? [...activeAttachments, ...preparedNext.attachments]
+            : preparedNext.attachments;
           activeClientMessageId = nextSteer.clientMessageId;
           continue;
         }

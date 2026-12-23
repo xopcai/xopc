@@ -25,8 +25,9 @@ import {
   XopcInputResult, XopcNextTurnSuggestion, XopcNextTurnSuggestionResponse,
   XopcSessionHandoffRequest, XopcSessionHandoffResponse, XopcSidebarTaskGroup,
   XopcSecretRequestView, XopcSecretSubmission, XopcSecretRequestsListResponse,
-  XopcSecretRequestResponseResult
+  XopcSecretRequestResponseResult, XopcMessageReplyToInput
 } from '../model/chat';
+import { toWireReplyTo } from '../common/swipeToReply';
 import { XopcProject, XopcProjectResult } from '../model/workspace';
 import {
   matchesSidebarFilter,
@@ -691,7 +692,10 @@ export class XopcChatRepository {
     item.attempted = true;
     await localSessionStore.updateQueued(item, scope);
     gatewaySession.assertConnection(revision);
-    const run = await this.send(id, item.text, item.id, item.transcriptId, item.attachments, item.refs, item.taskId, item);
+    const wireReplyTo = toWireReplyTo(item.replyTo);
+    const run = wireReplyTo
+      ? await this.send(id, item.text, item.id, item.transcriptId, item.attachments, item.refs, item.taskId, item, wireReplyTo)
+      : await this.send(id, item.text, item.id, item.transcriptId, item.attachments, item.refs, item.taskId, item);
     await localSessionStore.dequeue(item.id, scope);
     return run;
   }
@@ -718,17 +722,19 @@ export class XopcChatRepository {
     await localSessionStore.updateQueued(item, localSessionStore.scope());
   }
 
-  async send(id: string, content: string, clientMessageId: string, transcriptId?: string, attachments: XopcChatAttachment[] = [], refs: XopcContextRef[] = [], taskId: string = '', queued?: XopcQueuedInput): Promise<string> {
+  async send(id: string, content: string, clientMessageId: string, transcriptId?: string, attachments: XopcChatAttachment[] = [], refs: XopcContextRef[] = [], taskId: string = '', queued?: XopcQueuedInput, replyTo?: XopcMessageReplyToInput): Promise<string> {
     const scope = localSessionStore.scope();
     const connection = gatewaySession.connectionRevision();
     const draft = await this.draft(id);
     gatewaySession.assertConnection(connection);
     if ((taskId && draft) || (queued && !!draft !== !!queued.startsConversation)) throw new Error('SESSION_CHANGED');
+    const normalizedReplyTo = replyTo && (replyTo.messageId || replyTo.clientMessageId) ? replyTo : undefined;
     const input: XopcSessionInputContent = { content, attachments: attachments.length ? attachments.map((item: XopcChatAttachment): XopcInputAttachment => ({
       type: item.type, name: item.name, mimeType: item.mimeType, size: item.size, data: item.data,
       workspaceRelativePath: item.workspaceRelativePath, uri: item.uri, durationSeconds: item.duration
     })) : undefined,
-      contextRefs: refs.length ? refs.map((ref: XopcContextRef): XopcContextRef => ({ kind: ref.kind, sourceId: ref.sourceId, expectedVersion: ref.expectedVersion })) : undefined };
+      contextRefs: refs.length ? refs.map((ref: XopcContextRef): XopcContextRef => ({ kind: ref.kind, sourceId: ref.sourceId, expectedVersion: ref.expectedVersion })) : undefined,
+      replyTo: normalizedReplyTo };
     let body: XopcSessionCommand;
     const pending = await localSessionStore.readCommand(id, scope);
     gatewaySession.assertConnection(connection);

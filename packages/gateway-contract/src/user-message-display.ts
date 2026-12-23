@@ -1,3 +1,5 @@
+import { stripQuotedMessageEnvelope } from './message-reply.js';
+
 const ENVELOPE_TIMESTAMP_PREFIX_RE = /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}[^\]]*\]\s*/u;
 const USER_CONTEXT_TAGS = [
   'user-profile',
@@ -54,6 +56,7 @@ export function stripRuntimeUserMessageEnvelope(text: string): string {
   }
 
   remaining = stripSourceContextsEnvelope(remaining);
+  remaining = stripQuotedMessageEnvelope(remaining);
 
   const beforeUserContext = remaining;
   let removedUserContext = false;

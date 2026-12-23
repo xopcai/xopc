@@ -1,4 +1,4 @@
-import { AlertCircle, Check, Copy, CornerDownRight, GitBranch, Loader2, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertCircle, Check, Copy, CornerDownRight, CornerUpLeft, GitBranch, Loader2, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -32,6 +32,7 @@ export function UserMessageDeliveryAndActions({
   deleteRoundDisabled,
   onEditUserMessage,
   userMessageCanEdit,
+  onReplyMessage,
   onForkEditUserMessage,
   forkEditPreviousTurnId = null,
   isEditing = false,
@@ -50,6 +51,7 @@ export function UserMessageDeliveryAndActions({
   deleteRoundDisabled: boolean;
   onEditUserMessage?: (message: Message, messageIndex: number) => void;
   userMessageCanEdit: boolean;
+  onReplyMessage?: (message: Message) => void;
   onForkEditUserMessage?: (message: Message, previousTurnId: string | null) => Promise<void> | void;
   forkEditPreviousTurnId?: string | null;
   isEditing?: boolean;
@@ -267,6 +269,17 @@ export function UserMessageDeliveryAndActions({
               )}
             </button>
           )}
+          {onReplyMessage ? (
+            <button
+              type="button"
+              className={cn(userMessageFooterAction, 'size-8 px-0')}
+              onClick={() => onReplyMessage(message)}
+              title={chatLabels.messageReply}
+              aria-label={chatLabels.messageReply}
+            >
+              <CornerUpLeft className="size-3.5" strokeWidth={1.75} aria-hidden />
+            </button>
+          ) : null}
           <button
             type="button"
             className={cn(userMessageFooterAction, 'size-8 px-0')}

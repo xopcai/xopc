@@ -88,7 +88,9 @@ export async function receiveSessionCommand(service: GatewayService, conversatio
     const preparedInput = 'input' in command ? await service.prepareSessionCommandInput({
       conversationId, clientMessageId, delivery: command.kind === 'start' ? 'next' : command.delivery,
       interrupt: command.kind === 'append' ? command.interrupt : undefined,
+      expectedTranscriptId: command.kind === 'append' ? command.expectedTranscriptId : undefined,
       content: command.input.content, attachments: command.input.attachments, contextRefs: command.input.contextRefs,
+      replyTo: command.input.replyTo,
       sourceContexts: await prepareSourceContexts(),
       thinking: configuredThinking ?? (command.kind === 'start' ? command.creation.thinkingLevel : (await service.sessions.getAgentConfig(conversationId)).thinkingLevel),
       origin: command.origin.type === 'endpoint' ? { type: 'endpoint', endpointId: command.origin.endpointId } : command.origin,

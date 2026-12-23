@@ -57,10 +57,12 @@ protocol GatewayServing: Sendable {
         query: String,
         conversationID: String?
     ) async throws -> [ReferenceItem]
+    // swiftlint:disable:next function_parameter_count
     func sendMessage(
         _ text: String,
         attachments: [MessageAttachment],
         references: [ContextReference],
+        replyTo: MessageReplyToCommand?,
         to conversation: ConversationSelection,
         clientMessageID: String
     ) async throws -> SessionCommandResult
@@ -81,6 +83,23 @@ extension GatewayServing {
 
     func cachedHistory(conversationID _: String) async -> ConversationHistory? {
         nil
+    }
+
+    func sendMessage(
+        _ text: String,
+        attachments: [MessageAttachment],
+        references: [ContextReference],
+        to conversation: ConversationSelection,
+        clientMessageID: String
+    ) async throws -> SessionCommandResult {
+        try await sendMessage(
+            text,
+            attachments: attachments,
+            references: references,
+            replyTo: nil,
+            to: conversation,
+            clientMessageID: clientMessageID
+        )
     }
 
     func streamTaskResults(conversationID _: String) -> AsyncThrowingStream<RunStreamEvent, Error> {

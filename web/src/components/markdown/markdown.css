@@ -238,6 +238,12 @@ html.dark .markdown-code-copy-btn:hover {
   top: -1.25rem;
 }
 
+/* Side chat uses a floating corner pill + top fade instead of an opaque full-width header,
+ * so sticky code block headers would detach mid-viewport and collide with the corner pill. */
+.chat-messages[data-side-chat-scroll-viewport] .markdown-code-block-header {
+  position: static;
+}
+
 .markdown-body pre code {
   background: transparent;
   padding: 0;

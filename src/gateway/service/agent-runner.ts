@@ -2,6 +2,7 @@ import {
   readClarificationPresentation,
   type ClarificationResponseAction,
   type ClarificationSubmission,
+  type MessageReplyToInput,
   type SecretRequestView,
   type SecretSubmissionPayload,
 } from '@xopcai/gateway-contract';
@@ -228,7 +229,7 @@ export class GatewayAgentRunner {
           input.origin,
           input.attachments,
           input.thinking,
-          { inputReceivedAtMs: input.inputReceivedAtMs, inputIdentity: input.inputIdentity, runId: input.runId, taskRunId: input.taskRunId, sourceContexts: input.sourceContexts,
+          { inputReceivedAtMs: input.inputReceivedAtMs, inputIdentity: input.inputIdentity, runId: input.runId, taskRunId: input.taskRunId, sourceContexts: input.sourceContexts, replyTo: input.replyTo,
             ...(input.origin.type === 'channel' && input.origin.channel === 'voice' ? { presentation: 'voice' as const } : {}) },
         );
         let result: { status: string; summary: string } | undefined;
@@ -488,6 +489,7 @@ export class GatewayAgentRunner {
 
   updateSessionInput(conversationId: string, id: string, body: {
     version: number; content?: string; attachments?: UserTurnAttachment[]; contextRefs?: TurnContextRef[];
+    replyTo?: MessageReplyToInput | null;
     thinking?: string; position?: number;
   }) {
     return this.inputs.update(conversationId, id, body);

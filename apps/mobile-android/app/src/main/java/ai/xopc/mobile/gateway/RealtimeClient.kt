@@ -91,6 +91,8 @@ data class RunStreamUserMessage(
   val timestampMs: Long?,
   val steered: Boolean,
   val media: List<ConversationMedia> = emptyList(),
+  val transcriptEntryId: String? = null,
+  val replyTo: MessageReplyTo? = null,
 )
 
 data class RunStreamEvent(
@@ -119,6 +121,8 @@ data class RunStreamEvent(
       if (json == null) return null
       val metadata = json.optJSONObject("metadata")
       val clientMessageId = metadata?.optString("clientMessageId")?.takeIf(String::isNotBlank)
+      val transcriptEntryId = json.optString("transcriptEntryId").trim().takeIf(String::isNotEmpty)
+      val replyTo = ConversationRepository.parseMessageReplyTo(metadata?.optJSONObject("replyTo"))
       val steered = metadata?.optBoolean("steered", false) == true
       val timestampMs = (json.opt("timestamp") as? Number)?.toLong()
       val contentObj = json.opt("content")
@@ -148,6 +152,8 @@ data class RunStreamEvent(
         timestampMs = timestampMs,
         steered = steered,
         media = media,
+        transcriptEntryId = transcriptEntryId,
+        replyTo = replyTo,
       )
     }
 

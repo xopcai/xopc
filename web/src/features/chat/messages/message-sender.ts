@@ -512,6 +512,7 @@ export class MessageSender {
     contextRefs?: WireContextRef[],
     appContext?: AppContextEnvelope,
     submittedAt?: number,
+    replyTo?: import('@xopcai/gateway-contract').MessageReplyToInput,
   ): Promise<void> {
     if (this.isSending) throw new Error('A submission is already in progress');
     if (replaceTurnId && appContext) throw new Error('Application context requires a new input');
@@ -544,7 +545,7 @@ export class MessageSender {
       const claimStartedAt = performance.now();
       const origin = await waitForEndpointTurnClaim(controller.signal);
       markResponseSubmission(latency, 'endpointClaimMs', claimStartedAt);
-      const fingerprint = `${sessionInputFingerprint({ content, attachments: capped, thinking: thinkingLevel, contextRefs, appContext: capturedContext })}:${configVersion ?? ''}${replaceTurnId ? `:replace:${replaceTurnId}` : ''}`;
+      const fingerprint = `${sessionInputFingerprint({ content, attachments: capped, thinking: thinkingLevel, contextRefs, appContext: capturedContext })}:${configVersion ?? ''}${replyTo ? `:reply:${replyTo.messageId ?? ''}:${replyTo.clientMessageId ?? ''}` : ''}${replaceTurnId ? `:replace:${replaceTurnId}` : ''}`;
       let clientMessageId = claimSubmissionId(chatId, fingerprint);
       const pendingBrowserGrant = !taskId && !replaceTurnId
         ? useEmbeddedBrowserStore.getState().pendingGrants[chatId]
@@ -554,6 +555,7 @@ export class MessageSender {
         attachments: capped,
         contextRefs,
         appContext: capturedContext,
+        ...(replyTo ? { replyTo } : {}),
         ...(pendingBrowserGrant ? { browserGrantId: pendingBrowserGrant.grantId } : {}),
         interactionCapabilities: undefined as import('@xopcai/gateway-contract').InteractionCapabilities | undefined,
       };

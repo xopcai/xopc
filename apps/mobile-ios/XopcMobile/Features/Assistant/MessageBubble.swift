@@ -38,12 +38,17 @@ struct MessageBubble: View {
     var onReading: () -> Void = {}
     var onEditScheduleProposal: ((ChatScheduleProposalPresentation) -> Void)?
     var onAskInSideChat: ((String) -> Void)?
+    var onReply: ((TimelineMessage) -> Void)?
+    var onJumpToMessage: ((String) -> Void)?
+    var isHighlighted = false
+    var canSwipeToReply = true
     var canStopRun = false
     var isStoppingRun = false
     var onStopRun: (() -> Void)?
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var parentOpenURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var previewHeight: CGFloat = 184
     @ScaledMetric(relativeTo: .body) private var userPreviewHeight: CGFloat = 104
     @State private var copyHapticCount = 0
@@ -64,6 +69,7 @@ struct MessageBubble: View {
             || !message.taskReceipts.isEmpty || !message.productResults.isEmpty
             || !message.scheduleProposals.isEmpty || !message.a2uiSurfaces.isEmpty
             || !message.chatPreviews.isEmpty || !message.mcpAppSurfaces.isEmpty
+            || message.replyTo != nil
         {
             messageContent
         }
@@ -72,6 +78,9 @@ struct MessageBubble: View {
     private var messageContent: some View {
         VStack(alignment: message.role == "user" ? .trailing : .leading, spacing: 2) {
             VStack(alignment: .leading, spacing: 8) {
+                if let replyTo = message.replyTo {
+                    quotedMessageBlock(replyTo)
+                }
                 messageText
                 references
                 attachments
@@ -116,6 +125,15 @@ struct MessageBubble: View {
             .frame(width: bubbleWidth, alignment: .leading)
             .foregroundStyle(mobileTheme.foreground)
             .background(message.role == "user" ? mobileTheme.bubble : mobileTheme.assistantBubble)
+            .overlay {
+                RoundedRectangle(cornerRadius: mobileTheme.corner(message.role == "user" ? 18 : 20), style: .continuous)
+                    .fill(mobileTheme.action.opacity(isHighlighted ? (colorScheme == .dark ? 0.26 : 0.16) : 0))
+                    .allowsHitTesting(false)
+                    .animation(
+                        MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion),
+                        value: isHighlighted
+                    )
+            }
             .clipShape(.rect(cornerRadius: mobileTheme.corner(message.role == "user" ? 18 : 20)))
             .overlay(alignment: .topLeading) {
                 if let reaction = message.agentReaction, !message.isPending {
@@ -147,6 +165,11 @@ struct MessageBubble: View {
         .accessibilityIdentifier("chat-message-\(message.role)-\(message.id)")
         .sensoryFeedback(.success, trigger: copyHapticCount)
         .frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
+        .swipeToReply(
+            enabled: canSwipeToReply && onReply != nil && message.canQuote && !isSelectingText && !isDetailPresented && !isActionsPresented
+        ) {
+            onReply?(message)
+        }
         .onChange(of: isDetailPresented || isActionsPresented || isSelectingText) { _, presented in
             if presented {
                 onReading()
@@ -226,7 +249,14 @@ struct MessageBubble: View {
         let longest = message.text.split(separator: "\n").map { line in
             line.reduce(0.0) { $0 + ($1.isASCII ? 8.8 : 16) }
         }.max() ?? 0
-        return min(maximumWidth, max(44, ceil(longest) + 2 * ChatAppearance.bubbleHorizontalPadding + 2))
+        var computedWidth = ceil(longest) + 2 * ChatAppearance.bubbleHorizontalPadding + 2
+        if let replyTo = message.replyTo {
+            let quoteSummary = replyTo.preview.isEmpty ? (replyTo.mediaSummary ?? "") : replyTo.preview
+            let quoteUnits = quoteSummary.reduce(0.0) { $0 + ($1.isASCII ? 7.2 : 13.0) }
+            let quoteWidth = max(168, ceil(quoteUnits) + 2 * ChatAppearance.bubbleHorizontalPadding + 28)
+            computedWidth = max(computedWidth, quoteWidth)
+        }
+        return min(maximumWidth, max(44, computedWidth))
     }
 
     private func measuredAssistantBubbleWidth(for text: String) -> CGFloat? {
@@ -240,7 +270,7 @@ struct MessageBubble: View {
 
     private var hasMessageActions: Bool {
         (message.role == "assistant" && (!message.isPending || (canStopRun && onStopRun != nil)))
-            || (message.role == "user" && !message.text.isEmpty)
+            || (message.role == "user" && (!message.text.isEmpty || (onReply != nil && message.canQuote)))
     }
 
     @ViewBuilder
@@ -257,18 +287,32 @@ struct MessageBubble: View {
                 .accessibilityIdentifier("chat-stop-run-\(message.id)")
             }
             if !message.isPending {
+                if let onReply, message.canQuote {
+                    Button(AppLocalization.string("引用回复", locale: locale), systemImage: "arrowshape.turn.up.left") {
+                        onReply(message)
+                    }
+                    .accessibilityIdentifier("chat-reply-\(message.id)")
+                }
                 assistantMenuActions
             }
         }
-        if message.role == "user", !message.text.isEmpty {
-            Button("复制", systemImage: "doc.plaintext") {
-                UIPasteboard.general.string = message.text
-                copyHapticCount += 1
+        if message.role == "user" {
+            if let onReply, message.canQuote {
+                Button(AppLocalization.string("引用回复", locale: locale), systemImage: "arrowshape.turn.up.left") {
+                    onReply(message)
+                }
+                .accessibilityIdentifier("chat-reply-\(message.id)")
             }
-            .accessibilityIdentifier("chat-user-copy-\(message.id)")
-            if message.attachments.isEmpty, message.references.isEmpty {
-                Button("再次编辑", systemImage: "pencil") { onReuseUserText(message.text) }
-                    .accessibilityIdentifier("chat-user-reuse-\(message.id)")
+            if !message.text.isEmpty {
+                Button("复制", systemImage: "doc.plaintext") {
+                    UIPasteboard.general.string = message.text
+                    copyHapticCount += 1
+                }
+                .accessibilityIdentifier("chat-user-copy-\(message.id)")
+                if message.attachments.isEmpty, message.references.isEmpty {
+                    Button("再次编辑", systemImage: "pencil") { onReuseUserText(message.text) }
+                        .accessibilityIdentifier("chat-user-reuse-\(message.id)")
+                }
             }
         }
     }
@@ -319,7 +363,78 @@ struct MessageBubble: View {
     }
 
     private var isUserAudioBubble: Bool {
-        message.role == "user" && message.text.isEmpty && message.attachments.contains(where: \.isAudio)
+        message.role == "user" && message.text.isEmpty && message.replyTo == nil && message.attachments.contains(where: \.isAudio)
+    }
+
+    private func quotedAuthorLabel(for replyTo: MessageReplyTo) -> String {
+        let isChinese = locale.language.languageCode?.identifier == "zh"
+        if let trimmed = replyTo.authorName?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            return trimmed
+        }
+        return replyTo.role == "user" ? (isChinese ? "我" : "You") : (isChinese ? "助手" : "Assistant")
+    }
+
+    private func quotedPreviewText(for replyTo: MessageReplyTo) -> String {
+        let trimmed = replyTo.preview.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        if let media = replyTo.mediaSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !media.isEmpty {
+            return media
+        }
+        return AppLocalization.string(replyTo.unavailable == true ? "原消息不可用" : "原消息", locale: locale)
+    }
+
+    @ViewBuilder
+    private func quotedMessageBlock(_ replyTo: MessageReplyTo) -> some View {
+        let isUnavailable = replyTo.unavailable == true
+        let authorLabel = quotedAuthorLabel(for: replyTo)
+        let previewText = quotedPreviewText(for: replyTo)
+        let shape = RoundedRectangle(cornerRadius: mobileTheme.corner(10), style: .continuous)
+        let card = HStack(alignment: .top, spacing: 8) {
+            Capsule()
+                .fill(mobileTheme.action.opacity(isUnavailable ? 0.35 : 0.85))
+                .frame(width: 3)
+                .padding(.vertical, 2)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrowshape.turn.up.left.fill")
+                        .font(.caption2)
+                        .foregroundStyle(isUnavailable ? mobileTheme.secondary : mobileTheme.action)
+                        .accessibilityHidden(true)
+                    Text(authorLabel)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isUnavailable ? mobileTheme.secondary : mobileTheme.action)
+                        .lineLimit(1)
+                }
+                Text(previewText)
+                    .font(.caption)
+                    .foregroundStyle(mobileTheme.secondary)
+                    .italic(isUnavailable)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(mobileTheme.canvas.opacity(colorScheme == .dark ? 0.34 : 0.65), in: shape)
+
+        if !isUnavailable, let onJumpToMessage, !replyTo.messageId.isEmpty {
+            Button { onJumpToMessage(replyTo.messageId) } label: { card.contentShape(shape) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(authorLabel): \(previewText)")
+                .accessibilityHint(AppLocalization.string("跳转到被引用消息", locale: locale))
+                .accessibilityIdentifier("chat-reply-quote-\(message.id)")
+        } else {
+            card
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(authorLabel): \(previewText)")
+                .accessibilityIdentifier("chat-reply-quote-\(message.id)")
+        }
     }
 
     @ViewBuilder

@@ -67,6 +67,7 @@ import { coalesceThinkingDeltas } from '../chat-stream/thinking-delta-coalescer.
 import type { ChatStreamEvent } from '../chat-stream/protocol.js';
 import { MAX_CHAT_ATTACHMENTS } from '../chat-limits.js';
 import type { UserTurnAttachment } from '../user-turn-input.js';
+import type { ResolvedMessageReplyTo } from '@xopcai/gateway-contract';
 import type { AgentSourceContext } from '../../agent/source-context/types.js';
 import { describeActiveExecution, type ActiveExecution } from './active-execution.js';
 import { listTaskUpdateTriggers } from '../../storage/sqlite/session-input-repository.js';
@@ -86,6 +87,7 @@ export type RunGatewayAgentOptions = {
   runId?: string;
   taskRunId?: string;
   sourceContexts?: AgentSourceContext[];
+  replyTo?: ResolvedMessageReplyTo;
   presentation?: 'voice';
 };
 
@@ -492,6 +494,7 @@ export async function *runGatewayAgent(
                 content: externalTurnContent,
                 attachments: cappedAttachments,
                 sourceContexts: runOptions?.sourceContexts,
+                replyTo: runOptions?.replyTo,
                 hasAttachmentsOrContext: Boolean(runOptions?.sourceContexts?.some(context => context.kind !== 'device_context' && context.kind !== 'chat_schedule')),
                 runId,
                 clientMessageId: runOptions?.inputIdentity?.clientMessageId,
@@ -506,7 +509,7 @@ export async function *runGatewayAgent(
           cappedAttachments,
           thinking,
           {
-            signal: mergedSignal, runId, gatewayRunStartedMonotonic: runStartedMonotonic, sourceContexts: runOptions?.sourceContexts, presentation: runOptions?.presentation,
+            signal: mergedSignal, runId, gatewayRunStartedMonotonic: runStartedMonotonic, sourceContexts: runOptions?.sourceContexts, replyTo: runOptions?.replyTo, clientMessageId: runOptions?.inputIdentity?.clientMessageId, presentation: runOptions?.presentation,
             onDeferredAudio: (audio) => {
               const event: SessionAudioReadyEvent = { conversationId, runId, ...audio, createdAtMs: Date.now() };
               publishRealtime('sessions', 'session.audio_ready', event);

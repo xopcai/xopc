@@ -68,8 +68,10 @@ internal class ChatOutbox(
         .put("startsConversation", item.startsConversation).putOpt("taskId", input.taskId)
         .put("kind", if (input.taskId != null) "task" else "append").put("clientMessageId", input.clientMessageId).put("failed", item.failed).put("attempted", item.attempted)
         .put("localAttachments", ConversationRepository.attachmentsJson(input.attachments))
+        .apply { input.replyTo?.let { put("localReplyTo", ConversationRepository.replyToSnapshotJson(it)) } }
         .put("input", JSONObject().put("content", input.content)
-          .put("contextRefs", ConversationRepository.contextRefsJson(input.contextRefs))))
+          .put("contextRefs", ConversationRepository.contextRefsJson(input.contextRefs))
+          .apply { ConversationRepository.replyToWireJson(input.replyTo)?.let { put("replyTo", it) } }))
     }
     write(key(profile), rows.toString())
   }

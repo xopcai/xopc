@@ -195,7 +195,7 @@ export class XopcShareIntake {
       const shared = incoming.sharedText || '';
       const text = draft.text + (shared ? (draft.text ? '\n\n' : '') + shared : '');
       if (text.length > 20000) throw new Error('SHARE_TEXT_TOO_LONG');
-      draft = { text, files, refs: draft.refs, intakeReceipts: (draft.intakeReceipts ?? []).concat([receipt]) };
+      draft = { text, files, refs: draft.refs, intakeReceipts: (draft.intakeReceipts ?? []).concat([receipt]), replyTo: draft.replyTo };
       incoming.targetScope = scope; incoming.targetConversationId = conversationId;
       await this.persist();
       await this.drafts.save(scope, draft);

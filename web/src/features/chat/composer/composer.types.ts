@@ -1,6 +1,7 @@
 import type { MutableRefObject } from 'react';
 
 import type { Attachment } from '@/features/chat/attachments/attachment-utils';
+import type { ComposerReplyTarget } from '@/features/chat/reply/message-reply-utils';
 
 // ── Thinking level ──────────────────────────────────────────────────
 
@@ -49,6 +50,8 @@ export interface ComposerSendOptions {
   submittedAt?: number;
   /** Fired immediately before the optimistic user row is inserted into the message list. */
   onDispatched?: (receipt: ComposerDispatchReceipt) => void;
+  /** Optional message quote attached to this submission. */
+  replyTo?: ComposerReplyTarget | null;
 }
 
 /** Identifies the accepted target when sending first creates a conversation. */
@@ -74,6 +77,7 @@ export interface ComposerDraft {
   text: string;
   attachments: WireAttachment[];
   contextRefs: ComposerContextRef[];
+  replyTo?: ComposerReplyTarget | null;
 }
 
 // ── Editor reset options ────────────────────────────────────────────

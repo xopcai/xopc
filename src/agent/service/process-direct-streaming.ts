@@ -5,7 +5,13 @@ import { resolveAgentMainConversationId } from '../../routing/agent-session-key.
 import { resolveDefaultAgentId } from '../agent-scope.js';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
-import { parseAsyncHandleCompletionMessage, parseUserTurnDocument, renderUserTurnDocument } from '@xopcai/gateway-contract';
+import {
+  parseAsyncHandleCompletionMessage,
+  parseUserTurnDocument,
+  renderUserTurnDocument,
+  toDisplayMessageReplyTo,
+  type ResolvedMessageReplyTo,
+} from '@xopcai/gateway-contract';
 
 import { stripEnvelopeTimestampPrefix } from '../../channels/envelope-timestamp.js';
 import { isAsyncMediaChatChannel } from '../../media/async-chat-session.js';
@@ -136,6 +142,8 @@ export interface ProcessDirectStreamingInput {
   runId?: string;
   gatewayRunStartedMonotonic?: number;
   sourceContexts?: AgentSourceContext[];
+  replyTo?: ResolvedMessageReplyTo;
+  clientMessageId?: string;
   presentation?: 'voice';
   /** Delivers durable audio independently of the completed text run. */
   onDeferredAudio?: (audio: WebchatTtsResult) => void;
@@ -547,12 +555,14 @@ async function* runProcessDirectStreamingInner(
         { suppressMediaPromptUris },
       );
       if (signal?.aborted) return;
-      let userMessage: TranscriptUserMessage = userTurnDocument
+      let userMessage: TranscriptUserMessage = userTurnDocument || input.replyTo || input.clientMessageId
         ? {
             ...builtUserMessage,
             metadata: {
               ...((builtUserMessage as { metadata?: Record<string, unknown> }).metadata ?? {}),
-              userTurnDocument,
+              ...(input.clientMessageId ? { clientMessageId: input.clientMessageId } : {}),
+              ...(userTurnDocument ? { userTurnDocument } : {}),
+              ...(input.replyTo ? { replyTo: input.replyTo } : {}),
             },
           } as unknown as TranscriptUserMessage
         : builtUserMessage;
@@ -573,18 +583,21 @@ async function* runProcessDirectStreamingInner(
         } as unknown as TranscriptUserMessage;
       }
 
+      const displayReplyTo = input.replyTo ? toDisplayMessageReplyTo(input.replyTo) : undefined;
       if (channel === 'webchat' && !isInternalResume && !isTaskUpdate && !isUiSurfaceAction && !isAsyncHandleWakeup) {
         pushVisible({
           type: 'user_message',
           timestamp: userMessage.timestamp ?? Date.now(),
           content: readAgentMessageContent(userMessage),
           media: userMessage.media,
-          metadata: sourceContexts.length > 0 || userTurnDocument
+          metadata: sourceContexts.length > 0 || userTurnDocument || displayReplyTo || input.clientMessageId
             ? {
+                ...(input.clientMessageId ? { clientMessageId: input.clientMessageId } : {}),
                 ...(sourceContexts.length > 0
                   ? { sourceContexts: sourceContexts.map(summarizeSourceContext) }
                   : {}),
                 ...(userTurnDocument ? { userTurnDocument } : {}),
+                ...(displayReplyTo ? { replyTo: displayReplyTo } : {}),
               }
             : undefined,
         });
@@ -615,6 +628,7 @@ async function* runProcessDirectStreamingInner(
                 userMessage,
                 abortSignal: signal,
                 sourceContexts,
+                replyTo: input.replyTo,
                 presentation: input.presentation,
                 requireVisibleReply: isUiSurfaceAction || input.origin.type === 'endpoint'
                   || (input.origin.type === 'system' && input.origin.source === 'cli'),

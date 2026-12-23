@@ -2,7 +2,13 @@ import Foundation
 
 extension AssistantView {
     private var composerSnapshot: SavedComposerDraft {
-        SavedComposerDraft(text: draft, attachments: attachments, references: references, intakeReceipts: intakeReceipts)
+        SavedComposerDraft(
+            text: draft,
+            attachments: attachments,
+            references: references,
+            intakeReceipts: intakeReceipts,
+            replyTo: replyTo
+        )
     }
 
     func saveComposerDraft() {
@@ -30,10 +36,18 @@ extension AssistantView {
             composerDraftScope = next
             do {
                 let saved = try ComposerDraftStore().read(next)
-                draft = saved.text; attachments = saved.attachments; references = saved.references; intakeReceipts = saved.intakeReceipts
+                draft = saved.text
+                attachments = saved.attachments
+                references = saved.references
+                intakeReceipts = saved.intakeReceipts
+                replyTo = saved.replyTo
                 attachmentError = nil
             } catch {
-                draft = ""; attachments = []; references = []; intakeReceipts = []
+                draft = ""
+                attachments = []
+                references = []
+                intakeReceipts = []
+                replyTo = nil
                 attachmentError = error.localizedDescription
             }
         }

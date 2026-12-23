@@ -78,7 +78,7 @@ export function useChatTimelineScrollSync({
   const timelineDisplayOffset = Math.max(0, timelineLength - messages.length);
 
   const scrollToLocalMessageIndex = useCallback(
-    (localMessageIndex: number) => {
+    (localMessageIndex: number, onFinish?: () => void) => {
       const root = scrollRef.current;
       if (!root) return false;
       cancelActiveJump();
@@ -99,6 +99,7 @@ export function useChatTimelineScrollSync({
         const finish = () => {
           jumpingActiveRef.current = false;
           jumpCancelRef.current = null;
+          onFinish?.();
         };
         const alignMountedTarget = () => {
           if (cancelled) return;
@@ -140,6 +141,7 @@ export function useChatTimelineScrollSync({
         onFinish: () => {
           jumpingActiveRef.current = false;
           jumpCancelRef.current = null;
+          onFinish?.();
         },
       });
       return true;
@@ -323,5 +325,6 @@ export function useChatTimelineScrollSync({
     timelineLabels,
     handleChatScroll,
     handleTimelineSelect,
+    scrollToLocalMessageIndex,
   };
 }

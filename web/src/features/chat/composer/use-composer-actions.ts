@@ -8,6 +8,7 @@ import type {
   ComposerSendHandler,
   WireAttachment,
 } from '@/features/chat/composer/composer.types';
+import type { ComposerReplyTarget } from '@/features/chat/reply/message-reply-utils';
 import { commitAcceptedSend } from './commit-accepted-send';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { MAX_PENDING_FOLLOW_UPS } from '@/features/chat/follow-up/pending-follow-up.types';
@@ -25,6 +26,7 @@ function harvestDraft(opts: {
   getAttachmentCount: () => number;
   wireAttachmentsPayload: () => WireAttachment[];
   getContextRefs: () => ComposerContextRef[];
+  getReplyTo?: () => ComposerReplyTarget | null;
 }): ComposerDraft | null {
   if (opts.voiceActive) {
     opts.cancelVoiceInput();
@@ -36,10 +38,12 @@ function harvestDraft(opts: {
   if (!text.trim() && opts.getAttachmentCount() === 0 && contextRefs.length === 0) return null;
 
   const wirePayload = opts.wireAttachmentsPayload();
+  const replyTo = opts.getReplyTo?.() ?? null;
   return structuredClone({
     text,
     attachments: wirePayload,
     contextRefs,
+    ...(replyTo ? { replyTo } : {}),
   });
 }
 
@@ -60,11 +64,19 @@ export interface UseComposerActionsOptions {
   getAttachmentCount: () => number;
   wireAttachmentsPayload: () => WireAttachment[];
   getContextRefs: () => ComposerContextRef[];
+  getReplyTo?: () => ComposerReplyTarget | null;
   getThinkingLevel: () => string;
 
   onSend: ComposerSendHandler;
   onDispatched?: (receipt: ComposerDispatchReceipt, draft: ComposerDraft) => void;
-  onAddPendingFollowUp?: (text: string, attachments?: WireAttachment[], contextRefs?: ComposerContextRef[], interrupt?: boolean, delivery?: 'next' | 'steer') => void | Promise<void>;
+  onAddPendingFollowUp?: (
+    text: string,
+    attachments?: WireAttachment[],
+    contextRefs?: ComposerContextRef[],
+    interrupt?: boolean,
+    delivery?: 'next' | 'steer',
+    replyTo?: ComposerReplyTarget | null,
+  ) => void | Promise<void>;
   onCommitEditFollowUp: (
     id: string,
     text: string,
@@ -77,6 +89,7 @@ export interface UseComposerActionsOptions {
   resetEditor: () => void;
   clearAttachments: () => void;
   clearContextRefs: () => void;
+  clearReplyTo?: () => void;
   clearEditFollowUpRef: () => void;
   /** After a draft is committed (send, queue, interrupt); used for input history. */
   onUserTextCommitted?: (text: string, conversationId?: string) => void;
@@ -102,6 +115,7 @@ export function useComposerActions(options: UseComposerActionsOptions): UseCompo
     getAttachmentCount,
     wireAttachmentsPayload,
     getContextRefs,
+    getReplyTo,
     getThinkingLevel,
     onSend,
     onDispatched,
@@ -111,6 +125,7 @@ export function useComposerActions(options: UseComposerActionsOptions): UseCompo
     resetEditor,
     clearAttachments,
     clearContextRefs,
+    clearReplyTo,
     clearEditFollowUpRef,
     onUserTextCommitted,
   } = options;
@@ -120,6 +135,7 @@ export function useComposerActions(options: UseComposerActionsOptions): UseCompo
     getAttachmentCount,
     wireAttachmentsPayload,
     getContextRefs,
+    getReplyTo,
   };
   const followUpSubmissionRef = useRef(false);
 
@@ -159,7 +175,7 @@ export function useComposerActions(options: UseComposerActionsOptions): UseCompo
       draft.attachments.length > 0 ? draft.attachments : undefined,
       getThinkingLevel(),
       draft.contextRefs.length > 0 ? draft.contextRefs : undefined,
-      { submittedAt, onDispatched: (receipt) => onDispatched?.(receipt, draft) },
+      { submittedAt, replyTo: draft.replyTo ?? null, onDispatched: (receipt) => onDispatched?.(receipt, draft) },
     ];
     const result = onSend(...sendArgs);
     commitAcceptedSend(result, (conversationId) => {
@@ -181,6 +197,7 @@ export function useComposerActions(options: UseComposerActionsOptions): UseCompo
       resetEditor();
       clearAttachments();
       clearContextRefs();
+      clearReplyTo?.();
     });
   }, [
     runBusy, editingFollowUpId, onCommitEditFollowUp, clearEditFollowUpRef,
@@ -193,10 +210,12 @@ export function useComposerActions(options: UseComposerActionsOptions): UseCompo
     resetEditor,
     clearAttachments,
     clearContextRefs,
+    clearReplyTo,
     getTextValue,
     getAttachmentCount,
     wireAttachmentsPayload,
     getContextRefs,
+    getReplyTo,
   ]);
 
   const flushSteeringDraft = useCallback(async (
@@ -224,7 +243,7 @@ export function useComposerActions(options: UseComposerActionsOptions): UseCompo
     followUpSubmissionRef.current = true;
     try {
       await onAddPendingFollowUp(draft.text, draft.attachments.length ? draft.attachments : undefined,
-        draft.contextRefs.length ? draft.contextRefs : undefined, interrupt, delivery);
+        draft.contextRefs.length ? draft.contextRefs : undefined, interrupt, delivery, draft.replyTo ?? null);
       onUserTextCommitted?.(draft.text);
       const latest = latestOptions.current;
       if (latest.draftScope !== options.draftScope || latest.editingFollowUpId || latest.editingUserTurnId
@@ -234,6 +253,7 @@ export function useComposerActions(options: UseComposerActionsOptions): UseCompo
       resetEditor();
       clearAttachments();
       clearContextRefs();
+      clearReplyTo?.();
     } catch (error) {
       showComposerNotification('error', m.followUpQueueSubmitFailed, {
         message: error instanceof Error ? error.message : String(error),
@@ -258,10 +278,12 @@ export function useComposerActions(options: UseComposerActionsOptions): UseCompo
     resetEditor,
     clearAttachments,
     clearContextRefs,
+    clearReplyTo,
     getTextValue,
     getAttachmentCount,
     wireAttachmentsPayload,
     getContextRefs,
+    getReplyTo,
   ]);
 
   flushRef.current = () => { void flushSteeringDraft(false, 'steer'); };

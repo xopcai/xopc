@@ -22,6 +22,7 @@ export struct XopcChatMessageDetailSheet {
   @Event onCancelSchedule: (scheduleId: string) => void = (): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (): void => {};
   @Event onFillDraft: (text: string) => void = (): void => {};
+  @Event onJumpToMessage: (messageId: string) => void = (_messageId: string): void => {};
   @Event onClose: () => void = (): void => {};
 
   @Local contentReady: boolean = false;
@@ -88,6 +89,7 @@ export struct XopcChatMessageDetailSheet {
               onCancelSchedule: (scheduleId: string): void => { this.onCancelSchedule(scheduleId); },
               onNavigate: (route: XopcMobileRoute): void => { this.onNavigate(route); },
               onFillDraft: (text: string): void => { this.onFillDraft(text); },
+              onJumpToMessage: (messageId: string): void => { this.onJumpToMessage(messageId); },
             })
           }
         }.width('100%').padding({ left: 16, right: 16, top: 20, bottom: 32 }).alignItems(HorizontalAlign.Start)

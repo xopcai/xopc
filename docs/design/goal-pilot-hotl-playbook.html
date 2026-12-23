@@ -1,0 +1,2916 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-device="desktop">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>xopc · 目标副驾 (Goal Pilot) — Human-on-the-Loop 产品原型</title>
+  <style>
+    /* =========================================================================
+       xopc Design System v2 — Calm Intelligence
+       95% calm slate neutrals · Restrained accent blue · Real-product craft
+       ========================================================================= */
+    :root,
+    [data-theme="light"] {
+      --surface-base: #F2F4F7;
+      --surface-rail: #E9EDF3;
+      --surface-panel: #FFFFFF;
+      --surface-overlay: #FFFFFF;
+      --surface-grouped: #F7F9FC;
+      --surface-inset: #E8EDF4;
+      --surface-hover: #E6EBF2;
+      --surface-active: #DCE3EE;
+
+      --fg: #111827;
+      --fg-muted: #475569;
+      --fg-subtle: #64748B;
+      --fg-disabled: #94A3B8;
+
+      --edge: rgba(15, 23, 42, 0.08);
+      --edge-subtle: rgba(15, 23, 42, 0.05);
+      --edge-strong: rgba(15, 23, 42, 0.15);
+
+      --accent: #2F5EF6;
+      --accent-hover: #244FE0;
+      --accent-soft: #E8F0FF;
+      --accent-fg: #224FE0;
+      --on-accent: #FFFFFF;
+
+      --ok: #15803D;
+      --ok-soft: #DCFCE7;
+      --warn: #B45309;
+      --warn-soft: #FEF3C7;
+      --danger: #B91C1C;
+      --danger-soft: #FEE2E2;
+
+      --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-float: 0 12px 32px rgba(15, 23, 42, 0.09);
+      --paper-bg: #FCFBF7;
+      --paper-line: rgba(59, 130, 246, 0.13);
+      --paper-ink: #1E293B;
+      --phone-bezel: #181B22;
+    }
+
+    [data-theme="dark"] {
+      --surface-base: #14171C;
+      --surface-rail: #111318;
+      --surface-panel: #1B1F26;
+      --surface-overlay: #20252D;
+      --surface-grouped: #171B21;
+      --surface-inset: #242933;
+      --surface-hover: #262C37;
+      --surface-active: #323B4A;
+
+      --fg: #F4F6F8;
+      --fg-muted: #B8BEC8;
+      --fg-subtle: #8C95A6;
+      --fg-disabled: #626B78;
+
+      --edge: rgba(255, 255, 255, 0.09);
+      --edge-subtle: rgba(255, 255, 255, 0.06);
+      --edge-strong: rgba(255, 255, 255, 0.17);
+
+      --accent: #6F91FF;
+      --accent-hover: #86A3FF;
+      --accent-soft: #1E2A48;
+      --accent-fg: #A8BCFF;
+      --on-accent: #0E1320;
+
+      --ok: #4ADE80;
+      --ok-soft: rgba(74, 222, 128, 0.13);
+      --warn: #FBBF24;
+      --warn-soft: rgba(251, 191, 36, 0.14);
+      --danger: #F87171;
+      --danger-soft: rgba(248, 113, 113, 0.14);
+
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+      --shadow-float: 0 14px 36px rgba(0, 0, 0, 0.45);
+      --paper-bg: #23221F;
+      --paper-line: rgba(148, 163, 184, 0.13);
+      --paper-ink: #E2E8F0;
+      --phone-bezel: #0B0D11;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--surface-base);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Noto Sans SC", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, textarea { font-family: inherit; color: inherit; }
+    button { cursor: pointer; border: none; background: none; }
+
+    /* =========================================================================
+       Outer Prototype Chrome (Ultra-clean, keeps 92%+ area for real product)
+       ========================================================================= */
+    .shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    .proto-bar {
+      height: 46px;
+      padding: 0 16px;
+      background: var(--surface-rail);
+      border-bottom: 1px solid var(--edge);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+    .brand-logo {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: var(--fg);
+      color: var(--surface-panel);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    .brand-name {
+      font-size: 13.5px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+    }
+    .brand-sub {
+      font-size: 11.5px;
+      color: var(--fg-subtle);
+      white-space: nowrap;
+    }
+
+    .scene-pills {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      background: var(--surface-panel);
+      padding: 3px;
+      border-radius: 10px;
+      border: 1px solid var(--edge-subtle);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .scene-pills::-webkit-scrollbar { display: none; }
+
+    .scene-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--fg-muted);
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .scene-pill:hover { background: var(--surface-hover); color: var(--fg); }
+    .scene-pill.active {
+      background: var(--surface-inset);
+      color: var(--fg);
+      font-weight: 600;
+    }
+    .scene-idx {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--fg-subtle);
+    }
+    .scene-pill.active .scene-idx { color: var(--accent-fg); }
+
+    .bar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .segmented {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 9px;
+      background: var(--surface-panel);
+      border: 1px solid var(--edge-subtle);
+    }
+    .seg-btn {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--fg-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .seg-btn.active {
+      background: var(--surface-inset);
+      color: var(--fg);
+      font-weight: 600;
+    }
+
+    .quiet-btn {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--fg-muted);
+      background: var(--surface-panel);
+      border: 1px solid var(--edge-subtle);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .quiet-btn:hover { background: var(--surface-hover); color: var(--fg); }
+
+    /* Subtle collapsible context strip */
+    .context-strip {
+      padding: 7px 18px;
+      background: var(--surface-panel);
+      border-bottom: 1px solid var(--edge-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--fg-muted);
+      flex-shrink: 0;
+    }
+    .context-strip strong { color: var(--fg); font-weight: 600; }
+    .context-tags { display: flex; gap: 6px; flex-shrink: 0; }
+    .context-tag {
+      font-size: 11px;
+      color: var(--fg-subtle);
+      background: var(--surface-grouped);
+      padding: 1px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--edge-subtle);
+    }
+
+    /* =========================================================================
+       Stage Container (Desktop App OR Mobile Companion Frame)
+       ========================================================================= */
+    .stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* Desktop Product Layout: Slim App Rail + Living Cockpit + Chief-of-Staff Stream */
+    .product-frame {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 56px minmax(0, 1.32fr) minmax(360px, 0.88fr);
+      background: var(--surface-base);
+      overflow: hidden;
+      transition: all 220ms ease;
+    }
+
+    /* Slim xopc Navigation Rail */
+    .app-rail {
+      background: var(--surface-rail);
+      border-right: 1px solid var(--edge-subtle);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 12px 0;
+      gap: 6px;
+    }
+    .rail-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      display: grid;
+      place-items: center;
+      color: var(--fg-muted);
+      position: relative;
+      font-size: 15px;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .rail-btn:hover { background: var(--surface-hover); color: var(--fg); }
+    .rail-btn.active {
+      background: var(--surface-panel);
+      color: var(--fg);
+      box-shadow: var(--shadow-card);
+    }
+    .rail-badge {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      min-width: 14px;
+      height: 14px;
+      padding: 0 3px;
+      border-radius: 999px;
+      background: var(--warn);
+      color: #fff;
+      font-size: 9.5px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+    }
+    .rail-spacer { flex: 1; }
+
+    /* Center: Living Goal Cockpit */
+    .cockpit {
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px 24px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .cockpit-top {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .date-kicker {
+      font-size: 11.5px;
+      font-weight: 550;
+      color: var(--fg-subtle);
+      margin-bottom: 2px;
+    }
+    .page-h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+    .calm-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--fg-muted);
+      background: var(--surface-panel);
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--edge-subtle);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--ok);
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .dot.warn { background: var(--warn); }
+    .dot.accent { background: var(--accent); }
+    .dot.muted { background: var(--fg-disabled); }
+
+    /* External World Connectors — Quiet ambient strip */
+    .connectors-strip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .conn-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      color: var(--fg-muted);
+      background: var(--surface-panel);
+      border: 1px solid var(--edge-subtle);
+      transition: all 150ms ease;
+    }
+    .conn-chip.fresh {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      border-color: transparent;
+    }
+
+    /* Section Header */
+    .sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .sec-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--fg-subtle);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      letter-spacing: 0.01em;
+    }
+    .sec-count {
+      font-size: 11px;
+      font-weight: 650;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--warn-soft);
+      color: var(--warn);
+    }
+    .sec-count.quiet {
+      background: var(--surface-inset);
+      color: var(--fg-subtle);
+    }
+    .sec-hint {
+      font-size: 11.5px;
+      color: var(--fg-subtle);
+    }
+
+    /* Exception Inbox Cards (T3 Code inspired zero-noise triage) */
+    .inbox-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .inbox-empty {
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: var(--surface-panel);
+      border: 1px solid var(--edge-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--fg-muted);
+    }
+
+    .inbox-card {
+      background: var(--surface-panel);
+      border-radius: 15px;
+      border: 1px solid var(--edge);
+      box-shadow: var(--shadow-card);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      position: relative;
+      overflow: hidden;
+    }
+    .inbox-card::before {
+      content: "";
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      width: 3px;
+      background: var(--warn);
+    }
+    .inbox-card.resolved::before { background: var(--ok); }
+    .inbox-card.resolved { opacity: 0.72; }
+
+    .inbox-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--warn);
+    }
+    .inbox-card.resolved .inbox-meta { color: var(--ok); }
+
+    .inbox-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--fg);
+      line-height: 1.4;
+    }
+    .inbox-body {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--fg-muted);
+    }
+    .inbox-proof {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: var(--surface-grouped);
+      font-size: 11.5px;
+      color: var(--fg-subtle);
+    }
+
+    .btn-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .btn-primary {
+      height: 32px;
+      padding: 0 13px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      font-weight: 550;
+      background: var(--accent);
+      color: var(--on-accent);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 140ms ease;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+
+    .btn-secondary {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      font-weight: 500;
+      background: var(--surface-grouped);
+      color: var(--fg);
+      border: 1px solid var(--edge);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .btn-secondary:hover { background: var(--surface-hover); }
+
+    .btn-text {
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--fg-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .btn-text:hover { background: var(--surface-hover); color: var(--fg); }
+
+    /* Stage Goal Cards (Parent Threads with Folded Children + Checkpoints) */
+    .goals-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .goal-card {
+      background: var(--surface-panel);
+      border-radius: 16px;
+      border: 1px solid var(--edge-subtle);
+      padding: 15px 17px;
+      box-shadow: var(--shadow-card);
+      transition: border-color 150ms ease, box-shadow 150ms ease;
+      cursor: pointer;
+    }
+    .goal-card:hover { border-color: var(--edge-strong); }
+    .goal-card.selected {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent), var(--shadow-card);
+    }
+    .goal-card.flash { animation: cardFlash 1s ease; }
+    @keyframes cardFlash {
+      0% { background: var(--accent-soft); }
+      100% { background: var(--surface-panel); }
+    }
+
+    .goal-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 6px;
+    }
+    .goal-title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .goal-name {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .pill {
+      font-size: 11px;
+      font-weight: 550;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--surface-grouped);
+      color: var(--fg-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .pill.run { background: var(--accent-soft); color: var(--accent-fg); }
+    .pill.ok { background: var(--ok-soft); color: var(--ok); }
+    .pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+    .goal-summary {
+      margin: 0 0 10px;
+      font-size: 12.5px;
+      color: var(--fg-muted);
+    }
+
+    /* Folded Child Threads + Notebook Convergence Bracket */
+    .thread-box {
+      display: flex;
+      align-items: stretch;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--surface-grouped);
+      margin-bottom: 10px;
+    }
+    .child-list {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .child-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+    .child-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .child-icon {
+      width: 15px;
+      height: 15px;
+      border-radius: 999px;
+      display: inline-grid;
+      place-items: center;
+      font-size: 9.5px;
+      flex-shrink: 0;
+      background: var(--surface-inset);
+      color: var(--fg-muted);
+    }
+    .child-icon.ok { background: var(--ok-soft); color: var(--ok); }
+    .child-icon.run { background: var(--accent-soft); color: var(--accent-fg); }
+    .child-icon.q { background: var(--warn-soft); color: var(--warn); }
+
+    .child-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .child-tag {
+      font-size: 11px;
+      color: var(--fg-subtle);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .merge-col {
+      border-left: 2px solid var(--edge-strong);
+      padding-left: 11px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      max-width: 185px;
+      flex-shrink: 0;
+    }
+    .merge-kicker {
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--fg-subtle);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .merge-val {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--fg);
+      margin-top: 1px;
+    }
+
+    .goal-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-top: 9px;
+      border-top: 1px solid var(--edge-subtle);
+    }
+    .guardrails {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .guard-chip {
+      font-size: 11px;
+      color: var(--fg-muted);
+      background: var(--surface-grouped);
+      border: 1px solid var(--edge-subtle);
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+    .guard-chip.new {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      border-color: transparent;
+    }
+
+    .foot-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--fg-subtle);
+    }
+    .checkpoint-btn {
+      font-size: 11px;
+      color: var(--fg-subtle);
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--surface-grouped);
+      border: 1px solid var(--edge-subtle);
+    }
+    .checkpoint-btn:hover { color: var(--fg); background: var(--surface-hover); }
+
+    /* =========================================================================
+       Interactive Evidence Drawer:
+       - Orca Design Mode (Click UI elements -> attach DOM+CSS+Crop to prompt)
+       - Orca Diff Annotations (Click lines -> batch comments -> revise)
+       - Orca Parallel Race (Compare 2 agent runs -> pick winner)
+       - T3 Code Folded Child Threads + Checkpoints
+       ========================================================================= */
+    .drawer {
+      margin-top: 12px;
+      padding: 13px;
+      border-radius: 13px;
+      background: var(--surface-grouped);
+      border: 1px solid var(--edge);
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      cursor: default;
+    }
+
+    .drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .drawer-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .design-toggle {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      font-weight: 550;
+      background: var(--surface-panel);
+      border: 1px solid var(--edge);
+      color: var(--fg-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .design-toggle.on {
+      background: var(--accent);
+      color: var(--on-accent);
+      border-color: transparent;
+    }
+
+    /* Interactive Mini Browser for Orca Design Mode */
+    .browser-stage {
+      background: var(--surface-panel);
+      border: 1px solid var(--edge);
+      border-radius: 11px;
+      overflow: hidden;
+    }
+    .browser-chrome {
+      height: 28px;
+      padding: 0 10px;
+      background: var(--surface-inset);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--fg-subtle);
+    }
+    .browser-canvas {
+      padding: 12px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      position: relative;
+    }
+    .browser-canvas.design-active .inspectable {
+      outline: 1.5px dashed var(--accent);
+      outline-offset: 2px;
+      cursor: crosshair;
+    }
+    .browser-canvas.design-active .inspectable:hover {
+      background: var(--accent-soft);
+    }
+    .mock-block {
+      border-radius: 8px;
+      border: 1px solid var(--edge);
+      background: var(--surface-grouped);
+      padding: 9px 10px;
+      font-size: 11.5px;
+      transition: all 140ms ease;
+    }
+    .mock-block-title {
+      font-weight: 600;
+      font-size: 11.5px;
+      margin-bottom: 4px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    /* Orca Parallel Race Cards */
+    .race-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .race-card {
+      background: var(--surface-panel);
+      border: 1px solid var(--edge);
+      border-radius: 11px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .race-card.winner {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+
+    /* Orca Inline Diff Annotations */
+    .diff-box {
+      background: var(--surface-panel);
+      border: 1px solid var(--edge);
+      border-radius: 11px;
+      overflow: hidden;
+    }
+    .diff-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px;
+      cursor: pointer;
+      border-bottom: 1px solid var(--edge-subtle);
+      transition: background 120ms ease;
+    }
+    .diff-line:last-child { border-bottom: none; }
+    .diff-line:hover { background: var(--surface-hover); }
+    .diff-line.del { color: var(--danger); background: var(--danger-soft); }
+    .diff-line.add { color: var(--ok); background: var(--ok-soft); }
+    .diff-line-note {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      white-space: nowrap;
+    }
+    .anno-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      background: var(--surface-inset);
+      font-size: 11.5px;
+    }
+
+    /* =========================================================================
+       Right Pane: Chief-of-Staff Single Stream + Steer/Queue + Multimodal
+       ========================================================================= */
+    .assistant-pane {
+      background: var(--surface-panel);
+      border-left: 1px solid var(--edge);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .assistant-top {
+      padding: 12px 15px;
+      border-bottom: 1px solid var(--edge-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .assistant-id {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+    .orb {
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      display: grid;
+      place-items: center;
+      font-size: 13px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .assistant-title { font-size: 13.5px; font-weight: 600; line-height: 1.25; }
+    .assistant-sub { font-size: 11px; color: var(--fg-subtle); }
+
+    .scope-chip {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 550;
+      background: var(--surface-grouped);
+      border: 1px solid var(--edge);
+      color: var(--fg-muted);
+      white-space: nowrap;
+    }
+    .scope-chip.locked {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      border-color: transparent;
+    }
+
+    .chat-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+    }
+
+    .msg { display: flex; flex-direction: column; gap: 5px; }
+    .msg.user { align-items: flex-end; }
+    .msg.agent { align-items: flex-start; }
+
+    .msg-head {
+      font-size: 11px;
+      color: var(--fg-subtle);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .mode-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+
+    .bubble {
+      max-width: 92%;
+      padding: 9px 12px;
+      border-radius: 13px;
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    .msg.user .bubble {
+      background: var(--surface-inset);
+      border-bottom-right-radius: 4px;
+    }
+    .msg.agent .bubble {
+      width: 100%;
+      max-width: 100%;
+      background: var(--surface-grouped);
+      border: 1px solid var(--edge-subtle);
+      border-bottom-left-radius: 4px;
+    }
+
+    /* Handwritten Notebook Attachment */
+    .notebook-card {
+      width: 244px;
+      border-radius: 12px;
+      background: var(--paper-bg);
+      border: 1px solid var(--edge-strong);
+      padding: 10px 12px;
+      background-image: repeating-linear-gradient(
+        to bottom,
+        transparent,
+        transparent 18px,
+        var(--paper-line) 18px,
+        var(--paper-line) 19px
+      );
+      color: var(--paper-ink);
+      font-size: 11px;
+      line-height: 19px;
+      box-shadow: var(--shadow-card);
+    }
+    .nb-grid {
+      display: grid;
+      grid-template-columns: 1.3fr 0.7fr;
+      gap: 6px;
+      align-items: center;
+    }
+    .nb-bracket {
+      border-left: 1.5px solid var(--paper-ink);
+      padding-left: 6px;
+      font-size: 10.5px;
+      line-height: 14px;
+      opacity: 0.85;
+    }
+
+    /* Inline A2UI Summary Rows */
+    .a2ui-list {
+      margin-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .a2ui-item {
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: var(--surface-panel);
+      border: 1px solid var(--edge-subtle);
+      font-size: 12px;
+    }
+    .a2ui-item strong { display: block; font-weight: 600; color: var(--fg); }
+    .a2ui-item span { font-size: 11.5px; color: var(--fg-muted); }
+
+    /* T3 Code Queued Follow-ups Strip (Separate from history!) */
+    .queue-tray {
+      padding: 8px 14px;
+      background: var(--surface-grouped);
+      border-top: 1px solid var(--edge-subtle);
+      display: none;
+      flex-direction: column;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .queue-tray.has-items { display: flex; }
+    .queue-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 9px;
+      border-radius: 8px;
+      background: var(--surface-panel);
+      border: 1px solid var(--edge);
+      font-size: 12px;
+    }
+
+    /* Quick Action Chips */
+    .quick-strip {
+      padding: 8px 14px;
+      background: var(--surface-grouped);
+      border-top: 1px solid var(--edge-subtle);
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+    }
+    .quick-strip::-webkit-scrollbar { display: none; }
+    .quick-chip {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      background: var(--surface-panel);
+      border: 1px solid var(--edge);
+      color: var(--fg);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .quick-chip:hover {
+      border-color: var(--accent);
+      color: var(--accent-fg);
+      background: var(--accent-soft);
+    }
+
+    /* Composer with Attached Multimodal Chip + Steer/Queue Toggle */
+    .composer-area {
+      padding: 10px 14px 13px;
+      border-top: 1px solid var(--edge-subtle);
+      background: var(--surface-panel);
+      flex-shrink: 0;
+    }
+
+    .attached-chip-row {
+      display: none;
+      margin-bottom: 7px;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .attached-chip-row.has-chips { display: flex; }
+    .attached-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      font-weight: 500;
+    }
+
+    .composer-card {
+      background: var(--surface-grouped);
+      border: 1px solid var(--edge);
+      border-radius: 13px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .composer-card:focus-within { border-color: var(--accent); }
+
+    .composer-textarea {
+      width: 100%;
+      border: none;
+      outline: none;
+      background: transparent;
+      resize: none;
+      min-height: 36px;
+      max-height: 88px;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .composer-textarea::placeholder { color: var(--fg-subtle); }
+
+    .composer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .composer-left {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .c-btn {
+      height: 27px;
+      padding: 0 8px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      color: var(--fg-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .c-btn:hover { background: var(--surface-hover); color: var(--fg); }
+    .c-btn.live { background: var(--accent-soft); color: var(--accent-fg); }
+
+    .composer-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .steer-switch {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--surface-inset);
+      font-size: 11px;
+    }
+    .steer-opt {
+      padding: 2px 7px;
+      border-radius: 6px;
+      color: var(--fg-muted);
+      font-weight: 500;
+    }
+    .steer-opt.active {
+      background: var(--surface-panel);
+      color: var(--fg);
+      font-weight: 600;
+      box-shadow: var(--shadow-card);
+    }
+
+    .send-btn {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--accent);
+      color: var(--on-accent);
+    }
+    .send-btn:hover { background: var(--accent-hover); }
+
+    /* =========================================================================
+       Mobile Companion Mode (Real Thumb-First UX, NOT squished desktop!)
+       ========================================================================= */
+    .mobile-tabs { display: none; }
+
+    [data-device="mobile"] .stage {
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+      background: var(--surface-base);
+    }
+
+    [data-device="mobile"] .product-frame {
+      flex: none;
+      width: 392px;
+      height: min(790px, calc(100vh - 108px));
+      border-radius: 40px;
+      border: 9px solid var(--phone-bezel);
+      box-shadow: var(--shadow-float);
+      grid-template-columns: 1fr;
+      grid-template-rows: 1fr 60px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    [data-device="mobile"] .app-rail { display: none; }
+    [data-device="mobile"] .cockpit {
+      padding: 16px 14px 20px;
+      gap: 14px;
+    }
+    [data-device="mobile"] .page-h1 { font-size: 17px; }
+    [data-device="mobile"] .thread-box { flex-direction: column; gap: 8px; }
+    [data-device="mobile"] .merge-col {
+      border-left: none;
+      border-top: 1px solid var(--edge);
+      padding-left: 0;
+      padding-top: 7px;
+      max-width: none;
+    }
+    [data-device="mobile"] .race-grid,
+    [data-device="mobile"] .browser-canvas { grid-template-columns: 1fr; }
+
+    [data-device="mobile"] .assistant-pane {
+      border-left: none;
+      display: none;
+    }
+    [data-device="mobile"][data-mtab="inbox"] .cockpit .goals-section { display: none; }
+    [data-device="mobile"][data-mtab="goals"] .cockpit .inbox-section { display: none; }
+    [data-device="mobile"][data-mtab="chat"] .cockpit { display: none; }
+    [data-device="mobile"][data-mtab="chat"] .assistant-pane { display: flex; }
+
+    [data-device="mobile"] .mobile-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      background: var(--surface-panel);
+      border-top: 1px solid var(--edge);
+      padding: 6px 8px 10px;
+      align-items: center;
+    }
+    .mtab-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--fg-muted);
+      position: relative;
+      height: 44px;
+      border-radius: 10px;
+    }
+    .mtab-btn.active { color: var(--accent-fg); font-weight: 600; }
+    .mtab-icon { font-size: 16px; line-height: 1; }
+    .mtab-badge {
+      position: absolute;
+      top: 4px;
+      right: calc(50% - 18px);
+      min-width: 15px;
+      height: 15px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--warn);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+    }
+
+    /* Native narrow screen auto mobile layout */
+    @media (max-width: 860px) {
+      .brand-sub, .context-tags, #deviceToggle { display: none; }
+      .product-frame {
+        grid-template-columns: 1fr !important;
+        grid-template-rows: 1fr 60px !important;
+        width: 100% !important;
+        height: 100% !important;
+        border: none !important;
+        border-radius: 0 !important;
+      }
+      .app-rail { display: none !important; }
+      .mobile-tabs {
+        display: grid !important;
+        grid-template-columns: repeat(3, 1fr);
+        background: var(--surface-panel);
+        border-top: 1px solid var(--edge);
+        padding: 6px 8px env(safe-area-inset-bottom, 8px);
+      }
+      .assistant-pane { border-left: none; }
+      html[data-mtab="inbox"] .cockpit .goals-section { display: none; }
+      html[data-mtab="goals"] .cockpit .inbox-section { display: none; }
+      html[data-mtab="inbox"] .assistant-pane,
+      html[data-mtab="goals"] .assistant-pane { display: none; }
+      html[data-mtab="chat"] .cockpit { display: none; }
+      html[data-mtab="chat"] .assistant-pane { display: flex; }
+    }
+
+    /* Modal (Fixed responsive size per xopc AGENTS.md modal sizing spec) */
+    .modal-mask {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      display: none;
+      place-items: center;
+      z-index: 60;
+      padding: 18px;
+    }
+    .modal-mask.open { display: grid; }
+    .modal-box {
+      width: min(620px, 100%);
+      height: min(560px, 86vh);
+      background: var(--surface-overlay);
+      border: 1px solid var(--edge);
+      border-radius: 18px;
+      box-shadow: var(--shadow-float);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .modal-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--edge-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .modal-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .modal-foot {
+      padding: 12px 18px;
+      border-top: 1px solid var(--edge-subtle);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .report-sec {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--surface-grouped);
+      border: 1px solid var(--edge-subtle);
+    }
+    .report-sec h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+    .report-sec ul { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--fg-muted); }
+    .report-sec li { margin-bottom: 4px; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%) translateY(14px);
+      background: var(--fg);
+      color: var(--surface-panel);
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 200ms ease;
+      z-index: 80;
+      white-space: nowrap;
+      max-width: 90vw;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- Minimal Playbook Bar -->
+    <header class="proto-bar">
+      <div class="brand">
+        <div class="brand-logo">x</div>
+        <span class="brand-name">xopc</span>
+        <span class="brand-sub">目标副驾 · HOTL 原型</span>
+      </div>
+
+      <nav class="scene-pills" id="sceneTabs" aria-label="演示剧场">
+        <button class="scene-pill active" data-scene="0"><span class="scene-idx">01</span>拍笔记开盘</button>
+        <button class="scene-pill" data-scene="1"><span class="scene-idx">02</span>红线待拍板</button>
+        <button class="scene-pill" data-scene="2"><span class="scene-idx">03</span>指哪改哪 & 赛马</button>
+        <button class="scene-pill" data-scene="3"><span class="scene-idx">04</span>外部连接回流</button>
+        <button class="scene-pill" data-scene="4"><span class="scene-idx">05</span>收口与周报</button>
+      </nav>
+
+      <div class="bar-right">
+        <div class="segmented" id="deviceToggle" aria-label="切换端形态">
+          <button class="seg-btn active" data-dev="desktop">桌面端</button>
+          <button class="seg-btn" data-dev="mobile">移动端</button>
+        </div>
+        <button class="quiet-btn" id="reportBtn">✦ 周报</button>
+        <button class="quiet-btn" id="themeBtn">◐ 深色</button>
+      </div>
+    </header>
+
+    <!-- One-line Scenario Context -->
+    <div class="context-strip">
+      <div id="sceneSummary"></div>
+      <div class="context-tags" id="sceneTags"></div>
+    </div>
+
+    <!-- Real Product Stage -->
+    <div class="stage">
+      <div class="product-frame">
+        <!-- Slim xopc App Rail (Desktop) -->
+        <aside class="app-rail" aria-label="主导航">
+          <button class="rail-btn active" title="目标副驾 · 本阶段焦点">
+            ◎
+            <span class="rail-badge" id="railBadge" style="display:none;">0</span>
+          </button>
+          <button class="rail-btn" title="全部对话" onclick="showToast('其它独立会话的产出已自动归集到当前目标线')">◫</button>
+          <button class="rail-btn" title="外部连接器" onclick="showToast('已连接 GitHub · Eval · 美团 MCP · Browser-Use · 钉钉/邮件')">⌘</button>
+          <button class="rail-btn" title="周报与知识沉淀" id="railReportBtn">✎</button>
+          <div class="rail-spacer"></div>
+          <button class="rail-btn" title="手机伴侣已配对（加密直连）" onclick="toggleDevice('mobile')">📱</button>
+        </aside>
+
+        <!-- Center: Living Stage Cockpit -->
+        <main class="cockpit" id="cockpit">
+          <div class="cockpit-top">
+            <div>
+              <div class="date-kicker">周二 12.23 · 本阶段滚动目标（12.19 — 12.23）</div>
+              <h1 class="page-h1">今日态势</h1>
+            </div>
+            <div class="calm-status" id="calmStatus"></div>
+          </div>
+
+          <div class="connectors-strip" id="connectorsStrip"></div>
+
+          <!-- T3 Code Inspired Zero-Noise Exception Inbox -->
+          <section class="inbox-section">
+            <div class="sec-head">
+              <div class="sec-title">
+                <span>待你拍板</span>
+                <span class="sec-count" id="inboxCount">0</span>
+              </div>
+              <span class="sec-hint">零噪音原则 · 只在红线与分叉处发声</span>
+            </div>
+            <div class="inbox-list" id="inboxList"></div>
+          </section>
+
+          <!-- Parent Goal Threads (Folded Child Runs + Hidden Checkpoints) -->
+          <section class="goals-section">
+            <div class="sec-head">
+              <div class="sec-title">
+                <span>阶段推进线</span>
+                <span class="sec-count quiet" id="goalsCount">4</span>
+              </div>
+              <span class="sec-hint">点击卡片展开多模态证据 · 自动锁定对话作用域</span>
+            </div>
+            <div class="goals-stack" id="goalsStack"></div>
+          </section>
+        </main>
+
+        <!-- Right: Chief-of-Staff Stream + Steer/Queue + Multimodal Composer -->
+        <aside class="assistant-pane" id="assistantPane">
+          <div class="assistant-top">
+            <div class="assistant-id">
+              <div class="orb">✦</div>
+              <div>
+                <div class="assistant-title">Personal Agent</div>
+                <div class="assistant-sub">定目标 · 改红线 · 后台子线程自动唤醒</div>
+              </div>
+            </div>
+            <button class="scope-chip" id="scopeChip" title="点击切回全局">全局目标</button>
+          </div>
+
+          <div class="chat-list" id="chatList"></div>
+
+          <!-- T3 Code Queued Follow-ups Tray -->
+          <div class="queue-tray" id="queueTray"></div>
+
+          <!-- Quick Demo / Real Shortcuts -->
+          <div class="quick-strip" id="quickStrip"></div>
+
+          <!-- Multimodal Composer -->
+          <div class="composer-area">
+            <div class="attached-chip-row" id="attachedChips"></div>
+            <div class="composer-card">
+              <textarea
+                id="composerInput"
+                class="composer-textarea"
+                placeholder="说一句目标或红线（支持 Steer 即时转向 / Queue 排队）…"
+              ></textarea>
+              <div class="composer-bar">
+                <div class="composer-left">
+                  <button class="c-btn" id="photoBtn" title="拍手写本或传截图">📷 识图</button>
+                  <button class="c-btn" id="voiceBtn" title="语音口述目标或红线">🎙️ 语音</button>
+                </div>
+                <div class="composer-right">
+                  <div class="steer-switch" id="steerSwitch" title="T3 风格：Steer 运行中即时纠偏，Queue 排在当前步骤之后">
+                    <button class="steer-opt active" data-mode="steer">Steer</button>
+                    <button class="steer-opt" data-mode="queue">Queue</button>
+                  </div>
+                  <button class="send-btn" id="sendBtn">发送</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Mobile Companion Bottom Tab Bar -->
+        <nav class="mobile-tabs" id="mobileTabs" aria-label="移动端导航">
+          <button class="mtab-btn active" data-mtab="inbox">
+            <span class="mtab-icon">⚡</span>
+            <span>待拍板</span>
+            <span class="mtab-badge" id="mInboxBadge" style="display:none;">0</span>
+          </button>
+          <button class="mtab-btn" data-mtab="goals">
+            <span class="mtab-icon">◎</span>
+            <span>推进线</span>
+          </button>
+          <button class="mtab-btn" data-mtab="chat">
+            <span class="mtab-icon">✦</span>
+            <span>参谋长</span>
+          </button>
+        </nav>
+      </div>
+    </div>
+  </div>
+
+  <!-- Weekly Report Modal -->
+  <div class="modal-mask" id="reportModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <div>
+          <div style="font-size:11px;color:var(--fg-subtle);font-weight:600;">自动聚合 12.19 — 12.23 全部子线程、PR、Eval 与外部对接证据</div>
+          <div style="font-size:15px;font-weight:650;margin-top:2px;">本周复盘与周报草稿</div>
+        </div>
+        <button class="btn-text" id="closeReportBtn">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="report-sec">
+          <h4>1. browser use 效果优化与发布方案</h4>
+          <ul>
+            <li>双 Agent 并行赛马对比后选定「内核快速穿透」方案，弹窗阻塞耗时 4.1s → 1.8s (-56%)。</li>
+            <li>完成 Web 端交互优化及 browser-use.com 6 项扩展能力调研，方案 A 明日可灰度。</li>
+          </ul>
+        </div>
+        <div class="report-sec">
+          <h4>2. 代码清理上线（终结 4 天顺延）</h4>
+          <ul>
+            <li>后台 worktree 沙盒清理 14 处冗余模块 (-482 行)，0 公开 API 变更，218 项单测与 typecheck 全绿，PR #412 已合入。</li>
+          </ul>
+        </div>
+        <div class="report-sec">
+          <h4>3. Benchmark、美团 MCP 与外部对接</h4>
+          <ul>
+            <li>online-mind2web 64.2% → 71.8% (+7.6%)，real v2 / lexbench CN 均过基线；美团 MCP 5/5 只读链路全通。</li>
+            <li>外部对接：钉钉自动捕获「未来 app」明日 10:30 联调确认，已解除 12.21「灰度？」待定项。</li>
+          </ul>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn-secondary" id="copyMdBtn">复制 Markdown</button>
+        <button class="btn-primary" id="confirmReportBtn">确认并标记「周报 ✓」</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    /* =========================================================================
+       State & 5 Realistic Product Scenarios
+       Fusing T3 Code (Zero-noise Inbox, Parent-Child Threads, Steer/Queue,
+       Hidden Checkpoints) + Orca (Design Mode, Diff Annotations, Parallel Race)
+       into xopc's Personal Goal OS (Desktop + Mobile)
+       ========================================================================= */
+    const SCENES = [
+      {
+        summary: '<strong>场景 01 · 拍笔记开盘：</strong>早上把 12.23 手写页拍给 Personal Agent，模型零表单识别跨天顺延与大括号归并，套上默认护栏，一键启动后台自转。',
+        tags: ['多模态识图', '反过度工程', '零表单'],
+        connectors: [
+          { label: 'GitHub · xopc', status: '就绪' },
+          { label: 'Eval 平台', status: '待命' },
+          { label: '美团 MCP', status: '只读模式' },
+          { label: 'Browser-Use', status: '就绪' },
+          { label: '钉钉/邮件', status: '静默监听' },
+        ],
+        inbox: [
+          {
+            id: 'dec-kickoff',
+            goalId: 'browser-use',
+            reason: '早盘确认 · 已读懂 12.23 手写页',
+            title: '确认今天 4 条推进线与默认护栏，即可后台自转',
+            body: '对照 12.19–12.22 记忆：识别出「代码清理」已连续顺延 4 天，建议直接扔进隔离 worktree 先出 Draft PR；右侧大括号已归并为「对齐发布方案 / 支持扩展」。',
+            proof: '📷 12.23 笔记识图 · 4 条父线程 · 预算上限 $12/天 · 每步自动打回滚快照',
+            resolved: false,
+            resolvedText: '已批准目标与红线，4 条推进线已在隔离沙盒自转',
+            actions: [
+              { label: '批准并开始自转', primary: true, action: 'approve-kickoff' },
+              { label: '仅跑代码清理 & MCP', primary: false, action: 'approve-partial' },
+            ],
+          },
+        ],
+        goals: [
+          {
+            id: 'browser-use',
+            name: 'browser use 效果与发布',
+            status: '待启动',
+            statusType: 'warn',
+            carryover: 2,
+            summary: '收敛效果优化与 Web 功能为发布方案，并评估 browser-use.com 扩展接入。',
+            children: [
+              { text: '效果优化、测试使用优化', state: 'run', tag: '子线程 · 昨日日志已挂载' },
+              { text: '产品功能优化 (web)', state: 'run', tag: '子线程 · 待分析交互' },
+              { text: 'browser-use.com 接入调研', state: 'q', tag: '子线程 · 外部文档比对' },
+            ],
+            mergeTo: '对齐发布方案 · 支持扩展',
+            guardrails: ['🔒 灰度前必须我批', '💰 探索预算 ≤ $6'],
+            checkpoint: 'cp-0908',
+            evidence: 'browser',
+          },
+          {
+            id: 'cleanup',
+            name: '代码清理上线',
+            status: '已顺延 4 天',
+            statusType: 'warn',
+            carryover: 4,
+            summary: '12.19 至今的积压清理，交由独立 Git Worktree 自动扫描、跑测并出 Draft PR。',
+            children: [
+              { text: 'worktree/cleanup-1223 扫描冗余路径', state: 'run', tag: '隔离沙盒' },
+              { text: '独立 Verifier 校验单测与类型检查', state: 'q', tag: '自动验收' },
+            ],
+            mergeTo: '可审 Draft PR',
+            guardrails: ['🔒 不改公开 API', '🔒 禁自动 merge'],
+            checkpoint: 'cp-0908',
+            evidence: 'diff',
+          },
+          {
+            id: 'bench-mcp',
+            name: '美团 MCP & Benchmark',
+            status: '就绪',
+            statusType: 'run',
+            carryover: 2,
+            summary: '只读探测美团 MCP 核心链路，同步跟踪 real v2 / lexbench CN / online-mind2web。',
+            children: [
+              { text: '美团 MCP 5 个核心只读接口验证', state: 'run', tag: 'MCP 探针' },
+              { text: 'Benchmark 三数据集夜间跑批', state: 'run', tag: 'Eval 连接器' },
+            ],
+            mergeTo: '可用性清单 + 评测对比',
+            guardrails: ['🔒 只读禁下单'],
+            checkpoint: 'cp-0908',
+            evidence: 'eval',
+          },
+          {
+            id: 'external',
+            name: '外部对接与周报沉淀',
+            status: '静默雷达',
+            statusType: 'run',
+            carryover: 2,
+            summary: '静默监听「未来 app」联调进度与「灰度？」待定项，有实质回音才提醒。',
+            children: [
+              { text: '外部对接 → 未来 app 推进', state: 'run', tag: '钉钉/邮件雷达' },
+              { text: '灰度放量节奏？', state: 'q', tag: '待对方回复' },
+            ],
+            mergeTo: '有变化再提醒',
+            guardrails: ['🔒 对外回复必先确认'],
+            checkpoint: 'cp-0908',
+            evidence: 'external',
+          },
+        ],
+        chat: [
+          {
+            role: 'user',
+            time: '09:08',
+            text: '早上手写完今天重点了，拍给你，按老规矩帮我把能先跑的跑起来。',
+            notebook: true,
+          },
+          {
+            role: 'agent',
+            time: '09:08',
+            text: '已读懂 `12.23` 这页笔记，并与 `12.19–12.22` 自动做了 Diff：',
+            a2ui: [
+              { t: '代码清理已顺延 4 天', s: '已准备好隔离 worktree 沙盒，批准后直接扫死代码并跑 218 项单测。' },
+              { t: '大括号归并已识别', s: 'browser use ①+② 将在后台并行分析，收敛出发布方案给你二选一。' },
+            ],
+          },
+        ],
+        quickChips: [
+          { label: '⚡ 批准并启动后台自转', action: 'approve-kickoff' },
+          { label: '🎙️ 语音加一条红线', action: 'sim-voice' },
+        ],
+      },
+      {
+        summary: '<strong>场景 02 · 红线待拍板（HOTL + 行内批注）：</strong>3 小时后，其余子线程全部静默绿灯，只有撞红线的 PR #412 需要你批；点开代码清理卡片可像 PR Review 一样<strong>点击代码行留批注，一键打包回传修订</strong>。',
+        tags: ['T3 极简 Inbox', 'Orca 行内批注', '隐式快照回滚'],
+        connectors: [
+          { label: 'GitHub · PR #412', status: 'CI 全绿', fresh: true },
+          { label: 'Eval 平台', status: '运行中 78%' },
+          { label: '美团 MCP', status: '4/5 通过' },
+          { label: 'Browser-Use', status: '2 方案赛马中', fresh: true },
+          { label: '钉钉/邮件', status: '无新变更' },
+        ],
+        inbox: [
+          {
+            id: 'dec-pr',
+            goalId: 'cleanup',
+            reason: '撞到红线 · 禁止自动 Merge Main',
+            title: '代码清理 Draft PR #412 验收全绿，是否批准合入？',
+            body: 'worktree/cleanup-1223 清理了 14 处冗余模块 (-482/+36 行)。独立 Verifier 确认：0 公开 API 变更，218/218 单测与 typecheck 通过。',
+            proof: '✓ Verifier 通过 · ↺ 已存快照 cp-1210（合入后仍可一键撤销）',
+            resolved: false,
+            resolvedText: '已合入 PR #412，顺延 4 天的「代码清理」正式收口 ✓',
+            actions: [
+              { label: '批准 Merge PR #412', primary: true, action: 'approve-pr' },
+              { label: '展开 Diff 并留行内批注', primary: false, action: 'open-cleanup' },
+            ],
+          },
+        ],
+        goals: [
+          {
+            id: 'cleanup',
+            name: '代码清理上线',
+            status: '待批 Merge',
+            statusType: 'warn',
+            carryover: 4,
+            summary: '子线程已静默跑通扫描、修改、单测与类型检查，并唤醒父层等你批 Merge（可点下方 Diff 行留批注）。',
+            children: [
+              { text: 'child/cleanup-1223 清理 14 处冗余路径', state: 'ok', tag: '已唤醒父层' },
+              { text: 'Verifier 校验 218 单测 + 0 公开 API 破坏', state: 'ok', tag: '全部通过' },
+            ],
+            mergeTo: 'PR #412 待合入',
+            guardrails: ['🔒 不改公开 API (已验)', '🔒 禁自动 merge'],
+            checkpoint: 'cp-1210',
+            evidence: 'diff',
+          },
+          {
+            id: 'browser-use',
+            name: 'browser use 效果与发布',
+            status: '后台赛马中',
+            statusType: 'run',
+            carryover: 2,
+            summary: '正在隔离沙盒内并行赛马两套弹窗穿透优化方案，跑完对比后自动唤醒你选优。',
+            children: [
+              { text: 'child/race-a 内核快速穿透方案', state: 'run', tag: '当前 1.8s' },
+              { text: 'child/race-b 通用扩展协议方案', state: 'run', tag: '当前 2.3s' },
+            ],
+            mergeTo: '赛马后二选一',
+            guardrails: ['🔒 灰度前必须我批', '💰 已用 $2.1 / $6'],
+            checkpoint: 'cp-1145',
+            evidence: 'browser',
+          },
+          {
+            id: 'bench-mcp',
+            name: '美团 MCP & Benchmark',
+            status: '静默自转',
+            statusType: 'run',
+            carryover: 2,
+            summary: 'MCP 只读验证已发现 search_poi 缺省超时并自动存复现脚本；Eval 跑批 78%。',
+            children: [
+              { text: '美团 MCP：4/5 通，1 个缺省参数超时已归档', state: 'ok', tag: '无需打扰' },
+              { text: 'online-mind2web 夜间跑批中 (78%)', state: 'run', tag: '预计 15m' },
+            ],
+            mergeTo: '达标后汇报',
+            guardrails: ['🔒 只读禁下单'],
+            checkpoint: 'cp-1120',
+            evidence: 'eval',
+          },
+          {
+            id: 'external',
+            name: '外部对接与周报沉淀',
+            status: '静默监听',
+            statusType: 'run',
+            carryover: 2,
+            summary: '钉钉与邮件暂无新进展，保持安静不打扰。',
+            children: [
+              { text: '未来 app 对接：等待回复', state: 'run', tag: '已静默 3h' },
+            ],
+            mergeTo: '有变化再提醒',
+            guardrails: ['🔒 对外回复必先确认'],
+            checkpoint: 'cp-0908',
+            evidence: 'external',
+          },
+        ],
+        chat: [
+          {
+            role: 'agent',
+            time: '12:12',
+            text: '上午后台跑了 9 个子步骤，均未打扰你。现在只有 **PR #412** 踩到「禁自动 Merge」红线，你可以直接点批准，或展开 Diff 划几行留批注让我继续改。',
+            a2ui: [
+              { t: '代码清理 PR #412 已通过全部验收', s: '删除 482 行冗余代码 · 218/218 单测绿灯 · 已保存快照 cp-1210。' },
+            ],
+          },
+        ],
+        quickChips: [
+          { label: '✓ 一键批准 Merge PR #412', action: 'approve-pr' },
+          { label: '✎ 展开 Diff 体验行内批注', action: 'open-cleanup' },
+          { label: '↪ 试试 Steer 热转向发一句约束', action: 'demo-steer' },
+        ],
+      },
+      {
+        summary: '<strong>场景 03 · 指哪改哪（Design Mode）& 多 Agent 赛马：</strong>借鉴 Orca 最惊艳的多模态交互——点开「🎯 指哪改哪」直接点浏览器里的 UI 元素喂给 Agent，并直接从两套赛马方案里挑出胜出者。',
+        tags: ['Orca Design Mode', '多 Agent 赛马', 'Steer / Queue'],
+        connectors: [
+          { label: 'Browser-Use 沙盒', status: 'Design Mode 就绪', fresh: true },
+          { label: '双 Agent 赛马', status: '对比完成', fresh: true },
+          { label: 'GitHub · PR #412', status: '已合入 ✓' },
+          { label: 'Eval 平台', status: '92%' },
+        ],
+        inbox: [
+          {
+            id: 'dec-race',
+            goalId: 'browser-use',
+            reason: '赛马完成 · 2 套并行方案等你择优',
+            title: 'browser use 弹窗优化赛马出结果：选方案 A（快）还是 B（通用扩展）？',
+            body: '两个隔离 worktree 并行跑完同一组 Web 回放：方案 A 耗时 1.8s 且明日可灰度；方案 B 支持插件扩展但多 0.5s 且需对齐外部 Schema。',
+            proof: '🏁 赛马对比已完成 · 未选中分支将自动静默清理',
+            resolved: false,
+            resolvedText: '已选定方案 A（内核快速穿透），方案 B 沙盒已自动清理',
+            actions: [
+              { label: '采纳方案 A（1.8s · 明日灰度）', primary: true, action: 'win-race-a' },
+              { label: '采纳方案 B（2.3s · 带扩展）', primary: false, action: 'win-race-b' },
+            ],
+          },
+        ],
+        goals: [
+          {
+            id: 'browser-use',
+            name: 'browser use 效果与发布',
+            status: '待择优 · 可指哪改哪',
+            statusType: 'warn',
+            carryover: 2,
+            summary: '下方已展开可交互的 Browser 画面与双 Agent 赛马卡片——试试开启「🎯 指哪改哪」点击画面元素！',
+            children: [
+              { text: 'child/race-a · 内核穿透 1.8s (-56%)', state: 'ok', tag: '候选 A' },
+              { text: 'child/race-b · 通用扩展层 2.3s (-44%)', state: 'ok', tag: '候选 B' },
+            ],
+            mergeTo: '选定发布方案',
+            guardrails: ['🔒 灰度前必须我批', '🔒 异常率 > 1% 自动回滚'],
+            checkpoint: 'cp-1430',
+            evidence: 'browser',
+          },
+          {
+            id: 'cleanup',
+            name: '代码清理上线',
+            status: '已收口 ✓',
+            statusType: 'ok',
+            carryover: 0,
+            summary: 'PR #412 已合入主干，连续 4 天顺延正式清零。',
+            children: [{ text: 'PR #412 已合并 · 生产构建绿灯', state: 'ok', tag: 'GitHub' }],
+            mergeTo: '已闭环',
+            guardrails: ['🔒 0 公开 API 变更'],
+            checkpoint: 'cp-1215',
+            evidence: 'diff',
+          },
+          {
+            id: 'bench-mcp',
+            name: '美团 MCP & Benchmark',
+            status: '静默自转',
+            statusType: 'run',
+            carryover: 2,
+            summary: 'Benchmark 已跑至 92%，即将回传对比图。',
+            children: [{ text: 'online-mind2web 跑批 92%', state: 'run', tag: 'Eval 平台' }],
+            mergeTo: '达标后汇报',
+            guardrails: ['🔒 只读禁下单'],
+            checkpoint: 'cp-1120',
+            evidence: 'eval',
+          },
+        ],
+        chat: [
+          {
+            role: 'agent',
+            time: '14:32',
+            text: '两路并行赛马都跑完了，我已默认展开 `browser use` 的多模态预览：你可以直接**开启「指哪改哪」点画面里的 UI 块**让我微调，或者直接点选胜出方案。',
+          },
+        ],
+        quickChips: [
+          { label: '🎯 开启 Design Mode 指哪改哪', action: 'toggle-design-mode' },
+          { label: '🏁 直接选方案 A 胜出', action: 'win-race-a' },
+          { label: '📥 切到 Queue 排队加一条后续任务', action: 'demo-queue' },
+        ],
+      },
+      {
+        summary: '<strong>场景 04 · 外部连接与跨会话自动回流：</strong>Eval 跑批结束、钉钉收到明早联调确认、你在别的窗口修完一个 bug——全自动拼回主盘，无需任何人工同步；下方可一键模拟实时外部事件流。',
+        tags: ['外部连接器', '跨会话自动归集', '零复制粘贴'],
+        connectors: [
+          { label: 'Eval 平台', status: '+7.6% 刚回流', fresh: true },
+          { label: '钉钉 · 未来app', status: '明早 10:30 联调', fresh: true },
+          { label: '独立 Coding 会话', status: '刚归集 1 条', fresh: true },
+          { label: '美团 MCP', status: '已验证' },
+        ],
+        inbox: [],
+        goals: [
+          {
+            id: 'bench-mcp',
+            name: '美团 MCP & Benchmark',
+            status: '全部达标 ✓',
+            statusType: 'ok',
+            carryover: 0,
+            summary: 'Eval 回调已自动生成三数据集对比图（点击卡片可看图）；美团 MCP 报告已落盘。',
+            children: [
+              { text: 'online-mind2web：64.2% → 71.8% (+7.6%)', state: 'ok', tag: 'Eval 回调' },
+              { text: 'real v2 / lexbench CN 均超过基线', state: 'ok', tag: '已达标' },
+            ],
+            mergeTo: '指标全部达标',
+            guardrails: ['💰 实际花费 $3.8 / $5', '🔒 只读禁下单'],
+            checkpoint: 'cp-1635',
+            evidence: 'eval',
+          },
+          {
+            id: 'browser-use',
+            name: 'browser use 效果与发布',
+            status: '方案 A 就绪',
+            statusType: 'run',
+            carryover: 0,
+            summary: '刚刚自动收拢了你在另一 Coding 窗口修完 request input 内存泄露的 commit，已合并进明日灰度清单。',
+            children: [
+              { text: '方案 A 灰度单 & 自动回滚脚本已备好', state: 'ok', tag: '子线程完成' },
+              { text: '归集：request input 内存泄露修复', state: 'ok', tag: '来自另一对话' },
+            ],
+            mergeTo: '明早可一键灰度',
+            guardrails: ['🔒 灰度前必须我批', '🔒 异常率 > 1% 自动回滚'],
+            checkpoint: 'cp-1640',
+            evidence: 'browser',
+          },
+          {
+            id: 'external',
+            name: '外部对接与周报沉淀',
+            status: '问号已解开 ✓',
+            statusType: 'run',
+            carryover: 0,
+            summary: '钉钉雷达捕获对方确认「明早 10:30 联调，灰度名单已发邮箱」，自动消掉 12.21 的「灰度？」。',
+            children: [
+              { text: '未来 app 联调：明日 10:30（日历草稿已备）', state: 'ok', tag: '钉钉自动捕获' },
+              { text: '灰度白名单已从邮件提取完毕', state: 'ok', tag: '邮件连接器' },
+            ],
+            mergeTo: '会前 30min 送简报',
+            guardrails: ['🔒 对外回复必先确认'],
+            checkpoint: 'cp-1612',
+            evidence: 'external',
+          },
+        ],
+        chat: [
+          {
+            role: 'agent',
+            time: '16:40',
+            text: '过去 1 小时有 **3 条外部与跨会话进展** 自动回流到了对应目标线（均在安全护栏内，未发弹窗打断你）：',
+            a2ui: [
+              { t: 'Eval 平台回调：online-mind2web +7.6%', s: '已生成可视化对比图并挂到 Benchmark 卡片。' },
+              { t: '钉钉雷达：未来 app 确认明早 10:30 联调', s: '自动解开了 12.21 笔记的「灰度？」问号。' },
+              { t: '跨会话归集：收拢了另一窗口的内存泄露修复', s: '已同步写入明日灰度发布摘要。' },
+            ],
+          },
+        ],
+        quickChips: [
+          { label: '📡 模拟：美团 MCP 对方修复超时并自动复测', action: 'sim-mcp' },
+          { label: '📡 模拟：同事在 GitHub 提了一条灰度建议', action: 'sim-gh' },
+          { label: '📱 切到移动端看通勤伴侣手感', action: 'to-mobile' },
+        ],
+      },
+      {
+        summary: '<strong>场景 05 · 阶段收口与一键周报：</strong>周五傍晚，4 条推进线全部带着可核验的多模态证据收口；全程后台自转 19 次，仅在 2 个红线处请你拍板，一键汇总「周报 ✓」。',
+        tags: ['可核验交卷', '一键周报 ✓', '端到端闭环'],
+        connectors: [
+          { label: 'GitHub · 1 PR 合入', status: '0 回归' },
+          { label: 'Eval · +7.6%', status: '已归档' },
+          { label: 'Browser-Use', status: '灰度就绪' },
+          { label: '本周周报草稿', status: '待你点发', fresh: true },
+        ],
+        inbox: [],
+        goals: [
+          {
+            id: 'browser-use',
+            name: 'browser use 效果与发布',
+            status: '阶段达成 ✓',
+            statusType: 'ok',
+            carryover: 0,
+            summary: '方案 A 提速 56%，回滚演练已通过，随时可一键灰度。',
+            children: [
+              { text: '弹窗穿透 4.1s → 1.8s + 回放对比证据', state: 'ok', tag: '已归档' },
+            ],
+            mergeTo: '可随时灰度',
+            guardrails: ['🔒 异常率 > 1% 自动回滚'],
+            checkpoint: 'cp-1750',
+            evidence: 'browser',
+          },
+          {
+            id: 'bench-mcp',
+            name: '美团 MCP & Benchmark',
+            status: '阶段达成 ✓',
+            statusType: 'ok',
+            carryover: 0,
+            summary: '三组 Benchmark 全过基线，美团 MCP 5/5 链路全通。',
+            children: [
+              { text: 'online-mind2web 71.8% · MCP 5/5 通', state: 'ok', tag: '已入周报' },
+            ],
+            mergeTo: '已闭环',
+            guardrails: ['💰 花费 $3.8 / $5'],
+            checkpoint: 'cp-1750',
+            evidence: 'eval',
+          },
+          {
+            id: 'cleanup',
+            name: '代码清理上线',
+            status: '已收口 ✓',
+            statusType: 'ok',
+            carryover: 0,
+            summary: '顺延 4 天的积压清零，PR #412 稳定运行。',
+            children: [{ text: 'PR #412 (-482 行) 零回归', state: 'ok', tag: 'GitHub' }],
+            mergeTo: '已闭环',
+            guardrails: ['🔒 0 破坏性变更'],
+            checkpoint: 'cp-1215',
+            evidence: 'diff',
+          },
+          {
+            id: 'external',
+            name: '外部对接与本周周报',
+            status: '周报草稿就绪',
+            statusType: 'run',
+            carryover: 0,
+            summary: '已自动串起 12.19—12.23 全链路证据，点击右上角或下方即可审阅发出。',
+            children: [
+              { text: '本周周报草稿（附 PR / Eval / 回放证据）', state: 'run', tag: '一键标记 ✓' },
+            ],
+            mergeTo: '周报 ✓',
+            guardrails: ['🔒 发送前经我确认'],
+            checkpoint: 'cp-1800',
+            evidence: 'external',
+          },
+        ],
+        chat: [
+          {
+            role: 'agent',
+            time: '18:00',
+            text: '这周 4 条重点已全部带着可核验的证据收口。本周共静默自转 **19 个子步骤**，只在 **2 个关键红线** 请你出过手。点下面即可审阅并标记 `周报 ✓`。',
+          },
+        ],
+        quickChips: [
+          { label: '✦ 审阅并标记「周报 ✓」', action: 'open-report' },
+          { label: '📊 展开看 Eval 对比图表', action: 'open-eval' },
+        ],
+      },
+    ];
+
+    /* Runtime state */
+    let sceneIdx = 0;
+    let state = null;
+    let selectedGoalId = null;
+    let sendMode = 'steer'; // 'steer' | 'queue'
+    let queuedMessages = [];
+    let attachedChips = [];
+    let designModeOn = false;
+    let diffAnnotations = {}; // lineIdx -> comment
+    let raceWinner = null; // 'a' | 'b'
+
+    function loadScene(idx) {
+      sceneIdx = idx;
+      state = JSON.parse(JSON.stringify(SCENES[idx]));
+      selectedGoalId = idx === 1 ? 'cleanup' : idx === 2 ? 'browser-use' : idx === 3 ? 'bench-mcp' : null;
+      designModeOn = idx === 2;
+      diffAnnotations = idx === 1 ? { 1: '顺手确认下有没有 legacy 测试引用这里' } : {};
+      raceWinner = null;
+      queuedMessages = [];
+      attachedChips = [];
+
+      document.querySelectorAll('.scene-pill').forEach((el, i) => el.classList.toggle('active', i === idx));
+      render();
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove('show'), 2500);
+    }
+
+    function toggleDevice(dev) {
+      document.documentElement.setAttribute('data-device', dev);
+      if (dev === 'mobile' && !document.documentElement.getAttribute('data-mtab')) {
+        document.documentElement.setAttribute('data-mtab', 'inbox');
+      }
+      document.querySelectorAll('#deviceToggle .seg-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.dev === dev);
+      });
+      if (dev === 'mobile') showToast('已切换到移动端伴侣视图（单手审批 + 语音改红线）');
+    }
+
+    /* =========================================================================
+       Render UI
+       ========================================================================= */
+    function render() {
+      document.getElementById('sceneSummary').innerHTML = state.summary;
+      document.getElementById('sceneTags').innerHTML = state.tags.map(t => `<span class="context-tag">${t}</span>`).join('');
+
+      const openInbox = state.inbox.filter(i => !i.resolved).length;
+      const doneCount = state.goals.filter(g => g.statusType === 'ok').length;
+
+      // Badges (Zero noise: hidden when 0!)
+      const railBadge = document.getElementById('railBadge');
+      const mBadge = document.getElementById('mInboxBadge');
+      railBadge.style.display = openInbox > 0 ? 'grid' : 'none';
+      railBadge.textContent = openInbox;
+      mBadge.style.display = openInbox > 0 ? 'grid' : 'none';
+      mBadge.textContent = openInbox;
+
+      document.getElementById('calmStatus').innerHTML = `
+        <span class="dot ${openInbox > 0 ? 'warn' : ''}"></span>
+        <span>${openInbox > 0 ? `${openInbox} 项待拍板 · 其余静默自转` : '全部在护栏内安静推进'}</span>
+        <span style="color:var(--fg-subtle);">· ${doneCount}/${state.goals.length} 达标</span>
+      `;
+
+      // Connectors
+      document.getElementById('connectorsStrip').innerHTML = state.connectors.map(c => `
+        <span class="conn-chip ${c.fresh ? 'fresh' : ''}">
+          <span class="dot ${c.fresh ? 'accent' : ''}"></span>
+          <span>${c.label}</span>
+          <span style="opacity:0.7;">${c.status}</span>
+        </span>
+      `).join('');
+
+      // Exception Inbox
+      const ic = document.getElementById('inboxCount');
+      ic.textContent = openInbox;
+      ic.className = 'sec-count' + (openInbox === 0 ? ' quiet' : '');
+
+      const inboxList = document.getElementById('inboxList');
+      if (state.inbox.length === 0) {
+        inboxList.innerHTML = `
+          <div class="inbox-empty">
+            <span><span class="dot" style="margin-right:7px;"></span>当前没有撞到红线或需要拍板的事项，保持零打扰。</span>
+            <span style="font-size:11px;color:var(--fg-subtle);">Calm Mode</span>
+          </div>
+        `;
+      } else {
+        inboxList.innerHTML = state.inbox.map(item => `
+          <div class="inbox-card ${item.resolved ? 'resolved' : ''}">
+            <div class="inbox-meta">
+              <span>${item.resolved ? '✓ 已处理' : item.reason}</span>
+              ${item.resolved ? `<button class="btn-text" data-action="undo-decision" data-id="${item.id}">↺ 撤销快照</button>` : ''}
+            </div>
+            <h3 class="inbox-title">${item.title}</h3>
+            <p class="inbox-body">${item.resolved ? item.resolvedText : item.body}</p>
+            <div class="inbox-proof"><span>${item.proof}</span></div>
+            ${item.resolved ? '' : `
+              <div class="btn-row">
+                ${item.actions.map(a => `
+                  <button class="${a.primary ? 'btn-primary' : 'btn-secondary'}" data-action="${a.action}">${a.label}</button>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        `).join('');
+      }
+
+      // Goals Stack
+      document.getElementById('goalsCount').textContent = state.goals.length;
+      document.getElementById('goalsStack').innerHTML = state.goals.map(g => {
+        const isSel = selectedGoalId === g.id;
+        return `
+          <article class="goal-card ${isSel ? 'selected' : ''} ${g._flash ? 'flash' : ''}" data-goal="${g.id}">
+            <div class="goal-top">
+              <div class="goal-title-group">
+                <h2 class="goal-name">${g.name}</h2>
+                <span class="pill ${g.statusType}">${g.status}</span>
+                ${g.carryover >= 3 ? `<span class="pill warn">连续顺延 ${g.carryover} 天</span>` : ''}
+              </div>
+              <span style="font-size:11.5px;color:var(--fg-subtle);">${isSel ? '收起 ▴' : '展开证据 ▾'}</span>
+            </div>
+
+            <p class="goal-summary">${g.summary}</p>
+
+            <div class="thread-box">
+              <div class="child-list">
+                ${g.children.map(c => `
+                  <div class="child-row">
+                    <span class="child-left">
+                      <span class="child-icon ${c.state}">${c.state === 'ok' ? '✓' : c.state === 'q' ? '?' : '●'}</span>
+                      <span class="child-text">${c.text}</span>
+                    </span>
+                    <span class="child-tag">${c.tag}</span>
+                  </div>
+                `).join('')}
+              </div>
+              <div class="merge-col">
+                <div class="merge-kicker">收敛目标</div>
+                <div class="merge-val">${g.mergeTo}</div>
+              </div>
+            </div>
+
+            <div class="goal-foot">
+              <div class="guardrails">
+                ${g.guardrails.map(gr => `<span class="guard-chip ${gr.startsWith('✦') ? 'new' : ''}">${gr}</span>`).join('')}
+              </div>
+              <div class="foot-right">
+                <button class="checkpoint-btn" data-action="rollback" data-goal="${g.id}" title="T3 风格隐式快照：随时无损回到上一轮">↺ 快照 ${g.checkpoint}</button>
+              </div>
+            </div>
+
+            ${isSel ? renderDrawer(g) : ''}
+          </article>
+        `;
+      }).join('');
+
+      // Scope Chip
+      const sc = document.getElementById('scopeChip');
+      const selGoal = state.goals.find(g => g.id === selectedGoalId);
+      if (selGoal) {
+        sc.textContent = `聚焦：${selGoal.name.slice(0, 9)} ✕`;
+        sc.classList.add('locked');
+      } else {
+        sc.textContent = '作用域：全局目标';
+        sc.classList.remove('locked');
+      }
+
+      // Chat Stream
+      const chatList = document.getElementById('chatList');
+      chatList.innerHTML = state.chat.map(m => `
+        <div class="msg ${m.role}">
+          <div class="msg-head">
+            <span>${m.role === 'user' ? '你' : 'Personal Agent'}</span>
+            <span>· ${m.time}</span>
+            ${m.mode ? `<span class="mode-badge">${m.mode}</span>` : ''}
+          </div>
+          ${m.notebook ? renderNotebookCard() : ''}
+          <div class="bubble">
+            <div>${fmt(m.text)}</div>
+            ${m.a2ui ? `
+              <div class="a2ui-list">
+                ${m.a2ui.map(r => `<div class="a2ui-item"><strong>${r.t}</strong><span>${r.s}</span></div>`).join('')}
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      `).join('');
+      chatList.scrollTop = chatList.scrollHeight;
+
+      // Queue Tray (T3 Code Queue mode)
+      const qTray = document.getElementById('queueTray');
+      qTray.classList.toggle('has-items', queuedMessages.length > 0);
+      qTray.innerHTML = queuedMessages.length === 0 ? '' : `
+        <div style="font-size:11px;font-weight:600;color:var(--fg-subtle);">待发队列（当前步骤结束后自动执行，不污染历史）</div>
+        ${queuedMessages.map((q, i) => `
+          <div class="queue-row">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${q}</span>
+            <div style="display:flex;gap:4px;flex-shrink:0;">
+              <button class="btn-text" data-action="drain-queue" data-idx="${i}">立即插队</button>
+              <button class="btn-text" data-action="drop-queue" data-idx="${i}">✕</button>
+            </div>
+          </div>
+        `).join('')}
+      `;
+
+      // Quick Chips
+      document.getElementById('quickStrip').innerHTML = state.quickChips.map(c => `
+        <button class="quick-chip" data-action="${c.action}">${c.label}</button>
+      `).join('');
+
+      // Attached Multimodal Chips (from Design Mode / Photo)
+      const ac = document.getElementById('attachedChips');
+      ac.classList.toggle('has-chips', attachedChips.length > 0);
+      ac.innerHTML = attachedChips.map((chip, i) => `
+        <span class="attached-chip">
+          <span>${chip}</span>
+          <button data-action="remove-chip" data-idx="${i}" style="color:inherit;font-weight:700;">×</button>
+        </span>
+      `).join('');
+
+      bindDynamic();
+    }
+
+    function fmt(s) {
+      return s
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/`(.+?)`/g, '<code style="font-size:11.5px;padding:1px 5px;border-radius:5px;background:var(--surface-inset);">$1</code>');
+    }
+
+    function renderNotebookCard() {
+      return `
+        <div class="notebook-card">
+          <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--fg-subtle);">
+            <span>📷 手写页 · 12.23</span><span>今日工作重点</span>
+          </div>
+          <div style="font-weight:650;">browser use</div>
+          <div class="nb-grid">
+            <div>
+              <div>1. 效果优化、测试使用优化</div>
+              <div>2. 产品功能优化 (web)</div>
+            </div>
+            <div class="nb-bracket">
+              <div>1. 对齐发布方案</div>
+              <div>2. 支持扩展</div>
+            </div>
+          </div>
+          <div>3. browser-use.com 接入</div>
+          <div>4. 代码清理</div>
+          <div>5. 美团 mcp 验证</div>
+        </div>
+      `;
+    }
+
+    function renderDrawer(g) {
+      if (g.evidence === 'browser') {
+        return `
+          <div class="drawer" onclick="event.stopPropagation()">
+            <div class="drawer-head">
+              <span class="drawer-title">Browser-Use 多模态预览 · 所见即改（Orca Design Mode）</span>
+              <button class="design-toggle ${designModeOn ? 'on' : ''}" data-action="toggle-design-mode">
+                🎯 ${designModeOn ? '指哪改哪：已开启（点下方块）' : '开启指哪改哪'}
+              </button>
+            </div>
+
+            <div class="browser-stage">
+              <div class="browser-chrome">
+                <span>localhost:3000/browser-use-web</span>
+                <span>${designModeOn ? '点击任意元素捕获 DOM + CSS + 局部截图' : '回放帧 · 提速 56%'}</span>
+              </div>
+              <div class="browser-canvas ${designModeOn ? 'design-active' : ''}">
+                <div class="mock-block inspectable" data-action="pick-ui" data-el="登录拦截弹窗 (ModalOverlay.tsx:48)">
+                  <div class="mock-block-title">
+                    <span>登录拦截弹窗</span>
+                    <span style="color:var(--ok);">1.8s 自动穿透 ✓</span>
+                  </div>
+                  <div style="font-size:11px;color:var(--fg-muted);">原阻塞 4.1s · 已通过 DOM 启发式关闭</div>
+                </div>
+                <div class="mock-block inspectable" data-action="pick-ui" data-el="底部指令输入栏 (WebToolbar.tsx:112)">
+                  <div class="mock-block-title">
+                    <span>Web 底部输入栏</span>
+                    <span style="color:var(--accent-fg);">可点选微调</span>
+                  </div>
+                  <div style="font-size:11px;color:var(--fg-muted);">request input 序列化耗时已降 38%</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="drawer-head">
+              <span class="drawer-title">双 Agent 并行赛马对比（隔离 Worktree）</span>
+              <span style="font-size:11px;color:var(--fg-subtle);">选中后自动清理未采纳沙盒</span>
+            </div>
+            <div class="race-grid">
+              <div class="race-card ${raceWinner === 'a' ? 'winner' : ''}">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong style="font-size:12.5px;">方案 A · 内核快速穿透</strong>
+                  <span class="pill ok">1.8s</span>
+                </div>
+                <div style="font-size:11.5px;color:var(--fg-muted);">改动仅 3 文件 · 明日可灰度 · 零外部协议依赖</div>
+                <button class="${raceWinner === 'a' ? 'btn-primary' : 'btn-secondary'}" style="height:28px;font-size:11.5px;margin-top:2px;" data-action="win-race-a">
+                  ${raceWinner === 'a' ? '✓ 已采纳方案 A' : '采纳方案 A'}
+                </button>
+              </div>
+              <div class="race-card ${raceWinner === 'b' ? 'winner' : ''}">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong style="font-size:12.5px;">方案 B · 通用扩展协议</strong>
+                  <span class="pill">2.3s</span>
+                </div>
+                <div style="font-size:11.5px;color:var(--fg-muted);">兼容 browser-use.com 扩展 · 需多 2 天评审</div>
+                <button class="${raceWinner === 'b' ? 'btn-primary' : 'btn-secondary'}" style="height:28px;font-size:11.5px;margin-top:2px;" data-action="win-race-b">
+                  ${raceWinner === 'b' ? '✓ 已采纳方案 B' : '采纳方案 B'}
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (g.evidence === 'diff') {
+        const lines = [
+          { type: 'del', code: '- export function legacyInputAdapter(raw) { ... }' },
+          { type: 'del', code: '- registerDeprecatedBrowserHooks(bus);' },
+          { type: 'add', code: '+ // Cleaned 14 unused internal modules (-482 lines)' },
+          { type: 'add', code: '+ // Public exports & 218 unit tests verified green' },
+        ];
+        const annoKeys = Object.keys(diffAnnotations);
+        return `
+          <div class="drawer" onclick="event.stopPropagation()">
+            <div class="drawer-head">
+              <span class="drawer-title">PR #412 精简 Diff · 点击任意行留批注（Orca Annotations）</span>
+              <span style="font-size:11px;color:var(--ok);font-weight:600;">✓ 218/218 单测通过</span>
+            </div>
+            <div class="diff-box">
+              ${lines.map((l, idx) => `
+                <div class="diff-line ${l.type}" data-action="annotate-line" data-idx="${idx}">
+                  <span>${l.code}</span>
+                  ${diffAnnotations[idx] ? `<span class="diff-line-note">💬 ${diffAnnotations[idx]}</span>` : '<span style="font-size:10.5px;opacity:0.55;">+ 批注</span>'}
+                </div>
+              `).join('')}
+              ${annoKeys.length > 0 ? `
+                <div class="anno-bar">
+                  <span>已标注 <strong>${annoKeys.length}</strong> 处行内批注</span>
+                  <button class="btn-primary" style="height:26px;font-size:11.5px;" data-action="send-annotations">打包发给 Agent 统一修订</button>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }
+
+      if (g.evidence === 'eval') {
+        return `
+          <div class="drawer" onclick="event.stopPropagation()">
+            <div class="drawer-head">
+              <span class="drawer-title">多模态验证图表 · Benchmark 对比 & 美团 MCP 探针</span>
+              <span style="font-size:11.5px;color:var(--ok);font-weight:600;">online-mind2web +7.6%</span>
+            </div>
+            <div style="background:var(--surface-panel);border:1px solid var(--edge-subtle);border-radius:11px;padding:10px 12px;">
+              <svg viewBox="0 0 320 96" width="100%" height="96" aria-label="Benchmark 对比">
+                <g font-size="10" fill="currentColor" opacity="0.65">
+                  <text x="16" y="90">online-mind2web</text>
+                  <text x="134" y="90">real v2</text>
+                  <text x="228" y="90">lexbench CN</text>
+                </g>
+                <rect x="28" y="30" width="20" height="46" rx="4" fill="var(--surface-active)" />
+                <rect x="52" y="18" width="20" height="58" rx="4" fill="var(--accent)" />
+                <text x="50" y="13" font-size="10" fill="var(--accent-fg)" font-weight="650">71.8%</text>
+
+                <rect x="130" y="36" width="20" height="40" rx="4" fill="var(--surface-active)" />
+                <rect x="154" y="24" width="20" height="52" rx="4" fill="var(--accent)" />
+                <text x="152" y="19" font-size="10" fill="var(--accent-fg)" font-weight="650">68.4%</text>
+
+                <rect x="232" y="31" width="20" height="45" rx="4" fill="var(--surface-active)" />
+                <rect x="256" y="19" width="20" height="57" rx="4" fill="var(--accent)" />
+                <text x="254" y="14" font-size="10" fill="var(--accent-fg)" font-weight="650">74.1%</text>
+              </svg>
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="drawer" onclick="event.stopPropagation()">
+          <div class="drawer-title">外部雷达证据 · 钉钉 & 邮件自动捕获</div>
+          <div style="font-size:12px;color:var(--fg-muted);display:flex;flex-direction:column;gap:4px;">
+            <div>• 钉钉群「未来 app 对接」：已确认明日 10:30 联调</div>
+            <div>• 邮件连接器：自动提取《12.24 灰度白名单》并解除 12.21「灰度？」问号</div>
+          </div>
+        </div>
+      `;
+    }
+
+    /* =========================================================================
+       Interactive Handlers
+       ========================================================================= */
+    function bindDynamic() {
+      document.querySelectorAll('.goal-card').forEach(el => {
+        el.onclick = () => {
+          const id = el.dataset.goal;
+          selectedGoalId = selectedGoalId === id ? null : id;
+          render();
+        };
+      });
+      document.querySelectorAll('[data-action]').forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          runAction(btn.dataset.action, btn.dataset);
+        };
+      });
+    }
+
+    function flash(goalId) {
+      const g = state.goals.find(x => x.id === goalId);
+      if (g) {
+        g._flash = true;
+        setTimeout(() => { g._flash = false; }, 950);
+      }
+    }
+
+    function nowTime() { return new Date().toTimeString().slice(0, 5); }
+
+    function runAction(action, data = {}) {
+      const t = nowTime();
+      if (action === 'approve-kickoff' || action === 'approve-partial') {
+        const dec = state.inbox.find(d => d.id === 'dec-kickoff');
+        if (dec) dec.resolved = true;
+        state.goals.forEach(g => {
+          if (action === 'approve-partial' && (g.id === 'browser-use' || g.id === 'external')) return;
+          g.status = '后台自转中';
+          g.statusType = 'run';
+          g._flash = true;
+        });
+        state.chat.push({ role: 'user', time: t, text: action === 'approve-kickoff' ? '批准目标与红线，开始后台自转。' : '先跑代码清理和 MCP，其余稍后。' });
+        state.chat.push({ role: 'agent', time: t, text: '已拉起隔离后台子线程并静默自转。你切去做别的事即可，**只在撞红线或需要拍板时叫你**。' });
+        showToast('已启动后台自治循环（零打扰模式）');
+        render();
+        return;
+      }
+
+      if (action === 'approve-pr') {
+        const dec = state.inbox.find(d => d.id === 'dec-pr');
+        if (dec) dec.resolved = true;
+        const g = state.goals.find(x => x.id === 'cleanup');
+        if (g) {
+          g.status = '已收口 ✓';
+          g.statusType = 'ok';
+          g.carryover = 0;
+          g.mergeTo = 'PR #412 已合入 ✓';
+          flash('cleanup');
+        }
+        state.chat.push({ role: 'user', time: t, text: '批准合入 PR #412。' });
+        state.chat.push({ role: 'agent', time: t, text: 'PR #412 已合入主干并保留回滚快照 `cp-1210`。顺延 4 天的 **`代码清理`** 正式清零。' });
+        showToast('PR #412 已合入 · 可随时通过快照回滚');
+        render();
+        return;
+      }
+
+      if (action === 'undo-decision') {
+        const dec = state.inbox.find(d => d.id === data.id);
+        if (dec) dec.resolved = false;
+        showToast('已按隐式快照无损撤销上一步操作 ↺');
+        render();
+        return;
+      }
+
+      if (action === 'rollback') {
+        const g = state.goals.find(x => x.id === data.goal);
+        if (g) {
+          flash(g.id);
+          state.chat.push({ role: 'agent', time: t, text: `↺ 已将 **\`${g.name}\`** 恢复至隐式快照 \`${g.checkpoint}\`，工作区与文档状态均已无损还原。` });
+          showToast(`已回滚至快照 ${g.checkpoint}`);
+          render();
+        }
+        return;
+      }
+
+      if (action === 'open-cleanup') { selectedGoalId = 'cleanup'; render(); return; }
+      if (action === 'open-eval') { selectedGoalId = 'bench-mcp'; render(); return; }
+      if (action === 'open-report') { document.getElementById('reportModal').classList.add('open'); return; }
+      if (action === 'to-mobile') { toggleDevice('mobile'); return; }
+
+      if (action === 'toggle-design-mode') {
+        selectedGoalId = 'browser-use';
+        designModeOn = !designModeOn;
+        showToast(designModeOn ? '已开启「指哪改哪」：点任意浏览器模块直接喂给 Agent' : '已关闭 Design Mode');
+        render();
+        return;
+      }
+
+      if (action === 'pick-ui') {
+        if (!designModeOn) {
+          designModeOn = true;
+          showToast('已自动开启 Design Mode，并捕获该元素');
+        }
+        const chip = `🎯 ${data.el}`;
+        if (!attachedChips.includes(chip)) attachedChips.push(chip);
+        const inp = document.getElementById('composerInput');
+        if (!inp.value) inp.value = '把这里的触发延迟再压低，并补一条回归用例';
+        inp.focus();
+        showToast(`已捕获 DOM + 样式 + 裁剪图：${data.el}`);
+        render();
+        return;
+      }
+
+      if (action === 'remove-chip') {
+        attachedChips.splice(Number(data.idx), 1);
+        render();
+        return;
+      }
+
+      if (action === 'annotate-line') {
+        const idx = Number(data.idx);
+        if (diffAnnotations[idx]) {
+          delete diffAnnotations[idx];
+        } else {
+          const presets = [
+            '确认外部 SDK 是否仍有导出依赖',
+            '顺手删掉对应的废弃单测文件',
+            '把这行注释改成更简洁的英文说明',
+            '补充记录进本周周报素材',
+          ];
+          diffAnnotations[idx] = presets[idx] || '请复查这一行改动';
+        }
+        render();
+        return;
+      }
+
+      if (action === 'send-annotations') {
+        const notes = Object.values(diffAnnotations);
+        state.chat.push({
+          role: 'user',
+          time: t,
+          mode: 'Batch 批注',
+          text: `针对 PR #412 打包发送 ${notes.length} 条行内批注：${notes.map((n, i) => `(${i + 1}) ${n}`).join('；')}`,
+        });
+        state.chat.push({
+          role: 'agent',
+          time: t,
+          text: `收到 ${notes.length} 条行内锚定批注，已通过 \`Steer\` 注入 \`worktree/cleanup-1223\` 统一修订并重跑 Verifier。`,
+        });
+        diffAnnotations = {};
+        flash('cleanup');
+        showToast('行内批注已一次性打包发给后台 Agent 修订');
+        render();
+        return;
+      }
+
+      if (action === 'win-race-a' || action === 'win-race-b') {
+        const isA = action === 'win-race-a';
+        raceWinner = isA ? 'a' : 'b';
+        const dec = state.inbox.find(d => d.id === 'dec-race');
+        if (dec) {
+          dec.resolved = true;
+          dec.resolvedText = isA ? '已采纳方案 A（1.8s 内核穿透），方案 B 沙盒已静默清理' : '已采纳方案 B（通用扩展），方案 A 沙盒已静默清理';
+        }
+        const g = state.goals.find(x => x.id === 'browser-use');
+        if (g) {
+          g.status = isA ? '方案 A 推进中' : '方案 B 推进中';
+          g.statusType = 'run';
+          g.mergeTo = isA ? '明日灰度方案 A' : '2 天后联合发布';
+          flash('browser-use');
+        }
+        state.chat.push({ role: 'user', time: t, text: isA ? '赛马选方案 A，明天先灰度。' : '赛马选方案 B，带扩展一起发。' });
+        state.chat.push({ role: 'agent', time: t, text: `已锁定 **${isA ? '方案 A' : '方案 B'}**，未采纳的隔离 worktree 已自动清理释放空间。` });
+        showToast(isA ? '方案 A 胜出 · 另一沙盒已静默清理' : '方案 B 胜出 · 另一沙盒已静默清理');
+        render();
+        return;
+      }
+
+      if (action === 'demo-steer') {
+        sendMode = 'steer';
+        syncSteerUI();
+        submitMessage('代码清理顺便把旧日志埋点也清掉，但绝对别动公开 API');
+        return;
+      }
+      if (action === 'demo-queue') {
+        sendMode = 'queue';
+        syncSteerUI();
+        submitMessage('等方案 A 灰度单写完后，顺手拉一份明日 10:30 联调要点');
+        return;
+      }
+      if (action === 'drain-queue') {
+        const msg = queuedMessages.splice(Number(data.idx), 1)[0];
+        if (msg) {
+          const prev = sendMode;
+          sendMode = 'steer';
+          submitMessage(msg);
+          sendMode = prev;
+          syncSteerUI();
+        }
+        return;
+      }
+      if (action === 'drop-queue') {
+        queuedMessages.splice(Number(data.idx), 1);
+        render();
+        return;
+      }
+
+      if (action === 'sim-mcp') {
+        const g = state.goals.find(x => x.id === 'bench-mcp');
+        if (g) {
+          g.children.push({ text: '美团 MCP 自动复测：search_poi 恢复 (5/5 通)', state: 'ok', tag: '刚由事件触发' });
+          flash('bench-mcp');
+        }
+        state.chat.push({ role: 'agent', time: t, text: '📡 **外部回流（美团 MCP）**：对方修复超时后，只读探针已自动复验通过（5/5 全通）。' });
+        showToast('美团 MCP 已自动复测并更新看板');
+        render();
+        return;
+      }
+
+      if (action === 'sim-gh') {
+        const g = state.goals.find(x => x.id === 'browser-use');
+        if (g) {
+          g.children.push({ text: 'GitHub Review：补充灰度降级开关（已自动补草稿）', state: 'ok', tag: 'PR 评论回流' });
+          flash('browser-use');
+        }
+        state.chat.push({ role: 'agent', time: t, text: '📡 **外部回流（GitHub）**：同事建议加灰度降级开关，子线程已补进发布单草稿。' });
+        showToast('GitHub Review 已自动吸收到 browser use');
+        render();
+        return;
+      }
+
+      if (action === 'sim-voice') {
+        triggerVoice();
+        return;
+      }
+    }
+
+    function submitMessage(rawText) {
+      const text = rawText.trim();
+      if (!text && attachedChips.length === 0) return;
+
+      const payload = attachedChips.length > 0
+        ? `[${attachedChips.join(' · ')}] ${text || '请基于选中元素优化交互'}`
+        : text;
+
+      if (sendMode === 'queue') {
+        queuedMessages.push(payload);
+        attachedChips = [];
+        showToast('已加入 Queue 排队（当前步骤完成后自动执行）');
+        render();
+        return;
+      }
+
+      // Steer mode: immediate mid-run steering
+      const t = nowTime();
+      state.chat.push({ role: 'user', time: t, mode: '↪ Steer 转向', text: payload });
+      attachedChips = [];
+
+      let target = state.goals.find(g => g.id === selectedGoalId);
+      if (!target) {
+        if (/mcp|美团|eval|benchmark/i.test(payload)) target = state.goals.find(g => g.id === 'bench-mcp');
+        else if (/清理|pr|api|埋点/i.test(payload)) target = state.goals.find(g => g.id === 'cleanup');
+        else if (/邮件|钉钉|联调|周报/i.test(payload)) target = state.goals.find(g => g.id === 'external');
+        else target = state.goals[0];
+      }
+
+      if (target) {
+        const isRule = /别|禁|必须|不|上限|草稿|回滚|≤|控制/.test(payload);
+        if (isRule) {
+          target.guardrails.unshift(`✦ 🔒 ${text.slice(0, 16)}${text.length > 16 ? '…' : ''}`);
+        } else {
+          target.children.unshift({ text: text.slice(0, 34), state: 'run', tag: 'Steer 即时注入' });
+        }
+        flash(target.id);
+        state.chat.push({
+          role: 'agent',
+          time: t,
+          text: `↪ 已通过 **Steer** 无损注入到 **\`${target.name}\`**（不等整轮结束，下一工具步立即生效），并同步保存回滚快照。`,
+        });
+        showToast(`Steer 已即时生效于「${target.name}」`);
+      }
+      render();
+    }
+
+    function syncSteerUI() {
+      document.querySelectorAll('#steerSwitch .steer-opt').forEach(b => {
+        b.classList.toggle('active', b.dataset.mode === sendMode);
+      });
+    }
+
+    function triggerVoice() {
+      const btn = document.getElementById('voiceBtn');
+      const inp = document.getElementById('composerInput');
+      btn.classList.add('live');
+      btn.textContent = '● 聆听中…';
+      const sample = 'browser-use 灰度前必须跑通回滚演练，其余保持静默';
+      inp.value = '';
+      let i = 0;
+      const timer = setInterval(() => {
+        inp.value += sample[i++];
+        if (i >= sample.length) {
+          clearInterval(timer);
+          btn.classList.remove('live');
+          btn.textContent = '🎙️ 语音';
+          showToast('语音转写完成，回车即可 Steer 生效');
+          inp.focus();
+        }
+      }, 32);
+    }
+
+    /* =========================================================================
+       Static Event Listeners
+       ========================================================================= */
+    document.querySelectorAll('.scene-pill').forEach(el => {
+      el.addEventListener('click', () => loadScene(Number(el.dataset.scene)));
+    });
+
+    document.querySelectorAll('#deviceToggle .seg-btn').forEach(el => {
+      el.addEventListener('click', () => toggleDevice(el.dataset.dev));
+    });
+
+    document.querySelectorAll('#mobileTabs .mtab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.mtab;
+        document.documentElement.setAttribute('data-mtab', tab);
+        document.querySelectorAll('#mobileTabs .mtab-btn').forEach(b => b.classList.toggle('active', b.dataset.mtab === tab));
+      });
+    });
+
+    document.querySelectorAll('#steerSwitch .steer-opt').forEach(btn => {
+      btn.addEventListener('click', () => {
+        sendMode = btn.dataset.mode;
+        syncSteerUI();
+        showToast(sendMode === 'steer' ? 'Steer 模式：运行中即时注入纠偏' : 'Queue 模式：排队在当前步骤之后执行');
+      });
+    });
+
+    document.getElementById('scopeChip').addEventListener('click', () => {
+      if (selectedGoalId) { selectedGoalId = null; render(); }
+    });
+
+    const inputEl = document.getElementById('composerInput');
+    document.getElementById('sendBtn').addEventListener('click', () => {
+      submitMessage(inputEl.value);
+      inputEl.value = '';
+    });
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        submitMessage(inputEl.value);
+        inputEl.value = '';
+      }
+    });
+
+    document.getElementById('photoBtn').addEventListener('click', () => {
+      const chip = '📷 手写本/报错截图.jpg';
+      if (!attachedChips.includes(chip)) attachedChips.push(chip);
+      if (!inputEl.value) inputEl.value = '帮我识别图里的卡点并归入对应推进线';
+      inputEl.focus();
+      showToast('已挂载多模态图片上下文');
+      render();
+    });
+
+    document.getElementById('voiceBtn').addEventListener('click', triggerVoice);
+
+    // Theme Toggle
+    const themeBtn = document.getElementById('themeBtn');
+    themeBtn.addEventListener('click', () => {
+      const root = document.documentElement;
+      const next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+      root.setAttribute('data-theme', next);
+      themeBtn.textContent = next === 'dark' ? '☀ 浅色' : '◐ 深色';
+    });
+
+    // Weekly Report Modal
+    const reportModal = document.getElementById('reportModal');
+    const openReport = () => reportModal.classList.add('open');
+    document.getElementById('reportBtn').addEventListener('click', openReport);
+    document.getElementById('railReportBtn').addEventListener('click', openReport);
+    document.getElementById('closeReportBtn').addEventListener('click', () => reportModal.classList.remove('open'));
+    reportModal.addEventListener('click', (e) => { if (e.target === reportModal) reportModal.classList.remove('open'); });
+    document.getElementById('copyMdBtn').addEventListener('click', () => {
+      const md = '# 本周复盘 (12.19—12.23)\n- browser use：方案 A 弹窗提速 56%，明日可灰度\n- 代码清理：PR #412 已合入 (-482 行，218 单测全绿)\n- Benchmark & MCP：online-mind2web +7.6%，美团 MCP 5/5 通\n- 外部对接：未来 app 明日 10:30 联调';
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(md).catch(() => {});
+      showToast('已复制周报 Markdown');
+    });
+    document.getElementById('confirmReportBtn').addEventListener('click', () => {
+      reportModal.classList.remove('open');
+      const ext = state.goals.find(g => g.id === 'external');
+      if (ext) {
+        ext.status = '周报 ✓ 已发送';
+        ext.statusType = 'ok';
+        flash('external');
+      }
+      render();
+      showToast('已标记「周报 ✓」并归档本周全部证据');
+    });
+
+    // Initialize default mobile tab & boot Scene 01
+    document.documentElement.setAttribute('data-mtab', 'inbox');
+    loadScene(0);
+  </script>
+</body>
+</html>

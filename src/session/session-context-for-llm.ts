@@ -1,4 +1,9 @@
-import { PROACTIVE_MESSAGE_TYPE, parseProactiveMessage } from '@xopcai/gateway-contract';
+import {
+  PROACTIVE_MESSAGE_TYPE,
+  parseProactiveMessage,
+  parseResolvedMessageReplyTo,
+  prependQuotedMessageToContent,
+} from '@xopcai/gateway-contract';
 /**
  * Transcript rows persisted on disk may include non-LLM entries (e.g. `kind: 'context'`).
  * {@link buildSessionContextForLlm} is the single choke point for provider-facing history.
@@ -690,6 +695,21 @@ export function buildSessionContextForLlm(rows: TranscriptStoredRow[]): AgentMes
       continue;
     }
     if (isLikelyAgentMessage(r)) {
+      if ((r as { role?: unknown }).role === 'user') {
+        const replyTo = parseResolvedMessageReplyTo(
+          (r as { metadata?: { replyTo?: unknown } }).metadata?.replyTo,
+        );
+        if (replyTo) {
+          const content = (r as { content?: string | unknown[] }).content;
+          if (typeof content === 'string' || Array.isArray(content)) {
+            out.push({
+              ...r,
+              content: prependQuotedMessageToContent(content, replyTo),
+            } as AgentMessage);
+            continue;
+          }
+        }
+      }
       out.push(r);
     }
   }
@@ -737,6 +757,21 @@ export function buildSessionDisplayMessages(rows: TranscriptStoredRow[]): AgentM
       continue;
     }
     if (isLikelyAgentMessage(r)) {
+      if ((r as { role?: unknown }).role === 'user') {
+        const replyTo = parseResolvedMessageReplyTo(
+          (r as { metadata?: { replyTo?: unknown } }).metadata?.replyTo,
+        );
+        if (replyTo) {
+          const content = (r as { content?: string | unknown[] }).content;
+          if (typeof content === 'string' || Array.isArray(content)) {
+            out.push({
+              ...r,
+              content: prependQuotedMessageToContent(content, replyTo),
+            } as AgentMessage);
+            continue;
+          }
+        }
+      }
       out.push(r);
     }
   }

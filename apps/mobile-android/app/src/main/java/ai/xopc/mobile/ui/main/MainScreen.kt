@@ -240,6 +240,7 @@ internal fun MainScreen(
   onRemoveDraftRef: (String, String) -> Unit = { _, _ -> },
   onLoadReferences: (String, String) -> Unit = { _, _ -> },
   onAddDraftRef: (ReferencePickerItem) -> Boolean = { false },
+  onSetDraftReplyTo: (ai.xopc.mobile.gateway.MessageReplyTo?) -> Unit = {},
   onSendMessage: (String) -> Unit = {},
   onRetryPendingInput: () -> Unit = {},
   onRetryQueuedInput: (String) -> Unit = { onRetryPendingInput() },
@@ -667,6 +668,7 @@ internal fun MainScreen(
     onPreviewDraftImage = onPreviewDraftImage,
     onPreviewDraftFile = onPreviewDraftFile,
     onLoadReferences = onLoadReferences, onAddDraftRef = onAddDraftRef,
+    onSetDraftReplyTo = onSetDraftReplyTo,
     onSendMessage = onSendMessage,
     onRetryPendingInput = onRetryPendingInput,
     onRetryQueuedInput = onRetryQueuedInput,
@@ -892,6 +894,7 @@ internal fun MainContent(
   onRemoveDraftRef: (String, String) -> Unit = { _, _ -> },
   onLoadReferences: (String, String) -> Unit = { _, _ -> },
   onAddDraftRef: (ReferencePickerItem) -> Boolean = { false },
+  onSetDraftReplyTo: (ai.xopc.mobile.gateway.MessageReplyTo?) -> Unit = {},
   onSendMessage: (String) -> Unit = {},
   onRetryPendingInput: () -> Unit = {},
   onRetryQueuedInput: (String) -> Unit = { onRetryPendingInput() },
@@ -1933,8 +1936,8 @@ internal fun MainContent(
     if (assistantComposerValue.text != activeChatConnection.draftText) assistantComposerValue =
       TextFieldValue(activeChatConnection.draftText, selection = TextRange(activeChatConnection.draftText.length))
   }
-  LaunchedEffect(conversationId, assistantFocusRevision, showBottomChrome) {
-    if (assistantFocusRevision > 0 && isChatRoute && showBottomChrome) {
+  LaunchedEffect(conversationId, assistantFocusRevision, showBottomChrome, inputVoiceMode) {
+    if (assistantFocusRevision > 0 && isChatRoute && showBottomChrome && !inputVoiceMode) {
       assistantFocusRevision = 0
       runCatching { assistantComposerFocus.requestFocus() }
       keyboardController?.show()
@@ -2353,7 +2356,8 @@ internal fun MainContent(
                     onDismissError = { onDismissComposerErrors(gatewayId, conversationId) },
                     onObserveSuggestion = onObserveSuggestion,
                     onLoadComposerPalette = onLoadComposerPalette, rootChat = rootChatComposer,
-                    onFocusChange = { assistantComposerFocused = it })
+                    onFocusChange = { assistantComposerFocused = it },
+                    onClearDraftReplyTo = { onSetDraftReplyTo(null) })
                   val panelMotionAllowed = rememberMotionAllowed()
                   AnimatedVisibility(visible = assistantActionsOpen,
                     enter = xopcExpandPanelEnter(panelMotionAllowed, Alignment.Bottom),
@@ -2557,6 +2561,16 @@ internal fun MainContent(
                 onConnectionWaitAction = onConnectionWaitAction,
                 onCopyMessageText = onCopyMessageText,
                 onSaveMessageAsNote = onSaveMessageAsNote,
+                onQuoteMessage = { replyTo ->
+                  if (inputVoiceMode) {
+                    restoreInputKeyboard = true
+                    inputVoiceMode = false
+                  }
+                  inputVoiceNotice.clear()
+                  assistantActionsOpen = false
+                  onSetDraftReplyTo(replyTo)
+                  assistantFocusRevision++
+                },
                 onAskInSideChat = sideChatAskSelection(
                   sideChats,
                   activeChatConnection.selectedConversationId,

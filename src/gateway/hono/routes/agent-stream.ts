@@ -1,6 +1,6 @@
 import { clarificationResponseCommandSchema } from '@xopcai/gateway-contract';
 import type { Hono } from 'hono';
-import { parseUserTurnDocument, userTurnDocumentRefIds } from '@xopcai/gateway-contract';
+import { messageReplyToInputSchema, parseUserTurnDocument, userTurnDocumentRefIds } from '@xopcai/gateway-contract';
 
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { validateWebchatAttachments, validateWebchatContent } from '../../chat-limits.js';
@@ -77,6 +77,12 @@ export function registerAgentStreamRoutes(authenticated: Hono, deps: Authenticat
     const forbidden = externalAgentAccessError(externalAgent, principal);
     if (forbidden) return c.json({ ok: false, error: { code: 'FORBIDDEN', message: forbidden } }, 403);
     const attachments = Array.isArray(body.attachments) ? body.attachments : undefined;
+    const replyToParsed = body.replyTo === undefined || body.replyTo === null
+      ? { success: true as const, data: body.replyTo }
+      : messageReplyToInputSchema.safeParse(body.replyTo);
+    if (!replyToParsed.success) {
+      return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid replyTo reference' } }, 400);
+    }
     const contextRefs = body.contextRefs === undefined
       ? undefined
       : parseTurnContextRefs(body.contextRefs);
@@ -109,6 +115,7 @@ export function registerAgentStreamRoutes(authenticated: Hono, deps: Authenticat
       content: typeof body.content === 'string' ? body.content : undefined,
       attachments: attachments as UserTurnAttachment[] | undefined,
       contextRefs,
+      replyTo: replyToParsed.data,
       thinking: typeof body.thinking === 'string' ? body.thinking : undefined,
       position: typeof body.position === 'number' ? body.position : undefined,
     });

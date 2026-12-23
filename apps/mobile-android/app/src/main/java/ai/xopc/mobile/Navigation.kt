@@ -126,6 +126,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onPreviewDraftFile = gateway::previewDraftFile,
             onRemoveDraftRef = gateway::removeDraftRef,
             onLoadReferences = gateway::loadReferences, onAddDraftRef = gateway::addDraftRef,
+            onSetDraftReplyTo = gateway::setDraftReplyTo,
             onRetryPendingInput = gateway::retryPendingInput,
             onRetryQueuedInput = gateway::retryQueuedInput,
             onStopRun = gateway::stopRun,

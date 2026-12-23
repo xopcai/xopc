@@ -2,6 +2,7 @@ import {
   projectBrowserActivityDetails,
   readRichUiDelivery,
   type ProductDeliveryEnvelope,
+  type ResolvedMessageReplyTo,
   type UserTurnDocument,
 } from '@xopcai/gateway-contract';
 
@@ -12,6 +13,7 @@ import type { ExternalRuntimeToolCall } from './types.js';
 export type SteerExternalTurnOptions = {
   attachments?: UserTurnAttachment[];
   sourceContexts?: AgentSourceContext[];
+  replyTo?: ResolvedMessageReplyTo;
   clientMessageId?: string;
   userTurnDocument?: UserTurnDocument;
   onHandled?: () => void;

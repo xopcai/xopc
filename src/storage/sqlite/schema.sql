@@ -1218,6 +1218,7 @@ CREATE TABLE "session_inputs" (
   ),
   payload_json TEXT,
   task_run_id TEXT, interrupt_requested INTEGER NOT NULL DEFAULT 0 CHECK(interrupt_requested IN (0, 1)),
+  reply_to_json TEXT,
   UNIQUE("conversation_id", client_message_id)
 );
 

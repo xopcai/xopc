@@ -1,5 +1,5 @@
 import { renderUserTurnDocument } from '@xopcai/gateway-contract';
-import { ChevronDown, ChevronUp, Clock } from 'lucide-react';
+import { ChevronDown, ChevronUp, Clock, CornerUpLeft } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -42,6 +42,9 @@ import type {
 } from '@/features/chat/messages/messages.types';
 import { ProactiveProvenanceTail } from '@/features/chat/messages/proactive-provenance-tail';
 import { usesConversationText } from '@/features/chat/messages/assistant-text-surface';
+import { MessageReplyQuote } from '@/features/chat/reply/message-reply-quote';
+import { buildReplyTargetFromMessage } from '@/features/chat/reply/message-reply-utils';
+import { useSwipeToReply } from '@/features/chat/reply/use-swipe-to-reply';
 import { AsyncHandleTriggerCard } from '@/features/chat/messages/async-handle-trigger-card';
 import { TaskTriggerCard } from '@/features/chat/messages/task-trigger-card';
 import { useMessageStepLabels } from '@/features/chat/messages/use-message-step-labels';
@@ -130,6 +133,9 @@ export const MessageBubble = memo(function MessageBubble({
   isStoppingForEdit = false,
   responseFeedbackEnabled = true,
   showAssistantWorkLog = true,
+  onReplyMessage,
+  onJumpToMessage,
+  highlighted = false,
 }: {
   message: Message;
   personal?: boolean;
@@ -175,6 +181,9 @@ export const MessageBubble = memo(function MessageBubble({
   isStoppingForEdit?: boolean;
   responseFeedbackEnabled?: boolean;
   showAssistantWorkLog?: boolean;
+  onReplyMessage?: (message: Message) => void;
+  onJumpToMessage?: (messageId: string) => void;
+  highlighted?: boolean;
 }) {
   const message = useMemo(() => assistantVisibleMessage(rawMessage, {
     hideSilentReply: usesConversationText(rawMessage, personal),
@@ -475,15 +484,47 @@ export const MessageBubble = memo(function MessageBubble({
       streaming={isStreaming} readonly={readonly} runId={message.turnId} />
   ) : null;
 
+  const swipeContainerRef = useRef<HTMLElement | null>(null);
+  const swipeContentRef = useRef<HTMLDivElement | null>(null);
+  const swipeBadgeRef = useRef<HTMLDivElement | null>(null);
+  const canReplyToThisMessage = Boolean(
+    onReplyMessage
+    && !readonly
+    && !isStreaming
+    && (isUser || isAssistant)
+    && buildReplyTargetFromMessage(rawMessage) !== null,
+  );
+  const handleReplyTrigger = useCallback(() => {
+    if (!canReplyToThisMessage) return;
+    onReplyMessage?.(rawMessage);
+  }, [canReplyToThisMessage, onReplyMessage, rawMessage]);
+  useSwipeToReply({
+    enabled: canReplyToThisMessage,
+    onReply: handleReplyTrigger,
+    containerRef: swipeContainerRef,
+    contentRef: swipeContentRef,
+    badgeRef: swipeBadgeRef,
+  });
+
   return (
     <AutomationRunLinkContext.Provider value={runBindings}>
-      <article className={cn(
-        'group/msg flex w-full min-w-0',
-        isUser ? 'justify-end' : 'justify-start',
-        isAssistant && '@container/assistant-message',
-        message.clarificationChoice && 'flex-col items-end gap-3',
-        animateUserEntry && 'xopc-chat-user-message-enter',
-      )}>
+      <article
+        ref={swipeContainerRef}
+        className={cn(
+          'group/msg relative flex w-full min-w-0 touch-pan-y',
+          isUser ? 'justify-end' : 'justify-start',
+          isAssistant && '@container/assistant-message',
+          message.clarificationChoice && 'flex-col items-end gap-3',
+          animateUserEntry && 'xopc-chat-user-message-enter',
+          highlighted && 'xopc-chat-message-jump-highlight',
+        )}
+      >
+        {canReplyToThisMessage ? (
+          <div ref={swipeBadgeRef} className="xopc-swipe-reply-badge" aria-hidden="true">
+            <CornerUpLeft className="size-4" strokeWidth={2} />
+          </div>
+        ) : null}
+
         {message.clarificationChoice ? (
           <ClarificationChoiceSummary
             choiceData={message.clarificationChoice}
@@ -492,14 +533,15 @@ export const MessageBubble = memo(function MessageBubble({
         ) : null}
 
         <div
+          ref={swipeContentRef}
           className={cn(
             'min-w-0',
             isUser
               ? 'flex w-full max-w-[min(78%,var(--max-width-chat-user))] flex-col items-end'
               : 'w-full max-w-[var(--max-width-chat-reading)]',
             readonly && 'max-w-full',
-            (reserveAssistantActions || copyMarkdown)
-              && 'relative @min-[42rem]/assistant-message:min-h-9 @min-[42rem]/assistant-message:pe-32',
+            (reserveAssistantActions || copyMarkdown || canReplyToThisMessage)
+              && 'relative @min-[42rem]/assistant-message:min-h-9 @min-[42rem]/assistant-message:pe-40',
           )}
         >
           <span className="sr-only">{roleLabel}</span>
@@ -582,6 +624,14 @@ export const MessageBubble = memo(function MessageBubble({
             ) : null}
 
             <div className="flex min-w-0 flex-col gap-2">
+              {isUser && message.replyTo ? (
+                <MessageReplyQuote
+                  replyTo={message.replyTo}
+                  chatLabels={m.chat}
+                  onJump={onJumpToMessage}
+                />
+              ) : null}
+
               {showPersonalThinkingBubble ? (
                 <div className="xopc-personal-thinking" role="status" aria-label={m.chat.thinkingLabel}>
                   <span className="xopc-personal-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
@@ -789,6 +839,7 @@ export const MessageBubble = memo(function MessageBubble({
               deleteRoundDisabled={deleteRoundDisabled}
               onEditUserMessage={onEditUserMessage}
               userMessageCanEdit={userMessageCanEdit}
+              onReplyMessage={canReplyToThisMessage ? onReplyMessage : undefined}
               onForkEditUserMessage={onForkEditUserMessage}
               forkEditPreviousTurnId={forkEditPreviousTurnId}
               isEditing={isEditing}
@@ -806,7 +857,7 @@ export const MessageBubble = memo(function MessageBubble({
             />
           ) : null}
 
-          {assistantActionsVisible && copyMarkdown ? (
+          {assistantActionsVisible && (copyMarkdown || canReplyToThisMessage) ? (
             <AssistantMessageActions
               rawMessage={rawMessage}
               message={message}
@@ -824,6 +875,7 @@ export const MessageBubble = memo(function MessageBubble({
               onSaveAssistantToSourceNote={onSaveAssistantToSourceNote}
               onExtractAssistantTask={onExtractAssistantTask}
               onForkAssistantTurn={onForkAssistantTurn}
+              onReplyMessage={canReplyToThisMessage ? onReplyMessage : undefined}
               responseFeedbackEnabled={responseFeedbackEnabled}
               chatLabels={m.chat}
             />

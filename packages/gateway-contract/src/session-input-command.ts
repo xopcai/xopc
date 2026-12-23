@@ -3,6 +3,7 @@ import { interactionCapabilitiesSchema } from './clarification-questions.js';
 
 import { AppContextEnvelopeSchema } from './app-context.js';
 import { browserPageContextsInputSchema } from './browser-page-context.js';
+import { messageReplyToInputSchema } from './message-reply.js';
 
 export const sessionCreationSchema = z.strictObject({
   agentId: z.string().trim().min(1),
@@ -45,6 +46,7 @@ export const sessionInputContentSchema = z.strictObject({
   browserContexts: browserPageContextsInputSchema.optional(),
   appContext: AppContextEnvelopeSchema.optional(),
   browserGrantId: z.string().trim().min(1).max(128).optional(),
+  replyTo: messageReplyToInputSchema.optional(),
 });
 
 const originSchema = z.discriminatedUnion('type', [

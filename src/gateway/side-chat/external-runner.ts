@@ -235,14 +235,22 @@ export async function runSideChatExternalTurn(
   let fullText = '';
   let lastTextId: string | undefined;
   let bubbleStarted = false;
+  let attemptProducedOutput = false;
   let failure: string | undefined;
   let interrupted = false;
   let latestBinding: ExternalSessionBinding | undefined = existingBinding;
+
+  const mergeRestartPromptContent = (existing: string, incoming: string): string => {
+    if (!existing) return incoming;
+    if (!incoming) return existing;
+    return `${existing}\n\n${incoming}`;
+  };
 
   const entryId = (suffix: string) =>
     `${execution.kind}:${runId}:${attemptSeq > 0 ? `r${attemptSeq}:` : ''}${suffix}`;
 
   const startBubble = () => {
+    attemptProducedOutput = true;
     if (bubbleStarted) return;
     bubbleStarted = true;
     onEvent({ type: 'message_start', message: assistant([]) });
@@ -260,6 +268,7 @@ export async function runSideChatExternalTurn(
     if (finishedThoughts.has(id)) return;
     const value = (final ?? thoughts.get(id) ?? '').trim();
     if (value) {
+      attemptProducedOutput = true;
       sessionManager.appendMessage(assistant([{ type: 'thinking', thinking: value }], 'stop'));
     }
     finishedThoughts.add(id);
@@ -296,6 +305,7 @@ export async function runSideChatExternalTurn(
     if (final?.startsWith(partial)) appendText(id, final.slice(partial.length));
     const value = final || partial;
     if (value) {
+      attemptProducedOutput = true;
       sessionManager.appendMessage(assistant([{ type: 'text', text: value }], stopReason));
     }
     finishedMessages.add(id);
@@ -461,7 +471,9 @@ export async function runSideChatExternalTurn(
         usage = event.usage;
         return;
       case 'turn_done':
-        if (event.status === 'interrupted') {
+        if (event.status === 'completed') {
+          attemptProducedOutput = true;
+        } else if (event.status === 'interrupted') {
           interrupted = true;
         } else if (event.status === 'failed') {
           failure = event.errorMessage || `${driver.label} did not complete the turn.`;
@@ -599,9 +611,8 @@ export async function runSideChatExternalTurn(
   };
 
   const expandedInitialContent = await expandAtFileMentionsInPlainText(input.content, cwd);
-  let activeContent = contextPrompt
-    ? `${contextPrompt}\n\n<current_user_request>\n${expandedInitialContent}\n</current_user_request>`
-    : expandedInitialContent;
+  let activeContent = expandedInitialContent;
+  let activeContextPrompt = contextPrompt;
   let activeAttachments = preparedAttachments.attachments;
   let activeClientMessageId = input.clientMessageId;
 
@@ -617,9 +628,7 @@ export async function runSideChatExternalTurn(
         });
         attachmentCleanups.push(preparedQueued.cleanup);
         const expandedQueuedSteer = await expandAtFileMentionsInPlainText(queuedSteer.content, cwd);
-        activeContent = activeContent
-          ? `${activeContent}\n\n${expandedQueuedSteer}`
-          : expandedQueuedSteer;
+        activeContent = mergeRestartPromptContent(activeContent, expandedQueuedSteer);
         activeAttachments = [...activeAttachments, ...preparedQueued.attachments];
         activeClientMessageId = queuedSteer.clientMessageId;
       }
@@ -629,6 +638,11 @@ export async function runSideChatExternalTurn(
       currentAttemptAbort = attemptAbort;
       const attemptSignal = AbortSignal.any([abortSignal, attemptAbort.signal]);
       let attemptFailure: string | undefined;
+      attemptProducedOutput = false;
+
+      const promptForAttempt = activeContextPrompt
+        ? `${activeContextPrompt}\n\n<current_user_request>\n${activeContent}\n</current_user_request>`
+        : activeContent;
 
       try {
         await driver.runTurn({
@@ -644,7 +658,7 @@ export async function runSideChatExternalTurn(
           runId,
           clientMessageId: activeClientMessageId,
           cwd,
-          content: activeContent,
+          content: promptForAttempt,
           attachments: activeAttachments,
           ...(mcpServers.length > 0 ? { mcpServers } : {}),
           instructions: effectiveInstructions,
@@ -676,6 +690,7 @@ export async function runSideChatExternalTurn(
 
       if (!abortSignal.aborted && pendingRestartSteers.length > 0) {
         const nextSteer = pendingRestartSteers.shift()!;
+        const carryForwardActivePrompt = !attemptProducedOutput;
         flushAllThinking();
         for (const id of [...messages.keys()]) finishMessage(id, undefined, 'aborted');
         for (const id of [...tools.keys()]) finishTool(id, undefined);
@@ -691,9 +706,11 @@ export async function runSideChatExternalTurn(
         failure = undefined;
         attemptSeq += 1;
 
-        const restartContextPrompt = !latestBinding
-          ? buildSideChatExternalContextPrompt(transcriptRuntime)
-          : undefined;
+        if (!carryForwardActivePrompt) {
+          activeContextPrompt = !latestBinding
+            ? buildSideChatExternalContextPrompt(transcriptRuntime)
+            : undefined;
+        }
         emitAndPersistSteeredUser(nextSteer, false);
 
         const preparedNext = await prepareExternalAttachments({
@@ -702,10 +719,12 @@ export async function runSideChatExternalTurn(
         });
         attachmentCleanups.push(preparedNext.cleanup);
         const expandedNextSteer = await expandAtFileMentionsInPlainText(nextSteer.content, cwd);
-        activeContent = restartContextPrompt
-          ? `${restartContextPrompt}\n\n<current_user_request>\n${expandedNextSteer}\n</current_user_request>`
+        activeContent = carryForwardActivePrompt
+          ? mergeRestartPromptContent(activeContent, expandedNextSteer)
           : expandedNextSteer;
-        activeAttachments = preparedNext.attachments;
+        activeAttachments = carryForwardActivePrompt
+          ? [...activeAttachments, ...preparedNext.attachments]
+          : preparedNext.attachments;
         activeClientMessageId = nextSteer.clientMessageId;
         continue;
       }

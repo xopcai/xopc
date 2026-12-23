@@ -1,6 +1,7 @@
 import { SessionInputControlConflict } from '../../../storage/sqlite/session-input-control-repository.js';
 import {
   browserPageContextsInputSchema,
+  messageReplyToInputSchema,
   parseUserTurnDocument,
   userTurnDocumentRefIds,
   type ModelThinkingValue,
@@ -61,9 +62,21 @@ export async function submitSessionInput(
   if (contextRefs === null) {
     return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: `contextRefs must contain at most ${MAX_TURN_CONTEXTS} valid source references` } }, 400);
   }
+  const replaceReplyTo = body.replyTo === undefined
+    ? { success: true as const, data: undefined }
+    : messageReplyToInputSchema.safeParse(body.replyTo);
+  if (!replaceReplyTo.success) {
+    return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid replyTo reference' } }, 400);
+  }
   const browserContexts = browserPageContextsInputSchema.safeParse(body.browserContexts ?? []);
   if (!browserContexts.success) {
     return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid browser page context' } }, 400);
+  }
+  const replyToParsed = body.replyTo === undefined
+    ? { success: true as const, data: undefined }
+    : messageReplyToInputSchema.safeParse(body.replyTo);
+  if (!replyToParsed.success) {
+    return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid replyTo reference' } }, 400);
   }
   if (externalDriver && !externalDriver.capabilities.supportsAttachments
     && (attachments?.length || contextRefs.length || browserContexts.data.length || body.appContext !== undefined)) {
@@ -170,6 +183,7 @@ export async function submitSessionInput(
       content,
       attachments: attachments as UserTurnAttachment[] | undefined,
       contextRefs,
+      replyTo: replyToParsed.data,
       sourceContexts,
       thinking: selection?.thinkingLevel ?? (typeof body.thinking === 'string' ? body.thinking : undefined),
       origin: { type: 'endpoint', endpointId: origin.data.endpointId },
@@ -211,6 +225,12 @@ export async function replaceLatestSessionTurn(
   const contextRefs = parseTurnContextRefs(body.contextRefs, MAX_TURN_CONTEXTS);
   if (contextRefs === null) {
     return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: `contextRefs must contain at most ${MAX_TURN_CONTEXTS} valid source references` } }, 400);
+  }
+  const replaceReplyTo = body.replyTo === undefined
+    ? { success: true as const, data: undefined }
+    : messageReplyToInputSchema.safeParse(body.replyTo);
+  if (!replaceReplyTo.success) {
+    return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid replyTo reference' } }, 400);
   }
   const content = typeof body.content === 'string' ? body.content : '';
   if (!contextDocumentIsValid(content, contextRefs)) {
@@ -261,6 +281,7 @@ export async function replaceLatestSessionTurn(
       content,
       attachments: attachments as UserTurnAttachment[] | undefined,
       contextRefs,
+      replyTo: replaceReplyTo.data,
       thinking: selection?.thinkingLevel ?? (typeof body.thinking === 'string' ? body.thinking : undefined),
       origin: { type: 'endpoint', endpointId: origin.data.endpointId },
     }, getGatewayPrincipal(c));

@@ -372,6 +372,7 @@ private struct StreamingGatewayStub: GatewayServing {
         _: String,
         attachments _: [MessageAttachment],
         references _: [ContextReference],
+        replyTo _: MessageReplyToCommand?,
         to conversation: ConversationSelection,
         clientMessageID: String
     ) async throws -> SessionCommandResult {

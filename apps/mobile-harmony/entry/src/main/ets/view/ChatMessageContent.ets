@@ -1,6 +1,6 @@
 import { capabilityText } from '../common/capabilityText';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { XopcChatRow, XopcArtifact, XopcChatBlock, XopcHistoryMedia, XopcReviewFinding, XopcContextRef } from '../model/chat';
+import { XopcChatRow, XopcArtifact, XopcChatBlock, XopcHistoryMedia, XopcReviewFinding, XopcContextRef, XopcMessageReplyTo } from '../model/chat';
 import { XopcChatSchedule, XopcChatSchedulePrefill } from '../model/chatSchedule';
 import { XopcMobileRoute } from '../model/home';
 import { XopcMarkdownView } from './MarkdownView';
@@ -37,6 +37,7 @@ export struct XopcChatMessageContent {
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
   @Event onFillDraft: (text: string) => void = (_text: string): void => {};
   @Event onShowMore: (row: XopcChatRow) => void = (_row: XopcChatRow): void => {};
+  @Event onJumpToMessage: (messageId: string) => void = (_messageId: string): void => {};
   @Param activeSchedule: XopcChatSchedule | null = null;
   @Param draftSchedule: XopcChatSchedule | null = null;
   @Param scheduleLoaded: boolean = false;
@@ -90,6 +91,59 @@ export struct XopcChatMessageContent {
   }
 
   @Builder
+  replyQuoteCard(replyTo: XopcMessageReplyTo) {
+    Row({ space: 8 }) {
+      Column() {}
+        .width(3)
+        .height(30)
+        .borderRadius(1.5)
+        .backgroundColor(this.colors.accent)
+        .accessibilityLevel('no')
+      Column({ space: 2 }) {
+        Row({ space: 4 }) {
+          SymbolGlyph($r('sys.symbol.arrowshape_turn_up_left'))
+            .fontSize(11)
+            .fontColor([this.colors.chat.secondary])
+            .opacity(0.8)
+            .accessibilityLevel('no')
+          Text(replyTo.role === 'user'
+            ? $r('app.string.chat_reply_you')
+            : (replyTo.authorName || $r('app.string.chat_reply_assistant')))
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.chat.secondary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        Text(replyTo.preview || replyTo.mediaSummary || $r('app.string.chat_reply_unavailable'))
+          .fontSize(12)
+          .fontColor(this.colors.tertiary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+    }
+    .id('chat-message-reply-quote-' + this.row.id)
+    .width('100%')
+    .padding({ left: 8, right: 10, top: 7, bottom: 7 })
+    .borderRadius(this.colors.corner(11))
+    .clipShape(this.colors.cornerClip(11))
+    .backgroundColor(this.colors.chat.card)
+    .alignItems(VerticalAlign.Center)
+    .accessibilityText($r('app.string.chat_reply_jump'))
+    .onClick((): void => {
+      if (!replyTo.unavailable && replyTo.messageId) {
+        this.onJumpToMessage(replyTo.messageId);
+      }
+    }, CHAT_MESSAGE_TAP_SLOP_VP)
+  }
+
+  @Builder
   reference(ref: XopcContextRef) {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 8 }) {
@@ -115,6 +169,9 @@ export struct XopcChatMessageContent {
       }
       if (this.showFailure && this.row.outcome?.status === 'failed') {
         Text($r('app.string.chat_response_failed')).fontSize(13).fontColor(this.colors.danger)
+      }
+      if (this.row.role === 'user' && this.row.replyTo && !this.selectingText) {
+        this.replyQuoteCard(this.row.replyTo)
       }
       if (this.selectingText) {
         XopcChatSelectableText({ source: this.previewMarkdown, rowId: this.row.id,

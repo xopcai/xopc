@@ -11,6 +11,11 @@ import {
 } from '@xopcai/gateway-contract';
 
 import { trackInputAcceptance } from '../messages/input-acceptance';
+import {
+  toOptimisticReplyTo,
+  toWireReplyTo,
+  type ComposerReplyTarget,
+} from '@/features/chat/reply/message-reply-utils';
 import { setOptimisticUserMessageDelivery } from '@/features/chat/messages/optimistic-user-message';
 import {
   createAgentStreamMessagingCallbacks,
@@ -331,6 +336,7 @@ export function useChatSessionStreaming(deps: {
       onDispatched?: (clientSubmissionId: string, messageRenderKey?: string) => void,
       replaceClientSubmissionId?: string,
       submittedAt?: number,
+      replyTo?: ComposerReplyTarget | null,
     ) => {
       if (!conversationId) return false;
       if (!shouldApplyStreamUpdate(conversationId)) return false;
@@ -382,6 +388,8 @@ export function useChatSessionStreaming(deps: {
       const displayContent = userTurnDocument
         ? renderUserTurnDocument(userTurnDocument, refId => contextTitles.get(refId))
         : content;
+      const optimisticReplyTo = toOptimisticReplyTo(replyTo);
+      const wireReplyTo = toWireReplyTo(replyTo);
       const buildNextMessages = (deliveryStatus: 'sending' | 'accepted') => {
         const latestStored = getSessionMessages(chatId);
         const filtered = replaceClientSubmissionId
@@ -399,6 +407,7 @@ export function useChatSessionStreaming(deps: {
             role: 'user',
             content: displayContent ? [{ type: 'text', text: displayContent }] : [],
             userTurnDocument,
+            ...(optimisticReplyTo ? { replyTo: optimisticReplyTo } : {}),
             deliveryStatus,
             clientSubmissionId,
             pendingAppContext: appContext === undefined ? undefined : structuredClone(appContext),
@@ -520,6 +529,7 @@ export function useChatSessionStreaming(deps: {
             contextRefs,
             appContext,
             submittedAt,
+            wireReplyTo,
           );
         } catch (err) {
           if (!isCurrentSubmission()) return;

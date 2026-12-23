@@ -11,6 +11,8 @@ export type SideChatSelection = {
 export type SideChatView = {
   id: string;
   parentConversationId: string;
+  parentTitle?: string;
+  preview?: string;
   clientInstanceId: string;
   status: 'idle' | 'running' | 'waiting-approval' | 'waiting-input' | 'promoting' | 'closing';
   createdAt: string;

@@ -4,7 +4,12 @@ import { extractFtsContent } from './row-mappers.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from './transaction.js';
 import { getGatewayBootId } from '../../infra/gateway-boot-id.js';
 import { turnOriginSchema, type TurnOrigin } from '@xopcai/endpoint-tools-protocol';
-import type { SessionPreparationView } from '@xopcai/gateway-contract';
+import {
+  parseResolvedMessageReplyTo,
+  toDisplayMessageReplyTo,
+  type ResolvedMessageReplyTo,
+  type SessionPreparationView,
+} from '@xopcai/gateway-contract';
 
 import type { AgentSourceContext, SourceContextRefSummary } from '../../agent/source-context/types.js';
 import type { TranscriptStoredRow } from '../../session/session-context-for-llm.js';
@@ -44,6 +49,7 @@ export type SessionInput = {
   attachments?: unknown[];
   contextRefs?: SourceContextRefSummary[];
   contextSnapshots?: AgentSourceContext[];
+  replyTo?: ResolvedMessageReplyTo;
   thinking?: string;
   origin: TurnOrigin;
   position: number;
@@ -71,7 +77,7 @@ type InputRow = {
   task_run_id: string | null;
   kind: SessionInput['kind']; payload_json: string | null;
   status: SessionInputStatus; content: string; attachments_json: string | null;
-  context_refs_json: string | null; context_snapshots_json: string | null;
+  context_refs_json: string | null; context_snapshots_json: string | null; reply_to_json: string | null;
   thinking: string | null; origin_json: string; position: number; target_run_id: string | null;
   run_id: string | null; version: number; error: string | null;
   created_at_ms: number; updated_at_ms: number;
@@ -92,6 +98,7 @@ function mapInput(row: InputRow): SessionInput {
     attachments: row.attachments_json ? JSON.parse(row.attachments_json) as unknown[] : undefined,
     contextRefs: row.context_refs_json ? JSON.parse(row.context_refs_json) as SourceContextRefSummary[] : undefined,
     contextSnapshots: row.context_snapshots_json ? JSON.parse(row.context_snapshots_json) as AgentSourceContext[] : undefined,
+    replyTo: row.reply_to_json ? parseResolvedMessageReplyTo(JSON.parse(row.reply_to_json)) : undefined,
     thinking: row.thinking ?? undefined, position: row.position,
     origin: turnOriginSchema.parse(JSON.parse(row.origin_json)),
     targetRunId: row.target_run_id ?? undefined, runId: row.run_id ?? undefined,
@@ -101,7 +108,7 @@ function mapInput(row: InputRow): SessionInput {
 }
 
 const SELECT_INPUTS = `SELECT interrupt_requested, id, conversation_id, client_message_id, expected_transcript_id, requested_delivery,
-  effective_delivery, status, content, attachments_json, context_refs_json, context_snapshots_json,
+  effective_delivery, status, content, attachments_json, context_refs_json, context_snapshots_json, reply_to_json,
   thinking, origin_json, position, kind, payload_json, task_run_id,
   target_run_id, run_id, version, error, created_at_ms, updated_at_ms
   FROM session_inputs`;
@@ -138,8 +145,9 @@ export function getSessionInputState(conversationId: string): SessionInputState 
     activeRunId: runtime?.active_run_id ?? undefined,
     activeInputId: runtime?.active_input_id ?? undefined,
     inputs: rows.filter(row => row.kind === 'message').map((row) => {
-      const { contextSnapshots: _contextSnapshots, ...input } = mapInput(row);
-      return input;
+      const { contextSnapshots: _contextSnapshots, replyTo, ...input } = mapInput(row);
+      const displayReplyTo = replyTo ? toDisplayMessageReplyTo(replyTo) : undefined;
+      return displayReplyTo ? { ...input, replyTo: displayReplyTo } : input;
     }),
   };
 }
@@ -272,6 +280,7 @@ export function insertSessionInput(input: {
   taskRunId?: string;
   kind?: SessionInput['kind']; payload?: SessionInput['payload'];
   contextRefs?: SourceContextRefSummary[]; contextSnapshots?: AgentSourceContext[];
+  replyTo?: ResolvedMessageReplyTo;
   thinking?: string; origin: TurnOrigin; targetRunId?: string;
 }): SessionInput {
   return runSqliteWriteTransaction((db) => {
@@ -285,14 +294,15 @@ export function insertSessionInput(input: {
       .get(input.conversationId) as { value: number };
     db.prepare(`INSERT INTO session_inputs(id, conversation_id, client_message_id, expected_transcript_id,
       requested_delivery, effective_delivery, status, content, attachments_json,
-      context_refs_json, context_snapshots_json, thinking, origin_json, position,
+      context_refs_json, context_snapshots_json, reply_to_json, thinking, origin_json, position,
       target_run_id, version, created_at_ms, updated_at_ms, kind, payload_json, task_run_id, interrupt_requested)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`)
       .run(input.id, input.conversationId, input.clientMessageId, input.expectedTranscriptId ?? null, input.requestedDelivery,
         input.effectiveDelivery, input.status, input.content,
         input.attachments ? JSON.stringify(input.attachments) : null,
         input.contextRefs ? JSON.stringify(input.contextRefs) : null,
         input.contextSnapshots ? JSON.stringify(input.contextSnapshots) : null,
+        input.replyTo ? JSON.stringify(input.replyTo) : null,
         input.thinking ?? null, JSON.stringify(input.origin), max.value + 1,
         input.targetRunId ?? null, now, now, input.kind ?? 'message', input.payload ? JSON.stringify(input.payload) : null, input.taskRunId ?? null, input.interruptRequested ? 1 : 0);
     bumpSessionInputRevision(db, input.conversationId);
@@ -380,7 +390,8 @@ export function claimNextSessionInput(
     const claimed = mapInput(db.prepare(`${SELECT_INPUTS} WHERE id = ?`).get(row.id) as InputRow);
     // Coalesce only contiguous, compatible conversational text. Original inputs remain durable.
     const hasMaterial = (value: InputRow) => Boolean((value.attachments_json && JSON.parse(value.attachments_json).length)
-      || (value.context_snapshots_json && JSON.parse(value.context_snapshots_json).length));
+      || (value.context_snapshots_json && JSON.parse(value.context_snapshots_json).length)
+      || value.reply_to_json);
     if (!control?.paused && row.interrupt_requested && !claimed.payload?.connectionAction && !hasMaterial(row)) {
       const pending = db.prepare(`${SELECT_INPUTS} WHERE conversation_id = ? AND status = 'queued'
         ORDER BY interrupt_requested DESC, position, created_at_ms, id LIMIT 10`).all(conversationId) as InputRow[];
@@ -447,6 +458,7 @@ export function mutateQueuedSessionInput(input: {
   attachments?: unknown[];
   contextRefs?: SourceContextRefSummary[];
   contextSnapshots?: AgentSourceContext[];
+  replyTo?: ResolvedMessageReplyTo | null;
   thinking?: string;
   position?: number;
 }): boolean {
@@ -466,13 +478,19 @@ export function mutateQueuedSessionInput(input: {
     } else {
       const clearControl = Boolean(row.payload_json && JSON.parse(row.payload_json).connectionAction
         && (input.content !== undefined && input.content !== row.content
-          || input.attachments?.length || input.contextSnapshots?.length));
+          || input.attachments?.length || input.contextSnapshots?.length || input.replyTo !== undefined));
+      const nextReplyToJson = input.replyTo === undefined
+        ? row.reply_to_json
+        : input.replyTo === null
+          ? null
+          : JSON.stringify(input.replyTo);
       db.prepare(`UPDATE session_inputs SET content = ?, attachments_json = ?, context_refs_json = ?,
-        context_snapshots_json = ?, thinking = ?, payload_json = ?, version = version + 1,
+        context_snapshots_json = ?, reply_to_json = ?, thinking = ?, payload_json = ?, version = version + 1,
         updated_at_ms = ? WHERE id = ?`).run(input.content ?? row.content,
           input.attachments ? JSON.stringify(input.attachments) : row.attachments_json,
           input.contextRefs ? JSON.stringify(input.contextRefs) : row.context_refs_json,
           input.contextSnapshots ? JSON.stringify(input.contextSnapshots) : row.context_snapshots_json,
+          nextReplyToJson,
           input.thinking ?? row.thinking, clearControl ? null : row.payload_json, now, input.id);
     }
     bumpSessionInputRevision(db, input.conversationId);

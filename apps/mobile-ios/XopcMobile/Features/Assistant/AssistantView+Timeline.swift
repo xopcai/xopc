@@ -102,6 +102,8 @@ extension AssistantView {
         bottomJumpID = nil
         readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
         readingHistory.revealTask?.cancel(); readingHistory.revealTask = nil
+        highlightClearTask?.cancel(); highlightClearTask = nil
+        highlightedMessageID = nil
         if !timelineRevealed {
             positionedTimeline = false
         }
@@ -242,7 +244,8 @@ extension AssistantView {
     {
         let layout = TimelineLayout(messageWidth: maximumMessageWidth, viewportHeight: viewportHeight,
                                     headerClearance: chatHeaderClearance,
-                                    readingScope: userScrollingMessages ? timelineReadingScope : nil)
+                                    readingScope: userScrollingMessages ? timelineReadingScope : nil,
+                                    scroller: scroller)
         if let errorMessage = state.errorMessage {
             ErrorBanner(message: errorMessage)
         }
@@ -401,6 +404,7 @@ extension AssistantView {
         let viewportHeight: CGFloat
         let headerClearance: CGFloat
         let readingScope: String?
+        let scroller: ScrollViewProxy
     }
 
     func timelineMessageRow(_ message: TimelineMessage, media: [GeneratedMediaCard],
@@ -414,7 +418,7 @@ extension AssistantView {
                 ChatTimeSeparatorView(label: separator.label, messageID: message.id, topPadding: separator.topPadding)
             }
             VStack(spacing: ChatAppearance.messageSpacing) {
-                timelineMessageBubble(message, maximumWidth: layout.messageWidth)
+                timelineMessageBubble(message, maximumWidth: layout.messageWidth, scroller: layout.scroller)
                 timelineBrowserActivity(browserStatus, viewportHeight: layout.viewportHeight, headerClearance: layout.headerClearance)
                 generatedMediaRows(media, maximumWidth: layout.messageWidth,
                                    viewportHeight: layout.viewportHeight)
@@ -435,7 +439,7 @@ extension AssistantView {
         }
     }
 
-    func timelineMessageBubble(_ message: TimelineMessage, maximumWidth: CGFloat) -> some View {
+    func timelineMessageBubble(_ message: TimelineMessage, maximumWidth: CGFloat, scroller: ScrollViewProxy) -> some View {
         MessageBubble(
             message: message,
             configuration: configuration,
@@ -461,12 +465,49 @@ extension AssistantView {
                 scheduleSheetPresentation = ChatScheduleSheetPresentation(proposal: proposal)
             },
             onAskInSideChat: canOpenSideChat ? { askInSideChat($0, sourceMessageID: message.id) } : nil,
+            onReply: { beginReply(to: $0) },
+            onJumpToMessage: { jumpToQuotedMessage($0, scroller: scroller) },
+            isHighlighted: highlightedMessageID == message.scrollID,
+            canSwipeToReply: !sidebarOpen,
             canStopRun: state.isRunActive && message.role == "assistant" && message.turnId == state.runID,
             isStoppingRun: state.isStopping,
             onStopRun: {
                 Task { await state.stop(using: GatewayClient(configuration: configuration)) }
             }
         )
+    }
+
+    func jumpToQuotedMessage(_ targetID: String, scroller: ScrollViewProxy) {
+        let trimmed = targetID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let target = state.messages.first(where: { message in
+                  message.transcriptEntryId == trimmed
+                      || message.id == trimmed
+                      || message.clientMessageID == trimmed
+                      || message.scrollID == trimmed
+              })
+        else { return }
+        followingBottom = false
+        bottomJumpID = nil
+        readingHistory.bottomScrollTask?.cancel()
+        readingHistory.bottomScrollTask = nil
+        withAnimation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion)) {
+            scroller.scrollTo(target.scrollID, anchor: .center)
+        }
+        highlightClearTask?.cancel()
+        MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+            highlightedMessageID = target.scrollID
+        }
+        highlightClearTask = Task {
+            do { try await Task.sleep(for: .milliseconds(1300)) } catch { return }
+            guard !Task.isCancelled else { return }
+            MobileMotion.perform(MobileMotion.emphasisDuration, reduceMotion: reduceMotion) {
+                if highlightedMessageID == target.scrollID {
+                    highlightedMessageID = nil
+                }
+            }
+            highlightClearTask = nil
+        }
     }
 
     func askInSideChat(_ snippet: String, sourceMessageID: String) {
@@ -610,6 +651,9 @@ extension AssistantView {
         readingHistory.bottomScrollTask = nil
         readingHistory.revealTask?.cancel()
         readingHistory.revealTask = nil
+        highlightClearTask?.cancel()
+        highlightClearTask = nil
+        highlightedMessageID = nil
     }
 
     func scheduleInitialTimelineReveal(_ scroller: ScrollViewProxy, savedAnchor: (id: String, alignment: CGFloat)?) {

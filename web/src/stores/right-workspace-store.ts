@@ -100,7 +100,8 @@ export function fileTabKey(file: Omit<FileTab, 'id' | 'kind' | 'title' | 'visite
 
 type State = Stored & {
   notices: Record<string, string>;
-  setNotice: (scope: string, message: string) => void;
+  noticeCodes: Record<string, string>;
+  setNotice: (scope: string, message: string, code?: string) => void;
   fileStatus: Record<string, string>;
   setFileStatus: (id: string, status: string | null) => void;
   keepFileOpen: (id: string) => void;
@@ -151,7 +152,11 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
     personalPreviewChatWidth: layoutRead('xopc:personal-preview-chat-width', 0),
     treeWidth: layoutRead('xopc:workspace-tree-width', 240),
     notices: {},
-    setNotice: (scope, message) => set((s) => ({ notices: { ...s.notices, [scope]: message } })),
+    noticeCodes: {},
+    setNotice: (scope, message, code) => set((s) => ({
+      notices: { ...s.notices, [scope]: message },
+      noticeCodes: { ...s.noticeCodes, [scope]: message ? (code ?? '') : '' },
+    })),
     fileStatus: {},
     setFileStatus: (id, status) => {
       if (status) get().keepFileOpen(id);
@@ -494,7 +499,7 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
           if (tab.kind === 'terminal') disposeWorkspaceTerminal(tab.terminalKey);
         }
       }
-      set({ panes: {}, fileStatus: {}, notices: {}, scope: EMPTY_WORKSPACE_SCOPE, newChatTerminal: { available: false, preparing: false } });
+      set({ panes: {}, fileStatus: {}, notices: {}, noticeCodes: {}, scope: EMPTY_WORKSPACE_SCOPE, newChatTerminal: { available: false, preparing: false } });
       persist(get());
     },
   };

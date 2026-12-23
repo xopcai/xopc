@@ -20,6 +20,7 @@ import ai.xopc.mobile.gateway.ConversationContextRef
 import ai.xopc.mobile.gateway.ChatAttachment
 import ai.xopc.mobile.gateway.LocalConversationDraft
 import ai.xopc.mobile.gateway.ConversationMessage
+import ai.xopc.mobile.gateway.MessageReplyTo
 import ai.xopc.mobile.gateway.QueuedChatInput
 import ai.xopc.mobile.gateway.PendingInput
 import ai.xopc.mobile.gateway.ConversationModel
@@ -211,6 +212,7 @@ data class ChatSessionSnapshot(
   val draftText: String = "",
   val draftRefs: List<ConversationContextRef> = emptyList(),
   val draftAttachments: List<ChatAttachment> = emptyList(),
+  val draftReplyTo: MessageReplyTo? = null,
   val pendingInput: PendingInput? = null,
   val sending: Boolean = false,
   val optimisticText: String = "",
@@ -345,6 +347,7 @@ data class ConnectionUiState(
   val draftText: String = "",
   val draftRefs: List<ConversationContextRef> = emptyList(),
   val draftAttachments: List<ChatAttachment> = emptyList(),
+  val draftReplyTo: MessageReplyTo? = null,
   val attachmentLoading: Boolean = false,
   val attachmentError: Boolean = false,
   val referencePicker: ReferencePickerUiState = ReferencePickerUiState(),
@@ -425,6 +428,7 @@ data class ConnectionUiState(
       draftText = draftText,
       draftRefs = draftRefs,
       draftAttachments = draftAttachments,
+      draftReplyTo = draftReplyTo,
       pendingInput = pendingInput,
       sending = sending,
       optimisticText = optimisticText,
@@ -477,6 +481,7 @@ data class ConnectionUiState(
         draftText = snap.draftText,
         draftRefs = snap.draftRefs,
         draftAttachments = snap.draftAttachments,
+        draftReplyTo = snap.draftReplyTo,
         pendingInput = snap.pendingInput,
         sending = snap.sending,
         optimisticText = snap.optimisticText,
@@ -520,6 +525,7 @@ data class ConnectionUiState(
         draftText = "",
         draftRefs = emptyList(),
         draftAttachments = emptyList(),
+        draftReplyTo = null,
         pendingInput = null,
         sending = false,
         optimisticText = "",
@@ -543,7 +549,7 @@ internal fun suggestionPollDelay(attempt: Int): Long? = when {
 internal fun ConnectionUiState.canSuggestNextTurn(): Boolean =
   historyTranscriptId != null && selectedConversationId != null && realtimeStatus == "connected" &&
     !historyLoading && !sending && draftModelReady && !modelSaving && !attachmentLoading &&
-    draftText.isEmpty() && draftRefs.isEmpty() && draftAttachments.isEmpty() && pendingInput == null &&
+    draftText.isEmpty() && draftRefs.isEmpty() && draftAttachments.isEmpty() && draftReplyTo == null && pendingInput == null &&
     activeRunId == null && clarification == null && activeSecretRequest == null && connectionWait.snapshot?.wait == null
 
 data class ConnectionWaitUiState(val gatewayId: String? = null, val conversationId: String? = null,
@@ -579,5 +585,5 @@ internal data class PendingNoteDeletion(val gatewayId: String, val id: String,
 
 internal data class RestoredComposer(val draft: LocalConversationDraft?, val text: String,
   val refs: List<ConversationContextRef>, val attachments: List<ChatAttachment>,
-  val pending: PendingInput?)
+  val pending: PendingInput?, val replyTo: MessageReplyTo? = null)
 

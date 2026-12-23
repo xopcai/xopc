@@ -16,7 +16,7 @@
  */
 
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
-import type { UserTurnDocument } from '@xopcai/gateway-contract';
+import { prependQuotedMessageToContent, type ResolvedMessageReplyTo, type UserTurnDocument } from '@xopcai/gateway-contract';
 
 import type { Config } from '../../config/schema.js';
 import type { ContextualLogger } from '../../utils/logger/types.js';
@@ -166,7 +166,16 @@ export class TurnDispatcher {
     origin: TurnOrigin,
     attachments?: DirectAttachment[],
     thinking?: string,
-    options?: { signal?: AbortSignal; runId?: string; gatewayRunStartedMonotonic?: number; sourceContexts?: AgentSourceContext[]; presentation?: 'voice'; onDeferredAudio?: (audio: WebchatTtsResult) => void },
+    options?: {
+      signal?: AbortSignal;
+      runId?: string;
+      gatewayRunStartedMonotonic?: number;
+      sourceContexts?: AgentSourceContext[];
+      replyTo?: ResolvedMessageReplyTo;
+      clientMessageId?: string;
+      presentation?: 'voice';
+      onDeferredAudio?: (audio: WebchatTtsResult) => void;
+    },
   ): AsyncGenerator<ProcessDirectStreamEvent, void, unknown> {
     yield* runProcessDirectStreaming(this.buildStreamingDeps(), {
       content,
@@ -178,6 +187,8 @@ export class TurnDispatcher {
       runId: options?.runId,
       gatewayRunStartedMonotonic: options?.gatewayRunStartedMonotonic,
       sourceContexts: options?.sourceContexts,
+      replyTo: options?.replyTo,
+      clientMessageId: options?.clientMessageId,
       presentation: options?.presentation,
       onDeferredAudio: options?.onDeferredAudio,
     });
@@ -218,6 +229,7 @@ export class TurnDispatcher {
   async steerWebchatSession(conversationId: string, text: string, expectedRunId?: string, options?: {
     attachments?: DirectAttachment[];
     sourceContexts?: AgentSourceContext[];
+    replyTo?: ResolvedMessageReplyTo;
     voiceAgentInstruction?: boolean;
     clientMessageId?: string;
     userTurnDocument?: UserTurnDocument;
@@ -243,20 +255,30 @@ export class TurnDispatcher {
             ...(options.clientMessageId ? { clientMessageId: options.clientMessageId, steered: true } : {}),
             ...(options.userTurnDocument ? { userTurnDocument: options.userTurnDocument } : {}),
             ...(options.sourceContexts?.length ? { sourceContexts: options.sourceContexts.map(summarizeSourceContext) } : {}),
+            ...(options.replyTo ? { replyTo: options.replyTo } : {}),
           },
         };
         const hydrated = await hydrateUserTurnForLlm({ message: transcriptMessage, modelRef });
         const contextImages = resolveImageHandlingStrategy(modelRef) === 'native'
           ? options.sourceContexts?.flatMap(context => context.images ?? []) ?? [] : [];
-        return await queueEmbeddedSteer(conversationId, hydrated.text, expectedRunId, {
+        const llmSteerText = prependQuotedMessageToContent(hydrated.text, options.replyTo);
+        return await queueEmbeddedSteer(conversationId, llmSteerText, expectedRunId, {
           images: [...hydrated.images, ...contextImages], transcriptMessage, onHandled: options.onHandled,
         });
       }
-      if (options?.clientMessageId) {
-        const transcriptMessage = { role: 'user' as const, content: trimmed, timestamp: Date.now(),
-          metadata: { clientMessageId: options.clientMessageId, steered: true,
-            ...(options.userTurnDocument ? { userTurnDocument: options.userTurnDocument } : {}) } };
-        return await queueEmbeddedSteer(conversationId, trimmed, expectedRunId, { transcriptMessage, onHandled: options.onHandled });
+      if (options?.clientMessageId || options?.replyTo) {
+        const transcriptMessage = {
+          role: 'user' as const,
+          content: trimmed,
+          timestamp: Date.now(),
+          metadata: {
+            ...(options.clientMessageId ? { clientMessageId: options.clientMessageId, steered: true } : {}),
+            ...(options.userTurnDocument ? { userTurnDocument: options.userTurnDocument } : {}),
+            ...(options.replyTo ? { replyTo: options.replyTo } : {}),
+          },
+        };
+        const llmSteerText = prependQuotedMessageToContent(trimmed, options.replyTo);
+        return await queueEmbeddedSteer(conversationId, llmSteerText, expectedRunId, { transcriptMessage, onHandled: options.onHandled });
       }
       return await queueEmbeddedSteer(conversationId, trimmed, expectedRunId);
     } catch (err) {

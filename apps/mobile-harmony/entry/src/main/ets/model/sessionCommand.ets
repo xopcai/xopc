@@ -1,4 +1,4 @@
-import { XopcContextRef, XopcInputState, XopcSessionDetail, XopcAgentConfig } from './chat';
+import { XopcContextRef, XopcInputState, XopcSessionDetail, XopcAgentConfig, XopcMessageReplyToInput } from './chat';
 import { XopcTurnClaim } from './realtime';
 
 export interface XopcSessionExecution { mode: string; baseRef?: string; }
@@ -10,7 +10,7 @@ export interface XopcSessionCreation {
 }
 export interface XopcInputAttachment { type: string; name: string; mimeType: string; size: number; data: string; workspaceRelativePath?: string; uri?: string; durationSeconds?: number; }
 export interface XopcInteractionCapabilities { clarificationVersions: number[]; }
-export interface XopcSessionInputContent { interactionCapabilities?: XopcInteractionCapabilities; content: string; attachments?: XopcInputAttachment[]; contextRefs?: XopcContextRef[]; }
+export interface XopcSessionInputContent { interactionCapabilities?: XopcInteractionCapabilities; content: string; attachments?: XopcInputAttachment[]; contextRefs?: XopcContextRef[]; replyTo?: XopcMessageReplyToInput; }
 export interface XopcMaterialization { commandId: string; purpose: string; }
 export interface XopcMaterializeCommand { commandId: string; purpose: string; creation: XopcSessionCreation; }
 export interface XopcSessionCommand {

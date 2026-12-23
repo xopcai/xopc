@@ -100,6 +100,15 @@ data class ConversationArtifact(val artifactId: String, val title: String, val k
 data class ConversationOutcome(val status: String, val summary: String?,
   val artifacts: List<ConversationArtifact>)
 data class AgentMessageReaction(val emoji: String, val actorName: String)
+data class MessageReplyTo(
+  val messageId: String,
+  val role: String,
+  val authorName: String? = null,
+  val preview: String,
+  val mediaSummary: String? = null,
+  val unavailable: Boolean = false,
+  val clientMessageId: String? = null,
+)
 data class ConversationMessage(val id: String, val role: String, val text: String, val turnId: String? = null,
   val hasNonTextContent: Boolean = false, val media: List<ConversationMedia> = emptyList(),
   val references: List<ConversationReference> = emptyList(),
@@ -111,7 +120,10 @@ data class ConversationMessage(val id: String, val role: String, val text: Strin
   val scheduleProposals: List<ChatScheduleProposal> = emptyList(),
   val a2uiSurfaces: List<ChatA2uiSurface> = emptyList(),
   val chatPreviews: List<ChatPreviewSurface> = emptyList(),
-  val mcpAppSurfaces: List<ChatMcpAppSurface> = emptyList()) {
+  val mcpAppSurfaces: List<ChatMcpAppSurface> = emptyList(),
+  val transcriptEntryId: String? = null,
+  val replyTo: MessageReplyTo? = null,
+  val clientMessageId: String? = null) {
   fun isVisibleInTimeline(streaming: Boolean = !answerConfirmed): Boolean {
     if (role != "assistant") return true
     if (answerConfirmed) return true
@@ -154,7 +166,8 @@ data class ConversationContextRef(val kind: String, val sourceId: String,
   val expectedVersion: String, val title: String)
 data class PendingInput(val clientMessageId: String, val content: String, val taskId: String? = null,
   val contextRefs: List<ConversationContextRef> = emptyList(),
-  val attachments: List<ChatAttachment> = emptyList())
+  val attachments: List<ChatAttachment> = emptyList(),
+  val replyTo: MessageReplyTo? = null)
 data class ConversationAgent(val id: String, val name: String, val description: String, val avatar: String = "",
   val purpose: String? = null, val externalRuntimeKind: String? = null) {
   val isExternalRuntime: Boolean get() = !externalRuntimeKind.isNullOrBlank()
@@ -542,7 +555,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     modelCache.removeGateway(gatewayId)
     newSessionPrefs.removeGateway(gatewayId)
     val store = pendingStore ?: return
-    listOf("composer.$gatewayId.", "composer-refs.$gatewayId.",
+    listOf("composer.$gatewayId.", "composer-refs.$gatewayId.", "composer-reply.$gatewayId.",
       "pending-input.$gatewayId.", "outbox.$gatewayId.", "draft.$gatewayId.").forEach(store::removeMatchingPrefix)
     store.remove("draft-index.$gatewayId")
     store.remove("quick-composer.$gatewayId")
@@ -685,6 +698,20 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val key = "composer-refs.$gatewayId.$conversationId"
     val array = contextRefsJson(refs)
     if (refs.isEmpty()) pendingStore?.remove(key) else pendingStore?.write(key, array.toString())
+  }
+
+  fun composerReplyTo(conversationId: String): MessageReplyTo? {
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: return null
+    val raw = pendingStore?.read("composer-reply.$gatewayId.$conversationId") ?: return null
+    return runCatching { parseMessageReplyTo(JSONObject(raw)) }.getOrNull()
+  }
+
+  fun saveComposerReplyTo(conversationId: String, replyTo: MessageReplyTo?) {
+    require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: throw IllegalStateException("NOT_PAIRED")
+    val key = "composer-reply.$gatewayId.$conversationId"
+    if (replyTo == null) pendingStore?.remove(key)
+    else pendingStore?.write(key, replyToSnapshotJson(replyTo).toString())
   }
 
   private fun quickDraft(): String {
@@ -913,6 +940,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     removeDraft(conversationId, gatewayId)
     store.remove("composer.$gatewayId.$conversationId")
     store.remove("composer-refs.$gatewayId.$conversationId")
+    store.remove("composer-reply.$gatewayId.$conversationId")
     attachmentStore?.removeConversation(gatewayId, conversationId)
   }
 
@@ -1813,19 +1841,21 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       }
       if (entry.startsConversation && draft(id)?.model?.isBlank() == true) prepareDraftModel(id)
       send(id, input.content, claim, input.contextRefs, input.attachments, input.clientMessageId,
-        entry.transcriptId, input.taskId)
+        entry.transcriptId, input.taskId, input.replyTo)
     }
   }
 
   fun send(conversationId: String, content: String, claim: TurnClaim,
     refs: List<ConversationContextRef> = emptyList(),
     attachments: List<ChatAttachment> = emptyList(), clientMessageId: String = UUID.randomUUID().toString(),
-    queuedTranscript: String? = null, taskId: String? = null): String {
+    queuedTranscript: String? = null, taskId: String? = null, replyTo: MessageReplyTo? = null): String {
     require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
     require(content.isNotBlank() || refs.isNotEmpty() || attachments.isNotEmpty()) { "EMPTY_INPUT" }
     require(taskId == null || taskId.matches(Regex("[A-Za-z0-9_-]{1,128}"))) { "INVALID_TASK_INPUT" }
     val contextRefs = contextRefsJson(refs, includeTitle = false)
     val localAttachments = attachmentsJson(attachments)
+    val wireReplyTo = replyToWireJson(replyTo)
+    val localReplyTo = replyTo?.let(::replyToSnapshotJson)
     val profile = gateway.currentProfile() ?: throw IllegalStateException("NOT_PAIRED")
     val key = "pending-input.${profile.gatewayId}.$conversationId"
     var saved = pendingStore?.read(key)?.let(::JSONObject)
@@ -1836,11 +1866,13 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     }
     require(saved == null || saved.getJSONObject("input").getString("content") == content) { "INPUT_PENDING" }
     if (saved != null) {
-      require(parsePendingInput(saved.toString()).taskId == taskId) { "TASK_INPUT_PENDING" }
-      require(parsePendingInput(saved.toString()).contextRefs == refs.map { it.copy(title = "") }) {
+      val savedPending = parsePendingInput(saved.toString())
+      require(savedPending.taskId == taskId) { "TASK_INPUT_PENDING" }
+      require(savedPending.contextRefs == refs.map { it.copy(title = "") }) {
         "INPUT_PENDING"
       }
-      require(parsePendingInput(saved.toString()).attachments == attachments) { "INPUT_PENDING" }
+      require(savedPending.attachments == attachments) { "INPUT_PENDING" }
+      require(replyToWireJson(savedPending.replyTo)?.toString() == wireReplyTo?.toString()) { "INPUT_PENDING" }
     }
     if (queuedTranscript != null) {
       require(saved == null || (saved.optString("clientMessageId") == clientMessageId &&
@@ -1870,9 +1902,13 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       }
       val built = JSONObject().put("kind", if (taskId == null) "append" else "task").putOpt("taskId", taskId)
         .put("clientMessageId", clientMessageId).put("localAttachments", localAttachments)
+        .apply { if (localReplyTo != null) put("localReplyTo", localReplyTo) }
         .put("expectedTranscriptId", transcriptId).put("configVersion", configVersion)
         .put("delivery", "steer").put("interrupt", false).put("input", JSONObject().put("content", content)
-          .apply { if (refs.isNotEmpty()) put("contextRefs", contextRefs) })
+          .apply {
+            if (refs.isNotEmpty()) put("contextRefs", contextRefs)
+            if (wireReplyTo != null) put("replyTo", wireReplyTo)
+          })
       if (claim.supportsClarificationV2) {
         built.getJSONObject("input").put("interactionCapabilities", JSONObject().put("clarificationVersions", JSONArray(listOf(1, 2))))
       }
@@ -1889,9 +1925,13 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       require(local.model.isNotBlank()) { "MODEL_UNAVAILABLE" }
       JSONObject().put("kind", "start").put("clientMessageId", clientMessageId)
         .put("localAttachments", localAttachments)
+        .apply { if (localReplyTo != null) put("localReplyTo", localReplyTo) }
         .put("creation", creationJson(local))
         .put("input", JSONObject().put("content", content)
-          .apply { if (refs.isNotEmpty()) put("contextRefs", contextRefs) })
+          .apply {
+            if (refs.isNotEmpty()) put("contextRefs", contextRefs)
+            if (wireReplyTo != null) put("replyTo", wireReplyTo)
+          })
     } ?: run {
       val (built, cachedHit) = buildAppendCommand(allowCached = true)
       usedCachedConfig = cachedHit
@@ -1918,6 +1958,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       if (result != null) break
       val wire = JSONObject(command.toString()).apply {
         remove("localAttachments")
+        remove("localReplyTo")
         if (taskId != null) {
           remove("taskId")
           put("kind", "append")
@@ -1974,6 +2015,10 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     if (queuedTranscript == null && composerDraft(conversationId) == content) saveComposerDraft(conversationId, "")
     if (queuedTranscript == null && composerRefs(conversationId).map { it.copy(title = "") } == parsePendingInput(command.toString()).contextRefs)
       saveComposerRefs(conversationId, emptyList())
+    if (queuedTranscript == null && wireReplyTo != null &&
+      replyToWireJson(composerReplyTo(conversationId))?.toString() == wireReplyTo.toString()) {
+      saveComposerReplyTo(conversationId, null)
+    }
     attachments.forEach { attachmentStore?.remove(profile.gatewayId, conversationId, it.id) }
     pendingStore?.remove(key)
     if (command.getString("kind") == "start") removeDraft(conversationId, profile.gatewayId)
@@ -1984,8 +2029,9 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
   /** Task input uses the active Task conversation and replays one durable client message ID on retry. */
   fun sendTask(taskId: String, conversationId: String, content: String, claim: TurnClaim,
     refs: List<ConversationContextRef> = emptyList(),
-    attachments: List<ChatAttachment> = emptyList(), clientMessageId: String = UUID.randomUUID().toString()): String {
-    return send(conversationId, content, claim, refs, attachments, clientMessageId, taskId = taskId)
+    attachments: List<ChatAttachment> = emptyList(), clientMessageId: String = UUID.randomUUID().toString(),
+    replyTo: MessageReplyTo? = null): String {
+    return send(conversationId, content, claim, refs, attachments, clientMessageId, taskId = taskId, replyTo = replyTo)
   }
 
   private fun attachmentPayloads(gatewayId: String, conversationId: String,
@@ -2078,14 +2124,77 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       val command = JSONObject(raw)
       require(command.optString("kind") in setOf("start", "append", "task")) { "INVALID_PENDING_INPUT" }
       val id = command.getString("clientMessageId")
-      val content = command.getJSONObject("input").getString("content")
+      val inputObj = command.getJSONObject("input")
+      val content = inputObj.getString("content")
       val taskId = if (command.optString("kind") == "task") command.getString("taskId") else null
-      val refs = parseContextRefs(command.getJSONObject("input").optJSONArray("contextRefs"))
+      val refs = parseContextRefs(inputObj.optJSONArray("contextRefs"))
       val attachments = parseAttachments(command.optJSONArray("localAttachments"))
+      val replyTo = parseMessageReplyTo(command.optJSONObject("localReplyTo"))
+        ?: parseWireReplyToFallback(inputObj.optJSONObject("replyTo"))
       require(runCatching { UUID.fromString(id) }.isSuccess &&
         (content.isNotBlank() || refs.isNotEmpty() || attachments.isNotEmpty())) { "INVALID_PENDING_INPUT" }
       require(taskId == null || taskId.matches(Regex("[A-Za-z0-9_-]{1,128}"))) { "INVALID_PENDING_INPUT" }
-      return PendingInput(id, content, taskId, refs, attachments)
+      return PendingInput(id, content, taskId, refs, attachments, replyTo)
+    }
+
+    fun replyToWireJson(replyTo: MessageReplyTo?): JSONObject? {
+      if (replyTo == null) return null
+      val msgId = replyTo.messageId.trim().take(128)
+      val clientId = replyTo.clientMessageId?.trim()?.take(128).orEmpty()
+      if (msgId.isEmpty() && clientId.isEmpty()) return null
+      return JSONObject().apply {
+        if (msgId.isNotEmpty()) put("messageId", msgId)
+        if (clientId.isNotEmpty()) put("clientMessageId", clientId)
+      }
+    }
+
+    fun replyToSnapshotJson(replyTo: MessageReplyTo): JSONObject = JSONObject().apply {
+      put("messageId", replyTo.messageId.trim().take(128))
+      put("role", if (replyTo.role == "user") "user" else "assistant")
+      replyTo.authorName?.trim()?.takeIf(String::isNotEmpty)?.take(120)?.let { put("authorName", it) }
+      put("preview", replyTo.preview.take(240))
+      replyTo.mediaSummary?.trim()?.takeIf(String::isNotEmpty)?.take(160)?.let { put("mediaSummary", it) }
+      if (replyTo.unavailable) put("unavailable", true)
+      replyTo.clientMessageId?.trim()?.takeIf(String::isNotEmpty)?.take(128)?.let { put("clientMessageId", it) }
+    }
+
+    fun parseMessageReplyTo(json: JSONObject?): MessageReplyTo? {
+      if (json == null) return null
+      val messageId = json.optString("messageId").trim().take(128)
+      val clientMessageId = if (json.isNull("clientMessageId")) null
+      else json.optString("clientMessageId").trim().takeIf(String::isNotEmpty)?.take(128)
+      if (messageId.isEmpty() && clientMessageId == null) return null
+      val role = json.optString("role").trim()
+      if (role !in setOf("user", "assistant")) return null
+      val authorName = if (json.isNull("authorName")) null
+      else json.optString("authorName").trim().takeIf(String::isNotEmpty)?.take(120)
+      val preview = json.optString("preview").take(240)
+      val mediaSummary = if (json.isNull("mediaSummary")) null
+      else json.optString("mediaSummary").trim().takeIf(String::isNotEmpty)?.take(160)
+      val unavailable = json.optBoolean("unavailable", false)
+      return MessageReplyTo(
+        messageId = messageId,
+        role = role,
+        authorName = authorName,
+        preview = preview,
+        mediaSummary = mediaSummary,
+        unavailable = unavailable,
+        clientMessageId = clientMessageId,
+      )
+    }
+
+    private fun parseWireReplyToFallback(json: JSONObject?): MessageReplyTo? {
+      if (json == null) return null
+      val messageId = json.optString("messageId").trim().take(128)
+      val clientMessageId = if (json.isNull("clientMessageId")) null
+      else json.optString("clientMessageId").trim().takeIf(String::isNotEmpty)?.take(128)
+      if (messageId.isEmpty() && clientMessageId == null) return null
+      return MessageReplyTo(
+        messageId = messageId,
+        role = if (clientMessageId != null) "user" else "assistant",
+        preview = "",
+        clientMessageId = clientMessageId,
+      )
     }
 
     fun parseAttachments(array: JSONArray?): List<ChatAttachment> {
@@ -2510,6 +2619,9 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         val media = (parseMessageMedia(item.optJSONArray("media")) + parseMessageMedia(item.optJSONArray("attachments")))
           .distinctBy { it.id to it.uri }.take(20)
         val metadata = item.optJSONObject("metadata")
+        val transcriptEntryId = item.optString("transcriptEntryId").trim().takeIf(String::isNotEmpty)
+        val clientMessageId = metadata?.optString("clientMessageId")?.trim()?.takeIf { role == "user" && it.isNotEmpty() }
+        val replyTo = parseMessageReplyTo(metadata?.optJSONObject("replyTo"))
         val references = parseMessageReferences(metadata?.optJSONArray("sourceContexts"))
         val outcome = parseMessageOutcome(metadata?.optJSONObject("turnOutcome"))
         val deliveries = item.optJSONArray("deliveries")
@@ -2538,7 +2650,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
           startsNewBubbleFlags += item.optBoolean("startsNewBubble", false)
           ConversationMessage(messageId, role, text,
             item.optString("turnId").takeIf(String::isNotBlank), hasNonTextContent, media, references, targets, outcome,
-            renderId = metadata?.optString("clientMessageId")?.takeIf { role == "user" && it.isNotBlank() } ?: messageId,
+            renderId = clientMessageId ?: messageId,
             narrations = narrations, generatedMediaIds = generatedMediaIds,
             a2uiSurfaces = surfaces,
             chatPreviews = chatPreviews,
@@ -2550,7 +2662,10 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             },
             timestampMs = parseMessageTimestamp(item.opt("timestamp")),
             executionStepCount = if (role == "assistant") toolCallCount else 0,
-            scheduleProposals = scheduleProposals)
+            scheduleProposals = scheduleProposals,
+            transcriptEntryId = transcriptEntryId,
+            replyTo = replyTo,
+            clientMessageId = clientMessageId)
         }
         }.getOrNull()
       }
@@ -2581,6 +2696,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             timestampMs = previous.timestampMs ?: message.timestampMs,
             executionStepCount = previous.executionStepCount + message.executionStepCount,
             scheduleProposals = (previous.scheduleProposals + message.scheduleProposals).distinctBy { it.scheduleId },
+            transcriptEntryId = message.transcriptEntryId ?: previous.transcriptEntryId,
+            replyTo = previous.replyTo ?: message.replyTo,
           )
         }
       }
