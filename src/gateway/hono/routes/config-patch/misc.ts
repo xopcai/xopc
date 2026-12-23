@@ -20,7 +20,6 @@ import { CredentialResolver } from '../../../../auth/credentials.js';
 import { isMaskedSecretPatchValue } from '../../lib/mask-secret-length.js';
 import { applyToolsWebPatch } from '../../../config-tools-web.js';
 import { mergeTunnelConfigPatch } from '../../../../tunnel/tunnel-config.js';
-import { canonicalizeConfiguredMcpServer } from '../../../../config/mcp-config-normalize.js';
 import {
   mergeGatewaySkillsMarketplacePatch,
   mergeSessionConfigPatch,
@@ -316,7 +315,7 @@ export async function applyMiscPatch(config: Config, body: any): Promise<PatchRe
           next.servers = Object.fromEntries(
             Object.entries(next.servers).map(([name, server]) => [
               name,
-              canonicalizeConfiguredMcpServer(server as Record<string, unknown>),
+              { ...(server as Record<string, unknown>) },
             ]),
           );
         }

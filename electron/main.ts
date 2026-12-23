@@ -30,11 +30,6 @@ import { ExternalIntakeQueue, intakePaths } from './external-intake.js';
 import { markNextGatewayStopAsRestart, stopGatewayProcessAndWait } from './gateway-process.js';
 import { getElectronMenuMessages, type ElectronUiLanguage } from './i18n.js';
 import { finishQuitCleanup, isInstallerQuitRequest } from './installer-quit.js';
-import { registerAgentIpc } from './ipc/agent-ipc.js';
-import {
-  registerCronDisplayWakeIpc,
-  stopCronDisplayWakeBlocker,
-} from './ipc/cron-display-wake-ipc.js';
 import {
   registerEndpointAndIntakeIpc,
   registerEndpointHostSystemHooks,
@@ -45,7 +40,6 @@ import {
   proxyUrlFromElectronSpec,
   shouldEmbedGateway,
 } from './ipc/gateway-ipc.js';
-import { registerSearchIpc } from './ipc/search-ipc.js';
 import {
   buildStartupFailureMessage,
   createStartupRecoveryController,
@@ -781,8 +775,6 @@ app.whenReady().then(async () => {
 
   const fileIpcRoots = gatewayCoordinator.getDesktopFileRoots();
   registerFileIpc(ipcMain, { allowedRoots: fileIpcRoots });
-  registerSearchIpc(ipcMain, { allowedRoots: fileIpcRoots });
-  registerAgentIpc(ipcMain);
   registerBrowserIpc(ipcMain, () => mainWindow, embeddedBrowserService);
   registerTerminalIpc(ipcMain);
   const permissionGuide = registerPermissionGuideIpc(ipcMain, () => mainWindow);
@@ -807,7 +799,6 @@ app.whenReady().then(async () => {
       ),
     navigateMainWindow,
   });
-  registerCronDisplayWakeIpc(ipcMain);
   registerUpdaterIpc(ipcMain);
 
   registerWindowShellIpc(ipcMain, {
@@ -935,7 +926,6 @@ app.on('before-quit', (event) => {
         () => globalShortcut.unregisterAll(),
         () => stopAllPowerSaveBlockers(),
         () => stopLidAwakeManager(),
-        () => stopCronDisplayWakeBlocker(),
         () => stopAllTerminals(),
         () => stopTunnelStatusPolling(),
         () => stopAutoUpdater(),

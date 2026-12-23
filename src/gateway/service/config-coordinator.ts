@@ -54,8 +54,6 @@ export interface GatewayConfigCoordinatorOptions {
   getAgentService: () => AgentService;
   getChannelManager: () => ChannelManager;
   getExtensionLoader: () => ExtensionLoader | null;
-  /** Sync deterministic user-model maintenance automations after config changes. */
-  reconcileMemoryMaintenanceAutomations: () => Promise<void>;
   /** Latest channel status snapshot for the `channels.status` event. */
   getChannelsStatus: () => unknown;
   /** Realtime emit used for `config.reload` and `channels.status`. */
@@ -88,10 +86,6 @@ export class GatewayConfigCoordinator {
             await writeConfigToDisk(next, this.opts.configPath);
           }
           this.opts.getAgentService().applyRuntimeConfiguration(next);
-          await this.opts.reconcileMemoryMaintenanceAutomations().catch((err) => {
-            const em = err instanceof Error ? err.message : String(err);
-            log.warn({ err, errorMessage: em }, `Memory maintenance automation refresh after hot reload failed: ${em}`);
-          });
           this.opts.emit('config.reload', {
             section: 'hot',
             requiresRestart: false,
@@ -446,10 +440,6 @@ export class GatewayConfigCoordinator {
       await writeConfigToDisk(reloaded, this.opts.configPath);
     }
     this.opts.getAgentService().applyRuntimeConfiguration(reloaded);
-    await this.opts.reconcileMemoryMaintenanceAutomations().catch((err) => {
-      const em = err instanceof Error ? err.message : String(err);
-      log.warn({ err, errorMessage: em }, `Memory maintenance automation refresh after save failed: ${em}`);
-    });
     // Align watcher baseline before channel hooks run so fs `change` does not
     // re-apply the same diff concurrently.
     this.configReloader?.syncCurrentConfig(reloaded);

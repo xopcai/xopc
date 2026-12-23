@@ -742,10 +742,6 @@ describe('background task result delivery', () => {
       ALTER TABLE local_apps DROP COLUMN source_kind;
       DROP TABLE space_layout_settings;
       DROP TABLE local_app_presentation;
-      DROP TABLE local_app_decision_packs;
-      DROP TABLE local_app_recipe_runs;
-      DROP TABLE local_app_recipes;
-      DROP TABLE local_app_feeds;
       DROP TABLE IF EXISTS local_app_shares;
       DROP TABLE local_app_record_mutations;
       DROP TABLE local_app_records;
@@ -772,7 +768,6 @@ describe('background task result delivery', () => {
       DROP TABLE conversation_read_cursors;
       DROP TABLE external_agent_session_bindings;
       DROP TABLE image_generation_daily_usage; DROP TABLE image_generation_jobs;
-      DROP TABLE rsi_skill_invocations; DROP TABLE rsi_capability_telemetry; DROP TABLE rsi_capability_candidates;
       DROP TABLE proactive_items; DROP TABLE proactive_coalesced_signals; DROP TABLE proactive_subscriptions;
       DROP TABLE session_agent_reactions;
       DROP TABLE space_search; DROP TABLE space_search_short; DROP TABLE space_origins;

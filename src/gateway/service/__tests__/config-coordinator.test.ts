@@ -14,7 +14,7 @@ beforeEach(() => {
   const options = { configPath: '/fixture/config.json', enableHotReload: false, getConfig: () => current,
     setConfig: (next: Config) => { current = next; },
     getAgentService: () => ({ applyRuntimeConfiguration: () => {} }), getChannelManager: () => ({ updateConfig: async () => {} }),
-    reconcileMemoryMaintenanceAutomations: async () => {}, emit: () => {}, getChannelsStatus: () => [],
+    emit: () => {}, getChannelsStatus: () => [],
   } as unknown as GatewayConfigCoordinatorOptions;
   coordinator = new GatewayConfigCoordinator(options);
 });

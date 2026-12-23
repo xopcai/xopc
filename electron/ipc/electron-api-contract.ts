@@ -210,30 +210,6 @@ export interface ElectronFileAPI {
     suggestedName: string;
     content: string;
   }): Promise<{ saved: true; name: string } | { saved: false }>;
-  watchFile(filePath: string, callback: (content: string) => void): void;
-}
-
-export interface ElectronSearchAPI {
-  ripgrep(
-    query: string,
-    dirPath: string,
-  ): Promise<
-    Array<{
-      filePath: string;
-      lineNumber: number;
-      lineContent: string;
-      matchStart: number;
-      matchEnd: number;
-    }>
-  >;
-}
-
-export interface ElectronAgentAPI {
-  sendMessage(
-    message: string,
-    conversationId: string,
-  ): Promise<{ done: boolean; error?: string }>;
-  onStream(callback: (chunk: string) => void): void;
 }
 
 export interface ElectronTerminalDescriptor {
@@ -416,20 +392,12 @@ export interface ElectronShellAPI {
   showFileResourceInFolder(fileResourceId: string): Promise<{ success: boolean; error?: string }>;
   copyFileResourcePath(fileResourceId: string): Promise<ElectronShellOpenResult>;
   trashFileResource(fileResourceId: string): Promise<ElectronShellOpenResult>;
-  chooseAppAndOpenPath(filePath: string): Promise<ElectronShellOpenResult>;
   chooseAppAndOpenFileResource(fileResourceId: string): Promise<ElectronShellOpenResult>;
-  openPathWithApp(filePath: string, appPath: string): Promise<ElectronShellOpenResult>;
   openFileResourceWithApp(fileResourceId: string, appPath: string): Promise<ElectronShellOpenResult>;
-  getRecentOpenWithApps(): Promise<ElectronRecentOpenWithApp[]>;
-  getOpenWithAppsForPath(filePath: string): Promise<{
-    recommended: ElectronRecommendedOpenWithApp[];
-    recent: ElectronRecentOpenWithApp[];
-  }>;
   getOpenWithAppsForFileResource(fileResourceId: string): Promise<{
     recommended: ElectronRecommendedOpenWithApp[];
     recent: ElectronRecentOpenWithApp[];
   }>;
-  clearRecentOpenWithApps(): Promise<{ ok: true }>;
 }
 
 export interface ElectronClipboardAPI {
@@ -598,10 +566,6 @@ export interface ElectronThemeAPI {
   setColorScheme?(
     colorScheme: ElectronColorScheme,
   ): Promise<{ ok: true; colorScheme: ElectronColorScheme }>;
-}
-
-export interface ElectronCronDisplayWakeAPI {
-  setDisplaySleepPrevented(enabled: boolean): Promise<void>;
 }
 
 export interface ElectronFullscreenAPI {
@@ -781,8 +745,6 @@ export interface ElectronAPI {
   clipboard?: ElectronClipboardAPI;
   shell?: ElectronShellAPI;
   file: ElectronFileAPI;
-  search: ElectronSearchAPI;
-  agent: ElectronAgentAPI;
   terminal?: ElectronTerminalAPI;
   startup?: ElectronStartupAPI;
   gateway?: ElectronGatewayShellAPI;
@@ -794,7 +756,6 @@ export interface ElectronAPI {
   menu?: ElectronMenuAPI;
   locale?: ElectronLocaleAPI;
   theme?: ElectronThemeAPI;
-  cron?: ElectronCronDisplayWakeAPI;
   fullscreen?: ElectronFullscreenAPI;
   spacePopout?: ElectronSpacePopoutAPI;
   sessionWindow?: ElectronSessionWindowAPI;

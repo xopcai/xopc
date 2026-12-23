@@ -48,20 +48,6 @@ export type ProviderAuthConfig = z.infer<typeof ProviderAuthConfigSchema>;
 export const ProvidersConfigSchema = z.record(z.string(), ProviderAuthConfigSchema);
 export type ProvidersConfig = z.infer<typeof ProvidersConfigSchema>;
 
-export const ExtensionSecurityConfigSchema = z.object({
-  checkPermissions: z.boolean().default(true),
-  allowUntrusted: z.boolean().default(false),
-  allow: z.array(z.string()).default([]),
-  trackProvenance: z.boolean().default(true),
-  allowPromptInjection: z.boolean().default(false),
-});
-
-export const ExtensionSlotsConfigSchema = z.object({
-  tts: z.string().optional(),
-  imageGeneration: z.string().optional(),
-  webSearch: z.string().optional(),
-});
-
 export const ExtensionsConfigSchema: z.ZodType<Record<string, unknown>> = z.record(z.string(), z.unknown());
 
 export const UpdateAutoConfigSchema = z

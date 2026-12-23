@@ -1,5 +1,4 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { watch as fsWatch } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 
@@ -45,8 +44,6 @@ export type EndpointPickedFile = {
   size: number;
   dataBase64: string;
 };
-
-const watchers = new Map<string, ReturnType<typeof fsWatch>>();
 
 export type ShellOpenErrorCode =
   | 'CANCELED'
@@ -865,32 +862,6 @@ export function registerFileIpc(ipcMain: IpcMain, options: FileIpcOptions = {}):
     }
   });
 
-  ipcMain.handle('shell:choose-app-and-open-path', async (event, filePath: string): Promise<ShellOpenResult> => {
-    assertTrustedRenderer(event);
-    const validation = await validateOpenWithTargetPath(filePath);
-    if (validation.ok === false) return validation;
-    const defaultPath =
-      process.platform === 'darwin'
-        ? '/Applications'
-        : process.platform === 'win32'
-          ? 'C:\\Program Files'
-          : '/usr/bin';
-    const res = await dialog.showOpenDialog({
-      title: 'Choose application',
-      defaultPath,
-      properties: process.platform === 'darwin' ? ['openFile', 'openDirectory'] : ['openFile'],
-      filters:
-        process.platform === 'win32'
-          ? [{ name: 'Applications', extensions: ['exe'] }]
-          : undefined,
-    });
-    const appPath = res.filePaths[0];
-    if (res.canceled || !appPath) {
-      return { ok: false, code: 'CANCELED', error: 'Application selection canceled.' };
-    }
-    return spawnOpenWithApp(filePath, appPath);
-  });
-
   ipcMain.handle('shell:choose-app-and-open-file-resource', async (event, fileResourceId: unknown): Promise<ShellOpenResult> => {
     assertTrustedRenderer(event);
     const resolved = await resolveFileResourceHostPath(fileResourceId);
@@ -918,14 +889,6 @@ export function registerFileIpc(ipcMain: IpcMain, options: FileIpcOptions = {}):
   });
 
   ipcMain.handle(
-    'shell:open-path-with-app',
-    async (event, filePath: string, appPath: string): Promise<ShellOpenResult> => {
-      assertTrustedRenderer(event);
-      return spawnOpenWithApp(filePath, appPath);
-    },
-  );
-
-  ipcMain.handle(
     'shell:open-file-resource-with-app',
     async (event, fileResourceId: unknown, appPath: string): Promise<ShellOpenResult> => {
       assertTrustedRenderer(event);
@@ -934,26 +897,6 @@ export function registerFileIpc(ipcMain: IpcMain, options: FileIpcOptions = {}):
       return spawnOpenWithApp(resolved.path, appPath);
     },
   );
-
-  ipcMain.handle('shell:get-recent-open-with-apps', async (event) => {
-    assertTrustedRenderer(event);
-    return readRecentOpenWithApps();
-  });
-
-  ipcMain.handle('shell:get-open-with-apps-for-path', async (event, filePath: string) => {
-    assertTrustedRenderer(event);
-    const validation = await validateOpenWithTargetPath(filePath);
-    if (validation.ok === false) return { recommended: [], recent: [] };
-    const [recommended, recent] = await Promise.all([
-      getRecommendedOpenWithAppsForPath(filePath),
-      readRecentOpenWithApps(),
-    ]);
-    const recommendedPaths = new Set(recommended.map((app) => app.path));
-    return {
-      recommended: await withApplicationIcons(recommended),
-      recent: await withApplicationIcons(recent.filter((app) => !recommendedPaths.has(app.path))),
-    };
-  });
 
   ipcMain.handle('shell:get-open-with-apps-for-file-resource', async (event, fileResourceId: unknown) => {
     assertTrustedRenderer(event);
@@ -971,27 +914,5 @@ export function registerFileIpc(ipcMain: IpcMain, options: FileIpcOptions = {}):
       withApplicationIcons(recent.filter((app) => !recommendedPaths.has(app.path))),
     ]);
     return { recommended: recommendedWithIcons, recent: recentWithIcons };
-  });
-
-  ipcMain.handle('shell:clear-recent-open-with-apps', async (event) => {
-    assertTrustedRenderer(event);
-    await writeRecentOpenWithApps([]);
-    return { ok: true as const };
-  });
-
-  ipcMain.handle('file:watch', async (event, filePath: string) => {
-    assertTrustedRenderer(event);
-    const validation = validateManagedPath(filePath, allowedRoots);
-    if (validation.ok === false) throw new Error(validation.error);
-    if (watchers.has(filePath)) return;
-    const w = fsWatch(filePath, async () => {
-      try {
-        const content = await readFile(filePath, 'utf-8');
-        event.sender.send('file:changed', { path: filePath, content });
-      } catch {
-        /* ignore */
-      }
-    });
-    watchers.set(filePath, w);
   });
 }

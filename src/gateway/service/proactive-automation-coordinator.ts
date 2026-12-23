@@ -364,10 +364,6 @@ export class GatewayProactiveAutomationCoordinator {
     return this.connectorLearningCoordinator?.setPaused(connectionId, paused) ?? 0;
   }
 
-  async reconcileMemoryMaintenanceAutomations(): Promise<void> {
-    // Legacy SQLite memory-maintenance cron jobs are retired in favor of Memory 2.0 Dreaming 2.0.
-  }
-
   executeSystemAutomationAction(input: {
     capability: Extract<AutomationAction, { kind: 'system' }>['capability'];
     runId: string;

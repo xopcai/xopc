@@ -155,21 +155,10 @@ const electronApi = {
         'shell:trash-file-resource',
         fileResourceId,
       ) as Promise<ElectronShellOpenResult>,
-    chooseAppAndOpenPath: (filePath: string) =>
-      ipcRenderer.invoke(
-        'shell:choose-app-and-open-path',
-        filePath,
-      ) as Promise<ElectronShellOpenResult>,
     chooseAppAndOpenFileResource: (fileResourceId: string) =>
       ipcRenderer.invoke(
         'shell:choose-app-and-open-file-resource',
         fileResourceId,
-      ) as Promise<ElectronShellOpenResult>,
-    openPathWithApp: (filePath: string, appPath: string) =>
-      ipcRenderer.invoke(
-        'shell:open-path-with-app',
-        filePath,
-        appPath,
       ) as Promise<ElectronShellOpenResult>,
     openFileResourceWithApp: (fileResourceId: string, appPath: string) =>
       ipcRenderer.invoke(
@@ -177,15 +166,6 @@ const electronApi = {
         fileResourceId,
         appPath,
       ) as Promise<ElectronShellOpenResult>,
-    getRecentOpenWithApps: () =>
-      ipcRenderer.invoke('shell:get-recent-open-with-apps') as Promise<
-        ElectronRecentOpenWithApp[]
-      >,
-    getOpenWithAppsForPath: (filePath: string) =>
-      ipcRenderer.invoke('shell:get-open-with-apps-for-path', filePath) as Promise<{
-        recommended: ElectronRecommendedOpenWithApp[];
-        recent: ElectronRecentOpenWithApp[];
-      }>,
     getOpenWithAppsForFileResource: (fileResourceId: string) =>
       ipcRenderer.invoke(
         'shell:get-open-with-apps-for-file-resource',
@@ -194,8 +174,6 @@ const electronApi = {
         recommended: ElectronRecommendedOpenWithApp[];
         recent: ElectronRecentOpenWithApp[];
       }>,
-    clearRecentOpenWithApps: () =>
-      ipcRenderer.invoke('shell:clear-recent-open-with-apps') as Promise<{ ok: true }>,
   },
   deviceFolders: {
     status: () => ipcRenderer.invoke('device-folders:status'),
@@ -230,35 +208,6 @@ const electronApi = {
       ipcRenderer.invoke('file:save-endpoint-text', input) as Promise<
         { saved: true; name: string } | { saved: false }
       >,
-    watchFile: (filePath: string, callback: (content: string) => void) => {
-      const handler = (_: unknown, payload: { path: string; content: string }) => {
-        if (payload.path === filePath) callback(payload.content);
-      };
-      ipcRenderer.on('file:changed', handler);
-      void ipcRenderer.invoke('file:watch', filePath);
-    },
-  },
-  search: {
-    ripgrep: (query: string, dirPath: string) =>
-      ipcRenderer.invoke('search:ripgrep', query, dirPath) as Promise<
-        Array<{
-          filePath: string;
-          lineNumber: number;
-          lineContent: string;
-          matchStart: number;
-          matchEnd: number;
-        }>
-      >,
-  },
-  agent: {
-    sendMessage: (message: string, conversationId: string) =>
-      ipcRenderer.invoke('agent:send', message, conversationId) as Promise<{
-        done: boolean;
-        error?: string;
-      }>,
-    onStream: (callback: (chunk: string) => void) => {
-      ipcRenderer.on('agent:stream-chunk', (_, chunk: string) => callback(chunk));
-    },
   },
   terminal: {
     create: (input: {
@@ -513,10 +462,6 @@ const electronApi = {
         ok: true;
         colorScheme: 'default' | 'porcelain' | 'emerald' | 'clay';
       }>,
-  },
-  cron: {
-    setDisplaySleepPrevented: (enabled: boolean) =>
-      ipcRenderer.invoke('cron:set-prevent-display-sleep', enabled) as Promise<void>,
   },
   fullscreen: {
     enter: () => ipcRenderer.invoke('window:fullscreen-enter') as Promise<void>,

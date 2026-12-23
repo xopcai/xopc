@@ -39,7 +39,6 @@
     "cancel": "Cancel",
     "noDescription": "No description yet.",
     "agentDefault": "Follow agent default",
-    "lastActive": "Last active: {{time}}",
     "never": "Never",
     "all": "All",
     "loading": "Loading projects…",
@@ -352,11 +351,8 @@
       "empty": "No notes are tagged to this project yet.",
       "emptyTitle": "No project notes yet",
       "emptyDescription": "Capture a decision, reference, or next idea. It will be attached to this project automatically.",
-      "newTitle": "New note",
-      "quickCaptureHint": "Quickly capture a project decision, reference, or next idea.",
       "addTitle": "Add title",
       "titlePlaceholder": "Decision, reference, or idea",
-      "contentLabel": "Content",
       "create": "Create note"
     },
     "files": {
