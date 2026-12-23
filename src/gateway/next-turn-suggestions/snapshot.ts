@@ -346,5 +346,5 @@ export function readSuggestionSnapshot(
 
 export function suggestionSnapshotKey(snapshot: SuggestionSnapshot, locale: string, modelRef: string | undefined): string {
   const { replanEpoch: _replanEpoch, previousPhases: _previousPhases, ...base } = snapshot;
-  return createHash('sha256').update(JSON.stringify({ ...base, locale, modelRef, version: 8 })).digest('hex');
+  return createHash('sha256').update(JSON.stringify({ ...base, locale, modelRef, version: 9 })).digest('hex');
 }

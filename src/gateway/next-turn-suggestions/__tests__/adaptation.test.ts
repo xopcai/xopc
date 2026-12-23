@@ -25,7 +25,7 @@ import {
   SUGGESTION_DISPLAY_MS,
 } from '../../../storage/sqlite/next-turn-suggestion-repository.js';
 import { canUseAssertion, deleteUserAssertion, listUserAssertions, reconcileAssertion } from '../../../user-model/index.js';
-import { parseSuggestionCandidates } from '../generator.js';
+import { inferStyleFromPrompt, isCjkDominant, parseSuggestionCandidates } from '../generator.js';
 import { recordSuggestionOutcomeFromFollowUp } from '../outcomes-repository.js';
 import { decayFactor, readAgentSuggestionPriors, recordPriorSignal } from '../priors-repository.js';
 import { rankSuggestionCandidates, type SuggestionCandidate } from '../ranker.js';
@@ -475,5 +475,24 @@ describe('next turn suggestion adaptation (M1 + M2 + M3)', () => {
     } finally {
       service.dispose();
     }
+  });
+
+  it('applies language-aware style thresholds and accepts short CJK prompts', () => {
+    expect(isCjkDominant('把这三个 PR 整理一下')).toBe(true);
+    expect(isCjkDominant('Summarize these three PRs')).toBe(false);
+
+    expect(inferStyleFromPrompt('帮我列出风险')).toBe('terse');
+    expect(inferStyleFromPrompt('这个方案在边界条件下会不会带来额外的回滚风险？')).toBe('conversational');
+    expect(inferStyleFromPrompt('Run the unit tests now')).toBe('terse');
+    expect(inferStyleFromPrompt('Run the unit tests?')).toBe('terse');
+    expect(inferStyleFromPrompt('Could you walk through the edge cases and rollback plan here?')).toBe('conversational');
+
+    const cjkShort = parseSuggestionCandidates(JSON.stringify({
+      candidates: [
+        { prompt: '続けて', intent: 'deepen' },
+        { prompt: '계속해', intent: 'execute' },
+      ],
+    }));
+    expect(cjkShort.map(c => c.prompt)).toEqual(['続けて', '계속해']);
   });
 });

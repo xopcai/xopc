@@ -152,7 +152,9 @@ function buildSynthesisPayload(
   outcomes: StoredSuggestionOutcome[],
   now: number,
 ): string {
-  const dominantLocale: 'zh' | 'en' = outcomes.filter(o => o.locale === 'zh').length >= outcomes.length / 2 ? 'zh' : 'en';
+  const zhCount = outcomes.filter(o => o.locale === 'zh').length;
+  const enCount = outcomes.length - zhCount;
+  const dominantLocale: 'zh' | 'en' = zhCount >= outcomes.length / 2 ? 'zh' : 'en';
   const existing: Partial<Record<TendencySlotKey, string>> = {};
   for (const key of Object.keys(TENDENCY_SLOTS) as TendencySlotKey[]) {
     const slot = TENDENCY_SLOTS[key];
@@ -164,7 +166,14 @@ function buildSynthesisPayload(
     if (active?.statement) existing[key] = active.statement;
   }
   const priors = summarizeAgentPriorsForPrompt(agentId, dominantLocale, now);
+  const secondaryLocale: 'zh' | 'en' | null = zhCount > 0 && enCount > 0
+    ? (dominantLocale === 'zh' ? 'en' : 'zh')
+    : null;
+  const secondaryPriors = secondaryLocale
+    ? summarizeAgentPriorsForPrompt(agentId, secondaryLocale, now)
+    : undefined;
   const samples = outcomes.map(item => ({
+    locale: item.locale,
     feedback: item.feedbackState,
     suggestedIntent: item.suggestedIntent,
     suggestedStyle: item.suggestedStyle,
@@ -172,7 +181,14 @@ function buildSynthesisPayload(
     actualFollowUp: item.actualNextPreview.slice(0, 160),
     actualCharLen: item.actualNextCharLen,
   }));
-  return JSON.stringify({ agentId, dominantLocale, existingTendencies: existing, priors, samples });
+  return JSON.stringify({
+    agentId,
+    dominantLocale,
+    existingTendencies: existing,
+    priors,
+    ...(secondaryLocale && secondaryPriors ? { secondaryLocalePriors: { locale: secondaryLocale, ...secondaryPriors } } : {}),
+    samples,
+  });
 }
 
 export async function synthesizeNextTurnTendencies(input: {
