@@ -9,7 +9,7 @@ import { TASK_DETAIL_MODAL_PARAM, taskDetailModalHref } from '@/features/tasks/t
 import { messages } from '@/i18n/messages';
 import { formatMediumDateTime } from '@/lib/date-formatters';
 import { cn } from '@/lib/cn';
-import { preloadTaskDetailView } from '@/lib/route-preload';
+import { preloadRouteForPath, preloadTaskDetailView } from '@/lib/route-preload';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import {
   completePendingAssistantAvatarFlight,
@@ -359,6 +359,8 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
         </button>
         <Link
           to="/tasks/automations"
+          onPointerEnter={() => preloadRouteForPath('/tasks/automations')}
+          onFocus={() => preloadRouteForPath('/tasks/automations')}
           onClick={closePanel}
           className="ml-auto inline-flex h-7 items-center rounded-full px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >

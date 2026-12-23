@@ -5,25 +5,42 @@ export function useWorkspaceMotion(
   ref: RefObject<HTMLElement | null>,
   open: boolean,
   variant: 'default' | 'personal' = 'default',
+  contextKey?: string,
 ) {
-  const [present, setPresent] = useState(open);
+  const [motionState, setMotionState] = useState(() => ({ present: open, contextKey }));
   const wasOpen = useRef(false);
   const interrupted = useRef<Keyframe | null>(null);
+  const contextChanged = contextKey !== undefined && motionState.contextKey !== contextKey;
+  const skipExit = !open && (contextKey === '' || contextChanged);
+  const present = skipExit ? false : motionState.present;
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    if (open && !present) { setPresent(true); return; }
+    if (skipExit) {
+      wasOpen.current = false;
+      interrupted.current = null;
+      if (motionState.present || motionState.contextKey !== contextKey) {
+        setMotionState({ present: false, contextKey });
+      }
+      return;
+    }
+    if (open && (!motionState.present || contextChanged)) {
+      setMotionState({ present: true, contextKey });
+      return;
+    }
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     if (reduce?.matches || typeof node.animate !== 'function') {
       wasOpen.current = open;
-      if (present !== open) setPresent(open);
+      if (motionState.present !== open || motionState.contextKey !== contextKey) {
+        setMotionState({ present: open, contextKey });
+      }
       return;
     }
     const changed = wasOpen.current !== open;
     wasOpen.current = open;
     let animation: Animation | undefined;
     let cancelled = false;
-    if ((changed || !open) && present) {
+    if ((changed || !open) && motionState.present) {
       const personal = variant === 'personal';
       const offset = personal ? '22px' : '16px';
       const from = interrupted.current ?? (open ? { opacity: 0, transform: `translateX(${offset})` } : { opacity: 1, transform: 'translateX(0)' });
@@ -36,9 +53,18 @@ export function useWorkspaceMotion(
           fill: 'both',
         },
       );
-      if (!open) void animation.finished.then(() => { if (!cancelled) setPresent(false); }).catch(() => {});
+      if (!open) {
+        void animation.finished.then(() => {
+          if (!cancelled) setMotionState({ present: false, contextKey });
+        }).catch(() => {});
+      }
     }
-    const finishReduced = () => { if (reduce?.matches) { animation?.cancel(); if (!open) setPresent(false); } };
+    const finishReduced = () => {
+      if (reduce?.matches) {
+        animation?.cancel();
+        if (!open) setMotionState({ present: false, contextKey });
+      }
+    };
     reduce?.addEventListener('change', finishReduced);
     return () => { cancelled = true;
       if ((changed || !open) && animation?.playState === 'running') {
@@ -46,6 +72,6 @@ export function useWorkspaceMotion(
         interrupted.current = { opacity: style.opacity, transform: style.transform };
       }
       animation?.cancel(); reduce?.removeEventListener('change', finishReduced); };
-  }, [open, present, ref, variant]);
+  }, [contextChanged, contextKey, motionState.contextKey, motionState.present, open, ref, skipExit, variant]);
   return present;
 }

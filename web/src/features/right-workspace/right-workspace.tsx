@@ -162,7 +162,8 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   useLayoutEffect(() => {
     if (floatingPersonalTasks) taskOverlayClose.current?.focus({ preventScroll: true });
   }, [floatingPersonalTasks]);
-  const present = useWorkspaceMotion(panelRef, visible, personalTasks ? 'personal' : 'default');
+  const motionContextKey = enabled ? `${assistantWorkspace ? 'assistant' : 'workspace'}:${scope}` : '';
+  const present = useWorkspaceMotion(panelRef, visible, personalTasks ? 'personal' : 'default', motionContextKey);
   const exitingPersonalTasks = present && !visible && assistantWorkspace && (personalTasks || !active);
   useLayoutEffect(() => {
     if (!visible && panelRef.current?.contains(document.activeElement)) {
