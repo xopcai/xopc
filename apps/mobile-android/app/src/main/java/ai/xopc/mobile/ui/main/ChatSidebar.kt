@@ -1323,7 +1323,7 @@ private fun SidebarConversationRow(
           painterResource(if (conversation.activeScheduleMode == "direct") R.drawable.action_clock else R.drawable.action_eye),
           contentDescription = null,
           modifier = Modifier.size(13.dp),
-          tint = Color(0xFF10B981),
+          tint = ai.xopc.mobile.theme.LocalStatusColors.current.success,
         )
       }
       if (conversation.isAutomationSetup) {
