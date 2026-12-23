@@ -20,7 +20,7 @@ import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEve
 import { Button } from '@/components/ui/button';
 import { PopoverSelect, type PopoverSelectOption } from '@/components/ui/popover-select';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
-import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
+import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import { createTask } from '@/features/tasks/home-api';
 import { taskCopy } from '@/features/tasks/task-copy';
 import { messages } from '@/i18n/messages';

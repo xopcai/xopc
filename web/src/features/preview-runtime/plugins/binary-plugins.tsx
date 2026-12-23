@@ -8,8 +8,8 @@ import {
   inferMimeTypeFromFileName,
   PPTX_PREVIEW_MAX_CHARS,
 } from '@/features/chat/attachments/attachment-utils-core';
-import { useBinaryPreviewInContainer } from '@/features/file-preview/use-binary-preview-in-container';
-import { useBlobObjectUrl } from '@/features/file-preview/use-blob-object-url';
+import { useBinaryPreviewInContainer } from '@/features/preview-runtime/use-binary-preview-in-container';
+import { useBlobObjectUrl } from '@/features/preview-runtime/use-blob-object-url';
 import { messages } from '@/i18n/messages';
 import type { PreviewRuntimeRenderProps } from '@/features/preview-runtime/preview-types';
 

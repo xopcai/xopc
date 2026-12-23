@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/features/settings/agents/agent-avatar-dicebear', () => ({
+vi.mock('@/features/agents/agent-avatar-dicebear', () => ({
   dicebearToDataUri: () => 'data:image/svg+xml,<svg/>',
 }));
 vi.mock('@/stores/gateway-store', () => ({
@@ -20,8 +20,8 @@ import {
 } from '@/components/brand/external-runtime-badge';
 import { resolveSessionAgentId } from '@/features/sessions/session-agent-resolve';
 import type { SessionMetadata } from '@/features/sessions/session.types';
-import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
-import { AgentStatusBadges } from '@/features/settings/agents/agent-status-badges';
+import { AgentAvatarDisplay } from '@/features/agents/agent-avatar-display';
+import { AgentStatusBadges } from '@/features/agents/agent-status-badges';
 import { messages } from '@/i18n/messages';
 
 let container: HTMLDivElement;

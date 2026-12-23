@@ -1,9 +1,4 @@
 import { isActionableOneShotWait } from '../../../proactive-hub/proactivity/one-shot-follow-up.js';
-import {
-  getMatter,
-  listMatters,
-  type FollowUpMatter,
-} from '../../../proactive-hub/matters.js';
 import { getSessionInputById, getSessionInputState } from '../../../storage/sqlite/session-input-repository.js';
 import { readCurrentTranscriptId } from '../../../storage/sqlite/session-instance-repository.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
@@ -111,20 +106,4 @@ export function matchByUtterance<T>(items: T[], text: string, labelOf: (item: T)
     return tokens.some(tok => normalizedText.includes(tok));
   });
   return hits.length > 0 ? hits : items;
-}
-
-export function resolveTargetMatter(
-  ownerId: string,
-  id: string | undefined,
-  utterance: string,
-): { matter?: FollowUpMatter; ambiguous?: FollowUpMatter[] } {
-  const active = listMatters(ownerId, { includeClosed: false });
-  if (id) {
-    return { matter: getMatter(ownerId, id) };
-  }
-  if (active.length === 0) return {};
-  if (active.length === 1) return { matter: active[0] };
-  const narrowed = matchByUtterance(active, utterance, m => `${m.title} ${m.goal}`);
-  if (narrowed.length === 1) return { matter: narrowed[0] };
-  return { ambiguous: narrowed };
 }

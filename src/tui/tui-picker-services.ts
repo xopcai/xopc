@@ -8,7 +8,7 @@ import type {
 import type { TuiSettings } from './tui-settings.js';
 import type { TuiState } from './tui-types.js';
 import type { ThinkLevel } from '../agent/transcript/thinking-types.js';
-import type { ProjectTrustStore } from '../project-trust/trust-store.js';
+import type { ProjectTrustStore } from '../projects/trust/trust-store.js';
 
 export type PickerServices = {
   tui: TUI;

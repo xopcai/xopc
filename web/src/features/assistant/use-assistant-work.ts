@@ -170,10 +170,8 @@ export function useAssistantWorkOverview(conversationId: string | undefined, zh:
   const promptExpired = useDeadlineReached(prompt?.expiresAt);
   const taskAttentionCount = pending.length + Number(!promptExpired && isOpenAssistantPrompt(prompt) && !pending.some(item => item.prompt?.id === prompt.id))
     + (work?.inboxPendingCount ?? 0);
-  const waitingMatterCount = typeof following?.waitingMatterCount === 'number' ? following.waitingMatterCount : 0;
   const activeFollowingCount = (typeof following?.activeCount === 'number' ? following.activeCount : 0) + activeChatWatchCount;
-  const followingAttentionCount = waitingMatterCount;
-  const attentionCount = taskAttentionCount + followingAttentionCount;
+  const attentionCount = taskAttentionCount;
   const running = current.filter(item => item.operationalState === 'running' || item.operationalState === 'verifying');
   const queued = current.filter(item => item.operationalState === 'queued' || item.operationalState === 'allocating');
   const recentDeliveryAt = work?.items.find(item => item.resolution === 'done')?.updatedAt;
@@ -249,7 +247,6 @@ export function useAssistantWorkOverview(conversationId: string | undefined, zh:
     statusItems,
     attentionCount,
     taskAttentionCount,
-    followingAttentionCount,
     activeFollowingCount,
     refreshWork,
     refreshPrompt,

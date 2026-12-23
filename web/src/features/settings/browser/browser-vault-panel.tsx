@@ -23,7 +23,7 @@ import {
   type BrowserVaultKeyProtection,
   type BrowserVaultPolicy,
   type ExternalVaultProviderStatus,
-} from '@/features/browser-preview/browser-vault-api';
+} from '@/features/browser/browser-vault-api';
 
 interface FormState {
   id?: string;

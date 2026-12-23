@@ -1,8 +1,8 @@
 import { FormField } from '@/components/ui/form-field';
 import { PopoverSelect } from '@/components/ui/popover-select';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
-import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
-import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
+import { AgentAvatarDisplay } from '@/features/agents/agent-avatar-display';
+import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import { messages } from '@/i18n/messages';
 
 export function AutomationAssigneeSelect({ language, agents, defaultId, loading, value, onChange }: {

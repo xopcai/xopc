@@ -3,7 +3,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
-import { isProjectWorkspaceTrusted, type ProjectTrustStore } from '../../project-trust/trust-store.js';
+import { isProjectWorkspaceTrusted, type ProjectTrustStore } from '../../projects/trust/trust-store.js';
 
 const exec = promisify(execFile);
 type RepositoryInstructionTrust = {

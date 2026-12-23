@@ -12,7 +12,7 @@ import {
 } from '@/features/chat/messages/user-message-plain-text';
 import type { SessionManager } from '@/features/chat/session/session-manager';
 import type { useChatSession } from '@/features/chat/session/use-chat-session';
-import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
+import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import type { MessageBundle } from '@/i18n/messages';
 import { dispatchAppEvent } from '@/lib/app-events';
 

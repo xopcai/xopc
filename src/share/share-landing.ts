@@ -1,4 +1,4 @@
-import { renderStandaloneBaseCssVars } from '../shared/standalone-html-tokens.js';
+import { renderStandaloneBaseCssVars } from '../generated/standalone-html-tokens.js';
 import type { DirectoryListing, DirectoryListingEntry } from './share-store.js';
 import type { NoteShareRecord, SessionShareRecord, ShareRecord } from './share-types.js';
 

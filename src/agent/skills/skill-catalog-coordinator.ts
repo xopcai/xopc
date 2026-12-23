@@ -6,7 +6,7 @@ import {
   hasTrustRequiringProjectResources,
   isProjectWorkspaceTrusted,
   ProjectTrustStore,
-} from '../../project-trust/trust-store.js';
+} from '../../projects/trust/trust-store.js';
 import { createLogger } from '../../utils/logger.js';
 import { listAgentEntries, resolveAgentProfileDir } from '../agent-scope.js';
 import type { AgentToolsFactory } from '../tools/factory.js';

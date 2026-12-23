@@ -24,7 +24,7 @@ import { runXopcEmbeddedTurn } from '../run-turn.js';
 import { InMemoryTranscriptRuntime } from '../transcript-runtime.js';
 import { evictEmbeddedSessionRunner } from '../session-runner.js';
 import { createReadFileTool } from '../../tools/read.js';
-import { ProjectTrustStore } from '../../../project-trust/trust-store.js';
+import { ProjectTrustStore } from '../../../projects/trust/trust-store.js';
 import { SystemPromptBuilder } from '../../prompt/service-prompt-builder.js';
 import { splitPromptCacheBoundary } from '../../prompt/cache-boundary.js';
 

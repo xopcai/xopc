@@ -1,4 +1,4 @@
-import { STANDALONE_TOKENS, renderStandaloneBaseCssVars } from '../../shared/standalone-html-tokens.js';
+import { STANDALONE_TOKENS, renderStandaloneBaseCssVars } from '../../generated/standalone-html-tokens.js';
 import { OAUTH_BRAND_HTML } from './oauth-brand.js';
 
 const XOPC_FAVICON_DATA_URI =

@@ -182,8 +182,7 @@ describe('gateway scopes', () => {
   });
 
   it('allows phones to inspect and correct understanding', () => {
-    expect(requiredGatewayScope('GET', '/api/user-model/mobile-summary')).toBe('workspace.read');
-    expect(requiredGatewayScope('GET', '/api/user-model/assertions?view=mobile')).toBe('workspace.read');
+    expect(requiredGatewayScope('GET', '/api/user-model')).toBe('workspace.read');
     expect(requiredGatewayScope('PATCH', '/api/user-model/assertions/a')).toBe('workspace.write');
     expect(requiredGatewayScope('PATCH', '/api/user-model/settings')).toBe('workspace.write');
     expect(requiredGatewayScope('DELETE', '/api/user-model/assertions/a')).toBe('workspace.write');

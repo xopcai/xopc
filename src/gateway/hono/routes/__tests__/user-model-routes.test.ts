@@ -75,15 +75,6 @@ describe('user model routes', () => {
       },
     });
 
-    const exported = await app.request('/api/user-model/export');
-    expect(exported.status).toBe(200);
-    expect(exported.headers.get('Content-Disposition')).toMatch(/^attachment; filename="xopc-memory-/);
-    await expect(exported.json()).resolves.toMatchObject({
-      format: 'xopc-user-memory',
-      version: 1,
-      data: { settings: { memoryEnabled: true } },
-    });
-
     const updated = await app.request('/api/user-model/settings', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
@@ -95,60 +86,6 @@ describe('user model routes', () => {
     });
     expect(config.userContext.userModel.enabled).toBe(false);
     expect(config.userContext.knowledgeMemory.enabled).toBe(false);
-  });
-
-  it('returns a bounded mobile summary and filtered assertion pages', async () => {
-    for (const [predicate, authority, statement] of [
-      ['preference.response_style', 'user_explicit', 'Prefer concise answers.'],
-      ['routine.focus_time', 'system_inferred', 'Usually focuses in the morning.'],
-    ] as const) {
-      reconcileAssertion({
-        subject: { type: 'user', id: 'self' },
-        predicate,
-        cardinality: 'single',
-        scope: { type: 'global' },
-        kind: predicate.startsWith('routine') ? 'routine' : 'preference',
-        value: statement,
-        normalizedValue: statement.toLocaleLowerCase(),
-        statement,
-        authority,
-        confidence: 0.9,
-        inferredImportance: 0.8,
-        consequence: 'medium',
-        actionability: 0.8,
-        volatility: 'stable',
-        sensitivity: 'normal',
-        disclosurePolicy: 'referenceable',
-        observedAt: Date.now(),
-        createdBy: authority === 'user_explicit' ? 'user' : 'runtime',
-      });
-    }
-
-    const summaryResponse = await app.request('/api/user-model/mobile-summary');
-    expect(summaryResponse.status).toBe(200);
-    await expect(summaryResponse.json()).resolves.toMatchObject({
-      counts: { total: 2, explicit: 1, learned: 1, review: 0 },
-      recent: expect.arrayContaining([
-        expect.objectContaining({ statement: 'Prefer concise answers.' }),
-      ]),
-    });
-
-    const learnedResponse = await app.request('/api/user-model/assertions?view=mobile&filter=learned&limit=1');
-    expect(learnedResponse.status).toBe(200);
-    await expect(learnedResponse.json()).resolves.toMatchObject({
-      items: [expect.objectContaining({ authority: 'system_inferred' })],
-    });
-    const textSearch = await app.request('/api/user-model/assertions?view=mobile&q=concise');
-    expect(textSearch.status).toBe(200);
-    await expect(textSearch.json()).resolves.toMatchObject({
-      items: [expect.objectContaining({ statement: 'Prefer concise answers.' })],
-    });
-    const statusSearch = await app.request('/api/user-model/assertions?view=mobile&q=' + encodeURIComponent('逐渐学到'));
-    await expect(statusSearch.json()).resolves.toMatchObject({
-      items: [expect.objectContaining({ authority: 'system_inferred' })],
-    });
-    expect((await app.request('/api/user-model/assertions?view=mobile&filter=unknown')).status).toBe(400);
-    expect((await app.request('/api/user-model/assertions?view=mobile&cursor=broken')).status).toBe(400);
   });
 
   it('creates typed assertions, goals, and bounded priorities', async () => {
@@ -347,9 +284,9 @@ describe('user model routes', () => {
         }],
       }],
     });
-    const mobileSearch = await app.request('/api/user-model/assertions?view=mobile&q=apple-notes');
-    await expect(mobileSearch.json()).resolves.toMatchObject({
-      items: [expect.objectContaining({ id: assertion.id, sources: [expect.objectContaining({ label: 'apple-notes' })] })],
+    const listResponse = await app.request('/api/user-model/assertions');
+    await expect(listResponse.json()).resolves.toMatchObject({
+      assertions: [expect.objectContaining({ id: assertion.id, sources: [expect.objectContaining({ label: 'apple-notes' })] })],
     });
   });
 
@@ -437,55 +374,5 @@ describe('user model routes', () => {
       body: JSON.stringify({ action: 'archive', expectedStatus: 'candidate' }),
     });
     expect(staleReview.status).toBe(409);
-  });
-
-  it('bootstraps explicit role, goals, collaboration rules, and relationships idempotently', async () => {
-    const payload = {
-      profile: { callName: 'Mic', role: 'Founder', timezone: 'Asia/Shanghai', locale: 'zh-CN' },
-      responsibilities: ['Own product direction'],
-      goals: ['Ship the private beta'],
-      communicationPreferences: ['Lead with the conclusion'],
-      boundaries: ['Ask before sending anything externally'],
-      relationships: ['Alice is my cofounder'],
-    };
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const response = await app.request('/api/user-model/bootstrap', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      expect(response.status).toBe(201);
-      if (attempt === 1) {
-        await expect(response.json()).resolves.toMatchObject({
-          created: { assertions: 0, goals: 0, rules: 0 },
-        });
-      }
-    }
-
-    const summary = await (await app.request('/api/user-model')).json() as {
-      profile: Record<string, unknown>;
-      assertions: Array<{ kind: string; statement: string; status: string }>;
-      goals: Array<{ desiredOutcome: string; status: string }>;
-      rules: Array<{ category: string; statement: string; status: string; conditions: Record<string, unknown> }>;
-      priorities: Array<{ targetType: string; status: string }>;
-    };
-    expect(summary.profile).toMatchObject({ callName: 'Mic', role: 'Founder', locale: 'zh-CN' });
-    expect(summary.assertions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: 'identity', statement: 'Own product direction', status: 'active' }),
-      expect.objectContaining({ kind: 'relationship', statement: 'Alice is my cofounder', status: 'active' }),
-    ]));
-    expect(summary.goals).toEqual([
-      expect.objectContaining({ desiredOutcome: 'Ship the private beta', status: 'active' }),
-    ]);
-    expect(summary.priorities).toEqual([
-      expect.objectContaining({ targetType: 'goal', status: 'active' }),
-    ]);
-    expect(summary.rules).toEqual(expect.arrayContaining([
-      expect.objectContaining({ category: 'communication', statement: 'Lead with the conclusion', status: 'active' }),
-      expect.objectContaining({
-        category: 'boundary', statement: 'Ask before sending anything externally', status: 'active',
-        conditions: expect.objectContaining({ enforcementLevel: 'prompt' }),
-      }),
-    ]));
   });
 });

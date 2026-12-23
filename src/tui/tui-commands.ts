@@ -46,7 +46,7 @@ import {
 import { loadConfig, resolveConfigPath } from '../config/index.js';
 import type { TuiSlashCommandContext, TuiSlashCommandHandler } from '../extensions/types/tui.js';
 import { provenanceTracker } from '../extensions/security.js';
-import type { ProjectTrustStoreEntry } from '../project-trust/trust-store.js';
+import type { ProjectTrustStoreEntry } from '../projects/trust/trust-store.js';
 import { providerSupportsOAuth } from '../providers/index.js';
 import { formatTuiStartupText } from './tui-startup-text.js';
 

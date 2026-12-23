@@ -7,7 +7,7 @@ import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fetchExposureStatus, type ExposureStatusResponse, type P2pLinkStatusResponse } from '../remote-access-api';
-import { fetchTunnelStatus } from '@/features/tunnel/tunnel-api';
+import { fetchTunnelStatus } from '@/features/remote-access/tunnel-api';
 import { RemoteAccessGuideTab } from '../remote-access-guide-tab';
 import { parseRemoteAccessTab, toPrimaryRemoteAccessTab } from '../remote-access-tabs';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -21,8 +21,8 @@ vi.mock('@/features/remote-access/remote-access-api', async (importOriginal) => 
   fetchExposureStatus: vi.fn(),
 }));
 
-vi.mock('@/features/tunnel/tunnel-api', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/features/tunnel/tunnel-api')>(),
+vi.mock('@/features/remote-access/tunnel-api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/features/remote-access/tunnel-api')>(),
   fetchTunnelStatus: vi.fn(),
 }));
 

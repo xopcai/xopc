@@ -378,7 +378,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'proactivity',
-    samplePaths: ['/api/proactivity/settings', '/api/proactivity/following', '/api/proactivity/matters/matter-1', '/api/proactivity/attention/thread-1'],
+    samplePaths: ['/api/proactivity/settings', '/api/proactivity/following', '/api/proactivity/attention/thread-1'],
     match: prefixPaths('/api/proactivity'),
     load: async () => {
       const [{ registerProactivityRoutes }, { getAssistantOwnerId }] = await Promise.all([
@@ -1020,7 +1020,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'ai-assist',
-    samplePaths: ['/api/ai/assist'],
+    samplePaths: ['/api/ai/text-assist'],
     match: prefixPaths('/api/ai'),
     load: async () => {
       const { registerAiAssistRoutes } = await import('./ai-assist.js');

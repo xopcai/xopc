@@ -38,7 +38,7 @@ vi.mock('@/features/onboarding/onboarding-provider-grid', () => ({
 vi.mock('@/features/settings/models-hub/add-provider-dialog', () => ({
   AddProviderDialog: ({ open }: { open: boolean }) => (open ? <div role="dialog">Model configuration</div> : null),
 }));
-vi.mock('@/features/user-model/user-model-api', () => ({
+vi.mock('@/features/memory-v2/user-model-api', () => ({
   fetchUserProfile: async () => ({ profile: { callName: '' }, suggestedCallName: 'Mic' }),
   updateUserProfile: api.profile,
   detectBrowserTimezone: () => 'Asia/Shanghai',

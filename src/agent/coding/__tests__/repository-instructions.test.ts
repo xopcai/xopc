@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { ProjectTrustStore } from '../../../project-trust/trust-store.js';
+import { ProjectTrustStore } from '../../../projects/trust/trust-store.js';
 import { RepositoryInstructions } from '../repository-instructions.js';
 
 it('delivers scoped rules before edits and only acknowledges them at the next model request', async () => {

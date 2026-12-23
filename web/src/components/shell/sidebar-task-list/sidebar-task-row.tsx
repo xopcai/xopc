@@ -49,7 +49,7 @@ import {
 } from '@/features/sessions/session-menu-content';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 import { SessionShareButton } from '@/features/shares/session-share-button';
-import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
+import { AgentAvatarDisplay } from '@/features/agents/agent-avatar-display';
 import { taskDetailHref } from '@/features/tasks/task-detail-route';
 import { formatTaskRawStatus } from '@/features/tasks/task-status';
 import type { messages } from '@/i18n/messages';

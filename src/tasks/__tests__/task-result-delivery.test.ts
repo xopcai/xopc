@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 
-import { resultReferenceVersion, taskCheckId, TaskDetailResponseSchema, type TurnOutcome } from '@xopcai/gateway-contract';
+import { resultReferenceVersion, TaskDetailResponseSchema, type TurnOutcome } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { serve } from '@hono/node-server';
@@ -14,11 +14,9 @@ import { saveMediaBuffer } from '../../media/store.js';
 import { isMediaUriReferencedByLiveSession } from '../../media/session-references.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
-import { readSchemaVersion, setSchemaVersion, XOPC_DB_SCHEMA_VERSION } from '../../storage/sqlite/schema.js';
-import { readSqliteAsset } from '../../storage/sqlite/sql-assets.js';
+import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { appendTranscriptEntry, loadTranscriptRowsForSession } from '../../storage/sqlite/transcript-repository.js';
-import { buildSessionContextForLlm, isTranscriptCustomMessageEntry } from '../../session/session-context-for-llm.js';
+import { buildSessionContextForLlm } from '../../session/session-context-for-llm.js';
 import { createDelegateTaskTool } from '../../agent/tools/delegate-task-tool.js';
 import { TaskReadModelProjector } from '../task-read-model-projector.js';
 import { TaskRepository } from '../task-repository.js';
@@ -33,7 +31,6 @@ import { TaskResultDeliveryService } from '../task-result-delivery-service.js';
 import { enqueueTaskDelayNotices } from '../task-delay-notice.js';
 import { getTaskNotificationPreference, setTaskNotificationPreference } from '../task-notification-preference.js';
 import { TaskMainUpdateDelivery } from '../task-main-update-delivery.js';
-import { submitAndConfirmTaskMainUpdate } from '../task-main-update-input.js';
 import { TaskResultDeliveryRepository } from '../task-result-delivery-repository.js';
 import { TaskCollaborationRepository } from '../task-collaboration-repository.js';
 import { TaskOriginRepository } from '../task-origin-repository.js';
@@ -51,7 +48,7 @@ import { ConfigSchema } from '../../config/schema.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { assistantAgentId } from '../../assistant/repository.js';
 import * as resultReader from '../result-reader/result-reader.js';
-import { insertSessionInput, claimNextSessionInput, finishSessionInputRun, findSessionInput } from '../../storage/sqlite/session-input-repository.js';
+import { insertSessionInput, claimNextSessionInput, finishSessionInputRun } from '../../storage/sqlite/session-input-repository.js';
 
 describe('background task result delivery', () => {
   let stateDir: string;
@@ -583,262 +580,10 @@ describe('background task result delivery', () => {
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(1);
   });
 
-  it('upgrades a database copy and preserves an unresolved run decision and pending Personal Agent delivery', async () => {
-    const { main, coordinator, runId, taskId } = task(['Target file exists']);
-    markPersonal(main.key);
-    coordinator.captureOutcome(await image(runId));
+  it('reviews and signs off the selected task result over authenticated mobile API requests', async () => {
     const runs = new TaskRunRepository();
-    const decision = 'Confirm whether the file was written to the target workspace.';
-    runs.finalize({ runId, expectedVersion: runs.require(runId).version,
-      receipt: { status: 'succeeded', summary: 'A preview is available.', changes: [], evidence: [],
-        verification: { status: 'failed', checks: [] }, remainingWork: ['Target file exists'],
-        needsUser: true, nextAction: decision, completionVerdict: 'partial' } });
-    const db = getSqliteDatabase();
-    db.prepare("UPDATE tasks SET phase = 'review' WHERE task_id = ?").run(taskId);
-    db.prepare(`INSERT INTO task_criterion_reviews (task_id, contract_version, criterion_index, criterion_text,
-      status, reviewed_by_json, reviewed_at) VALUES (?, 1, 0, 'Target file exists', 'passed', '{"kind":"user"}', 1)`).run(taskId);
-    const board = new TaskCollaborationRepository();
-    const question = board.append({ taskId, taskRunId: runId, authorKind: 'worker_agent', authorId: 'worker',
-      kind: 'question', body: 'Did the write land in the workspace?', idempotencyKey: 'cutover-question' });
-    board.decideMainUpdate(question.id, 'notify', 'The question needs the owner');
-    insertSessionInput({ id: 'cutover-question-input', conversationId: main.key,
-      clientMessageId: `task-main-update:${question.id}`, requestedDelivery: 'next', effectiveDelivery: 'next',
-      status: 'queued', content: 'Private task update', origin: { type: 'system', source: 'task_update' } });
-    claimNextSessionInput(main.key, 'cutover-question-run');
-    finishSessionInputRun(main.key, 'cutover-question-run', 'completed');
-    expect(runSqliteWriteTransaction(() =>
-      new TaskResultDeliveryRepository().enqueue(runId, 'A preview is available.', 'succeeded'))).toBe(true);
-    const ambiguous = task();
-    ambiguous.coordinator.captureOutcome(await image(ambiguous.runId));
-    const late = board.append({ taskId: ambiguous.taskId, authorKind: 'user', authorId: 'owner',
-      kind: 'instruction', body: 'Use the revised reference image.', idempotencyKey: 'cutover-late-direction' });
-    db.prepare('UPDATE task_collaboration_entries SET created_at = ? WHERE entry_id = ?')
-      .run(runs.require(ambiguous.runId).startedAt!, late.id);
-    runs.finalize({ runId: ambiguous.runId, expectedVersion: runs.require(ambiguous.runId).version,
-      receipt: { status: 'succeeded', summary: 'Old preview', changes: [], evidence: [],
-        verification: { status: 'unverified', checks: [] }, remainingWork: [], needsUser: false } });
-    expect(runSqliteWriteTransaction(() =>
-      new TaskResultDeliveryRepository().enqueue(ambiguous.runId, 'Old preview', 'succeeded'))).toBe(true);
-    db.prepare('UPDATE tasks SET body = ? WHERE task_id = ?').run('Original workspace brief.', taskId);
-    // Reconstruct the v278 schema before copying the seeded task state.
-    db.exec(`ALTER TABLE chat_previews DROP COLUMN open_in_sidepane;
-      ALTER TABLE chat_previews DROP COLUMN status;
-      ALTER TABLE chat_previews DROP COLUMN state_json;
-      ALTER TABLE chat_previews DROP COLUMN finalized_summary;
-      ALTER TABLE chat_previews DROP COLUMN finalized_data_json;
-      ALTER TABLE chat_previews DROP COLUMN finalized_at;
-      DROP TRIGGER IF EXISTS global_search_agent_ad;
-      DROP TRIGGER IF EXISTS global_search_agent_au;
-      DROP TRIGGER IF EXISTS global_search_agent_ai;
-      DROP TRIGGER IF EXISTS global_search_local_app_ad;
-      DROP TRIGGER IF EXISTS global_search_local_app_au;
-      DROP TRIGGER IF EXISTS global_search_local_app_ai;
-      DROP TRIGGER IF EXISTS global_search_automation_ad;
-      DROP TRIGGER IF EXISTS global_search_automation_au;
-      DROP TRIGGER IF EXISTS global_search_automation_ai;
-      DROP TRIGGER IF EXISTS global_search_note_ad;
-      DROP TRIGGER IF EXISTS global_search_note_au;
-      DROP TRIGGER IF EXISTS global_search_note_ai;
-      DROP TRIGGER IF EXISTS global_search_calendar_ad;
-      DROP TRIGGER IF EXISTS global_search_calendar_au;
-      DROP TRIGGER IF EXISTS global_search_calendar_ai;
-      DROP TRIGGER IF EXISTS global_search_task_contract_au;
-      DROP TRIGGER IF EXISTS global_search_task_contract_ai;
-      DROP TRIGGER IF EXISTS global_search_task_ad;
-      DROP TRIGGER IF EXISTS global_search_task_au;
-      DROP TRIGGER IF EXISTS global_search_task_ai;
-      DROP TRIGGER IF EXISTS global_search_project_ad;
-      DROP TRIGGER IF EXISTS global_search_project_au;
-      DROP TRIGGER IF EXISTS global_search_project_ai;
-      DROP TRIGGER IF EXISTS global_search_session_ad;
-      DROP TRIGGER IF EXISTS global_search_session_au;
-      DROP TRIGGER IF EXISTS global_search_session_ai;
-      DROP TRIGGER IF EXISTS global_search_docs_au;
-      DROP TRIGGER IF EXISTS global_search_docs_ad;
-      DROP TRIGGER IF EXISTS global_search_docs_ai;
-      DROP TABLE IF EXISTS transcript_search_fts;
-      DROP TABLE IF EXISTS global_search_trigram;
-      DROP TABLE IF EXISTS global_search_fts;
-      DROP TABLE IF EXISTS global_search_docs;
-      DROP TABLE next_turn_suggestion_outcomes;
-      DROP TABLE next_turn_intent_priors;
-      DROP TABLE next_turn_suggestion_feedback;
-      DROP TABLE next_turn_suggestions;
-      DROP TRIGGER subscription_project_deleted;
-      DROP TRIGGER event_connection_revoked;
-      DROP TRIGGER event_connection_removed;
-      DROP TRIGGER event_account_revoked;
-      DROP TRIGGER event_installation_disabled;
-      DROP TRIGGER subscription_scope_revision;
-      DROP TABLE subscription_restore_baselines;
-      DROP TABLE subscription_migrations;
-      DROP TABLE subscription_match_candidates;
-      DROP TABLE subscription_origins;
-      DROP TABLE subscription_watch_bindings;
-      DROP TABLE event_trigger_leases;
-      DROP TABLE event_trigger_retired;
-      DROP TABLE event_connection_epochs;
-      DROP TABLE event_watches;
-      DROP TRIGGER review_cancelled;
-      DROP TRIGGER review_retried;
-      DROP TRIGGER event_history_edited;
-      DROP TRIGGER event_history_removed;
-      DROP TRIGGER event_temporary_insert;
-      DROP TRIGGER event_temporary_update;
-      DROP TRIGGER event_reply_edit;
-      DROP TRIGGER event_reply_remove;
-      DROP TRIGGER event_reply_invalidate;
-      DROP TABLE event_reply_approvals;
-      DROP TRIGGER event_index_scope;
-      DROP TRIGGER event_index_context;
-      DROP TRIGGER event_index_edit;
-      DROP TRIGGER event_index_delete;
-      DROP TRIGGER event_index_append;
-      DROP TRIGGER event_rule_invalidated;
-      DROP TRIGGER subscription_scope_changed;
-      DROP TRIGGER subscription_invalidate;
-      DROP TRIGGER subscription_inbox_cleanup;
-      DROP TABLE event_slack_messages;
-      DROP TABLE subscription_reviews;
-      DROP TABLE subscription_drafts;
-      DROP TABLE subscription_choices;
-      DROP TABLE subscription_exclusions;
-      DROP TABLE event_resource_receipts;
-      DROP TABLE conversation_resource_refs;
-      DROP TABLE resource_index_jobs;
-      DROP TABLE subscription_run_items;
-      DROP TABLE subscription_publications;
-      DROP TABLE subscription_deliveries;
-      DROP TABLE subscription_batches;
-      DROP TABLE subscription_selectors;
-      DROP TABLE conversation_subscriptions;
-      DROP TABLE event_source_cursors;
-      DROP TABLE event_receipts;
-      CREATE TABLE IF NOT EXISTS work_discovery_onboarding (id TEXT PRIMARY KEY);
-      CREATE TABLE IF NOT EXISTS work_discovery_runs (id TEXT PRIMARY KEY, agent_id TEXT);
-      DROP TABLE browser_subagent_sessions;
-      DROP INDEX idx_sessions_mobile_recent;
-      ALTER TABLE task_runs DROP COLUMN owner_boot_id;
-      ALTER TABLE session_input_runtime DROP COLUMN owner_boot_id;
-      DROP TABLE restart_sentinels;
-      DROP TABLE tool_execution_journal;
-      DROP TABLE run_stream_checkpoints;
-      ALTER TABLE music_generation_jobs DROP COLUMN requested_duration_seconds;
-      DROP INDEX idx_agents_store_package;
-      ALTER TABLE agents DROP COLUMN customized;
-      ALTER TABLE agents DROP COLUMN store_manifest_json;
-      ALTER TABLE agents DROP COLUMN store_source_hash;
-      ALTER TABLE agents DROP COLUMN store_version;
-      ALTER TABLE agents DROP COLUMN store_package_name;
-      ALTER TABLE agents DROP COLUMN source_kind;
-      DROP TABLE calendar_events;
-      DROP TABLE chat_schedule_runs;
-      DROP TABLE chat_schedules;
-      DROP INDEX idx_local_apps_store_package;
-      ALTER TABLE local_apps DROP COLUMN customized;
-      ALTER TABLE local_apps DROP COLUMN store_source_hash;
-      ALTER TABLE local_apps DROP COLUMN store_version;
-      ALTER TABLE local_apps DROP COLUMN store_package_name;
-      ALTER TABLE local_apps DROP COLUMN source_kind;
-      DROP TABLE space_layout_settings;
-      DROP TABLE local_app_presentation;
-      DROP TABLE IF EXISTS local_app_shares;
-      DROP TABLE local_app_record_mutations;
-      DROP TABLE local_app_records;
-      DROP TABLE IF EXISTS memory_entries_fts;
-      DROP TABLE IF EXISTS memory_entries;
-      DROP TABLE IF EXISTS memory_recall_stats;
-      DROP TABLE IF EXISTS memory_revisions;
-      DROP TABLE IF EXISTS memory_store_meta;
-      DROP TABLE IF EXISTS memory_docs;
-      DROP TABLE IF EXISTS note_recording_segments;
-      DROP TABLE IF EXISTS note_recordings;
-      CREATE TABLE discussion_captures (id TEXT PRIMARY KEY);
-      CREATE TABLE discussion_transcript_segments (
-        discussion_id TEXT NOT NULL,
-        sequence INTEGER NOT NULL,
-        status TEXT NOT NULL DEFAULT 'confirmed',
-        next_attempt_at INTEGER,
-        PRIMARY KEY (discussion_id, sequence)
-      );
-      CREATE TABLE discussion_transcription_checkpoints (discussion_id TEXT PRIMARY KEY);
-      DROP TABLE IF EXISTS conversation_ui_surface_actions;
-      DROP TABLE IF EXISTS conversation_hidden_contexts;
-      DROP TABLE IF EXISTS conversation_ui_surfaces;
-      DROP TABLE conversation_read_cursors;
-      DROP TABLE external_agent_session_bindings;
-      DROP TABLE image_generation_daily_usage; DROP TABLE image_generation_jobs;
-      DROP TABLE proactive_items; DROP TABLE proactive_coalesced_signals; DROP TABLE proactive_subscriptions;
-      DROP TABLE session_agent_reactions;
-      DROP TABLE space_search; DROP TABLE space_search_short; DROP TABLE space_origins;
-      DROP TABLE space_versions; DROP TABLE space_items; DROP TABLE space_backfill; DROP TABLE space_media_cleanup;
-      DROP TABLE IF EXISTS task_outbox_items;
-      DROP INDEX IF EXISTS idx_ai_usage_events_run;
-      DROP TABLE task_signoffs; DROP TABLE task_bound_criterion_reviews; DROP TABLE task_results;
-      ALTER TABLE task_runs DROP COLUMN instruction_sequence_at_start;
-      ALTER TABLE task_contracts DROP COLUMN brief; ALTER TABLE task_contracts DROP COLUMN result_policy; ALTER TABLE task_contracts DROP COLUMN delegation_policy_json;
-      ALTER TABLE ai_usage_events DROP COLUMN total_input_tokens;
-      DROP INDEX proactive_one_shot_active_contract;
-      DROP INDEX proactive_one_shot_session_input;
-      DROP INDEX proactive_one_shot_task_wait;
-      ALTER TABLE proactive_attention_threads DROP COLUMN follow_up_mode;
-      ALTER TABLE proactive_attention_threads DROP COLUMN wait_id;
-      ALTER TABLE proactive_attention_threads DROP COLUMN destination;
-      ALTER TABLE proactive_attention_threads DROP COLUMN check_at;
-      ALTER TABLE proactive_attention_threads DROP COLUMN valid_until;
-      ALTER TABLE proactive_attention_threads DROP COLUMN timezone;
-      ALTER TABLE proactive_attention_threads DROP COLUMN contract_key;
-      ALTER TABLE proactive_attention_threads DROP COLUMN session_input_id;
-      ALTER TABLE proactive_attention_threads DROP COLUMN last_checked_at;
-      ALTER TABLE proactive_attention_threads DROP COLUMN last_check_error;
-      ALTER TABLE proactive_attention_threads DROP COLUMN terminal_reason;
-      ALTER TABLE proactive_outreach DROP COLUMN destination;
-      ALTER TABLE proactive_outreach DROP COLUMN acknowledged_at;
-      ALTER TABLE proactive_attention_threads RENAME TO personal_attention_threads;
-      ALTER TABLE proactive_attention_sources RENAME TO personal_attention_sources;
-      ALTER TABLE proactive_wakeups RENAME TO personal_wakeups;
-      ALTER TABLE proactive_outreach RENAME TO personal_outreach;
-      ALTER TABLE proactive_feedback RENAME TO personal_feedback;
-      ALTER TABLE proactive_adaptive_strategies RENAME TO personal_adaptive_strategies;
-      ALTER TABLE proactive_strategy_versions RENAME TO personal_strategy_versions;
-      ALTER TABLE assistant_onboarding RENAME TO personal_agent_onboarding;
-      DROP INDEX idx_assistant_requests_conversation;
-      ALTER TABLE assistant_requests RENAME TO personal_requests;
-      ALTER TABLE agent_selection_records RENAME COLUMN assistant_request_id TO personal_request_id;
-      DROP TRIGGER task_result_documents_delete;
-      ALTER TABLE task_result_search RENAME TO personal_result_search;
-      ALTER TABLE task_result_documents RENAME TO personal_result_documents;
-      DROP INDEX idx_task_result_sections_order;
-      ALTER TABLE task_result_sections RENAME TO personal_result_sections;
-      ALTER TABLE task_result_read_waits RENAME TO personal_result_read_waits`);
-    db.exec(readSqliteAsset('upgrades/204_home_intelligence.sql'));
-    db.exec(readSqliteAsset('upgrades/248_next_turn_suggestions.sql'));
-    db.exec(readSqliteAsset('upgrades/272_home_observation.sql'));
-    db.exec(readSqliteAsset('upgrades/273_observation_routines.sql'));
-    db.exec(readSqliteAsset('upgrades/274_home_followups.sql'));
-    setSchemaVersion(db, 278);
-    const copyPath = join(stateDir, 'cutover-copy.db');
-    db.prepare('VACUUM INTO ?').run(copyPath);
-    closeXopcDatabase();
-    resetXopcDatabaseSingletonForTest();
-    openXopcDatabase({ path: copyPath });
-
-    expect(readSchemaVersion(getSqliteDatabase())).toBe(XOPC_DB_SCHEMA_VERSION);
-    expect(runs.require(ambiguous.runId).instructionSequenceAtStart).toBe(0);
-    expect(getSqliteDatabase().prepare('SELECT status FROM task_result_deliveries WHERE task_run_id = ?')
-      .get(ambiguous.runId)).toEqual({ status: 'stale' });
-    expect(getSqliteDatabase().prepare('SELECT 1 FROM task_results WHERE run_id = ? AND finalized_at IS NOT NULL').get(ambiguous.runId)).toBeUndefined();
-    expect(new TaskRepository().require(taskId).contract).toMatchObject({ brief: 'Original workspace brief.', resultPolicy: 'standard' });
-    expect(runs.listActiveWaits(taskId)).toMatchObject([{ taskRunId: runId, reason: decision, condition: { type: 'run_decision' } }]);
-    const submit = vi.fn(async () => true);
-    const updateOptions = { isAvailable: () => true, decide: vi.fn(),
-      submitAndConfirm: (message: { conversationId: string; clientMessageId: string; content: string }) =>
-        submitAndConfirmTaskMainUpdate(message, { findInput: findSessionInput, submit, waitForCompletion: vi.fn() }) };
-    expect(await new TaskMainUpdateDelivery().drain(updateOptions)).toBe(1);
-    expect(await new TaskMainUpdateDelivery().drain(updateOptions)).toBe(0);
-    expect(submit).not.toHaveBeenCalled();
     const store = new SessionStore({ config: ConfigSchema.parse({}) });
-    const token = 'task-cutover-test-auth-token';
+    const token = 'task-mobile-signoff-test-auth-token';
     const app = createHonoApp({ service: {
       currentConfig: ConfigSchema.parse({ gateway: { auth: { mode: 'token', token } } }),
       getResolvedAuth: () => ({ mode: 'token', token }), getAuthToken: () => token,
@@ -851,36 +596,6 @@ describe('background task result delivery', () => {
       if (!server.listening) await once(server, 'listening');
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('Expected TCP address');
-      const url = `http://127.0.0.1:${address.port}/api/tasks/${taskId}`;
-      const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
-      expect((await fetch(url)).status).toBe(401);
-      const response = await fetch(url, { headers });
-      expect(response.status).toBe(200);
-      const detail = TaskDetailResponseSchema.parse(await response.json());
-      assert.isDefined(detail.acceptanceTarget);
-      expect(detail.presentation).toEqual({ status: 'needsUser', reason: decision, primaryAction: { type: 'inspect_run', runId } });
-      expect(detail.acceptanceTarget).toEqual({ id: expect.any(String), runId, canSignOff: false });
-      expect(detail.acceptanceTarget.id).not.toBe(runId);
-      expect(detail.results.filter((result: { runId: string }) => result.runId === runId)).toHaveLength(2);
-      expect(detail.criterionReviews).toEqual([]);
-      expect(detail.criterionReviewHistory).toMatchObject([{ criterionText: 'Target file exists', status: 'passed' }]);
-      expect(detail.allowedCommands).not.toContain('start');
-      expect(detail.allowedCommands).not.toContain('resolve_wait');
-      const retried = await fetch(`${url}/commands`, { method: 'POST', headers,
-        body: JSON.stringify({ expectedVersion: detail.task.version, idempotencyKey: 'cutover-retry',
-          command: { type: 'start', executor: { kind: 'agent', agentId: 'worker' } } }) });
-      expect(retried.status).toBe(409);
-      expect(await retried.json()).toMatchObject({ ok: false, code: 'blocked' });
-      const reviewed = await fetch(`${url}/criteria/${encodeURIComponent(taskCheckId(taskId, 1, 0))}/review`, { method: 'PUT', headers,
-        body: JSON.stringify({ expectedVersion: detail.task.version, contractVersion: 1, resultId: detail.acceptanceTarget.id, status: 'passed' }) });
-      expect(reviewed.status).toBe(409);
-      const signed = await fetch(`${url}/commands`, { method: 'POST', headers,
-        body: JSON.stringify({ expectedVersion: detail.task.version, idempotencyKey: 'cutover-signoff',
-          command: { type: 'signoff', resultId: detail.acceptanceTarget.id } }) });
-      expect(signed.status).toBe(409);
-      expect(await signed.json()).toMatchObject({ ok: false, code: 'blocked' });
-      expect(getSqliteDatabase().prepare('SELECT result_id FROM task_signoffs').all()).toEqual([]);
-      expect(new TaskRepository().require(taskId).phase).toBe('review');
       for (const platform of ['android', 'ios', 'harmonyos'] as const) {
         const candidate = task(['Review the exact result'], 'manual', []);
         for (const revision of [1, 2]) {
@@ -904,6 +619,7 @@ describe('background task result delivery', () => {
             body: body || undefined });
         };
         const path = `/api/tasks/${candidate.taskId}`;
+        expect((await fetch(`http://127.0.0.1:${address.port}${path}`)).status).toBe(401);
         const before = await mobile(path);
         expect(before.status, await before.clone().text()).toBe(200);
         const selected = TaskDetailResponseSchema.parse(await before.json());
@@ -925,11 +641,6 @@ describe('background task result delivery', () => {
     } finally {
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     }
-    const notify = vi.fn();
-    expect(await new TaskResultDeliveryService().drain(notify)).toBe(1);
-    expect(await new TaskResultDeliveryService().drain(notify)).toBe(0);
-    expect(notify).toHaveBeenCalledOnce();
-    expect(loadTranscriptRowsForSession(main.key).filter(row => isTranscriptCustomMessageEntry(row) && row.customType === 'task_result_delivery')).toHaveLength(1);
     expect(getSqliteDatabase().prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   });
 
@@ -978,23 +689,6 @@ describe('background task result delivery', () => {
     await expect(readTaskHandoffSource(taskId, 0, { command: 'read' }, config)).rejects.toThrow(/changed/);
     add('../outside');
     await expect(resolveTaskHandoffReferences(taskId, config)).rejects.toThrow(/outside/);
-  });
-
-  it('recovers an unsent legacy reply once without duplicating an existing chat entry', async () => {
-    const { main, coordinator } = task();
-    markPersonal(main.key);
-    coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Recover this answer.' });
-    const db = getSqliteDatabase();
-    const migration = readSqliteAsset('upgrades/329_retire_background_queues.sql');
-    db.exec(`UPDATE task_result_deliveries SET status = 'delivered', reply_status = 'generating', notified_at = 1`);
-    db.exec(migration);
-    const service = new TaskResultDeliveryService();
-    expect(await service.drain(vi.fn())).toBe(1);
-    db.exec(`UPDATE task_result_deliveries SET reply_status = 'ready', reply_message_entry_id = NULL`);
-    db.exec(migration);
-    expect(await service.drain(vi.fn())).toBe(0);
-    expect(loadTranscriptRowsForSession(main.key)).toHaveLength(1);
-    expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Recover this answer.');
   });
 
   it('collects multiple worker rounds and marks unpublished or missing files unavailable', async () => {

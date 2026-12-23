@@ -5,7 +5,7 @@ import { memo } from 'react';
 import { DatePicker } from '@/components/ui/date-picker';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
-import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
+import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import { DependencyPicker, type DependencyCandidate } from '@/features/tasks/dependency-picker';
 import type { TaskDetail } from '@/features/tasks/home-api';
 import { TaskExpandableContent } from '@/features/tasks/task-expandable-content';

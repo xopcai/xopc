@@ -19,7 +19,7 @@ const componentTests = [
   'src/connectors/**/*.{test,spec}.{ts,tsx}',
   'src/execution-environments/**/*.{test,spec}.{ts,tsx}',
   'src/gateway/**/*.{test,spec}.{ts,tsx}',
-  'src/history/**/*.{test,spec}.{ts,tsx}',
+  'src/session/history/**/*.{test,spec}.{ts,tsx}',
   'src/knowledge/**/*.{test,spec}.{ts,tsx}',
   'src/knowledge-memory/**/*.{test,spec}.{ts,tsx}',
   'src/local-apps/**/*.{test,spec}.{ts,tsx}',

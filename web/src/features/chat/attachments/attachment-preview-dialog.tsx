@@ -7,15 +7,15 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 import { ShareLinkDialog } from '@/features/shares/share-link-dialog';
 import { useShareLink } from '@/features/shares/use-share-link';
-import { FilePreview } from '@/features/file-preview/file-preview';
+import { FilePreview } from '@/features/preview-runtime/file-preview';
 import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import type { MessageAttachment } from '@/features/chat/messages/messages.types';
 import {
   useAttachmentPreviewResolved,
 } from '@/features/preview-runtime';
-import { FilePreviewSurface } from '@/features/file-preview/file-preview-surface';
-import { useFilePreviewExpanded } from '@/features/file-preview/use-file-preview-expanded';
+import { FilePreviewSurface } from '@/features/preview-runtime/file-preview-surface';
+import { useFilePreviewExpanded } from '@/features/preview-runtime/use-file-preview-expanded';
 import { cn } from '@/lib/cn';
 import { isElectron } from '@/lib/electron-env';
 import { electronPreviewViewportClass } from '@/lib/electron-window-chrome';

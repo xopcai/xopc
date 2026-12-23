@@ -9,7 +9,7 @@ import {
   fetchConfiguredModelsCached,
 } from '@/features/chat/api/registry-api';
 import { ModelSelector } from '@/features/chat/model/model-selector';
-import { FallbackModels } from '@/features/settings/agents/fallback-models';
+import { FallbackModels } from '@/features/agents/fallback-models';
 import type { AgentDefaults, ModelIntent, ModelRoute } from '@/features/settings/types/agent-gateway';
 
 const INTENTS: ModelIntent[] = ['fast', 'suggestion', 'browser', 'reasoning', 'coding', 'review', 'vision', 'understanding'];

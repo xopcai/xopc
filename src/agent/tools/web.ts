@@ -5,7 +5,7 @@ import type { Api, Model } from '@earendil-works/pi-ai';
 
 import { createLogger } from '../../utils/logger.js';
 import type { Config } from '../../config/schema.js';
-import { extractDocumentText } from '../../document-understanding/extract.js';
+import { extractDocumentText } from '../../media/document-understanding/extract.js';
 import { classifySearchError, searchFailureInfo, SearchError } from './search/errors.js';
 import type { SearchDepth, SearchOptions, SearchRequest, SearchResponse, SearchTimeRange, SearchTopic } from './search/types.js';
 import { SearchProviderRegistry } from './search/registry.js';

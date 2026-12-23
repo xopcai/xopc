@@ -11,7 +11,7 @@ import {
   TUNNEL_CONSOLE_REGISTRATION_KEY_URL,
   tunnelRecoveryProofRejected,
   tunnelRegistrationKeyRejected,
-} from '@/features/tunnel/tunnel-api';
+} from '@/features/remote-access/tunnel-api';
 import { openExternalHttpLink } from '@/lib/app-link';
 import {
   runEnableCloudRoute,

@@ -74,7 +74,7 @@ import { productReferenceDeepLink } from '@xopcai/gateway-contract';
 import { useAppLinkOpener } from '@/lib/use-app-link-opener';
 import { listSessions } from '@/features/sessions/session-api';
 import { fetchGatewayAgents } from '@/features/settings/agents-admin-api';
-import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
+import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import { fetchGlobalDefaults, updateGlobalDefaults } from '@/features/settings/global-defaults-api';
 import { useUiExtensions } from '@/features/extensions/extension-provider';
 import { revalidateGatewayConfig } from '@/features/gateway/gateway-config-swr';

@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 
-import { exportCtxHistory } from '../../history/ctx/exporter.js';
+import { exportCtxHistory } from '../../session/history/ctx/exporter.js';
 import { requireXopcDatabase } from '../../storage/sqlite/index.js';
 import { formatExamples, register, type CLIContext } from '../registry.js';
 

@@ -8,7 +8,7 @@ import { fetchManagedDevices } from '@/features/endpoint-tools/management-api';
 import {
   agentListDisplayDescription,
   agentListDisplayName,
-} from '@/features/settings/agents/agent-display-names';
+} from '@/features/agents/agent-display-names';
 import { listNotes } from '@/features/notes/notes-api';
 import { listSessions } from '@/features/sessions/session-api';
 import {

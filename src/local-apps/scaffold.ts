@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ExtensionCapabilityBindingsSchema, extensionCapabilityPermissions } from '@xopcai/gateway-contract';
 
-import { renderStandaloneBaseCssVars } from '../shared/standalone-html-tokens.js';
+import { renderStandaloneBaseCssVars } from '../generated/standalone-html-tokens.js';
 import { LOCAL_APP_RUNTIME_ENTRY, LOCAL_APP_RUNTIME_SOURCE } from './runtime-entry.js';
 
 const LOCAL_APP_PERMISSIONS = ['theme', 'storage'] as const;

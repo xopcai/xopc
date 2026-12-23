@@ -32,12 +32,6 @@ import {
 } from './repository.js';
 import { getProactiveHubMetrics } from '../repository.js';
 import {
-  deleteMatter,
-  getMatter,
-  listMatters,
-  patchMatter,
-} from '../matters.js';
-import {
   CreateProactiveFocusRuleSchema,
   PatchProactiveFocusRuleSchema,
   createFocusRule,
@@ -99,80 +93,20 @@ export function registerProactivityRoutes(app: Hono, deps: AuthenticatedRouteDep
         revision: thread.revision,
         strategy: strategyState(thread.id),
       }));
-    const matters = listMatters(ownerId, { includeClosed: false });
     const hubMetrics = getProactiveHubMetrics(ownerId);
-    const waitingMatterCount = matters.filter(m => m.status === 'waiting_user').length;
-    const activeCount = matters.filter(m => m.status === 'active' || m.status === 'waiting_user').length
-      + oneShot.length
-      + recurring.filter(item => item.status === 'active').length;
+    const activeCount = oneShot.length + recurring.filter(item => item.status === 'active').length;
     return c.json({
       ok: true,
       payload: {
-        matters,
+        matters: [],
         oneShot,
         recurring,
-        waitingMatterCount,
+        waitingMatterCount: 0,
         inboxPendingCount: hubMetrics.inboxPendingCount,
         digestBufferedCount: hubMetrics.digestBufferedCount,
         activeCount,
       },
     });
-  });
-
-  app.get('/api/proactivity/matters/:matterId', c => {
-    const ownerId = owner(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    const matter = getMatter(ownerId, c.req.param('matterId'));
-    return matter ? c.json({ ok: true, payload: matter }) : c.json({ ok: false, error: 'Follow-up matter not found' }, 404);
-  });
-
-  app.patch('/api/proactivity/matters/:matterId', deps.strictRateLimitMiddleware, async c => {
-    const ownerId = owner(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    const body = z.object({
-      expectedRevision: z.number().int().positive().optional(),
-      title: z.string().trim().min(1).max(140).optional(),
-      goal: z.string().trim().min(1).max(800).optional(),
-      notifyWhen: z.string().trim().min(1).max(400).optional(),
-      doneCriteria: z.string().trim().max(400).optional(),
-      status: z.enum(['active', 'paused', 'resolved']).optional(),
-      deliveryPreference: z.enum(['auto', 'chat', 'inbox']).optional(),
-      deadlineAt: z.number().int().positive().nullable().optional(),
-      checkIntervalMs: z.number().int().min(15 * 60_000).max(7 * 86_400_000).optional(),
-      userNote: z.string().trim().min(1).max(600).optional(),
-      addUrls: z.array(z.string().max(2000)).max(4).optional(),
-      addSearchQueries: z.array(z.string().max(200)).max(3).optional(),
-    }).strict().safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ ok: false, error: 'Invalid follow-up matter update' }, 400);
-    try {
-      const { matter } = patchMatter(ownerId, c.req.param('matterId'), {
-        ...body.data,
-        blocklist: deps.service.currentConfig.tools?.web?.blocklist,
-      });
-      deps.service.emit?.('proactivity.follow_up.updated', { matterId: matter.id, status: matter.status });
-      return c.json({ ok: true, payload: matter });
-    } catch (error) {
-      return c.json({ ok: false, error: error instanceof Error ? error.message : 'Follow-up matter update failed' }, 409);
-    }
-  });
-
-  app.post('/api/proactivity/matters/:matterId/check', deps.strictRateLimitMiddleware, async c => {
-    const ownerId = owner(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    return c.json({
-      ok: false,
-      error: 'Legacy follow-up matter polling is retired; use Chat Watches (/api/sessions/:conversationId/schedules) instead.',
-    }, 410);
-  });
-
-  app.delete('/api/proactivity/matters/:matterId', deps.strictRateLimitMiddleware, c => {
-    const ownerId = owner(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    const matterId = c.req.param('matterId');
-    const deleted = deleteMatter(ownerId, matterId);
-    if (!deleted) return c.json({ ok: false, error: 'Follow-up matter not found' }, 404);
-    deps.service.emit?.('proactivity.follow_up.updated', { matterId, deleted: true });
-    return c.json({ ok: true });
   });
 
   app.get('/api/proactivity/focus-rules', c => {

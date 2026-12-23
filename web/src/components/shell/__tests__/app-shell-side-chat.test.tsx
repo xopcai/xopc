@@ -59,7 +59,7 @@ vi.mock('@/features/side-chat/side-chat-column', () => ({
 }));
 vi.mock('@/features/chat/context/use-session-context', () => ({ useSessionContext: () => ({ mutate: vi.fn() }) }));
 vi.mock('@/features/shares/session-share-button', () => ({ SessionShareButton: () => null }));
-vi.mock('@/features/browser-preview/browser-preview-button', () => ({ BrowserPreviewButton: () => null }));
+vi.mock('@/features/browser/browser-preview-button', () => ({ BrowserPreviewButton: () => null }));
 vi.mock('@/features/voice/realtime/voice-call-provider', () => ({ VoiceCallProvider: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/features/voice/read-aloud-dock', () => ({ ReadAloudDockProvider: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/features/updater/use-update-reminder', () => ({ useUpdateReminder: () => null }));
@@ -78,7 +78,7 @@ vi.mock('@/features/endpoint-tools/endpoint-tool-bridge', () => ({ EndpointToolB
 vi.mock('@/features/electron/electron-menu-listener', () => ({ ElectronMenuListener: () => null }));
 vi.mock('@/features/gateway/gateway-restart-banner', () => ({ GatewayRestartBanner: () => null }));
 vi.mock('@/features/updater/update-reminder-bar', () => ({ UpdateReminderBar: () => null }));
-vi.mock('@/features/settings/agents/external-runtime-hot-detect-banner', () => ({ ExternalRuntimeHotDetectBanner: () => null }));
+vi.mock('@/features/agents/external-runtime-hot-detect-banner', () => ({ ExternalRuntimeHotDetectBanner: () => null }));
 vi.mock('@/features/search/global-command-palette/global-command-palette-host', () => ({ GlobalCommandPaletteHost: () => null }));
 vi.mock('@/features/chat/product-preview/product-preview-modal', () => ({ ProductPreviewModal: () => null }));
 vi.mock('@/features/notes/note-preview-modal', () => ({ NotePreviewModal: () => null }));

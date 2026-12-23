@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 
 import { inferMimeTypeFromFileName } from '@/features/chat/attachments/attachment-utils-core';
-import { useBlobObjectUrl } from '@/features/file-preview/use-blob-object-url';
+import { useBlobObjectUrl } from '@/features/preview-runtime/use-blob-object-url';
 import { PreviewOpenAlternativesBar } from '@/features/preview-runtime/preview-open-alternatives';
 import type { PreviewRuntimeRenderProps } from '@/features/preview-runtime/preview-types';
 import { messages } from '@/i18n/messages';

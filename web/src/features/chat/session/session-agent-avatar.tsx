@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentProps } from 'react';
 
-import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
+import { AgentAvatarDisplay } from '@/features/agents/agent-avatar-display';
 
 import { useChatRunPresenceStore } from './chat-run-presence-store';
 

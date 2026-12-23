@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { ProjectTrustStore } from '../../../project-trust/trust-store.js';
+import { ProjectTrustStore } from '../../../projects/trust/trust-store.js';
 import { loadWorkspaceSkillCatalog } from '../skills.js';
 
 describe('skills CLI workspace trust', () => {

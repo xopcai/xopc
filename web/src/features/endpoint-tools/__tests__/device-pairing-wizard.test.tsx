@@ -23,13 +23,13 @@ import {
 } from '@/features/settings/browser/browser-control-api';
 import { DevicePairingWizard } from '../device-pairing-wizard';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
-import { encodeMobilePairQr } from '@/features/tunnel/mobile-pair-qr';
+import { encodeMobilePairQr } from '@/features/remote-access/mobile-pair-qr';
 import {
   fetchTunnelStatus,
   patchTunnelConfig,
   recordTunnelConsent,
   startTunnel,
-} from '@/features/tunnel/tunnel-api';
+} from '@/features/remote-access/tunnel-api';
 
 vi.mock('../device-access-api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../device-access-api')>(),
@@ -50,7 +50,7 @@ vi.mock('../device-pairing-route-setup', () => ({
   DevicePairingRouteSetup: () => <div data-testid="route-setup-mock" />,
 }));
 
-vi.mock('@/features/tunnel/mobile-pair-qr', () => ({
+vi.mock('@/features/remote-access/mobile-pair-qr', () => ({
   encodeMobilePairQr: vi.fn().mockResolvedValue('data:image/png;base64,abc'),
 }));
 
@@ -64,8 +64,8 @@ vi.mock('@/features/remote-access/remote-access-api', async (importOriginal) => 
   startP2pLink: vi.fn(),
 }));
 
-vi.mock('@/features/tunnel/tunnel-api', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/features/tunnel/tunnel-api')>(),
+vi.mock('@/features/remote-access/tunnel-api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/features/remote-access/tunnel-api')>(),
   fetchTunnelStatus: vi.fn().mockResolvedValue({
     enabled: false,
     state: 'disconnected',

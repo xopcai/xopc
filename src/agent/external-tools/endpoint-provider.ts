@@ -6,7 +6,7 @@ import { DESKTOP_MANAGED_BROWSER_TOOL, EMBEDDED_BROWSER_CONTROL_TOOL } from '@xo
 import { REMOTE_BROWSER_CONTROL_TOOL } from '@xopcai/browser-control-contract/remote';
 import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
 
-import { extractDocumentText } from '../../document-understanding/extract.js';
+import { extractDocumentText } from '../../media/document-understanding/extract.js';
 import { prepareImageForModel } from '../image/prepare-image-for-model.js';
 import type { GatewayClarifyRequestFn } from '../tools/clarify-tool.js';
 

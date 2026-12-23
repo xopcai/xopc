@@ -2,8 +2,8 @@ import type { StoredLanguage } from '@/lib/storage';
 import { messages, tabLabel, type Tab } from '@/i18n/messages';
 import { capabilitySettingsPath, pathForTab } from '@/navigation';
 import { isSettingsPathVisibleInMode, isSettingsTabVisibleInMode } from '@/navigation/settings-nav-visibility';
-import { AGENTS_APP_LIST_PATH } from '@/features/settings/agents/agents-app-path';
-import { CHANNELS_HUB_PATH, channelDetailPath } from '@/features/settings/channels/channels-routes';
+import { AGENTS_APP_LIST_PATH } from '@/features/agents/agents-app-path';
+import { CHANNELS_HUB_PATH, channelDetailPath } from '@/features/channels/channels-routes';
 import { capabilityPath } from '@/navigation/product-navigation';
 import { useSettingsModeStore } from '@/stores/settings-mode-store';
 
@@ -200,7 +200,7 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
       id: 'route:calendar',
       title: language === 'zh' ? '日历与日程' : 'Calendar',
       subtitle: language === 'zh' ? '查看日程安排、会议与待办时间线' : 'View schedule, meetings, and upcoming events',
-      path: '/calendar',
+      path: '/tasks/calendar',
       keywords: ['calendar', 'schedule', 'event', 'events', 'meeting', 'agenda', '日历', '日程', '会议', '行程'],
     },
     {

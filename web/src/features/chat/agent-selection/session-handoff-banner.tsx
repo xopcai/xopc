@@ -3,8 +3,8 @@ import { ArrowLeft, ArrowRight, ArrowUpRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
-import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
-import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
+import { AgentAvatarDisplay } from '@/features/agents/agent-avatar-display';
+import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 

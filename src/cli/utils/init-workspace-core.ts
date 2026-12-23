@@ -8,7 +8,7 @@ import { saveConfig } from '../../config/loader.js';
 import { readConfigFileSnapshot } from '../../config/config-file.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { AgentCatalogService } from '../../agent-catalog/service.js';
-import { bootstrapApplicationStateSync } from '../../bootstrap/application-state.js';
+import { bootstrapApplicationStateSync } from '../../agent-catalog/bootstrap/application-state.js';
 
 export interface InitWorkspaceCoreOptions {
   configPath: string;

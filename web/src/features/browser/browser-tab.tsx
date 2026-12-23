@@ -5,11 +5,11 @@ import { WorkspaceTreeControlContext } from '@/features/right-workspace/workspac
 import { loadAttachment } from '@/features/chat/attachments/attachment-load';
 import { deliverExternalIntake } from '@/features/chat/composer/external-intake-receiver';
 import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
-import { ManagedBrowserVaultMenu } from '@/features/browser-preview/managed-browser-vault-menu';
-import { extractVaultOrigin } from '@/features/browser-preview/browser-vault-api';
-import { BrowserAgentRing, MuseBrowserPanelHeader } from '@/features/browser-preview/browser-panel-header';
-import { useBrowserPreviewStatus, useManagedBrowserControl } from '@/features/browser-preview/managed-browser-control';
-import { ManagedBrowserSurface } from '@/features/browser-preview/managed-browser-view';
+import { ManagedBrowserVaultMenu } from '@/features/browser/managed-browser-vault-menu';
+import { extractVaultOrigin } from '@/features/browser/browser-vault-api';
+import { BrowserAgentRing, MuseBrowserPanelHeader } from '@/features/browser/browser-panel-header';
+import { useBrowserPreviewStatus, useManagedBrowserControl } from '@/features/browser/managed-browser-control';
+import { ManagedBrowserSurface } from '@/features/browser/managed-browser-view';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { readLocalSessionDraft } from '@/features/chat/session/local-session-drafts';

@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ObjectLinkService } from '../../activity/service.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
-import { bootstrapApplicationStateSync } from '../../bootstrap/application-state.js';
+import { bootstrapApplicationStateSync } from '../../agent-catalog/bootstrap/application-state.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { fileResourceId } from '../../files/file-service.js';
 import { writeKnowledgeItem } from '../../knowledge-memory/index.js';

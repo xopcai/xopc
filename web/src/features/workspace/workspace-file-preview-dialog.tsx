@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 
-import { useFilePreviewExpanded } from '@/features/file-preview/use-file-preview-expanded';
+import { useFilePreviewExpanded } from '@/features/preview-runtime/use-file-preview-expanded';
 import { readPreviewView, savePreviewView } from '@/features/preview-runtime/preview-view-state';
 import { registerFileCloseGuard } from '@/features/right-workspace/file-close-guards';
 import { useRightWorkspaceStore, type FileTab } from '@/stores/right-workspace-store';
-import { FilePreview } from '@/features/file-preview/file-preview';
-import { FilePreviewSurface } from '@/features/file-preview/file-preview-surface';
+import { FilePreview } from '@/features/preview-runtime/file-preview';
+import { FilePreviewSurface } from '@/features/preview-runtime/file-preview-surface';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import {
   getPreviewFileName,

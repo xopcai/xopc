@@ -53,8 +53,7 @@ const SpacePage = lazy(() => loadSpacePage().then((m) => ({ default: m.SpacePage
 const NotesPage = lazy(() => loadNotesPage().then((m) => ({ default: m.NotesPage })));
 const ImportsPage = lazy(() => import('@/features/imports/imports-page').then(m => ({ default: m.ImportsPage })));
 const CapabilitiesPage = lazy(() => import('@/features/capabilities/capabilities-page').then((m) => ({ default: m.CapabilitiesPage })));
-const UserModelPage = lazy(() => loadUserModelPage().then((m) => ({ default: m.UserModelPage })));
-const ConnectorServicePage = lazy(() => import('./features/connectors/connector-service-page').then(m => ({ default: m.ConnectorServicePage })));
+const UserModelPage = lazy(() => loadUserModelPage().then((m) => ({ default: m.MemoryCenterPage })));
 const LogsPage = lazy(() => loadLogsPage().then((m) => ({ default: m.LogsPage })));
 const SettingsPage = lazy(() => loadSettingsPage().then((m) => ({ default: m.SettingsPage })));
 const CapabilitiesSettingsPanel = lazy(() =>
@@ -188,7 +187,6 @@ const router = createHashRouter([
         ],
       },
       { path: 'capabilities/:section?/:detailId?', element: <CapabilitiesPage /> },
-      { path: 'settings/connector-service', element: <ConnectorServicePage /> },
       {
         path: 'apps',
         children: [

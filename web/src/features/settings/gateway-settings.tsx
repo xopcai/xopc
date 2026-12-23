@@ -51,7 +51,7 @@ import {
   SettingsTabPanel,
 } from '@/features/settings/settings-page-layout';
 import { useGatewaySettingsTabGuard } from '@/features/settings/use-settings-tab-guard';
-import { restartGatewayAfterConfigChange } from '@/features/tunnel/gateway-restart';
+import { restartGatewayAfterConfigChange } from '@/features/remote-access/gateway-restart';
 import { messages, type GatewaySettingsMessages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { settingsInputFocusClass } from '@/lib/form-field-width';

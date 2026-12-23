@@ -2350,24 +2350,6 @@ CREATE TABLE memory_learning_jobs (
   UNIQUE(conversation_id, transcript_id, through_seq, extractor_version, policy_hash)
 );
 
-CREATE TABLE memory_source_learning_jobs (
-  job_id TEXT PRIMARY KEY,
-  chunk_id TEXT NOT NULL REFERENCES knowledge_source_chunks(chunk_id) ON DELETE CASCADE,
-  agent_id TEXT NOT NULL,
-  workspace_id TEXT NOT NULL,
-  consent_receipt_id TEXT NOT NULL REFERENCES understanding_consent_receipts(receipt_id),
-  policy_hash TEXT NOT NULL,
-  state TEXT NOT NULL CHECK(state IN ('queued','running','succeeded','retry_wait','failed','canceled')),
-  lease_token TEXT,
-  lease_until INTEGER,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  next_attempt_at INTEGER NOT NULL,
-  error_code TEXT,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  UNIQUE(chunk_id, agent_id, consent_receipt_id, policy_hash)
-);
-
 CREATE TABLE memory_learning_receipts (
   run_id TEXT PRIMARY KEY REFERENCES task_run_receipts(run_id) ON DELETE CASCADE,
   learned_at INTEGER NOT NULL,
@@ -3232,8 +3214,6 @@ CREATE INDEX device_request_nonces_expiry ON device_request_nonces(expires_at);
 CREATE INDEX knowledge_revisions_item ON knowledge_revisions(knowledge_id, created_at);
 
 CREATE INDEX memory_learning_jobs_due ON memory_learning_jobs(state, next_attempt_at, lease_until);
-
-CREATE INDEX memory_source_learning_due ON memory_source_learning_jobs(state, next_attempt_at, lease_until);
 
 CREATE INDEX agent_selection_task ON agent_selection_records(task_id, created_at);
 

@@ -30,11 +30,11 @@ import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import type { ProjectSettingsDraft } from '@/features/projects/project-settings-draft';
 import { probeExternalAgentRuntime, type GatewayAgentRow } from '@/features/settings/agents-admin-api';
-import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
+import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import {
   useExternalRuntimesFast,
   useQuickConnectExternalRuntime,
-} from '@/features/settings/agents/use-external-runtimes-discovery';
+} from '@/features/agents/use-external-runtimes-discovery';
 import type { ExternalAgentKind } from '@/features/settings/types/agent-gateway';
 import { useLocaleStore } from '@/stores/locale-store';
 import { WorkspaceOpenLocationMenu } from '@/features/workspace/workspace-open-location-menu';

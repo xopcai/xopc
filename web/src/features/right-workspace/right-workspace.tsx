@@ -16,7 +16,7 @@ const SideChatColumn = lazy(() =>
 );
 
 const BrowserPreviewPanel = lazy(() =>
-  import('@/features/browser-preview/browser-preview-panel').then((m) => ({ default: m.BrowserPreviewPanel })),
+  import('@/features/browser/browser-preview-panel').then((m) => ({ default: m.BrowserPreviewPanel })),
 );
 const UiSurfaceSidepaneHost = lazy(() =>
   import('@/features/chat/ui-surface/ui-surface-sidepane-host').then((m) => ({ default: m.UiSurfaceSidepaneHost })),

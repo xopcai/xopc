@@ -14,7 +14,7 @@ import { expect, it, vi } from 'vitest';
 
 import { createClarifyTool } from '../../agent/tools/clarify-tool.js';
 import { createTaskCollaborationTool } from '../../agent/tools/task-collaboration-tool.js';
-import { bootstrapApplicationStateSync } from '../../bootstrap/application-state.js';
+import { bootstrapApplicationStateSync } from '../../agent-catalog/bootstrap/application-state.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { fileResourceId } from '../../files/file-service.js';
 import { createMcpConnection } from '../../mcp/connection-grants.js';

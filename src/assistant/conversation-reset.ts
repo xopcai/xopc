@@ -1,6 +1,5 @@
 import { abortEmbeddedRun } from '../agent/embedded/runs.js';
 import { evictEmbeddedSessionRunner } from '../agent/embedded/session-runner.js';
-import { expireConversationMatters } from '../proactive-hub/matters.js';
 import type { SessionIndex } from '../session/index.js';
 import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
 import { deleteBrowserTabBinding } from '../storage/sqlite/browser-tab-binding-repository.js';
@@ -87,7 +86,6 @@ export async function resetAssistantConversation(
       runSqliteWriteTransaction((db) => {
         const now = Date.now();
         clearAssistantConversationStateOnReset(conversationId, now, db);
-        expireConversationMatters(ownerId, conversationId, now);
       });
       deleteBrowserTabBinding(conversationId);
 

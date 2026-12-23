@@ -5,7 +5,7 @@ import { ROOT_COMMAND_DESCRIPTION } from './command-manifest.js';
 import pkg from '../../package.json' with { type: 'json' };
 import { resolveCommandName, tryLoadCommand, loadAllCommands } from './command-loaders.js';
 import { isHelpOrVersionInvocation } from './argv.js';
-import { bootstrapApplicationStateSync } from '../bootstrap/application-state.js';
+import { bootstrapApplicationStateSync } from '../agent-catalog/bootstrap/application-state.js';
 import { DatabaseSchemaTooOldError } from '../storage/sqlite/schema-errors.js';
 import type { CLIContext } from './registry.js';
 

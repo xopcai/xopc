@@ -6,7 +6,6 @@ import { MobileChatStartersResponseSchema } from '@xopcai/gateway-contract';
 import { openXopcDatabase, closeXopcDatabase } from '../../../../storage/sqlite/index.js';
 import { ConfigSchema } from '../../../../config/schema.js';
 import * as proactiveHub from '../../../../proactive-hub/index.js';
-import * as proactiveMatters from '../../../../proactive-hub/matters.js';
 import { flushPulseDigestBatch, saveProactiveItem } from '../../../../proactive-hub/repository.js';
 import { TaskRepository } from '../../../../tasks/task-repository.js';
 import * as userProfile from '../../../../user-model/profile.js';
@@ -52,7 +51,6 @@ describe('Chat starter routes', () => {
     vi.spyOn(userProfile, 'getUserProfileSnapshot').mockReturnValue({ callName: 'Michael', timezone: 'Asia/Shanghai' });
     vi.spyOn(proactiveHub, 'listProactiveInboxItems').mockReturnValue([]);
     vi.spyOn(proactiveHub, 'listPulseDigests').mockReturnValue([]);
-    vi.spyOn(proactiveMatters, 'listMatters').mockReturnValue([]);
 
     const app = createApp();
     const res = await app.request('/api/chat/starters?locale=zh');
@@ -138,50 +136,6 @@ describe('Chat starter routes', () => {
     expect(ciCard?.citations[0]?.anchorText).toBe('PR #99');
   });
 
-  it('deduplicates a project-bound follow-up matter against its proactive inbox item', async () => {
-    const ownerId = 'local-owner';
-    const now = Date.now();
-    const { matter } = proactiveMatters.createOrReuseMatter({
-      ownerId,
-      conversationId: 'conv-1',
-      title: 'Release sign-off',
-      goal: 'Track release readiness',
-      notifyWhen: 'Approval arrives',
-      projectId: 'proj-xopc',
-    }, now);
-    proactiveMatters.patchMatter(ownerId, matter.id, { expectedRevision: matter.revision, status: 'waiting_user' }, now + 1);
-    saveProactiveItem({
-      ownerId,
-      agentId: 'main',
-      coalesceKey: `matter:${matter.id}`,
-      sourceEventIds: [matter.id],
-      tier: 'tier_a_inbox',
-      category: 'blocker',
-      title: matter.title,
-      summary: 'Waiting for release sign-off.',
-      provenance: {
-        source: 'personal:matter',
-        eventType: 'matter.update',
-        trust: 'system',
-        coalescedCount: 1,
-        matchedProjectId: 'proj-xopc',
-        reason: 'Waiting for release sign-off.',
-        evidenceRefs: [`matter:${matter.id}`],
-        score: { actionability: 3, urgency: 2, novelty: 2, preparedness: 1, disruptionPenalty: 0, netScore: 14 },
-      },
-      state: 'ready',
-      idempotencyKey: `matter-dedup-${matter.id}`,
-      validUntil: now + 3_600_000,
-      now,
-    });
-
-    const app = createApp({ projects: { total: 1, name: 'XOPC' } });
-    const res = await app.request('/api/chat/starters?locale=en');
-    const body = (await res.json()) as { ok: boolean; payload: unknown };
-    const payload = MobileChatStartersResponseSchema.parse(body.payload);
-    expect(payload.cards.filter((c) => c.title === 'Release sign-off')).toHaveLength(1);
-  });
-
   it('returns task-scoped starter cards when taskId is requested', async () => {
     const tasks = new TaskRepository();
     const created = tasks.create({
@@ -252,30 +206,10 @@ describe('Chat starter routes', () => {
     expect(await list()).toContain(cardId);
   });
 
-  it('keeps follow-ups active on temporary feedback and requires a current revision for completion', async () => {
-    const app = createApp();
-    const ownerId = 'local-owner';
-    const { matter } = proactiveMatters.createOrReuseMatter({
-      ownerId, conversationId: 'fixture', title: 'Release', goal: 'Track releases', notifyWhen: 'A new release appears',
-    });
-    const feedback = (action: string, expectedRevision?: number) => app.request('/api/chat/starters/feedback', {
-      method: 'POST', body: JSON.stringify({ cardId: `matter:${matter.id}`, action, expectedRevision }),
-    });
-    expect((await feedback('approve')).status).toBe(400);
-    expect((await feedback('snoozed')).status).toBe(200);
-    expect((await feedback('less_like_this')).status).toBe(200);
-    expect((await feedback('already_done')).status).toBe(400);
-    expect((await feedback('already_done', matter.revision + 1)).status).toBe(409);
-    expect(proactiveMatters.getMatter(ownerId, matter.id)?.status).toBe('active');
-    expect((await feedback('already_done', matter.revision)).status).toBe(200);
-    expect(proactiveMatters.getMatter(ownerId, matter.id)?.status).toBe('resolved');
-  });
-
   it('returns empty cards in project scope when no project-specific leads exist', async () => {
     vi.spyOn(userProfile, 'getUserProfileSnapshot').mockReturnValue({ callName: 'Michael' });
     vi.spyOn(proactiveHub, 'listProactiveInboxItems').mockReturnValue([]);
     vi.spyOn(proactiveHub, 'listPulseDigests').mockReturnValue([]);
-    vi.spyOn(proactiveMatters, 'listMatters').mockReturnValue([]);
 
     const app = createApp({ projects: { total: 1, name: 'XOPC' } });
     const res = await app.request('/api/chat/starters?locale=zh&projectId=proj-xopc');

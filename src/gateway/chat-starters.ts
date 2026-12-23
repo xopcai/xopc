@@ -7,7 +7,6 @@ import {
 } from '@xopcai/gateway-contract';
 
 import type { AutonomyPromotionProposal } from '../proactive-hub/graduated-autonomy.js';
-import type { FollowUpMatter } from '../proactive-hub/matters.js';
 import type { ProactiveItem } from '../proactive-hub/types.js';
 
 export interface WelcomeReadinessSnapshot {
@@ -58,7 +57,6 @@ export interface BuildMobileChatStartersInput {
   pulseDigests?: readonly ProactiveItem[];
   pendingPromotions?: readonly AutonomyPromotionProposal[];
   consumedKeys?: ReadonlySet<string>;
-  matters?: readonly FollowUpMatter[];
   readiness?: WelcomeReadinessSnapshot;
   projectNameLookup?: (projectId: string) => string | undefined;
 }
@@ -257,52 +255,6 @@ function cardFromProactiveItem(
       targetId: item.id,
     },
     expiresAt: item.validUntil,
-  };
-}
-
-function cardFromMatter(
-  matter: FollowUpMatter,
-  locale: 'zh' | 'en',
-  projectNameLookup?: (projectId: string) => string | undefined,
-): MobileChatStarterCard {
-  const projectBinding = matter.bindings.find((binding) => binding.kind === 'project');
-  const projectId = projectBinding?.kind === 'project' ? projectBinding.projectId : undefined;
-  const projectName = projectId ? projectNameLookup?.(projectId) : undefined;
-  const latestProgress = matter.progressLog[0];
-  const summary = matter.lastSummary?.trim() || latestProgress?.summary?.trim() || matter.goal;
-  const sourceLabel = locale === 'zh' ? '持续跟进事项' : 'Tracked follow-up';
-  const prefillPrompt = locale === 'zh'
-    ? `跟进「${matter.title}」的最新进展。\n\n目标：${matter.goal}\n最新状态：${summary}\n提醒条件：${matter.notifyWhen}\n\n请基于最新线索整理当前结论，给出下一步建议；先不做破坏性修改或外部发送。`
-    : `Review the latest update for "${matter.title}".\n\nGoal: ${matter.goal}\nLatest update: ${summary}\nNotify when: ${matter.notifyWhen}\n\nSynthesize what changed and recommend the next step without making external writes or repository changes yet.`;
-
-  return {
-    id: `matter:${matter.id}`,
-    source: 'follow_up_matter',
-    iconKind: matter.status === 'waiting_user' ? 'risk' : 'research',
-    title: trimTo(matter.title, 180),
-    teaser: trimTo(summary, 240),
-    summary: trimTo(summary, 800),
-    citations: [{
-      anchorText: sourceLabel,
-      sourceType: projectId ? 'project' : 'user_model',
-      sourceLabel,
-      excerpt: trimTo(summary, 560),
-      observedAt: matter.updatedAt,
-      ...(projectId ? { href: `/projects/${encodeURIComponent(projectId)}` } : {}),
-    }],
-    ctaLabel: locale === 'zh' ? '核实最新进展' : 'Review update',
-    prefillPrompt: prefillPrompt.slice(0, 4_000),
-    contextBinding: {
-      ...(projectId ? { projectId } : {}),
-      ...(projectName ? { projectName } : {}),
-      evidenceCount: Math.max(1, matter.bindings.length),
-    },
-    feedbackTarget: {
-      kind: 'follow_up_matter',
-      targetId: matter.id,
-      expectedRevision: matter.revision,
-    },
-    ...(matter.deadlineAt ? { expiresAt: matter.deadlineAt } : {}),
   };
 }
 
@@ -719,13 +671,6 @@ export function buildMobileChatStarters(input: BuildMobileChatStartersInput): Mo
       pushUnique(cardFromProactiveItem(item, input.locale, input.projectNameLookup));
     }
 
-    for (const matter of input.matters ?? []) {
-      if (matter.status !== 'waiting_user' && matter.status !== 'active') continue;
-      const matchesTask = matter.bindings.some((binding) => binding.kind === 'task' && binding.taskId === input.taskId);
-      if (!matchesTask) continue;
-      pushUnique(cardFromMatter(matter, input.locale, input.projectNameLookup));
-    }
-
     return MobileChatStartersResponseSchema.parse({
       greeting: {
         ...(input.greeting?.callName?.trim() ? { callName: input.greeting.callName.trim() } : {}),
@@ -758,13 +703,6 @@ export function buildMobileChatStarters(input: BuildMobileChatStartersInput): Mo
       pushUnique(cardFromProactiveItem(item, input.locale, input.projectNameLookup));
     }
 
-    for (const matter of input.matters ?? []) {
-      if (matter.status !== 'waiting_user' && matter.status !== 'active') continue;
-      const matchesProject = matter.bindings.some((binding) => binding.kind === 'project' && binding.projectId === input.projectId);
-      if (!matchesProject) continue;
-      pushUnique(cardFromMatter(matter, input.locale, input.projectNameLookup));
-    }
-
     return MobileChatStartersResponseSchema.parse({
       greeting: {
         ...(input.greeting?.callName?.trim() ? { callName: input.greeting.callName.trim() } : {}),
@@ -786,14 +724,6 @@ export function buildMobileChatStarters(input: BuildMobileChatStartersInput): Mo
     if (proactiveAdded >= 2) break;
     if (pushUnique(cardFromProactiveItem(item, input.locale, input.projectNameLookup))) {
       proactiveAdded += 1;
-    }
-  }
-
-  let mattersAdded = 0;
-  for (const matter of (input.matters ?? []).filter((m) => m.status === 'waiting_user')) {
-    if (mattersAdded >= 1) break;
-    if (pushUnique(cardFromMatter(matter, input.locale, input.projectNameLookup))) {
-      mattersAdded += 1;
     }
   }
 

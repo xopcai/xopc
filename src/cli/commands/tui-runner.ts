@@ -1,6 +1,6 @@
 import { createGatewayCredential } from '../../gateway/credential.js';
 import { detectMigrations } from '../../migrations/runner.js';
-import { bootstrapApplicationStateSync } from '../../bootstrap/application-state.js';
+import { bootstrapApplicationStateSync } from '../../agent-catalog/bootstrap/application-state.js';
 import type { TuiOptions } from '../../tui/tui-types.js';
 
 export type TuiCliOptions = Record<string, string | string[] | boolean | undefined>;

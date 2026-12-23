@@ -15,6 +15,7 @@ import {
 } from '../../../proactive-hub/proactivity/one-shot-follow-up.js';
 import {
   applyThreadFeedback,
+  enqueueWakeup,
   getAttention,
   listAttention,
   listInterestCandidates,
@@ -24,7 +25,6 @@ import {
   strategyState,
   type AttentionThread,
 } from '../../../proactive-hub/proactivity/repository.js';
-import { listMatters, patchMatter } from '../../../proactive-hub/matters.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { TaskRepository } from '../../../tasks/task-repository.js';
 import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
@@ -38,7 +38,6 @@ import {
 import {
   linkedConversationWaitingTaskIds,
   matchByUtterance,
-  resolveTargetMatter,
   type UserTurnSource,
 } from './target-resolver.js';
 
@@ -87,33 +86,110 @@ export function handleListCommand(params: {
         };
       });
   const offset = input.offset ?? 0;
-  const matters = !wantsInterests
-    ? listMatters(ownerId, { includeClosed: false }).map(m => ({
-        matterId: m.id,
-        title: m.title,
-        goal: m.goal,
-        notifyWhen: m.notifyWhen,
-        doneCriteria: m.doneCriteria,
-        status: m.status,
-        lastSummary: m.lastSummary,
-        lastCheckedAt: m.lastCheckedAt,
-        nextCheckAt: m.nextCheckAt,
-        deadlineAt: m.deadlineAt,
-        bindings: m.bindings,
-        recentProgress: m.progressLog.slice(0, 3),
-        revision: m.revision,
-      }))
-    : undefined;
   return {
     content: [{
       type: 'text' as const,
       text: JSON.stringify(boundedTaskResult({
-        ...(matters && matters.length > 0 ? { matters } : {}),
         items: rows.slice(offset, offset + (input.limit ?? 10)),
         total: rows.length,
         offset,
       })),
     }],
+    details: {},
+  };
+}
+
+export async function handleUnifiedCheck(params: {
+  ownerId: string;
+  conversationId: string;
+  input: FollowUpInput;
+  sourceText: string;
+  deps: FollowUpToolDeps;
+}) {
+  const { ownerId, conversationId, input, sourceText, deps } = params;
+
+  if (input.id) {
+    const oneShot = getOneShotFollowUpDto(input.id, ownerId, { canReadTask: deps.canReadTask });
+    if (oneShot) {
+      return {
+        content: [{
+          type: 'text' as const,
+          text: JSON.stringify({
+            checked: true,
+            followUpMode: 'one_shot',
+            followUp: oneShot,
+          }),
+        }],
+        details: { followUp: oneShot },
+      };
+    }
+    const recurring = getAttention(input.id, ownerId);
+    if (recurring && recurring.conversation_id === conversationId) {
+      const now = Date.now();
+      const refreshed = recurring.status === 'active'
+        ? patchAttention(ownerId, recurring.id, recurring.revision, { status: 'active', nextCheckAt: now }, now)
+        : recurring;
+      if (refreshed.status === 'active') {
+        enqueueWakeup(refreshed, 'follow_up', `manual-check:${now}`, now);
+      }
+      return {
+        content: [{
+          type: 'text' as const,
+          text: JSON.stringify({
+            checked: true,
+            followUpMode: 'recurring',
+            id: refreshed.id,
+            subject: refreshed.subject,
+            status: refreshed.status,
+            nextCheckAt: refreshed.next_check_at,
+            strategy: strategyState(refreshed.id),
+          }),
+        }],
+        details: {},
+      };
+    }
+  }
+
+  if (!input.id) {
+    const activeThreads = listAttention(conversationId).filter(
+      thread => thread.kind !== 'interest' && thread.status === 'active',
+    );
+    if (activeThreads.length > 0) {
+      const narrowed = activeThreads.length === 1
+        ? activeThreads
+        : matchByUtterance(activeThreads, sourceText, t => `${t.subject} ${t.summary}`);
+      if (narrowed.length === 1) {
+        const hit = narrowed[0]!;
+        if (hit.follow_up_mode === 'one_shot') {
+          const dto = getOneShotFollowUpDto(hit.id, ownerId, { canReadTask: deps.canReadTask });
+          return {
+            content: [{ type: 'text' as const, text: JSON.stringify({ checked: true, followUpMode: 'one_shot', followUp: dto }) }],
+            details: { followUp: dto },
+          };
+        }
+        const now = Date.now();
+        const refreshed = patchAttention(ownerId, hit.id, hit.revision, { status: 'active', nextCheckAt: now }, now);
+        enqueueWakeup(refreshed, 'follow_up', `manual-check:${now}`, now);
+        return {
+          content: [{
+            type: 'text' as const,
+            text: JSON.stringify({
+              checked: true,
+              followUpMode: 'recurring',
+              id: refreshed.id,
+              subject: refreshed.subject,
+              status: refreshed.status,
+              nextCheckAt: refreshed.next_check_at,
+            }),
+          }],
+          details: {},
+        };
+      }
+    }
+  }
+
+  return {
+    content: [{ type: 'text' as const, text: JSON.stringify({ checked: false, status: 'not_found', message: '未找到对应的跟进事项。' }) }],
     details: {},
   };
 }
@@ -170,40 +246,6 @@ export function handleUnifiedStop(params: {
       ? matchByUtterance(scopedByContext, sourceText, item => item.subject)
       : scopedByContext;
     if (narrowed.length === 0) {
-      const matterMatch = resolveTargetMatter(ownerId, input.id, sourceText);
-      if (matterMatch.ambiguous) {
-        return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({
-              status: 'clarification_needed',
-              reason: 'ambiguous_matter',
-              candidates: matterMatch.ambiguous.map(m => ({ matterId: m.id, title: m.title })),
-              message: '存在多条正在跟进的事项，请确认要停止哪一件。',
-            }),
-          }],
-          details: {},
-        };
-      }
-      if (matterMatch.matter) {
-        const { matter } = patchMatter(ownerId, matterMatch.matter.id, { status: 'resolved' });
-        deps.onMatterMutated?.({ matterId: matter.id, kind: 'resolved' });
-        return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({
-              resolved: true,
-              outcome: 'stopped',
-              matterId: matter.id,
-              title: matter.title,
-              status: matter.status,
-              message: `已停止跟进「${matter.title}」。`,
-            }),
-          }],
-          details: { matter },
-        };
-      }
-
       // Also resolve active/paused recurring AttentionThreads when id is omitted!
       const recurringCandidates = listAttention(conversationId).filter(
         thread => thread.follow_up_mode === 'recurring' && thread.kind !== 'interest' && (thread.status === 'active' || thread.status === 'paused'),
@@ -309,7 +351,7 @@ export function handleFollowAttention(params: {
   timezone: string;
   deps: FollowUpToolDeps;
 }) {
-  const { ownerId, conversationId, config, input, source, sourceText, nextCheckAt, timezone, deps } = params;
+  const { conversationId, config, input, source, sourceText, nextCheckAt, timezone, deps } = params;
   const linkedWaitingTasks = linkedConversationWaitingTaskIds(conversationId);
   const wantsOneShot = input.oneShot === true
     || Boolean(input.waitId)
@@ -538,40 +580,6 @@ export function handleFollowAttention(params: {
   }
 
   if (!input.subject) throw new Error('A subject is required');
-
-  // Prevent split-brain duplicate creation if an active FollowUpMatter already tracks the exact normalized subject
-  const normalizedSubject = input.subject.trim().toLocaleLowerCase();
-  const existingMatter = listMatters(ownerId, { includeClosed: false }).find(
-    m => m.title.trim().toLocaleLowerCase() === normalizedSubject,
-  );
-  if (existingMatter) {
-    const { matter } = patchMatter(ownerId, existingMatter.id, {
-      status: 'active',
-      ...(nextCheckAt !== undefined ? { nextCheckAt } : {}),
-      ...(input.summary ? { userNote: input.summary } : {}),
-    });
-    deps.onMatterMutated?.({ matterId: matter.id, kind: 'updated' });
-    return {
-      content: [{
-        type: 'text' as const,
-        text: JSON.stringify({
-          saved: true,
-          outcome: 'reused_matter',
-          matterId: matter.id,
-          id: matter.id,
-          title: matter.title,
-          status: matter.status,
-          nextCheckAt: matter.nextCheckAt,
-          timezone,
-          nextCheckLocal: matter.nextCheckAt === null
-            ? null
-            : new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, dateStyle: 'short', timeStyle: 'short' }).format(matter.nextCheckAt),
-          revision: matter.revision,
-        }),
-      }],
-      details: { matter },
-    };
-  }
 
   const thread = saveAttention({
     conversationId,

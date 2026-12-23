@@ -5,7 +5,7 @@ import {
   type ExternalRuntimeFastDetection,
   type ExternalRuntimeProbeResult,
 } from '@/features/settings/agents-admin-api';
-import { createPriority } from '@/features/user-model/user-model-api';
+import { createPriority } from '@/features/memory-v2/user-model-api';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 

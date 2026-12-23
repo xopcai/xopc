@@ -8,3 +8,4 @@ DROP TABLE IF EXISTS local_app_feeds;
 DROP TABLE IF EXISTS rsi_skill_invocations;
 DROP TABLE IF EXISTS rsi_capability_telemetry;
 DROP TABLE IF EXISTS rsi_capability_candidates;
+DROP TABLE IF EXISTS memory_source_learning_jobs;

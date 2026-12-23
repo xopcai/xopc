@@ -19,7 +19,7 @@ import type { ThinkingLevel } from '@/features/chat/composer/composer.types';
 import { ThinkingEffortSlider } from '@/features/chat/model/thinking-effort-slider';
 import { ModelPickerList } from '@/features/chat/model/model-selector';
 import { buildPickerModels } from '@/features/chat/model/model-selector.utils';
-import { agentsAppDetailPath } from '@/features/settings/agents/agents-app-path';
+import { agentsAppDetailPath } from '@/features/agents/agents-app-path';
 import type { MessageBundle } from '@/i18n/messages';
 import { modelDisplayName } from '@/lib/model-display-name';
 import { useLocaleStore } from '@/stores/locale-store';

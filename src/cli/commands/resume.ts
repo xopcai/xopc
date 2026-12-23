@@ -12,10 +12,10 @@ function createResumeCommand(ctx: CLIContext): Command {
       formatExamples([
         'xopc resume                                  # Choose a session interactively',
         'xopc resume agent:main:tui-...               # Resume a specific session',
-        'xopc resume --gateway --url http://host:3120 # Choose a remote session',
+        'xopc resume --gateway --url http://host:18790 # Choose a remote session',
       ]),
     )
-    .option('--url <url>', 'Gateway URL (default: http://localhost:3120)')
+    .option('--url <url>', 'Gateway URL (default: http://localhost:18790)')
     .option('--token <token>', 'Gateway bearer token')
     .option('--password-env <name>', 'Environment variable holding the gateway password')
     .option('--workdir <dir>', 'Workspace directory for the resumed TUI session')

@@ -717,7 +717,6 @@ describe('lazy route bundles', () => {
 
   it('maps memory editing and deletion without intercepting neighboring paths', () => {
     for (const path of [
-      '/api/user-model/export',
       '/api/user-model/settings',
       '/api/user-model/assertions/id',
       '/api/user-model/assertions/id/scope',
@@ -1034,8 +1033,6 @@ it('maps personal one-shot follow-up detail and stop routes without neighboring 
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/metrics')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/autonomy-promotions')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/autonomy-promotions/promo-1/accept')?.id).toBe('proactivity');
-  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/matters/matter-1')?.id).toBe('proactivity');
-  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/matters/matter-1/check')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/attention/thread-1')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/attention/thread-1/stop')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity-other/attention/thread-1')).toBeUndefined();
