@@ -60,7 +60,7 @@ No automatic engine fallback, old hook alias, second transcript writer, new memo
 
 ## Verification limits
 
-See [delivery review](./persistent-voice-delivery.md) for executed checks. Synthetic browser audio and local mocked WebSockets cannot establish real microphone permissions in packaged Electron, echo cancellation, perceived latency, paid-provider availability or platform billing correctness. This change does not modify or deploy xopc-platform.
+Synthetic browser audio and local mocked WebSockets cannot establish real microphone permissions in packaged Electron, echo cancellation, perceived latency, paid-provider availability or platform billing correctness. This change does not modify or deploy xopc-platform.
 
 On 2026-09-07 the updated native engine was also exercised against the configured XOPC hosted Qwen3 route using 16 kHz mono synthetic PCM, the existing 700 ms setting, and a 1.1-second inserted pause. “Could you” followed by “tell me what two plus two is?” and “帮我查一下” followed by “明天下午去上海的高铁” each produced two final user segments but only one published assistant reply, after continuation finished. Neither test published early text/audio or reported a session error. The harness received and acknowledged 526,080 / 1,032,960 PCM output bytes respectively. Acknowledgements here are synthetic, not evidence of phone speaker playback. These checks did not deploy the gateway at `xl.xopc.ai`, use a physical microphone, or repeat the iOS/Android simulator suite.
 
