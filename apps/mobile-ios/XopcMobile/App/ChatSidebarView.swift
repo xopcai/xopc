@@ -44,8 +44,11 @@ struct ChatSidebarView: View {
     private var filteredRecentConversations: [ConversationSummary] {
         recentConversations.filter { isVisible($0) && $0.matchesSidebarFilter(store.filter) }
     }
+
     private var allVisibleConversations: [ConversationSummary] {
-        if store.archivedOnly { return archivedRows }
+        if store.archivedOnly {
+            return archivedRows
+        }
         if store.groupBy == .projects {
             return (store.pinnedSessions + store.projectGroups.flatMap(\.sessions) + store.inboxSessions).filter(isVisible)
         }
