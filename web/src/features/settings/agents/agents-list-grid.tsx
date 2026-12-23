@@ -1,9 +1,10 @@
-import { ArrowRight, Loader2, MessageSquarePlus, Plus, Settings2, Store } from 'lucide-react';
+import { ArrowRight, Loader2, MessageSquarePlus, Plus, Settings2, Store, Terminal } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 
 import { ExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
 import { Button } from '@/components/ui/button';
 import { PageTabs, type PageTabItem } from '@/components/ui/page-tabs';
+import { Select, SelectOption } from '@/components/ui/popover-select';
 import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
 import {
   agentListDisplayDescription,
@@ -75,10 +76,12 @@ export function AgentsListGrid({
   activeTab,
   search,
   tuiDefaultAgentId,
+  tuiDefaultAgentSaving = false,
   busy,
   zh,
   messages,
   onTabChange,
+  onTuiDefaultAgentChange,
   onOpen,
   onChat,
   onAddRuntime,
@@ -95,10 +98,12 @@ export function AgentsListGrid({
   activeTab: AgentDirectoryTab;
   search: string;
   tuiDefaultAgentId?: string;
+  tuiDefaultAgentSaving?: boolean;
   busy: boolean;
   zh: boolean;
   messages: AgentsSettingsMessages;
   onTabChange: (tab: AgentDirectoryTab) => void;
+  onTuiDefaultAgentChange?: (agentId: string) => void;
   onOpen: (agentId: string) => void;
   onChat: (agentId: string) => void;
   onAddRuntime: (kind: ExternalAgentKind) => void;
@@ -339,6 +344,8 @@ export function AgentsListGrid({
       ? filteredBuckets.assistants.length > 0 || filteredBuckets.experts.length > 0
       : filteredBuckets.assistants.length > 0 || showExternalSectionInAll || filteredBuckets.experts.length > 0;
 
+  const enabledAgents = agents.filter((agent) => agent.override.enabled);
+
   return (
     <div className="@container/agent-directory flex min-w-0 flex-col gap-6">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
@@ -349,6 +356,37 @@ export function AgentsListGrid({
           ariaLabel={messages.listTabsAria}
           tabIdPrefix="agents-directory-tab"
         />
+        {activeTab !== 'store' && onTuiDefaultAgentChange && enabledAgents.length > 0 ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-fg-muted">
+              {tuiDefaultAgentSaving ? (
+                <Loader2 className="size-3.5 animate-spin" aria-hidden />
+              ) : (
+                <Terminal className="size-3.5" aria-hidden />
+              )}
+              {messages.tuiDefaultAgentLabel}
+            </span>
+            <Select
+              value={tuiDefaultAgentId ?? ''}
+              disabled={busy || tuiDefaultAgentSaving}
+              align="end"
+              aria-label={messages.tuiDefaultAgentAria}
+              onChange={(event) => {
+                const nextId = event.target.value;
+                if (nextId && nextId !== tuiDefaultAgentId) {
+                  onTuiDefaultAgentChange(nextId);
+                }
+              }}
+              className="h-8 min-w-36 max-w-52 rounded-lg border border-edge bg-surface-panel px-2.5 text-xs text-fg"
+            >
+              {enabledAgents.map((agent) => (
+                <SelectOption key={agent.id} value={agent.id}>
+                  {agentListDisplayName(agent, messages)}
+                </SelectOption>
+              ))}
+            </Select>
+          </div>
+        ) : null}
       </div>
 
       {activeTab === 'store' && storeContent !== undefined ? (

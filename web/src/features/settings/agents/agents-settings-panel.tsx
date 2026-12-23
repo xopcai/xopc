@@ -37,6 +37,7 @@ import {
   deleteGatewayAgent,
   fetchExternalAgentRuntimes,
   fetchGatewayAgents,
+  updateTuiDefaultAgent,
   uploadGatewayAgentAvatar,
 } from '@/features/settings/agents-admin-api';
 import type { ExternalAgentKind, ExternalRuntimeProbeResult, GatewayAgentRow } from '@/features/settings/types/agent-gateway';
@@ -150,6 +151,7 @@ export function AgentsSettingsPanel({
   const config = gatewayConfigData?.payload?.config as { tui?: { defaultAgent?: string } } | undefined;
   const tuiDefaultAgentId = config?.tui?.defaultAgent?.trim();
   const [busy, setBusy] = useState(false);
+  const [tuiDefaultSaving, setTuiDefaultSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [manualError, setManualError] = useState<string | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
@@ -467,6 +469,19 @@ export function AgentsSettingsPanel({
     editorDirtyRef.current = dirty;
   }, []);
 
+  const handleSetTuiDefaultAgent = useCallback(async (nextAgentId: string) => {
+    if (tuiDefaultSaving) return;
+    setTuiDefaultSaving(true);
+    setActionError(null);
+    try {
+      await updateTuiDefaultAgent(nextAgentId);
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setTuiDefaultSaving(false);
+    }
+  }, [tuiDefaultSaving]);
+
   const refreshExternalRuntimes = useCallback(async () => {
     setRefreshingRuntimes(true);
     try {
@@ -501,10 +516,12 @@ export function AgentsSettingsPanel({
         activeTab={activeTab}
         search={search}
         tuiDefaultAgentId={tuiDefaultAgentId}
+        tuiDefaultAgentSaving={tuiDefaultSaving}
         busy={busy}
         zh={zh}
         messages={agentsMessages}
         onTabChange={handleTabChange}
+        onTuiDefaultAgentChange={(nextAgentId) => void handleSetTuiDefaultAgent(nextAgentId)}
         onOpen={openAgent}
         onChat={startChat}
         onAddRuntime={openQuickAddRuntime}
@@ -537,12 +554,15 @@ export function AgentsSettingsPanel({
             agent={selected}
             toolIds={data.builtinToolIds}
             externalRuntimes={externalRuntimes}
+            isTuiDefault={selected.id === tuiDefaultAgentId}
+            tuiDefaultSaving={tuiDefaultSaving}
             zh={zh}
             messages={agentsMessages}
             externalError={actionError}
             onDirtyChange={handleEditorDirty}
             onClose={closeAgent}
             onOpenDefaults={openDefaults}
+            onSetTuiDefault={() => void handleSetTuiDefaultAgent(selected.id)}
             onChat={() => startChat(selected.id)}
             onTuneInChat={() => tuneAgentInChat(selected)}
             onDelete={() => setPendingConfirmation({

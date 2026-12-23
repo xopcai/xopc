@@ -11,17 +11,44 @@ import {
   normalizeAgentId,
 } from './agent-session-key.js';
 
-function agentExists(agentId: string): boolean {
+export const PREFERRED_DEFAULT_TUI_AGENT_ID = 'coder';
+
+function agentExistsInEntries(
+  entries: ReadonlyArray<{ id: string; enabled?: boolean }>,
+  agentId: string,
+): boolean {
   const id = normalizeAgentId(agentId);
-  return listAgentEntries().some(
+  return entries.some(
     (entry) => entry.enabled !== false && normalizeAgentId(entry.id) === id,
   );
+}
+
+function agentExists(agentId: string): boolean {
+  return agentExistsInEntries(listAgentEntries(), agentId);
+}
+
+export function resolveDefaultTuiAgentIdFromCatalog(catalog: {
+  agents: ReadonlyArray<{ id: string; enabled?: boolean }>;
+  defaultAgentId: string;
+  surfaceDefaults: Record<string, string>;
+}): string {
+  const configured = catalog.surfaceDefaults.tui?.trim();
+  if (configured && agentExistsInEntries(catalog.agents, configured)) {
+    return normalizeAgentId(configured);
+  }
+  if (agentExistsInEntries(catalog.agents, PREFERRED_DEFAULT_TUI_AGENT_ID)) {
+    return PREFERRED_DEFAULT_TUI_AGENT_ID;
+  }
+  return normalizeAgentId(catalog.defaultAgentId);
 }
 
 export function resolveDefaultTuiAgentId(): string {
   const configured = new AgentCatalogRepository().snapshot().surfaceDefaults.tui?.trim();
   if (configured && agentExists(configured)) {
     return normalizeAgentId(configured);
+  }
+  if (agentExists(PREFERRED_DEFAULT_TUI_AGENT_ID)) {
+    return PREFERRED_DEFAULT_TUI_AGENT_ID;
   }
   return resolveDefaultAgentId();
 }

@@ -96,8 +96,22 @@ describe('resolveTuiStartupConversationId', () => {
     });
   });
 
-  it('uses agents.default when tui.defaultAgent is not configured', () => {
+  it('prefers coder when tui.defaultAgent is not configured and coder is enabled', () => {
     catalog.clearSurfaceDefault('tui');
+    expect(
+      resolveTuiStartupConversationId({
+        cfg,
+        cwd: '/var/tmp/unrelated',
+        createId: () => 'eb04e730-5bda-41a4-8d12-acdeb5a7a4da',
+      }),
+    ).toMatchObject({
+      conversationId: "eb04e730-5bda-41a4-8d12-acdeb5a7a4da",
+      agentId: 'coder',
+    });
+  });
+
+  it('respects an explicit tui.defaultAgent override when set to main', () => {
+    catalog.setSurfaceDefault('tui', 'main');
     expect(
       resolveTuiStartupConversationId({
         cfg,
@@ -126,11 +140,15 @@ describe('resolveTuiStartupConversationId', () => {
 });
 
 describe('resolveDefaultTuiAgentId', () => {
-  it('falls back to agents.default when tui.defaultAgent is missing from agents.list', () => {
+  it('prefers coder when tui.defaultAgent is not configured and coder is enabled', () => {
     catalog.clearSurfaceDefault('tui');
-    expect(
-      resolveDefaultTuiAgentId(),
-    ).toBe('main');
+    expect(resolveDefaultTuiAgentId()).toBe('coder');
+  });
+
+  it('falls back to agents.default when tui.defaultAgent is unset and coder is unavailable', () => {
+    catalog.clearSurfaceDefault('tui');
+    catalog.delete('coder');
+    expect(resolveDefaultTuiAgentId()).toBe('main');
   });
 });
 
