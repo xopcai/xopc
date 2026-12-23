@@ -8,7 +8,6 @@
     "partialResults": "Some sources are unavailable. Showing the remaining results.",
     "loadFailed": "Could not load the capability catalog.",
     "emptyTitle": "No matching capabilities",
-    "viewAction": "View",
     "noDescription": "No description"
   }
 }

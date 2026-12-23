@@ -97,8 +97,6 @@ describe('openXopcDatabase', () => {
         'execution_environments',
         'execution_environment_bindings',
         'execution_environment_events',
-        'rsi_capability_candidates',
-        'rsi_capability_telemetry',
       ]),
     );
     expect(tables.filter((name) => /^(scene_|proactive_)/.test(name)).sort()).toEqual([
@@ -118,6 +116,13 @@ describe('openXopcDatabase', () => {
     expect(tables).not.toContain('compaction_checkpoints');
     expect(tables).not.toContain('checkpoint_entries');
     expect(tables).not.toContain('user_profiles');
+    expect(tables).not.toContain('rsi_capability_candidates');
+    expect(tables).not.toContain('rsi_capability_telemetry');
+    expect(tables).not.toContain('rsi_skill_invocations');
+    expect(tables).not.toContain('local_app_feeds');
+    expect(tables).not.toContain('local_app_recipes');
+    expect(tables).not.toContain('local_app_recipe_runs');
+    expect(tables).not.toContain('local_app_decision_packs');
     expect(tables).not.toContain('user_understandings');
     expect(tables).not.toContain('memory_records');
     expect(tables).not.toContain('memory_files');

@@ -12,7 +12,6 @@ vi.mock('node:fs/promises', () => ({ constants: {}, access: vi.fn(), readFile: v
 vi.mock('../tray.js', () => ({ hasSystemTray: () => true }));
 vi.mock('../auto-updater.js', () => ({ hasPendingInstall: () => false, stopAutoUpdater: vi.fn() }));
 vi.mock('../gateway-process.js', () => ({ stopGatewayProcess: vi.fn() }));
-vi.mock('../ipc/cron-display-wake-ipc.js', () => ({ stopCronDisplayWakeBlocker: vi.fn() }));
 vi.mock('../tunnel-main.js', () => ({ stopTunnelStatusPolling: vi.fn() }));
 vi.mock('../../src/config/paths.js', () => ({ resolveStateDir: () => '/test/xopc-state', resolveConfigPath: () => '/test/xopc-state/xopc.json' }));
 

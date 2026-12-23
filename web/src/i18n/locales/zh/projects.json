@@ -39,7 +39,6 @@
     "cancel": "取消",
     "noDescription": "暂无描述。",
     "agentDefault": "跟随智能体默认",
-    "lastActive": "最近活动：{{time}}",
     "never": "从未",
     "all": "全部",
     "loading": "正在加载项目…",
@@ -352,11 +351,8 @@
       "empty": "当前项目还没有关联笔记。",
       "emptyTitle": "还没有项目笔记",
       "emptyDescription": "记录一次决策、参考链接或下一步想法，它会自动绑定到这个项目。",
-      "newTitle": "新建笔记",
-      "quickCaptureHint": "快速记录项目决策、参考资料或下一步想法。",
       "addTitle": "添加标题",
       "titlePlaceholder": "决策、参考资料或想法",
-      "contentLabel": "内容",
       "create": "创建笔记"
     },
     "files": {

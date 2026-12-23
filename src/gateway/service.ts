@@ -717,8 +717,6 @@ export class GatewayService {
       getAgentService: () => this.ensureAgentService(),
       getChannelManager: () => this.channelManager,
       getExtensionLoader: () => this.channelExtensionCoordinator.extensionLoader,
-      reconcileMemoryMaintenanceAutomations: () =>
-        this.proactiveAutomationCoordinator.reconcileMemoryMaintenanceAutomations(),
       getChannelsStatus: () => this.getChannelsStatus(),
       emit: (type, payload) => this.emit(type, payload),
     });
@@ -766,10 +764,6 @@ export class GatewayService {
   refreshAgentCatalog(): void {
     revokeAllExternalSessionMcpGrants();
     this._agentService?.applyRuntimeConfiguration(this.config);
-    void this.proactiveAutomationCoordinator.reconcileMemoryMaintenanceAutomations().catch((error) => {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      log.warn({ err: error, errorMessage }, `Agent catalog refresh failed: ${errorMessage}`);
-    });
     if (this.running && !this.stopping) {
       void warmConfiguredExternalAgentRuntimes().catch(() => undefined);
     }

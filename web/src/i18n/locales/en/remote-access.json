@@ -1,7 +1,6 @@
 {
   "remoteAccess": {
     "pageTitle": "Remote access",
-    "pageSubtitle": "Connect your phone or another device to this computer.",
     "docsLink": "Guide",
     "tabsAria": "Remote access methods",
     "mobilePairingFlow": {
@@ -138,10 +137,8 @@
       "pairedPeersCount": "{count} authorized",
       "binaryMissing": "xopc-link-daemon binary not found. Build native/xopc-link or reinstall the desktop app.",
       "enable": "Enable Direct P2P",
-      "oneClickEnable": "Turn on & show QR code",
       "enabling": "Turning on…",
       "wizardHint": "Combines fast local connection with cloud access so your phone stays connected anywhere.",
-      "otherMethodsDivider": "Or choose another option",
       "disable": "Disable",
       "refresh": "Refresh",
       "reprobeNetwork": "Re-probe network",

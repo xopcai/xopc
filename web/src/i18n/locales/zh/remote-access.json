@@ -1,7 +1,6 @@
 {
   "remoteAccess": {
     "pageTitle": "远程访问",
-    "pageSubtitle": "在手机或远程设备上连接本机。",
     "docsLink": "使用指南",
     "tabsAria": "远程访问方式",
     "mobilePairingFlow": {
@@ -138,10 +137,8 @@
       "pairedPeersCount": "已授权 {count} 台",
       "binaryMissing": "未检测到 xopc-link-daemon，请先构建 native/xopc-link 或重装桌面端。",
       "enable": "启用",
-      "oneClickEnable": "一键开启并生成二维码",
       "enabling": "正在开启连接…",
       "wizardHint": "同时开启本地直连与云端连接，切换网络时自动保持在线。",
-      "otherMethodsDivider": "或选择其他连接方式",
       "disable": "停用",
       "refresh": "刷新",
       "reprobeNetwork": "重探网络",

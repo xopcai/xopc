@@ -36,18 +36,6 @@ export const TTSModelOverridesConfigSchema = z.object({
   allowSeed: z.boolean().default(false),
 });
 
-export const TTSEdgeConfigSchema = z.object({
-  enabled: z.boolean().default(true),
-  voice: z.string().optional(),
-  lang: z.string().optional(),
-  outputFormat: z.string().optional(),
-  pitch: z.string().optional(),
-  rate: z.string().optional(),
-  volume: z.string().optional(),
-  proxy: z.string().optional(),
-  timeoutMs: z.number().int().min(1000).max(120000).optional(),
-});
-
 export const TTSSummarizationConfigSchema = z.object({
   enabled: z.boolean().optional(),
   targetLength: z.number().int().min(1).optional(),
