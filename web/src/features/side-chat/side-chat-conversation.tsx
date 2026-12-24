@@ -16,6 +16,7 @@ import { ClarifyPrompt } from '@/features/chat/composer/clarify-prompt';
 import { ComposerAttachmentChips } from '@/features/chat/composer/composer-attachment-chips';
 import { SIDE_CHAT_COMPOSER_CAPABILITIES } from '@/features/chat/composer/composer-capabilities';
 import { ComposerFrame } from '@/features/chat/composer/composer-frame';
+import { wireFollowUpAttachmentsToComposer } from '@/features/chat/composer/follow-up-attachments-wire';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { ComposerAttachButton, ComposerRunControl, ComposerToolbarRow } from '@/features/chat/composer/composer-toolbar';
 import { interpolate } from '@/features/chat/composer/composer.types';
@@ -23,6 +24,8 @@ import { useComposerAttachments } from '@/features/chat/composer/use-composer-at
 import { useComposerEditor } from '@/features/chat/composer/use-composer-editor';
 import { useInputHistoryWalk } from '@/features/chat/composer/use-composer-input-history-walk';
 import { useComposerPickers } from '@/features/chat/composer/use-composer-pickers';
+import { ChatPendingFollowUpStack } from '@/features/chat/follow-up/chat-pending-follow-up-stack';
+import { MAX_PENDING_FOLLOW_UPS } from '@/features/chat/follow-up/pending-follow-up.types';
 import { AgentRunErrorBanner } from '@/features/chat/messages/agent-run-error-banner';
 import { parseAgentRunError, parseStructuredAgentRunError } from '@/features/chat/messages/agent-run-error-parser';
 import { useChatReadAloud } from '@/features/chat/messages/chat-read-aloud';
@@ -104,6 +107,9 @@ export function SideChatConversation({
   const fresh = useSideChatStore((state) => state.tabs.find((tab) => tab.id === sideChatId)?.fresh);
   const truncated = useSideChatStore((state) => state.readings[sideChatId]?.truncated ?? false);
   const [promotionConfirmOpen, setPromotionConfirmOpen] = useState(false);
+  const [editingFollowUpId, setEditingFollowUpId] = useState<string | null>(null);
+  const stashedComposeDraftRef = useRef<{ text: string; attachments: Attachment[] } | null>(null);
+  const autoPausedForEditRef = useRef(false);
 
   const language = useLocaleStore((state) => state.language);
   const m = getMessages(language);
@@ -117,6 +123,7 @@ export function SideChatConversation({
     onRunIdChange,
     parentConversationId,
     visible,
+    chatMessages: m.chat,
     sideChatMessages,
     setDraftText,
     setDraftAttachments,
@@ -142,7 +149,7 @@ export function SideChatConversation({
   const selectableAgents = useMemo(() => chatAgentsData?.items ?? [], [chatAgentsData]);
   const currentAgentId = session.view?.config.agentId || chatAgentsData?.defaultId || 'main';
   const selectedAgent = useMemo(
-    () => selectableAgents.find((agent) => agent.id === currentAgentId),
+    () => selectableAgents.find((agent) => agent.id.toLowerCase() === currentAgentId.trim().toLowerCase()),
     [selectableAgents, currentAgentId],
   );
   const externalAgentId = selectedAgent?.execution ? selectedAgent.id : undefined;
@@ -207,8 +214,8 @@ export function SideChatConversation({
     contextRefs: EMPTY_SIDE_CHAT_CONTEXT_REFS,
     onAddContextRef: ignoreSideChatContextRef,
     onUnavailableSkill,
-    pendingFollowUpsCount: 0,
-    maxPendingFollowUps: 0,
+    pendingFollowUpsCount: session.pendingFollowUps.length,
+    maxPendingFollowUps: MAX_PENDING_FOLLOW_UPS,
     clearContextRefs: noop,
     commandPalettePanelRef,
   });
@@ -281,6 +288,116 @@ export function SideChatConversation({
     });
   };
 
+  const queueDraft = () => {
+    session.queueFollowUp({
+      currentText: editor.valueRef.current,
+      sentAttachments: attachments.attachmentsRef.current,
+      wireAttachments: attachments.wireAttachmentsPayload(),
+      onClearComposer: () => {
+        clearInputHistoryWalk();
+        editor.resetEditor();
+        attachments.clearAttachments();
+      },
+      onRestoreComposer: (restored) => {
+        clearInputHistoryWalk();
+        editor.resetEditor({ nextText: restored.text });
+        attachments.setAttachments(restored.attachments);
+      },
+    });
+  };
+
+  const releaseAutoPauseForEdit = useCallback(() => {
+    if (!autoPausedForEditRef.current) return;
+    autoPausedForEditRef.current = false;
+    void session.resumeQueue();
+  }, [session.resumeQueue]);
+
+  const restoreStashedComposeDraft = useCallback(() => {
+    const stashed = stashedComposeDraftRef.current;
+    stashedComposeDraftRef.current = null;
+    clearInputHistoryWalk();
+    if (stashed) {
+      editor.resetEditor({ nextText: stashed.text, focus: true });
+      attachments.setAttachments(stashed.attachments);
+    } else {
+      editor.resetEditor({ nextText: '', focus: true });
+      attachments.clearAttachments();
+    }
+  }, [attachments.clearAttachments, attachments.setAttachments, clearInputHistoryWalk, editor.resetEditor]);
+
+  const beginEditFollowUp = useCallback((id: string) => {
+    const row = session.pendingFollowUps.find((item) => item.id === id);
+    if (!row) return;
+    if (!editingFollowUpId) {
+      stashedComposeDraftRef.current = {
+        text: editor.valueRef.current,
+        attachments: [...attachments.attachmentsRef.current],
+      };
+      if (!session.queuePaused) {
+        autoPausedForEditRef.current = true;
+        void session.pauseQueue();
+      }
+    }
+    setEditingFollowUpId(id);
+    clearInputHistoryWalk();
+    attachments.setAttachments(wireFollowUpAttachmentsToComposer(row.attachments ?? []));
+    editor.resetEditor({ nextText: row.text, focus: true });
+  }, [
+    attachments.attachmentsRef,
+    attachments.setAttachments,
+    clearInputHistoryWalk,
+    editingFollowUpId,
+    editor.resetEditor,
+    editor.valueRef,
+    session.pauseQueue,
+    session.pendingFollowUps,
+    session.queuePaused,
+  ]);
+
+  const cancelEditFollowUp = useCallback(() => {
+    if (!editingFollowUpId) return;
+    setEditingFollowUpId(null);
+    restoreStashedComposeDraft();
+    releaseAutoPauseForEdit();
+  }, [editingFollowUpId, releaseAutoPauseForEdit, restoreStashedComposeDraft]);
+
+  const editFollowUpAsNew = useCallback(() => {
+    if (!editingFollowUpId) return;
+    setEditingFollowUpId(null);
+    stashedComposeDraftRef.current = null;
+    releaseAutoPauseForEdit();
+  }, [editingFollowUpId, releaseAutoPauseForEdit]);
+
+  const saveEditFollowUp = useCallback(() => {
+    if (!editingFollowUpId) return;
+    const targetId = editingFollowUpId;
+    void session.commitEditFollowUp(targetId, {
+      text: editor.valueRef.current,
+      wireAttachments: attachments.wireAttachmentsPayload(),
+    }).then((saved) => {
+      if (!saved) return;
+      setEditingFollowUpId((current) => (current === targetId ? null : current));
+      restoreStashedComposeDraft();
+      releaseAutoPauseForEdit();
+    });
+  }, [
+    attachments.wireAttachmentsPayload,
+    editingFollowUpId,
+    editor.valueRef,
+    releaseAutoPauseForEdit,
+    restoreStashedComposeDraft,
+    session.commitEditFollowUp,
+  ]);
+
+  useEffect(() => {
+    if (!editingFollowUpId) return;
+    if (session.ended || !session.pendingFollowUps.some((item) => item.id === editingFollowUpId)) {
+      setEditingFollowUpId(null);
+      stashedComposeDraftRef.current = null;
+      autoPausedForEditRef.current = false;
+    }
+  }, [editingFollowUpId, session.ended, session.pendingFollowUps]);
+
   const editUserMessage = useCallback((text: string) => {
     clearInputHistoryWalk();
     editor.resetEditor({ nextText: text, focus: true });
@@ -317,11 +434,12 @@ export function SideChatConversation({
 
   kbdRef.current = {
     adapters: pickers.adapters,
-    send: submitDraft,
+    send: editingFollowUpId ? saveEditFollowUp : submitDraft,
     runBusy: session.running,
-    pendingFollowUpsCount: 0,
-    editingFollowUpId: null,
-    onCancelEditFollowUp: () => {},
+    pendingFollowUpsCount: session.pendingFollowUps.length,
+    submitFollowUp: queueDraft,
+    editingFollowUpId,
+    onCancelEditFollowUp: cancelEditFollowUp,
     attachmentsLen: attachments.attachments.length,
     contextRefsLen: 0,
     isComposing: editor.isComposing,
@@ -332,6 +450,18 @@ export function SideChatConversation({
   };
   const draftTooLong = textBytes(draftText) > SIDE_CHAT_DRAFT_BYTES;
   const hasDraft = Boolean(draftText.trim()) || attachments.attachments.length > 0;
+  const editingFollowUpIndex = editingFollowUpId
+    ? session.pendingFollowUps.findIndex((item) => item.id === editingFollowUpId)
+    : -1;
+  const runBusyState = session.running && !editingFollowUpId;
+  const actionChat = {
+    ...m.chat,
+    sendMessage: editingFollowUpId
+      ? m.chat.followUpSaveEdit
+      : session.queuePaused
+        ? m.chat.sendThisMessage
+        : m.chat.sendMessage,
+  };
   const showSavePill = !session.ended && session.messages.length > 0;
   const saveDisabled = session.promoting || session.running || session.connectionUnavailable || session.messages.length === 0;
 
@@ -431,6 +561,7 @@ export function SideChatConversation({
                 messages={session.messages}
                 authToken={token}
                 conversationId={sideChatId}
+                externalAgentId={externalAgentId}
                 managesReadAloud={false}
                 workspaceConversationId={parentConversationId}
                 streaming={session.running}
@@ -537,7 +668,11 @@ export function SideChatConversation({
             ) : (
               <form
                 data-side-chat-composer
-                onSubmit={(event) => { event.preventDefault(); submitDraft(); }}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (editingFollowUpId) saveEditFollowUp();
+                  else submitDraft();
+                }}
                 className={cn(
                   session.clarify && 'opacity-55 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100',
                 )}
@@ -571,9 +706,71 @@ export function SideChatConversation({
                         event.target.value = '';
                       }}
                     />
+                    {session.queuePaused && !editingFollowUpId && session.pendingFollowUps.length > 0 ? (
+                      <div className="flex items-center justify-between gap-3 border-b border-edge-subtle px-4 py-2 text-xs text-fg-muted">
+                        <span>
+                          {m.chat.queuePausedCount.replace('{count}', String(session.pendingFollowUps.length))}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={session.connectionUnavailable || session.running}
+                          className="shrink-0 font-medium text-accent-fg hover:underline disabled:opacity-40"
+                          onClick={() => void session.resumeQueue()}
+                        >
+                          {m.chat.queueResume}
+                        </button>
+                      </div>
+                    ) : null}
+                    {session.pendingFollowUps.length > 0 ? (
+                      <div className="max-h-[min(30vh,11rem)] shrink-0 overflow-y-auto overflow-x-hidden border-b border-edge-subtle/80 [scrollbar-gutter:stable] dark:border-edge-subtle/70">
+                        <ChatPendingFollowUpStack
+                          items={session.pendingFollowUps}
+                          disabled={session.connectionUnavailable || session.agentSwitching || Boolean(editingFollowUpId)}
+                          editingFollowUpId={editingFollowUpId}
+                          onEditInComposer={beginEditFollowUp}
+                          onRemove={session.removeFollowUp}
+                          onMove={session.moveFollowUp}
+                          onReorder={session.reorderFollowUp}
+                          onSteer={session.steerFollowUp}
+                          onSendSingle={session.sendFollowUp}
+                          queuePaused={session.queuePaused}
+                          queueIdle={!session.running}
+                          steeringBusyId={session.steeringFollowUpId}
+                        />
+                      </div>
+                    ) : null}
+                    {editingFollowUpId ? (
+                      <div
+                        data-composer-edit-banner="followUp"
+                        className="flex shrink-0 items-center justify-between gap-3 border-b border-edge-subtle bg-accent-soft/40 px-4 py-2 text-xs text-fg-muted"
+                      >
+                        <span className="min-w-0 truncate">
+                          {editingFollowUpIndex >= 0
+                            ? interpolate(m.chat.followUpEditingRow, { index: editingFollowUpIndex + 1 })
+                            : m.chat.inputPlaceholderSteeringEdit}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-3">
+                          <button
+                            type="button"
+                            disabled={session.connectionUnavailable}
+                            className="text-fg-muted hover:text-fg hover:underline disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            onClick={editFollowUpAsNew}
+                          >
+                            {m.chat.editAsNewMessage}
+                          </button>
+                          <button
+                            type="button"
+                            className="font-medium text-accent-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            onClick={cancelEditFollowUp}
+                          >
+                            {m.chat.userMessageEditCancel}
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
                     <ComposerAttachmentChips
                       attachments={attachments.attachments}
-                      topPadded={false}
+                      topPadded={session.pendingFollowUps.length > 0}
                       onRemove={attachments.removeAttachment}
                     />
                     {session.view?.context.selections.length ? (
@@ -631,8 +828,8 @@ export function SideChatConversation({
                         currentAgentId={currentAgentId}
                         currentBadgeLabel={m.chat.commandPalette.currentBadge}
                         runBusy={session.running}
-                        pendingFollowUpsCount={0}
-                        maxPendingFollowUps={0}
+                        pendingFollowUpsCount={session.pendingFollowUps.length}
+                        maxPendingFollowUps={MAX_PENDING_FOLLOW_UPS}
                         queueBadgeLabel={m.chat.commandPalette.queueBadge}
                         queueFullBadgeLabel={m.chat.commandPalette.queueFullBadge}
                         queueFullTooltip={m.chat.commandPalette.queueFullTooltip}
@@ -649,7 +846,15 @@ export function SideChatConversation({
                       <ChatComposerInput
                         editorRef={editor.editorRef}
                         disabled={session.connectionUnavailable}
-                        placeholder={m.chat.typeMessage}
+                        placeholder={
+                          session.stopping
+                            ? m.chat.inputStopping
+                            : editingFollowUpId
+                              ? m.chat.inputPlaceholderSteeringEdit
+                              : session.running
+                                ? m.chat.inputPlaceholderSteering
+                                : m.chat.typeMessage
+                        }
                         onWireInput={onWireInputClearWalk}
                         adjustHeight={editor.adjustHeight}
                         processFiles={attachments.processFiles}
@@ -700,14 +905,17 @@ export function SideChatConversation({
                       <ComposerRunControl
                         disabled={session.connectionUnavailable || session.agentSwitching || draftTooLong}
                         voiceActive={false}
-                        runBusy={session.running}
+                        runBusy={runBusyState}
                         stopping={session.stopping}
                         hasDraft={hasDraft}
                         canSteer={hasDraft && !session.connectionUnavailable && !session.agentSwitching && !draftTooLong}
-                        chat={m.chat}
-                        onSend={submitDraft}
+                        canQueueFollowUp={hasDraft && !session.connectionUnavailable && !session.agentSwitching && !draftTooLong}
+                        editingMode={editingFollowUpId ? 'followUp' : null}
+                        chat={actionChat}
+                        onSend={editingFollowUpId ? saveEditFollowUp : submitDraft}
                         onAbort={() => void session.stopRun()}
                         onSteer={submitDraft}
+                        onQueueFollowUp={queueDraft}
                       />
                     </ComposerToolbarRow>
                   </ComposerFrame>

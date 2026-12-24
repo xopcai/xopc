@@ -42,6 +42,7 @@ import { cn } from '@/lib/cn';
 import { ChatImageThumbnail } from './chat-image-thumbnail';
 import { useLocaleStore } from '@/stores/locale-store';
 import type { FileReferencePreview } from '@/features/workspace/file-reference-preview';
+import { openWorkspaceFileInDefaultApp } from '@/features/workspace/open-workspace-file-external';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
 
@@ -182,6 +183,7 @@ export function ChatMarkdownView({
   const setPreview = useWorkspacePreviewStore((s) => s.setPath);
   const language = useLocaleStore((s) => s.language);
   const fileReferenceMessages = messages(language).chat.fileReference;
+  const openFileFailedMessage = messages(language).workspace.openFileFailed;
 
   const loadFileImage = useCallback(async (target: WorkspaceFileLinkTarget) => {
     try {
@@ -247,6 +249,18 @@ export function ChatMarkdownView({
     [fileReferenceMessages.resolveFailedDescription, projectId, conversationId, taskRunId, setPreview],
   );
 
+  const openFileExternal = useCallback(
+    (target: WorkspaceFileLinkTarget) => {
+      void openWorkspaceFileInDefaultApp(target, {
+        projectId: projectId?.trim() || undefined,
+        conversationId: conversationId?.trim() || undefined,
+        taskRunId,
+        fallbackErrorMessage: openFileFailedMessage,
+      });
+    },
+    [projectId, conversationId, taskRunId, openFileFailedMessage],
+  );
+
   const providerPayload = parseProviderSetupRequired(content);
   return (
     <>
@@ -255,6 +269,7 @@ export function ChatMarkdownView({
         streaming={streaming || streamingContent !== content}
         compact={compact}
         onWorkspaceFileOpen={openFile}
+        onWorkspaceFileOpenExternal={openFileExternal}
         onWorkspaceImageLoad={loadFileImage}
         onMediaImageLoad={loadMediaImage}
         renderMermaid

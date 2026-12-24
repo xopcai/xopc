@@ -379,6 +379,22 @@ describe('EphemeralSideChatManager', () => {
     }
   });
 
+  it('defaults to 100 side chats per client without hitting the total capacity cap', async () => {
+    const manager = createManager();
+    try {
+      for (let i = 0; i < 100; i++) {
+        await manager.create({ parentConversationId: metadata().key, clientInstanceId: 'tab-1' });
+      }
+      const listed = await manager.listByClient('tab-1');
+      expect(listed.limit).toBe(100);
+      expect(listed.sideChats).toHaveLength(100);
+      await expect(manager.create({ parentConversationId: metadata().key, clientInstanceId: 'tab-1' }))
+        .rejects.toMatchObject({ code: 'LIMIT_REACHED' });
+    } finally {
+      await manager.disposeAll();
+    }
+  });
+
   it('creates a side chat while the parent conversation first turn is still in progress', async () => {
     const manager = createManager({
       messages: [{ role: 'user', content: 'Send Slack greeting to qiaomin', timestamp: 1 }],

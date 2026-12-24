@@ -2,8 +2,9 @@ import { sanitizeMarkdownHtml, sanitizeMermaidHtml } from './markdown-sanitize';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-import { decorateAppLinks } from '@/lib/app-link';
+import { decorateAppLinks, resolveAppLink } from '@/lib/app-link';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
+import { isElectronPrimaryModClick } from '@/lib/electron-env';
 import { useAppLinkOpener } from '@/lib/use-app-link-opener';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -314,6 +315,8 @@ export interface MarkdownViewProps {
   codeCopy?: boolean;
   /** Called when a chat/workspace file link should open in the local preview pane. */
   onWorkspaceFileOpen?: (target: WorkspaceFileLinkTarget) => void;
+  /** Called on Cmd/Ctrl+Click in Electron to open a workspace file link in the OS default app. */
+  onWorkspaceFileOpenExternal?: (target: WorkspaceFileLinkTarget) => void;
   onWorkspaceImageLoad?: (target: WorkspaceFileLinkTarget) => Promise<Blob>;
   /** Called when an authenticated gateway media image (`media://`, `xopc-file:`, `/api/...`) should load. */
   onMediaImageLoad?: (source: string) => Promise<Blob>;
@@ -333,6 +336,7 @@ function MarkdownViewImpl({
   className,
   codeCopy = true,
   onWorkspaceFileOpen,
+  onWorkspaceFileOpenExternal,
   onWorkspaceImageLoad,
   renderMermaid = true,
   mermaidActions = false,
@@ -520,28 +524,52 @@ function MarkdownViewImpl({
       const target = event.target instanceof Element ? event.target : null;
       const anchor = target?.closest<HTMLAnchorElement>('a[href]');
       if (!anchor || !el.contains(anchor)) return;
+      if (event.defaultPrevented || event.button !== 0) return;
 
+      const openInDefaultApp = isElectronPrimaryModClick(event);
       const filePath = anchor.dataset.xopcFilePath;
       if (filePath && onWorkspaceFileOpen) {
-        event.preventDefault();
         const line = Number(anchor.dataset.xopcLine ?? '');
-        onWorkspaceFileOpen({
+        const resolvedTarget: WorkspaceFileLinkTarget = {
           path: filePath,
           line: Number.isFinite(line) && line > 0 ? Math.floor(line) : undefined,
           kind: anchor.dataset.xopcFileKind === 'absolute' ? 'absolute' : 'workspace-relative',
-        });
+        };
+        if (openInDefaultApp && onWorkspaceFileOpenExternal) {
+          event.preventDefault();
+          onWorkspaceFileOpenExternal(resolvedTarget);
+          return;
+        }
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        onWorkspaceFileOpen(resolvedTarget);
         return;
       }
 
       const href = anchor.getAttribute('href') ?? '';
       const fileTarget = onWorkspaceFileOpen ? parseWorkspaceFileLinkTarget(href) : null;
       if (fileTarget && onWorkspaceFileOpen) {
+        if (openInDefaultApp && onWorkspaceFileOpenExternal) {
+          event.preventDefault();
+          onWorkspaceFileOpenExternal(fileTarget);
+          return;
+        }
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         onWorkspaceFileOpen(fileTarget);
         return;
       }
 
-      if (event.defaultPrevented || event.button !== 0) return;
+      if (openInDefaultApp) {
+        if (resolveAppLink(href).kind === 'external-http') {
+          event.preventDefault();
+          setLinkError(false);
+          void openAppLink(href)
+            .then((result) => setLinkError(!result.ok))
+            .catch(() => setLinkError(true));
+        }
+        return;
+      }
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       setLinkError(false);
@@ -552,7 +580,7 @@ function MarkdownViewImpl({
 
     el.addEventListener('click', onClick);
     return () => el.removeEventListener('click', onClick);
-  }, [onWorkspaceFileOpen, openAppLink]);
+  }, [onWorkspaceFileOpen, onWorkspaceFileOpenExternal, openAppLink]);
 
   return (
     <>

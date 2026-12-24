@@ -1141,7 +1141,7 @@
     {"name":"side_chat_manage_all","value":"全部临时对话"},
     {"name":"side_chat_group_current","value":"当前对话"},
     {"name":"side_chat_group_other","value":"其他对话"},
-    {"name":"side_chat_quota_reached_hint","value":"已有 5 个临时对话，删除一个即可新建。"},
+    {"name":"side_chat_quota_reached_hint","value":"已有 100 个临时对话，删除一个即可新建。"},
     {"name":"side_chat_clear_idle","value":"清理所有空闲对话"},
     {"name":"side_chat_delete_action","value":"删除侧边对话"},
     {"name":"side_chat_delete_confirm_title","value":"删除这段侧边对话？"},

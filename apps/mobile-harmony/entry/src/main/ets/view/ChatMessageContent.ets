@@ -14,6 +14,7 @@ import { chatAnswerText, chatAnswerStarted, chatIsAnswerBlock, artifactMedia } f
 import { filePreviewKind } from '../common/filePreview';
 import { chatMessageNeedsPreview, chatMessagePreviewLines } from '../common/chatMessagePreview';
 import { CHAT_MESSAGE_TAP_SLOP_VP } from '../common/chatSidebarGesture';
+import { CHAT_USER_MEDIA_INSET_VP } from '../common/chatImageViewport';
 
 @ComponentV2
 export struct XopcChatMessageContent {
@@ -70,6 +71,17 @@ export struct XopcChatMessageContent {
   }
   @Computed get attachmentMedia(): XopcHistoryMedia[] {
     return this.fileMedia.filter((file: XopcHistoryMedia): boolean => filePreviewKind(file.name, file.mimeType) !== 'image');
+  }
+  @Computed get hasUserImages(): boolean {
+    return this.row.role === 'user' && this.imageMedia.length > 0;
+  }
+  @Computed get hasUserBodyBelowImages(): boolean {
+    return this.hasUserImages && (
+      !!this.previewMarkdown || (this.row.refs?.length || 0) > 0 || this.audioMedia.length > 0 || this.attachmentMedia.length > 0
+    );
+  }
+  @Computed get userImageOnly(): boolean {
+    return this.hasUserImages && !this.row.replyTo && !this.hasUserBodyBelowImages;
   }
   @Computed get displayedMedia(): XopcHistoryMedia[] { return this.mediaExpanded ? this.attachmentMedia : this.attachmentMedia.slice(0, 3); }
   @Computed get body(): XopcChatBlock[] {
@@ -162,6 +174,85 @@ export struct XopcChatMessageContent {
   }
 
   build() {
+    if (this.hasUserImages) {
+      Column({ space: 0 }) {
+        if (this.row.replyTo && !this.selectingText) {
+          Column() {
+            this.replyQuoteCard(this.row.replyTo)
+          }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 10, bottom: 6 })
+        }
+        Column() {
+          XopcChatImageGrid({
+            files: this.imageMedia,
+            gallery: this.galleryMedia,
+            conversationId: this.conversationId,
+            userPhotoMode: true,
+            fillWidth: true,
+            topRadius: this.userImageOnly ? 18 : (this.row.replyTo ? 10 : 15),
+            bottomRadius: this.userImageOnly ? 18 : (this.hasUserBodyBelowImages ? 10 : 15),
+          })
+        }
+          .width('100%')
+          .padding(this.userImageOnly ? 0 : {
+            left: CHAT_USER_MEDIA_INSET_VP,
+            right: CHAT_USER_MEDIA_INSET_VP,
+            top: this.row.replyTo ? 0 : CHAT_USER_MEDIA_INSET_VP,
+            bottom: this.hasUserBodyBelowImages ? 0 : CHAT_USER_MEDIA_INSET_VP,
+          })
+        if (this.hasUserBodyBelowImages) {
+          Column({ space: this.showPreview ? 2 : 8 }) {
+            if (this.selectingText) {
+              XopcChatSelectableText({ source: this.previewMarkdown, rowId: this.row.id,
+                origin: this.selectionOrigin, canAskInSideChat: this.canAskInSideChat,
+                onAskInSideChat: this.onAskInSideChat, onEndSelection: this.onEndSelection })
+            } else if (this.showPreview) {
+              Stack({ alignContent: Alignment.Bottom }) {
+                XopcMarkdownView({ textSelectable: this.textSelectable, content: this.previewMarkdown, conversationId: this.conversationId, compactReading: true,
+                  previewLineLimit: this.previewLines, onNavigate: this.onNavigate,
+                  onPreviewTap: (): void => { this.onShowMore(this.row); } })
+                Column() {}.width('100%').height(48)
+                  .linearGradient({ direction: GradientDirection.Bottom,
+                    colors: [[this.previewFadeColor('00'), 0], [this.previewFadeColor('FF'), 1]] })
+                  .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+              }.id('chat-message-preview-' + this.row.id).width('100%')
+                .accessibilityText($r('app.string.chat_message_detail'))
+                .onClick((): void => { this.onShowMore(this.row); }, CHAT_MESSAGE_TAP_SLOP_VP)
+            } else {
+              if (this.previewMarkdown) {
+                XopcMarkdownView({ textSelectable: this.textSelectable, content: this.previewMarkdown,
+                  conversationId: this.conversationId, compactReading: true, onNavigate: this.onNavigate })
+              }
+              ForEach(this.row.refs || [], (ref: XopcContextRef) => {
+                this.reference(ref)
+              }, (ref: XopcContextRef): string => ref.kind + ':' + ref.sourceId)
+              Repeat<XopcHistoryMedia>(this.audioMedia).each((item: RepeatItem<XopcHistoryMedia>) => {
+                Row() {
+                  Column() {
+                    XopcChatMediaView({ file: item.item, conversationId: this.conversationId, inlineVoice: true })
+                  }.width(this.row.text ? 148 : '100%')
+                }.width('100%').justifyContent(FlexAlign.Start)
+              }).key((file: XopcHistoryMedia): string => file.id || file.uri)
+              if (this.attachmentMedia.length) {
+                Repeat<XopcHistoryMedia>(this.displayedMedia).each((item: RepeatItem<XopcHistoryMedia>) => {
+                  XopcChatMediaView({ file: item.item, conversationId: this.conversationId, compact: true, conversationCard: true, imageGallery: this.galleryMedia })
+                }).key((file: XopcHistoryMedia): string => file.id || file.uri)
+                if (this.attachmentMedia.length > 3) {
+                  Button(this.mediaExpanded ? $r('app.string.chat_fewer_attachments')
+                    : $r('app.string.chat_more_attachments', this.attachmentMedia.length - 3)).height(44).fontSize(13)
+                    .backgroundColor(Color.Transparent).fontColor(this.colors.chat.action)
+                    .onClick((): void => { this.mediaExpanded = !this.mediaExpanded; })
+                }
+              }
+            }
+          }
+            .width('100%')
+            .alignItems(HorizontalAlign.End)
+            .padding({ left: 14, right: 14, top: 8, bottom: 11 })
+        }
+      }.width('100%').alignItems(HorizontalAlign.End)
+    } else {
     Column({ space: this.showPreview ? 2 : 8 }) {
       if (this.row.role === 'assistant' && this.row.live && this.showWaiting && !chatAnswerStarted(this.row)) {
         XopcChatStepsView({ row: this.row,
@@ -278,6 +369,7 @@ export struct XopcChatMessageContent {
           onNavigate: this.onNavigate, onFillDraft: this.onFillDraft })
       }
     }.width('100%').alignItems(this.row.role === 'user' ? HorizontalAlign.End : HorizontalAlign.Start)
+    }
   }
 }
 

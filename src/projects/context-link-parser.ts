@@ -14,8 +14,39 @@ export interface ParsedExternalLink {
 }
 
 const TRACKING_PARAM_PREFIXES = ['utm_', 'fbclid', 'gclid', 'mc_cid', 'mc_eid', 'ref_src', 'spm'];
-const NOISE_EXTENSIONS = /\.(?:png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|css|js|map|mp4|webm|mp3|wav)$/i;
+const NOISE_EXTENSIONS = /\.(?:png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|css|js|mjs|cjs|map|mp4|webm|mp3|wav|json|xml|xsd|dtd|wasm|zip|tar|gz|tgz)$/i;
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1', '[::1]']);
+const PLACEHOLDER_HOSTS = new Set([
+  'example.com',
+  'example.org',
+  'example.net',
+  'test.com',
+  'foo.com',
+  'bar.com',
+  'your-domain.com',
+  'yourdomain.com',
+  'domain.com',
+  'my-app.com',
+]);
+const NOISE_HOSTS = new Set([
+  'w3.org',
+  'schemas.openxmlformats.org',
+  'json-schema.org',
+  'img.shields.io',
+  'shields.io',
+  'badges.gitter.im',
+  'fonts.googleapis.com',
+  'fonts.gstatic.com',
+  'cdn.jsdelivr.net',
+  'unpkg.com',
+  'cdnjs.cloudflare.com',
+  'avatars.githubusercontent.com',
+  'user-images.githubusercontent.com',
+  'private-user-images.githubusercontent.com',
+]);
+const PRIVATE_IPV4_RE = /^(?:10\.\d+\.\d+\.\d+|127\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+)$/;
+const TEMPLATE_URL_RE = /(?:\{[^}]*\}|%7b[^%]*%7d|<[^>]+>|\$\{[^}]+\})/i;
+const NOISE_LINE_RE = /^\s*(?:at\s+\S+\s+\(|(?:curl|wget|httpie)\s+|(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+https?:\/\/|(?:Error|TypeError|FetchError|AxiosError|HTTPError|RequestError)\b)/i;
 
 const MARKDOWN_LINK_RE = /\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)<>]+)\)/g;
 const RAW_URL_RE = /https?:\/\/[^\s<>()[\]"'`]+/g;
@@ -372,15 +403,23 @@ export function parseExternalLink(rawUrl: string, markdownLabel?: string): Parse
   };
 }
 
+function isNoisyHost(host: string): boolean {
+  if (LOCAL_HOSTS.has(host) || PLACEHOLDER_HOSTS.has(host) || NOISE_HOSTS.has(host)) return true;
+  if (PRIVATE_IPV4_RE.test(host)) return true;
+  if (host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.localhost') || host.endsWith('.example')) return true;
+  return false;
+}
+
 function shouldSkipAutoExtractedUrl(parsed: ParsedExternalLink): boolean {
   try {
     const url = new URL(parsed.url);
     const host = cleanHostname(url.hostname);
-    if (LOCAL_HOSTS.has(host)) return true;
+    if (!host || !host.includes('.') || isNoisyHost(host)) return true;
     if (NOISE_EXTENSIONS.test(url.pathname)) return true;
+    if (TEMPLATE_URL_RE.test(parsed.url)) return true;
     // Skip bare domain homepages with no path when auto-extracting generic web links unless it's a known provider.
     if (parsed.provider === 'web' && (url.pathname === '/' || url.pathname === '') && !url.search && !url.hash) {
-      return false;
+      return true;
     }
     return false;
   } catch {
@@ -388,8 +427,13 @@ function shouldSkipAutoExtractedUrl(parsed: ParsedExternalLink): boolean {
   }
 }
 
-function stripFencedCodeBlocks(text: string): string {
-  return text.replace(/```[\s\S]*?```/g, ' ');
+function stripCodeAndNoiseLines(text: string): string {
+  const withoutFenced = text.replace(/```[\s\S]*?```/g, '\n');
+  const withoutInlineCode = withoutFenced.replace(/`[^`\n]+`/g, ' ');
+  return withoutInlineCode
+    .split('\n')
+    .filter((line) => !NOISE_LINE_RE.test(line))
+    .join('\n');
 }
 
 export interface ExtractMessageInput {
@@ -403,6 +447,7 @@ export interface ExtractMessageInput {
 export function extractExternalLinksFromMessages(
   messages: readonly ExtractMessageInput[],
   limit = 20,
+  excludedUrls?: ReadonlySet<string>,
 ): SessionContextItem[] {
   const seen = new Map<string, SessionContextItem>();
   // Iterate newest first so the most recent mention wins on recency, while upgrading title if an earlier/later mention has a better label.
@@ -410,7 +455,7 @@ export function extractExternalLinksFromMessages(
 
   for (const msg of ordered) {
     if (!msg.text || !msg.text.includes('http')) continue;
-    const cleanedText = stripFencedCodeBlocks(msg.text);
+    const cleanedText = stripCodeAndNoiseLines(msg.text);
     const markdownLabels = new Map<string, string>();
 
     for (const match of cleanedText.matchAll(MARKDOWN_LINK_RE)) {
@@ -426,6 +471,7 @@ export function extractExternalLinksFromMessages(
       if (!rawUrl) continue;
       const parsed = parseExternalLink(rawUrl, markdownLabels.get(rawUrl));
       if (!parsed || shouldSkipAutoExtractedUrl(parsed)) continue;
+      if (excludedUrls?.has(parsed.normalizedUrl)) continue;
 
       const existing = seen.get(parsed.normalizedUrl);
       if (existing) {

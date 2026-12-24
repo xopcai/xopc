@@ -1141,7 +1141,7 @@
     {"name":"side_chat_manage_all","value":"All temporary chats"},
     {"name":"side_chat_group_current","value":"Current conversation"},
     {"name":"side_chat_group_other","value":"Other chats"},
-    {"name":"side_chat_quota_reached_hint","value":"You already have 5 temporary side chats. Delete one to create a new one."},
+    {"name":"side_chat_quota_reached_hint","value":"You already have 100 temporary side chats. Delete one to create a new one."},
     {"name":"side_chat_clear_idle","value":"Clear all idle side chats"},
     {"name":"side_chat_delete_action","value":"Delete side chat"},
     {"name":"side_chat_delete_confirm_title","value":"Delete this side chat?"},

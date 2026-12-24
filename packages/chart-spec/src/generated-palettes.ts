@@ -17,18 +17,18 @@ export const GENERATED_CHART_PALETTES: Record<
 > = {
   "default": {
     "light": {
-      "foreground": "#111827",
-      "muted": "#475569",
-      "border": "#DCE2EC",
+      "foreground": "#141518",
+      "muted": "#52555E",
+      "border": "#E5E6EA",
       "background": "#FFFFFF",
-      "accent": "#3868EA"
+      "accent": "#2C5FE8"
     },
     "dark": {
-      "foreground": "#F4F6F8",
-      "muted": "#B8BEC8",
-      "border": "#323844",
-      "background": "#1B1F26",
-      "accent": "#769AFF"
+      "foreground": "#F3F4F6",
+      "muted": "#A8ACB6",
+      "border": "#2F3239",
+      "background": "#1C1D22",
+      "accent": "#749AFF"
     }
   },
   "porcelain": {

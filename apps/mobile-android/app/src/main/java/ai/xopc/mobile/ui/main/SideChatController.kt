@@ -27,7 +27,7 @@ import kotlinx.coroutines.withContext
 
 data class SideChatUiState(
   val items: List<SideChatView> = emptyList(),
-  val limit: Int = 5,
+  val limit: Int = 100,
   val openId: String? = null,
   val sheetOpen: Boolean = false,
   val quotaSheetOpen: Boolean = false,

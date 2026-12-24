@@ -274,6 +274,55 @@ describe('session context summary', () => {
     expect(restricted?.contextItems).toBeUndefined();
   });
 
+  it('dismisses extracted links via route and allows manually re-adding them', async () => {
+    appendTranscriptEntry(conversationId, {
+      role: 'user',
+      content: '看看 https://acme.slack.com/archives/C999/p173000002 和 https://github.com/acme/app/pull/55',
+      timestamp: 3000,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      setGatewayPrincipal(c, { kind: 'device', principalId: 'device', scopes: ['gateway.admin'] });
+      await next();
+    });
+    app.use('*', gatewayScopes());
+    registerSessionsRoutes(app, { service: { isGatewayReady: () => true, currentConfig: config } as GatewayService });
+
+    const before = await getSessionContextSummary(config, conversationId, owner);
+    expect(before?.contextItems?.map((i) => i.target)).toEqual([
+      'https://acme.slack.com/archives/C999/p173000002',
+      'https://github.com/acme/app/pull/55',
+    ]);
+
+    const dismissRes = await app.request(`/api/sessions/${encodeURIComponent(conversationId)}/context-items/dismiss`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'link', target: 'https://acme.slack.com/archives/C999/p173000002' }),
+    });
+    expect(dismissRes.status).toBe(200);
+    expect((await dismissRes.json()).dismissed).toBe(true);
+
+    const afterDismiss = await getSessionContextSummary(config, conversationId, owner);
+    expect(afterDismiss?.contextItems?.map((i) => i.target)).toEqual([
+      'https://github.com/acme/app/pull/55',
+    ]);
+
+    // Manually re-adding the link via POST restores it.
+    const addRes = await app.request(`/api/sessions/${encodeURIComponent(conversationId)}/context-items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'link',
+        target: 'https://acme.slack.com/archives/C999/p173000002',
+        title: '发布讨论串',
+      }),
+    });
+    expect(addRes.status).toBe(201);
+    const afterReAdd = await getSessionContextSummary(config, conversationId, owner);
+    expect(afterReAdd?.contextItems?.some((i) => i.target === 'https://acme.slack.com/archives/C999/p173000002' && i.title === '发布讨论串')).toBe(true);
+  });
+
   it('exposes git origin remote as a clickable repoUrl when configured', async () => {
     git('init', '--initial-branch=dev');
     git('remote', 'add', 'origin', 'git@github.com:acme/today-cloud.git');

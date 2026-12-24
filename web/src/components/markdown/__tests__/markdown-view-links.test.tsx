@@ -29,6 +29,7 @@ function renderMarkdown(
   content = '[Example](https://example.com)',
   onWorkspaceFileOpen?: (target: WorkspaceFileLinkTarget) => void,
   initialEntry = '/',
+  onWorkspaceFileOpenExternal?: (target: WorkspaceFileLinkTarget) => void,
 ): HTMLDivElement {
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -36,7 +37,11 @@ function renderMarkdown(
   act(() => {
     root.render(
       <MemoryRouter initialEntries={[initialEntry]}>
-        <MarkdownView content={content} onWorkspaceFileOpen={onWorkspaceFileOpen} />
+        <MarkdownView
+          content={content}
+          onWorkspaceFileOpen={onWorkspaceFileOpen}
+          onWorkspaceFileOpenExternal={onWorkspaceFileOpenExternal}
+        />
         <LocationProbe />
       </MemoryRouter>,
     );
@@ -237,6 +242,40 @@ describe('MarkdownView links', () => {
     act(() => anchor?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
     expect(onOpen).toHaveBeenCalledWith({
       path: 'ai-news-brief-2026-10-07.md',
+      kind: 'workspace-relative',
+      line: undefined,
+    });
+  });
+
+  it('opens workspace file links in the default app on Cmd+Click in macOS Electron', () => {
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: { platform: 'darwin', shell: {} },
+    });
+    const onOpen = vi.fn();
+    const onOpenExternal = vi.fn();
+    const container = renderMarkdown(
+      '完整文件：[summary.html](xopc://workspace/file?path=summary.html)',
+      onOpen,
+      '/',
+      onOpenExternal,
+    );
+    const anchor = container.querySelector('a')!;
+
+    const modEvent = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
+    act(() => anchor.dispatchEvent(modEvent));
+    expect(modEvent.defaultPrevented).toBe(true);
+    expect(onOpenExternal).toHaveBeenCalledWith({
+      path: 'summary.html',
+      kind: 'workspace-relative',
+      line: undefined,
+    });
+    expect(onOpen).not.toHaveBeenCalled();
+
+    const plainEvent = new MouseEvent('click', { bubbles: true, cancelable: true });
+    act(() => anchor.dispatchEvent(plainEvent));
+    expect(onOpen).toHaveBeenCalledWith({
+      path: 'summary.html',
       kind: 'workspace-relative',
       line: undefined,
     });

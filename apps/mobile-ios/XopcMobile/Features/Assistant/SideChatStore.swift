@@ -7,7 +7,7 @@ final class SideChatStore {
     static let shared = SideChatStore()
 
     var items: [SideChatView] = []
-    var limit = 5
+    var limit = 100
     var openID: String?
     var sheetPresented = false
     var quotaSheetPresented = false

@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  sideChatAgentId: 'main',
   getSideChatMessages: vi.fn(async () => [] as unknown[]),
   sendSideChatInput: vi.fn(async () => ({ runId: 'run-1', delivery: 'next' as const })),
   fetchChatAgents: vi.fn(async () => ({
@@ -13,6 +14,22 @@ const mocks = vi.hoisted(() => ({
     items: [
       { id: 'main', name: 'Main' },
       { id: 'coder', name: 'Coder' },
+      { id: 'agy-1', name: 'Antigravity', execution: 'agy' as const },
+    ],
+  })),
+  externalRuntimeCommands: [
+    { name: 'dingtalk-doc', description: 'DingTalk docs workflow', source: 'command' as const },
+    { name: 'review-agent', description: 'Review diff skill', source: 'skill' as const },
+  ],
+  fetchAgentRuntimeModelsCached: vi.fn(async () => ({
+    runtimeKind: 'agy' as const,
+    runtimeLabel: 'Antigravity',
+    status: 'ready' as const,
+    defaultModel: 'gemini-4-neon',
+    models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', provider: 'agy' }],
+    commands: [
+      { name: 'dingtalk-doc', description: 'DingTalk docs workflow', source: 'command' as const },
+      { name: 'review-agent', description: 'Review diff skill', source: 'skill' as const },
     ],
   })),
   fetchCommandsCached: vi.fn(async () => [
@@ -66,19 +83,31 @@ vi.mock('@/features/side-chat/side-chat-api', () => ({
       selections: [],
       contentHash: 'hash',
     },
-    config: { agentId: 'main', modelRef: 'openai/test', thinkingLevel: 'medium' },
+    config: { agentId: mocks.sideChatAgentId, modelRef: 'openai/test', thinkingLevel: 'medium' },
   })),
   getSideChatMessages: mocks.getSideChatMessages,
   heartbeatSideChat: vi.fn(),
+  pauseSideChatQueue: vi.fn(),
   promoteSideChat: vi.fn(),
+  removeSideChatFollowUp: vi.fn(),
+  resumeSideChatQueue: vi.fn(),
+  sendSideChatFollowUp: vi.fn(),
+  steerSideChatFollowUp: vi.fn(),
   extendSideChat: vi.fn(),
   getSideChatClientInstanceId: () => 'tab-1',
   sendSideChatInput: mocks.sendSideChatInput,
   updateSideChatConfig: vi.fn(),
+  updateSideChatFollowUp: vi.fn(),
 }));
 
 vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({
   fetchChatAgents: mocks.fetchChatAgents,
+}));
+
+vi.mock('@/features/chat/api/registry-api', () => ({
+  fetchAgentRuntimeModelsCached: mocks.fetchAgentRuntimeModelsCached,
+  getCachedExternalRuntimeCommandsSync: (agentId: string) => (agentId === 'agy-1' ? mocks.externalRuntimeCommands : undefined),
+  subscribeExternalRuntimeModels: () => () => {},
 }));
 
 vi.mock('@/features/chat/palette/command-palette-api', () => ({
@@ -115,7 +144,9 @@ vi.mock('@/features/gateway/gateway-realtime', () => ({
 }));
 
 vi.mock('@/features/chat/messages/message-list', () => ({
-  MessageList: () => <div data-testid="message-thread" />,
+  MessageList: ({ externalAgentId }: { externalAgentId?: string }) => (
+    <div data-testid="message-thread" data-external-agent-id={externalAgentId ?? ''} />
+  ),
 }));
 
 import { useSideChatStore } from '@/stores/side-chat-store';
@@ -128,6 +159,7 @@ describe('SideChatConversation @file and skill pickers', () => {
   beforeEach(() => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.clearAllMocks();
+    mocks.sideChatAgentId = 'main';
     mocks.getSideChatMessages.mockResolvedValue([]);
     vi.stubGlobal('ResizeObserver', class {
       disconnect() {}
@@ -147,12 +179,13 @@ describe('SideChatConversation @file and skill pickers', () => {
     vi.unstubAllGlobals();
   });
 
-  async function renderConversation() {
+  async function renderConversation(token?: string) {
     await act(async () => {
       root.render(
         <MemoryRouter initialEntries={['/chat/parent-conv']}>
           <SideChatConversation
             sideChatId="side-1"
+            token={token}
             onRunIdChange={() => {}}
             parentConversationId="parent-conv"
           />
@@ -246,5 +279,39 @@ describe('SideChatConversation @file and skill pickers', () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     });
     expect(mocks.sendSideChatInput).toHaveBeenCalledWith('side-1', '@file:"docs/Meeting Notes.md"', []);
+  });
+
+  it('supports external agent skill selection via / and @ consistently with main chat, rendering external skill pills', async () => {
+    mocks.sideChatAgentId = 'agy-1';
+    mocks.getSideChatMessages.mockResolvedValue([
+      { role: 'user', content: [{ type: 'text', text: '/dingtalk-doc existing' }] },
+    ]);
+    await renderConversation('tok-ext');
+
+    // MessageList receives externalAgentId so sent messages render external pills.
+    expect(container.querySelector('[data-testid="message-thread"]')?.getAttribute('data-external-agent-id')).toBe('agy-1');
+
+    const input = container.querySelector<HTMLDivElement>('[role="textbox"]')!;
+    // Typing `/` mid-sentence surfaces external runtime skills (including source="command" from Antigravity/Claude).
+    await typeAndSetCaret(input, '帮我 /ding');
+
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[role="listbox"]')?.textContent).toContain('dingtalk-doc');
+    });
+    expect(document.body.querySelector('[role="listbox"]')?.textContent).not.toContain('code-review');
+    expect(document.body.querySelector('[role="listbox"]')?.textContent).not.toContain('New session');
+
+    // Selecting inserts leading `/<name> ` and renders it as an external skill pill.
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(mocks.sendSideChatInput).not.toHaveBeenCalled();
+    expect(input.querySelector('[data-external-skill="dingtalk-doc"]')).not.toBeNull();
+
+    // Pressing Enter submits the leading external skill prompt.
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(mocks.sendSideChatInput).toHaveBeenCalledWith('side-1', '/dingtalk-doc 帮我', []);
   });
 });

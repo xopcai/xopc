@@ -2,7 +2,7 @@
   "color": [
     {
       "name": "surface",
-      "value": "#F2F4F7"
+      "value": "#F5F5F7"
     },
     {
       "name": "panel",
@@ -10,19 +10,19 @@
     },
     {
       "name": "foreground",
-      "value": "#111827"
+      "value": "#141518"
     },
     {
       "name": "secondary",
-      "value": "#475569"
+      "value": "#52555E"
     },
     {
       "name": "tertiary",
-      "value": "#526074"
+      "value": "#5D616B"
     },
     {
       "name": "accent",
-      "value": "#3868EA"
+      "value": "#2C5FE8"
     },
     {
       "name": "danger",
@@ -30,23 +30,23 @@
     },
     {
       "name": "grouped",
-      "value": "#F7F9FC"
+      "value": "#F9F9FB"
     },
     {
       "name": "input",
-      "value": "#E0E6EF"
+      "value": "#E4E5E9"
     },
     {
       "name": "border_subtle",
-      "value": "#ECEFF4"
+      "value": "#EFEFF1"
     },
     {
       "name": "accent_soft",
-      "value": "#F2F7FF"
+      "value": "#F0F5FF"
     },
     {
       "name": "theme_default_surface_light",
-      "value": "#F2F4F7"
+      "value": "#F5F5F7"
     },
     {
       "name": "theme_default_panel_light",
@@ -54,23 +54,23 @@
     },
     {
       "name": "theme_default_foreground_light",
-      "value": "#111827"
+      "value": "#141518"
     },
     {
       "name": "theme_default_secondary_light",
-      "value": "#475569"
+      "value": "#52555E"
     },
     {
       "name": "theme_default_tertiary_light",
-      "value": "#526074"
+      "value": "#5D616B"
     },
     {
       "name": "theme_default_accent_light",
-      "value": "#3868EA"
+      "value": "#2C5FE8"
     },
     {
       "name": "theme_default_accent_fg_light",
-      "value": "#2256D4"
+      "value": "#1F4FD1"
     },
     {
       "name": "theme_default_on_accent_light",
@@ -82,55 +82,55 @@
     },
     {
       "name": "theme_default_grouped_light",
-      "value": "#F7F9FC"
+      "value": "#F9F9FB"
     },
     {
       "name": "theme_default_input_light",
-      "value": "#E0E6EF"
+      "value": "#E4E5E9"
     },
     {
       "name": "theme_default_border_light",
-      "value": "#DCE2EC"
+      "value": "#E5E6EA"
     },
     {
       "name": "theme_default_accent_soft_light",
-      "value": "#F2F7FF"
+      "value": "#F0F5FF"
     },
     {
       "name": "theme_default_active_light",
-      "value": "#DCE3EE"
+      "value": "#E7E8EC"
     },
     {
       "name": "theme_default_surface_dark",
-      "value": "#14171C"
+      "value": "#141518"
     },
     {
       "name": "theme_default_panel_dark",
-      "value": "#1B1F26"
+      "value": "#1C1D22"
     },
     {
       "name": "theme_default_foreground_dark",
-      "value": "#F4F6F8"
+      "value": "#F3F4F6"
     },
     {
       "name": "theme_default_secondary_dark",
-      "value": "#B8BEC8"
+      "value": "#A8ACB6"
     },
     {
       "name": "theme_default_tertiary_dark",
-      "value": "#9099A8"
+      "value": "#8F94A0"
     },
     {
       "name": "theme_default_accent_dark",
-      "value": "#769AFF"
+      "value": "#749AFF"
     },
     {
       "name": "theme_default_accent_fg_dark",
-      "value": "#B0C4FF"
+      "value": "#AEC4FF"
     },
     {
       "name": "theme_default_on_accent_dark",
-      "value": "#0E1320"
+      "value": "#0D1220"
     },
     {
       "name": "theme_default_danger_dark",
@@ -138,23 +138,23 @@
     },
     {
       "name": "theme_default_grouped_dark",
-      "value": "#171B21"
+      "value": "#17181C"
     },
     {
       "name": "theme_default_input_dark",
-      "value": "#242933"
+      "value": "#272930"
     },
     {
       "name": "theme_default_border_dark",
-      "value": "#323844"
+      "value": "#2F3239"
     },
     {
       "name": "theme_default_accent_soft_dark",
-      "value": "#1E2A48"
+      "value": "#1C2844"
     },
     {
       "name": "theme_default_active_dark",
-      "value": "#323B4A"
+      "value": "#2F323A"
     },
     {
       "name": "theme_porcelain_surface_light",
@@ -530,7 +530,7 @@
     },
     {
       "name": "chat_default_bubble_light",
-      "value": "#D3E0F2"
+      "value": "#ECEEF2"
     },
     {
       "name": "chat_default_assistant_light",
@@ -542,27 +542,27 @@
     },
     {
       "name": "chat_default_action_light",
-      "value": "#2256D4"
+      "value": "#1F4FD1"
     },
     {
       "name": "chat_default_card_dark",
-      "value": "#222730"
+      "value": "#202228"
     },
     {
       "name": "chat_default_bubble_dark",
-      "value": "#2A364B"
+      "value": "#2D323E"
     },
     {
       "name": "chat_default_assistant_dark",
-      "value": "#242933"
+      "value": "#22242A"
     },
     {
       "name": "chat_default_reaction_dark",
-      "value": "#384660"
+      "value": "#3B4252"
     },
     {
       "name": "chat_default_action_dark",
-      "value": "#B0C4FF"
+      "value": "#AEC4FF"
     },
     {
       "name": "chat_porcelain_card_light",
@@ -686,7 +686,7 @@
     },
     {
       "name": "theme_on_accent_ink",
-      "value": "#0E1320"
+      "value": "#0D1220"
     },
     {
       "name": "theme_scrim_light",

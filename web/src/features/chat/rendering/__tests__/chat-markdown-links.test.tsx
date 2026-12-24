@@ -32,6 +32,7 @@ function renderMarkdown(
   content = '[Example](https://example.com)',
   onWorkspaceFileOpen?: (target: WorkspaceFileLinkTarget) => void,
   initialEntry = '/',
+  onWorkspaceFileOpenExternal?: (target: WorkspaceFileLinkTarget) => void,
 ): HTMLDivElement {
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -39,7 +40,13 @@ function renderMarkdown(
   act(() => {
     root.render(
       <MemoryRouter initialEntries={[initialEntry]}>
-        <AutomationRunLinkContext.Provider value={new Map([['bound-task', 'original-run']])}><MarkdownView content={content} onWorkspaceFileOpen={onWorkspaceFileOpen} /></AutomationRunLinkContext.Provider>
+        <AutomationRunLinkContext.Provider value={new Map([['bound-task', 'original-run']])}>
+          <MarkdownView
+            content={content}
+            onWorkspaceFileOpen={onWorkspaceFileOpen}
+            onWorkspaceFileOpenExternal={onWorkspaceFileOpenExternal}
+          />
+        </AutomationRunLinkContext.Provider>
         <LocationProbe />
       </MemoryRouter>,
     );
@@ -330,6 +337,94 @@ describe('chat Markdown links', () => {
     act(() => container.querySelector('a')?.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true})));
     expect(openFile).not.toHaveBeenCalled();
     expect(container.querySelector('[data-location]')?.textContent).toBe('/chat/c1?note=report.md');
+  });
+
+  it('opens workspace file links in the default app on Cmd+Click in macOS Electron while keeping normal click in-app', () => {
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: { platform: 'darwin', shell: {} },
+    });
+    const openFile = vi.fn();
+    const openFileExternal = vi.fn();
+    const container = renderMarkdown(
+      '[2026-12-24-hotfix-v0-0-142-summary.html](xopc://workspace/file?path=2026-12-24-hotfix-v0-0-142-summary.html)',
+      openFile,
+      '/',
+      openFileExternal,
+    );
+    const anchor = container.querySelector('a')!;
+
+    const modEvent = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
+    act(() => anchor.dispatchEvent(modEvent));
+    expect(modEvent.defaultPrevented).toBe(true);
+    expect(openFileExternal).toHaveBeenCalledWith({
+      path: '2026-12-24-hotfix-v0-0-142-summary.html',
+      kind: 'workspace-relative',
+      line: undefined,
+    });
+    expect(openFile).not.toHaveBeenCalled();
+
+    const plainEvent = new MouseEvent('click', { bubbles: true, cancelable: true });
+    act(() => anchor.dispatchEvent(plainEvent));
+    expect(plainEvent.defaultPrevented).toBe(true);
+    expect(openFile).toHaveBeenCalledWith({
+      path: '2026-12-24-hotfix-v0-0-142-summary.html',
+      kind: 'workspace-relative',
+      line: undefined,
+    });
+  });
+
+  it('opens workspace file links in the default app on Ctrl+Click in Windows Electron', () => {
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: { platform: 'win32', shell: {} },
+    });
+    const openFile = vi.fn();
+    const openFileExternal = vi.fn();
+    const container = renderMarkdown(
+      '[report.html](xopc://workspace/file?path=report.html)',
+      openFile,
+      '/',
+      openFileExternal,
+    );
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
+    act(() => container.querySelector('a')?.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+    expect(openFileExternal).toHaveBeenCalledWith({
+      path: 'report.html',
+      kind: 'workspace-relative',
+      line: undefined,
+    });
+    expect(openFile).not.toHaveBeenCalled();
+  });
+
+  it('does not invoke default-app workspace open on Cmd+Click outside Electron', () => {
+    const openFile = vi.fn();
+    const openFileExternal = vi.fn();
+    const container = renderMarkdown(
+      '[report.html](xopc://workspace/file?path=report.html)',
+      openFile,
+      '/',
+      openFileExternal,
+    );
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
+    act(() => container.querySelector('a')?.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(false);
+    expect(openFileExternal).not.toHaveBeenCalled();
+    expect(openFile).not.toHaveBeenCalled();
+  });
+
+  it('opens external HTTP links via Electron shell on Cmd+Click', async () => {
+    const openExternalUrl = vi.fn(async () => ({ ok: true as const }));
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: { platform: 'darwin', shell: { openExternalUrl } },
+    });
+    const container = renderMarkdown('[Deploy](https://example.com/deploy)');
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
+    act(() => container.querySelector('a')?.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith('https://example.com/deploy'));
   });
 
 });

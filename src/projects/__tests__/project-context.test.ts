@@ -92,6 +92,35 @@ describe('context link parser', () => {
     });
   });
 
+  it('filters inline code, error/curl lines, bare homepages, placeholder/noise hosts, and excluded URLs', () => {
+    const links = extractExternalLinksFromMessages(
+      [
+        {
+          id: 'm1',
+          role: 'assistant',
+          createdAt: 300,
+          text: [
+            'Inline code `https://docs.real-site.dev/guide/auth` should be skipped.',
+            'curl https://api.real-site.dev/v1/health',
+            'at fetchUser (https://cdn.real-site.dev/app/bundle.ts:12:4)',
+            'Error: failed fetching https://api.real-site.dev/v1/fail',
+            'See https://example.com/docs/intro and https://docs.real-site.dev/ (bare homepage)',
+            'Template https://api.real-site.dev/users/{id} and private http://192.168.1.10/status',
+            'Badge https://img.shields.io/badge/build-passing-green and schema https://json-schema.org/draft/2020-12/schema',
+            'Keep https://github.com/acme/app/pull/99 and https://docs.real-site.dev/guide/oauth and https://acme.feishu.cn/docx/doxcn999',
+          ].join('\n'),
+        },
+      ],
+      20,
+      new Set(['https://acme.feishu.cn/docx/doxcn999']),
+    );
+
+    expect(links.map((item) => item.target)).toEqual([
+      'https://github.com/acme/app/pull/99',
+      'https://docs.real-site.dev/guide/oauth',
+    ]);
+  });
+
   it('parses SSH and HTTPS git remotes into safe repository URLs', () => {
     expect(parseGitRemoteToHttpsUrl('git@github.com:acme/today-cloud.git')).toBe('https://github.com/acme/today-cloud');
     expect(parseGitRemoteToHttpsUrl('https://gitlab.com/acme/today-cloud.git')).toBe('https://gitlab.com/acme/today-cloud');

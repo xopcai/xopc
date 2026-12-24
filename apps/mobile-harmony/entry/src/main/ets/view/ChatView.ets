@@ -91,7 +91,8 @@ import { seedChatMediaCache } from '../service/chatMedia';
 import { advanceAssistantAudio, latestAssistantAudio, XopcAssistantAudioState } from '../common/assistantAudioAutoplay';
 import { assistantAudioAutoplay } from '../service/assistantAudioAutoplay';
 import { chatMessageNeedsPreview, chatMessagePreviewEligible, latestChatMessageId } from '../common/chatMessagePreview';
-import { CHAT_MESSAGE_MAX_WIDTH, chatPlainAssistantBubbleText, chatTextBubbleWidth, chatUserReplyBubbleWidth } from '../common/chatBubbleLayout';
+import { CHAT_MESSAGE_MAX_WIDTH, chatPlainAssistantBubbleText, chatTextBubbleWidth, chatUserPhotoBubbleWidth, chatUserReplyBubbleWidth } from '../common/chatBubbleLayout';
+import { filePreviewKind } from '../common/filePreview';
 import { CHAT_MESSAGE_TAP_SLOP_VP, CHAT_SIDEBAR_PAN_DISTANCE_VP, CHAT_SIDEBAR_PAN_TAG,
   canStartChatSidebarPan } from '../common/chatSidebarGesture';
 import {
@@ -1287,14 +1288,29 @@ export struct XopcChatView {
     return !row.text && !row.replyTo && this.userVoiceMessage(row);
   }
 
+  private userImageCount(row: XopcChatRow): number {
+    return (row.media || []).filter((file: XopcHistoryMedia): boolean => filePreviewKind(file.name, file.mimeType) === 'image').length;
+  }
+
+  private userHasImages(row: XopcChatRow): boolean {
+    return this.userImageCount(row) > 0;
+  }
+
+  private userImageOnly(row: XopcChatRow): boolean {
+    const media = row.media || [];
+    const imageCount = this.userImageCount(row);
+    return imageCount > 0 && imageCount === media.length && !row.text && !row.replyTo && !(row.refs?.length || 0);
+  }
+
   private userBubbleWidth(row: XopcChatRow): string {
     if (this.userVoiceOnly(row)) return '132vp';
     const displayText = capabilityText(row.text, this.skillLabels).text;
+    const imageCount = this.userImageCount(row);
+    if (imageCount > 0) return chatUserPhotoBubbleWidth(displayText, imageCount, this.userImageOnly(row));
     const payloadCount = (row.media?.length || 0) + (row.refs?.length || 0);
     if (row.replyTo) return chatUserReplyBubbleWidth(displayText, payloadCount);
     if (this.userVoiceMessage(row)) return chatTextBubbleWidth(displayText, 180);
     if (payloadCount > 1) return chatTextBubbleWidth(displayText, 264);
-    if (row.media?.length === 1 && row.media[0].mimeType.startsWith('image/')) return chatTextBubbleWidth(displayText, 148);
     if (payloadCount === 1) return chatTextBubbleWidth(displayText, 220);
     return chatTextBubbleWidth(displayText, 44);
   }
@@ -2739,9 +2755,11 @@ export struct XopcChatView {
                     reasoning: this.context.config?.activityDetail?.effective || 'on', onNavigate: (route: XopcMobileRoute): void => { this.navigateChatRoute(route); },
                     onFillDraft: (text: string): void => { this.fillProductDraft(text); } })
                   }.id('chat-user-bubble-' + item.item.id).width('100%')
-                  .padding(this.userVoiceOnly(item.item) ? { left: 4, right: 4, top: 0, bottom: 0 }
+                  .padding(this.userHasImages(item.item) ? 0
+                    : this.userVoiceOnly(item.item) ? { left: 4, right: 4, top: 0, bottom: 0 }
                     : { left: 14, right: 14, top: 11, bottom: 11 }).alignItems(HorizontalAlign.Start)
-                  .borderRadius(this.colors.corner(18)).backgroundColor(this.colors.chat.bubble)
+                  .borderRadius(this.colors.corner(18))
+                  .backgroundColor(this.userImageOnly(item.item) ? Color.Transparent : this.colors.chat.bubble)
                   .overlay(this.messageHighlightOverlay(item.item.id, 18))
                   .onClick((): void => {
                     if (chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages)

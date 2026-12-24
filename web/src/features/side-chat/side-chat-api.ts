@@ -79,8 +79,11 @@ export interface SendSideChatInputOptions {
 }
 
 export interface SendSideChatInputResult {
-  runId: string;
+  runId?: string;
   delivery: 'next' | 'steer';
+  queued?: boolean;
+  inputId?: string;
+  sideChat?: SideChatView;
 }
 
 export async function sendSideChatInput(
@@ -89,7 +92,15 @@ export async function sendSideChatInput(
   attachments?: WireAttachment[],
   options?: SendSideChatInputOptions,
 ): Promise<SendSideChatInputResult> {
-  const response = await fetchJson<{ payload: { runId: string; delivery?: 'next' | 'steer' } }>(
+  const response = await fetchJson<{
+    payload: {
+      runId?: string;
+      delivery?: 'next' | 'steer';
+      queued?: boolean;
+      inputId?: string;
+      sideChat?: SideChatView;
+    };
+  }>(
     apiUrl(`/api/side-chats/${id}/inputs`),
     {
       method: 'POST',
@@ -105,7 +116,112 @@ export async function sendSideChatInput(
   return {
     runId: response.payload.runId,
     delivery: response.payload.delivery ?? 'next',
+    ...(response.payload.queued !== undefined ? { queued: response.payload.queued } : {}),
+    ...(response.payload.inputId ? { inputId: response.payload.inputId } : {}),
+    ...(response.payload.sideChat ? { sideChat: response.payload.sideChat } : {}),
   };
+}
+
+export async function updateSideChatFollowUp(
+  id: string,
+  inputId: string,
+  patch: { version?: number; content?: string; attachments?: WireAttachment[]; position?: number },
+): Promise<SideChatView> {
+  const response = await fetchJson<{ sideChat: SideChatView }>(
+    apiUrl(`/api/side-chats/${id}/inputs/${encodeURIComponent(inputId)}`),
+    {
+      method: 'PATCH',
+      headers: headers(),
+      body: JSON.stringify(patch),
+    },
+  );
+  return response.sideChat;
+}
+
+export async function removeSideChatFollowUp(
+  id: string,
+  inputId: string,
+  version?: number,
+): Promise<SideChatView> {
+  const query = version !== undefined ? `?version=${encodeURIComponent(String(version))}` : '';
+  const response = await fetchJson<{ sideChat: SideChatView }>(
+    apiUrl(`/api/side-chats/${id}/inputs/${encodeURIComponent(inputId)}${query}`),
+    {
+      method: 'DELETE',
+      headers: headers(),
+    },
+  );
+  return response.sideChat;
+}
+
+export async function steerSideChatFollowUp(
+  id: string,
+  inputId: string,
+  version?: number,
+): Promise<{ runId: string; delivery: 'next' | 'steer'; sideChat: SideChatView }> {
+  const response = await fetchJson<{
+    payload: { runId: string; delivery: 'next' | 'steer' };
+    sideChat: SideChatView;
+  }>(
+    apiUrl(`/api/side-chats/${id}/inputs/${encodeURIComponent(inputId)}/steer`),
+    {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify(version !== undefined ? { version } : {}),
+    },
+  );
+  return {
+    runId: response.payload.runId,
+    delivery: response.payload.delivery,
+    sideChat: response.sideChat,
+  };
+}
+
+export async function sendSideChatFollowUp(
+  id: string,
+  inputId: string,
+  version?: number,
+): Promise<{ runId: string; delivery: 'next'; sideChat: SideChatView }> {
+  const response = await fetchJson<{
+    payload: { runId: string; delivery: 'next' };
+    sideChat: SideChatView;
+  }>(
+    apiUrl(`/api/side-chats/${id}/inputs/${encodeURIComponent(inputId)}/send`),
+    {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify(version !== undefined ? { version } : {}),
+    },
+  );
+  return {
+    runId: response.payload.runId,
+    delivery: response.payload.delivery,
+    sideChat: response.sideChat,
+  };
+}
+
+export async function pauseSideChatQueue(id: string): Promise<SideChatView> {
+  const response = await fetchJson<{ sideChat: SideChatView }>(
+    apiUrl(`/api/side-chats/${id}/queue/pause`),
+    {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({}),
+    },
+  );
+  return response.sideChat;
+}
+
+export async function resumeSideChatQueue(id: string): Promise<SideChatView> {
+  const response = await fetchJson<{ sideChat: SideChatView }>(
+    apiUrl(`/api/side-chats/${id}/queue/resume`),
+    {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({}),
+    },
+  );
+  return response.sideChat;
 }
 
 export async function abortSideChat(id: string, runId?: string): Promise<void> {

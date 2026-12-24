@@ -554,4 +554,173 @@ describe('SideChatRunService', () => {
     }
   });
 
+  it('keeps leading external slash skill at offset 0 and moves side-chat context into instructions on first turn', async () => {
+    const stateDir = await mkdtemp(`${tmpdir()}/xopc-side-chat-ext-skill-`);
+    resetXopcDatabaseSingletonForTest();
+    openXopcDatabase({ path: `${stateDir}/xopc.db` });
+    const driver = getExternalAgentDriver('agy');
+    const runTurnSpy = vi.spyOn(driver, 'runTurn').mockImplementation(async (turnCtx) => {
+      turnCtx.emit({ type: 'session_bound', nativeSessionId: 'native-agy-skill', model: 'gemini-4-neon' });
+      turnCtx.emit({ type: 'text_done', itemId: 'm1', text: 'skill ran' });
+      turnCtx.emit({ type: 'turn_done', status: 'completed' });
+    });
+    try {
+      seedTestAgentCatalog({
+        agents: [
+          { id: 'main', enabled: true },
+          { id: 'agy-1', enabled: true, execution: { kind: 'agy', model: 'gemini-4-neon' } },
+        ],
+      });
+      const ctx = await setup(async () => ({ ok: true }), { getWorkspacePath: () => stateDir });
+      await ctx.manager.patchConfig(ctx.sideChat.id, 'tab-1', { agentId: 'agy-1' });
+
+      const { runId } = ctx.service.submit(ctx.sideChat.id, 'tab-1', {
+        content: '/wt-start-worktree fix this bug',
+      });
+      await vi.waitFor(() => expect(ctx.completed).toContain(`run:${runId}`));
+
+      const call = runTurnSpy.mock.calls[0]![0];
+      expect(call.content).toBe('/wt-start-worktree fix this bug');
+      expect(call.instructions).toContain('<side_chat_context>');
+      expect(call.instructions).toContain('parent');
+      await ctx.manager.disposeAll();
+    } finally {
+      runTurnSpy.mockRestore();
+      closeXopcDatabase();
+      resetXopcDatabaseSingletonForTest();
+      await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it('queues follow-up messages while active, edits/reorders them while preserving attachment data, and drains automatically on success', async () => {
+    const gates: Array<() => void> = [];
+    const seenContents: string[] = [];
+    const seenAttachments: Array<unknown[] | undefined> = [];
+    const runEphemeralTurn = vi.fn<AgentService['runEphemeralTurn']>(async (params) => {
+      seenContents.push(params.content);
+      seenAttachments.push(params.attachments);
+      await new Promise<void>((resolve) => { gates.push(resolve); });
+      return { ok: true };
+    });
+    const ctx = await setup(runEphemeralTurn);
+
+    const first = ctx.service.enqueue(ctx.sideChat.id, 'tab-1', { content: 'turn 1' });
+    expect(first.queued).toBe(false);
+    expect(first.runId).toBeTruthy();
+
+    const attachment = {
+      id: 'att-1',
+      type: 'file',
+      mimeType: 'text/plain',
+      name: 'note.txt',
+      size: 5,
+      data: 'aGVsbG8=',
+    };
+    const queuedA = ctx.service.enqueue(ctx.sideChat.id, 'tab-1', {
+      content: 'follow up A',
+      attachments: [attachment],
+    });
+    expect(queuedA.queued).toBe(true);
+    expect(queuedA.inputId).toBeTruthy();
+    // View projection strips inline data while retaining attachment metadata + id.
+    expect(queuedA.sideChat.pendingFollowUps).toHaveLength(1);
+    expect(queuedA.sideChat.pendingFollowUps?.[0]?.attachments?.[0]).toEqual({
+      id: 'att-1',
+      type: 'file',
+      mimeType: 'text/plain',
+      name: 'note.txt',
+      size: 5,
+    });
+
+    const queuedB = ctx.service.enqueue(ctx.sideChat.id, 'tab-1', { content: 'follow up B' });
+    expect(queuedB.sideChat.pendingFollowUps?.map((item) => item.content)).toEqual(['follow up A', 'follow up B']);
+
+    // Edit follow up A without resending base64 data; existing data is preserved by id.
+    const edited = ctx.service.updateFollowUp(ctx.sideChat.id, 'tab-1', queuedA.inputId!, {
+      version: 1,
+      content: 'follow up A edited',
+      attachments: [{ id: 'att-1', type: 'file', mimeType: 'text/plain', name: 'note.txt', size: 5 }],
+    });
+    expect(edited.pendingFollowUps?.[0]?.content).toBe('follow up A edited');
+    expect(edited.pendingFollowUps?.[0]?.version).toBe(2);
+
+    // Move B before A.
+    const reordered = ctx.service.updateFollowUp(ctx.sideChat.id, 'tab-1', queuedB.inputId!, {
+      version: 1,
+      position: 0,
+    });
+    expect(reordered.pendingFollowUps?.map((item) => item.content)).toEqual(['follow up B', 'follow up A edited']);
+
+    // Finish turn 1 -> B drains automatically.
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    gates[0]!();
+    await vi.waitFor(() => expect(seenContents).toEqual(['turn 1', 'follow up B']));
+    expect(ctx.manager.get(ctx.sideChat.id, 'tab-1').pendingFollowUps?.map((item) => item.content)).toEqual(['follow up A edited']);
+    expect(ctx.published.some((item) => item.topic === `side-chat:tab-1:${ctx.sideChat.id}` && item.event === 'updated')).toBe(true);
+
+    // Finish turn 2 (B) -> A drains automatically with preserved attachment base64 data.
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    gates[1]!();
+    await vi.waitFor(() => expect(seenContents).toEqual(['turn 1', 'follow up B', 'follow up A edited']));
+    expect(seenAttachments[2]).toEqual([expect.objectContaining({ id: 'att-1', data: 'aGVsbG8=' })]);
+
+    await vi.waitFor(() => expect(gates).toHaveLength(3));
+    gates[2]!();
+    await vi.waitFor(() => expect(ctx.manager.get(ctx.sideChat.id, 'tab-1').status).toBe('idle'));
+    expect(ctx.manager.get(ctx.sideChat.id, 'tab-1').pendingFollowUps).toEqual([]);
+    await ctx.manager.disposeAll();
+  });
+
+  it('pauses queued follow-ups on abort, supports sendFollowUp / resumeQueue, and steers queued follow-ups', async () => {
+    const seenContents: string[] = [];
+    let releaseRun: (() => void) | null = null;
+    const steerEphemeralTurn = vi.fn<AgentService['steerEphemeralTurn']>(async () => true);
+    const runEphemeralTurn = vi.fn<AgentService['runEphemeralTurn']>(async (params) => {
+      seenContents.push(params.content);
+      await new Promise<void>((resolve) => {
+        releaseRun = resolve;
+        params.abortSignal?.addEventListener('abort', () => resolve(), { once: true });
+      });
+      return { ok: !params.abortSignal?.aborted };
+    });
+    const ctx = await setup(runEphemeralTurn, { steerEphemeralTurn });
+
+    const first = ctx.service.enqueue(ctx.sideChat.id, 'tab-1', { content: 'initial' });
+    const q1 = ctx.service.enqueue(ctx.sideChat.id, 'tab-1', { content: 'queued 1' });
+    const q2 = ctx.service.enqueue(ctx.sideChat.id, 'tab-1', { content: 'queued 2' });
+
+    // Steer q2 directly into active run.
+    const steered = await ctx.service.steerFollowUp(ctx.sideChat.id, 'tab-1', q2.inputId!, 1);
+    expect(steered.delivery).toBe('steer');
+    expect(steered.runId).toBe(first.runId);
+    expect(steerEphemeralTurn).toHaveBeenCalledWith(expect.objectContaining({ content: 'queued 2' }));
+    expect(ctx.manager.get(ctx.sideChat.id, 'tab-1').pendingFollowUps?.map((item) => item.content)).toEqual(['queued 1']);
+
+    // Abort pauses remaining queued follow-ups instead of draining them.
+    await ctx.service.abort(ctx.sideChat.id, 'tab-1');
+    await vi.waitFor(() => expect(ctx.manager.get(ctx.sideChat.id, 'tab-1').status).toBe('idle'));
+    expect(ctx.manager.get(ctx.sideChat.id, 'tab-1').queuePaused).toBe(true);
+    expect(seenContents).toEqual(['initial']);
+
+    // Enqueue another item while paused, then send q1 explicitly while remaining stays paused.
+    const q3 = ctx.service.enqueue(ctx.sideChat.id, 'tab-1', { content: 'queued 3' });
+    expect(q3.queued).toBe(true);
+    const sent = ctx.service.sendFollowUp(ctx.sideChat.id, 'tab-1', q1.inputId!, 1);
+    expect(sent.delivery).toBe('next');
+    await vi.waitFor(() => expect(seenContents).toEqual(['initial', 'queued 1']));
+    releaseRun?.();
+    await vi.waitFor(() => expect(ctx.manager.get(ctx.sideChat.id, 'tab-1').status).toBe('idle'));
+    expect(ctx.manager.get(ctx.sideChat.id, 'tab-1').queuePaused).toBe(true);
+    expect(seenContents).toEqual(['initial', 'queued 1']);
+
+    // Resume queue drains q3.
+    const resumed = ctx.service.resumeQueue(ctx.sideChat.id, 'tab-1');
+    expect(resumed.queuePaused).toBe(false);
+    expect(resumed.status).toBe('running');
+    await vi.waitFor(() => expect(seenContents).toEqual(['initial', 'queued 1', 'queued 3']));
+    releaseRun?.();
+    await vi.waitFor(() => expect(ctx.manager.get(ctx.sideChat.id, 'tab-1').status).toBe('idle'));
+    await ctx.manager.disposeAll();
+  });
+
 });

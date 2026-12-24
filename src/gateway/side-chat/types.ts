@@ -3,6 +3,28 @@ import type { ThinkingLevel } from '@earendil-works/pi-agent-core';
 
 export type SideChatStatus = 'idle' | 'running' | 'waiting-approval' | 'waiting-input' | 'promoting' | 'closing';
 
+export const MAX_SIDE_CHAT_PENDING_FOLLOW_UPS = 10;
+
+export interface SideChatPendingFollowUpAttachment {
+  id?: string;
+  type: string;
+  mimeType?: string;
+  name?: string;
+  size?: number;
+  uri?: string;
+  durationSeconds?: number;
+}
+
+export interface SideChatPendingFollowUp {
+  id: string;
+  clientMessageId: string;
+  content: string;
+  attachments?: SideChatPendingFollowUpAttachment[];
+  version: number;
+  status: 'queued';
+  createdAt: string;
+}
+
 export type SideChatSelection =
   | {
       id: string;
@@ -74,6 +96,8 @@ export interface SideChatView {
     expiresAt?: number;
   };
   messageCount: number;
+  pendingFollowUps?: SideChatPendingFollowUp[];
+  queuePaused?: boolean;
   context: SideChatContextSnapshot;
   config: SideChatConfig;
 }

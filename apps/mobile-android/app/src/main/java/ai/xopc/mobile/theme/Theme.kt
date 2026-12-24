@@ -79,6 +79,19 @@ internal fun themedCorners(radius: Int, scale: Float = 1f): RoundedCornerShape =
   RoundedCornerShape(radius.dp * LocalCornerScale.current * scale)
 
 @Composable
+internal fun themedCorners(top: Int, bottom: Int): RoundedCornerShape {
+  val scale = LocalCornerScale.current
+  val topRadius = top.dp * scale
+  val bottomRadius = bottom.dp * scale
+  return RoundedCornerShape(
+    topStart = topRadius,
+    topEnd = topRadius,
+    bottomStart = bottomRadius,
+    bottomEnd = bottomRadius,
+  )
+}
+
+@Composable
 internal fun themedGroupItemCorners(radius: Int, isFirst: Boolean, isLast: Boolean): RoundedCornerShape {
   val r = radius.dp * LocalCornerScale.current
   return RoundedCornerShape(

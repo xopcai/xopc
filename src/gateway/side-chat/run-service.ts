@@ -24,7 +24,7 @@ import {
 import { SideChatError, type EphemeralSideChatManager } from './manager.js';
 import { createLogger } from '../../utils/logger.js';
 import type { UserTurnAttachment } from '../user-turn-input.js';
-import type { SideChatConfig, SideChatStatus } from './types.js';
+import type { SideChatConfig, SideChatStatus, SideChatView } from './types.js';
 
 const log = createLogger('Gateway:SideChatRun');
 
@@ -109,6 +109,138 @@ export class SideChatRunService {
       log.error({ err, sideChatId, runId: run.runId }, 'Side chat run cleanup failed');
     });
     return { runId: run.runId };
+  }
+
+  enqueue(
+    sideChatId: string,
+    clientInstanceId: string,
+    input: SideChatRunInput,
+  ): { runId?: string; delivery: 'next'; queued: boolean; inputId?: string; sideChat: SideChatView } {
+    const text = input.content.trim();
+    if (!text && !input.attachments?.length) {
+      throw new SideChatError('content or attachments are required', 'INVALID_REQUEST');
+    }
+    const sideChat = this.options.manager.get(sideChatId, clientInstanceId);
+    if (sideChat.status === 'promoting' || sideChat.status === 'closing') {
+      throw new SideChatError('A side chat run is already active', 'CONFLICT');
+    }
+    if (sideChat.status === 'idle' && !this.activeBySideChat.has(sideChatId) && !sideChat.queuePaused) {
+      const { runId } = this.submit(sideChatId, clientInstanceId, input);
+      const nextView = this.options.manager.get(sideChatId, clientInstanceId);
+      return { runId, delivery: 'next', queued: false, sideChat: nextView };
+    }
+    const { item, view } = this.options.manager.enqueueFollowUp(sideChatId, clientInstanceId, input);
+    this.publishUpdated(sideChatId, clientInstanceId, view);
+    return {
+      runId: view.runId,
+      delivery: 'next',
+      queued: true,
+      inputId: item.id,
+      sideChat: view,
+    };
+  }
+
+  updateFollowUp(
+    sideChatId: string,
+    clientInstanceId: string,
+    inputId: string,
+    patch: {
+      version?: number;
+      content?: string;
+      attachments?: UserTurnAttachment[];
+      position?: number;
+    },
+  ): SideChatView {
+    const view = this.options.manager.updateFollowUp(sideChatId, clientInstanceId, inputId, patch);
+    this.publishUpdated(sideChatId, clientInstanceId, view);
+    return view;
+  }
+
+  removeFollowUp(
+    sideChatId: string,
+    clientInstanceId: string,
+    inputId: string,
+    version?: number,
+  ): SideChatView {
+    const view = this.options.manager.removeFollowUp(sideChatId, clientInstanceId, inputId, version);
+    this.publishUpdated(sideChatId, clientInstanceId, view);
+    return view;
+  }
+
+  pauseQueue(sideChatId: string, clientInstanceId: string): SideChatView {
+    const view = this.options.manager.setQueuePaused(sideChatId, clientInstanceId, true);
+    this.publishUpdated(sideChatId, clientInstanceId, view);
+    return view;
+  }
+
+  resumeQueue(sideChatId: string, clientInstanceId: string): SideChatView {
+    let view = this.options.manager.setQueuePaused(sideChatId, clientInstanceId, false);
+    if (view.status === 'idle' && !this.activeBySideChat.has(sideChatId)) {
+      const nextItem = this.options.manager.takeNextFollowUp(sideChatId, clientInstanceId);
+      if (nextItem) {
+        this.submit(sideChatId, clientInstanceId, {
+          content: nextItem.content,
+          attachments: nextItem.attachments,
+          clientMessageId: nextItem.clientMessageId,
+        });
+        view = this.options.manager.get(sideChatId, clientInstanceId);
+      }
+    }
+    this.publishUpdated(sideChatId, clientInstanceId, view);
+    return view;
+  }
+
+  sendFollowUp(
+    sideChatId: string,
+    clientInstanceId: string,
+    inputId: string,
+    version?: number,
+  ): { runId: string; delivery: 'next'; sideChat: SideChatView } {
+    const sideChat = this.options.manager.get(sideChatId, clientInstanceId);
+    if (sideChat.status !== 'idle' || this.activeBySideChat.has(sideChatId)) {
+      throw new SideChatError('A side chat run is already active', 'CONFLICT');
+    }
+    const item = this.options.manager.takeFollowUpById(sideChatId, clientInstanceId, inputId, version);
+    try {
+      const { runId } = this.submit(sideChatId, clientInstanceId, {
+        content: item.content,
+        attachments: item.attachments,
+        clientMessageId: item.clientMessageId,
+      });
+      const view = this.options.manager.get(sideChatId, clientInstanceId);
+      this.publishUpdated(sideChatId, clientInstanceId, view);
+      return { runId, delivery: 'next', sideChat: view };
+    } catch (error) {
+      this.options.manager.restoreFollowUpToFront(sideChatId, clientInstanceId, item);
+      throw error;
+    }
+  }
+
+  async steerFollowUp(
+    sideChatId: string,
+    clientInstanceId: string,
+    inputId: string,
+    version?: number,
+  ): Promise<{ runId: string; delivery: 'steer' | 'next'; sideChat: SideChatView }> {
+    const item = this.options.manager.takeFollowUpById(sideChatId, clientInstanceId, inputId, version);
+    try {
+      const result = await this.steer(sideChatId, clientInstanceId, {
+        content: item.content,
+        attachments: item.attachments,
+        clientMessageId: item.clientMessageId,
+      });
+      const view = this.options.manager.get(sideChatId, clientInstanceId);
+      this.publishUpdated(sideChatId, clientInstanceId, view);
+      return { ...result, sideChat: view };
+    } catch (error) {
+      const restored = this.options.manager.restoreFollowUpToFront(sideChatId, clientInstanceId, item);
+      if (restored) this.publishUpdated(sideChatId, clientInstanceId, restored);
+      throw error;
+    }
+  }
+
+  private publishUpdated(sideChatId: string, clientInstanceId: string, view: SideChatView): void {
+    this.options.publishRealtime(`side-chat:${clientInstanceId}:${sideChatId}`, 'updated', { sideChat: view });
   }
 
   async steer(
@@ -285,6 +417,7 @@ export class SideChatRunService {
     };
 
     let stopSteerEvents: (() => void) | undefined;
+    let runStatus: 'success' | 'cancelled' | 'error' = 'error';
     try {
       for (const event of mapper.start()) publish(event);
       publishMapped({
@@ -387,6 +520,7 @@ export class SideChatRunService {
           });
       const cancelled = run.abortController.signal.aborted;
       const status = cancelled ? 'cancelled' : result.ok ? 'success' : 'error';
+      runStatus = status;
       if (!result.ok && result.errorMessage) {
         const formatted = formatAgentRunErrorForClient(result.errorMessage, {
           provider: splitProviderModelRef(config.modelRef)?.provider,
@@ -418,6 +552,25 @@ export class SideChatRunService {
         // The side chat may have been closed while the run was stopping.
       }
       this.options.completeRealtimeTopic(topic);
+      try {
+        if (runStatus === 'success') {
+          const nextItem = this.options.manager.takeNextFollowUp(run.sideChatId, run.clientInstanceId);
+          if (nextItem) {
+            this.submit(run.sideChatId, run.clientInstanceId, {
+              content: nextItem.content,
+              attachments: nextItem.attachments,
+              clientMessageId: nextItem.clientMessageId,
+            });
+            const nextView = this.options.manager.get(run.sideChatId, run.clientInstanceId);
+            this.publishUpdated(run.sideChatId, run.clientInstanceId, nextView);
+          }
+        } else if (this.options.manager.hasPendingFollowUps(run.sideChatId, run.clientInstanceId)) {
+          const pausedView = this.options.manager.setQueuePaused(run.sideChatId, run.clientInstanceId, true);
+          this.publishUpdated(run.sideChatId, run.clientInstanceId, pausedView);
+        }
+      } catch (err) {
+        log.warn({ err, sideChatId: run.sideChatId }, 'Side chat follow-up drain failed');
+      }
     }
   }
 }

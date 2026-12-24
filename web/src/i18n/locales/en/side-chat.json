@@ -34,7 +34,7 @@
     "errorInvalidRequest": "The side chat request is invalid.",
     "errorNotFound": "This side chat is no longer available.",
     "errorConflict": "This side chat is busy. Wait for the current response to finish.",
-    "errorLimitReached": "You already have 5 temporary chats. Close one to continue.",
+    "errorLimitReached": "You already have 100 temporary chats. Close one to continue.",
     "selectionCount_one": "{{count}} selection",
     "selectionCount_other": "{{count}} selections",
     "selectedTextActionsAria": "Selected text actions",

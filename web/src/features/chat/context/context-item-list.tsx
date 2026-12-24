@@ -12,6 +12,7 @@ import {
   Globe,
   Layers,
   Link2,
+  Loader2,
   MessageSquare,
   Pin,
   Plus,
@@ -93,6 +94,7 @@ export function ContextItemsSection({
   const [titleInput, setTitleInput] = useState('');
   const [summaryInput, setSummaryInput] = useState('');
   const [saving, setSaving] = useState(false);
+  const [curating, setCurating] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -168,11 +170,30 @@ export function ContextItemsSection({
     }
   };
 
+  const handleCurate = async () => {
+    if (!conversationId || curating) return;
+    setCurating(true);
+    try {
+      await fetchJson(apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/context-items/curate`), {
+        method: 'POST',
+      });
+      await onMutate?.();
+    } finally {
+      setCurating(false);
+    }
+  };
+
   const handleRemove = async (item: SessionContextItem) => {
-    if (busyId || item.origin === 'extracted') return;
+    if (busyId) return;
     setBusyId(item.id);
     try {
-      if (item.scope === 'project' && projectId) {
+      if (item.origin === 'extracted' && conversationId) {
+        await fetchJson(apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/context-items/dismiss`), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: item.kind, target: item.target, itemId: item.id }),
+        });
+      } else if (item.scope === 'project' && projectId) {
         await fetchJson(apiUrl(`/api/projects/${encodeURIComponent(projectId)}/context/${encodeURIComponent(item.id)}`), {
           method: 'DELETE',
         });
@@ -193,16 +214,31 @@ export function ContextItemsSection({
         <h3 className="text-xs font-medium text-fg-subtle">
           {copy.contextTitle}{items.length ? ` · ${items.length}` : ''}
         </h3>
-        {canSave ? (
-          <button
-            type="button"
-            onClick={() => { setAdding((open) => !open); setSaveError(null); }}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <Plus className="size-3" aria-hidden />
-            {copy.addLink}
-          </button>
-        ) : null}
+        <div className="flex items-center gap-1">
+          {conversationId ? (
+            <button
+              type="button"
+              disabled={curating}
+              onClick={() => void handleCurate()}
+              aria-label={copy.curateContext}
+              title={copy.curateContext}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+            >
+              {curating ? <Loader2 className="size-3 animate-spin" aria-hidden /> : <Sparkles className="size-3" aria-hidden />}
+              {curating ? copy.curatingContext : copy.curateContext}
+            </button>
+          ) : null}
+          {canSave ? (
+            <button
+              type="button"
+              onClick={() => { setAdding((open) => !open); setSaveError(null); }}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Plus className="size-3" aria-hidden />
+              {copy.addLink}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {adding ? (
@@ -259,7 +295,7 @@ export function ContextItemsSection({
             const isExternal = item.kind === 'link' && Boolean(item.url);
             const isNote = item.kind === 'note';
             const canPin = Boolean(projectId && (item.scope !== 'project' || !item.pinned));
-            const canRemove = item.origin !== 'extracted' && Boolean(
+            const canRemove = Boolean(
               (item.scope === 'project' && projectId) || (item.scope === 'session' && conversationId),
             );
             const isHighlight = item.category === 'pr' || item.category === 'pr_review' || item.origin === 'agent';

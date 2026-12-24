@@ -157,7 +157,7 @@ export const ChatTimelinePanel = memo(function ChatTimelinePanel({
         <Button
           type="button"
           variant="ghost"
-          className="size-10 shrink-0 rounded-full p-0 sm:size-9 xl:hidden"
+          className="size-10 shrink-0 rounded-full p-0 sm:size-9 xl:@min-[59rem]/chat-viewport:hidden"
           aria-label={openLabel}
           title={openLabel}
         >
@@ -165,14 +165,13 @@ export const ChatTimelinePanel = memo(function ChatTimelinePanel({
         </Button>
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[80] bg-scrim/60 xl:hidden" />
+        <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[80] bg-scrim/60" />
         <Dialog.Content
           className={cn(
             'xopc-dialog-content-pane fixed inset-x-2 bottom-[max(.5rem,env(safe-area-inset-bottom))] z-[90] flex h-[min(72dvh,34rem)] flex-col overflow-hidden',
             'rounded-2xl border border-edge bg-surface-overlay shadow-popover outline-none',
-            'sm:left-auto sm:right-3 sm:w-[min(24rem,calc(100vw-1.5rem))]',
-            'md:bottom-[max(1rem,env(safe-area-inset-bottom))] md:right-4 md:h-[min(calc(100dvh-6rem),40rem)]',
-            'xl:hidden',
+            'sm:left-3 sm:right-auto sm:w-[min(24rem,calc(100vw-1.5rem))]',
+            'md:bottom-[max(1rem,env(safe-area-inset-bottom))] md:left-4 md:h-[min(calc(100dvh-6rem),40rem)]',
           )}
           aria-describedby={undefined}
         >

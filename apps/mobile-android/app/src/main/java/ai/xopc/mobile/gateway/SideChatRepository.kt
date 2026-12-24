@@ -328,7 +328,7 @@ class SideChatRepository(
     }
     return SideChatListResult(
       sideChats = items,
-      limit = json.optInt("limit", 5),
+      limit = json.optInt("limit", 100),
       serverNow = json.optString("serverNow").takeIf(String::isNotBlank),
     )
   }

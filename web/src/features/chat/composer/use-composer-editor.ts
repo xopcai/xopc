@@ -84,8 +84,9 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
   } = options;
 
   const capabilities = options.capabilities ?? CHAT_COMPOSER_CAPABILITIES;
+  const externalTokenForceKind = !capabilities.commands && capabilities.skills ? 'skill' : undefined;
   const resolveSkillLabel = useSkillLabel(options.agentId, options.conversationId, capabilities.skills && !options.externalAgentId);
-  const externalTokens = useExternalWireTokens(options.externalAgentId);
+  const externalTokens = useExternalWireTokens(options.externalAgentId, { forceKind: externalTokenForceKind });
   const externalTokensRef = useRef(externalTokens);
   externalTokensRef.current = externalTokens;
   const externalAgentIdRef = useRef(options.externalAgentId);
@@ -95,8 +96,11 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
     if (externalTokensRef.current.length > 0 || !externalAgentIdRef.current) {
       return externalTokensRef.current;
     }
-    return externalWireTokensFromCommands(getCachedExternalRuntimeCommandsSync(externalAgentIdRef.current));
-  }, []);
+    return externalWireTokensFromCommands(
+      getCachedExternalRuntimeCommandsSync(externalAgentIdRef.current),
+      externalTokenForceKind,
+    );
+  }, [externalTokenForceKind]);
 
   const [value, setValue] = useState(initialValue);
   const [cursor, setCursor] = useState(initialValue.length);

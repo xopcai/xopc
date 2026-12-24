@@ -19,7 +19,11 @@ import { TaskOriginRepository } from '../tasks/task-origin-repository.js';
 import { TaskCollaborationRepository } from '../tasks/task-collaboration-repository.js';
 import { createLogger } from '../utils/logger.js';
 import { hasGatewayScope, type GatewayScope } from './security/gateway-scopes.js';
-import { listSessionContextItems } from './session-context-items.js';
+import {
+  listDismissedSessionContextTargets,
+  listSessionContextItems,
+  readSessionContextCuratorState,
+} from './session-context-items.js';
 
 const log = createLogger('SessionContextSummary');
 const SOURCE_LIMIT = 20;
@@ -122,7 +126,10 @@ function extractMessageText(payloadJson: string): string {
   return parts.join('\n');
 }
 
-function readExtractedTranscriptLinks(conversationId: string): SessionContextItem[] {
+function readExtractedTranscriptLinks(
+  conversationId: string,
+  excludedUrls?: ReadonlySet<string>,
+): SessionContextItem[] {
   const transcriptId = getCurrentTranscriptId(conversationId);
   if (!transcriptId) return [];
   const rows = getSqliteDatabase().prepare(`
@@ -144,7 +151,7 @@ function readExtractedTranscriptLinks(conversationId: string): SessionContextIte
     text: extractMessageText(row.payload_json),
     createdAt: row.created_at,
   }));
-  return extractExternalLinksFromMessages(messages, 20);
+  return extractExternalLinksFromMessages(messages, 20, excludedUrls);
 }
 
 function mergeSessionContextItems(
@@ -347,7 +354,17 @@ export async function getSessionContextSummary(
           }))
         : [];
       const sessionItems = listSessionContextItems(conversationId);
-      const extractedLinks = readExtractedTranscriptLinks(conversationId);
+      const dismissedTargets = listDismissedSessionContextTargets(conversationId);
+      const curatorState = readSessionContextCuratorState(conversationId);
+      const currentTranscriptId = getCurrentTranscriptId(conversationId);
+      const excludedUrls = new Set<string>();
+      for (const key of dismissedTargets) {
+        if (key.startsWith('link:')) excludedUrls.add(key.slice('link:'.length));
+      }
+      if (curatorState && curatorState.transcriptId === currentTranscriptId) {
+        for (const dropped of curatorState.droppedUrls) excludedUrls.add(dropped);
+      }
+      const extractedLinks = readExtractedTranscriptLinks(conversationId, excludedUrls);
       const mergedItems = mergeSessionContextItems(projectItems, sessionItems, extractedLinks);
       if (mergedItems.length > 0) {
         summary.contextItems = mergedItems;

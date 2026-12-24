@@ -9,6 +9,7 @@ import {
   cancelExternalInteractionsForConversation,
   ensureExternalSessionWorkspaceCwd,
   getExternalAgentDriver,
+  isExternalLeadingSlashCommand,
   normalizeExternalPlanSteps,
   resolveExternalPermissionMode,
   resolveExternalTurnMcpContext,
@@ -168,11 +169,17 @@ export async function runSideChatExternalTurn(
 
   const sessionManager = transcriptRuntime.openSessionManager(cwd);
   const media = input.attachments?.filter((attachment) => attachment.uri);
-  const userMessage: UserMessage & { media?: UserTurnAttachment[] } = {
+  const userMessage: UserMessage & {
+    media?: UserTurnAttachment[];
+    turnId: string;
+    metadata?: { clientMessageId?: string };
+  } = {
     role: 'user',
     content: input.content,
     ...(media?.length ? { media } : {}),
     timestamp: Date.now(),
+    turnId: runId,
+    ...(input.clientMessageId ? { metadata: { clientMessageId: input.clientMessageId } } : {}),
   };
   sessionManager.appendMessage(userMessage);
 
@@ -640,9 +647,13 @@ export async function runSideChatExternalTurn(
       let attemptFailure: string | undefined;
       attemptProducedOutput = false;
 
-      const promptForAttempt = activeContextPrompt
+      const leadingSlashSkill = Boolean(activeContextPrompt && isExternalLeadingSlashCommand(activeContent));
+      const promptForAttempt = activeContextPrompt && !leadingSlashSkill
         ? `${activeContextPrompt}\n\n<current_user_request>\n${activeContent}\n</current_user_request>`
         : activeContent;
+      const attemptInstructions = leadingSlashSkill
+        ? [effectiveInstructions, activeContextPrompt].filter(Boolean).join('\n\n') || undefined
+        : effectiveInstructions;
 
       try {
         await driver.runTurn({
@@ -661,7 +672,7 @@ export async function runSideChatExternalTurn(
           content: promptForAttempt,
           attachments: activeAttachments,
           ...(mcpServers.length > 0 ? { mcpServers } : {}),
-          instructions: effectiveInstructions,
+          instructions: attemptInstructions,
           existingBinding: latestBinding,
           signal: attemptSignal,
           emit: handleEvent,

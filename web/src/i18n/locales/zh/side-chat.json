@@ -34,7 +34,7 @@
     "errorInvalidRequest": "侧边对话请求无效。",
     "errorNotFound": "此侧边对话已不可用。",
     "errorConflict": "此侧边对话正忙，请等待当前回复完成。",
-    "errorLimitReached": "已有 5 个临时对话，请先关闭一个。",
+    "errorLimitReached": "已有 100 个临时对话，请先关闭一个。",
     "selectionCount_one": "{{count}} 处选中内容",
     "selectionCount_other": "{{count}} 处选中内容",
     "selectedTextActionsAria": "选中文本操作",

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 enum ChatImageSource: Equatable, Sendable {
@@ -116,5 +117,139 @@ enum ChatImageSource: Equatable, Sendable {
               !decoded.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
         else { return nil }
         return decoded.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"))
+    }
+}
+
+enum ChatImageLayout {
+    static let maxVisible = 9
+    static let collageGap: CGFloat = 2
+    static let userMediaInset: CGFloat = 3
+    static let userSinglePhotoMinWidth: CGFloat = 236
+    static let userMultiPhotoMinWidth: CGFloat = 264
+    static let userPhotoMaxWidth: CGFloat = 288
+    static let singlePhotoMaxHeight: CGFloat = 320
+    static let singlePhotoMinHeight: CGFloat = 120
+    static let standalonePhotoMinWidth: CGFloat = 168
+    static let standalonePhotoMaxWidth: CGFloat = 276
+    static let defaultAspectRatio: CGFloat = 4.0 / 3.0
+
+    struct CollageRow: Equatable {
+        let startIndex: Int
+        let count: Int
+        let tileWidth: CGFloat
+        let tileHeight: CGFloat
+    }
+
+    enum CollagePlan: Equatable {
+        case asymmetricThree(totalHeight: CGFloat, leftWidth: CGFloat, rightWidth: CGFloat, rightTileHeight: CGFloat)
+        case rows([CollageRow])
+    }
+
+    static func overflowCount(for imageCount: Int) -> Int {
+        max(0, imageCount - maxVisible)
+    }
+
+    static func userPhotoBubbleWidth(maxBubbleWidth: CGFloat, textWidth: CGFloat, imageCount: Int, imageOnly: Bool) -> CGFloat {
+        let safeMax = max(44, maxBubbleWidth)
+        if imageOnly && imageCount <= 1 {
+            return min(safeMax, standalonePhotoMaxWidth)
+        }
+        let cappedMax = min(safeMax, userPhotoMaxWidth)
+        if imageOnly {
+            return cappedMax
+        }
+        let preferredMin = imageCount > 1 ? userMultiPhotoMinWidth : userSinglePhotoMinWidth
+        let minWidth = min(cappedMax, preferredMin)
+        return min(cappedMax, max(minWidth, textWidth))
+    }
+
+    static func singleImageSize(availableWidth: CGFloat, naturalRatio: CGFloat?, fillWidth: Bool) -> CGSize {
+        let safeAvailable = max(1, availableWidth)
+        let validRatio = naturalRatio.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil }
+        if fillWidth {
+            let clamped = min(1.95, max(0.75, validRatio ?? defaultAspectRatio))
+            let height = min(singlePhotoMaxHeight, max(singlePhotoMinHeight, safeAvailable / clamped))
+            return CGSize(width: safeAvailable, height: height)
+        }
+        let maxWidth = min(safeAvailable, standalonePhotoMaxWidth)
+        let minWidth = min(maxWidth, standalonePhotoMinWidth)
+        guard let validRatio else {
+            let width = min(maxWidth, 240)
+            let height = min(singlePhotoMaxHeight, max(singlePhotoMinHeight, width / defaultAspectRatio))
+            return CGSize(width: width, height: height)
+        }
+        let clamped = min(1.85, max(0.62, validRatio))
+        if clamped < 0.9 {
+            let targetHeight = min(singlePhotoMaxHeight, maxWidth / clamped)
+            let width = min(maxWidth, max(minWidth, targetHeight * clamped))
+            let height = min(singlePhotoMaxHeight, max(singlePhotoMinHeight, width / clamped))
+            return CGSize(width: width, height: height)
+        }
+        if clamped <= 1.15 {
+            let width = min(maxWidth, 248)
+            let height = min(singlePhotoMaxHeight, max(singlePhotoMinHeight, width / clamped))
+            return CGSize(width: width, height: height)
+        }
+        let height = min(singlePhotoMaxHeight, max(singlePhotoMinHeight, maxWidth / clamped))
+        return CGSize(width: maxWidth, height: height)
+    }
+
+    static func collagePlan(imageCount: Int, availableWidth: CGFloat, gap: CGFloat = collageGap) -> CollagePlan {
+        let safeWidth = max(2, availableWidth)
+        let visible = min(max(0, imageCount), maxVisible)
+        if visible == 3 {
+            let totalHeight = min(240, max(140, safeWidth * 0.72))
+            let usableWidth = max(2, safeWidth - gap)
+            let leftWidth = usableWidth * 0.58
+            let rightWidth = max(1, usableWidth - leftWidth)
+            let rightTileHeight = max(1, (totalHeight - gap) / 2)
+            return .asymmetricThree(
+                totalHeight: totalHeight,
+                leftWidth: leftWidth,
+                rightWidth: rightWidth,
+                rightTileHeight: rightTileHeight
+            )
+        }
+        let counts = collageRowCounts(for: visible)
+        var rows: [CollageRow] = []
+        var offset = 0
+        for count in counts {
+            let tileWidth = max(1, (safeWidth - gap * CGFloat(count - 1)) / CGFloat(count))
+            let tileHeight = collageTileHeight(visible: visible, rowCount: count, safeWidth: safeWidth, gap: gap, tileWidth: tileWidth)
+            rows.append(CollageRow(startIndex: offset, count: count, tileWidth: tileWidth, tileHeight: tileHeight))
+            offset += count
+        }
+        return .rows(rows)
+    }
+
+    private static func collageRowCounts(for visible: Int) -> [Int] {
+        switch visible {
+        case 0: return []
+        case 1: return [1]
+        case 2: return [2]
+        case 4: return [2, 2]
+        case 5: return [2, 3]
+        case 6: return [3, 3]
+        case 7: return [2, 3, 2]
+        case 8: return [2, 3, 3]
+        default: return [3, 3, 3]
+        }
+    }
+
+    private static func collageTileHeight(
+        visible: Int,
+        rowCount: Int,
+        safeWidth: CGFloat,
+        gap: CGFloat,
+        tileWidth: CGFloat
+    ) -> CGFloat {
+        if visible == 2 { return max(100, (safeWidth - gap) * 0.56) }
+        if visible == 4 { return min(144, max(96, tileWidth)) }
+        if rowCount == 2 {
+            let factor: CGFloat = visible == 5 ? 0.46 : 0.42
+            let minimum: CGFloat = visible == 5 ? 92 : 88
+            return max(minimum, (safeWidth - gap) * factor)
+        }
+        return max(64, tileWidth)
     }
 }

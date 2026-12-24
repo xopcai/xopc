@@ -58,7 +58,7 @@ interface XopcSideChatPendingCreate {
 @ObservedV2
 export class XopcSideChatStore {
   @Trace items: XopcSideChatView[] = [];
-  @Trace limit: number = 5;
+  @Trace limit: number = 100;
   @Trace openId: string = '';
   @Trace sheetOpen: boolean = false;
   @Trace quotaSheetOpen: boolean = false;

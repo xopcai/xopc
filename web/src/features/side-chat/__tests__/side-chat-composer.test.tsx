@@ -5,7 +5,23 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { createSideChat, deleteSideChat, fetchChatAgents, getSideChatMessages, promoteSideChat, realtime, sendSideChatInput, sideChatSelections, updateSideChatConfig } = vi.hoisted(() => ({
+const {
+  createSideChat,
+  deleteSideChat,
+  fetchChatAgents,
+  getSideChatMessages,
+  pauseSideChatQueue,
+  promoteSideChat,
+  realtime,
+  removeSideChatFollowUp,
+  resumeSideChatQueue,
+  sendSideChatFollowUp,
+  sendSideChatInput,
+  sideChatSelections,
+  steerSideChatFollowUp,
+  updateSideChatConfig,
+  updateSideChatFollowUp,
+} = vi.hoisted(() => ({
   fetchChatAgents: vi.fn(async () => ({
     defaultId: 'main',
     items: [
@@ -26,7 +42,19 @@ const { createSideChat, deleteSideChat, fetchChatAgents, getSideChatMessages, pr
     onGap: null as null | (() => void),
     onExpiry: null as null | ((event: { event: string; data?: unknown }) => void),
   },
-  sendSideChatInput: vi.fn(async (): Promise<{ runId: string; delivery: 'next' | 'steer' }> => ({ runId: 'run-1', delivery: 'next' })),
+  sendSideChatInput: vi.fn(async (): Promise<{
+    runId?: string;
+    delivery: 'next' | 'steer';
+    queued?: boolean;
+    inputId?: string;
+    sideChat?: Record<string, unknown>;
+  }> => ({ runId: 'run-1', delivery: 'next' })),
+  updateSideChatFollowUp: vi.fn(),
+  removeSideChatFollowUp: vi.fn(),
+  steerSideChatFollowUp: vi.fn(),
+  sendSideChatFollowUp: vi.fn(),
+  pauseSideChatQueue: vi.fn(),
+  resumeSideChatQueue: vi.fn(),
   updateSideChatConfig: vi.fn(async (_id: string, config: { agentId?: string; modelRef?: string; thinkingLevel?: string; serviceTier?: string | null }) => ({
     id: 'side-1',
     parentConversationId: 'parent',
@@ -76,11 +104,17 @@ vi.mock('@/features/side-chat/side-chat-api', () => ({
   })),
   getSideChatMessages,
   heartbeatSideChat: vi.fn(),
+  pauseSideChatQueue,
   promoteSideChat,
+  removeSideChatFollowUp,
+  resumeSideChatQueue,
+  sendSideChatFollowUp,
+  steerSideChatFollowUp,
   extendSideChat: vi.fn(),
   getSideChatClientInstanceId: () => 'tab-1',
   sendSideChatInput,
   updateSideChatConfig,
+  updateSideChatFollowUp,
 }));
 
 vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({
@@ -1262,6 +1296,164 @@ describe('SideChatConversation composer', () => {
     await act(async () => realtime.onExpiry?.({ event: 'expired', data: { reason: 'idle' } }));
     expect(container.querySelector('[data-side-chat-toolbar]')).toBeNull();
     expect(container.querySelector('.side-chat-top-fade')).not.toBeNull();
+  });
+
+  it('queues follow-up messages while running via Queue button and Cmd+Enter, supports edit/remove/steer, and syncs realtime updates', async () => {
+    const makeView = (overrides: Record<string, unknown> = {}) => ({
+      id: 'side-1',
+      parentConversationId: 'parent',
+      clientInstanceId: 'tab-1',
+      status: 'running',
+      runId: 'run-1',
+      createdAt: new Date(0).toISOString(),
+      lastActiveAt: new Date(0).toISOString(),
+      expiresAt: null,
+      messageCount: 1,
+      pendingFollowUps: [],
+      queuePaused: false,
+      context: {
+        parentConversationId: 'parent',
+        parentTranscriptId: 'parent-id',
+        parentMessageCount: 0,
+        createdAt: new Date(0).toISOString(),
+        selections: [],
+        contentHash: 'hash',
+      },
+      config: { agentId: 'main', modelRef: 'openai/test', thinkingLevel: 'medium' },
+      ...overrides,
+    });
+
+    const fu1 = {
+      id: 'fu-1',
+      clientMessageId: 'cm-fu-1',
+      content: 'queued follow up 1',
+      version: 1,
+      status: 'queued' as const,
+      createdAt: new Date(0).toISOString(),
+    };
+    const fu2 = {
+      id: 'fu-2',
+      clientMessageId: 'cm-fu-2',
+      content: 'queued follow up 2',
+      version: 1,
+      status: 'queued' as const,
+      createdAt: new Date(0).toISOString(),
+    };
+
+    sendSideChatInput
+      .mockResolvedValueOnce({ runId: 'run-1', delivery: 'next' })
+      .mockResolvedValueOnce({ runId: 'run-1', delivery: 'next', queued: true, inputId: 'fu-1', sideChat: makeView({ pendingFollowUps: [fu1] }) })
+      .mockResolvedValueOnce({ runId: 'run-1', delivery: 'next', queued: true, inputId: 'fu-2', sideChat: makeView({ pendingFollowUps: [fu1, fu2] }) });
+    pauseSideChatQueue.mockResolvedValue(makeView({ pendingFollowUps: [fu1, fu2], queuePaused: true }));
+    resumeSideChatQueue.mockResolvedValue(makeView({ pendingFollowUps: [{ ...fu1, content: 'queued follow up 1 edited', version: 2 }, fu2], queuePaused: false }));
+    updateSideChatFollowUp.mockResolvedValue(makeView({ pendingFollowUps: [{ ...fu1, content: 'queued follow up 1 edited', version: 2 }, fu2], queuePaused: true }));
+    steerSideChatFollowUp.mockResolvedValue({
+      runId: 'run-1',
+      delivery: 'steer',
+      sideChat: makeView({ pendingFollowUps: [fu2] }),
+    });
+    removeSideChatFollowUp.mockResolvedValue(makeView({ pendingFollowUps: [] }));
+
+    await renderConversation();
+    const input = await typeDraft('first question');
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+
+    // Queue first follow-up via toolbar Queue button.
+    await typeDraft('queued follow up 1');
+    const queueBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Add to follow-up queue"]');
+    expect(queueBtn).not.toBeNull();
+    await act(async () => {
+      queueBtn?.click();
+      await Promise.resolve();
+    });
+    expect(sendSideChatInput).toHaveBeenNthCalledWith(2, 'side-1', 'queued follow up 1', [], {
+      delivery: 'next',
+      clientMessageId: expect.any(String),
+    });
+    expect(input?.textContent).toBe('');
+    expect(container.querySelector('[data-follow-up-id="fu-1"]')?.textContent).toContain('queued follow up 1');
+
+    // Queue second follow-up via Cmd+Enter shortcut.
+    await typeDraft('queued follow up 2');
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(sendSideChatInput).toHaveBeenNthCalledWith(3, 'side-1', 'queued follow up 2', [], {
+      delivery: 'next',
+      clientMessageId: expect.any(String),
+    });
+    expect(container.querySelectorAll('[data-follow-up-id]').length).toBe(2);
+
+    // Edit first follow-up: pauses queue, loads text into composer, saves edit, restores stashed draft, resumes queue.
+    await typeDraft('unsent compose draft');
+    const editBtn = container.querySelector<HTMLButtonElement>('[data-follow-up-id="fu-1"] button[aria-label="Edit message"]');
+    expect(editBtn).not.toBeNull();
+    await act(async () => {
+      editBtn?.click();
+      await Promise.resolve();
+    });
+    expect(pauseSideChatQueue).toHaveBeenCalledWith('side-1');
+    expect(container.querySelector('[data-composer-edit-banner="followUp"]')).not.toBeNull();
+    expect(input?.textContent).toBe('queued follow up 1');
+
+    await typeDraft('queued follow up 1 edited');
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(updateSideChatFollowUp).toHaveBeenCalledWith('side-1', 'fu-1', {
+      version: 1,
+      content: 'queued follow up 1 edited',
+      attachments: [],
+    });
+    expect(resumeSideChatQueue).toHaveBeenCalledWith('side-1');
+    expect(container.querySelector('[data-composer-edit-banner="followUp"]')).toBeNull();
+    expect(input?.textContent).toBe('unsent compose draft');
+
+    // Steer first follow-up now.
+    const steerRowBtn = container.querySelector<HTMLButtonElement>('[data-follow-up-id="fu-1"] button[aria-label="Steer"]');
+    await act(async () => {
+      steerRowBtn?.click();
+      await Promise.resolve();
+    });
+    expect(steerSideChatFollowUp).toHaveBeenCalledWith('side-1', 'fu-1', 2);
+
+    // Remove remaining follow-up.
+    const removeRowBtn = container.querySelector<HTMLButtonElement>('[data-follow-up-id="fu-2"] button[aria-label="Remove from queue"]');
+    await act(async () => {
+      removeRowBtn?.click();
+      await Promise.resolve();
+    });
+    expect(removeSideChatFollowUp).toHaveBeenCalledWith('side-1', 'fu-2', 1);
+    expect(container.querySelectorAll('[data-follow-up-id]').length).toBe(0);
+
+    // Realtime 'updated' event while idle & paused shows paused queue banner and Resume button.
+    await act(async () => {
+      realtime.onExpiry?.({
+        event: 'updated',
+        data: {
+          sideChat: makeView({
+            status: 'idle',
+            runId: undefined,
+            pendingFollowUps: [fu2],
+            queuePaused: true,
+          }),
+        },
+      });
+    });
+    const resumeBtn = [...container.querySelectorAll('button')].find((btn) => btn.textContent?.includes('Resume'));
+    expect(resumeBtn).toBeDefined();
+    resumeSideChatQueue.mockResolvedValueOnce(makeView({ status: 'running', runId: 'run-2', pendingFollowUps: [], queuePaused: false }));
+    await act(async () => {
+      resumeBtn?.click();
+      await Promise.resolve();
+    });
+    expect(resumeSideChatQueue).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('button[aria-label="Abort"]')).not.toBeNull();
   });
 
 });

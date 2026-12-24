@@ -74,15 +74,15 @@ xopc 的色彩体系遵循**"灰色是主角，蓝色是信号"**的原则。界
 
 | 层级语义 | Utility / 变量 | Light Hex | Dark Hex |
 |----------|----------------|-----------|----------|
-| 全局底层 App Background | `bg-surface-base` / `--color-surface-base` | `#F2F4F7` | `#14171C` |
-| 侧栏 Rail | `bg-surface-rail` / `--color-surface-rail` | `#E9EDF3` | `#111318` |
-| 主内容区 / 卡片面板 | `bg-surface-panel` / `--color-surface-panel` | `#FFFFFF` | `#1B1F26` |
-| 弹窗 / 浮层 | `bg-surface-overlay` / `--color-surface-overlay` | `#FFFFFF` | `#20252D` |
-| 分组表面 | `bg-surface-grouped` / `--color-surface-grouped` | `#F7F9FC` | `#171B21` |
-| 内嵌表单 / 输入槽 | `bg-surface-inset` / `--color-surface-inset` | `#E0E6EF` | `#242933` |
+| 全局底层 App Background | `bg-surface-base` / `--color-surface-base` | `#F5F5F7` | `#141518` |
+| 侧栏 Rail | `bg-surface-rail` / `--color-surface-rail` | `#FAFAFB` | `#101114` |
+| 主内容区 / 卡片面板 | `bg-surface-panel` / `--color-surface-panel` | `#FFFFFF` | `#1C1D22` |
+| 弹窗 / 浮层 | `bg-surface-overlay` / `--color-surface-overlay` | `#FFFFFF` | `#22242A` |
+| 分组表面 | `bg-surface-grouped` / `--color-surface-grouped` | `#F9F9FB` | `#17181C` |
+| 内嵌表单 / 输入槽 | `bg-surface-inset` / `--color-surface-inset` | `#E4E5E9` | `#272930` |
 | 终端画布（不随彩色主题偏色） | `bg-surface-terminal` / `--color-surface-terminal` | `#FFFFFF` | `#181818` |
-| 悬浮 Hover | `bg-surface-hover` / `--color-surface-hover` | `#E6EBF2` | `#262C37` |
-| 次级激活 Active | `bg-surface-active` / `--color-surface-active` | `#DCE3EE` | `#323B4A` |
+| 悬浮 Hover | `bg-surface-hover` / `--color-surface-hover` | `#EFEFF1` | `#25272D` |
+| 次级激活 Active | `bg-surface-active` / `--color-surface-active` | `#E7E8EC` | `#2F323A` |
 
 > **四套配色预设**：`default`、`porcelain`（暖瓷）、`emerald`（祖母绿）、`clay`（陶土）全端共享同一份精确色表与统一圆角缩放倍率（`1.0 / 1.0 / 0.8 / 1.2`），均由 `packages/design-tokens` 统一生成并通过 280+ 项 WCAG AA 与无边框明度差自动校验。
 
@@ -94,11 +94,11 @@ xopc 的色彩体系遵循**"灰色是主角，蓝色是信号"**的原则。界
 
 | 用途 | Token | Light Hex | Dark Hex |
 |------|-------|-----------|----------|
-| 主操作按钮 | `bg-accent` / `--color-accent` | `#2F5EF6` | `#6F91FF` |
-| 主操作按钮文字 | `text-on-accent` / `--color-on-accent` | `#FFFFFF` | `#0E1320` |
-| 按钮悬浮态 | `bg-accent-hover` / `--color-accent-hover` | `#244FE0` | `#86A3FF` |
-| 柔和强调背景 | `bg-accent-soft` / `--color-accent-soft` | `#E8F0FF` | `#1E2A48` |
-| 蓝色文字/链接 | `text-accent-fg` / `--color-accent-fg` | `#224FE0` | `#A8BCFF` |
+| 主操作按钮 | `bg-accent` / `--color-accent` | `#2C5FE8` | `#749AFF` |
+| 主操作按钮文字 | `text-on-accent` / `--color-on-accent` | `#FFFFFF` | `#0D1220` |
+| 按钮悬浮态 | `bg-accent-hover` / `--color-accent-hover` | `#2353D6` | `#8DACFF` |
+| 柔和强调背景 | `bg-accent-soft` / `--color-accent-soft` | `#F0F5FF` | `#1C2844` |
+| 蓝色文字/链接 | `text-accent-fg` / `--color-accent-fg` | `#1F4FD1` | `#AEC4FF` |
 
 > ⚠️ **克制原则**：一个页面超过 3 处蓝色即为滥用，必须重新审视。
 
@@ -110,18 +110,18 @@ xopc 的色彩体系遵循**"灰色是主角，蓝色是信号"**的原则。界
 
 | 层级 | Utility / 变量 | Light Hex | Dark Hex | 用途 |
 |------|----------------|-----------|----------|------|
-| 主要文本 | `text-fg` / `--color-fg` | `#111827` | `#F4F6F8` | 标题、核心正文、重要数据 |
-| 次要文本 | `text-fg-muted` / `--color-fg-muted` | `#475569` | `#B8BEC8` | 正文说明、描述性文字 |
-| 辅助文本 | `text-fg-subtle` / `--color-fg-subtle` | `#526074` | `#9099A8` | 时间戳、元信息、占位符（与 `inset` 对比度 ≥ 4.5:1） |
-| 弱化 / 禁用 | `text-fg-disabled` / `--color-fg-disabled` | `#94A3B8` | `#626B78` | 禁用状态、极弱提示 |
+| 主要文本 | `text-fg` / `--color-fg` | `#141518` | `#F3F4F6` | 标题、核心正文、重要数据 |
+| 次要文本 | `text-fg-muted` / `--color-fg-muted` | `#52555E` | `#A8ACB6` | 正文说明、描述性文字 |
+| 辅助文本 | `text-fg-subtle` / `--color-fg-subtle` | `#5D616B` | `#8F94A0` | 时间戳、元信息、占位符（与 `inset` 对比度 ≥ 4.5:1） |
+| 弱化 / 禁用 | `text-fg-disabled` / `--color-fg-disabled` | `#9A9EA8` | `#5E636E` | 禁用状态、极弱提示 |
 
 **边框色阶（仅用于桌面浮层、输入框与密集分隔）：**
 
 | 层级 | Utility / 变量 | Light Hex | Dark Hex | 用途 |
 |------|----------------|-----------|----------|------|
-| 细边框 | `border-edge-subtle` / `--color-edge-subtle` | `#ECEFF4` | `#252932` | 列表项分割、内部细节 |
-| 主边框 | `border-edge` / `--color-edge` | `#DCE2EC` | `#323844` | 输入控件、浮层轮廓 |
-| 强调边框 | `border-edge-strong` / `--color-edge-strong` | `#C4CEDC` | `#465061` | 需要明确区分的浮层/交互容器 |
+| 细边框 | `border-edge-subtle` / `--color-edge-subtle` | `#EFEFF1` | `#24262B` | 列表项分割、内部细节 |
+| 主边框 | `border-edge` / `--color-edge` | `#E5E6EA` | `#2F3239` | 输入控件、浮层轮廓 |
+| 强调边框 | `border-edge-strong` / `--color-edge-strong` | `#CFD2D9` | `#434752` | 需要明确区分的浮层/交互容器 |
 
 ---
 

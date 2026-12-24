@@ -1,8 +1,12 @@
 import type { Hono } from 'hono';
-import { ProjectContextSaveInputSchema, SidebarSessionFilterSchema, type SidebarSessionFilter } from '@xopcai/gateway-contract';
+import { ProjectContextSaveInputSchema, SidebarSessionFilterSchema, type SessionContextItemKind, type SidebarSessionFilter } from '@xopcai/gateway-contract';
 
 import type { AuthenticatedRouteDeps } from '../deps.js';
-import { removeSessionContextItem, upsertSessionContextItem } from '../../../session-context-items.js';
+import {
+  dismissSessionContextTarget,
+  removeSessionContextItem,
+  upsertSessionContextItem,
+} from '../../../session-context-items.js';
 import { getSessionContextSummary } from '../../../session-context-summary.js';
 import { getGatewayPrincipal } from '../../../security/gateway-principal.js';
 import { SessionStatus } from '../../../../session/types.js';
@@ -48,6 +52,31 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
     } catch (error) {
       return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);
     }
+  });
+
+  authenticated.post('/api/sessions/:key/context-items/dismiss', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) return blocked;
+    const raw = await c.req.json().catch(() => null) as { kind?: unknown; target?: unknown; itemId?: unknown } | null;
+    const kind = raw?.kind as SessionContextItemKind | undefined;
+    const target = typeof raw?.target === 'string' ? raw.target.trim() : '';
+    const itemId = typeof raw?.itemId === 'string' && raw.itemId.trim() ? raw.itemId.trim() : undefined;
+    if (!kind || !['link', 'file', 'note', 'fact'].includes(kind) || !target) {
+      return c.json({ ok: false, error: 'kind and target are required' }, 400);
+    }
+    const dismissed = dismissSessionContextTarget(c.req.param('key'), kind, target, itemId);
+    return c.json({ ok: true, dismissed });
+  });
+
+  authenticated.post('/api/sessions/:key/context-items/curate', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) return blocked;
+    const curator = service.agentRunner?.sessionContextCurator;
+    if (!curator) {
+      return c.json({ ok: false, error: 'Context curator unavailable' }, 503);
+    }
+    const result = await curator.curateNow(c.req.param('key'));
+    return c.json({ ok: true, ...result });
   });
 
   authenticated.delete('/api/sessions/:key/context-items/:itemId', async (c) => {

@@ -22,6 +22,7 @@ import { filePreviewKind, htmlPreviewTextLimit, normalizedFileMimeType, previewT
 import { generatedMediaTime } from '../common/generatedMedia';
 import { xopcFormatCaptureTime } from '../common/noteRecordingAudio';
 import { clampVideoTime, fittedVideoFrame, XopcVideoFrameSize } from '../common/videoPreview';
+import { computeSingleChatImageSize, XopcChatImageSize } from '../common/chatImageViewport';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { xopcLinkTransport } from '../service/xopcLinkNative';
 
@@ -317,6 +318,12 @@ export struct XopcChatMediaView {
   @Param embedded: boolean = false;
   @Param noteInlineImage: boolean = false;
   @Param readingImage: boolean = false;
+  @Param photoBubbleMode: boolean = false;
+  @Param photoFillWidth: boolean = true;
+  @Param photoTopRadius: number = 15;
+  @Param photoBottomRadius: number = 15;
+  @Param sharpCorners: boolean = false;
+  @Param collageOverflowCount: number = 0;
   @Param compactThumbnail: boolean = false;
   @Param compactAvailable: boolean = false;
   @Param resultCapsule: boolean = false;
@@ -344,6 +351,13 @@ export struct XopcChatMediaView {
   }
   @Computed get readingWidth(): number {
     return Math.min(this.readingAvailableWidth, this.pictureWidth, 320, 280 * this.pictureRatio);
+  }
+  @Computed get photoBubbleSize(): XopcChatImageSize {
+    return computeSingleChatImageSize(
+      this.readingAvailableWidth,
+      this.picture ? this.pictureRatio : 0,
+      this.photoFillWidth,
+    );
   }
   @Local expanded: boolean = false;
   @Local error: string = '';
@@ -640,7 +654,9 @@ export struct XopcChatMediaView {
         this.pictureWidth = info.size.width;
         this.pictureRatio = info.size.width / Math.max(1, info.size.height);
         const thumbnailExtent = Math.max(this.compactThumbnailWidth || 48, this.compactThumbnailHeight || 48);
-        const maxDimension = this.compactThumbnail ? Math.min(512, Math.max(128, thumbnailExtent * 3)) : 1024;
+        const maxDimension = this.compactThumbnail
+          ? Math.min(1024, Math.max(256, thumbnailExtent * 3))
+          : this.photoBubbleMode ? 1440 : 1024;
         const scale = Math.min(1, maxDimension / Math.max(info.size.width, info.size.height));
         const picture = await source.createPixelMap({ desiredSize: { width: Math.max(1, Math.round(info.size.width * scale)), height: Math.max(1, Math.round(info.size.height * scale)) } });
         if (generation !== this.generation) { await picture.release(); return; }
@@ -789,24 +805,39 @@ export struct XopcChatMediaView {
         Button({ type: ButtonType.Normal }) {
           Row({ space: 10 }) {
             if (this.compactThumbnail && this.previewKind() === 'image') {
-              if (this.picture) {
-                Image(this.picture).id('chat-compact-thumbnail-' + this.file.id)
-                  .width(this.compactThumbnailWidth || (this.compactMetadata ? 36 : 48))
-                  .height(this.compactThumbnailHeight || (this.compactMetadata ? 36 : 48))
-                  .objectFit(this.compactThumbnailContain ? ImageFit.Contain : ImageFit.Cover)
-                  .borderRadius(this.colors.corner(8)).accessibilityText(this.file.name)
-              } else {
-                Stack({ alignContent: Alignment.Center }) {
-                  if (this.busy) {
-                    LoadingProgress().width(18).height(18).color(this.mediaSecondaryColor)
-                  } else {
-                    SymbolGlyph($r('sys.symbol.picture')).fontSize(19).fontColor([this.mediaSecondaryColor])
+              Stack({ alignContent: Alignment.Center }) {
+                if (this.picture) {
+                  Image(this.picture).id('chat-compact-thumbnail-' + this.file.id)
+                    .width(this.compactThumbnailWidth || (this.compactMetadata ? 36 : 48))
+                    .height(this.compactThumbnailHeight || (this.compactMetadata ? 36 : 48))
+                    .objectFit(this.compactThumbnailContain ? ImageFit.Contain : ImageFit.Cover)
+                    .borderRadius(this.sharpCorners ? 0 : this.colors.corner(8)).accessibilityText(this.file.name)
+                } else {
+                  Stack({ alignContent: Alignment.Center }) {
+                    if (this.busy) {
+                      LoadingProgress().width(18).height(18).color(this.mediaSecondaryColor)
+                    } else {
+                      SymbolGlyph($r('sys.symbol.picture')).fontSize(19).fontColor([this.mediaSecondaryColor])
+                    }
+                  }.id('chat-compact-thumbnail-placeholder-' + this.file.id)
+                    .width(this.compactThumbnailWidth || (this.compactMetadata ? 36 : 48))
+                    .height(this.compactThumbnailHeight || (this.compactMetadata ? 36 : 48))
+                    .borderRadius(this.sharpCorners ? 0 : this.colors.corner(8)).backgroundColor(this.colors.grouped)
+                }
+                if (this.collageOverflowCount > 0) {
+                  Stack({ alignContent: Alignment.Center }) {
+                    Text('+' + this.collageOverflowCount.toString())
+                      .fontSize(18)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Color.White)
                   }
-                }.id('chat-compact-thumbnail-placeholder-' + this.file.id)
-                  .width(this.compactThumbnailWidth || (this.compactMetadata ? 36 : 48))
-                  .height(this.compactThumbnailHeight || (this.compactMetadata ? 36 : 48))
-                  .borderRadius(this.colors.corner(8)).backgroundColor(this.colors.grouped)
+                    .width(this.compactThumbnailWidth || (this.compactMetadata ? 36 : 48))
+                    .height(this.compactThumbnailHeight || (this.compactMetadata ? 36 : 48))
+                    .backgroundColor(this.colors.scrim)
+                }
               }
+                .width(this.compactThumbnailWidth || (this.compactMetadata ? 36 : 48))
+                .height(this.compactThumbnailHeight || (this.compactMetadata ? 36 : 48))
             } else {
               SymbolGlyph(this.mediaSymbol()).fontSize(20).fontColor([this.mediaSecondaryColor])
             }
@@ -834,6 +865,55 @@ export struct XopcChatMediaView {
           .borderRadius(this.compactCardRadius).clipShape(xopcRoundedClip(this.compactCardRadius))
           .enabled(!this.busy && this.previewable())
           .accessibilityText($r('app.string.chat_preview_file', this.file.name)).onClick((): void => { this.openPreview(); })
+      } else if (this.photoBubbleMode) {
+        if (this.picture) {
+          Image(this.picture)
+            .width(this.photoBubbleSize.width)
+            .height(this.photoBubbleSize.height)
+            .objectFit(ImageFit.Cover)
+            .borderRadius({
+              topLeft: this.colors.corner(this.photoTopRadius),
+              topRight: this.colors.corner(this.photoTopRadius),
+              bottomLeft: this.colors.corner(this.photoBottomRadius),
+              bottomRight: this.colors.corner(this.photoBottomRadius),
+            })
+            .clip(true)
+            .id('chat-image-' + this.file.id)
+            .accessibilityText(this.file.name)
+            .onClick((): void => { this.openPreview(); })
+        } else if (this.error) {
+          Column({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.picture')).fontSize(22).fontColor([this.mediaSecondaryColor])
+            Text(this.file.name).fontSize(12).fontColor(this.mediaSecondaryColor).maxLines(2)
+            Button($r('app.string.retry')).height(44).onClick((): void => { this.load(); })
+          }
+            .width(this.photoBubbleSize.width)
+            .height(this.photoBubbleSize.height)
+            .padding(12)
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+            .backgroundColor(this.colors.grouped)
+            .borderRadius({
+              topLeft: this.colors.corner(this.photoTopRadius),
+              topRight: this.colors.corner(this.photoTopRadius),
+              bottomLeft: this.colors.corner(this.photoBottomRadius),
+              bottomRight: this.colors.corner(this.photoBottomRadius),
+            })
+        } else {
+          Stack({ alignContent: Alignment.Center }) {
+            LoadingProgress().width(22).height(22).color(this.mediaSecondaryColor)
+          }
+            .width(this.photoBubbleSize.width)
+            .height(this.photoBubbleSize.height)
+            .backgroundColor(this.colors.grouped)
+            .borderRadius({
+              topLeft: this.colors.corner(this.photoTopRadius),
+              topRight: this.colors.corner(this.photoTopRadius),
+              bottomLeft: this.colors.corner(this.photoBottomRadius),
+              bottomRight: this.colors.corner(this.photoBottomRadius),
+            })
+            .accessibilityText($r('app.string.chat_media_loading'))
+        }
       } else if (this.picture) {
         Image(this.picture).width(this.readingImage ? this.readingWidth : this.draftPreview ? 120 : '100%')
           .constraintSize({ maxWidth: '100%' })
@@ -851,7 +931,7 @@ export struct XopcChatMediaView {
           .height(this.readingImage ? 180 : 160).borderRadius(this.colors.corner(10)).backgroundColor(this.colors.grouped)
           .accessibilityText($r('app.string.chat_media_loading'))
       }
-      if (!this.inlineVoice && !this.compact && !this.noteInlineImage && !this.readingImage) {
+      if (!this.inlineVoice && !this.compact && !this.noteInlineImage && !this.readingImage && !this.photoBubbleMode) {
         Row({ space: 8 }) {
           Text(this.file.name || this.file.type).fontSize(13).fontColor(this.mediaSecondaryColor).layoutWeight(1).maxLines(2)
           if (this.previewable()) {
@@ -879,7 +959,10 @@ export struct XopcChatMediaView {
     }.width('100%').alignItems(HorizontalAlign.Start).padding(this.conversationCard && !this.compact ? 16 : 0)
       .borderRadius(this.conversationCard && !this.compact ? 18 : 0)
       .backgroundColor(this.conversationCard && !this.compact ? this.colors.chat.card : Color.Transparent).onAreaChange((_old: Area, area: Area): void => {
-      if (this.readingImage) this.readingAvailableWidth = Math.max(1, Math.min(320, Number(area.width)));
+      if (this.readingImage || this.photoBubbleMode) {
+        const measured = Number(area.width);
+        if (measured > 0) this.readingAvailableWidth = Math.max(1, Math.min(320, measured));
+      }
     }).onVisibleAreaChange([0.1], (visible: boolean): void => {
       if (!visible || this.previewOnly || this.inlinePreview || this.inlineVoice || this.attempted ||
         (this.resultCapsule && !this.showLibraryActions)) return;

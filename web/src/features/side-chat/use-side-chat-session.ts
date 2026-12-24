@@ -1,9 +1,10 @@
 import type { ClarificationSubmission } from '@xopcai/gateway-contract';
 import { readClarificationPresentation } from '@xopcai/gateway-contract';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Attachment } from '@/features/chat/attachments/attachment-utils';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
+import { MAX_PENDING_FOLLOW_UPS, type PendingFollowUp } from '@/features/chat/follow-up/pending-follow-up.types';
 import { normalizeAgentMessages } from '@/features/chat/messages/agent-messages';
 import type { Message } from '@/features/chat/messages/messages.types';
 import {
@@ -15,7 +16,7 @@ import {
 } from '@/features/chat/messages/streaming';
 import { userMessageFromStreamPayload } from '@/features/chat/messages/user-message-from-stream';
 import { subscribeRealtimeTopic } from '@/features/gateway/gateway-realtime';
-import type { SideChatMessages } from '@/i18n/messages';
+import type { ChatMessages, SideChatMessages } from '@/i18n/messages';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useSideChatStore } from '@/stores/side-chat-store';
 
@@ -28,9 +29,15 @@ import {
   getSideChatClientInstanceId,
   getSideChatMessages,
   heartbeatSideChat,
+  pauseSideChatQueue,
   promoteSideChat,
+  removeSideChatFollowUp,
+  resumeSideChatQueue,
+  sendSideChatFollowUp,
   sendSideChatInput,
+  steerSideChatFollowUp,
   updateSideChatConfig,
+  updateSideChatFollowUp,
 } from './side-chat-api';
 import {
   attachmentNames,
@@ -52,6 +59,7 @@ export interface UseSideChatSessionParams {
   onRunIdChange: (id: string, runId?: string) => void;
   parentConversationId?: string;
   visible: boolean;
+  chatMessages: ChatMessages;
   sideChatMessages: SideChatMessages;
   setDraftText: (text: string) => void;
   setDraftAttachments: (next: Attachment[]) => void;
@@ -79,6 +87,7 @@ export function useSideChatSession({
   onRunIdChange,
   parentConversationId,
   visible,
+  chatMessages,
   sideChatMessages,
   setDraftText,
   setDraftAttachments,
@@ -123,10 +132,29 @@ export function useSideChatSession({
   }, [running]);
 
   const [runId, setRunId] = useState<string | undefined>(initialRunId);
+  const runIdRef = useRef<string | undefined>(runId);
+  runIdRef.current = runId;
   const [error, setError] = useState<string | null>(null);
   const [clarify, setClarify] = useState<SideChatClarifyPrompt | null>(null);
   const [clarifySubmitting, setClarifySubmitting] = useState(false);
   const [clarifyError, setClarifyError] = useState<string | null>(null);
+  const [steeringFollowUpId, setSteeringFollowUpId] = useState<string | null>(null);
+
+  const pendingFollowUps = useMemo<PendingFollowUp[]>(
+    () => (view?.pendingFollowUps ?? []).map((item) => ({
+      id: item.id,
+      clientMessageId: item.clientMessageId,
+      text: item.content,
+      attachments: item.attachments,
+      version: item.version,
+      delivery: 'next' as const,
+      status: item.status,
+    })),
+    [view?.pendingFollowUps],
+  );
+  const pendingFollowUpsRef = useRef<PendingFollowUp[]>(pendingFollowUps);
+  pendingFollowUpsRef.current = pendingFollowUps;
+  const queuePaused = Boolean(view?.queuePaused);
 
   const mountedSideChatIdRef = useRef(sideChatId);
   const messageRevisionRef = useRef(0);
@@ -169,6 +197,7 @@ export function useSideChatSession({
     setClarify(null);
     setClarifySubmitting(false);
     setClarifyError(null);
+    setSteeringFollowUpId(null);
   }, [initialRunId, sideChatId]);
 
   useEffect(() => {
@@ -223,6 +252,8 @@ export function useSideChatSession({
     setNow(Date.now());
     setRunning(sideChat.status !== 'idle');
     setRunId(sideChat.runId);
+    runIdRef.current = sideChat.runId;
+    useSideChatStore.getState().setTabRunId(sideChatId, sideChat.runId);
     onRunIdChange(sideChatId, sideChat.runId);
     setClarify(sideChat.clarification ?? null);
   }, [isCurrent, onRunIdChange, sideChatId]);
@@ -291,10 +322,17 @@ export function useSideChatSession({
   useEffect(() => {
     if (ended) return;
     return subscribeRealtimeTopic(`side-chat:${getSideChatClientInstanceId()}:${sideChatId}`, {
-      onEvent: (event) => { if (event.event === 'expired') finish((event.data as { reason?: string })?.reason === 'waiting' ? 'waiting' : 'idle'); },
+      onEvent: (event) => {
+        if (event.event === 'expired') {
+          finish((event.data as { reason?: string })?.reason === 'waiting' ? 'waiting' : 'idle');
+        } else if (event.event === 'updated') {
+          const updated = (event.data as { sideChat?: SideChatView } | undefined)?.sideChat;
+          if (updated) applyView(updated);
+        }
+      },
       onGap: () => reload(),
     });
-  }, [ended, finish, reload, sideChatId]);
+  }, [applyView, ended, finish, reload, sideChatId]);
 
   useEffect(() => {
     if (!notice) return;
@@ -383,6 +421,24 @@ export function useSideChatSession({
                   }
                 }
               }
+              if (matchIndex < 0) {
+                const text = userMessageText(userMsg);
+                const names = attachmentNames(userMsg);
+                const ts = userMsg.timestamp ?? Date.now();
+                for (let idx = next.length - 1; idx >= 0; idx -= 1) {
+                  const candidate = next[idx];
+                  if (candidate.role !== 'user') continue;
+                  const sameTurn = Boolean(userMsg.turnId && candidate.turnId === userMsg.turnId);
+                  if (
+                    userMessageText(candidate) === text
+                    && attachmentNames(candidate) === names
+                    && (sameTurn || (idx === next.length - 1 && Math.abs((candidate.timestamp ?? ts) - ts) < 60_000))
+                  ) {
+                    matchIndex = idx;
+                  }
+                  break;
+                }
+              }
               if (matchIndex >= 0) {
                 const existing = next[matchIndex];
                 next[matchIndex] = {
@@ -420,10 +476,13 @@ export function useSideChatSession({
         } else if (event.event === 'error') setError(String(payload.message ?? sideChatMessages.failed));
         else if (event.event === 'run_end') {
           pendingSteerIdsRef.current.clear();
-          setRunning(false);
-          setRunId(undefined);
-          onRunIdChange(sideChatId, undefined);
-          setClarify(null);
+          if (runIdRef.current === runId) {
+            setRunning(false);
+            setRunId(undefined);
+            runIdRef.current = undefined;
+            onRunIdChange(sideChatId, undefined);
+            setClarify(null);
+          }
           void reload();
         }
       },
@@ -511,11 +570,12 @@ export function useSideChatSession({
           pendingSteerIdsRef.current.delete(optimisticId);
         }
         if (!sameGateway() || endedRef.current) return;
-        useSideChatStore.getState().setTabRunId(sideChatId, nextRunId);
+        if (nextRunId) useSideChatStore.getState().setTabRunId(sideChatId, nextRunId);
         if (!isCurrent()) return;
         if (isSteer) setClarify(null);
         setRunning(true);
         setRunId(nextRunId);
+        runIdRef.current = nextRunId;
         onRunIdChange(sideChatId, nextRunId);
       })
       .catch((cause: unknown) => {
@@ -544,6 +604,252 @@ export function useSideChatSession({
         else setError(sideChatErrorMessage(cause, sideChatMessages));
       }).finally(() => { submittingRef.current = false; });
   }, [connectionUnavailable, handleFailure, isCurrent, onRunIdChange, running, sameGateway, setDraftAttachments, setDraftText, sideChatId, sideChatMessages]);
+
+  const queueFollowUp = useCallback(({
+    currentText,
+    sentAttachments,
+    wireAttachments,
+    onClearComposer,
+    onRestoreComposer,
+  }: SubmitSideChatTurnArgs) => {
+    const content = currentText.trim();
+    if ((!content && wireAttachments.length === 0) || stoppingRef.current || submittingRef.current || endedRef.current || connectionUnavailable) return;
+    if (textBytes(content) > SIDE_CHAT_DRAFT_BYTES) { setError(sideChatMessages.draftTooLong); return; }
+    if (pendingFollowUpsRef.current.length >= MAX_PENDING_FOLLOW_UPS) {
+      showComposerNotification('warning', chatMessages.followUpQueueMaxReached, { max: MAX_PENDING_FOLLOW_UPS });
+      return;
+    }
+    const sentDraft = {
+      text: currentText,
+      attachments: [...sentAttachments],
+    };
+    const clientMessageId = crypto.randomUUID();
+    submittingRef.current = true;
+    onClearComposer();
+    setError(null);
+    void sendSideChatInput(sideChatId, content, wireAttachments, {
+      delivery: 'next',
+      clientMessageId,
+    })
+      .then((result) => {
+        if (!sameGateway() || endedRef.current) return;
+        if (result.sideChat) {
+          applyView(result.sideChat);
+        } else if (result.runId && !result.queued) {
+          useSideChatStore.getState().setTabRunId(sideChatId, result.runId);
+          if (isCurrent()) {
+            setRunning(true);
+            setRunId(result.runId);
+            runIdRef.current = result.runId;
+            onRunIdChange(sideChatId, result.runId);
+          }
+        }
+        if (!result.queued && result.runId && isCurrent()) {
+          messageRevisionRef.current += 1;
+          const optimisticMessage: Message = {
+            role: 'user',
+            content: content ? [{ type: 'text', text: content }] : [],
+            attachments: sentDraft.attachments,
+            timestamp: Date.now(),
+            renderKey: `side-chat-user:${clientMessageId}`,
+            clientMessageId,
+          };
+          pendingUserMessagesRef.current.set(clientMessageId, optimisticMessage);
+          setMessages((current) => (
+            current.some((msg) => msg.role === 'user' && msg.clientMessageId === clientMessageId)
+              ? current
+              : [...current, optimisticMessage]
+          ));
+        }
+      })
+      .catch((cause: unknown) => {
+        if (!sameGateway()) return;
+        const state = useSideChatStore.getState();
+        if (!isCurrent() && !state.tabs.some((tab) => tab.id === sideChatId)) return;
+        const currentDraft = useSideChatStore.getState().drafts[sideChatId] ?? { text: '', attachments: [] };
+        const restoredDraft = {
+          text: currentDraft.text ? `${sentDraft.text}\n${currentDraft.text}` : sentDraft.text,
+          attachments: [...sentDraft.attachments, ...currentDraft.attachments],
+        };
+        if (isCurrent()) {
+          onRestoreComposer(restoredDraft);
+        } else {
+          setDraftText(restoredDraft.text);
+          setDraftAttachments(restoredDraft.attachments);
+        }
+        if (!isCurrent()) return;
+        if (isConfirmedSideChatNotFound(cause) || isConfirmedSideChatExpired(cause)) handleFailure(cause);
+        else setError(sideChatErrorMessage(cause, sideChatMessages));
+      })
+      .finally(() => { submittingRef.current = false; });
+  }, [applyView, chatMessages.followUpQueueMaxReached, connectionUnavailable, handleFailure, isCurrent, onRunIdChange, sameGateway, setDraftAttachments, setDraftText, sideChatId, sideChatMessages]);
+
+  const commitEditFollowUp = useCallback(async (
+    inputId: string,
+    payload: { text: string; wireAttachments: NonNullable<Parameters<typeof sendSideChatInput>[2]> },
+  ): Promise<boolean> => {
+    const content = payload.text.trim();
+    if ((!content && payload.wireAttachments.length === 0) || endedRef.current || connectionUnavailable) return false;
+    if (textBytes(content) > SIDE_CHAT_DRAFT_BYTES) {
+      setError(sideChatMessages.draftTooLong);
+      return false;
+    }
+    const row = pendingFollowUpsRef.current.find((item) => item.id === inputId);
+    setError(null);
+    try {
+      const updated = await updateSideChatFollowUp(sideChatId, inputId, {
+        version: row?.version,
+        content,
+        attachments: payload.wireAttachments,
+      });
+      if (isCurrent() && !endedRef.current) applyView(updated);
+      return true;
+    } catch (cause) {
+      if (!isCurrent()) return false;
+      if (isConfirmedSideChatNotFound(cause) || isConfirmedSideChatExpired(cause)) handleFailure(cause);
+      else setError(sideChatErrorMessage(cause, sideChatMessages));
+      void reload();
+      return false;
+    }
+  }, [applyView, connectionUnavailable, handleFailure, isCurrent, reload, sideChatId, sideChatMessages]);
+
+  const removeFollowUp = useCallback((inputId: string) => {
+    if (endedRef.current || connectionUnavailable) return;
+    const row = pendingFollowUpsRef.current.find((item) => item.id === inputId);
+    if (!row) return;
+    setError(null);
+    void removeSideChatFollowUp(sideChatId, inputId, row.version)
+      .then((updated) => {
+        if (isCurrent() && !endedRef.current) applyView(updated);
+      })
+      .catch((cause: unknown) => {
+        if (!isCurrent()) return;
+        if (isConfirmedSideChatNotFound(cause) || isConfirmedSideChatExpired(cause)) handleFailure(cause);
+        else setError(sideChatErrorMessage(cause, sideChatMessages));
+        void reload();
+      });
+  }, [applyView, connectionUnavailable, handleFailure, isCurrent, reload, sideChatId, sideChatMessages]);
+
+  const moveFollowUp = useCallback((inputId: string, dir: 'up' | 'down') => {
+    if (endedRef.current || connectionUnavailable) return;
+    const rows = pendingFollowUpsRef.current;
+    const index = rows.findIndex((item) => item.id === inputId);
+    if (index < 0) return;
+    const target = dir === 'up' ? index - 1 : index + 1;
+    if (target < 0 || target >= rows.length) return;
+    const row = rows[index];
+    if (!row) return;
+    setError(null);
+    void updateSideChatFollowUp(sideChatId, row.id, { version: row.version, position: target })
+      .then((updated) => {
+        if (isCurrent() && !endedRef.current) applyView(updated);
+      })
+      .catch((cause: unknown) => {
+        if (!isCurrent()) return;
+        if (isConfirmedSideChatNotFound(cause) || isConfirmedSideChatExpired(cause)) handleFailure(cause);
+        else setError(sideChatErrorMessage(cause, sideChatMessages));
+        void reload();
+      });
+  }, [applyView, connectionUnavailable, handleFailure, isCurrent, reload, sideChatId, sideChatMessages]);
+
+  const reorderFollowUp = useCallback((fromIndex: number, toIndex: number) => {
+    if (endedRef.current || connectionUnavailable) return;
+    const rows = pendingFollowUpsRef.current;
+    const row = rows[fromIndex];
+    if (!row || toIndex < 0 || toIndex >= rows.length || fromIndex === toIndex) return;
+    setError(null);
+    void updateSideChatFollowUp(sideChatId, row.id, { version: row.version, position: toIndex })
+      .then((updated) => {
+        if (isCurrent() && !endedRef.current) applyView(updated);
+      })
+      .catch((cause: unknown) => {
+        if (!isCurrent()) return;
+        if (isConfirmedSideChatNotFound(cause) || isConfirmedSideChatExpired(cause)) handleFailure(cause);
+        else setError(sideChatErrorMessage(cause, sideChatMessages));
+        void reload();
+      });
+  }, [applyView, connectionUnavailable, handleFailure, isCurrent, reload, sideChatId, sideChatMessages]);
+
+  const steerFollowUp = useCallback((inputId: string) => {
+    if (endedRef.current || connectionUnavailable) return;
+    const row = pendingFollowUpsRef.current.find((item) => item.id === inputId);
+    if (!row) return;
+    setSteeringFollowUpId(inputId);
+    setError(null);
+    void steerSideChatFollowUp(sideChatId, inputId, row.version)
+      .then((result) => {
+        if (!sameGateway() || endedRef.current) return;
+        if (result.sideChat) applyView(result.sideChat);
+        if (!isCurrent()) return;
+        if (result.delivery === 'steer') setClarify(null);
+        setRunning(true);
+        setRunId(result.runId);
+        runIdRef.current = result.runId;
+        useSideChatStore.getState().setTabRunId(sideChatId, result.runId);
+        onRunIdChange(sideChatId, result.runId);
+      })
+      .catch((cause: unknown) => {
+        if (!isCurrent()) return;
+        if (isConfirmedSideChatNotFound(cause) || isConfirmedSideChatExpired(cause)) handleFailure(cause);
+        else setError(sideChatErrorMessage(cause, sideChatMessages));
+        void reload();
+      })
+      .finally(() => {
+        if (isCurrent()) setSteeringFollowUpId((current) => (current === inputId ? null : current));
+      });
+  }, [applyView, connectionUnavailable, handleFailure, isCurrent, onRunIdChange, reload, sameGateway, sideChatId, sideChatMessages]);
+
+  const sendFollowUp = useCallback((inputId: string) => {
+    if (endedRef.current || connectionUnavailable) return;
+    const row = pendingFollowUpsRef.current.find((item) => item.id === inputId);
+    if (!row) return;
+    setSteeringFollowUpId(inputId);
+    setError(null);
+    void sendSideChatFollowUp(sideChatId, inputId, row.version)
+      .then((result) => {
+        if (!sameGateway() || endedRef.current) return;
+        if (result.sideChat) applyView(result.sideChat);
+        if (!isCurrent()) return;
+        setRunning(true);
+        setRunId(result.runId);
+        runIdRef.current = result.runId;
+        useSideChatStore.getState().setTabRunId(sideChatId, result.runId);
+        onRunIdChange(sideChatId, result.runId);
+      })
+      .catch((cause: unknown) => {
+        if (!isCurrent()) return;
+        if (isConfirmedSideChatNotFound(cause) || isConfirmedSideChatExpired(cause)) handleFailure(cause);
+        else setError(sideChatErrorMessage(cause, sideChatMessages));
+        void reload();
+      })
+      .finally(() => {
+        if (isCurrent()) setSteeringFollowUpId((current) => (current === inputId ? null : current));
+      });
+  }, [applyView, connectionUnavailable, handleFailure, isCurrent, onRunIdChange, reload, sameGateway, sideChatId, sideChatMessages]);
+
+  const pauseQueue = useCallback(async () => {
+    if (endedRef.current || connectionUnavailable) return;
+    try {
+      const updated = await pauseSideChatQueue(sideChatId);
+      if (isCurrent() && !endedRef.current) applyView(updated);
+    } catch (cause) {
+      if (!isCurrent()) return;
+      if (isConfirmedSideChatNotFound(cause) || isConfirmedSideChatExpired(cause)) handleFailure(cause);
+    }
+  }, [applyView, connectionUnavailable, handleFailure, isCurrent, sideChatId]);
+
+  const resumeQueue = useCallback(async () => {
+    if (endedRef.current || connectionUnavailable) return;
+    setError(null);
+    try {
+      const updated = await resumeSideChatQueue(sideChatId);
+      if (isCurrent() && !endedRef.current) applyView(updated);
+    } catch (cause) {
+      if (!isCurrent()) return;
+      if (isConfirmedSideChatNotFound(cause) || isConfirmedSideChatExpired(cause)) handleFailure(cause);
+      else setError(sideChatErrorMessage(cause, sideChatMessages));
+    }
+  }, [applyView, connectionUnavailable, handleFailure, isCurrent, sideChatId, sideChatMessages]);
 
   const answerClarify = useCallback(async (submission: ClarificationSubmission) => {
     if (!clarify || endedRef.current) return;
@@ -652,9 +958,21 @@ export function useSideChatSession({
     clarifySubmitting,
     clarifyError,
     agentSwitching,
+    pendingFollowUps,
+    queuePaused,
+    steeringFollowUpId,
     extend,
     recreate,
     submitTurn,
+    queueFollowUp,
+    commitEditFollowUp,
+    removeFollowUp,
+    moveFollowUp,
+    reorderFollowUp,
+    steerFollowUp,
+    sendFollowUp,
+    pauseQueue,
+    resumeQueue,
     answerClarify,
     stopRun,
     saveAsChat,

@@ -74,7 +74,7 @@ Use color sparingly. Rough target: **90–95% neutral**, **5–10% signal color*
 
 | Token | Name | Light | Dark | Purpose |
 |---|---|---:|---:|---|
-| Primary | Loop Blue | `#2F5EF6` (text `#224FE0`) | `#6F91FF` (text `#A8BCFF`) | Direction, trust, focus, primary action |
+| Primary | Loop Blue | `#2C5FE8` (text `#1F4FD1`) | `#749AFF` (text `#AEC4FF`) | Direction, trust, focus, primary action |
 | Secondary | Loop Indigo | `#5B57FF` | `#7B78FF` | Intelligence, memory, reasoning (brand accents only) |
 | Accent | Momentum Cyan | `#2ED8FF` | `#64E3FF` | Movement, recommendations, insights (brand accents only) |
 | Success | Alignment Green | `#176141` / soft `#E6F5EC` | `#66D89A` / soft `#1A2F24` | Healthy alignment, completed progress |
@@ -85,31 +85,31 @@ Use color sparingly. Rough target: **90–95% neutral**, **5–10% signal color*
 
 | Role | Hex |
 |---|---:|
-| Canvas (`surface.canvas`) | `#F2F4F7` |
-| Rail (`surface.rail`) | `#E9EDF3` |
+| Canvas (`surface.canvas`) | `#F5F5F7` |
+| Rail (`surface.rail`) | `#FAFAFB` |
 | Panel (`surface.panel`) | `#FFFFFF` |
-| Grouped (`surface.grouped`) | `#F7F9FC` |
-| Inset (`surface.inset`) | `#E0E6EF` |
-| Hover / Active | `#E6EBF2` / `#DCE3EE` |
-| Border / Strong Border | `#DCE2EC` / `#C4CEDC` |
-| Primary Text | `#111827` |
-| Secondary Text | `#475569` |
-| Tertiary Text | `#526074` |
+| Grouped (`surface.grouped`) | `#F9F9FB` |
+| Inset (`surface.inset`) | `#E4E5E9` |
+| Hover / Active | `#EFEFF1` / `#E7E8EC` |
+| Border / Strong Border | `#E5E6EA` / `#CFD2D9` |
+| Primary Text | `#141518` |
+| Secondary Text | `#52555E` |
+| Tertiary Text | `#5D616B` |
 
 ### Dark theme (Default)
 
 | Role | Hex |
 |---|---:|
-| Canvas (`surface.canvas`) | `#14171C` |
-| Rail (`surface.rail`) | `#111318` |
-| Panel (`surface.panel`) | `#1B1F26` |
-| Overlay (`surface.overlay`) | `#20252D` |
-| Grouped / Inset | `#171B21` / `#242933` |
-| Hover / Active | `#262C37` / `#323B4A` |
-| Border / Strong Border | `#323844` / `#465061` |
-| Primary Text | `#F4F6F8` |
-| Secondary Text | `#B8BEC8` |
-| Tertiary Text | `#9099A8` |
+| Canvas (`surface.canvas`) | `#141518` |
+| Rail (`surface.rail`) | `#101114` |
+| Panel (`surface.panel`) | `#1C1D22` |
+| Overlay (`surface.overlay`) | `#22242A` |
+| Grouped / Inset | `#17181C` / `#272930` |
+| Hover / Active | `#25272D` / `#2F323A` |
+| Border / Strong Border | `#2F3239` / `#434752` |
+| Primary Text | `#F3F4F6` |
+| Secondary Text | `#A8ACB6` |
+| Tertiary Text | `#8F94A0` |
 
 > Four user-selectable presets (`default`, `porcelain`, `emerald`, `clay`) share identical semantic roles and uniform corner multipliers (`1.0×`, `1.0×`, `0.8×`, `1.2×`) across all clients.
 

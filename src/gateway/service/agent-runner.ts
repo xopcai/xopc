@@ -55,6 +55,7 @@ import { hasGatewayScope } from '../security/gateway-scopes.js';
 import { currentDeviceExecutionActor, deviceExecutionPrincipalId } from '../../endpoint-tools/execution-actor.js';
 import { runGatewayAgent, type RunGatewayAgentOptions } from './run-gateway-agent.js';
 import { NextTurnSuggestionService } from '../next-turn-suggestions/service.js';
+import { SessionContextCuratorService } from '../session-context-curator.js';
 import { AgentReactionService } from '../agent-reactions/reaction.js';
 import { describeActiveExecution, type ActiveExecution, type ActiveExecutionKind } from './active-execution.js';
 import type { UserTurnAttachment, UserTurnInput } from '../user-turn-input.js';
@@ -134,6 +135,7 @@ export class GatewayAgentRunner {
   private readonly externalClarificationResponses = new Map<string, () => boolean>();
   readonly inputs: SessionInputCoordinator;
   readonly nextTurnSuggestions: NextTurnSuggestionService;
+  readonly sessionContextCurator: SessionContextCuratorService;
   readonly secretRequests: SecretRequests;
   private readonly reactions = new AgentReactionService();
   private readonly unsubscribeConnectionWait: () => void;
@@ -146,6 +148,10 @@ export class GatewayAgentRunner {
       getConfig: opts.getConfig,
       isAcceptingInput: conversationId => this.inputs.isAcceptingInput(conversationId),
       emit: conversationId => opts.publishRealtime('sessions', 'session.next-turn-suggestion.changed', { conversationId }),
+    });
+    this.sessionContextCurator = new SessionContextCuratorService({
+      getConfig: opts.getConfig,
+      emit: conversationId => opts.publishRealtime('sessions', 'session.context-updated', { conversationId }),
     });
     this.unsubscribeConnectionWait = onConnectionWaitChanged(conversationId => {
       const revision = this.inputs.snapshot(conversationId).revision;
@@ -267,7 +273,10 @@ export class GatewayAgentRunner {
       },
       onTurnCompleted: (conversationId, runId, createdAt) => {
         // Keep snapshot reads and model selection off the run settlement path.
-        setImmediate(() => this.nextTurnSuggestions.completed(conversationId, runId, createdAt));
+        setImmediate(() => {
+          this.nextTurnSuggestions.completed(conversationId, runId, createdAt);
+          this.sessionContextCurator.completed(conversationId, runId);
+        });
       },
       onInputReceived: conversationId => {
         opts.getAgentService().sessionStore.idleCompaction.interrupt(conversationId);
@@ -359,6 +368,7 @@ export class GatewayAgentRunner {
 
   disposeClarifications(): void {
     this.nextTurnSuggestions.dispose();
+    this.sessionContextCurator.dispose();
     this.ephemeralClarifications.dispose();
     this.unsubscribeConnectionWait();
     this.unsubscribeAsyncHandles();

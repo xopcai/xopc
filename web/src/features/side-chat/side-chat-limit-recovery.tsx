@@ -36,7 +36,7 @@ export function SideChatLimitRecovery({
   const [items, setItems] = useState<ActiveSideChatItem[] | null>(null);
   const [closingId, setClosingId] = useState<string | null>(null);
   const [closeError, setCloseError] = useState('');
-  const [limit, setLimit] = useState(5);
+  const [limit, setLimit] = useState(100);
 
   useEffect(() => {
     let cancelled = false;
@@ -104,7 +104,7 @@ export function SideChatLimitRecovery({
   return (
     <div className="mt-2 space-y-1.5" data-side-chat-limit-recovery>
       {items.length > 0 ? (
-        <ul className="space-y-1">
+        <ul className="max-h-60 space-y-1 overflow-y-auto">
           {items.map((item) => {
             const label = item.parentTitle || item.preview || (zh ? '临时对话' : 'Side chat');
             const detail = item.parentTitle && item.preview ? item.preview : undefined;
