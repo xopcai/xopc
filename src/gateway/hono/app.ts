@@ -377,6 +377,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     const isAttachmentInputRequest = (c.req.method === 'POST' && c.req.path === '/api/tasks')
       || (c.req.method === 'POST' && /^\/api\/sessions\/[^/]+\/inputs$/.test(c.req.path))
       || (c.req.method === 'POST' && /^\/api\/side-chats\/[^/]+\/inputs$/.test(c.req.path))
+      || (c.req.method === 'PATCH' && /^\/api\/side-chats\/[^/]+\/inputs\/[^/]+$/.test(c.req.path))
       || (c.req.method === 'POST' && /^\/api\/tasks\/[^/]+\/inputs$/.test(c.req.path))
       || (c.req.method === 'PATCH' && /^\/api\/sessions\/[^/]+\/inputs\/[^/]+$/.test(c.req.path));
     const isEndpointUpload = c.req.method === 'POST'

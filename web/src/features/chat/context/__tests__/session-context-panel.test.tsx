@@ -268,5 +268,23 @@ describe('session context panel', () => {
       ([url, init]) => String(url).includes('/api/projects/one/context') && init?.method === 'POST',
     );
     expect(postCall).toBeDefined();
+
+    // Extracted items can be dismissed via POST /context-items/dismiss
+    const removeButtons = document.querySelectorAll<HTMLButtonElement>('[aria-label="Remove"]');
+    expect(removeButtons.length).toBeGreaterThanOrEqual(2);
+    await act(async () => { removeButtons[1]?.click(); });
+    const dismissCall = vi.mocked(fetchJson).mock.calls.find(
+      ([url, init]) => String(url).includes('/api/sessions/one/context-items/dismiss') && init?.method === 'POST',
+    );
+    expect(dismissCall).toBeDefined();
+
+    // Clicking Curate triggers POST /context-items/curate
+    const curateButton = document.querySelector<HTMLButtonElement>('[aria-label="Curate"]');
+    expect(curateButton).not.toBeNull();
+    await act(async () => { curateButton!.click(); });
+    const curateCall = vi.mocked(fetchJson).mock.calls.find(
+      ([url, init]) => String(url).includes('/api/sessions/one/context-items/curate') && init?.method === 'POST',
+    );
+    expect(curateCall).toBeDefined();
   });
 });

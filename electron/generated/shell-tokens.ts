@@ -9,36 +9,36 @@ export const SHELL_PALETTES = {
   "default": {
     "light": {
       "surface": {
-        "canvas": "#F2F4F7",
-        "rail": "#E9EDF3",
+        "canvas": "#F5F5F7",
+        "rail": "#FAFAFB",
         "panel": "#FFFFFF",
         "overlay": "#FFFFFF",
-        "grouped": "#F7F9FC",
-        "inset": "#E0E6EF",
-        "hover": "#E6EBF2",
-        "active": "#DCE3EE"
+        "grouped": "#F9F9FB",
+        "inset": "#E4E5E9",
+        "hover": "#EFEFF1",
+        "active": "#E7E8EC"
       },
       "text": {
-        "fg": "#111827",
-        "muted": "#475569",
-        "subtle": "#526074",
-        "disabled": "#94A3B8"
+        "fg": "#141518",
+        "muted": "#52555E",
+        "subtle": "#5D616B",
+        "disabled": "#9A9EA8"
       },
       "edge": {
-        "subtle": "#ECEFF4",
-        "default": "#DCE2EC",
-        "strong": "#C4CEDC"
+        "subtle": "#EFEFF1",
+        "default": "#E5E6EA",
+        "strong": "#CFD2D9"
       },
       "accent": {
-        "solid": "#3868EA",
-        "hover": "#2C5CD9",
-        "active": "#234EC2",
-        "soft": "#F2F7FF",
-        "fg": "#2256D4",
+        "solid": "#2C5FE8",
+        "hover": "#2353D6",
+        "active": "#1C46BF",
+        "soft": "#F0F5FF",
+        "fg": "#1F4FD1",
         "on": "#FFFFFF"
       },
       "chat": {
-        "userBubble": "#D3E0F2",
+        "userBubble": "#ECEEF2",
         "assistantBubble": "#FFFFFF",
         "card": "#FFFFFF",
         "reactionFill": "#FFFFFF"
@@ -54,39 +54,39 @@ export const SHELL_PALETTES = {
     },
     "dark": {
       "surface": {
-        "canvas": "#14171C",
-        "rail": "#111318",
-        "panel": "#1B1F26",
-        "overlay": "#20252D",
-        "grouped": "#171B21",
-        "inset": "#242933",
-        "hover": "#262C37",
-        "active": "#323B4A"
+        "canvas": "#141518",
+        "rail": "#101114",
+        "panel": "#1C1D22",
+        "overlay": "#22242A",
+        "grouped": "#17181C",
+        "inset": "#272930",
+        "hover": "#25272D",
+        "active": "#2F323A"
       },
       "text": {
-        "fg": "#F4F6F8",
-        "muted": "#B8BEC8",
-        "subtle": "#9099A8",
-        "disabled": "#626B78"
+        "fg": "#F3F4F6",
+        "muted": "#A8ACB6",
+        "subtle": "#8F94A0",
+        "disabled": "#5E636E"
       },
       "edge": {
-        "subtle": "#252932",
-        "default": "#323844",
-        "strong": "#465061"
+        "subtle": "#24262B",
+        "default": "#2F3239",
+        "strong": "#434752"
       },
       "accent": {
-        "solid": "#769AFF",
-        "hover": "#8CACFF",
-        "active": "#6088F5",
-        "soft": "#1E2A48",
-        "fg": "#B0C4FF",
-        "on": "#0E1320"
+        "solid": "#749AFF",
+        "hover": "#8DACFF",
+        "active": "#5E86F5",
+        "soft": "#1C2844",
+        "fg": "#AEC4FF",
+        "on": "#0D1220"
       },
       "chat": {
-        "userBubble": "#2A364B",
-        "assistantBubble": "#242933",
-        "card": "#222730",
-        "reactionFill": "#384660"
+        "userBubble": "#2D323E",
+        "assistantBubble": "#22242A",
+        "card": "#202228",
+        "reactionFill": "#3B4252"
       },
       "brand": {
         "loopIndigo": "#7B78FF",

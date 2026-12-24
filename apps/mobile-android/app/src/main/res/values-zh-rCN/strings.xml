@@ -1427,7 +1427,7 @@
     <string name="side_chat_manage_all">全部临时对话</string>
     <string name="side_chat_group_current">当前对话</string>
     <string name="side_chat_group_other">其他对话</string>
-    <string name="side_chat_quota_reached_hint">已有 5 个临时对话，删除一个即可新建。</string>
+    <string name="side_chat_quota_reached_hint">已有 100 个临时对话，删除一个即可新建。</string>
     <string name="side_chat_clear_idle">清理所有空闲对话</string>
     <string name="side_chat_delete_action">删除侧边对话</string>
     <string name="side_chat_delete_confirm_title">删除这段侧边对话？</string>

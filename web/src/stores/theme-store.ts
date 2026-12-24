@@ -10,13 +10,13 @@ const DEFAULT_COLOR_SCHEME: ColorScheme = 'default';
 
 const THEME_META_COLOR: Record<'light' | 'dark', Record<ColorScheme, string>> = {
   light: {
-    default: '#F2F4F7',
+    default: '#FAFAFB',
     emerald: '#EBF6EF',
     clay: '#F5EDE1',
     porcelain: '#F5EFE6',
   },
   dark: {
-    default: '#14171C',
+    default: '#101114',
     emerald: '#070D0A',
     clay: '#0C1A1A',
     porcelain: '#211C19',

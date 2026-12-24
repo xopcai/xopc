@@ -11,7 +11,7 @@ const { deleteSideChat, listSideChats } = vi.hoisted(() => ({
   deleteSideChat: vi.fn(async (_id: string) => undefined),
   listSideChats: vi.fn(async (): Promise<SideChatListResult> => ({
     sideChats: [],
-    limit: 5,
+    limit: 100,
     serverNow: new Date().toISOString(),
   })),
 }));
@@ -86,7 +86,7 @@ describe('RightWorkspace side chat guards and LIMIT_REACHED recovery', () => {
 
   it('lists active side chats on LIMIT_REACHED and lets the user close one to free a slot', async () => {
     listSideChats.mockResolvedValueOnce({
-      limit: 5,
+      limit: 100,
       serverNow: new Date().toISOString(),
       sideChats: [
         {
@@ -114,7 +114,7 @@ describe('RightWorkspace side chat guards and LIMIT_REACHED recovery', () => {
     });
     useSideChatStore.getState().addTab({ id: 'side-old-1', parentConversationId: 'other-conv', title: 'Side chat' }, false);
     useRightWorkspaceStore.getState().openTools('current-conv');
-    useRightWorkspaceStore.getState().setNotice('current-conv', '已有 5 个临时对话，请先关闭一个。', 'LIMIT_REACHED');
+    useRightWorkspaceStore.getState().setNotice('current-conv', '已有 100 个临时对话，请先关闭一个。', 'LIMIT_REACHED');
 
     await act(async () => {
       root.render(<MemoryRouter><RightWorkspace scope="current-conv" enabled /></MemoryRouter>);

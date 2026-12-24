@@ -666,6 +666,35 @@ export const sideChatInputsBodySchema = z.object(
   { message: 'content or attachments are required' },
 );
 
+export const sideChatFollowUpPatchBodySchema = z.object(
+  {
+    clientInstanceId: z.string().optional().catch(undefined),
+    version: z.number().int().positive().optional(),
+    content: z.string().optional(),
+    attachments: z.array(z.unknown()).optional(),
+    position: z.number().int().min(0).optional(),
+  },
+  { message: 'Invalid side chat follow-up update' },
+);
+
+export const sideChatFollowUpDeleteQuerySchema = z.object({
+  clientInstanceId: z.string().optional(),
+  version: z.coerce.number().int().positive().optional().catch(undefined),
+});
+
+export const sideChatFollowUpActionBodySchema = z
+  .object({
+    clientInstanceId: z.string().optional().catch(undefined),
+    version: z.number().int().positive().optional().catch(undefined),
+  })
+  .catch({ clientInstanceId: undefined, version: undefined });
+
+export const sideChatQueueControlBodySchema = z
+  .object({
+    clientInstanceId: z.string().optional().catch(undefined),
+  })
+  .catch({ clientInstanceId: undefined });
+
 export const sideChatAbortBodySchema = z
   .object({
     clientInstanceId: z.string().optional().catch(undefined),

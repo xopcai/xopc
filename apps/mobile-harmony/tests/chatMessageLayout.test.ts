@@ -20,7 +20,7 @@ describe('chat message layout parity', () => {
     expect(userLayout).toContain("maxWidth: CHAT_MESSAGE_MAX_WIDTH");
     expect(userLayout).toContain(".justifyContent(FlexAlign.End)");
     expect(userLayout).toContain(".alignItems(HorizontalAlign.End)");
-    expect(userLayout).toContain('.backgroundColor(this.colors.chat.bubble)');
+    expect(userLayout).toContain('.backgroundColor(this.userImageOnly(item.item) ? Color.Transparent : this.colors.chat.bubble)');
     expect(userLayout).toContain('.borderRadius(this.colors.corner(18))');
     expect(userLayout).toContain('top: 11, bottom: 11');
     expect(userLayout).toContain('.padding({ top: this.reactionFor(item.item) ? 14 : 0 })');
@@ -29,12 +29,14 @@ describe('chat message layout parity', () => {
     expect(userLayout).toContain('.position({ x: -16, y: -16 }).hitTestBehavior(HitTestMode.None)');
     expect(chat).toContain("if (this.userVoiceOnly(row)) return '132vp'");
     expect(chat).toContain('const displayText = capabilityText(row.text, this.skillLabels).text;');
+    expect(chat).toContain('if (imageCount > 0) return chatUserPhotoBubbleWidth(displayText, imageCount, this.userImageOnly(row));');
     expect(chat).toContain('if (this.userVoiceMessage(row)) return chatTextBubbleWidth(displayText, 180)');
     expect(chat).toContain('if (payloadCount > 1) return chatTextBubbleWidth(displayText, 264)');
     expect(chat).toContain('if (payloadCount === 1) return chatTextBubbleWidth(displayText, 220)');
     expect(chat).toContain('return chatTextBubbleWidth(displayText, 44)');
     expect(content).toContain(".width(this.row.text ? 148 : '100%')");
     expect(chat).toContain("this.userVoiceOnly(item.item) ? { left: 4, right: 4, top: 0, bottom: 0 }");
+    expect(content).toContain('userPhotoMode: true');
   });
 
   it('uses leading-edge assistant bubbles over the conversation backdrop', () => {

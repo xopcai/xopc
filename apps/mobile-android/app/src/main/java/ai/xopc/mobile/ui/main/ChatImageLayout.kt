@@ -1,0 +1,143 @@
+package ai.xopc.mobile.ui.main
+
+internal const val CHAT_IMAGE_MAX_VISIBLE = 9
+internal const val CHAT_IMAGE_COLLAGE_GAP_DP = 2f
+internal const val CHAT_USER_MEDIA_INSET_DP = 3f
+internal const val CHAT_USER_SINGLE_PHOTO_MIN_WIDTH_DP = 236f
+internal const val CHAT_USER_MULTI_PHOTO_MIN_WIDTH_DP = 264f
+internal const val CHAT_USER_PHOTO_MAX_WIDTH_DP = 288f
+internal const val CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP = 320f
+internal const val CHAT_SINGLE_PHOTO_MIN_HEIGHT_DP = 120f
+internal const val CHAT_STANDALONE_PHOTO_MIN_WIDTH_DP = 168f
+internal const val CHAT_STANDALONE_PHOTO_MAX_WIDTH_DP = 276f
+internal const val CHAT_DEFAULT_PHOTO_ASPECT_RATIO = 4f / 3f
+
+internal data class ChatImageSize(val width: Float, val height: Float)
+
+internal data class ChatCollageRow(
+  val startIndex: Int,
+  val count: Int,
+  val tileWidth: Float,
+  val tileHeight: Float,
+)
+
+internal sealed interface ChatCollagePlan {
+  data class AsymmetricThree(
+    val totalHeight: Float,
+    val leftWidth: Float,
+    val rightWidth: Float,
+    val rightTileHeight: Float,
+  ) : ChatCollagePlan
+
+  data class Rows(val rows: List<ChatCollageRow>) : ChatCollagePlan
+}
+
+internal fun chatCollageOverflowCount(imageCount: Int): Int =
+  (imageCount - CHAT_IMAGE_MAX_VISIBLE).coerceAtLeast(0)
+
+internal fun computeUserPhotoBubbleWidth(
+  maxBubbleWidth: Float,
+  textWidth: Float,
+  imageCount: Int,
+  imageOnly: Boolean,
+): Float {
+  val safeMax = maxBubbleWidth.coerceAtLeast(44f)
+  if (imageOnly && imageCount <= 1) {
+    return minOf(safeMax, CHAT_STANDALONE_PHOTO_MAX_WIDTH_DP)
+  }
+  val cappedMax = minOf(safeMax, CHAT_USER_PHOTO_MAX_WIDTH_DP)
+  if (imageOnly) {
+    return cappedMax
+  }
+  val preferredMin = if (imageCount > 1) CHAT_USER_MULTI_PHOTO_MIN_WIDTH_DP else CHAT_USER_SINGLE_PHOTO_MIN_WIDTH_DP
+  val minW = minOf(cappedMax, preferredMin)
+  return textWidth.coerceIn(minW, cappedMax)
+}
+
+internal fun computeSingleChatImageSize(
+  availableWidth: Float,
+  naturalRatio: Float?,
+  fillWidth: Boolean,
+): ChatImageSize {
+  val safeAvailable = availableWidth.coerceAtLeast(1f)
+  val validRatio = naturalRatio?.takeIf { it.isFinite() && it > 0f }
+  if (fillWidth) {
+    val clamped = (validRatio ?: CHAT_DEFAULT_PHOTO_ASPECT_RATIO).coerceIn(0.75f, 1.95f)
+    val height = (safeAvailable / clamped).coerceIn(CHAT_SINGLE_PHOTO_MIN_HEIGHT_DP, CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP)
+    return ChatImageSize(width = safeAvailable, height = height)
+  }
+  val maxW = minOf(safeAvailable, CHAT_STANDALONE_PHOTO_MAX_WIDTH_DP)
+  val minW = minOf(maxW, CHAT_STANDALONE_PHOTO_MIN_WIDTH_DP)
+  if (validRatio == null) {
+    val width = minOf(maxW, 240f)
+    val height = (width / CHAT_DEFAULT_PHOTO_ASPECT_RATIO).coerceIn(CHAT_SINGLE_PHOTO_MIN_HEIGHT_DP, CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP)
+    return ChatImageSize(width = width, height = height)
+  }
+  val clamped = validRatio.coerceIn(0.62f, 1.85f)
+  return when {
+    clamped < 0.9f -> {
+      val targetH = minOf(CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP, maxW / clamped)
+      val width = (targetH * clamped).coerceIn(minW, maxW)
+      val height = (width / clamped).coerceIn(CHAT_SINGLE_PHOTO_MIN_HEIGHT_DP, CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP)
+      ChatImageSize(width = width, height = height)
+    }
+    clamped <= 1.15f -> {
+      val width = minOf(maxW, 248f)
+      val height = (width / clamped).coerceIn(CHAT_SINGLE_PHOTO_MIN_HEIGHT_DP, CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP)
+      ChatImageSize(width = width, height = height)
+    }
+    else -> {
+      val width = maxW
+      val height = (width / clamped).coerceIn(CHAT_SINGLE_PHOTO_MIN_HEIGHT_DP, CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP)
+      ChatImageSize(width = width, height = height)
+    }
+  }
+}
+
+internal fun computeChatCollagePlan(
+  imageCount: Int,
+  availableWidth: Float,
+  gap: Float = CHAT_IMAGE_COLLAGE_GAP_DP,
+): ChatCollagePlan {
+  val safeWidth = availableWidth.coerceAtLeast(2f)
+  val visible = imageCount.coerceIn(0, CHAT_IMAGE_MAX_VISIBLE)
+  if (visible == 3) {
+    val totalHeight = (safeWidth * 0.72f).coerceIn(140f, 240f)
+    val usableWidth = (safeWidth - gap).coerceAtLeast(2f)
+    val leftWidth = usableWidth * 0.58f
+    val rightWidth = (usableWidth - leftWidth).coerceAtLeast(1f)
+    val rightTileHeight = ((totalHeight - gap) / 2f).coerceAtLeast(1f)
+    return ChatCollagePlan.AsymmetricThree(
+      totalHeight = totalHeight,
+      leftWidth = leftWidth,
+      rightWidth = rightWidth,
+      rightTileHeight = rightTileHeight,
+    )
+  }
+  val counts = when (visible) {
+    0 -> emptyList()
+    1 -> listOf(1)
+    2 -> listOf(2)
+    4 -> listOf(2, 2)
+    5 -> listOf(2, 3)
+    6 -> listOf(3, 3)
+    7 -> listOf(2, 3, 2)
+    8 -> listOf(2, 3, 3)
+    else -> listOf(3, 3, 3)
+  }
+  val rows = mutableListOf<ChatCollageRow>()
+  var offset = 0
+  for (count in counts) {
+    val tileWidth = ((safeWidth - gap * (count - 1)) / count).coerceAtLeast(1f)
+    val tileHeight = when {
+      visible == 2 -> ((safeWidth - gap) * 0.56f).coerceAtLeast(100f)
+      visible == 4 -> tileWidth.coerceIn(96f, 144f)
+      count == 2 && visible == 5 -> ((safeWidth - gap) * 0.46f).coerceAtLeast(92f)
+      count == 2 -> ((safeWidth - gap) * 0.42f).coerceAtLeast(88f)
+      else -> tileWidth.coerceAtLeast(64f)
+    }
+    rows += ChatCollageRow(startIndex = offset, count = count, tileWidth = tileWidth, tileHeight = tileHeight)
+    offset += count
+  }
+  return ChatCollagePlan.Rows(rows)
+}

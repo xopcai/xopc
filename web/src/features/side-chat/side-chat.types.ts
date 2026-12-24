@@ -8,6 +8,26 @@ export type SideChatSelection = {
   label?: string;
 };
 
+export type SideChatPendingFollowUpAttachment = {
+  id?: string;
+  type: string;
+  mimeType?: string;
+  name?: string;
+  size?: number;
+  uri?: string;
+  durationSeconds?: number;
+};
+
+export type SideChatPendingFollowUp = {
+  id: string;
+  clientMessageId: string;
+  content: string;
+  attachments?: SideChatPendingFollowUpAttachment[];
+  version: number;
+  status: 'queued';
+  createdAt: string;
+};
+
 export type SideChatView = {
   id: string;
   parentConversationId: string;
@@ -28,6 +48,8 @@ export type SideChatView = {
     expiresAt?: number;
   };
   messageCount: number;
+  pendingFollowUps?: SideChatPendingFollowUp[];
+  queuePaused?: boolean;
   context: {
     parentConversationId: string;
     parentTranscriptId: string;

@@ -15,6 +15,8 @@ import ai.xopc.mobile.gateway.MessageReplyTo
 import ai.xopc.mobile.gateway.XopcLinkLoopback
 import ai.xopc.mobile.theme.CHAT_MESSAGE_WIDTH
 import ai.xopc.mobile.theme.LocalChatColors
+import ai.xopc.mobile.theme.LocalStatusColors
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -183,6 +185,16 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
           it.uri!!, it.workspaceRelativePath)
       }).distinctBy { it.uri }
   }
+  val (userImageMedia, userNonImageMedia) = remember(isUser, message.media) {
+    if (!isUser) emptyList<ConversationMedia>() to message.media
+    else message.media.partition { mediaPreviewKind(it) == "image" }
+  }
+  val hasUserImages = isUser && userImageMedia.isNotEmpty()
+  val hasUserBodyBelowImages = hasUserImages && (message.text.isNotBlank() || message.references.isNotEmpty() ||
+    userNonImageMedia.isNotEmpty() || message.a2uiSurfaces.isNotEmpty() || message.chatPreviews.isNotEmpty() ||
+    message.mcpAppSurfaces.isNotEmpty())
+  val userImageOnly = hasUserImages && message.replyTo == null && !hasUserBodyBelowImages
+  val userSingleStandalonePhoto = userImageOnly && userImageMedia.size == 1
   val needsPreview = remember(message.role, message.text) { messageNeedsPreview(message.role, message.text) }
   val showPreview = !selectingText && previewEligible && needsPreview
   val voiceOnly = isUser && message.replyTo == null && message.text.isBlank() && message.references.isEmpty() &&
@@ -233,6 +245,22 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     } else 44.dp
     val rawBubbleWidth = when {
       wideAssistant -> maxBubbleWidth
+      hasUserImages -> {
+        val textLongest = message.text.lineSequence().maxOfOrNull { line ->
+          line.sumOf { if (it.code > 255) 16.0 else 8.8 }
+        } ?: 0.0
+        val quoteLongest = message.replyTo?.let { reply ->
+          val previewLine = reply.preview.ifBlank { reply.mediaSummary.orEmpty() }.take(32)
+          previewLine.sumOf { if (it.code > 255) 13.5 else 7.6 } + 34.0
+        } ?: 0.0
+        val estimatedWidth = maxOf(textLongest, quoteLongest).toFloat() + textWidthAllowance.value
+        computeUserPhotoBubbleWidth(
+          maxBubbleWidth = maxBubbleWidth.value,
+          textWidth = estimatedWidth,
+          imageCount = userImageMedia.size,
+          imageOnly = userImageOnly,
+        ).dp
+      }
       isUser -> {
         val textLongest = message.text.lineSequence().maxOfOrNull { line ->
           line.sumOf { if (it.code > 255) 16.0 else 8.8 }
@@ -269,23 +297,110 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       verticalArrangement = Arrangement.spacedBy(2.dp)) {
     var pressPosition by remember(message.id) { mutableStateOf(Offset.Zero) }
     var bubbleCoordinates by remember(message.id) { mutableStateOf<LayoutCoordinates?>(null) }
-    Box(Modifier.width(bubbleWidth).onGloballyPositioned { bubbleCoordinates = it }
+    val widthModifier = if (userSingleStandalonePhoto) Modifier.widthIn(max = bubbleWidth) else Modifier.width(bubbleWidth)
+    val containerBackground = if (userImageOnly) {
+      if (highlightAlpha.value > 0f) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f * highlightAlpha.value)
+      else Color.Transparent
+    } else bubbleColor
+    val longPressAction = if (actionsEnabled && !selectingText) onMore else null
+    Box(widthModifier.onGloballyPositioned { bubbleCoordinates = it }
       .pointerInput(message.id) {
         awaitEachGesture { pressPosition = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position }
       }) {
-    Column(modifier = Modifier.width(bubbleWidth)
+    Column(modifier = widthModifier
       .clip(themedCorners(if (isUser) 18 else 20))
-      .background(bubbleColor)
+      .background(containerBackground)
       .then(if (actionsEnabled && !selectingText) Modifier.combinedClickable(
         onClick = { if (showPreview) onViewMore() }, onLongClick = onMore, hapticFeedbackEnabled = true,
         onLongClickLabel = stringResource(R.string.assistant_message_more))
         .then(if (isUser) Modifier.testTag("message-more-${message.id}") else Modifier)
         else Modifier)
-      .padding(start = horizontalPadding, end = horizontalPadding,
+      .then(if (hasUserImages) Modifier else Modifier.padding(start = horizontalPadding, end = horizontalPadding,
         top = if (voiceOnly) 0.dp else if (isUser) 11.dp else 13.dp,
-        bottom = if (voiceOnly) 0.dp else if (isUser) 11.dp else 13.dp)
+        bottom = if (voiceOnly) 0.dp else if (isUser) 11.dp else 13.dp))
       .then(if (isUser) Modifier else Modifier.testTag("message-assistant-card-${message.id}")),
-      verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      verticalArrangement = Arrangement.spacedBy(if (hasUserImages) 0.dp else 8.dp)) {
+      if (hasUserImages) {
+        if (message.replyTo != null) {
+          Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp)) {
+            MessageQuoteCard(
+              messageId = message.id,
+              replyTo = message.replyTo,
+              fallbackAssistantName = fallbackReplyAuthor,
+              onJump = onJumpToMessage,
+            )
+          }
+        }
+        val mediaTopCorner = when {
+          userImageOnly -> 18
+          message.replyTo != null -> 10
+          else -> 15
+        }
+        val mediaBottomCorner = when {
+          userImageOnly -> 18
+          hasUserBodyBelowImages -> 10
+          else -> 15
+        }
+        val mediaPadding = if (userImageOnly) Modifier else Modifier.padding(
+          start = CHAT_USER_MEDIA_INSET_DP.dp,
+          end = CHAT_USER_MEDIA_INSET_DP.dp,
+          top = if (message.replyTo != null) 0.dp else CHAT_USER_MEDIA_INSET_DP.dp,
+          bottom = if (hasUserBodyBelowImages) 0.dp else CHAT_USER_MEDIA_INSET_DP.dp,
+        )
+        MessagePhotoGallery(
+          images = userImageMedia,
+          fillWidth = !userSingleStandalonePhoto,
+          shape = themedCorners(top = mediaTopCorner, bottom = mediaBottomCorner),
+          modifier = mediaPadding,
+          load = loadMedia,
+          onLongClick = longPressAction,
+        ) { item ->
+          onOpenPreview(item, messageImages)
+        }
+        if (hasUserBodyBelowImages) {
+          Column(
+            modifier = Modifier.fillMaxWidth()
+              .padding(start = horizontalPadding, end = horizontalPadding, top = 8.dp, bottom = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            if (message.text.isNotBlank()) {
+              if (selectingText) {
+                val origin = remember { bubbleCoordinates?.takeIf { it.isAttached }?.localToWindow(pressPosition) }
+                ChatSelectableText(message.text, pressInWindow = origin,
+                  onCopy = onCopy, onDone = onEndSelection)
+              } else if (showPreview) MessageTextPreview(message.id, message.text,
+                messagePreviewLineLimit(message.role), bubbleColor)
+              else {
+                MarkdownContent(
+                  displayText,
+                  modifier = Modifier.fillMaxWidth(),
+                  onOpenLink = onOpenLink,
+                  onCopyCode = onCopy,
+                  streaming = false,
+                  selectable = textSelectable,
+                )
+              }
+            }
+            if (showPreview) TextButton(onClick = onViewMore, modifier = Modifier.testTag("message-view-more-${message.id}")) {
+              Text(stringResource(R.string.assistant_view_more), color = chat.action)
+            }
+            MessageReferences(message.references, onOpenTarget)
+            message.a2uiSurfaces.forEach { surface ->
+              androidx.compose.runtime.key(surface.id) { ChatA2uiPanel(surface) }
+            }
+            message.chatPreviews.forEach { preview ->
+              androidx.compose.runtime.key(preview.id) { ChatPreviewPanel(preview) }
+            }
+            message.mcpAppSurfaces.forEach { mcpApp ->
+              androidx.compose.runtime.key(mcpApp.surfaceId) { ChatMcpAppPanel(mcpApp) }
+            }
+            if (userNonImageMedia.isNotEmpty()) MessageMedia(message.id, userNonImageMedia, true,
+              message.text.isNotBlank(), onMore, loadMedia, loadPlaybackUrl) { item, gallery ->
+              if (item.uri.startsWith("https://")) onOpenLink(item.uri) else onOpenPreview(item, gallery)
+            }
+          }
+        }
+      } else {
       if (isUser && message.replyTo != null) {
         MessageQuoteCard(
           messageId = message.id,
@@ -377,6 +492,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
             onEdit = onEditScheduleProposal,
           )
         }
+      }
       }
     }
 
@@ -590,17 +706,243 @@ internal fun MessageImageGrid(images: List<ConversationMedia>, load: (suspend (C
     MessageReadingImage(images.first(), load) { onOpen(images.first()) }
     return
   }
-  val columns = when (images.size) { 2, 4 -> 2; else -> 3 }
-  BoxWithConstraints(Modifier.fillMaxWidth().testTag("message-image-grid")) {
-    val tileSize = ((maxWidth - 6.dp * (columns - 1)) / columns).value.toInt().coerceAtLeast(1)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      images.chunked(columns).forEachIndexed { rowIndex, row ->
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          row.forEachIndexed { colIndex, image ->
-            val tileKey = "${image.id.ifBlank { image.uri }}#$rowIndex:$colIndex"
-            key(tileKey) { MessageImageThumbnail(image, tileSize, load) { onOpen(image) } }
+  MessagePhotoGallery(
+    images = images,
+    fillWidth = true,
+    shape = themedCorners(12),
+    load = load,
+    onOpen = onOpen,
+  )
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun MessagePhotoGallery(
+  images: List<ConversationMedia>,
+  fillWidth: Boolean,
+  shape: Shape,
+  modifier: Modifier = Modifier,
+  load: (suspend (ConversationMedia) -> ByteArray)?,
+  onLongClick: (() -> Unit)? = null,
+  onOpen: (ConversationMedia) -> Unit,
+) {
+  if (images.isEmpty()) return
+  if (images.size == 1) {
+    MessagePhotoSingle(
+      item = images.first(),
+      fillWidth = fillWidth,
+      shape = shape,
+      modifier = modifier,
+      load = load,
+      onLongClick = onLongClick,
+      onOpen = { onOpen(images.first()) },
+    )
+    return
+  }
+  val visibleImages = images.take(CHAT_IMAGE_MAX_VISIBLE)
+  val overflowCount = chatCollageOverflowCount(images.size)
+  val gap = CHAT_IMAGE_COLLAGE_GAP_DP.dp
+  BoxWithConstraints(modifier.fillMaxWidth().clip(shape).testTag("message-image-grid")) {
+    when (val plan = computeChatCollagePlan(images.size, maxWidth.value, CHAT_IMAGE_COLLAGE_GAP_DP)) {
+      is ChatCollagePlan.AsymmetricThree -> {
+        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+          val first = visibleImages[0]
+          key("${first.id.ifBlank { first.uri }}#0") {
+            MessageCollageTile(
+              item = first,
+              widthDp = plan.leftWidth,
+              heightDp = plan.totalHeight,
+              load = load,
+              onLongClick = onLongClick,
+              onOpen = { onOpen(first) },
+            )
+          }
+          Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            for (index in 1..2) {
+              val item = visibleImages[index]
+              key("${item.id.ifBlank { item.uri }}#$index") {
+                MessageCollageTile(
+                  item = item,
+                  widthDp = plan.rightWidth,
+                  heightDp = plan.rightTileHeight,
+                  load = load,
+                  onLongClick = onLongClick,
+                  onOpen = { onOpen(item) },
+                )
+              }
+            }
           }
         }
+      }
+      is ChatCollagePlan.Rows -> {
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+          plan.rows.forEachIndexed { rowIndex, row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+              for (colIndex in 0 until row.count) {
+                val itemIndex = row.startIndex + colIndex
+                val image = visibleImages[itemIndex]
+                val badge = if (itemIndex == visibleImages.lastIndex && overflowCount > 0) overflowCount else 0
+                val tileKey = "${image.id.ifBlank { image.uri }}#$rowIndex:$colIndex"
+                key(tileKey) {
+                  MessageCollageTile(
+                    item = image,
+                    widthDp = row.tileWidth,
+                    heightDp = row.tileHeight,
+                    load = load,
+                    overflowCount = badge,
+                    onLongClick = onLongClick,
+                    onOpen = { onOpen(image) },
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun MessagePhotoSingle(
+  item: ConversationMedia,
+  fillWidth: Boolean,
+  shape: Shape,
+  modifier: Modifier = Modifier,
+  load: (suspend (ConversationMedia) -> ByteArray)?,
+  onLongClick: (() -> Unit)? = null,
+  onOpen: () -> Unit,
+) {
+  var attempt by remember(item) { mutableStateOf(0) }
+  val result by produceState<Result<android.graphics.Bitmap>?>(null, item, load, attempt) {
+    value = null
+    value = runCatching {
+      val bytes = load?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
+      withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, 1440) ?: error("INVALID_IMAGE") }
+    }.onFailure { if (it is CancellationException) throw it }
+  }
+  val boxModifier = if (fillWidth) modifier.fillMaxWidth() else modifier
+  BoxWithConstraints(boxModifier) {
+    val bitmap = result?.getOrNull()
+    val ratio = bitmap?.let { it.width.toFloat() / it.height.coerceAtLeast(1) }
+    val size = computeSingleChatImageSize(
+      availableWidth = maxWidth.value,
+      naturalRatio = ratio,
+      fillWidth = fillWidth,
+    )
+    val clickModifier = if (onLongClick != null) {
+      Modifier.combinedClickable(
+        onClick = onOpen,
+        onLongClick = onLongClick,
+        hapticFeedbackEnabled = true,
+        onLongClickLabel = stringResource(R.string.assistant_message_more),
+      )
+    } else {
+      Modifier.clickable(onClick = onOpen)
+    }
+    Box(
+      modifier = Modifier
+        .width(size.width.dp)
+        .height(size.height.dp)
+        .clip(shape)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        .then(clickModifier)
+        .testTag("message-image-${item.id}"),
+      contentAlignment = Alignment.Center,
+    ) {
+      if (bitmap != null) {
+        androidx.compose.foundation.Image(
+          bitmap = bitmap.asImageBitmap(),
+          contentDescription = item.name,
+          modifier = Modifier.fillMaxSize().testTag("message-image-thumbnail-${item.id}"),
+          contentScale = ContentScale.Crop,
+        )
+      } else if (result == null) {
+        BrandLoadingIndicator(modifier = Modifier.size(24.dp))
+      } else {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(12.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          ActionIcon(R.drawable.action_photo, size = 24.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Text(
+            item.name,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.assistant_context_retry)) }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun MessageCollageTile(
+  item: ConversationMedia,
+  widthDp: Float,
+  heightDp: Float,
+  load: (suspend (ConversationMedia) -> ByteArray)?,
+  overflowCount: Int = 0,
+  onLongClick: (() -> Unit)? = null,
+  onOpen: () -> Unit,
+) {
+  val decodeTarget = (maxOf(widthDp, heightDp) * 3f).roundToInt().coerceIn(256, 1024)
+  val result by produceState<Result<android.graphics.Bitmap>?>(initialValue = null, item, load, decodeTarget) {
+    value = null
+    value = runCatching {
+      val bytes = load?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
+      withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, decodeTarget) ?: error("INVALID_IMAGE") }
+    }.onFailure { if (it is CancellationException) throw it }
+  }
+  val bitmap = result?.getOrNull()
+  val clickModifier = if (onLongClick != null) {
+    Modifier.combinedClickable(
+      onClick = onOpen,
+      onLongClick = onLongClick,
+      hapticFeedbackEnabled = true,
+      onLongClickLabel = stringResource(R.string.assistant_message_more),
+    )
+  } else {
+    Modifier.clickable(onClick = onOpen)
+  }
+  Box(
+    modifier = Modifier
+      .width(widthDp.dp)
+      .height(heightDp.dp)
+      .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+      .then(clickModifier)
+      .testTag("message-image-${item.id}"),
+    contentAlignment = Alignment.Center,
+  ) {
+    if (bitmap != null) {
+      androidx.compose.foundation.Image(
+        bitmap = bitmap.asImageBitmap(),
+        contentDescription = item.name,
+        modifier = Modifier.fillMaxSize().testTag("message-image-thumbnail-${item.id}"),
+        contentScale = ContentScale.Crop,
+      )
+    } else if (result == null) {
+      BrandLoadingIndicator(modifier = Modifier.size(20.dp))
+    } else {
+      ActionIcon(R.drawable.action_photo, size = 22.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (overflowCount > 0) {
+      Box(
+        modifier = Modifier.fillMaxSize().background(LocalStatusColors.current.scrim),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = "+$overflowCount",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = Color.White,
+        )
       }
     }
   }
@@ -613,7 +955,7 @@ private fun MessageReadingImage(item: ConversationMedia, load: (suspend (Convers
     value = null
     value = runCatching {
       val bytes = load?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
-      withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, 960) ?: error("INVALID_IMAGE") }
+      withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, 1440) ?: error("INVALID_IMAGE") }
     }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
   }
   BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -630,29 +972,6 @@ private fun MessageReadingImage(item: ConversationMedia, load: (suspend (Convers
         Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
         TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.assistant_context_retry)) }
       }
-    }
-  }
-}
-
-@Composable
-private fun MessageImageThumbnail(item: ConversationMedia, size: Int,
-  load: (suspend (ConversationMedia) -> ByteArray)?, onOpen: () -> Unit) {
-  val result by produceState<Result<android.graphics.Bitmap>?>(initialValue = null, item, load, size) {
-    value = null
-    value = runCatching {
-      val bytes = load?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
-      withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, size * 3) ?: error("INVALID_IMAGE") }
-    }.onFailure { if (it is CancellationException) throw it }
-  }
-  val bitmap = result?.getOrNull()
-  Card(onClick = onOpen, modifier = Modifier.size(size.dp).testTag("message-image-${item.id}"),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-    if (bitmap != null) androidx.compose.foundation.Image(bitmap.asImageBitmap(), item.name,
-      modifier = Modifier.fillMaxWidth().height(size.dp).testTag("message-image-thumbnail-${item.id}"),
-      contentScale = ContentScale.Crop)
-    else Box(modifier = Modifier.fillMaxWidth().height(size.dp), contentAlignment = Alignment.Center) {
-      if (result == null) BrandLoadingIndicator(modifier = Modifier.size(24.dp))
-      else ActionIcon(R.drawable.action_photo, size = 24.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
   }
 }

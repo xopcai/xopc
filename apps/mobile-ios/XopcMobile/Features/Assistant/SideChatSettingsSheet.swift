@@ -283,7 +283,7 @@ private extension SideChatSettingsSheet {
     private var managerContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             if quotaMode {
-                Text(isZh ? "已有 5 个临时对话，删除一个即可新建。" : "You already have 5 temporary side chats. Delete one to create a new one.")
+                Text(isZh ? "已有 100 个临时对话，删除一个即可新建。" : "You already have 100 temporary side chats. Delete one to create a new one.")
                     .font(.footnote)
                     .foregroundStyle(mobileTheme.secondary)
             }

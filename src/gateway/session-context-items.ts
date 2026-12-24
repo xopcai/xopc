@@ -12,6 +12,8 @@ import { normalizeContextItemInput, type SaveProjectContextInput } from '../proj
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 
 const MAX_SESSION_CONTEXT_ITEMS = 30;
+const MAX_DISMISSED_TARGETS = 100;
+const MAX_CURATOR_DROPPED_URLS = 60;
 const ALLOWED_KINDS = new Set<SessionContextItemKind>(['link', 'file', 'note', 'fact']);
 const ALLOWED_CATEGORIES = new Set<SessionContextItemCategory>([
   'pr', 'pr_review', 'issue', 'repo', 'discussion', 'doc', 'design', 'alert', 'env', 'decision', 'code', 'other',
@@ -19,6 +21,13 @@ const ALLOWED_CATEGORIES = new Set<SessionContextItemCategory>([
 const ALLOWED_PROVIDERS = new Set<ExternalLinkProvider>([
   'github', 'gitlab', 'slack', 'linear', 'jira', 'notion', 'figma', 'feishu', 'dingtalk', 'google_docs', 'confluence', 'sentry', 'web',
 ]);
+
+export interface SessionContextCuratorState {
+  transcriptId: string;
+  lastSeq: number;
+  updatedAt: number;
+  droppedUrls: string[];
+}
 
 interface StoredSessionContextItem {
   indexTranscript?: string;
@@ -70,6 +79,216 @@ function parseStoredItems(raw: unknown): StoredSessionContextItem[] {
   return items;
 }
 
+function parseStringList(raw: unknown, max: number): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of raw) {
+    if (typeof value !== 'string') continue;
+    const trimmed = value.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed.slice(0, 2080));
+    if (result.length >= max) break;
+  }
+  return result;
+}
+
+export function sessionContextItemKey(kind: SessionContextItemKind, target: string): string {
+  return `${kind}:${target}`;
+}
+
+export function listDismissedSessionContextTargets(conversationId: string): Set<string> {
+  const row = getSqliteDatabase().prepare(
+    `SELECT CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.dismissedContextTargets') END AS raw
+     FROM sessions WHERE conversation_id = ?`,
+  ).get(conversationId) as { raw: string | null } | undefined;
+  if (!row?.raw) return new Set();
+  try {
+    return new Set(parseStringList(JSON.parse(row.raw), MAX_DISMISSED_TARGETS));
+  } catch {
+    return new Set();
+  }
+}
+
+export function readSessionContextCuratorState(conversationId: string): SessionContextCuratorState | null {
+  const row = getSqliteDatabase().prepare(
+    `SELECT CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.contextCurator') END AS raw
+     FROM sessions WHERE conversation_id = ?`,
+  ).get(conversationId) as { raw: string | null } | undefined;
+  if (!row?.raw) return null;
+  try {
+    const parsed = JSON.parse(row.raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (typeof parsed.transcriptId !== 'string' || !parsed.transcriptId) return null;
+    const lastSeq = typeof parsed.lastSeq === 'number' && Number.isFinite(parsed.lastSeq) ? parsed.lastSeq : 0;
+    const updatedAt = typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0;
+    const droppedUrls = parseStringList(parsed.droppedUrls, MAX_CURATOR_DROPPED_URLS);
+    return { transcriptId: parsed.transcriptId, lastSeq, updatedAt, droppedUrls };
+  } catch {
+    return null;
+  }
+}
+
+export function dismissSessionContextTarget(
+  conversationId: string,
+  kind: SessionContextItemKind,
+  target: string,
+  itemId?: string,
+): boolean {
+  const trimmedTarget = target.trim();
+  if (!ALLOWED_KINDS.has(kind) || !trimmedTarget) return false;
+  let normalizedTarget = trimmedTarget;
+  try {
+    normalizedTarget = normalizeContextItemInput({ kind, target: trimmedTarget }).target;
+  } catch {
+    // Keep raw target when dismissing a malformed extracted URL or legacy item.
+  }
+  const key = sessionContextItemKey(kind, normalizedTarget);
+
+  return runSqliteWriteTransaction((db) => {
+    const existingRow = db.prepare(
+      `SELECT
+         CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.contextItems') END AS items_raw,
+         CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.dismissedContextTargets') END AS dismissed_raw
+       FROM sessions WHERE conversation_id = ?`,
+    ).get(conversationId) as { items_raw: string | null; dismissed_raw: string | null } | undefined;
+    if (!existingRow) return false;
+
+    let currentItems: StoredSessionContextItem[] = [];
+    if (existingRow.items_raw) {
+      try {
+        currentItems = parseStoredItems(JSON.parse(existingRow.items_raw));
+      } catch {
+        currentItems = [];
+      }
+    }
+    const nextItems = currentItems.filter((item) => {
+      if (itemId && item.id === itemId) return false;
+      return !(item.kind === kind && (item.target === normalizedTarget || item.target === trimmedTarget));
+    });
+
+    let currentDismissed: string[] = [];
+    if (existingRow.dismissed_raw) {
+      try {
+        currentDismissed = parseStringList(JSON.parse(existingRow.dismissed_raw), MAX_DISMISSED_TARGETS);
+      } catch {
+        currentDismissed = [];
+      }
+    }
+    const nextDismissed = [key, ...currentDismissed.filter((entry) => entry !== key)].slice(0, MAX_DISMISSED_TARGETS);
+
+    db.prepare(
+      `UPDATE sessions
+       SET custom_data_json = json_set(
+         CASE WHEN json_valid(custom_data_json) THEN custom_data_json ELSE '{}' END,
+         '$.contextItems', json(?),
+         '$.dismissedContextTargets', json(?)
+       )
+       WHERE conversation_id = ?`,
+    ).run(JSON.stringify(nextItems), JSON.stringify(nextDismissed), conversationId);
+    return true;
+  });
+}
+
+export function applyCuratedSessionContext(
+  conversationId: string,
+  params: {
+    transcriptId: string;
+    lastSeq: number;
+    items: readonly SaveProjectContextInput[];
+    droppedUrls?: readonly string[];
+    now?: number;
+  },
+): SessionContextItem[] {
+  const now = params.now ?? Date.now();
+  const normalizedInputs = params.items.flatMap((input) => {
+    try {
+      return [{ input, normalized: normalizeContextItemInput(input) }];
+    } catch {
+      return [];
+    }
+  });
+  const droppedUrls = parseStringList(params.droppedUrls ?? [], MAX_CURATOR_DROPPED_URLS);
+
+  return runSqliteWriteTransaction((db) => {
+    const existingRow = db.prepare(
+      `SELECT
+         CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.contextItems') END AS items_raw,
+         CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.dismissedContextTargets') END AS dismissed_raw
+       FROM sessions WHERE conversation_id = ?`,
+    ).get(conversationId) as { items_raw: string | null; dismissed_raw: string | null } | undefined;
+    if (!existingRow) return [];
+
+    let current: StoredSessionContextItem[] = [];
+    if (existingRow.items_raw) {
+      try {
+        current = parseStoredItems(JSON.parse(existingRow.items_raw));
+      } catch {
+        current = [];
+      }
+    }
+    let dismissed = new Set<string>();
+    if (existingRow.dismissed_raw) {
+      try {
+        dismissed = new Set(parseStringList(JSON.parse(existingRow.dismissed_raw), MAX_DISMISSED_TARGETS));
+      } catch {
+        dismissed = new Set();
+      }
+    }
+
+    const byKey = new Map<string, StoredSessionContextItem>();
+    for (const item of current) {
+      byKey.set(sessionContextItemKey(item.kind, item.target), item);
+    }
+
+    for (const { input, normalized } of normalizedInputs) {
+      const key = sessionContextItemKey(normalized.kind, normalized.target);
+      if (dismissed.has(key)) continue;
+      const previous = byKey.get(key);
+      // Never let background curation overwrite a user-pinned item's title/summary.
+      if (previous?.origin === 'pinned') continue;
+      byKey.set(key, {
+        ...(previous?.indexTranscript ? { indexTranscript: previous.indexTranscript } : {}),
+        id: previous?.id ?? `sess_${randomUUID().slice(0, 12)}`,
+        kind: normalized.kind,
+        category: input.category ?? normalized.category,
+        origin: 'agent',
+        title: normalized.title,
+        ...(normalized.summary !== undefined ? { summary: normalized.summary } : previous?.summary ? { summary: previous.summary } : {}),
+        ...(normalized.subtitle ? { subtitle: normalized.subtitle } : {}),
+        target: normalized.target,
+        ...(normalized.url ? { url: normalized.url } : {}),
+        ...(normalized.provider ? { provider: normalized.provider } : {}),
+        ...(previous?.pinned ? { pinned: true } : {}),
+        updatedAt: now,
+      });
+    }
+
+    const next = [...byKey.values()]
+      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt)
+      .slice(0, MAX_SESSION_CONTEXT_ITEMS);
+    const curatorState: SessionContextCuratorState = {
+      transcriptId: params.transcriptId,
+      lastSeq: params.lastSeq,
+      updatedAt: now,
+      droppedUrls,
+    };
+
+    db.prepare(
+      `UPDATE sessions
+       SET custom_data_json = json_set(
+         CASE WHEN json_valid(custom_data_json) THEN custom_data_json ELSE '{}' END,
+         '$.contextItems', json(?),
+         '$.contextCurator', json(?)
+       )
+       WHERE conversation_id = ?`,
+    ).run(JSON.stringify(next), JSON.stringify(curatorState), conversationId);
+
+    return next.map(({ indexTranscript: _indexTranscript, ...item }) => ({ ...item, scope: 'session' as const }));
+  });
+}
+
 export function listSessionContextItems(conversationId: string): SessionContextItem[] {
   const row = getSqliteDatabase().prepare(
     `SELECT CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.contextItems') END AS raw
@@ -98,9 +317,11 @@ export function upsertSessionContextItem(
 
   return runSqliteWriteTransaction((db) => {
     const existingRow = db.prepare(
-      `SELECT CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.contextItems') END AS raw
+      `SELECT
+         CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.contextItems') END AS raw,
+         CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.dismissedContextTargets') END AS dismissed_raw
        FROM sessions WHERE conversation_id = ?`,
-    ).get(conversationId) as { raw: string | null } | undefined;
+    ).get(conversationId) as { raw: string | null; dismissed_raw: string | null } | undefined;
     if (!existingRow) return null;
 
     let current: StoredSessionContextItem[] = [];
@@ -111,6 +332,18 @@ export function upsertSessionContextItem(
         current = [];
       }
     }
+    let currentDismissed: string[] = [];
+    if (existingRow.dismissed_raw) {
+      try {
+        currentDismissed = parseStringList(JSON.parse(existingRow.dismissed_raw), MAX_DISMISSED_TARGETS);
+      } catch {
+        currentDismissed = [];
+      }
+    }
+    const itemKey = sessionContextItemKey(normalized.kind, normalized.target);
+    const nextDismissed = actor.kind === 'user'
+      ? currentDismissed.filter((entry) => entry !== itemKey)
+      : currentDismissed;
 
     const matchIndex = current.findIndex((item) => item.kind === normalized.kind && item.target === normalized.target);
     const previous = matchIndex >= 0 ? current[matchIndex] : undefined;
@@ -139,9 +372,13 @@ export function upsertSessionContextItem(
 
     db.prepare(
       `UPDATE sessions
-       SET custom_data_json = json_set(CASE WHEN json_valid(custom_data_json) THEN custom_data_json ELSE '{}' END, '$.contextItems', json(?))
+       SET custom_data_json = json_set(
+         CASE WHEN json_valid(custom_data_json) THEN custom_data_json ELSE '{}' END,
+         '$.contextItems', json(?),
+         '$.dismissedContextTargets', json(?)
+       )
        WHERE conversation_id = ?`,
-    ).run(JSON.stringify(next), conversationId);
+    ).run(JSON.stringify(next), JSON.stringify(nextDismissed), conversationId);
 
     const {indexTranscript:_indexTranscript,...item}=nextItem;
     return { ...item, scope: 'session' as const };
@@ -149,11 +386,17 @@ export function upsertSessionContextItem(
 }
 
 export function removeSessionContextItem(conversationId: string, itemId: string): boolean {
+  if (itemId.startsWith('extracted:')) {
+    const rawTarget = itemId.slice('extracted:'.length);
+    return dismissSessionContextTarget(conversationId, 'link', rawTarget);
+  }
   return runSqliteWriteTransaction((db) => {
     const existingRow = db.prepare(
-      `SELECT CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.contextItems') END AS raw
+      `SELECT
+         CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.contextItems') END AS raw,
+         CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.dismissedContextTargets') END AS dismissed_raw
        FROM sessions WHERE conversation_id = ?`,
-    ).get(conversationId) as { raw: string | null } | undefined;
+    ).get(conversationId) as { raw: string | null; dismissed_raw: string | null } | undefined;
     if (!existingRow?.raw) return false;
 
     let current: StoredSessionContextItem[] = [];
@@ -163,14 +406,32 @@ export function removeSessionContextItem(conversationId: string, itemId: string)
       return false;
     }
 
+    const removed = current.find((item) => item.id === itemId);
+    if (!removed) return false;
     const next = current.filter((item) => item.id !== itemId);
-    if (next.length === current.length) return false;
+
+    let currentDismissed: string[] = [];
+    if (existingRow.dismissed_raw) {
+      try {
+        currentDismissed = parseStringList(JSON.parse(existingRow.dismissed_raw), MAX_DISMISSED_TARGETS);
+      } catch {
+        currentDismissed = [];
+      }
+    }
+    const removedKey = sessionContextItemKey(removed.kind, removed.target);
+    const nextDismissed = removed.origin === 'agent'
+      ? [removedKey, ...currentDismissed.filter((entry) => entry !== removedKey)].slice(0, MAX_DISMISSED_TARGETS)
+      : currentDismissed;
 
     db.prepare(
       `UPDATE sessions
-       SET custom_data_json = json_set(CASE WHEN json_valid(custom_data_json) THEN custom_data_json ELSE '{}' END, '$.contextItems', json(?))
+       SET custom_data_json = json_set(
+         CASE WHEN json_valid(custom_data_json) THEN custom_data_json ELSE '{}' END,
+         '$.contextItems', json(?),
+         '$.dismissedContextTargets', json(?)
+       )
        WHERE conversation_id = ?`,
-    ).run(JSON.stringify(next), conversationId);
+    ).run(JSON.stringify(next), JSON.stringify(nextDismissed), conversationId);
     return true;
   });
 }

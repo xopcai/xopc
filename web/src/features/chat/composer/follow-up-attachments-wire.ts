@@ -9,6 +9,7 @@ export function wireFollowUpAttachmentsToComposer(
   wire: NonNullable<PendingFollowUp['attachments']>,
 ): Attachment[] {
   return wire.map((w) => ({
+    ...(w.id ? { id: w.id } : {}),
     type:
       w.type === 'voice'
         ? 'voice'

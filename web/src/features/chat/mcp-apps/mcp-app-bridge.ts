@@ -100,23 +100,23 @@ interface IncomingJsonRpcMessage {
 
 const DEFAULT_LIGHT_THEME_TOKENS: Record<string, string> = {
   '--color-background-primary': '#FFFFFF',
-  '--color-background-secondary': '#F2F4F7',
-  '--color-text-primary': '#111827',
-  '--color-text-secondary': '#475569',
-  '--color-border-primary': '#DCE2EC',
-  '--color-accent-primary': '#2F5EF6',
+  '--color-background-secondary': '#F5F5F7',
+  '--color-text-primary': '#141518',
+  '--color-text-secondary': '#52555E',
+  '--color-border-primary': '#E5E6EA',
+  '--color-accent-primary': '#2C5FE8',
   '--font-sans': 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
   '--font-mono': 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace',
   '--border-radius-md': '0.5rem',
 };
 
 const DEFAULT_DARK_THEME_TOKENS: Record<string, string> = {
-  '--color-background-primary': '#1B1F27',
-  '--color-background-secondary': '#14171C',
+  '--color-background-primary': '#1C1D22',
+  '--color-background-secondary': '#141518',
   '--color-text-primary': '#F3F4F6',
-  '--color-text-secondary': '#94A3B8',
-  '--color-border-primary': '#2B3240',
-  '--color-accent-primary': '#4F7BFF',
+  '--color-text-secondary': '#A8ACB6',
+  '--color-border-primary': '#2F3239',
+  '--color-accent-primary': '#749AFF',
   '--font-sans': 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
   '--font-mono': 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace',
   '--border-radius-md': '0.5rem',

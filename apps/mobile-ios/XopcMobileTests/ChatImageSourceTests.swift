@@ -196,4 +196,40 @@ struct ChatImageSourceTests {
         #expect(!smallResult.optimized)
         #expect(smallResult.data == small)
     }
+
+    @Test func photoLayoutFillsCaptionedWidthAndPartitionsCollageWithoutEmptySlots() {
+        let captioned = ChatImageLayout.singleImageSize(availableWidth: 274, naturalRatio: 9.0 / 20.0, fillWidth: true)
+        #expect(captioned.width == 274)
+        #expect(captioned.height == ChatImageLayout.singlePhotoMaxHeight)
+
+        let standalone = ChatImageLayout.singleImageSize(availableWidth: 310, naturalRatio: 9.0 / 20.0, fillWidth: false)
+        #expect(standalone.width >= 190 && standalone.width <= 210)
+        #expect(standalone.height == ChatImageLayout.singlePhotoMaxHeight)
+
+        let three = ChatImageLayout.collagePlan(imageCount: 3, availableWidth: 274)
+        if case let .asymmetricThree(totalHeight, leftWidth, rightWidth, rightTileHeight) = three {
+            #expect(leftWidth > rightWidth)
+            #expect(abs((leftWidth + rightWidth) - (274 - ChatImageLayout.collageGap)) < 0.01)
+            #expect(abs((rightTileHeight * 2 + ChatImageLayout.collageGap) - totalHeight) < 0.01)
+        } else {
+            Issue.record("Expected asymmetric 3-photo collage plan")
+        }
+
+        let expected: [Int: [Int]] = [
+            2: [2], 4: [2, 2], 5: [2, 3], 6: [3, 3],
+            7: [2, 3, 2], 8: [2, 3, 3], 9: [3, 3, 3], 12: [3, 3, 3]
+        ]
+        for (count, shape) in expected {
+            if case let .rows(rows) = ChatImageLayout.collagePlan(imageCount: count, availableWidth: 274) {
+                #expect(rows.map(\.count) == shape)
+            } else {
+                Issue.record("Expected row collage plan for \(count) images")
+            }
+        }
+        #expect(ChatImageLayout.overflowCount(for: 9) == 0)
+        #expect(ChatImageLayout.overflowCount(for: 12) == 3)
+        #expect(ChatImageLayout.userPhotoBubbleWidth(maxBubbleWidth: 320, textWidth: 90, imageCount: 1, imageOnly: false) == 236)
+        #expect(ChatImageLayout.userPhotoBubbleWidth(maxBubbleWidth: 320, textWidth: 360, imageCount: 1, imageOnly: false) == 288)
+        #expect(ChatImageLayout.userPhotoBubbleWidth(maxBubbleWidth: 320, textWidth: 90, imageCount: 3, imageOnly: false) == 264)
+    }
 }

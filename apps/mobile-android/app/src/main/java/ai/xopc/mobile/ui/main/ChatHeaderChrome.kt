@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
@@ -36,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
@@ -419,18 +422,20 @@ internal fun ChatComposerContextDock(
   Column(modifier = modifier.fillMaxWidth()) {
     if (showsCollar) {
       val scroll = rememberScrollState()
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = ROOT_DOCK_HORIZONTAL_PADDING)
-          .testTag("chat-context-collar")
-          .claimSidebarRightSwipe(scroll.maxValue > 0)
-          .horizontalScroll(scroll)
-          .padding(vertical = ROOT_DOCK_TOP_PADDING),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
-        verticalAlignment = Alignment.CenterVertically,
-        content = chips,
-      )
+      CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ROOT_DOCK_HORIZONTAL_PADDING)
+            .testTag("chat-context-collar")
+            .claimSidebarRightSwipe(scroll.maxValue > 0)
+            .horizontalScroll(scroll)
+            .padding(bottom = ROOT_DOCK_TOP_PADDING),
+          horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
+          verticalAlignment = Alignment.CenterVertically,
+          content = chips,
+        )
+      }
     }
     composer()
   }

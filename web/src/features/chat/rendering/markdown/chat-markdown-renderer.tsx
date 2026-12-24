@@ -18,6 +18,7 @@ import { parseWorkspaceFileLinkTarget, type WorkspaceFileLinkTarget } from '@/co
 import { recordStreamingParse, recordStreamingShape } from '@/components/markdown/streaming-render-metrics';
 import { messages } from '@/i18n/messages';
 import { resolveAppLink, withAppLinkLabel } from '@/lib/app-link';
+import { isElectronPrimaryModClick } from '@/lib/electron-env';
 import { AutomationRunLinkContext } from '../../product-delivery/automation-run-link-context';
 import { useAppLinkOpener } from '@/lib/use-app-link-opener';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -43,6 +44,7 @@ type Environment = {
   trackImageLink: ReturnType<typeof createDuplicateImageLinkTracker>;
   copy: boolean; renderMermaid: boolean; mermaidActions: boolean;
   openFile?: (target: WorkspaceFileLinkTarget) => void;
+  openFileExternal?: (target: WorkspaceFileLinkTarget) => void;
   loadImage?: (target: WorkspaceFileLinkTarget) => Promise<Blob>;
   loadMediaImage?: (source: string) => Promise<Blob>;
 };
@@ -80,7 +82,21 @@ function ChatLink({ node, href = '', children, className, ...props }: ComponentP
     data-xopc-file-path={target?.path} data-xopc-file-kind={target?.kind} data-xopc-line={target?.line}
     title={environment.linkError === effectiveHref ? labels.failed : props.title || (internal ? label : undefined)}
     onClick={event => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (isElectronPrimaryModClick(event)) {
+        if (target && environment.openFileExternal) {
+          event.preventDefault();
+          environment.openFileExternal(target);
+          return;
+        }
+        if (!fragment && !target && intent.kind === 'external-http') {
+          event.preventDefault();
+          environment.openLink(effectiveHref);
+          return;
+        }
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       if (fragment) {
         const root = event.currentTarget.closest('.markdown-render-boundary');
@@ -320,7 +336,7 @@ const ChatBlock = memo(function ChatBlock(props: BlockProps) {
 
 export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   content, compact = false, breaks = false, className, codeCopy = true,
-  onWorkspaceFileOpen, onWorkspaceImageLoad, onMediaImageLoad, renderMermaid = true, mermaidActions = false,
+  onWorkspaceFileOpen, onWorkspaceFileOpenExternal, onWorkspaceImageLoad, onMediaImageLoad, renderMermaid = true, mermaidActions = false,
   streamingMetricsKey, responseRunId, streaming = false,
 }: MarkdownViewProps & { streaming?: boolean; responseRunId?: string }) {
   const id = useId();
@@ -383,8 +399,8 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   const mathRemaining = useMemo(() => mathBudget(literal || mode === 'static' ? [] : chatBlocks(content)),
     [content, chatBlocks, mathBudget, literal, mode]);
   const environment = useMemo<Environment>(() => ({ openLink, linkError, streaming, initialBlocks, mathRemaining, metricsKey: streamingMetricsKey,
-    trackImageLink, copy: codeCopy, renderMermaid, mermaidActions, openFile: onWorkspaceFileOpen, loadImage: onWorkspaceImageLoad, loadMediaImage: onMediaImageLoad,
-  }), [openLink, linkError, streaming, initialBlocks, mathRemaining, streamingMetricsKey, trackImageLink, codeCopy, renderMermaid, mermaidActions, onWorkspaceFileOpen, onWorkspaceImageLoad, onMediaImageLoad]);
+    trackImageLink, copy: codeCopy, renderMermaid, mermaidActions, openFile: onWorkspaceFileOpen, openFileExternal: onWorkspaceFileOpenExternal, loadImage: onWorkspaceImageLoad, loadMediaImage: onMediaImageLoad,
+  }), [openLink, linkError, streaming, initialBlocks, mathRemaining, streamingMetricsKey, trackImageLink, codeCopy, renderMermaid, mermaidActions, onWorkspaceFileOpen, onWorkspaceFileOpenExternal, onWorkspaceImageLoad, onMediaImageLoad]);
   const remarkPlugins = breaks ? REMARK_PLUGINS_BREAKS : REMARK_PLUGINS_DEFAULT;
   const needsFragmentScoping = FRAGMENT_CANDIDATE_RE.test(content);
   const hasWorkspaceFileOpen = Boolean(onWorkspaceFileOpen);

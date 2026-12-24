@@ -39,18 +39,18 @@ const SCHEME_PREVIEW: Record<
 > = {
   default: {
     light: {
-      canvas: '#F2F4F7',
+      canvas: '#F5F5F7',
       panel: '#FFFFFF',
-      accent: '#2F5EF6',
-      fg: '#111827',
-      muted: '#DCE2EC',
+      accent: '#2C5FE8',
+      fg: '#141518',
+      muted: '#E5E6EA',
     },
     dark: {
-      canvas: '#14171C',
-      panel: '#1B1F26',
-      accent: '#6F91FF',
-      fg: '#F4F6F8',
-      muted: '#323844',
+      canvas: '#141518',
+      panel: '#1C1D22',
+      accent: '#749AFF',
+      fg: '#F3F4F6',
+      muted: '#2F3239',
     },
   },
   emerald: {

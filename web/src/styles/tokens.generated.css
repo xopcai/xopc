@@ -5,15 +5,15 @@
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   /* Surfaces — light default (Calm Intelligence) */
-  --color-surface-base: #F2F4F7;
-  --color-surface-rail: #E9EDF3;
+  --color-surface-base: #F5F5F7;
+  --color-surface-rail: #FAFAFB;
   --color-surface-panel: #FFFFFF;
   --color-surface-overlay: #FFFFFF;
-  --color-surface-grouped: #F7F9FC;
-  --color-surface-inset: #E0E6EF;
+  --color-surface-grouped: #F9F9FB;
+  --color-surface-inset: #E4E5E9;
   --color-surface-terminal: #FFFFFF;
-  --color-surface-hover: #E6EBF2;
-  --color-surface-active: #DCE3EE;
+  --color-surface-hover: #EFEFF1;
+  --color-surface-active: #E7E8EC;
 
   /* Device hardware preview chrome */
   --color-phone-shell: #303743;
@@ -21,28 +21,28 @@
   --shadow-phone-device: 0 12px 28px rgb(17 24 39 / 0.16), 0 2px 4px rgb(17 24 39 / 0.12);
 
   /* Foreground text hierarchy */
-  --color-fg: #111827;
-  --color-fg-muted: #475569;
-  --color-fg-subtle: #526074;
-  --color-fg-disabled: #94A3B8;
+  --color-fg: #141518;
+  --color-fg-muted: #52555E;
+  --color-fg-subtle: #5D616B;
+  --color-fg-disabled: #9A9EA8;
 
   /* Borders (used for desktop overlays, popovers, inputs, and dense dividers) */
-  --color-edge-subtle: #ECEFF4;
-  --color-edge: #DCE2EC;
-  --color-edge-strong: #C4CEDC;
+  --color-edge-subtle: #EFEFF1;
+  --color-edge: #E5E6EA;
+  --color-edge-strong: #CFD2D9;
 
   /* Brand accent — Loop Blue */
-  --color-accent: #3868EA;
-  --color-accent-hover: #2C5CD9;
-  --color-accent-active: #234EC2;
-  --color-accent-soft: #F2F7FF;
-  --color-accent-fg: #2256D4;
+  --color-accent: #2C5FE8;
+  --color-accent-hover: #2353D6;
+  --color-accent-active: #1C46BF;
+  --color-accent-soft: #F0F5FF;
+  --color-accent-fg: #1F4FD1;
   --color-on-accent: #FFFFFF;
   --color-loop-indigo: #5B57FF;
   --color-momentum-cyan: #2ED8FF;
 
   /* Chat role surfaces */
-  --color-chat-user: #D3E0F2;
+  --color-chat-user: #ECEEF2;
   --color-chat-assistant: #FFFFFF;
   --color-chat-card: #FFFFFF;
   --color-chat-reaction: #FFFFFF;
@@ -64,10 +64,10 @@
   --color-danger-fg: #A12632;
   --color-danger-solid: #D63B47;
   --color-danger-soft: #FDECEC;
-  --color-info: #2256D4;
-  --color-info-fg: #2256D4;
-  --color-info-solid: #3868EA;
-  --color-info-soft: #F2F7FF;
+  --color-info: #1F4FD1;
+  --color-info-fg: #1F4FD1;
+  --color-info-solid: #2C5FE8;
+  --color-info-soft: #F0F5FF;
 
   /* Scrim */
   --color-scrim: rgb(0 0 0 / 0.38);
@@ -102,37 +102,37 @@
 /* Dark — lifted workstation gray, restrained rim light */
 html.dark {
   color-scheme: dark;
-  --color-surface-base: #14171C;
-  --color-surface-rail: #111318;
-  --color-surface-panel: #1B1F26;
-  --color-surface-overlay: #20252D;
-  --color-surface-grouped: #171B21;
-  --color-surface-inset: #242933;
+  --color-surface-base: #141518;
+  --color-surface-rail: #101114;
+  --color-surface-panel: #1C1D22;
+  --color-surface-overlay: #22242A;
+  --color-surface-grouped: #17181C;
+  --color-surface-inset: #272930;
   --color-surface-terminal: #181818;
-  --color-surface-hover: #262C37;
-  --color-surface-active: #323B4A;
+  --color-surface-hover: #25272D;
+  --color-surface-active: #2F323A;
   --color-phone-shell: #252D39;
   --color-phone-rim: #7B899E;
   --shadow-phone-device: 0 6px 16px rgb(0 0 0 / 0.24);
-  --color-fg: #F4F6F8;
-  --color-fg-muted: #B8BEC8;
-  --color-fg-subtle: #9099A8;
-  --color-fg-disabled: #626B78;
-  --color-edge-subtle: #252932;
-  --color-edge: #323844;
-  --color-edge-strong: #465061;
-  --color-accent: #769AFF;
-  --color-accent-hover: #8CACFF;
-  --color-accent-active: #6088F5;
-  --color-accent-soft: #1E2A48;
-  --color-accent-fg: #B0C4FF;
-  --color-on-accent: #0E1320;
+  --color-fg: #F3F4F6;
+  --color-fg-muted: #A8ACB6;
+  --color-fg-subtle: #8F94A0;
+  --color-fg-disabled: #5E636E;
+  --color-edge-subtle: #24262B;
+  --color-edge: #2F3239;
+  --color-edge-strong: #434752;
+  --color-accent: #749AFF;
+  --color-accent-hover: #8DACFF;
+  --color-accent-active: #5E86F5;
+  --color-accent-soft: #1C2844;
+  --color-accent-fg: #AEC4FF;
+  --color-on-accent: #0D1220;
   --color-loop-indigo: #7B78FF;
   --color-momentum-cyan: #64E3FF;
-  --color-chat-user: #2A364B;
-  --color-chat-assistant: #242933;
-  --color-chat-card: #222730;
-  --color-chat-reaction: #384660;
+  --color-chat-user: #2D323E;
+  --color-chat-assistant: #22242A;
+  --color-chat-card: #202228;
+  --color-chat-reaction: #3B4252;
   --color-checkbox-accent: #7A8596;
   --color-success: #66D89A;
   --color-success-fg: #66D89A;
@@ -146,10 +146,10 @@ html.dark {
   --color-danger-fg: #FF8383;
   --color-danger-solid: #FF5D5D;
   --color-danger-soft: #382124;
-  --color-info: #B0C4FF;
-  --color-info-fg: #B0C4FF;
-  --color-info-solid: #769AFF;
-  --color-info-soft: #1E2A48;
+  --color-info: #AEC4FF;
+  --color-info-fg: #AEC4FF;
+  --color-info-solid: #749AFF;
+  --color-info-soft: #1C2844;
   --color-scrim: rgb(0 0 0 / 0.48);
   --shadow-surface: 0 0 0 1px rgb(255 255 255 / 0.045);
   --shadow-elevated: 0 10px 30px rgb(0 0 0 / 0.32), 0 0 0 1px rgb(255 255 255 / 0.05);

@@ -1176,7 +1176,7 @@ export function ChatPage({
           ) : null}
 
           <div className={cn(
-            'relative flex min-h-0 min-w-0 flex-1 flex-col',
+            '@container/chat-viewport relative flex min-h-0 min-w-0 flex-1 flex-col',
             personal ? '[--chat-composer-bottom-radius:1.65rem]' : '[--chat-composer-bottom-radius:1rem]',
             compactWelcomeLayout
               ? '[--chat-composer-bottom-space:max(0.625rem,env(safe-area-inset-bottom))]'
@@ -1211,18 +1211,16 @@ export function ChatPage({
 
             {showTimelineRail && (!embedded || automationWorkspace) ? (
               <div className={cn(
-                'pointer-events-none absolute bottom-0 left-1/2 z-20 hidden w-full max-w-[calc(var(--max-width-chat-frame)+8rem)] -translate-x-1/2 xl:block',
+                'pointer-events-none absolute bottom-0 left-0 z-20 hidden items-center xl:@min-[59rem]/chat-viewport:flex',
                 usesHeaderOverlay ? 'top-[var(--app-chat-header-height,0px)]' : 'top-0',
               )}>
-                <div className="pointer-events-auto absolute inset-y-0 right-0">
-                  <ChatTimelineRail
-                    items={timeline.items}
-                    activeMessageIndex={activeMessageIndexSource}
-                    activeMessageIndexOffset={timelineDisplayOffset}
-                    labels={timelineLabels}
-                    onSelectMessage={handleTimelineSelect}
-                  />
-                </div>
+                <ChatTimelineRail
+                  items={timeline.items}
+                  activeMessageIndex={activeMessageIndexSource}
+                  activeMessageIndexOffset={timelineDisplayOffset}
+                  labels={timelineLabels}
+                  onSelectMessage={handleTimelineSelect}
+                />
               </div>
             ) : null}
 

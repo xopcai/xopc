@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { imageZoomOffset, boundedImageOffset, chatImageGridColumns, chatImageGridHeight } from '../entry/src/main/ets/common/chatImageViewport.ets';
+import {
+  CHAT_IMAGE_COLLAGE_GAP_VP,
+  CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP,
+  boundedImageOffset,
+  chatCollageOverflowCount,
+  chatImageGridColumns,
+  chatImageGridHeight,
+  computeChatCollagePlan,
+  computeSingleChatImageSize,
+  imageZoomOffset,
+} from '../entry/src/main/ets/common/chatImageViewport.ets';
 
 describe('image preview focal point', () => {
   it('keeps an off-center image point under the fingers through repeated pinches', () => {
@@ -35,5 +45,39 @@ describe('message image grid', () => {
     expect(chatImageGridHeight(4, 300, 6)).toBe(300);
     expect(chatImageGridHeight(0, 300, 6)).toBe(0);
     expect(chatImageGridHeight(1, 300, 6)).toBe(300);
+  });
+});
+
+describe('Telegram-style chat photo sizing and collage layout', () => {
+  it('fills full bubble width for captioned portrait screenshots without horizontal void', () => {
+    const size = computeSingleChatImageSize(274, 9 / 20, true);
+    expect(size.width).toBe(274);
+    expect(size.height).toBe(CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP);
+  });
+
+  it('uses an asymmetric hero-plus-stack layout for three images and zero-hole rows for 2..9+', () => {
+    const three = computeChatCollagePlan(3, 274, CHAT_IMAGE_COLLAGE_GAP_VP);
+    expect(three.asymmetricThree).toBe(true);
+    expect(three.leftWidth).toBeGreaterThan(three.rightWidth);
+    expect(three.leftWidth + three.rightWidth).toBeCloseTo(274 - CHAT_IMAGE_COLLAGE_GAP_VP, 2);
+    expect(three.rightTileHeight * 2 + CHAT_IMAGE_COLLAGE_GAP_VP).toBeCloseTo(three.totalHeight, 2);
+
+    const expected: Record<number, number[]> = {
+      2: [2],
+      4: [2, 2],
+      5: [2, 3],
+      6: [3, 3],
+      7: [2, 3, 2],
+      8: [2, 3, 3],
+      9: [3, 3, 3],
+      12: [3, 3, 3],
+    };
+    for (const [count, shape] of Object.entries(expected)) {
+      const plan = computeChatCollagePlan(Number(count), 274);
+      expect(plan.asymmetricThree).toBe(false);
+      expect(plan.rows.map((r) => r.count)).toEqual(shape);
+    }
+    expect(chatCollageOverflowCount(9)).toBe(0);
+    expect(chatCollageOverflowCount(12)).toBe(3);
   });
 });

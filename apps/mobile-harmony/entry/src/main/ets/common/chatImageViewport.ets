@@ -18,3 +18,153 @@ export function chatImageGridHeight(count: number, viewport: number, gap: number
   const tile = Math.max(1, (viewport - (columns - 1) * gap) / columns);
   return Math.ceil(count / columns) * (tile + gap) - gap;
 }
+
+export const CHAT_IMAGE_MAX_VISIBLE = 9;
+export const CHAT_IMAGE_COLLAGE_GAP_VP = 2;
+export const CHAT_USER_MEDIA_INSET_VP = 3;
+export const CHAT_USER_SINGLE_PHOTO_MIN_WIDTH_VP = 236;
+export const CHAT_USER_MULTI_PHOTO_MIN_WIDTH_VP = 264;
+export const CHAT_USER_PHOTO_MAX_WIDTH_VP = 288;
+export const CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP = 320;
+export const CHAT_SINGLE_PHOTO_MIN_HEIGHT_VP = 120;
+export const CHAT_STANDALONE_PHOTO_WIDTH_VP = 256;
+export const CHAT_DEFAULT_PHOTO_ASPECT_RATIO = 4 / 3;
+
+export interface XopcChatImageSize {
+  width: number;
+  height: number;
+}
+
+export interface XopcChatCollageRow {
+  startIndex: number;
+  count: number;
+  tileWidth: number;
+  tileHeight: number;
+}
+
+export interface XopcChatCollagePlan {
+  asymmetricThree: boolean;
+  totalHeight: number;
+  leftWidth: number;
+  rightWidth: number;
+  rightTileHeight: number;
+  rows: XopcChatCollageRow[];
+}
+
+export function chatCollageOverflowCount(imageCount: number): number {
+  return Math.max(0, imageCount - CHAT_IMAGE_MAX_VISIBLE);
+}
+
+export function computeSingleChatImageSize(
+  availableWidth: number,
+  naturalRatio: number,
+  fillWidth: boolean = true,
+): XopcChatImageSize {
+  const safeAvailable = Math.max(1, availableWidth);
+  const validRatio = Number.isFinite(naturalRatio) && naturalRatio > 0 ? naturalRatio : 0;
+  if (fillWidth) {
+    const clamped = Math.min(1.95, Math.max(0.75, validRatio || CHAT_DEFAULT_PHOTO_ASPECT_RATIO));
+    const height = Math.min(
+      CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP,
+      Math.max(CHAT_SINGLE_PHOTO_MIN_HEIGHT_VP, safeAvailable / clamped),
+    );
+    return { width: safeAvailable, height };
+  }
+  const maxWidth = Math.min(safeAvailable, 276);
+  const minWidth = Math.min(maxWidth, 168);
+  if (!validRatio) {
+    const width = Math.min(maxWidth, 240);
+    const height = Math.min(
+      CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP,
+      Math.max(CHAT_SINGLE_PHOTO_MIN_HEIGHT_VP, width / CHAT_DEFAULT_PHOTO_ASPECT_RATIO),
+    );
+    return { width, height };
+  }
+  const clamped = Math.min(1.85, Math.max(0.62, validRatio));
+  if (clamped < 0.9) {
+    const targetHeight = Math.min(CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP, maxWidth / clamped);
+    const width = Math.min(maxWidth, Math.max(minWidth, targetHeight * clamped));
+    const height = Math.min(
+      CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP,
+      Math.max(CHAT_SINGLE_PHOTO_MIN_HEIGHT_VP, width / clamped),
+    );
+    return { width, height };
+  }
+  if (clamped <= 1.15) {
+    const width = Math.min(maxWidth, 248);
+    const height = Math.min(
+      CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP,
+      Math.max(CHAT_SINGLE_PHOTO_MIN_HEIGHT_VP, width / clamped),
+    );
+    return { width, height };
+  }
+  const height = Math.min(
+    CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP,
+    Math.max(CHAT_SINGLE_PHOTO_MIN_HEIGHT_VP, maxWidth / clamped),
+  );
+  return { width: maxWidth, height };
+}
+
+export function computeChatCollagePlan(
+  imageCount: number,
+  availableWidth: number,
+  gap: number = CHAT_IMAGE_COLLAGE_GAP_VP,
+): XopcChatCollagePlan {
+  const safeWidth = Math.max(2, availableWidth);
+  const visible = Math.min(Math.max(0, imageCount), CHAT_IMAGE_MAX_VISIBLE);
+  if (visible === 3) {
+    const totalHeight = Math.min(240, Math.max(140, safeWidth * 0.72));
+    const usableWidth = Math.max(2, safeWidth - gap);
+    const leftWidth = usableWidth * 0.58;
+    const rightWidth = Math.max(1, usableWidth - leftWidth);
+    const rightTileHeight = Math.max(1, (totalHeight - gap) / 2);
+    return {
+      asymmetricThree: true,
+      totalHeight,
+      leftWidth,
+      rightWidth,
+      rightTileHeight,
+      rows: [],
+    };
+  }
+  let counts: number[] = [];
+  if (visible === 1) counts = [1];
+  else if (visible === 2) counts = [2];
+  else if (visible === 4) counts = [2, 2];
+  else if (visible === 5) counts = [2, 3];
+  else if (visible === 6) counts = [3, 3];
+  else if (visible === 7) counts = [2, 3, 2];
+  else if (visible === 8) counts = [2, 3, 3];
+  else if (visible >= 9) counts = [3, 3, 3];
+
+  const rows: XopcChatCollageRow[] = [];
+  let offset = 0;
+  let totalHeight = 0;
+  for (let i = 0; i < counts.length; i++) {
+    const count = counts[i];
+    const tileWidth = Math.max(1, (safeWidth - gap * (count - 1)) / count);
+    let tileHeight: number;
+    if (visible === 2) {
+      tileHeight = Math.max(100, (safeWidth - gap) * 0.56);
+    } else if (visible === 4) {
+      tileHeight = Math.min(144, Math.max(96, tileWidth));
+    } else if (count === 2 && visible === 5) {
+      tileHeight = Math.max(92, (safeWidth - gap) * 0.46);
+    } else if (count === 2) {
+      tileHeight = Math.max(88, (safeWidth - gap) * 0.42);
+    } else {
+      tileHeight = Math.max(64, tileWidth);
+    }
+    rows.push({ startIndex: offset, count, tileWidth, tileHeight });
+    totalHeight += tileHeight + (i > 0 ? gap : 0);
+    offset += count;
+  }
+  return {
+    asymmetricThree: false,
+    totalHeight,
+    leftWidth: 0,
+    rightWidth: 0,
+    rightTileHeight: 0,
+    rows,
+  };
+}

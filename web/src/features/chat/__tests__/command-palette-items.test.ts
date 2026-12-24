@@ -279,4 +279,33 @@ describe('resolveExternalAgentPaletteCommands', () => {
     });
     expect(alreadySelected.flatItems.map((item) => item.id)).toEqual(['ext-skill:codex-agent:compact']);
   });
+
+  it('surfaces all external runtime skills/commands as skills and omits host commands when skillsOnly=true', () => {
+    const items = resolveExternalAgentPaletteItems({
+      agentId: 'agy-agent',
+      runtimeLabel: 'Antigravity',
+      runtimeCommands: [
+        { name: 'dingtalk-doc', description: 'DingTalk docs', source: 'command' },
+        { name: 'review-agent', description: 'Review diff', source: 'skill' },
+      ],
+      supportsCompact: true,
+      hostCommands,
+      skillsOnly: true,
+    });
+
+    expect(items.map((item) => ({ kind: item.kind, id: item.id, insertText: item.kind === 'skill' ? item.insertText : undefined }))).toEqual([
+      { kind: 'skill', id: 'ext-skill:agy-agent:dingtalk-doc', insertText: '/dingtalk-doc ' },
+      { kind: 'skill', id: 'ext-skill:agy-agent:review-agent', insertText: '/review-agent ' },
+    ]);
+
+    const inline = buildPaletteSections(items, {
+      query: 'ding',
+      value: '帮我 /ding',
+      commandsAllowed: false,
+      agentsAllowed: false,
+      skillsAllowed: true,
+    });
+    expect(inline.sections.map((section) => section.kind)).toEqual(['skill']);
+    expect(inline.flatItems.map((item) => item.id)).toEqual(['ext-skill:agy-agent:dingtalk-doc']);
+  });
 });

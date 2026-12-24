@@ -26,5 +26,5 @@ export function xopcGeneratedSurfaceHex(scheme: string, dark: boolean): string {
   if (scheme === 'clay') {
     return dark ? '#0C1A1A' : '#F5EDE1';
   }
-  return dark ? '#14171C' : '#F2F4F7';
+  return dark ? '#141518' : '#F5F5F7';
 }

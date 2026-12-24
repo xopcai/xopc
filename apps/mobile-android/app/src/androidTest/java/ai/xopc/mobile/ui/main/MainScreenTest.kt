@@ -4164,6 +4164,41 @@ class MainScreenTest {
   }
 
   @Test
+  fun composerContextStripSitsTightlyAboveComposerWithoutTouchTargetInflation() {
+    val model = ChatContextStripModel(
+      hasProject = true,
+      projectTitle = "xopc",
+      taskText = null,
+      environmentTag = "main",
+      needsAttention = false,
+      isTaskActive = false,
+    )
+    composeTestRule.setContent {
+      XopcTheme {
+        ChatComposerContextDock(
+          showsCollar = true,
+          chips = {
+            ChatContextStripBar(model = model, onClick = {})
+          },
+          composer = {
+            Box(
+              Modifier
+                .fillMaxWidth()
+                .padding(horizontal = ROOT_DOCK_HORIZONTAL_PADDING)
+                .height(ROOT_DOCK_CONTROL_HEIGHT)
+                .testTag("context-gap-test-composer"),
+            )
+          },
+        )
+      }
+    }
+    val chipBounds = composeTestRule.onNodeWithTag("chat-context-bar").fetchSemanticsNode().boundsInRoot
+    val composerBounds = composeTestRule.onNodeWithTag("context-gap-test-composer").fetchSemanticsNode().boundsInRoot
+    val expectedGapPx = with(composeTestRule.density) { ROOT_DOCK_TOP_PADDING.toPx() }
+    assertEquals(expectedGapPx, composerBounds.top - chipBounds.bottom, 1f)
+  }
+
+  @Test
   fun floatingTabFeedbackFollowsTheCapsuleAndKeepsTheFullSlotClickable() {
     val selected = mutableStateOf<MobileTab>(MobileTab.Conversations)
     composeTestRule.setContent {

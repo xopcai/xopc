@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import { chatPlainAssistantBubbleText, chatTextBubbleWidth } from '../entry/src/main/ets/common/chatBubbleLayout.ets';
+import { chatPlainAssistantBubbleText, chatTextBubbleWidth, chatUserPhotoBubbleWidth } from '../entry/src/main/ets/common/chatBubbleLayout.ets';
 
 describe('user message bubble width', () => {
   it('keeps voice-only and media minimum widths without forcing short text wide', () => {
     expect(chatTextBubbleWidth('', 180)).toBe('180vp');
     expect(chatTextBubbleWidth('', 148)).toBe('148vp');
     expect(chatTextBubbleWidth('你好', 44)).toBe('62vp');
+  });
+
+  it('sizes Telegram-style photo bubbles cohesively for standalone and captioned messages', () => {
+    expect(chatUserPhotoBubbleWidth('', 1, true)).toBe('256vp');
+    expect(chatUserPhotoBubbleWidth('', 3, true)).toBe('288vp');
+    expect(chatUserPhotoBubbleWidth('看看这张图', 1, false)).toBe('236vp');
+    expect(chatUserPhotoBubbleWidth('看看这三张图', 3, false)).toBe('264vp');
+    expect(chatUserPhotoBubbleWidth('很长的文字'.repeat(20), 1, false)).toBe('288vp');
   });
 
   it('grows for mixed Chinese and English text without jumping to full width', () => {

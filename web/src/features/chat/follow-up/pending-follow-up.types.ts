@@ -5,6 +5,7 @@ import type { ComposerContextRef } from '@/features/chat/composer/composer.types
 export const MAX_PENDING_FOLLOW_UPS = 10;
 
 export type PendingFollowUpAttachment = {
+  id?: string;
   type: string;
   mimeType?: string;
   data?: string;

@@ -77,54 +77,28 @@ struct MessageBubble: View {
 
     private var messageContent: some View {
         VStack(alignment: message.role == "user" ? .trailing : .leading, spacing: 2) {
-            VStack(alignment: .leading, spacing: 8) {
-                if let replyTo = message.replyTo {
-                    quotedMessageBlock(replyTo)
-                }
-                messageText
-                references
-                attachments
-                ForEach(message.a2uiSurfaces) { surface in
-                    ChatA2uiPanel(surface: surface, configuration: configuration)
-                }
-                ForEach(message.chatPreviews, id: \.uniqueKey) { preview in
-                    ChatPreviewPanel(preview: preview, configuration: configuration)
-                }
-                ForEach(message.mcpAppSurfaces) { app in
-                    ChatMcpAppPanel(surface: app, configuration: configuration, conversationID: conversationID)
-                }
-                ForEach(message.taskReceipts) { receipt in
-                    if let url = receipt.url {
-                        Link(destination: url) { taskReceiptLabel(receipt) }
-                    } else {
-                        taskReceiptLabel(receipt)
+            Group {
+                if hasUserImages {
+                    userImageBubbleBody
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let replyTo = message.replyTo {
+                            quotedMessageBlock(replyTo)
+                        }
+                        messageText
+                        references
+                        attachments
+                        auxiliaryMessageBlocks
                     }
-                }
-                ForEach(message.productResults, id: \.resultKey) { result in
-                    productResult(result)
-                }
-                ForEach(message.scheduleProposals) { proposal in
-                    ChatScheduleProposalCard(
-                        proposal: proposal,
-                        configuration: configuration,
-                        assistantState: assistantState,
-                        onEdit: { onEditScheduleProposal?(proposal) }
-                    )
-                }
-                ForEach(message.resultLinks) { result in
-                    Link(destination: result.url) { ChatResultCapsuleLabel(title: result.title, systemImage: "doc", canOpen: true) }
-                        .buttonStyle(.plain)
-                }
-                ForEach(message.unavailableOutputs, id: \.self) { title in
-                    ChatResultCapsuleLabel(title: title, systemImage: "exclamationmark.triangle", canOpen: false)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, isUserAudioBubble ? 4 : ChatAppearance.bubbleHorizontalPadding)
+                    .padding(.vertical, isUserAudioBubble ? 0 : message.role == "user" ? 11 : 13)
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, isUserAudioBubble ? 4 : ChatAppearance.bubbleHorizontalPadding)
-            .padding(.vertical, isUserAudioBubble ? 0 : message.role == "user" ? 11 : 13)
-            .frame(width: bubbleWidth, alignment: .leading)
+            .frame(width: isUserSingleStandalonePhoto ? nil : bubbleWidth, alignment: .leading)
+            .frame(maxWidth: isUserSingleStandalonePhoto ? bubbleWidth : nil, alignment: .trailing)
             .foregroundStyle(mobileTheme.foreground)
-            .background(message.role == "user" ? mobileTheme.bubble : mobileTheme.assistantBubble)
+            .background(isUserImageOnlyBubble ? Color.clear : (message.role == "user" ? mobileTheme.bubble : mobileTheme.assistantBubble))
             .overlay {
                 RoundedRectangle(cornerRadius: mobileTheme.corner(message.role == "user" ? 18 : 20), style: .continuous)
                     .fill(mobileTheme.action.opacity(isHighlighted ? (colorScheme == .dark ? 0.26 : 0.16) : 0))
@@ -229,6 +203,15 @@ struct MessageBubble: View {
         if isUserAudioBubble {
             return min(availableWidth, 132)
         }
+        if hasUserImages {
+            let estimatedTextWidth = estimatedUserTextWidth()
+            return ChatImageLayout.userPhotoBubbleWidth(
+                maxBubbleWidth: availableWidth,
+                textWidth: estimatedTextWidth,
+                imageCount: imageAttachments.count,
+                imageOnly: isUserImageOnlyBubble
+            )
+        }
         let maximumWidth = message.role == "user" ? min(availableWidth, 360) : availableWidth
         if !message.attachments.isEmpty || !message.references.isEmpty || !message.taskReceipts.isEmpty
             || !message.resultLinks.isEmpty || !message.productResults.isEmpty
@@ -246,6 +229,10 @@ struct MessageBubble: View {
             let activelyStreaming = message.isPending || (displayedAssistantText != nil && displayedAssistantText != message.text)
             return activelyStreaming ? min(maximumWidth, max(computed, peakStreamingBubbleWidth)) : computed
         }
+        return min(maximumWidth, max(44, estimatedUserTextWidth()))
+    }
+
+    private func estimatedUserTextWidth() -> CGFloat {
         let longest = message.text.split(separator: "\n").map { line in
             line.reduce(0.0) { $0 + ($1.isASCII ? 8.8 : 16) }
         }.max() ?? 0
@@ -256,7 +243,7 @@ struct MessageBubble: View {
             let quoteWidth = max(168, ceil(quoteUnits) + 2 * ChatAppearance.bubbleHorizontalPadding + 28)
             computedWidth = max(computedWidth, quoteWidth)
         }
-        return min(maximumWidth, max(44, computedWidth))
+        return computedWidth
     }
 
     private func measuredAssistantBubbleWidth(for text: String) -> CGFloat? {
@@ -364,6 +351,35 @@ struct MessageBubble: View {
 
     private var isUserAudioBubble: Bool {
         message.role == "user" && message.text.isEmpty && message.replyTo == nil && message.attachments.contains(where: \.isAudio)
+    }
+
+    private var imageAttachments: [HistoryAttachment] {
+        message.attachments.filter(\.isImage)
+    }
+
+    private var nonImageAttachments: [HistoryAttachment] {
+        message.attachments.filter { !$0.isImage }
+    }
+
+    private var hasUserImages: Bool {
+        message.role == "user" && !imageAttachments.isEmpty
+    }
+
+    private var hasUserBodyBelowImages: Bool {
+        hasUserImages && (
+            !message.text.isEmpty || !message.references.isEmpty || !nonImageAttachments.isEmpty
+                || !message.a2uiSurfaces.isEmpty || !message.chatPreviews.isEmpty || !message.mcpAppSurfaces.isEmpty
+                || !message.taskReceipts.isEmpty || !message.productResults.isEmpty || !message.scheduleProposals.isEmpty
+                || !message.resultLinks.isEmpty || !message.unavailableOutputs.isEmpty
+        )
+    }
+
+    private var isUserImageOnlyBubble: Bool {
+        hasUserImages && message.replyTo == nil && !hasUserBodyBelowImages
+    }
+
+    private var isUserSingleStandalonePhoto: Bool {
+        isUserImageOnlyBubble && imageAttachments.count == 1
     }
 
     private func quotedAuthorLabel(for replyTo: MessageReplyTo) -> String {
@@ -595,56 +611,129 @@ struct MessageBubble: View {
 
 private extension MessageBubble {
     @ViewBuilder
+    var auxiliaryMessageBlocks: some View {
+        ForEach(message.a2uiSurfaces) { surface in
+            ChatA2uiPanel(surface: surface, configuration: configuration)
+        }
+        ForEach(message.chatPreviews, id: \.uniqueKey) { preview in
+            ChatPreviewPanel(preview: preview, configuration: configuration)
+        }
+        ForEach(message.mcpAppSurfaces) { app in
+            ChatMcpAppPanel(surface: app, configuration: configuration, conversationID: conversationID)
+        }
+        ForEach(message.taskReceipts) { receipt in
+            if let url = receipt.url {
+                Link(destination: url) { taskReceiptLabel(receipt) }
+            } else {
+                taskReceiptLabel(receipt)
+            }
+        }
+        ForEach(message.productResults, id: \.resultKey) { result in
+            productResult(result)
+        }
+        ForEach(message.scheduleProposals) { proposal in
+            ChatScheduleProposalCard(
+                proposal: proposal,
+                configuration: configuration,
+                assistantState: assistantState,
+                onEdit: { onEditScheduleProposal?(proposal) }
+            )
+        }
+        ForEach(message.resultLinks) { result in
+            Link(destination: result.url) { ChatResultCapsuleLabel(title: result.title, systemImage: "doc", canOpen: true) }
+                .buttonStyle(.plain)
+        }
+        ForEach(message.unavailableOutputs, id: \.self) { title in
+            ChatResultCapsuleLabel(title: title, systemImage: "exclamationmark.triangle", canOpen: false)
+        }
+    }
+
+    @ViewBuilder
+    var userImageBubbleBody: some View {
+        let inset = isUserImageOnlyBubble ? 0 : ChatImageLayout.userMediaInset
+        let outerWidth = bubbleWidth ?? ChatImageLayout.userPhotoMaxWidth
+        let mediaWidth = max(1, outerWidth - inset * 2)
+        let topCorner = mobileTheme.corner(isUserImageOnlyBubble ? 18 : (message.replyTo != nil ? 10 : 15))
+        let bottomCorner = mobileTheme.corner(isUserImageOnlyBubble ? 18 : (hasUserBodyBelowImages ? 10 : 15))
+        VStack(alignment: .leading, spacing: 0) {
+            if let replyTo = message.replyTo {
+                quotedMessageBlock(replyTo)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+            }
+            ChatPhotoGalleryView(
+                images: imageAttachments,
+                availableWidth: mediaWidth,
+                fillWidth: !isUserSingleStandalonePhoto,
+                topCornerRadius: topCorner,
+                bottomCornerRadius: bottomCorner,
+                configuration: configuration,
+                conversationID: conversationID
+            )
+            .padding(.horizontal, inset)
+            .padding(.top, message.replyTo != nil ? 0 : inset)
+            .padding(.bottom, hasUserBodyBelowImages ? 0 : inset)
+            if hasUserBodyBelowImages {
+                VStack(alignment: .leading, spacing: 8) {
+                    messageText
+                    references
+                    nonImageAttachmentList
+                    auxiliaryMessageBlocks
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, ChatAppearance.bubbleHorizontalPadding)
+                .padding(.top, 8)
+                .padding(.bottom, 11)
+            }
+        }
+    }
+
+    @ViewBuilder
+    var nonImageAttachmentList: some View {
+        ForEach(nonImageAttachments) { attachment in
+            if attachment.isAudio, let conversationID,
+               attachment.uri != nil || attachment.managedFileID != nil || attachment.workspaceRelativePath != nil
+            {
+                ChatAudioAttachmentView(
+                    attachment: attachment,
+                    configuration: configuration,
+                    conversationID: conversationID, compact: message.role == "user"
+                )
+            } else {
+                ChatAttachmentPreview(
+                    attachment: attachment,
+                    configuration: configuration,
+                    conversationID: conversationID,
+                    capsule: message.role == "assistant"
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
     var attachments: some View {
         if !message.attachments.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                let images = message.attachments.filter(\.isImage)
+                let images = imageAttachments
                 if images.count == 1, let attachment = images.first,
                    let source = attachment.imageSource
                 {
                     MarkdownImageView(alt: attachment.name ?? AppLocalization.string("图片", locale: locale), source: source,
                                       configuration: configuration, conversationID: conversationID, gallery: images)
                 } else if !images.isEmpty {
-                    let columnCount = images.count == 1 ? 1 : images.count == 2 || images.count == 4 ? 2 : 3
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columnCount), spacing: 6) {
-                        ForEach(images) { attachment in
-                            GeometryReader { geometry in
-                                if let uri = attachment.imageSource {
-                                    MarkdownImageView(
-                                        alt: attachment.name ?? AppLocalization.string("图片", locale: locale),
-                                        source: uri, configuration: configuration,
-                                        conversationID: conversationID, compact: true,
-                                        tileSize: geometry.size.width, gallery: images
-                                    )
-                                } else {
-                                    ChatAttachmentPreview(attachment: attachment,
-                                                          configuration: configuration, conversationID: conversationID)
-                                }
-                            }
-                            .aspectRatio(1, contentMode: .fit)
-                            .clipShape(.rect(cornerRadius: mobileTheme.corner(10)))
-                        }
-                    }
-                    .accessibilityIdentifier("chat-image-grid")
+                    let collageWidth = max(1, (bubbleWidth ?? 288) - ChatAppearance.bubbleHorizontalPadding * 2)
+                    ChatPhotoGalleryView(
+                        images: images,
+                        availableWidth: collageWidth,
+                        fillWidth: true,
+                        topCornerRadius: mobileTheme.corner(12),
+                        bottomCornerRadius: mobileTheme.corner(12),
+                        configuration: configuration,
+                        conversationID: conversationID
+                    )
                 }
-                ForEach(message.attachments.filter { !$0.isImage }) { attachment in
-                    if attachment.isAudio, let conversationID,
-                       attachment.uri != nil || attachment.managedFileID != nil || attachment.workspaceRelativePath != nil
-                    {
-                        ChatAudioAttachmentView(
-                            attachment: attachment,
-                            configuration: configuration,
-                            conversationID: conversationID, compact: message.role == "user"
-                        )
-                    } else {
-                        ChatAttachmentPreview(
-                            attachment: attachment,
-                            configuration: configuration,
-                            conversationID: conversationID,
-                            capsule: message.role == "assistant"
-                        )
-                    }
-                }
+                nonImageAttachmentList
             }
         }
     }

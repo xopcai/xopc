@@ -66,6 +66,7 @@ export function useComposerAttachments(options: UseComposerAttachmentsOptions): 
 
   const wireAttachmentsPayload = useCallback((): WireAttachment[] => {
     return attachmentsRef.current.map((a) => ({
+      ...(a.id ? { id: a.id } : {}),
       type: a.type === 'voice' ? 'voice' : a.type || 'file',
       mimeType: a.mimeType,
       data: a.content,

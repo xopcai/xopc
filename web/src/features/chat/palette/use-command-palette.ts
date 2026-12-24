@@ -42,6 +42,12 @@ export function resolveExternalAgentPaletteItems(options: {
   runtimeCommands: ReadonlyArray<ExternalRuntimeCommand> | undefined;
   supportsCompact?: boolean;
   hostCommands: ReadonlyArray<CommandPaletteItem>;
+  /**
+   * When true (skills-only composers such as SideChat where host slash commands are disabled),
+   * surface every external runtime skill/command as a skill item so runtimes that report skills
+   * under `source: 'command'` (e.g. Antigravity, Claude Code) match main chat skill selection.
+   */
+  skillsOnly?: boolean;
 }): Array<SkillPaletteItem | CommandPaletteItem> {
   const seenExternal = new Set<string>();
   const externalSkills: SkillPaletteItem[] = [];
@@ -51,13 +57,13 @@ export function resolveExternalAgentPaletteItems(options: {
     const key = name.toLowerCase();
     if (!name || seenExternal.has(key)) continue;
     seenExternal.add(key);
-    if (cmd.source === 'skill') {
+    if (options.skillsOnly || cmd.source === 'skill') {
       externalSkills.push({
         kind: 'skill',
         id: `ext-skill:${options.agentId}:${name}`,
         name,
         canonicalName: name,
-        description: cmd.description || `${options.runtimeLabel} skill`,
+        description: cmd.description || `${options.runtimeLabel} ${cmd.source}`,
         category: 'skill',
         source: options.runtimeLabel,
         insertText: `/${name} `,
@@ -76,6 +82,10 @@ export function resolveExternalAgentPaletteItems(options: {
       aliases: [],
       examples: [],
     });
+  }
+
+  if (options.skillsOnly) {
+    return externalSkills;
   }
 
   const allowedHostNames = new Set(EXTERNAL_HOST_FALLBACK_COMMANDS);
@@ -468,13 +478,23 @@ export function useCommandPalette(
           runtimeCommands: runtimeData?.commands,
           supportsCompact: runtimeData?.supportsCompact,
           hostCommands: commandItems,
+          skillsOnly: !capabilities.commands && capabilities.skills,
         });
         const externalFailedKinds = failedKinds.filter((kind) => kind !== 'skill');
         return { items: [...resolvedExternalItems, ...agentItems], failedKinds: externalFailedKinds };
       }
       return { items: [...skillItems, ...commandItems, ...agentItems], failedKinds };
     },
-    [language, normalizedCurrentAgentId, options?.conversationId, skillsVersion, runtimeModelsVersion],
+    [
+      language,
+      normalizedCurrentAgentId,
+      options?.conversationId,
+      skillsVersion,
+      runtimeModelsVersion,
+      capabilities.commands,
+      capabilities.skills,
+      capabilities.agentSwitch,
+    ],
     {
       enabled: paletteActive,
       initial: { items: [] as PaletteItem[], failedKinds: [] as PaletteItemKind[] },

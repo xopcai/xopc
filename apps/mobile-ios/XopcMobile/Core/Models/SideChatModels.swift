@@ -149,7 +149,7 @@ enum SideChatClientError: LocalizedError, Equatable, Sendable {
         case .expired:
             AppLocalization.resolve("临时对话已结束")
         case let .limitReached(message):
-            message ?? AppLocalization.resolve("已有 5 个临时对话，请先删除一个。")
+            message ?? AppLocalization.resolve("已有 100 个临时对话，请先删除一个。")
         case let .capacityReached(message):
             message ?? AppLocalization.resolve("暂时无法新建，请稍后重试。")
         case let .notFound(message):

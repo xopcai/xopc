@@ -26,12 +26,22 @@ import {
   resolveSideChatConfigForAgent,
   resolveSideChatDefaultAgentId,
 } from './defaults.js';
-import type { CreateSideChatInput, SideChatConfig, SideChatListResult, SideChatSelection, SideChatStatus, SideChatView } from './types.js';
+import type { UserTurnAttachment } from '../user-turn-input.js';
+import {
+  MAX_SIDE_CHAT_PENDING_FOLLOW_UPS,
+  type CreateSideChatInput,
+  type SideChatConfig,
+  type SideChatListResult,
+  type SideChatPendingFollowUp,
+  type SideChatSelection,
+  type SideChatStatus,
+  type SideChatView,
+} from './types.js';
 
 const DEFAULT_IDLE_TTL_MS = 6 * 60 * 60 * 1000;
 const EXPIRED_RECORD_RETENTION_MS = 30 * 60 * 1000;
-const DEFAULT_MAX_PER_CLIENT = 5;
-const DEFAULT_MAX_TOTAL = 50;
+const DEFAULT_MAX_PER_CLIENT = 100;
+const DEFAULT_MAX_TOTAL = 500;
 const MAX_EXPIRED_RECORDS = 500;
 const log = createLogger('Gateway:SideChat');
 
@@ -41,12 +51,23 @@ export interface SideChatExternalBindingState {
   syncedRowCount: number;
 }
 
-interface SideChatEntry extends SideChatView {
+export interface StoredSideChatFollowUp {
+  id: string;
+  clientMessageId: string;
+  content: string;
+  attachments?: UserTurnAttachment[];
+  version: number;
+  createdAt: string;
+}
+
+interface SideChatEntry extends Omit<SideChatView, 'pendingFollowUps'> {
   runtime: InMemoryTranscriptRuntime;
   parentMetadata: SessionMetadata;
   parentConfig: SessionAgentConfig | null;
   workspacePath: string;
   externalBinding?: SideChatExternalBindingState;
+  followUps: StoredSideChatFollowUp[];
+  queuePaused: boolean;
 }
 
 export interface SideChatPromotionSnapshot {
@@ -229,6 +250,8 @@ export class EphemeralSideChatManager {
       parentMetadata: structuredClone(metadata),
       parentConfig: structuredClone(parentConfig),
       workspacePath,
+      followUps: [],
+      queuePaused: false,
     };
     this.entries.set(id, entry);
     return this.toView(entry);
@@ -441,6 +464,164 @@ export class EphemeralSideChatManager {
     this.requireEntry(id, clientInstanceId).clarification = clarification;
   }
 
+  hasPendingFollowUps(id: string, clientInstanceId: string): boolean {
+    const entry = this.entries.get(id);
+    return Boolean(entry && entry.clientInstanceId === clientInstanceId && entry.followUps.length > 0);
+  }
+
+  enqueueFollowUp(
+    id: string,
+    clientInstanceId: string,
+    input: { content: string; attachments?: UserTurnAttachment[]; clientMessageId?: string },
+  ): { item: SideChatPendingFollowUp; view: SideChatView } {
+    const entry = this.requireEntry(id, clientInstanceId);
+    if (entry.status === 'promoting' || entry.status === 'closing') {
+      throw new SideChatError('Side chat is busy', 'CONFLICT');
+    }
+    const content = input.content.trim();
+    const attachments = normalizeFollowUpAttachments(input.attachments);
+    if (!content && !attachments?.length) {
+      throw new SideChatError('content or attachments are required', 'INVALID_REQUEST');
+    }
+    if (entry.followUps.length >= MAX_SIDE_CHAT_PENDING_FOLLOW_UPS) {
+      throw new SideChatError(
+        `At most ${MAX_SIDE_CHAT_PENDING_FOLLOW_UPS} follow-up messages can be queued`,
+        'INVALID_REQUEST',
+      );
+    }
+    const stored: StoredSideChatFollowUp = {
+      id: randomUUID(),
+      clientMessageId: input.clientMessageId?.trim() || randomUUID(),
+      content,
+      ...(attachments?.length ? { attachments } : {}),
+      version: 1,
+      createdAt: new Date(this.now()).toISOString(),
+    };
+    entry.followUps.push(stored);
+    this.touchEntry(entry);
+    return {
+      item: projectPendingFollowUp(stored),
+      view: this.toView(entry),
+    };
+  }
+
+  updateFollowUp(
+    id: string,
+    clientInstanceId: string,
+    inputId: string,
+    patch: {
+      version?: number;
+      content?: string;
+      attachments?: UserTurnAttachment[];
+      position?: number;
+    },
+  ): SideChatView {
+    const entry = this.requireEntry(id, clientInstanceId);
+    if (entry.status === 'promoting' || entry.status === 'closing') {
+      throw new SideChatError('Side chat is busy', 'CONFLICT');
+    }
+    const index = entry.followUps.findIndex((item) => item.id === inputId);
+    if (index < 0) {
+      throw new SideChatError('Queued follow-up not found', 'NOT_FOUND');
+    }
+    const item = entry.followUps[index]!;
+    if (patch.version !== undefined && item.version !== patch.version) {
+      throw new SideChatError('Queued follow-up changed', 'CONFLICT');
+    }
+    let changed = false;
+    if (patch.content !== undefined || patch.attachments !== undefined) {
+      const nextContent = patch.content !== undefined ? patch.content.trim() : item.content;
+      const nextAttachments = patch.attachments !== undefined
+        ? mergeFollowUpAttachments(patch.attachments, item.attachments)
+        : item.attachments;
+      if (!nextContent && !nextAttachments?.length) {
+        throw new SideChatError('content or attachments are required', 'INVALID_REQUEST');
+      }
+      item.content = nextContent;
+      item.attachments = nextAttachments?.length ? nextAttachments : undefined;
+      changed = true;
+    }
+    if (patch.position !== undefined) {
+      const target = Math.max(0, Math.min(Math.trunc(patch.position), entry.followUps.length - 1));
+      if (target !== index) {
+        entry.followUps.splice(index, 1);
+        entry.followUps.splice(target, 0, item);
+        changed = true;
+      }
+    }
+    if (changed) {
+      item.version += 1;
+      this.touchEntry(entry);
+    }
+    return this.toView(entry);
+  }
+
+  removeFollowUp(id: string, clientInstanceId: string, inputId: string, version?: number): SideChatView {
+    const entry = this.requireEntry(id, clientInstanceId);
+    if (entry.status === 'promoting' || entry.status === 'closing') {
+      throw new SideChatError('Side chat is busy', 'CONFLICT');
+    }
+    const index = entry.followUps.findIndex((item) => item.id === inputId);
+    if (index < 0) {
+      throw new SideChatError('Queued follow-up not found', 'NOT_FOUND');
+    }
+    const item = entry.followUps[index]!;
+    if (version !== undefined && item.version !== version) {
+      throw new SideChatError('Queued follow-up changed', 'CONFLICT');
+    }
+    entry.followUps.splice(index, 1);
+    if (entry.followUps.length === 0) entry.queuePaused = false;
+    this.touchEntry(entry);
+    return this.toView(entry);
+  }
+
+  takeNextFollowUp(id: string, clientInstanceId: string): StoredSideChatFollowUp | null {
+    const entry = this.entries.get(id);
+    if (!entry || entry.clientInstanceId !== clientInstanceId || entry.status === 'closing' || entry.status === 'promoting') {
+      return null;
+    }
+    if (entry.queuePaused || entry.followUps.length === 0) return null;
+    const next = entry.followUps.shift()!;
+    if (entry.followUps.length === 0) entry.queuePaused = false;
+    return structuredClone(next);
+  }
+
+  takeFollowUpById(id: string, clientInstanceId: string, inputId: string, version?: number): StoredSideChatFollowUp {
+    const entry = this.requireEntry(id, clientInstanceId);
+    if (entry.status === 'promoting' || entry.status === 'closing') {
+      throw new SideChatError('Side chat is busy', 'CONFLICT');
+    }
+    const index = entry.followUps.findIndex((item) => item.id === inputId);
+    if (index < 0) {
+      throw new SideChatError('Queued follow-up not found', 'NOT_FOUND');
+    }
+    const item = entry.followUps[index]!;
+    if (version !== undefined && item.version !== version) {
+      throw new SideChatError('Queued follow-up changed', 'CONFLICT');
+    }
+    entry.followUps.splice(index, 1);
+    if (entry.followUps.length === 0) entry.queuePaused = false;
+    this.touchEntry(entry);
+    return structuredClone(item);
+  }
+
+  restoreFollowUpToFront(id: string, clientInstanceId: string, item: StoredSideChatFollowUp): SideChatView | null {
+    const entry = this.entries.get(id);
+    if (!entry || entry.clientInstanceId !== clientInstanceId || entry.status === 'closing') return null;
+    entry.followUps.unshift(structuredClone(item));
+    return this.toView(entry);
+  }
+
+  setQueuePaused(id: string, clientInstanceId: string, paused: boolean): SideChatView {
+    const entry = this.requireEntry(id, clientInstanceId);
+    if (entry.status === 'promoting' || entry.status === 'closing') {
+      throw new SideChatError('Side chat is busy', 'CONFLICT');
+    }
+    entry.queuePaused = paused && entry.followUps.length > 0;
+    this.touchEntry(entry);
+    return this.toView(entry);
+  }
+
   async dispose(id: string, clientInstanceId: string): Promise<boolean> {
     const entry = this.entries.get(id);
     if (entry?.clientInstanceId === clientInstanceId && entry.status === 'promoting') {
@@ -562,6 +743,8 @@ export class EphemeralSideChatManager {
       parentConfig: _parentConfig,
       workspacePath: _workspacePath,
       externalBinding: _externalBinding,
+      followUps,
+      queuePaused,
       ...view
     } = entry;
     const messages = preloadedMessages ?? runtime.loadConversationMessages();
@@ -570,6 +753,8 @@ export class EphemeralSideChatManager {
     return structuredClone({
       ...view,
       messageCount: messages.length,
+      pendingFollowUps: followUps.map(projectPendingFollowUp),
+      queuePaused,
       ...(parentTitle ? { parentTitle } : {}),
       ...(preview ? { preview } : {}),
       serverNow: new Date(this.now()).toISOString(),
@@ -593,6 +778,54 @@ export class EphemeralSideChatManager {
 
 function normalizeOptionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function normalizeFollowUpAttachments(
+  attachments: UserTurnAttachment[] | undefined,
+): UserTurnAttachment[] | undefined {
+  if (!attachments?.length) return undefined;
+  return attachments.map((attachment) => ({
+    ...structuredClone(attachment),
+    id: attachment.id?.trim() || randomUUID(),
+  }));
+}
+
+function mergeFollowUpAttachments(
+  incoming: UserTurnAttachment[] | undefined,
+  existing: UserTurnAttachment[] | undefined,
+): UserTurnAttachment[] | undefined {
+  if (!incoming?.length) return undefined;
+  const existingById = new Map<string, UserTurnAttachment>();
+  for (const attachment of existing ?? []) {
+    if (attachment.id) existingById.set(attachment.id, attachment);
+  }
+  return incoming.map((attachment) => {
+    const id = attachment.id?.trim() || randomUUID();
+    const prior = existingById.get(id);
+    const hasInlineData = typeof attachment.data === 'string' && attachment.data.length > 0;
+    return {
+      ...structuredClone(attachment),
+      id,
+      ...(!hasInlineData && prior?.data ? { data: prior.data } : {}),
+      ...(!attachment.uri && prior?.uri ? { uri: prior.uri } : {}),
+    };
+  });
+}
+
+function projectPendingFollowUp(item: StoredSideChatFollowUp): SideChatPendingFollowUp {
+  return {
+    id: item.id,
+    clientMessageId: item.clientMessageId,
+    content: item.content,
+    ...(item.attachments?.length
+      ? {
+          attachments: item.attachments.map(({ data: _data, workspaceRelativePath: _path, ...rest }) => rest),
+        }
+      : {}),
+    version: item.version,
+    status: 'queued',
+    createdAt: item.createdAt,
+  };
 }
 
 const SIDE_CHAT_PREVIEW_MAX_CHARS = 80;

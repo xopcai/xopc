@@ -4,8 +4,12 @@ import {
   sideChatConfigPatchBodySchema,
   sideChatCreateBodySchema,
   sideChatDisposeClientQuerySchema,
+  sideChatFollowUpActionBodySchema,
+  sideChatFollowUpDeleteQuerySchema,
+  sideChatFollowUpPatchBodySchema,
   sideChatInputsBodySchema,
   sideChatListQuerySchema,
+  sideChatQueueControlBodySchema,
 } from '@xopcai/gateway-contract';
 import type { Context, Hono } from 'hono';
 
@@ -196,11 +200,155 @@ export function registerSideChatRoutes(authenticated: Hono, deps: AuthenticatedR
         };
         const result = body.delivery === 'steer'
           ? await service.sideChatRuns.steer(sideChatId, clientInstanceId, input)
-          : {
-              ...service.sideChatRuns.submit(sideChatId, clientInstanceId, input),
-              delivery: 'next' as const,
-            };
+          : body.delivery === 'next' && typeof service.sideChatRuns.enqueue === 'function'
+            ? service.sideChatRuns.enqueue(sideChatId, clientInstanceId, input)
+            : {
+                ...service.sideChatRuns.submit(sideChatId, clientInstanceId, input),
+                delivery: 'next' as const,
+              };
         return c.json({ ok: true, payload: result }, 202);
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'patch',
+    path: '/api/side-chats/:sideChatId/inputs/:inputId',
+    bundleId: null,
+    middleware: deps.chatRateLimitMiddleware,
+    bodySchema: sideChatFollowUpPatchBodySchema,
+    bodyParseMode: 'lenient-json',
+    onInvalidRequest: invalidSideChatRequest,
+    handler: ({ c, body }) => {
+      try {
+        if (body.content !== undefined) {
+          const contentError = validateWebchatContent(body.content);
+          if (contentError) throw new SideChatError(contentError, 'INVALID_REQUEST');
+        }
+        if (body.attachments !== undefined) {
+          const attachmentError = validateWebchatAttachments(body.attachments);
+          if (attachmentError) throw new SideChatError(attachmentError, 'INVALID_REQUEST');
+        }
+        const sideChat = service.sideChatRuns.updateFollowUp(
+          c.req.param('sideChatId'),
+          readClientInstanceId(c, body.clientInstanceId),
+          c.req.param('inputId'),
+          {
+            version: body.version,
+            content: body.content,
+            attachments: body.attachments as UserTurnAttachment[] | undefined,
+            position: body.position,
+          },
+        );
+        return c.json({ ok: true, sideChat });
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'delete',
+    path: '/api/side-chats/:sideChatId/inputs/:inputId',
+    bundleId: null,
+    middleware: deps.chatRateLimitMiddleware,
+    querySchema: sideChatFollowUpDeleteQuerySchema,
+    onInvalidRequest: invalidSideChatRequest,
+    handler: ({ c, query }) => {
+      try {
+        const sideChat = service.sideChatRuns.removeFollowUp(
+          c.req.param('sideChatId'),
+          readClientInstanceId(c, query.clientInstanceId),
+          c.req.param('inputId'),
+          query.version,
+        );
+        return c.json({ ok: true, sideChat });
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/side-chats/:sideChatId/inputs/:inputId/steer',
+    bundleId: null,
+    middleware: deps.chatRateLimitMiddleware,
+    bodySchema: sideChatFollowUpActionBodySchema,
+    bodyParseMode: 'lenient-json',
+    handler: async ({ c, body }) => {
+      try {
+        const result = await service.sideChatRuns.steerFollowUp(
+          c.req.param('sideChatId'),
+          readClientInstanceId(c, body.clientInstanceId),
+          c.req.param('inputId'),
+          body.version,
+        );
+        return c.json({ ok: true, payload: result, sideChat: result.sideChat }, 202);
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/side-chats/:sideChatId/inputs/:inputId/send',
+    bundleId: null,
+    middleware: deps.chatRateLimitMiddleware,
+    bodySchema: sideChatFollowUpActionBodySchema,
+    bodyParseMode: 'lenient-json',
+    handler: ({ c, body }) => {
+      try {
+        const result = service.sideChatRuns.sendFollowUp(
+          c.req.param('sideChatId'),
+          readClientInstanceId(c, body.clientInstanceId),
+          c.req.param('inputId'),
+          body.version,
+        );
+        return c.json({ ok: true, payload: result, sideChat: result.sideChat }, 202);
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/side-chats/:sideChatId/queue/pause',
+    bundleId: null,
+    middleware: deps.chatRateLimitMiddleware,
+    bodySchema: sideChatQueueControlBodySchema,
+    bodyParseMode: 'lenient-json',
+    handler: ({ c, body }) => {
+      try {
+        const sideChat = service.sideChatRuns.pauseQueue(
+          c.req.param('sideChatId'),
+          readClientInstanceId(c, body.clientInstanceId),
+        );
+        return c.json({ ok: true, sideChat });
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/side-chats/:sideChatId/queue/resume',
+    bundleId: null,
+    middleware: deps.chatRateLimitMiddleware,
+    bodySchema: sideChatQueueControlBodySchema,
+    bodyParseMode: 'lenient-json',
+    handler: ({ c, body }) => {
+      try {
+        const sideChat = service.sideChatRuns.resumeQueue(
+          c.req.param('sideChatId'),
+          readClientInstanceId(c, body.clientInstanceId),
+        );
+        return c.json({ ok: true, sideChat });
       } catch (error) {
         return respondSideChatError(c, error);
       }

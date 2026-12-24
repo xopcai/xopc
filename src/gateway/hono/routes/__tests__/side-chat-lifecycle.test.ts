@@ -190,7 +190,7 @@ describe('side chat lifecycle routes', () => {
     expect(allRes.status).toBe(200);
     const allJson = await allRes.json();
     expect(allJson.ok).toBe(true);
-    expect(allJson.limit).toBe(5);
+    expect(allJson.limit).toBe(100);
     expect(allJson.sideChats.map((item: { id: string }) => item.id).sort()).toEqual([a.id, b.id].sort());
 
     const filteredRes = await app.request('/api/side-chats?parentConversationId=parent-a', {
@@ -205,5 +205,89 @@ describe('side chat lifecycle routes', () => {
     const missingClientRes = await app.request('/api/side-chats', { method: 'GET' });
     expect(missingClientRes.status).toBe(400);
     await manager.disposeAll();
+  });
+
+  it('routes follow-up enqueue, edit, remove, steer, send, pause, and resume endpoints', async () => {
+    const fakeView = { id: 'side-1', status: 'running', pendingFollowUps: [], queuePaused: false };
+    const enqueue = vi.fn(() => ({ runId: 'run-1', delivery: 'next' as const, queued: true, inputId: 'fu-1', sideChat: fakeView }));
+    const updateFollowUp = vi.fn(() => fakeView);
+    const removeFollowUp = vi.fn(() => fakeView);
+    const steerFollowUp = vi.fn(async () => ({ runId: 'run-1', delivery: 'steer' as const, sideChat: fakeView }));
+    const sendFollowUp = vi.fn(() => ({ runId: 'run-2', delivery: 'next' as const, sideChat: fakeView }));
+    const pauseQueue = vi.fn(() => ({ ...fakeView, queuePaused: true }));
+    const resumeQueue = vi.fn(() => ({ ...fakeView, queuePaused: false }));
+    const app = new Hono();
+    registerSideChatRoutes(app, {
+      service: {
+        sideChatRuns: {
+          enqueue,
+          updateFollowUp,
+          removeFollowUp,
+          steerFollowUp,
+          sendFollowUp,
+          pauseQueue,
+          resumeQueue,
+        },
+      },
+      chatRateLimitMiddleware: async (_c, next) => { await next(); },
+    } as unknown as AuthenticatedRouteDeps);
+
+    const headers = { 'content-type': 'application/json', 'x-xopc-client-instance-id': 'owner' };
+
+    const enqueued = await app.request('/api/side-chats/side-1/inputs', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ content: 'next message', delivery: 'next', clientMessageId: 'cm-1' }),
+    });
+    expect(enqueued.status).toBe(202);
+    expect(enqueue).toHaveBeenCalledWith('side-1', 'owner', {
+      content: 'next message',
+      attachments: undefined,
+      clientMessageId: 'cm-1',
+    });
+
+    const patched = await app.request('/api/side-chats/side-1/inputs/fu-1', {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ version: 1, content: 'updated', position: 0 }),
+    });
+    expect(patched.status).toBe(200);
+    expect(updateFollowUp).toHaveBeenCalledWith('side-1', 'owner', 'fu-1', {
+      version: 1,
+      content: 'updated',
+      attachments: undefined,
+      position: 0,
+    });
+
+    const deleted = await app.request('/api/side-chats/side-1/inputs/fu-1?version=2', {
+      method: 'DELETE',
+      headers: { 'x-xopc-client-instance-id': 'owner' },
+    });
+    expect(deleted.status).toBe(200);
+    expect(removeFollowUp).toHaveBeenCalledWith('side-1', 'owner', 'fu-1', 2);
+
+    const steered = await app.request('/api/side-chats/side-1/inputs/fu-1/steer', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ version: 2 }),
+    });
+    expect(steered.status).toBe(202);
+    expect(steerFollowUp).toHaveBeenCalledWith('side-1', 'owner', 'fu-1', 2);
+
+    const sent = await app.request('/api/side-chats/side-1/inputs/fu-1/send', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ version: 2 }),
+    });
+    expect(sent.status).toBe(202);
+    expect(sendFollowUp).toHaveBeenCalledWith('side-1', 'owner', 'fu-1', 2);
+
+    const paused = await app.request('/api/side-chats/side-1/queue/pause', { method: 'POST', headers, body: '{}' });
+    expect(paused.status).toBe(200);
+    expect(pauseQueue).toHaveBeenCalledWith('side-1', 'owner');
+
+    const resumed = await app.request('/api/side-chats/side-1/queue/resume', { method: 'POST', headers, body: '{}' });
+    expect(resumed.status).toBe(200);
+    expect(resumeQueue).toHaveBeenCalledWith('side-1', 'owner');
   });
 });
