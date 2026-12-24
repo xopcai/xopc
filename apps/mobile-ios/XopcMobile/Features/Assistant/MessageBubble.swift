@@ -720,7 +720,6 @@ private extension MessageBubble {
         }
     }
 
-    @ViewBuilder
     var nonImageAttachmentList: some View {
         ForEach(nonImageAttachments) { attachment in
             if attachment.isAudio, let conversationID,

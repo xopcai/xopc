@@ -275,7 +275,7 @@ private struct ChatSelectableDocumentView: UIViewRepresentable {
             let fallback = NSAttributedString(string: sourceText, attributes: [
                 .font: UIFont.systemFont(ofSize: fontSize),
                 .foregroundColor: foreground,
-                .paragraphStyle: paragraph,
+                .paragraphStyle: paragraph
             ])
             result.setAttributedString(fallback)
             if fallback.length > 0 {
@@ -285,7 +285,16 @@ private struct ChatSelectableDocumentView: UIViewRepresentable {
         return (result, blockRanges)
     }
 
-    // swiftlint:disable:next cyclomatic_complexity
+    private struct BlockStyle {
+        let size: CGFloat
+        let weight: UIFont.Weight
+        let monospaced: Bool
+        let isQuote: Bool
+        let headIndent: CGFloat
+        let baseColor: UIColor
+        let codeBackground: UIColor
+    }
+
     private func formattedBlock(
         _ block: MarkdownBlock,
         foreground: UIColor,
@@ -329,38 +338,45 @@ private struct ChatSelectableDocumentView: UIViewRepresentable {
             return NSAttributedString(string: "")
         }
 
-        let parsed = monospaced ? AttributedString(text) :
+        let style = BlockStyle(
+            size: size, weight: weight, monospaced: monospaced, isQuote: isQuote, headIndent: headIndent,
+            baseColor: isQuote ? secondary : foreground, codeBackground: codeBackground
+        )
+        return renderBlock(text, style: style)
+    }
+
+    private func renderBlock(_ text: String, style: BlockStyle) -> NSAttributedString {
+        let parsed = style.monospaced ? AttributedString(text) :
             (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
         let result = NSMutableAttributedString()
         let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = size + 10
+        paragraph.minimumLineHeight = style.size + 10
         paragraph.paragraphSpacing = 12
-        if headIndent > 0 {
-            paragraph.headIndent = headIndent
-            if isQuote {
-                paragraph.firstLineHeadIndent = headIndent
+        if style.headIndent > 0 {
+            paragraph.headIndent = style.headIndent
+            if style.isQuote {
+                paragraph.firstLineHeadIndent = style.headIndent
             }
         }
-        let baseColor = isQuote ? secondary : foreground
         for run in parsed.runs {
             let intent = run.inlinePresentationIntent ?? []
-            let code = monospaced || intent.contains(.code)
+            let code = style.monospaced || intent.contains(.code)
             var font = code
-                ? UIFont.monospacedSystemFont(ofSize: max(13, size - 1), weight: weight)
-                : UIFont.systemFont(ofSize: size, weight: intent.contains(.stronglyEmphasized) ? .semibold : weight)
+                ? UIFont.monospacedSystemFont(ofSize: max(13, style.size - 1), weight: style.weight)
+                : UIFont.systemFont(ofSize: style.size, weight: intent.contains(.stronglyEmphasized) ? .semibold : style.weight)
             if intent.contains(.emphasized),
                let descriptor = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic))
             {
-                font = UIFont(descriptor: descriptor, size: size)
+                font = UIFont(descriptor: descriptor, size: style.size)
             }
             var attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: baseColor,
-                .paragraphStyle: paragraph,
+                .foregroundColor: style.baseColor,
+                .paragraphStyle: paragraph
             ]
             if code {
-                attributes[.backgroundColor] = codeBackground.withAlphaComponent(0.7)
+                attributes[.backgroundColor] = style.codeBackground.withAlphaComponent(0.7)
             }
             if run.link != nil {
                 attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue

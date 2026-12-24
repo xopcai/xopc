@@ -145,7 +145,11 @@ struct SideChatSheetView: View {
         .background(mobileTheme.canvas)
         .sheet(isPresented: Binding(
             get: { selectingTextSnapshot != nil },
-            set: { if !$0 { selectingTextSnapshot = nil } }
+            set: {
+                if !$0 {
+                    selectingTextSnapshot = nil
+                }
+            }
         )) {
             if let snapshot = selectingTextSnapshot {
                 ChatTextSelectionSheet(
@@ -180,6 +184,31 @@ struct SideChatSheetView: View {
         .presentationDragIndicator(.visible)
     }
 
+    private var emptyState: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "bubble.left.and.bubble.right")
+                .font(.largeTitle)
+                .foregroundStyle(mobileTheme.secondary.opacity(0.6))
+            Text(isZh ? "侧边对话" : "Side chat")
+                .font(.headline)
+                .foregroundStyle(mobileTheme.foreground)
+            Text(isZh ? "无需打断主任务，随时在这里追问。" : "Ask side questions without interrupting your main task.")
+                .font(.subheadline)
+                .foregroundStyle(mobileTheme.secondary)
+                .multilineTextAlignment(.center)
+            Text(isZh ? "连续 6 小时无对话后自动结束。重要内容可保存为正式对话或笔记。"
+                : "Ends after 6 hours of inactivity. Save as a regular chat or note to keep important content.")
+                .font(.caption)
+                .foregroundStyle(mobileTheme.secondary.opacity(0.8))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 280)
+        }
+        .padding(.top, 72)
+        .padding(.horizontal, 24)
+    }
+}
+
+private extension SideChatSheetView {
     private var header: some View {
         HStack(spacing: 8) {
             Button(action: onCollapse) {
@@ -253,31 +282,6 @@ struct SideChatSheetView: View {
         }
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "bubble.left.and.bubble.right")
-                .font(.largeTitle)
-                .foregroundStyle(mobileTheme.secondary.opacity(0.6))
-            Text(isZh ? "侧边对话" : "Side chat")
-                .font(.headline)
-                .foregroundStyle(mobileTheme.foreground)
-            Text(isZh ? "无需打断主任务，随时在这里追问。" : "Ask side questions without interrupting your main task.")
-                .font(.subheadline)
-                .foregroundStyle(mobileTheme.secondary)
-                .multilineTextAlignment(.center)
-            Text(isZh ? "连续 6 小时无对话后自动结束。重要内容可保存为正式对话或笔记。"
-                : "Ends after 6 hours of inactivity. Save as a regular chat or note to keep important content.")
-                .font(.caption)
-                .foregroundStyle(mobileTheme.secondary.opacity(0.8))
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 280)
-        }
-        .padding(.top, 72)
-        .padding(.horizontal, 24)
-    }
-}
-
-private extension SideChatSheetView {
     @ViewBuilder
     private func rowBubble(_ row: SideChatMessageRow) -> some View {
         if row.role == "user" {
@@ -290,14 +294,7 @@ private extension SideChatSheetView {
                     .padding(.vertical, 10)
                     .background(mobileTheme.bubble, in: .rect(cornerRadius: 16))
                     .contextMenu {
-                        Button(isZh ? "复制" : "Copy", systemImage: "doc.on.doc") {
-                            UIPasteboard.general.string = row.text
-                        }
-                        if !row.text.isEmpty {
-                            Button(isZh ? "选择文本" : "Select text", systemImage: "text.cursor") {
-                                selectingTextSnapshot = row.text
-                            }
-                        }
+                        selectionActions(for: row.text)
                     }
             }
         } else {
@@ -313,14 +310,7 @@ private extension SideChatSheetView {
             .padding(.vertical, 10)
             .background(mobileTheme.assistantBubble, in: .rect(cornerRadius: 16))
             .contextMenu {
-                Button(isZh ? "复制" : "Copy", systemImage: "doc.on.doc") {
-                    UIPasteboard.general.string = row.text
-                }
-                if !row.text.isEmpty {
-                    Button(isZh ? "选择文本" : "Select text", systemImage: "text.cursor") {
-                        selectingTextSnapshot = row.text
-                    }
-                }
+                selectionActions(for: row.text)
                 Button(isZh ? "引用到主对话" : "Quote to main chat", systemImage: "arrow.uturn.left") {
                     onQuoteToMainChat(row.text)
                     onCollapse()
@@ -338,6 +328,18 @@ private extension SideChatSheetView {
                     }
                     .disabled(store.stoppingIDs.contains(sideChatID))
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func selectionActions(for text: String) -> some View {
+        Button(isZh ? "复制" : "Copy", systemImage: "doc.on.doc") {
+            UIPasteboard.general.string = text
+        }
+        if !text.isEmpty {
+            Button(isZh ? "选择文本" : "Select text", systemImage: "text.cursor") {
+                selectingTextSnapshot = text
             }
         }
     }

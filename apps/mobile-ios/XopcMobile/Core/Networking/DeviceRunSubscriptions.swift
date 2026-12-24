@@ -213,35 +213,6 @@ struct DeviceRunSubscriptions: Sendable {
         return topic
     }
 
-    private mutating func publishSessionEvent(_ event: RunStreamEvent, conversationID: String?) {
-        if event.name == "run.started" || event.name == "run.completed" {
-            publish(event, to: "sessions", globalSessionsOnly: true)
-            if let conversationID {
-                publish(event, to: "sessions", conversationID: conversationID)
-            }
-            return
-        }
-        if [
-            "session.unread.updated",
-            "session.updated",
-            "session.created",
-            "session.deleted",
-            "project.updated",
-            "spaces.layout.updated",
-            "browser.live.updated",
-        ].contains(event.name)
-            || event.name.hasPrefix("local_app.")
-        {
-            publish(event, to: "sessions", conversationID: nil, globalSessionsOnly: true)
-            return
-        }
-        guard let conversationID,
-              ["session.task-result", "session.agent-reaction", "session.agent-reaction.preference",
-               "session.next-turn-suggestion.changed", "session.schedule.updated"].contains(event.name)
-        else { return }
-        publish(event, to: "sessions", conversationID: conversationID)
-    }
-
     private mutating func publish(
         _ event: RunStreamEvent,
         to topic: String,
@@ -286,5 +257,36 @@ private extension DeviceRunSubscriptions {
         guard message.hasPrefix(prefix) else { return nil }
         let candidate = String(message.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         return candidate.isEmpty ? nil : candidate
+    }
+}
+
+private extension DeviceRunSubscriptions {
+    private mutating func publishSessionEvent(_ event: RunStreamEvent, conversationID: String?) {
+        if event.name == "run.started" || event.name == "run.completed" {
+            publish(event, to: "sessions", globalSessionsOnly: true)
+            if let conversationID {
+                publish(event, to: "sessions", conversationID: conversationID)
+            }
+            return
+        }
+        if [
+            "session.unread.updated",
+            "session.updated",
+            "session.created",
+            "session.deleted",
+            "project.updated",
+            "spaces.layout.updated",
+            "browser.live.updated"
+        ].contains(event.name)
+            || event.name.hasPrefix("local_app.")
+        {
+            publish(event, to: "sessions", conversationID: nil, globalSessionsOnly: true)
+            return
+        }
+        guard let conversationID,
+              ["session.task-result", "session.agent-reaction", "session.agent-reaction.preference",
+               "session.next-turn-suggestion.changed", "session.schedule.updated"].contains(event.name)
+        else { return }
+        publish(event, to: "sessions", conversationID: conversationID)
     }
 }

@@ -3018,7 +3018,7 @@ export struct XopcChatView {
       .onTouch((event: TouchEvent): void => {
         if (event.type === TouchType.Down) {
           clearTimeout(this.scrollTimer); this.scrollTimer = -1;
-          if (this.composerFocused || this.panelOpen || this.palette.open || this.editor.editing) {
+          if (this.composerFocused || this.panelOpen || this.palette.range !== undefined) {
             this.dismissComposer();
           }
         } else if (event.type === TouchType.Up && this.initialScrollPending) this.onMessageChange();

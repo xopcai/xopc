@@ -83,7 +83,7 @@ export const SHELL_PALETTES = {
         "on": "#0D1220"
       },
       "chat": {
-        "userBubble": "#2D323E",
+        "userBubble": "#303542",
         "assistantBubble": "#22242A",
         "card": "#202228",
         "reactionFill": "#3B4252"

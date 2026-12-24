@@ -274,6 +274,7 @@ extension ChatSidebarStore {
             }
         }
     }
+
     func updateName(id: String, name: String) {
         if let idx = pinnedSessions.firstIndex(where: { $0.id == id }) {
             pinnedSessions[idx].name = name

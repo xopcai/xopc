@@ -160,3 +160,11 @@ private struct ChatSidebarLayer<Sidebar: View>: View {
         withAnimation(next.duration > 0 ? .easeOut(duration: next.duration) : nil) { reveal = next.target }
     }
 }
+
+enum SidebarConversationAction: String {
+    case markRead = "mark-read", pin, unpin, rename, share, archive, unarchive, delete
+}
+
+func sidebarGlyph(_ icon: String, size: CGFloat) -> some View {
+    Image(icon).renderingMode(.template).resizable().frame(width: size, height: size).accessibilityHidden(true)
+}
