@@ -17,8 +17,8 @@ import { createWeixinConfigurationTestServer } from './weixin-configuration-test
 import { DatabaseSync } from 'node:sqlite';
 import { createConfigurationTestServers } from './conversation-configuration-test-server.mts';
 import { createDiscoveryFixtures } from './mcp-discovery-fixtures.mts';
-import { browserFallbackCases } from './task-capability-evaluation/browser-fallback-cases.mjs';
-import { cases as routingCases } from './task-capability-evaluation/cases.mjs';
+import { browserFallbackCases } from '../evals/task-capability/browser-fallback-cases.mjs';
+import { cases as routingCases } from '../evals/task-capability/cases.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core') as typeof import('playwright-core');
 const inheritedEnv = { ...process.env };

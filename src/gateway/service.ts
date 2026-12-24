@@ -20,8 +20,6 @@ import {
 import type { McpConversationSetup } from '../agent/mcp/conversation-setup.js';
 import type { AgentService } from '../agent/service.js';
 import { AutomationService, type AutomationEvent } from '../automations/index.js';
-import { installEventPreflight } from '../connectors/eventAccess.js';
-import { preflightConnectorRequirements } from '../connectors/requirements-preflight.js';
 import { CalendarService } from '../calendar/index.js';
 import { bootstrapApplicationStateSync } from '../agent-catalog/bootstrap/application-state.js';
 import { requireBrowserAssistance } from '../browser/assistance.js';
@@ -192,7 +190,6 @@ export class GatewayService {
   private sessionIndex: SessionIndex;
   private running = false;
   private stopping = false;
-  private stopEventPreflight?: () => void;
   private startTime = Date.now();
   private workspacePath: string;
   private readonly configCoordinator: GatewayConfigCoordinator;
@@ -1107,12 +1104,6 @@ export class GatewayService {
     this.imageGenerationWorker.start();
     this.mediaGenerationDelivery.start();
     this.spaceWorker.start();
-    this.stopEventPreflight = installEventPreflight((agentId, principalId, connectorId, accountId) =>
-      preflightConnectorRequirements({
-        config: this.currentConfig, agentId, principalId,
-        requirements: [{ connectorId, accountIds: [accountId], scope: 'read' }],
-      }).ok,
-    );
 
     this.proactiveAutomationCoordinator.startConnectors();
 
@@ -1275,8 +1266,6 @@ export class GatewayService {
     const restartReason = options?.reason ?? 'graceful_restart';
     const isUpdateRestart = isRestart && restartReason === 'update';
     this.stopping = true;
-    this.stopEventPreflight?.();
-    this.stopEventPreflight = undefined;
     if (isRestart) {
       if (isUpdateRestart) {
         this.agentRunner.inputs.beginRestartShutdown();

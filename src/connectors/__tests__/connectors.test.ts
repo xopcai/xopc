@@ -13,7 +13,6 @@ import { BUILTIN_CONNECTORS } from '../builtin-catalog.js';
 import { installConnector, installConnectorDefinition, uninstallConnector, updateConnectorConfig } from '../install.js';
 import { setConnectorEnabled } from '../lifecycle.js';
 import { listConnectorInstances } from '../instances.js';
-import { preflightConnectorRequirements } from '../requirements-preflight.js';
 import {
   canUseComposioAction,
   getConfiguredComposioAuthConfigs,
@@ -75,9 +74,6 @@ describe('connectors catalog', () => {
 
     expect(getConnectorDefinition('composio-gmail')).toBeUndefined();
     expect(getConnectorDefinition('composio-gmail', config)).toEqual(definition);
-    expect(preflightConnectorRequirements({
-      config, agentId: 'main', requirements: [{ connectorId: 'composio-gmail', scope: 'write', connectionRequired: false }],
-    }).issues).toMatchObject([{ code: 'scope_too_narrow' }]);
   });
 
   it('ships a local logo for every core built-in connector', () => {

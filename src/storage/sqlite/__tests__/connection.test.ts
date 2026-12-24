@@ -89,8 +89,6 @@ describe('openXopcDatabase', () => {
         'user_goal_revisions',
         'user_priority_windows',
         'knowledge_items',
-        'memory_maintenance_runs',
-        'memory_maintenance_decisions',
         'execution_context_runs',
         'execution_context_items',
         'collaboration_rules',
@@ -124,6 +122,15 @@ describe('openXopcDatabase', () => {
     expect(tables).not.toContain('local_app_recipe_runs');
     expect(tables).not.toContain('local_app_decision_packs');
     expect(tables).not.toContain('memory_source_learning_jobs');
+    expect(tables).not.toContain('conversation_subscriptions');
+    expect(tables).not.toContain('event_watches');
+    expect(tables).not.toContain('event_connection_epochs');
+    expect(tables).not.toContain('task_allocations');
+    expect(tables).not.toContain('task_result_documents');
+    expect(tables).not.toContain('memory_maintenance_runs');
+    expect(tables).not.toContain('memory_maintenance_decisions');
+    expect(tables).not.toContain('assistant_requests');
+    expect(tables).not.toContain('memory_learning_receipts');
     expect(tables).not.toContain('user_understandings');
     expect(tables).not.toContain('memory_records');
     expect(tables).not.toContain('memory_files');

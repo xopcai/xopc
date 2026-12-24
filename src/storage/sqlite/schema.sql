@@ -454,19 +454,6 @@ CREATE TABLE task_contracts (
   FOREIGN KEY (task_id) REFERENCES tasks(task_id) ON DELETE CASCADE
 );
 
-CREATE TABLE task_criterion_reviews (
-  task_id TEXT NOT NULL,
-  contract_version INTEGER NOT NULL,
-  criterion_index INTEGER NOT NULL,
-  criterion_text TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('passed', 'failed', 'unverified')),
-  note TEXT,
-  reviewed_by_json TEXT NOT NULL,
-  reviewed_at INTEGER NOT NULL,
-  PRIMARY KEY (task_id, contract_version, criterion_index),
-  FOREIGN KEY (task_id, contract_version) REFERENCES task_contracts(task_id, version) ON DELETE CASCADE
-);
-
 CREATE TABLE task_dependencies (
   task_id TEXT NOT NULL,
   depends_on_task_id TEXT NOT NULL,
@@ -1083,33 +1070,6 @@ CREATE TABLE user_priority_windows (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   CHECK(valid_to >= valid_from)
-);
-
-CREATE TABLE memory_maintenance_runs (
-  run_id TEXT PRIMARY KEY,
-  principal_id TEXT NOT NULL,
-  job_type TEXT NOT NULL CHECK(job_type IN ('temporal_sweep', 'daily_reconciliation', 'weekly_knowledge', 'manual_repair')),
-  idempotency_key TEXT NOT NULL UNIQUE,
-  algorithm_version TEXT NOT NULL,
-  config_snapshot_json TEXT NOT NULL CHECK(json_valid(config_snapshot_json)),
-  status TEXT NOT NULL CHECK(status IN ('running', 'completed', 'failed')),
-  cursor_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(cursor_json)),
-  metrics_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metrics_json)),
-  error_message TEXT,
-  started_at INTEGER NOT NULL,
-  finished_at INTEGER
-);
-
-CREATE TABLE memory_maintenance_decisions (
-  decision_id TEXT PRIMARY KEY,
-  run_id TEXT NOT NULL REFERENCES memory_maintenance_runs(run_id) ON DELETE CASCADE,
-  object_type TEXT NOT NULL CHECK(object_type IN ('assertion', 'goal', 'priority', 'knowledge', 'evidence', 'index')),
-  object_id TEXT NOT NULL,
-  action TEXT NOT NULL,
-  reason TEXT NOT NULL,
-  before_json TEXT,
-  after_json TEXT,
-  created_at INTEGER NOT NULL
 );
 
 CREATE TABLE execution_context_runs (
@@ -2144,34 +2104,6 @@ CREATE TABLE task_result_deliveries (
   UNIQUE(task_run_id, conversation_id)
 );
 
-CREATE TABLE assistant_requests (
-  request_id TEXT PRIMARY KEY,
-  conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
-  transcript_id TEXT NOT NULL,
-  input_id TEXT NOT NULL,
-  idempotency_key TEXT NOT NULL,
-  request_hash TEXT NOT NULL,
-  objective TEXT NOT NULL,
-  connector_id TEXT NOT NULL,
-  executor_agent_id TEXT NOT NULL,
-  account_id TEXT,
-  parameters_json TEXT NOT NULL,
-  state TEXT NOT NULL CHECK(state IN ('preflighting','waiting_connection','queued','running','completed','failed','cancelled')),
-  connection_wait_id TEXT UNIQUE,
-  task_id TEXT UNIQUE REFERENCES tasks(task_id) ON DELETE SET NULL,
-  result_json TEXT,
-  result_run_id TEXT,
-  delivery_entry_id TEXT,
-  notified_at INTEGER,
-  delivery_attempts INTEGER NOT NULL DEFAULT 0,
-  delivery_next_attempt_at INTEGER NOT NULL DEFAULT 0,
-  delivery_error TEXT,
-  version INTEGER NOT NULL DEFAULT 1,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  UNIQUE(conversation_id, transcript_id, idempotency_key)
-);
-
 CREATE TABLE proactive_attention_threads (
   id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, agent_id TEXT NOT NULL,
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
@@ -2350,12 +2282,6 @@ CREATE TABLE memory_learning_jobs (
   UNIQUE(conversation_id, transcript_id, through_seq, extractor_version, policy_hash)
 );
 
-CREATE TABLE memory_learning_receipts (
-  run_id TEXT PRIMARY KEY REFERENCES task_run_receipts(run_id) ON DELETE CASCADE,
-  learned_at INTEGER NOT NULL,
-  knowledge_id TEXT
-);
-
 CREATE TABLE memory_learning_cursors (
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
   transcript_id TEXT NOT NULL,
@@ -2379,36 +2305,6 @@ CREATE TABLE knowledge_source_chunks (
 CREATE VIRTUAL TABLE knowledge_chunks_fts USING fts5(search_text, chunk_id UNINDEXED, tokenize='unicode61');
 
 CREATE VIRTUAL TABLE knowledge_search_fts USING fts5(search_text, knowledge_id UNINDEXED, tokenize='unicode61');
-
-CREATE TABLE agent_selection_records (
-  id TEXT PRIMARY KEY,
-  conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
-  transcript_id TEXT,
-  input_id TEXT,
-  assistant_request_id TEXT REFERENCES assistant_requests(request_id) ON DELETE CASCADE,
-  task_id TEXT REFERENCES tasks(task_id) ON DELETE CASCADE,
-  task_run_id TEXT REFERENCES task_runs(run_id) ON DELETE SET NULL,
-  decision_group_id TEXT NOT NULL,
-  previous_selection_id TEXT REFERENCES agent_selection_records(id) ON DELETE SET NULL,
-  idempotency_key TEXT NOT NULL,
-  request_hash TEXT NOT NULL,
-  selected_agent_id TEXT NOT NULL,
-  selected_agent_revision INTEGER,
-  matcher_version INTEGER NOT NULL,
-  catalog_revision INTEGER NOT NULL,
-  requirements_json TEXT NOT NULL,
-  selected_profile_json TEXT,
-  assessment_json TEXT NOT NULL,
-  candidates_json TEXT,
-  selection_source TEXT NOT NULL CHECK(selection_source IN ('snapshot','match','explicit')),
-  reason_source TEXT NOT NULL CHECK(reason_source IN ('model','system')),
-  selection_reason TEXT NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('pending_connection','rejected','task_linked','start_blocked','start_failed')),
-  reason_code TEXT,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  UNIQUE(conversation_id, idempotency_key)
-);
 
 CREATE TABLE next_turn_suggestions (
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
@@ -2486,23 +2382,6 @@ CREATE TABLE next_turn_suggestion_outcomes (
   phase_reason TEXT
 );
 
-CREATE TABLE task_allocations (
-  id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL UNIQUE REFERENCES tasks(task_id) ON DELETE CASCADE,
-  origin_conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
-  requirements_json TEXT NOT NULL,
-  task_version INTEGER NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('pending','selecting','assigned','blocked','failed','cancelled')),
-  selected_agent_id TEXT,
-  selection_reason TEXT,
-  reason_code TEXT,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  lease_token TEXT,
-  lease_expires_at INTEGER,
-  next_attempt_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-
 CREATE TABLE research_checkpoints (
   id TEXT PRIMARY KEY,
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
@@ -2516,46 +2395,6 @@ CREATE TABLE research_checkpoints (
   lease_token TEXT,
   lease_expires_at INTEGER,
   updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE task_result_documents (
-  document_id TEXT PRIMARY KEY,
-  delivery_id TEXT NOT NULL REFERENCES task_result_deliveries(delivery_id) ON DELETE CASCADE,
-  source_id TEXT NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('pending', 'ready', 'unsupported', 'failed')),
-  lease_token TEXT,
-  lease_until INTEGER NOT NULL DEFAULT 0,
-  parser_version INTEGER NOT NULL,
-  content_revision TEXT,
-  content TEXT,
-  sections_json TEXT NOT NULL DEFAULT '[]',
-  limitations_json TEXT NOT NULL DEFAULT '[]',
-  fingerprint TEXT,
-  error TEXT,
-  UNIQUE(delivery_id, source_id)
-);
-
-CREATE VIRTUAL TABLE task_result_search USING fts5(
-  document_id UNINDEXED, start_offset UNINDEXED, text, tokenize='trigram'
-);
-
-CREATE TABLE task_result_sections (
-  document_id TEXT NOT NULL REFERENCES task_result_documents(document_id) ON DELETE CASCADE,
-  section_id TEXT NOT NULL,
-  ordinal INTEGER NOT NULL,
-  title TEXT NOT NULL,
-  start_offset INTEGER NOT NULL,
-  char_length INTEGER NOT NULL,
-  locator_json TEXT NOT NULL,
-  PRIMARY KEY(document_id, section_id)
-);
-
-CREATE TABLE task_result_read_waits (
-  input_id TEXT PRIMARY KEY REFERENCES session_inputs(id) ON DELETE CASCADE,
-  conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
-  transcript_id TEXT NOT NULL,
-  requests_json TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','queued','done','stale'))
 );
 
 CREATE TABLE task_work_revisions (
@@ -2901,12 +2740,6 @@ CREATE INDEX idx_user_priority_windows_active
 CREATE INDEX idx_user_priority_windows_target
   ON user_priority_windows(target_type, target_id, status);
 
-CREATE INDEX idx_memory_maintenance_runs_principal
-  ON memory_maintenance_runs(principal_id, started_at DESC);
-
-CREATE INDEX idx_memory_maintenance_decisions_run
-  ON memory_maintenance_decisions(run_id, created_at);
-
 CREATE UNIQUE INDEX idx_connection_wait_active ON session_connection_waits(principal_id,"transcript_id")
   WHERE status IN ('open','queued');
 
@@ -2939,7 +2772,6 @@ CREATE INDEX idx_endpoint_principals_active
 
 CREATE INDEX idx_endpoint_instance_bindings_principal
   ON endpoint_instance_bindings(principal_id);
-
 
 CREATE INDEX idx_browser_sessions_expiry ON browser_sessions(expires_at);
 
@@ -3172,8 +3004,6 @@ CREATE INDEX idx_task_main_agent_links_agent_created
 CREATE INDEX idx_task_result_deliveries_pending
   ON task_result_deliveries(status, next_attempt_at);
 
-CREATE INDEX idx_assistant_requests_conversation ON assistant_requests(conversation_id, created_at);
-
 CREATE INDEX idx_ai_usage_events_otel_trace ON ai_usage_events(otel_trace_id) WHERE otel_trace_id IS NOT NULL;
 
 CREATE INDEX idx_task_result_reply_pending ON task_result_deliveries(reply_status, reply_next_attempt_at, reply_lease_until);
@@ -3215,21 +3045,11 @@ CREATE INDEX knowledge_revisions_item ON knowledge_revisions(knowledge_id, creat
 
 CREATE INDEX memory_learning_jobs_due ON memory_learning_jobs(state, next_attempt_at, lease_until);
 
-CREATE INDEX agent_selection_task ON agent_selection_records(task_id, created_at);
-
-CREATE INDEX agent_selection_request ON agent_selection_records(assistant_request_id);
-
-CREATE INDEX agent_selection_origin ON agent_selection_records(conversation_id, created_at);
-
 CREATE INDEX idx_next_turn_feedback_created ON next_turn_suggestion_feedback(created_at);
 CREATE INDEX idx_next_turn_outcomes_pending ON next_turn_suggestion_outcomes(agent_id, synthesized_at, created_at);
 CREATE INDEX idx_next_turn_outcomes_delete_after ON next_turn_suggestion_outcomes(delete_after);
 
-CREATE INDEX task_allocations_pending ON task_allocations(status, next_attempt_at, lease_expires_at);
-
 CREATE INDEX research_checkpoints_conversation ON research_checkpoints(conversation_id, updated_at);
-
-CREATE INDEX idx_task_result_sections_order ON task_result_sections(document_id, ordinal);
 
 CREATE INDEX idx_task_main_update_deliveries_pending
   ON task_main_update_deliveries(status, updated_at);
@@ -3279,10 +3099,6 @@ END;
 
 CREATE TRIGGER knowledge_search_delete AFTER DELETE ON knowledge_items BEGIN
   DELETE FROM knowledge_search_fts WHERE knowledge_id = OLD.knowledge_id;
-END;
-
-CREATE TRIGGER task_result_documents_delete AFTER DELETE ON task_result_documents BEGIN
-  DELETE FROM task_result_search WHERE document_id = old.document_id;
 END;
 
 INSERT INTO connector_runtime_identity VALUES (1,lower(hex(randomblob(16))));
@@ -4019,419 +3835,6 @@ CREATE INDEX idx_task_outbox_status_created
 
 CREATE INDEX idx_ai_usage_events_run
   ON ai_usage_events(run_id, started_at DESC);
-
-CREATE TABLE conversation_subscriptions (
-  id TEXT PRIMARY KEY,
-  conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
-  transcript_id TEXT NOT NULL,
-  agent_id TEXT NOT NULL,
-  project_id TEXT,
-  purpose TEXT NOT NULL,
-  resource TEXT NOT NULL,
-  pending_action TEXT,
-  requires_delivery INTEGER NOT NULL DEFAULT 0,
-  mode TEXT NOT NULL CHECK(mode IN ('immediate','collect','digest','latest')),
-  digest_at TEXT,
-  timezone TEXT,
-  notification TEXT NOT NULL CHECK(notification IN ('always','on_change','history_only')),
-  state TEXT NOT NULL CHECK(state IN ('draft','active','paused','cancelled')),
-  revision INTEGER NOT NULL DEFAULT 1,
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX idx_subscriptions_session ON conversation_subscriptions(conversation_id, transcript_id, state);
-
-CREATE TABLE subscription_selectors (
-  subscription_id TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
-  source TEXT NOT NULL,
-  event_type TEXT NOT NULL,
-  grant_id TEXT NOT NULL,
-  PRIMARY KEY(subscription_id,source,event_type)
-);
-CREATE INDEX idx_subscription_lookup ON subscription_selectors(source,event_type,grant_id);
-
-CREATE TABLE event_receipts (
-  source TEXT NOT NULL,
-  grant_id TEXT NOT NULL,
-  partition_id TEXT NOT NULL,
-  native_id TEXT NOT NULL,
-  digest TEXT NOT NULL,
-  event_id TEXT NOT NULL,
-  PRIMARY KEY(source,grant_id,partition_id,native_id)
-);
-
-CREATE TABLE event_source_cursors (
-  source TEXT PRIMARY KEY,
-  cursor TEXT NOT NULL
-);
-
-CREATE TABLE subscription_batches (
-  id TEXT PRIMARY KEY,
-  subscription_id TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
-  revision INTEGER NOT NULL,
-  partition_id TEXT NOT NULL,
-  original_batch TEXT REFERENCES subscription_batches(id) ON DELETE CASCADE,
-  opened INTEGER NOT NULL,
-  due INTEGER NOT NULL,
-  state TEXT NOT NULL,
-  attempt INTEGER NOT NULL DEFAULT 0,
-  lease TEXT,
-  lease_until INTEGER,
-  context_version TEXT,
-  error TEXT
-);
-CREATE INDEX idx_subscription_rechecks ON subscription_batches(original_batch);
-CREATE INDEX idx_subscription_due ON subscription_batches(state,due);
-CREATE INDEX idx_subscription_batch_owner ON subscription_batches(subscription_id,revision,state);
-
-CREATE TABLE subscription_deliveries (
-  batch_id TEXT NOT NULL REFERENCES subscription_batches(id) ON DELETE CASCADE,
-  subscription_id TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
-  event_id TEXT NOT NULL,
-  native_order INTEGER,
-  superseded_by TEXT,
-  PRIMARY KEY(subscription_id,event_id)
-);
-CREATE INDEX idx_subscription_members ON subscription_deliveries(batch_id);
-CREATE INDEX idx_subscription_event ON subscription_deliveries(event_id);
-CREATE TABLE subscription_run_items (
-  batch_id TEXT NOT NULL REFERENCES subscription_batches(id) ON DELETE CASCADE,
-  event_id TEXT NOT NULL,
-  decision TEXT NOT NULL,
-  reason TEXT,
-  evidence TEXT NOT NULL,
-  completed INTEGER NOT NULL,
-  PRIMARY KEY(batch_id,event_id)
-);
-CREATE TABLE subscription_publications (
-  batch_id TEXT PRIMARY KEY REFERENCES subscription_batches(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,
-  body TEXT NOT NULL,
-  entry_id TEXT NOT NULL UNIQUE,
-  notified INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TRIGGER subscription_scope_changed
-AFTER UPDATE OF active_transcript_id, agent_id, project_id, status, hidden_from_session_list, source_channel, parent_conversation_id ON sessions
-WHEN OLD.active_transcript_id <> NEW.active_transcript_id OR OLD.agent_id <> NEW.agent_id
-  OR OLD.project_id IS NOT NEW.project_id OR NEW.status NOT IN ('active','pinned')
-  OR NEW.hidden_from_session_list=1 OR NEW.source_channel <> 'webchat' OR NEW.parent_conversation_id IS NOT NULL
-BEGIN
-  UPDATE conversation_subscriptions SET state=CASE state WHEN 'draft' THEN 'cancelled' ELSE 'paused' END,
-    revision=revision+1,pending_action=NULL
-    WHERE conversation_id=NEW.conversation_id AND state IN ('draft','active');
-END;
-
-CREATE TRIGGER subscription_project_deleted
-AFTER DELETE ON projects
-BEGIN
-  UPDATE conversation_subscriptions SET state=CASE state WHEN 'draft' THEN 'cancelled' ELSE 'paused' END,
-    revision=revision+1,pending_action=NULL
-    WHERE project_id=OLD.project_id AND state IN ('draft','active');
-END;
-
-CREATE TRIGGER subscription_invalidate
-AFTER UPDATE OF revision ON conversation_subscriptions
-WHEN OLD.revision <> NEW.revision
-BEGIN
-  UPDATE subscription_batches SET state='cancelled',lease=NULL
-    WHERE subscription_id=OLD.id AND state IN ('open','retry','running','ready','waiting_user','failed');
-  UPDATE proactive_items SET state='stale'
-    WHERE state='ready' AND idempotency_key IN (SELECT 'event-question:'||id FROM subscription_batches WHERE subscription_id=OLD.id);
-END;
-
-CREATE TRIGGER subscription_inbox_cleanup
-BEFORE DELETE ON subscription_batches
-WHEN OLD.state='inbox'
-BEGIN
-  UPDATE proactive_items SET state='stale' WHERE state='ready' AND idempotency_key='event-question:'||OLD.id;
-END;
-ALTER TABLE conversation_subscriptions ADD COLUMN discovery TEXT;
-ALTER TABLE conversation_subscriptions ADD COLUMN parent_id TEXT REFERENCES conversation_subscriptions(id) ON DELETE CASCADE;
-ALTER TABLE conversation_subscriptions ADD COLUMN single_event TEXT;
-CREATE UNIQUE INDEX subscription_binding ON conversation_subscriptions(parent_id,resource,purpose)
- WHERE parent_id IS NOT NULL AND single_event IS NULL AND state='active';
-CREATE TABLE subscription_exclusions (
- parent_id TEXT PRIMARY KEY REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
- reason TEXT NOT NULL
-);
-CREATE TABLE subscription_choices (
- id TEXT PRIMARY KEY, parent_id TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
- revision INTEGER NOT NULL, event_id TEXT NOT NULL, partition_id TEXT NOT NULL,
- received INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending', observed TEXT, UNIQUE(parent_id,event_id)
-);
-CREATE INDEX choices_pending ON subscription_choices(state,received);
-CREATE TABLE resource_index_jobs (
- transcript_id TEXT PRIMARY KEY REFERENCES transcripts(transcript_id) ON DELETE CASCADE,
- cursor INTEGER NOT NULL DEFAULT -1, upper_seq INTEGER NOT NULL DEFAULT -1,
- version INTEGER NOT NULL DEFAULT 1, dirty INTEGER NOT NULL DEFAULT 1
-);
-CREATE TABLE conversation_resource_refs (
- transcript_id TEXT NOT NULL REFERENCES transcripts(transcript_id) ON DELETE CASCADE,
- locator TEXT NOT NULL, evidence TEXT NOT NULL, relation TEXT NOT NULL,
- PRIMARY KEY(transcript_id,locator,evidence)
-);
-CREATE INDEX refs_by_resource ON conversation_resource_refs(locator,transcript_id);
-CREATE TABLE event_resource_receipts (
- id TEXT PRIMARY KEY, transcript_id TEXT NOT NULL REFERENCES transcripts(transcript_id) ON DELETE CASCADE,
- resource TEXT NOT NULL, purpose TEXT NOT NULL, revision TEXT NOT NULL, relation TEXT NOT NULL,
- anchor TEXT REFERENCES transcript_entries(entry_id) ON DELETE CASCADE, created INTEGER NOT NULL
-);
-CREATE INDEX event_receipt_lookup ON event_resource_receipts(resource,purpose,transcript_id);
-CREATE TABLE subscription_reviews (
- id TEXT PRIMARY KEY, batch_id TEXT NOT NULL UNIQUE REFERENCES subscription_batches(id) ON DELETE CASCADE,
- task_id TEXT NOT NULL UNIQUE REFERENCES tasks(task_id) ON DELETE CASCADE,
- head TEXT NOT NULL, base TEXT NOT NULL, ancestor TEXT, scope TEXT NOT NULL,
- result TEXT, completed INTEGER
-);
-CREATE TABLE subscription_drafts (
- batch_id TEXT PRIMARY KEY REFERENCES subscription_batches(id) ON DELETE CASCADE,
- resource TEXT NOT NULL, target TEXT NOT NULL, version TEXT NOT NULL, state TEXT NOT NULL
-);
-CREATE TRIGGER review_cancelled AFTER UPDATE OF state ON subscription_batches
-WHEN NEW.state IN ('cancelled','stale','failed')
-BEGIN
- UPDATE tasks SET phase='closed',resolution='cancelled',closed_at=unixepoch()*1000,version=version+1
-   WHERE phase='backlog' AND task_id IN (SELECT task_id FROM subscription_reviews WHERE batch_id=NEW.id);
-END;
-CREATE TRIGGER review_retried AFTER UPDATE OF state ON subscription_batches
-WHEN OLD.state='failed' AND NEW.state='retry'
-BEGIN
- UPDATE tasks SET phase='backlog',resolution=NULL,closed_at=NULL,version=version+1
-   WHERE resolution='cancelled' AND task_id IN (SELECT task_id FROM subscription_reviews WHERE batch_id=NEW.id);
-END;
-CREATE TRIGGER event_rule_invalidated AFTER UPDATE OF revision ON conversation_subscriptions
-WHEN OLD.revision<>NEW.revision
-BEGIN
- UPDATE subscription_batches SET state='cancelled',lease=NULL WHERE subscription_id=OLD.id AND state='waiting_task';
- UPDATE subscription_choices SET state='blocked' WHERE parent_id=OLD.id AND state='pending';
- UPDATE conversation_subscriptions SET state='cancelled',revision=revision+1
-   WHERE parent_id=OLD.id AND state IN ('active','paused');
- INSERT OR IGNORE INTO subscription_exclusions SELECT OLD.parent_id,'scope_changed'
-   WHERE OLD.parent_id IS NOT NULL AND OLD.single_event IS NULL;
- UPDATE subscription_drafts SET state='stale' WHERE batch_id IN (SELECT id FROM subscription_batches WHERE subscription_id=OLD.id);
-END;
-CREATE TRIGGER event_index_append AFTER INSERT ON transcript_entries
-WHEN EXISTS(SELECT 1 FROM resource_index_jobs WHERE transcript_id=NEW.transcript_id)
-BEGIN
- UPDATE resource_index_jobs SET dirty=1,cursor=min(cursor,NEW.seq-1)
-   WHERE transcript_id=NEW.transcript_id;
-END;
-CREATE TRIGGER event_index_edit AFTER UPDATE ON transcript_entries
-BEGIN
- DELETE FROM conversation_resource_refs WHERE transcript_id=OLD.transcript_id AND evidence=OLD.entry_id;
- DELETE FROM event_resource_receipts WHERE anchor=OLD.entry_id;
- UPDATE resource_index_jobs SET dirty=1,cursor=-1 WHERE transcript_id IN (NEW.transcript_id,OLD.transcript_id);
-END;
-CREATE TRIGGER event_index_delete AFTER DELETE ON transcript_entries
-BEGIN
- DELETE FROM conversation_resource_refs WHERE transcript_id=OLD.transcript_id AND evidence=OLD.entry_id;
- UPDATE resource_index_jobs SET dirty=1,cursor=-1 WHERE transcript_id=OLD.transcript_id;
-END;
-CREATE TRIGGER event_index_context AFTER UPDATE OF custom_data_json ON sessions
-WHEN OLD.custom_data_json IS NOT NEW.custom_data_json AND
-  (CASE WHEN json_valid(OLD.custom_data_json) THEN json_extract(OLD.custom_data_json,'$.contextItems') END)
-  IS NOT (CASE WHEN json_valid(NEW.custom_data_json) THEN json_extract(NEW.custom_data_json,'$.contextItems') END)
-BEGIN
- DELETE FROM conversation_resource_refs WHERE transcript_id=NEW.active_transcript_id AND relation='pinned';
- UPDATE resource_index_jobs SET dirty=1 WHERE transcript_id=NEW.active_transcript_id;
-END;
-CREATE TRIGGER event_index_scope BEFORE DELETE ON sessions
-BEGIN
- INSERT OR IGNORE INTO subscription_exclusions SELECT parent_id,'deleted' FROM conversation_subscriptions
-    WHERE conversation_id=OLD.conversation_id AND parent_id IS NOT NULL AND single_event IS NULL;
- DELETE FROM resource_index_jobs WHERE transcript_id=OLD.active_transcript_id;
- DELETE FROM conversation_resource_refs WHERE transcript_id=OLD.active_transcript_id;
- DELETE FROM event_resource_receipts WHERE transcript_id=OLD.active_transcript_id;
-END;
-
-CREATE TABLE event_slack_messages (
- source TEXT NOT NULL, message_key TEXT NOT NULL,version TEXT NOT NULL,event_id TEXT NOT NULL,
- PRIMARY KEY(source,message_key)
-);
-
--- Retain dispatch evidence even when a subscription or its transient task is removed.
-CREATE TABLE event_reply_approvals (
- send_key TEXT PRIMARY KEY,
- batch_id TEXT NOT NULL,
- conversation_id TEXT NOT NULL,
- transcript_id TEXT NOT NULL,
- resource TEXT NOT NULL,
- target_key TEXT NOT NULL,
- approval_json TEXT NOT NULL,
- digest TEXT NOT NULL,
- expires_at INTEGER NOT NULL,
- state TEXT NOT NULL CHECK(state IN ('prepared','void','sending','unknown','sent')),
- outbox_id TEXT UNIQUE,
- started_at INTEGER,
- checked_at INTEGER,
- receipt_json TEXT,
- manual_note TEXT
-);
-CREATE UNIQUE INDEX event_reply_once ON event_reply_approvals(target_key)
- WHERE state IN ('sending','unknown','sent');
-CREATE UNIQUE INDEX event_reply_draft ON event_reply_approvals(batch_id) WHERE state='prepared';
-CREATE INDEX event_reply_owner ON event_reply_approvals(conversation_id,transcript_id,state);
-CREATE INDEX event_reply_pending ON event_reply_approvals(state,started_at);
-CREATE TRIGGER event_reply_invalidate AFTER UPDATE OF state ON subscription_drafts WHEN NEW.state<>'active'
-BEGIN
- UPDATE event_reply_approvals SET state='void' WHERE batch_id=NEW.batch_id AND state='prepared';
-END;
-CREATE TRIGGER event_reply_remove BEFORE DELETE ON subscription_drafts
-BEGIN
- UPDATE event_reply_approvals SET state='void' WHERE batch_id=OLD.batch_id AND state='prepared';
-END;
-CREATE TRIGGER event_reply_edit AFTER UPDATE OF body ON subscription_publications
-BEGIN
- UPDATE event_reply_approvals SET state='void' WHERE batch_id=OLD.batch_id AND state='prepared';
-END;
-
-CREATE TRIGGER event_temporary_insert AFTER INSERT ON session_config
-WHEN NEW.user_context_mode='temporary'
-BEGIN
- UPDATE conversation_subscriptions SET state=CASE WHEN state='draft' THEN 'cancelled' ELSE 'paused' END,
- revision=revision+1,pending_action=NULL WHERE state IN ('draft','active') AND conversation_id=NEW.conversation_id;
-END;
-CREATE TRIGGER event_temporary_update AFTER UPDATE OF user_context_mode ON session_config
-WHEN NEW.user_context_mode='temporary' AND OLD.user_context_mode IS NOT NEW.user_context_mode
-BEGIN
- UPDATE conversation_subscriptions SET state=CASE WHEN state='draft' THEN 'cancelled' ELSE 'paused' END,
- revision=revision+1,pending_action=NULL WHERE state IN ('draft','active') AND conversation_id=NEW.conversation_id;
-END;
-
--- The last entry ID alone cannot detect in-place edits, compaction or removed history.
-CREATE TRIGGER event_history_edited AFTER UPDATE OF payload_json,role,seq ON transcript_entries
-WHEN NEW.payload_json IS NOT OLD.payload_json OR NEW.role IS NOT OLD.role OR NEW.seq IS NOT OLD.seq
-BEGIN
- UPDATE subscription_batches SET context_version=NULL
- WHERE state IN ('running','ready') AND subscription_id IN
- (SELECT id FROM conversation_subscriptions WHERE transcript_id=OLD.transcript_id);
-END;
-CREATE TRIGGER event_history_removed AFTER DELETE ON transcript_entries
-BEGIN
- UPDATE subscription_batches SET context_version=NULL
- WHERE state IN ('running','ready') AND subscription_id IN
- (SELECT id FROM conversation_subscriptions WHERE transcript_id=OLD.transcript_id);
-END;
-
-CREATE INDEX idx_event_rules_transcript ON conversation_subscriptions(transcript_id,state);
-CREATE INDEX idx_event_choices_fact ON subscription_choices(event_id);
-CREATE INDEX idx_event_receipts_fact ON event_receipts(event_id);
-CREATE TABLE event_watches (
-  source TEXT PRIMARY KEY,
-  grant_id TEXT NOT NULL,
-  cursor TEXT,
-  generation INTEGER NOT NULL DEFAULT 0,
-  lease_until INTEGER NOT NULL DEFAULT 0,
-  due INTEGER NOT NULL DEFAULT 0,
-  last_success INTEGER,
-  last_event INTEGER,
-  error TEXT,
-  failures INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE subscription_watch_bindings (
-  subscription_id TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
-  source TEXT NOT NULL REFERENCES event_watches(source),
-  plan TEXT NOT NULL,
-  digest TEXT NOT NULL,
-  ready INTEGER NOT NULL DEFAULT 0,
-  started_at INTEGER,
-  PRIMARY KEY(subscription_id, source)
-);
-CREATE INDEX idx_subscription_watch_source ON subscription_watch_bindings(source);
-ALTER TABLE event_watches ADD COLUMN wake INTEGER NOT NULL DEFAULT 0;
-CREATE TABLE event_trigger_retired (
-  trigger_id TEXT PRIMARY KEY,
-  until_ms INTEGER NOT NULL
-);
-CREATE TABLE event_trigger_leases (
-  source TEXT PRIMARY KEY,
-  watch_key TEXT NOT NULL UNIQUE,
-  account TEXT NOT NULL,
-  channel TEXT NOT NULL,
-  trigger_id TEXT,
-  expires INTEGER NOT NULL DEFAULT 0,
-  cursor INTEGER NOT NULL DEFAULT 0,
-  due INTEGER NOT NULL DEFAULT 0,
-  state TEXT NOT NULL DEFAULT 'pending',
-  gap INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE subscription_origins (
-  id TEXT PRIMARY KEY REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
-  origin TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
-  resource TEXT NOT NULL,
-  expires INTEGER NOT NULL,
-  UNIQUE(origin,resource)
-);
-CREATE TABLE subscription_match_candidates (
-  origin TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
-  revision INTEGER NOT NULL,
-  event_id TEXT NOT NULL,
-  url TEXT NOT NULL,
-  state TEXT NOT NULL DEFAULT 'pending',
-  due INTEGER NOT NULL DEFAULT 0,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY(origin,revision,event_id,url)
-);
-CREATE INDEX idx_match_pending ON subscription_match_candidates(state,due);
-CREATE TABLE subscription_migrations (
-  draft TEXT PRIMARY KEY REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
-  previous TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
-  revision INTEGER NOT NULL,
-  phase TEXT NOT NULL DEFAULT 'preview'
-);
-CREATE UNIQUE INDEX idx_subscription_migrated ON subscription_migrations(previous) WHERE phase='switched';
-CREATE TRIGGER subscription_scope_revision AFTER UPDATE OF revision ON conversation_subscriptions
-WHEN NEW.revision<>OLD.revision
-BEGIN
-  UPDATE subscription_match_candidates SET state='blocked' WHERE origin=OLD.id AND state='pending';
-  UPDATE conversation_subscriptions SET state='cancelled',revision=revision+1 WHERE id IN
-    (SELECT id FROM subscription_origins WHERE origin=OLD.id) AND state IN ('active','paused');
-END;
-
--- Keep the existing fingerprint for uninterrupted grants. A reused connection id
--- must never make an old draft, in-flight read, or approval valid again.
-CREATE TABLE event_connection_epochs (
-  connection_id TEXT PRIMARY KEY,
-  epoch TEXT NOT NULL
-);
-CREATE TRIGGER event_connection_revoked AFTER UPDATE ON connector_connections
-WHEN OLD.status='active' AND (NEW.status!='active' OR OLD.account_id IS NOT NEW.account_id
-  OR OLD.installation_id IS NOT NEW.installation_id OR OLD.provider_connection_id IS NOT NEW.provider_connection_id
-  OR OLD.principal_id IS NOT NEW.principal_id
-  OR json_extract(OLD.metadata_json,'$.providerPrincipalId') IS NOT json_extract(NEW.metadata_json,'$.providerPrincipalId')
-  OR json_extract(OLD.metadata_json,'$.authConfigId') IS NOT json_extract(NEW.metadata_json,'$.authConfigId'))
-BEGIN
-  INSERT INTO event_connection_epochs VALUES(OLD.id,hex(randomblob(16)))
-    ON CONFLICT(connection_id) DO UPDATE SET epoch=excluded.epoch;
-END;
-CREATE TRIGGER event_connection_removed AFTER DELETE ON connector_connections
-BEGIN
-  INSERT INTO event_connection_epochs VALUES(OLD.id,hex(randomblob(16)))
-    ON CONFLICT(connection_id) DO UPDATE SET epoch=excluded.epoch;
-END;
-CREATE TRIGGER event_account_revoked AFTER UPDATE ON connector_accounts
-WHEN OLD.current_connection_id IS NOT NULL AND (OLD.current_connection_id IS NOT NEW.current_connection_id
-  OR OLD.backend_id IS NOT NEW.backend_id OR OLD.identity_key IS NOT NEW.identity_key
-  OR (OLD.enabled=1 AND NEW.enabled=0))
-BEGIN
-  INSERT INTO event_connection_epochs VALUES(OLD.current_connection_id,hex(randomblob(16)))
-    ON CONFLICT(connection_id) DO UPDATE SET epoch=excluded.epoch;
-END;
-CREATE TRIGGER event_installation_disabled AFTER UPDATE OF enabled ON connector_installations
-WHEN OLD.enabled=1 AND NEW.enabled=0
-BEGIN
-  INSERT INTO event_connection_epochs SELECT id,hex(randomblob(16)) FROM connector_connections WHERE installation_id=OLD.id
-    ON CONFLICT(connection_id) DO UPDATE SET epoch=excluded.epoch;
-END;
-
-CREATE TABLE subscription_restore_baselines (
-  subscription_id TEXT NOT NULL REFERENCES conversation_subscriptions(id) ON DELETE CASCADE,
-  source TEXT NOT NULL,
-  revision INTEGER NOT NULL,
-  PRIMARY KEY(subscription_id, source)
-);
 
 -- v330: Unified low-latency global search indexes (CJK bigram + English prefix + trigram)
 CREATE TABLE global_search_docs (

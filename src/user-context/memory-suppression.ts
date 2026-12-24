@@ -22,6 +22,5 @@ export function restoreMemory(db: DatabaseSync, fingerprints: string[]): void {
 
 /** Remove cached decisions containing deleted content; retain only unrelated audit rows. */
 export function clearMemoryAudit(db: DatabaseSync, type: 'assertion' | 'knowledge', id: string): void {
-  db.prepare('DELETE FROM memory_maintenance_decisions WHERE object_type = ? AND object_id = ?').run(type, id);
   db.prepare('DELETE FROM execution_context_items WHERE object_type = ? AND object_id = ?').run(type, id);
 }

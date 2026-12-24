@@ -48,7 +48,6 @@ import {
   todayIsoDate,
   updateFrontmatterFields,
 } from './markdown-parser.js';
-import { exportLegacyDbToMarkdownFiles, markLegacyDbMigrationCompleted } from './migrate-from-db.js';
 import type {
   IndexedMemoryDoc,
   MemoryDocKind,
@@ -193,31 +192,7 @@ export class MemoryFileStore {
 
     const profilePath = join(this.rootDir, 'PROFILE.md');
     if (!existsSync(profilePath)) {
-      const migrated = exportLegacyDbToMarkdownFiles();
-      if (migrated.migrated && migrated.filesWritten.length > 0) {
-        const batchId = `migrate-${randomUUID().slice(0, 8)}`;
-        for (const file of migrated.filesWritten) {
-          this.writeFileAtomic(file.relPath, file.content);
-          const parsed = parseMemoryDocument(file.relPath, file.content);
-          upsertDocIndex(parsed);
-          insertMemoryRevision({
-            revisionId: randomUUID(),
-            batchId,
-            docId: parsed.docId,
-            relPath: file.relPath,
-            docTitle: file.title,
-            actor: 'migration',
-            action: 'migrate',
-            summary: `从旧版数据库迁移「${file.title}」`,
-            diffUnified: computeUnifiedDiff('', file.content, file.relPath),
-            beforeContent: '',
-            afterContent: file.content,
-          });
-        }
-        markLegacyDbMigrationCompleted();
-      } else {
-        this.writeFileAtomic('PROFILE.md', buildDefaultProfileMarkdown());
-      }
+      this.writeFileAtomic('PROFILE.md', buildDefaultProfileMarkdown());
     }
 
     this.reindexAll();

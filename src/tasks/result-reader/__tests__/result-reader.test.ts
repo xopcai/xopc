@@ -185,7 +185,6 @@ describe('Personal result continuity', () => {
     expect(JSON.parse(output).nextCursor).toBeTruthy();
     getSqliteDatabase().prepare('DELETE FROM sessions WHERE conversation_id = ?').run(r.conversationId);
     await expect(readTaskResult(r.conversationId, { command: 'read', resultId: r.resultId })).rejects.toThrow('unavailable');
-    expect(getSqliteDatabase().prepare('SELECT count(*) AS n FROM task_result_search').get()?.n).toBe(0);
   }, 15000);
 
   it('provides an explicit full-result lookup in the LLM history while keeping the projection small', async () => {

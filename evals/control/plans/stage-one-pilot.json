@@ -95,7 +95,7 @@
       "args": [
         "--import",
         "tsx",
-        "scripts/assistant-delivery-benchmark.mts",
+        "evals/delivery/assistant-delivery-benchmark.mts",
         "--output",
         "{output}/personal-p0.json"
       ],

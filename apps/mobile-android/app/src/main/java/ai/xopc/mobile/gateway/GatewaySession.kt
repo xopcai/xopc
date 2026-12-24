@@ -438,6 +438,100 @@ class GatewaySession internal constructor(
     headers: Map<String, String> = emptyMap(), expectedGatewayId: String? = null): String =
     requestWithOrigin(path, method, body, headers, expectedGatewayId).body
 
+  /**
+   * Races `xopc-link` (P2P) against an HTTPS fallback (`xopc-secure-link` / `tailscale` / `custom-https`)
+   * with a short Happy Eyeballs stagger so realtime reconnects pick the fastest reachable route without
+   * waiting for the primary route to time out.
+   */
+  internal fun raceHealthRoute(
+    expectedGatewayId: String? = null,
+    staggerMs: Long = 300L,
+  ): RoutedGatewayResponse {
+    val requiredGatewayId = expectedGatewayId ?: scopedGatewayId.get()
+    val (current, routes) = synchronized(this) {
+      val active = profile ?: throw IllegalStateException("NOT_PAIRED")
+      check(requiredGatewayId == null || active.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+      active to orderedCandidateRoutes(active)
+    }
+    if (!shouldRaceP2pWithFallback(routes)) {
+      return requestWithOrigin("/api/health", "GET", "", expectedGatewayId = requiredGatewayId)
+    }
+    var bearer = token()
+    val (winningRoute, response) = raceRoutesStaggered(
+      routes = routes,
+      staggerMs = staggerMs,
+    ) { route ->
+      var origin = verifyRoute(current, route, bearer)
+      val body = try {
+        withLoopbackHealing(current, origin) {
+          http.requestWithHeaders(origin, "/api/health", "GET", "", bearer, emptyMap())
+        }
+      } catch (error: GatewayHttpException) {
+        if (error.status != 401) throw error
+        bearer = synchronized(tokenLock) {
+          check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+          if (accessToken == bearer) accessToken = null
+          token()
+        }
+        origin = verifyRoute(current, route, bearer)
+        withLoopbackHealing(current, origin) {
+          http.requestWithHeaders(origin, "/api/health", "GET", "", bearer, emptyMap())
+        }
+      }
+      route to RoutedGatewayResponse(origin, body)
+    }
+    if (winningRoute.id != current.activeRouteId) synchronized(this) {
+      val active = profile
+      if (active === current) {
+        val updated = current.copy(activeRouteId = winningRoute.id)
+        val catalog = readCatalog()
+        writeCatalog(catalog.copy(profiles = catalog.profiles.map {
+          if (it.gatewayId == updated.gatewayId) updated else it
+        }))
+        store.write("profile", profileJson(updated).toString())
+        profile = updated
+      }
+    }
+    return response
+  }
+
+  /**
+   * Executes a request strictly on a previously verified `origin` so ticket issuance and WebSocket
+   * upgrade stay bound to the same winning route without racing against concurrent route updates.
+   */
+  internal fun requestOnOrigin(
+    origin: String,
+    path: String,
+    method: String,
+    body: String,
+    headers: Map<String, String> = emptyMap(),
+    expectedGatewayId: String? = null,
+  ): RoutedGatewayResponse {
+    val requiredGatewayId = expectedGatewayId ?: scopedGatewayId.get()
+    val current = synchronized(this) {
+      val active = profile ?: throw IllegalStateException("NOT_PAIRED")
+      check(requiredGatewayId == null || active.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+      active
+    }
+    var bearer = token()
+    val result = try {
+      withLoopbackHealing(current, origin) {
+        http.requestWithHeaders(origin, path, method, body, bearer, headers)
+      }
+    } catch (error: GatewayHttpException) {
+      if (error.status != 401) throw error
+      bearer = synchronized(tokenLock) {
+        check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+        if (accessToken == bearer) accessToken = null
+        token()
+      }
+      withLoopbackHealing(current, origin) {
+        http.requestWithHeaders(origin, path, method, body, bearer, headers)
+      }
+    }
+    return RoutedGatewayResponse(origin, result)
+  }
+
   internal fun requestWithOrigin(path: String, method: String, body: String,
     headers: Map<String, String> = emptyMap(), expectedGatewayId: String? = null): RoutedGatewayResponse {
     val requiredGatewayId = expectedGatewayId ?: scopedGatewayId.get()

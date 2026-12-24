@@ -75,6 +75,7 @@ describe('SQLite assets in distribution layouts', () => {
     expect(existsSync(join(directory, 'upgrades/303_ui_surfaces_and_hidden_contexts.sql'))).toBe(true);
     expect(existsSync(join(directory, 'upgrades/334_session_input_reply_to.sql'))).toBe(true);
     expect(existsSync(join(directory, 'upgrades/335_retire_unused_tables.sql'))).toBe(true);
+    expect(existsSync(join(directory, 'upgrades/336_retire_event_subscriptions_and_unused_tables.sql'))).toBe(true);
     expect(readFileSync(join(directory, 'schema.sql'), 'utf8'))
       .toBe(readFileSync(join(source, 'schema.sql'), 'utf8'));
     const runtime = join(directory, 'migrations/runner.js'); mkdirSync(dirname(runtime)); writeFileSync(runtime, 'retired runtime');

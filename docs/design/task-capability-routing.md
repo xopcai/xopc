@@ -152,4 +152,4 @@ Agent 先确定交付物、是否要求执行、指定的数据源或账号、�
 
 评分读取目标系统或页面结果、工具调用、卡片事件、已提交配置、续跑队列和外部操作记录。对照同题差异，区分路由失误、授权或恢复错误、任务执行错误。先采用满足门槛的最小变更；如果 B 达标，联合组需要在重复查询或恢复稳定性上给出额外收益。
 
-现有评测参考：[对话配置评测](../../scripts/evaluate-conversational-setup.mts) · [紧凑指令评测](../../scripts/evaluate-compact-configuration.mts) · [Benchmark 控制面](benchmark-driven-harness-evolution-stage-one.md)
+现有评测参考：[对话配置评测](../../evals/conversational-setup/evaluate-conversational-setup.mts) · [紧凑指令评测](../../evals/conversational-setup/evaluate-compact-configuration.mts) · [Benchmark 控制面](benchmark-driven-harness-evolution-stage-one.md)

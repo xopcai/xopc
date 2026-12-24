@@ -13,7 +13,7 @@ artifacts and realtime input. These scores are separate from delivery invariants
 | `pnpm run eval:personal:p1` | P0 plus task submission, dispatch, result access and revision selection |
 | `pnpm run eval:personal:p2` | P1 plus delegation, follow-ups, budget limits and routing |
 
-`scripts/assistant-delivery-benchmark.mts` writes version 5 reports under
+`evals/delivery/assistant-delivery-benchmark.mts` writes version 5 reports under
 `.xopc-evals/personal/`. Override the path and label with `--output <path> --label <name>`.
 Reports contain the executed cases, durations, source commit and selected source fingerprints.
 Missing files, skipped tests, failures and source changes during execution fail the run.
