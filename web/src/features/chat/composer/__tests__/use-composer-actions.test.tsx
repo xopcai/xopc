@@ -40,7 +40,7 @@ describe('composer acceptance preserves drafts', () => {
     options = { ...options, runBusy: true, pendingFollowUpsCount, onAddPendingFollowUp };
     await render();
     await act(async () => actions.send());
-    expect(onAddPendingFollowUp).toHaveBeenCalledExactlyOnceWith('Original', undefined, undefined, false, 'steer');
+    expect(onAddPendingFollowUp).toHaveBeenCalledExactlyOnceWith('Original', undefined, undefined, false, 'steer', null);
     expect(options.resetEditor).toHaveBeenCalledOnce();
   });
 
@@ -49,7 +49,7 @@ describe('composer acceptance preserves drafts', () => {
     options = { ...options, runBusy: true, onAddPendingFollowUp };
     await render();
     await act(async () => actions.flushSteeringDraft(false, 'next'));
-    expect(onAddPendingFollowUp).toHaveBeenCalledExactlyOnceWith('Original', undefined, undefined, false, 'next');
+    expect(onAddPendingFollowUp).toHaveBeenCalledExactlyOnceWith('Original', undefined, undefined, false, 'next', null);
   });
 
   it('requests cooperative steering without interrupting a personal reply', async () => {
@@ -57,7 +57,7 @@ describe('composer acceptance preserves drafts', () => {
     options = { ...options, runBusy: true, onAddPendingFollowUp };
     await render();
     await act(async () => actions.flushSteeringDraft(false, 'steer'));
-    expect(onAddPendingFollowUp).toHaveBeenCalledWith('Original', undefined, undefined, false, 'steer');
+    expect(onAddPendingFollowUp).toHaveBeenCalledWith('Original', undefined, undefined, false, 'steer', null);
     expect(options.resetEditor).toHaveBeenCalledOnce();
   });
 
@@ -74,7 +74,7 @@ describe('composer acceptance preserves drafts', () => {
     await act(async () => actions.send());
     expect(onAddPendingFollowUp).toHaveBeenCalledExactlyOnceWith(options.getTextValue(),
       kind === 'attachment' ? options.wireAttachmentsPayload() : undefined,
-      kind === 'reference' ? options.getContextRefs() : undefined, false, 'steer');
+      kind === 'reference' ? options.getContextRefs() : undefined, false, 'steer', null);
   });
 
   it('exposes explicit steerDraft and queueDraft actions matching Enter and Cmd/Ctrl+Enter', async () => {
@@ -82,9 +82,9 @@ describe('composer acceptance preserves drafts', () => {
     options = { ...options, runBusy: true, onAddPendingFollowUp };
     await render();
     await act(async () => { actions.steerDraft(); });
-    expect(onAddPendingFollowUp).toHaveBeenLastCalledWith('Original', undefined, undefined, false, 'steer');
+    expect(onAddPendingFollowUp).toHaveBeenLastCalledWith('Original', undefined, undefined, false, 'steer', null);
     await act(async () => { actions.queueDraft(); });
-    expect(onAddPendingFollowUp).toHaveBeenLastCalledWith('Original', undefined, undefined, false, 'next');
+    expect(onAddPendingFollowUp).toHaveBeenLastCalledWith('Original', undefined, undefined, false, 'next', null);
   });
 
   it('waits for follow-up acceptance and suppresses repeated submissions', async () => {
@@ -214,7 +214,7 @@ describe('composer acceptance preserves drafts', () => {
       undefined,
       'off',
       [expect.objectContaining({ kind: 'file', fileKind: 'directory', sourceId: 'apps/mobile-ios' })],
-      { submittedAt: expect.any(Number), onDispatched: expect.any(Function) },
+      { submittedAt: expect.any(Number), replyTo: null, onDispatched: expect.any(Function) },
     );
   });
 
