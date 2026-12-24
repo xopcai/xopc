@@ -18,7 +18,7 @@
       "args": [
         "--import",
         "tsx",
-        "scripts/verify-cloud-cancellation-live.mts",
+        "evals/control/verify-cloud-cancellation-live.mts",
         "--configured-models",
         "--output",
         "{output}/cancellation"

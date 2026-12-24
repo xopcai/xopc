@@ -85,29 +85,50 @@ internal fun ChatConnectionNotice(
       else -> null
     }
     val isActivelyReconnecting = activeTitle == R.string.chat_network_reconnecting
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 4.dp)
-        .heightIn(min = 44.dp).background(MaterialTheme.colorScheme.surfaceContainer, themedCorners(14))
-        .padding(start = 12.dp, end = if (action != null) 4.dp else 12.dp).testTag("chat-network-notice"),
-      horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-      if (isActivelyReconnecting) {
-        CircularProgressIndicator(
-          modifier = Modifier.size(15.dp),
-          strokeWidth = 1.8.dp,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      } else {
+    if (isActivelyReconnecting) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(
+          modifier = Modifier
+            .background(MaterialTheme.colorScheme.surfaceContainer, themedCorners(999))
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .testTag("chat-network-notice"),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(12.dp),
+            strokeWidth = 1.6.dp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Text(
+            stringResource(activeTitle),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    } else {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 4.dp)
+          .heightIn(min = 44.dp).background(MaterialTheme.colorScheme.surfaceContainer, themedCorners(14))
+          .padding(start = 12.dp, end = if (action != null) 4.dp else 12.dp).testTag("chat-network-notice"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+      ) {
         Icon(painterResource(R.drawable.action_refresh), contentDescription = null,
           modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-      }
-      Column(Modifier.weight(1f).padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
-        Text(stringResource(activeTitle), style = MaterialTheme.typography.labelLarge)
-        detail?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant) }
-      }
-      if (action != null) TextButton(onClick = onRetry, modifier = Modifier.testTag("chat-network-retry")) {
-        Text(stringResource(action))
+        Column(Modifier.weight(1f).padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+          Text(stringResource(activeTitle), style = MaterialTheme.typography.labelLarge)
+          detail?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        if (action != null) TextButton(onClick = onRetry, modifier = Modifier.testTag("chat-network-retry")) {
+          Text(stringResource(action))
+        }
       }
     }
   }

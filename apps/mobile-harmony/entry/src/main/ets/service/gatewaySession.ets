@@ -242,10 +242,18 @@ export class XopcGatewaySession {
   }
 
   async recoverRoute(environment: XopcNetworkEnvironment): Promise<string> {
+    const winner = await this.recoverRouteWithCandidate(environment, RECOVERY_FALLBACK_DELAY_MS);
+    return winner.result;
+  }
+
+  async recoverRouteWithCandidate(
+    environment: XopcNetworkEnvironment,
+    fallbackDelayMs: number = 300,
+  ): Promise<XopcRequestCandidate> {
     this.networkEnvironment = environment;
     const generation = this.generation;
     const previousRouteId = this.profile?.activeRouteId;
-    const winner = await this.requestWithOrigin('/api/health', 'GET', '', '', undefined, RECOVERY_FALLBACK_DELAY_MS);
+    const winner = await this.requestWithOrigin('/api/health', 'GET', '', '', undefined, fallbackDelayMs);
     this.assertGeneration(generation);
     const current = this.profile;
     if (current && current.activeRouteId === winner.route.id && previousRouteId !== winner.route.id) {
@@ -253,7 +261,28 @@ export class XopcGatewaySession {
       this.assertGeneration(generation);
       if (this.profile === current && current.activeRouteId === winner.route.id) this.profile = updated;
     }
-    return winner.result;
+    return winner;
+  }
+
+  async requestOnRoute(
+    route: XopcRoute,
+    path: string,
+    method: string,
+    body: string,
+    idempotencyKey: string = '',
+    extraHeaders?: Record<string, string>,
+  ): Promise<XopcRequestCandidate> {
+    const generation = this.generation;
+    const token = await this.accessToken();
+    this.assertGeneration(generation);
+    const profile = this.profile;
+    if (!profile) throw new Error('NOT_PAIRED');
+    const sendState: XopcSendState = { sent: false };
+    const winner = await this.attemptRequestRoute(
+      profile, route, path, method, body, token, idempotencyKey, generation, sendState, (): boolean => false, extraHeaders
+    );
+    this.assertGeneration(generation);
+    return winner;
   }
 
   constructor(store: XopcSecureStore = new XopcSecureStore(), crypto: XopcDeviceCrypto = new XopcDeviceCrypto(),

@@ -531,11 +531,11 @@ class GatewayViewModel internal constructor(application: Application, internal v
     realtimeNoticeJob?.cancel()
     realtimeNoticeJob = viewModelScope.launch {
       if (!startVisible) {
-        val graceMs = if (mutableState.value.realtimeStatus == "network_offline") 1_500L else 2_500L
+        val graceMs = if (mutableState.value.realtimeStatus == "network_offline") 1_500L else 3_000L
         delay(graceMs)
       }
       mutableState.update { it.copy(realtimeNoticeStage = 1) }
-      delay(if (startVisible) 8_000L else 7_500L)
+      delay(if (startVisible) 9_000L else 9_000L)
       mutableState.update { it.copy(realtimeNoticeStage = 2) }
     }
   }

@@ -703,6 +703,67 @@ final class GatewayPairingService {
         return try await task.value
     }
 
+    static let realtimeHappyEyeballsDelay: Duration = .milliseconds(300)
+
+    /// Races `xopc-link` (P2P) against an HTTPS fallback (`xopc-secure-link` / `tailscale` / `custom-https`)
+    /// with a short Happy Eyeballs stagger so realtime reconnects bind ticket + WebSocket to whichever
+    /// verified route responds first instead of waiting for the primary route to time out.
+    func resolveFastestRealtimeOrigin(
+        profileID: String,
+        currentToken: String,
+        currentBaseURL: URL,
+        staggerDelay: Duration = realtimeHappyEyeballsDelay
+    ) async -> URL? {
+        guard let stored = storedPairing(profileID: profileID),
+              !stored.pinnedRoute,
+              stored.routes.count >= 2
+        else { return nil }
+        let ordered = Self.orderedCandidateRoutes(
+            routes: stored.routes,
+            currentOrigin: stored.origin,
+            peer: stored.p2pLink,
+            pinned: false
+        )
+        guard let pair = Self.happyEyeballsCandidatePair(
+            routes: ordered,
+            routeKinds: stored.routeKinds,
+            peer: stored.p2pLink,
+            requiredOrigin: nil
+        ), let peer = stored.p2pLink else { return nil }
+
+        let gatewayID = stored.gatewayID
+        let publicKey = stored.publicKey
+        guard let winner = try? await StaggeredRouteRace.race(
+            fallbackDelay: staggerDelay,
+            isFatal: Self.isFatalProbeError,
+            primary: {
+                try await self.verifyRefreshRoute(
+                    logicalOrigin: pair.p2p,
+                    gatewayID: gatewayID,
+                    publicKey: publicKey,
+                    peer: peer
+                )
+            },
+            fallback: {
+                try await self.verifyRefreshRoute(
+                    logicalOrigin: pair.httpsFallback,
+                    gatewayID: gatewayID,
+                    publicKey: publicKey,
+                    peer: nil
+                )
+            }
+        ) else { return nil }
+
+        proofOffsets[gatewayID] = winner.proofOffset
+        registerProofContext(
+            token: currentToken,
+            gatewayID: gatewayID,
+            routes: stored.routes,
+            origin: winner.resolvedOrigin
+        )
+        return winner.resolvedOrigin == currentBaseURL ? currentBaseURL : winner.resolvedOrigin
+    }
+
     func evaluateBestRoute(
         profileID: String,
         networkEnvironment: NetworkEnvironment,

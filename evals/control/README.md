@@ -174,7 +174,7 @@ The sealed local family uses macOS `sandbox-exec` to deny the evaluated Gateway 
 
 The 2026-10-23 follow-up is recorded in [the stage-one acceptance ledger](../../docs/design/benchmark-driven-harness-evolution-stage-one.md#8-personal-超时与取消请求分项用量复验2026-10-23). Keep cancellation telemetry in `cloud-cancellation-accounting`; it cannot qualify as Personal task-quality evidence.
 
-- `scripts/verify-cloud-cancellation-live.mts --configured-models --output <fresh-directory>` intentionally cancels after the first real text delta. Both trials must remain aborted and collect final total/input/output within the bounded drain. Run through an instrumented campaign; retain every failed trial.
+- `evals/control/verify-cloud-cancellation-live.mts --configured-models --output <fresh-directory>` intentionally cancels after the first real text delta. Both trials must remain aborted and collect final total/input/output within the bounded drain. Run through an instrumented campaign; retain every failed trial.
 - `cancellation-components-live.json` and its preregistration are frozen historical plans. Use a new ID/output/registration for the next candidate. The original cancellation-components plan misclassified its imported source as Personal; an append-only normalization correction assigns it to `cloud-cancellation-accounting` while keeping the frozen plan unchanged.
 - `assess-verification` accepts `kind: "cancellation"` jobs and validates aborted status, response timings, source hashes, HTTP/runtime identity and observed usage components. Review the original decision and the later supplements separately.
 

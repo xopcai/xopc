@@ -691,26 +691,23 @@ export class XopcRealtimeClient {
     try {
       const profile = gatewaySession.currentProfile();
       if (!profile) throw new Error('NOT_PAIRED');
-      let health: string = '';
-      if (recovering || !this.activeOriginSafe()) {
-        // Resolve the best reachable route via environment-aware Happy Eyeballs before requesting a one-time ticket.
-        phase = 'route';
-        health = recovering
-          ? await gatewaySession.recoverRoute(this.classifyNetworkEnvironment())
-          : await gatewaySession.request('/api/health');
-        if (generation !== this.generation) return;
-      }
-      const origin = gatewaySession.activeOrigin();
+      // Race xopc-link vs HTTPS fallback (300ms stagger) and pin ticket + WebSocket to the winning route.
+      phase = 'route';
+      const routeWinner = await gatewaySession.recoverRouteWithCandidate(this.classifyNetworkEnvironment(), 300);
+      if (generation !== this.generation) return;
+      const health: string = routeWinner.result;
+      const winningRoute = routeWinner.route;
+      const origin = routeWinner.origin;
       const cacheKey = profile.gatewayId + ':' + profile.deviceId + ':' + origin;
       let compatibilityPayload: XopcDeviceCompatibility | undefined = this.bootstrapCacheKey === cacheKey ? this.cachedCompatibility : undefined;
       if (!compatibilityPayload) {
         phase = 'compatibility';
-        const compatibility = JSON.parse(await gatewaySession.request('/api/endpoint-tools/compatibility')) as XopcPayload<XopcDeviceCompatibility>;
+        const compatibility = JSON.parse((await gatewaySession.requestOnRoute(winningRoute, '/api/endpoint-tools/compatibility', 'GET', '')).result) as XopcPayload<XopcDeviceCompatibility>;
         if (generation !== this.generation) return;
         compatibilityPayload = compatibility.payload ?? {};
         let clarificationV2 = false;
         try {
-          const healthPayload = JSON.parse(health || await gatewaySession.request('/api/health')) as XopcClarificationHealth;
+          const healthPayload = JSON.parse(health) as XopcClarificationHealth;
           clarificationV2 = healthPayload.clarificationVersions?.includes(2) === true;
         } catch (_error) {}
         if (generation !== this.generation) return;
@@ -720,7 +717,7 @@ export class XopcRealtimeClient {
         };
         if (generation !== this.generation) return;
         phase = 'register';
-        await gatewaySession.request('/api/endpoint-tools/principals', 'POST', JSON.stringify(registration));
+        await gatewaySession.requestOnRoute(winningRoute, '/api/endpoint-tools/principals', 'POST', JSON.stringify(registration));
         if (generation !== this.generation) return;
         this.bootstrapCacheKey = cacheKey;
         this.cachedCompatibility = compatibilityPayload;
@@ -734,7 +731,7 @@ export class XopcRealtimeClient {
         protocolVersion: XOPC_REALTIME_PROTOCOL_VERSION
       };
       phase = 'ticket';
-      const ticket = await gatewaySession.requestWithOrigin('/api/realtime/tickets', 'POST', JSON.stringify(ticketRequest));
+      const ticket = await gatewaySession.requestOnRoute(winningRoute, '/api/realtime/tickets', 'POST', JSON.stringify(ticketRequest));
       if (generation !== this.generation) return;
       const response = JSON.parse(ticket.result) as XopcPayload<XopcTicket>;
       if (!response.payload?.ticket || !response.payload.realtime) {

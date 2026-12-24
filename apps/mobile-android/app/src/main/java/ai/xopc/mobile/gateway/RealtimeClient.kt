@@ -207,6 +207,15 @@ internal interface RealtimeGatewayAdapter {
   fun currentProfile(): GatewayProfile?
   fun request(path: String, method: String = "GET", body: String = "", expectedGatewayId: String? = null): String
   fun requestWithOrigin(path: String, method: String, body: String, expectedGatewayId: String): RoutedGatewayResponse
+  fun raceHealthRoute(expectedGatewayId: String, staggerMs: Long = 300L): RoutedGatewayResponse =
+    requestWithOrigin("/api/health", "GET", "", expectedGatewayId)
+  fun requestOnOrigin(
+    origin: String,
+    path: String,
+    method: String,
+    body: String,
+    expectedGatewayId: String,
+  ): RoutedGatewayResponse = requestWithOrigin(path, method, body, expectedGatewayId)
   fun connectionProof(origin: String, path: String, ticket: String): String
   fun selectBestRoute(forceFailover: Boolean = false): Boolean = false
   suspend fun probeRouteHealth(origin: String, expectedGatewayId: String): Boolean {
@@ -224,6 +233,16 @@ private class SessionGatewayAdapter(private val gateway: GatewaySession, http: O
     gateway.request(path, method, body, expectedGatewayId = expectedGatewayId)
   override fun requestWithOrigin(path: String, method: String, body: String, expectedGatewayId: String): RoutedGatewayResponse =
     gateway.requestWithOrigin(path, method, body, expectedGatewayId = expectedGatewayId)
+  override fun raceHealthRoute(expectedGatewayId: String, staggerMs: Long): RoutedGatewayResponse =
+    gateway.raceHealthRoute(expectedGatewayId = expectedGatewayId, staggerMs = staggerMs)
+  override fun requestOnOrigin(
+    origin: String,
+    path: String,
+    method: String,
+    body: String,
+    expectedGatewayId: String,
+  ): RoutedGatewayResponse =
+    gateway.requestOnOrigin(origin, path, method, body, expectedGatewayId = expectedGatewayId)
   override fun connectionProof(origin: String, path: String, ticket: String): String =
     DeviceRequestProof.connection(origin, path, ticket)
 
@@ -850,7 +869,7 @@ internal class RealtimeClient internal constructor(
       if (failureCount > 1) {
         runCatching { hostGateway.selectBestRoute(forceFailover = true) }
       }
-      hostGateway.requestWithOrigin("/api/health", "GET", "", profile.gatewayId)
+      hostGateway.raceHealthRoute(profile.gatewayId, staggerMs = 300L)
     }
     activeOrigin = bootstrapOrigin
     val cacheKey = "${profile.gatewayId}:${profile.deviceId}:$bootstrapOrigin"
@@ -862,7 +881,7 @@ internal class RealtimeClient internal constructor(
         .put("platform", "android")
         .put("publicKey", identityPublicKeyDer())
       val compatibility = runInterruptible(ioDispatcher) {
-        JSONObject(hostGateway.request("/api/endpoint-tools/compatibility", expectedGatewayId = profile.gatewayId))
+        JSONObject(hostGateway.requestOnOrigin(bootstrapOrigin, "/api/endpoint-tools/compatibility", "GET", "", profile.gatewayId).body)
       }
       val compatPayload = compatibility.optJSONObject("payload")
       val supportsClarificationV2 = runCatching {
@@ -871,7 +890,9 @@ internal class RealtimeClient internal constructor(
         } == true
       }.getOrDefault(false)
       runInterruptible(ioDispatcher) {
-        val registered = JSONObject(hostGateway.request("/api/endpoint-tools/principals", "POST", registration.toString(), profile.gatewayId))
+        val registered = JSONObject(
+          hostGateway.requestOnOrigin(bootstrapOrigin, "/api/endpoint-tools/principals", "POST", registration.toString(), profile.gatewayId).body
+        )
         require(registered.optBoolean("ok")) { "ENDPOINT_REGISTRATION_FAILED" }
       }
       BootstrapCache(
@@ -884,9 +905,10 @@ internal class RealtimeClient internal constructor(
       ).also { bootstrapCache = it }
     }
 
-    // A concurrent route evaluation can switch the active route during bootstrap.
+    // Bind ticket issuance and WebSocket upgrade to the winning Happy Eyeballs origin.
     val (origin, ticketBody) = runInterruptible(ioDispatcher) {
-      hostGateway.requestWithOrigin(
+      hostGateway.requestOnOrigin(
+        bootstrapOrigin,
         "/api/realtime/tickets",
         "POST",
         JSONObject().put("clientId", clientId).put("clientKind", "mobile").put("protocolVersion", 2).toString(),

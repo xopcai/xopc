@@ -29,4 +29,4 @@ R01–R13 均有可执行的组件或集成探针。19 个测试文件共 238 �
 - **续跑**。OAuth 实测在原会话读到了后端记录的唯一标记，日志与会话均未出现测试凭据。连接等待已有重启、重复回调和失效保护。R13 目前证据止于宿主检查点与消费边界。
 - **运行异常**。未隔离目录的首次 Token 普通查询中，Gateway 因 `UND_ERR_INFO` 的 HTTP/2 空闲错误退出。该次记为运行异常。后续使用固定本地空目录重跑，得到上面的路由结果。
 
-[执行入口和复跑命令](../../../scripts/task-capability-evaluation/README.md) · [原设计](../task-capability-routing.md)
+[执行入口和复跑命令](../../../evals/task-capability/README.md) · [原设计](../task-capability-routing.md)

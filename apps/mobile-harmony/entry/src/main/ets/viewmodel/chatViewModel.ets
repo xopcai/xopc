@@ -23,8 +23,9 @@ import { classifyUserError } from '../common/userErrorClassifier';
 import { chatA2uiDeliveries, chatA2uiSurfaces, chatA2uiUpdate, mergeChatA2uiUpdates } from '../common/chatA2ui';
 import { chatMcpAppSurfaces, chatPreviewSurfaces, hasRichUiContent, richUiDeliveries } from '../common/chatRichUi';
 
-const CONNECTION_NOTICE_DELAY_MS = 1500;
-const CONNECTION_RETRY_DELAY_MS = 8000;
+const CONNECTION_OFFLINE_NOTICE_DELAY_MS = 1500;
+const CONNECTION_NOTICE_DELAY_MS = 3000;
+const CONNECTION_RETRY_DELAY_MS = 12000;
 
 interface XopcPendingChatSend {
   scope: string;
@@ -223,8 +224,9 @@ export class XopcChatViewModel {
       if (previous === 'network_offline' && state === 'reconnecting' && this.connectionNotice) {
         this.showConnectionProgress();
       } else if (!this.connectionNotice && this.connectionNoticeTimer === -1) {
-        this.connectionNoticeTimer = setTimeout((): void => { this.showConnectionProgress(CONNECTION_NOTICE_DELAY_MS); },
-          CONNECTION_NOTICE_DELAY_MS);
+        const delayMs = state === 'network_offline' ? CONNECTION_OFFLINE_NOTICE_DELAY_MS : CONNECTION_NOTICE_DELAY_MS;
+        this.connectionNoticeTimer = setTimeout((): void => { this.showConnectionProgress(delayMs); },
+          delayMs);
       }
       return;
     }

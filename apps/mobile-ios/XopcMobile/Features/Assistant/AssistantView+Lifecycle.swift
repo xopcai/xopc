@@ -700,12 +700,14 @@ extension AssistantView {
                     return
                 }
                 let alreadyVisible = chatConnectionNoticeStage > 0
+                let isRemoteRoute = RouteKind.classify(url: configuration.baseURL) == .remote
+                let graceMs = (chatConnectionPhase == .phoneOffline || !isRemoteRoute) ? 1500 : 3000
                 do {
                     if !alreadyVisible {
-                        try await Task.sleep(for: .milliseconds(1500))
+                        try await Task.sleep(for: .milliseconds(graceMs))
                     }
                     chatConnectionNoticeStage = 1
-                    try await Task.sleep(for: .milliseconds(alreadyVisible ? 8000 : 6500))
+                    try await Task.sleep(for: .milliseconds(alreadyVisible ? 9000 : (isRemoteRoute ? 9000 : 6500)))
                     chatConnectionNoticeStage = 2
                 } catch { return }
             }

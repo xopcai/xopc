@@ -202,9 +202,7 @@ export function listAutomationEvents(input: {
   limit?: number;
   newestFirst?: boolean;
 } = {}): AutomationEventEnvelope[] {
-  const clauses: string[] = [
-    'NOT EXISTS (SELECT 1 FROM event_receipts r WHERE r.event_id=automation_events.event_id)',
-  ];
+  const clauses: string[] = [];
   const params: Array<string | number> = [];
   if (input.type) { clauses.push('event_type = ?'); params.push(input.type); }
   if (input.source) { clauses.push('source = ?'); params.push(input.source); }

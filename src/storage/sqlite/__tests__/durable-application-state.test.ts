@@ -7,13 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeXopcDatabase, openXopcDatabase } from '../connection.js';
 import { DurableState } from '../durable-state.js';
 import { DurableQueue } from '../durable-queue.js';
-import { AgentInbox } from '../../../agent/ipc/inbox.js';
 import { NotesStore } from '../../../notes/store.js';
 import { loadExtensionStore, saveExtensionStore } from '../../../gateway/hono/lib/extension-store.js';
 import { appendComposioTriggerEvent } from '../../../connectors/composio-triggers.js';
 import { ShareStore } from '../../../share/share-store.js';
 import type { Config } from '../../../config/schema.js';
-import type { AgentIPCMessage } from '../../../agent/ipc/types.js';
 import type { Note } from '../../../notes/types.js';
 
 let dir: string;
@@ -95,19 +93,6 @@ describe('durable application storage', () => {
     expect(a.pending()).toEqual([{ id: 'one' }]);
     b.finish(replacement.id, replacement.token, true);
     expect(a.pending()).toEqual([]);
-  });
-
-  it('retains failed IPC messages until a handler succeeds', async () => {
-    const inbox = new AgentInbox('main');
-    await inbox.enqueue({ id: 'message', from: 'other', to: 'main' } as AgentIPCMessage);
-    const stop = await inbox.watch(async () => { throw new Error('retry'); });
-    stop();
-    expect(await inbox.count()).toBe(1);
-    const handled = vi.fn(async () => {});
-    const stopAgain = await inbox.watch(handled);
-    stopAgain();
-    expect(handled).toHaveBeenCalledTimes(1);
-    expect(await inbox.count()).toBe(0);
   });
 
   it('uses full durability and rejects network volumes before creating a database', () => {

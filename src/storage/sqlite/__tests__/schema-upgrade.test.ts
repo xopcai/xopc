@@ -198,110 +198,44 @@ describe('supported installed database upgrades', () => {
   });
 });
 
-it('retains the v316 Slack edit watermark and suspends existing temporary sessions', () => {
-  const db = historicalDatabase(316);
-  try {
-    db.exec(`
-      UPDATE session_config SET user_context_mode='temporary' WHERE conversation_id='conversation-1';
-      INSERT INTO conversation_subscriptions(id,conversation_id,transcript_id,agent_id,purpose,resource,mode,notification,state,created_at)
-        VALUES('s','conversation-1','transcript-1','main','review','pr','collect','on_change','active',1);
-      INSERT INTO subscription_selectors VALUES('s','slack','review','g');
-      INSERT INTO subscription_batches(id,subscription_id,revision,partition_id,opened,due,state)
-        VALUES('b','s',1,'',1,1,'open');
-      INSERT INTO subscription_deliveries(batch_id,subscription_id,event_id) VALUES('b','s','e');
-      INSERT INTO automation_events(event_id,event_type,source,occurred_at_ms,ingested_at_ms,correlation_id,root_event_id,trust,payload_json)
-        VALUES('e','review','slack',1,2,'e','e','connector','{}');
-      INSERT INTO event_receipts VALUES('slack','','native','digest','e');
-      INSERT INTO event_slack_messages VALUES('slack','["team","channel","ts","pr"]','v','e');
-    `);
-    ensureXopcDatabaseSchema(db);
-    expect(db.prepare("SELECT projection_status FROM automation_events WHERE event_id='e'").get()?.projection_status).toBe('projected');
-    expect(db.prepare('SELECT grant_id FROM event_receipts').get()?.grant_id).toBe('g');
-    expect(db.prepare('SELECT message_key FROM event_slack_messages').get()?.message_key).toBe('["g","team","channel","ts","pr"]');
-    expect(db.prepare('SELECT state,revision FROM conversation_subscriptions').get()).toEqual({ state: 'paused', revision: 2 });
-  } finally { db.close(); }
-});
-
-it.each([318, 319])('retains live watch grants and consumer progress from v%i', (version) => {
-  const db = historicalDatabase(version);
-  try {
-    db.exec(`
-      INSERT INTO conversation_subscriptions(id,conversation_id,transcript_id,agent_id,purpose,resource,mode,notification,state,created_at)
-        VALUES('s','conversation-1','transcript-1','main','review','pr','collect','on_change','active',1);
-      INSERT INTO subscription_selectors VALUES('s','connected:test','review','g');
-      INSERT INTO event_watches(source,grant_id,cursor,generation) VALUES('connected:test','g','cursor',8);
-      INSERT INTO subscription_watch_bindings VALUES('s','connected:test','{}','digest',1);
-    `);
-    if (version === 319) db.exec(`INSERT INTO event_trigger_leases(source,watch_key,account,channel,cursor)
-      VALUES('connected:test','watch','a','C123',27)`);
-    ensureXopcDatabaseSchema(db);
-    expect(db.prepare(`SELECT grant_id,cursor,generation,digest,ready,started_at FROM event_watches
-      JOIN subscription_watch_bindings USING(source) WHERE subscription_id='s'`).get())
-      .toEqual({ grant_id: 'g', cursor: 'cursor', generation: 8, digest: 'digest', ready: 1, started_at: null });
-    expect(db.prepare('SELECT * FROM event_connection_epochs').all()).toEqual([]);
-    expect(db.prepare('SELECT * FROM subscription_restore_baselines').all()).toEqual([]);
-    if (version === 319) expect(db.prepare('SELECT cursor FROM event_trigger_leases').get()?.cursor).toBe(27);
-  } finally { db.close(); }
-});
-
-it('upgrades v320 to v321 keeping legacy subscriptions standalone and triggering only on project_id changes', () => {
+it('upgrades v316..v320 databases cleanly and retires legacy event-subscription tables and triggers in v336', () => {
   const db = historicalDatabase(320);
   try {
     db.exec(`
-      INSERT INTO projects(project_id,name,slug,created_at,updated_at) VALUES
-        ('proj-a','Project A','proj-a',1,1),
-        ('proj-b','Project B','proj-b',1,1);
-      UPDATE sessions SET source_channel='webchat' WHERE conversation_id='conversation-1';
+      INSERT INTO projects(project_id,name,slug,created_at,updated_at) VALUES ('proj-a','Project A','proj-a',1,1);
       INSERT INTO conversation_subscriptions(id,conversation_id,transcript_id,agent_id,purpose,resource,mode,notification,state,created_at)
         VALUES('legacy-sub','conversation-1','transcript-1','main','review','pr','collect','on_change','active',1);
-      UPDATE sessions SET project_id='proj-a' WHERE conversation_id='conversation-1';
+      INSERT INTO subscription_selectors VALUES('legacy-sub','connected:test','review','g');
+      INSERT INTO event_watches(source,grant_id,cursor,generation) VALUES('connected:test','g','cursor',8);
+      INSERT INTO subscription_watch_bindings(subscription_id,source,plan,digest,ready) VALUES('legacy-sub','connected:test','{}','digest',1);
+      INSERT INTO event_trigger_leases(source,watch_key,account,channel,cursor) VALUES('connected:test','watch','a','C123',27);
+      INSERT INTO automation_events(event_id,event_type,source,occurred_at_ms,ingested_at_ms,correlation_id,root_event_id,trust,payload_json)
+        VALUES('e','review','slack',1,2,'e','e','connector','{}');
     `);
-    // Before v321, moving into a project paused the standalone subscription.
-    expect(db.prepare("SELECT state,revision FROM conversation_subscriptions WHERE id='legacy-sub'").get()).toEqual({
-      state: 'paused',
-      revision: 2,
-    });
 
     ensureXopcDatabaseSchema(db);
-    expect(readSchemaVersion(db)).toBe(XOPC_DB_SCHEMA_VERSION);
-    // Legacy subscription retains project_id = NULL so it cannot be resumed inside proj-a.
-    expect(db.prepare("SELECT project_id,state FROM conversation_subscriptions WHERE id='legacy-sub'").get()).toEqual({
-      project_id: null,
-      state: 'paused',
-    });
-
-    // A new project-scoped subscription stays active on unrelated session updates, and pauses when project_id changes.
-    db.exec(`
-      INSERT INTO conversation_subscriptions(id,conversation_id,transcript_id,agent_id,project_id,purpose,resource,mode,notification,state,created_at)
-        VALUES('proj-sub','conversation-1','transcript-1','main','proj-a','review','pr','collect','on_change','active',2);
-      UPDATE sessions SET status='pinned' WHERE conversation_id='conversation-1';
-    `);
-    expect(db.prepare("SELECT state,revision FROM conversation_subscriptions WHERE id='proj-sub'").get()).toEqual({
-      state: 'active',
-      revision: 1,
-    });
-    db.exec("UPDATE sessions SET project_id='proj-b' WHERE conversation_id='conversation-1'");
-    expect(db.prepare("SELECT state,revision FROM conversation_subscriptions WHERE id='proj-sub'").get()).toEqual({
-      state: 'paused',
-      revision: 2,
-    });
-
-    // Deleting a project immediately pauses active subscriptions and cancels drafts in that project.
-    db.exec(`
-      INSERT INTO conversation_subscriptions(id,conversation_id,transcript_id,agent_id,project_id,purpose,resource,mode,notification,state,created_at)
-        VALUES('proj-b-sub','conversation-1','transcript-1','main','proj-b','review','pr2','collect','on_change','active',3),
-              ('proj-b-draft','conversation-1','transcript-1','main','proj-b','review','pr3','collect','on_change','draft',4);
-      PRAGMA foreign_keys = ON;
-      DELETE FROM projects WHERE project_id='proj-b';
-    `);
-    expect(db.prepare("SELECT state,revision FROM conversation_subscriptions WHERE id='proj-b-sub'").get()).toEqual({
-      state: 'paused',
-      revision: 2,
-    });
-    expect(db.prepare("SELECT state,revision FROM conversation_subscriptions WHERE id='proj-b-draft'").get()).toEqual({
-      state: 'cancelled',
-      revision: 2,
-    });
+    expectPreserved(db);
+    expect(db.prepare("SELECT event_id FROM automation_events WHERE event_id='e'").get()).toEqual({ event_id: 'e' });
+    for (const table of [
+      'conversation_subscriptions',
+      'subscription_batches',
+      'subscription_reviews',
+      'event_watches',
+      'event_receipts',
+      'event_trigger_leases',
+      'event_connection_epochs',
+    ]) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table), table).toBeUndefined();
+    }
+    for (const trigger of [
+      'subscription_scope_changed',
+      'subscription_project_deleted',
+      'event_index_append',
+      'event_history_edited',
+      'event_connection_revoked',
+    ]) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeUndefined();
+    }
   } finally { db.close(); }
 });
 
@@ -652,10 +586,10 @@ it.each(['pending', 'selecting', 'blocked'])('retires a %s allocation into one v
     setSchemaVersion(db, 329);
     ensureXopcDatabaseSchema(db);
     expectPreserved(db);
-    expect(db.prepare('SELECT status, lease_token FROM task_allocations').get()).toEqual({ status: 'cancelled', lease_token: null });
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_allocations'").get()).toBeUndefined();
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_result_read_waits'").get()).toBeUndefined();
     expect(db.prepare('SELECT kind, status FROM task_waits').all()).toEqual([{ kind: 'user_input', status: 'active' }]);
     expect(db.prepare('SELECT * FROM task_runs').get()).toBeUndefined();
-    expect(db.prepare('SELECT status FROM task_result_read_waits').get()?.status).toBe('stale');
     expect(db.prepare("SELECT delegate_agent_id FROM tasks WHERE task_id = 'task-1'").get()?.delegate_agent_id).toBe('worker');
     const constraints = db.prepare("SELECT metadata_json FROM context_edges WHERE target_id = 'worker_requirements'").all();
     expect(constraints).toHaveLength(1);

@@ -7,7 +7,6 @@ import {
   renderMobileMcpCallbackHtml,
   resolveMobileMcpCallbackOrigin,
 } from '../../../agent/mcp/mobile-oauth-relay.js';
-import { privateSignal } from '../../../connectors/privateSignal.js';
 import { composioLogoResponse } from '../../../connectors/composio-logo.js';
 import {
   appendComposioTriggerEvent,
@@ -210,7 +209,6 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
       return c.json({ ok: false, error: 'Invalid Composio webhook.' }, 401);
     }
     try {
-      if (privateSignal(payload)) return c.json({ ok: true, payload: { eventId: webhookId, automationDeliveries: 0 } });
       const claim = claimConnectorWebhookDelivery({
         id: webhookId,
         provider: 'composio',

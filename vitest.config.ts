@@ -153,7 +153,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'scripts',
-          include: ['scripts/**/*.{test,spec}.{ts,tsx}'],
+          include: ['scripts/**/*.{test,spec}.{ts,tsx}', 'evals/**/__tests__/*.{test,spec}.{ts,tsx}'],
           setupFiles: [setupFile],
           maxWorkers: '30%',
           sequence: { groupOrder: 3 },

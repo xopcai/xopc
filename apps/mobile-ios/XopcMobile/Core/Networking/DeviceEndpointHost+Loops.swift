@@ -3,25 +3,44 @@ import Foundation
 import UIKit
 
 extension DeviceEndpointHost {
-    private func loadBootstrap() async throws -> Bootstrap {
+    private func loadBootstrap(using activeClient: GatewayClient) async throws -> Bootstrap {
         if let cachedBootstrap {
             return cachedBootstrap
         }
-        let response: GatewayEnvelope<DeviceCompatibility> = try await client.request(path: "/api/endpoint-tools/compatibility")
+        let response: GatewayEnvelope<DeviceCompatibility> = try await activeClient.request(path: "/api/endpoint-tools/compatibility")
         let compatibility = response.payload ?? DeviceCompatibility(
             deviceId: nil, clarificationVersions: nil, deviceLocationTasksV1: nil,
             mobileDeviceDataToolsV1: nil, mobileExtendedDeviceDataToolsV1: nil, deviceStateToolsV1: nil
         )
-        let multiQuestion = await client.supportsMultiQuestion(compatibility.clarificationVersions)
+        let multiQuestion = await activeClient.supportsMultiQuestion(compatibility.clarificationVersions)
         let key = try Self.signingKey()
         let fallback = "ios-" + SHA256.hash(data: key.publicKey.derRepresentation).prefix(16).map { String(format: "%02x", $0) }.joined()
         let principalId = compatibility.deviceId ?? fallback
         try Task.checkCancellation()
-        try await registerPrincipal(principalId, key: key)
+        try await registerPrincipal(principalId, key: key, using: activeClient)
         try Task.checkCancellation()
         let bootstrap = Bootstrap(compatibility: compatibility, multiQuestion: multiQuestion, principalId: principalId, key: key)
         cachedBootstrap = bootstrap
         return bootstrap
+    }
+
+    private func resolveRealtimeClientForAttempt() async -> GatewayClient {
+        let baseClient = client
+        guard let profileID = baseClient.configuration.localIdentity else {
+            return baseClient
+        }
+        guard let winningURL = await GatewayPairingService.shared.resolveFastestRealtimeOrigin(
+            profileID: profileID,
+            currentToken: baseClient.configuration.token,
+            currentBaseURL: baseClient.configuration.baseURL
+        ), winningURL != baseClient.configuration.baseURL else {
+            return baseClient
+        }
+        var updatedConfig = baseClient.configuration
+        updatedConfig.baseURL = winningURL
+        let winningClient = GatewayClient(configuration: updatedConfig, session: baseClient.session)
+        updateClient(winningClient)
+        return winningClient
     }
 
     private struct PreparedSocketConnection {
@@ -32,13 +51,15 @@ extension DeviceEndpointHost {
 
     func connect(generation: Int? = nil) async throws -> DeviceEndpointOrigin {
         updateStage(.preparing, generation: generation)
-        let bootstrap = try await loadBootstrap()
+        let activeClient = await resolveRealtimeClientForAttempt()
+        try Task.checkCancellation()
+        let bootstrap = try await loadBootstrap(using: activeClient)
         try Task.checkCancellation()
         let endpointId = "ios:\(bootstrap.principalId):\(instance)"
-        let prepared = try await prepareConnection(bootstrap: bootstrap, endpointId: endpointId)
+        let prepared = try await prepareConnection(bootstrap: bootstrap, endpointId: endpointId, using: activeClient)
         try Task.checkCancellation()
         updateStage(.opening, generation: generation)
-        let socket = client.session.webSocketTask(with: prepared.request)
+        let socket = activeClient.session.webSocketTask(with: prepared.request)
         socket.maximumMessageSize = 2 * 1024 * 1024
         setSocket(socket); socket.resume()
         lastCloseCode = nil; lastErrorCode = nil
@@ -68,14 +89,14 @@ extension DeviceEndpointHost {
 
     private func prepareConnection(
         bootstrap: Bootstrap,
-        endpointId: String
+        endpointId: String,
+        using activeClient: GatewayClient
     ) async throws -> PreparedSocketConnection {
-        // A route update can replace the host client while the ticket request is suspended.
-        let client = client
-        let ticketEnvelope: GatewayEnvelope<RealtimeTicket> = try await client.request(
+        // Bind ticket issuance and WebSocket upgrade to the same immutable winning route client.
+        let ticketEnvelope: GatewayEnvelope<RealtimeTicket> = try await activeClient.request(
             path: "/api/realtime/tickets",
             method: "POST",
-            body: client.encoder.encode(RealtimeTicketCommand(clientId: endpointId, clientKind: "mobile", protocolVersion: 2)),
+            body: activeClient.encoder.encode(RealtimeTicketCommand(clientId: endpointId, clientKind: "mobile", protocolVersion: 2)),
             timeout: 10
         )
         guard let ticket = ticketEnvelope.payload else {
@@ -97,7 +118,7 @@ extension DeviceEndpointHost {
             "nonce": UUID().uuidString.lowercased(), "signedAt": Self.now(), "tools": tools
         ]
         endpoint["signature"] = try bootstrap.key.signature(for: Self.json(endpoint)).rawRepresentation.base64URL()
-        let url = try client.configuration.realtimeWebSocketURL()
+        let url = try activeClient.configuration.realtimeWebSocketURL()
         let request = try await GatewayPairingService.shared.signedSocketRequest(
             URLRequest(url: url), ticket: ticket.ticket
         )
@@ -193,12 +214,12 @@ extension DeviceEndpointHost {
         }
     }
 
-    private func registerPrincipal(_ principalId: String, key: P256.Signing.PrivateKey) async throws {
+    private func registerPrincipal(_ principalId: String, key: P256.Signing.PrivateKey, using activeClient: GatewayClient) async throws {
         let registration: [String: Any] = [
             "principalId": principalId, "kind": "mobile", "platform": "ios",
             "displayName": "xopc iOS", "publicKey": key.publicKey.derRepresentation.base64URL()
         ]
-        let registered: GatewayEnvelope<IgnoredResponse> = try await client.request(
+        let registered: GatewayEnvelope<IgnoredResponse> = try await activeClient.request(
             path: "/api/endpoint-tools/principals", method: "POST", body: Self.json(registration)
         )
         guard registered.isSuccessful else { throw GatewayClientError.server("无法注册设备能力") }
