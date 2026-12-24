@@ -22,6 +22,7 @@ struct ChatSidebarView: View {
     var hasUnreadSummary = false
     var selectedConversationID: String?
     var nextOffset: Int?
+    var isPresented = true
     var isLoading = false
     var hasError = false
     var onOpenRecent: (ConversationSummary) -> Void = { _ in }
@@ -78,6 +79,7 @@ struct ChatSidebarView: View {
                     }
                 }
                 .padding(.bottom, 8)
+                .transaction { $0.animation = nil }
             }
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("chat-sidebar-list")
@@ -248,7 +250,13 @@ struct ChatSidebarView: View {
             row("重试", symbol: "arrow.clockwise", action: onRetry).accessibilityIdentifier("chat-sidebar-retry")
         } else if let nextOffset {
             row("加载更多", symbol: "chevron.down", action: onLoadMore)
-                .accessibilityIdentifier("chat-sidebar-load-more").onAppear(perform: onLoadMore).id(nextOffset)
+                .accessibilityIdentifier("chat-sidebar-load-more")
+                .onAppear {
+                    if isPresented {
+                        onLoadMore()
+                    }
+                }
+                .id(nextOffset)
         } else if filteredRecentConversations.isEmpty {
             Text("暂无对话").font(.subheadline).foregroundStyle(mobileTheme.secondary).padding(.horizontal, 10).padding(.vertical, 12)
         }

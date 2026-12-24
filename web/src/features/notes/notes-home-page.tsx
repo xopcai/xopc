@@ -737,14 +737,14 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
           : h.allNotes;
 
   return (
-    <div className="@container/notes-shell flex h-full min-h-0 w-full flex-1 overflow-hidden border-t border-edge-subtle bg-surface-panel">
+    <div className="@container/notes-shell flex h-full min-h-0 w-full flex-1 overflow-hidden border-t border-edge-subtle bg-surface-base">
       {/* Column 1: Collapsible & Resizable Pinned + Date-Grouped Note Stream with Unified Filtering */}
       <div
         onKeyDown={handleListKeyDown}
         style={{ '--notes-stream-w': `${streamWidth}px` } as React.CSSProperties}
         data-stream-collapsed={streamCollapsed ? 'true' : undefined}
         className={cn(
-          'flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-edge-subtle bg-surface-panel lg:shrink-0',
+          'flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-edge-subtle bg-surface-base lg:shrink-0',
           !resizingStream && 'lg:transition-[width,opacity,visibility] lg:duration-[280ms] lg:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:lg:transition-none',
           streamCollapsed
             ? 'lg:invisible lg:pointer-events-none lg:w-0 lg:border-r-0 lg:opacity-0'
@@ -1122,7 +1122,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
             </div>
           </div>
 
-          <label className="flex h-9 min-w-0 items-center gap-2 rounded-lg border border-transparent bg-surface-grouped px-2.5 transition-colors focus-within:border-edge-strong focus-within:bg-surface-panel sm:h-8">
+          <label className="flex h-9 min-w-0 items-center gap-2 rounded-lg border border-edge-subtle bg-surface-panel px-2.5 transition-colors focus-within:border-edge-strong sm:h-8">
             <Search className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
             <input
               ref={searchRef}
@@ -1324,7 +1324,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                 <section key={section.key} aria-label={section.label}>
                   <div
                     className={cn(
-                      'sticky top-0 z-20 bg-surface-panel px-2.5 pb-1 pt-2 text-[11px] font-medium text-fg-subtle',
+                      'sticky top-0 z-20 bg-surface-base px-2.5 pb-1 pt-2 text-[11px] font-medium text-fg-subtle',
                       sectionIdx === 0 && 'pt-2.5',
                     )}
                   >
@@ -1460,7 +1460,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
 
                           <div
                             className={cn(
-                              'relative flex flex-col bg-surface-panel px-2.5 py-2 transition-transform duration-200 ease-out group-hover:bg-transparent',
+                              'relative flex flex-col bg-surface-base px-2.5 py-2 transition-transform duration-200 ease-out group-hover:bg-transparent',
                               isSelected && 'bg-transparent',
                               isSwiped && '-translate-x-28 lg:translate-x-0',
                             )}
@@ -1542,7 +1542,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                             <div
                               className={cn(
                                 'absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-md px-0.5 transition-opacity',
-                                isSelected ? 'bg-surface-active/95' : 'bg-surface-panel/95 group-hover:bg-surface-hover/95',
+                                isSelected ? 'bg-surface-active/95' : 'bg-surface-base/95 group-hover:bg-surface-hover/95',
                                 'lg:pointer-events-none lg:opacity-0 lg:group-hover:pointer-events-auto lg:group-hover:opacity-100 lg:group-focus-within:pointer-events-auto lg:group-focus-within:opacity-100',
                               )}
                             >
@@ -1755,7 +1755,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
       <main
         className={cn(
           '@container/notes-canvas min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
-          selectedNoteId ? 'flex bg-surface-panel' : 'hidden lg:flex',
+          selectedNoteId ? 'flex' : 'hidden lg:flex',
         )}
       >
         {selectedNoteId ? (

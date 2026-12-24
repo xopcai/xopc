@@ -292,6 +292,17 @@ internal fun GatewayViewModel.handleSessionsTopicEvent(eventName: String, data: 
     }
     return
   }
+  if (eventName == "session.updated" || eventName == "session.created" || eventName == "session.deleted" || eventName == "project.updated") {
+    if (eventName == "session.updated") {
+      val cid = data.optString("key").ifBlank { data.optString("conversationId") }
+      val name = data.optString("name").trim()
+      if (cid.isNotBlank() && name.isNotBlank()) {
+        applySidebarTitlePatch(cid, name)
+      }
+    }
+    scheduleSidebarRefresh()
+    return
+  }
   if (eventName == "run.started" || eventName == "run.completed") {
     val cid = data.optString("conversationId")
     if (cid.isBlank()) return
@@ -330,6 +341,7 @@ internal fun GatewayViewModel.handleSessionsTopicEvent(eventName: String, data: 
           conversationsActiveRunCount = nextMap.values.count { it.hasActiveRun },
         )
       }
+      scheduleSidebarRefresh()
     }
     return
   }
@@ -402,6 +414,9 @@ internal fun GatewayViewModel.handleSessionsTopicEvent(eventName: String, data: 
     }
     if (isIncoming && searchJob?.isActive != true) {
       loadConversations()
+    }
+    if (reason in setOf("assistant_reply", "proactive", "task_result", "deleted", "archived", "reset")) {
+      scheduleSidebarRefresh()
     }
     val viewingSession = cid.isNotBlank() && cid == viewedSessionConversationId
     if (viewingSession && unreadCount > 0) {

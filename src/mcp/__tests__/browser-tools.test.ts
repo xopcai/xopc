@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { BrowserSessionManager } from '../../browser/engine/browser-session-manager.js';
+import { BrowserNotReadyError } from '../../browser/readiness.js';
 import { CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/connection.js';
 import { mcpBrowserTools, registerBrowserTools } from '../browser-tools.js';
+import { toolResult } from '../tool-contract.js';
 
 beforeAll(() => openXopcDatabase({ path: ':memory:' }));
 afterAll(() => closeXopcDatabase());
@@ -12,12 +14,14 @@ afterAll(() => closeXopcDatabase());
 function createDispatcher(opts: {
   enabled?: boolean;
   sessionManager?: BrowserSessionManager;
+  checkBrowserReadiness?: () => Promise<BrowserNotReadyError | null>;
 }) {
   const dispatcher = new CapabilityDispatcher();
   const cfg = ConfigSchema.parse({ browser: { enabled: opts.enabled ?? true } });
   registerBrowserTools(dispatcher, {
     getConfig: () => cfg,
     getBrowserRuntime: () => opts.sessionManager,
+    checkBrowserReadiness: opts.checkBrowserReadiness,
   });
   return dispatcher;
 }
@@ -137,5 +141,154 @@ describe('MCP browser tools (CodeAct)', () => {
       category: 'login',
       reason: 'Please scan QR code to log in.',
     });
+  });
+
+  it('returns structured browser_error instead of OUTCOME_UNKNOWN when executeScript throws', async () => {
+    const executeScript = vi.fn(async () => {
+      throw new Error('Playwright Chromium executable not found');
+    });
+    const dispatcher = createDispatcher({
+      sessionManager: { executeScript, getSessionId: () => undefined } as unknown as BrowserSessionManager,
+    });
+    const ctx = {
+      surface: 'mcp' as const,
+      principalId: 'mcp-client-err',
+      conversationId: 'conv-mcp-err',
+      scopes: ['workspace.write'] as const,
+      authorize: () => true,
+    };
+    const desc = dispatcher.describe('xopc.browser.act', ctx);
+    const out = await dispatcher.call(
+      'xopc.browser.act',
+      { code: 'await page.goto("https://example.com");' },
+      ctx,
+      { majorVersion: 1, descriptorDigest: desc.descriptorDigest, idempotencyKey: 'idem-mcp-err-1' },
+    );
+
+    expect(out).toMatchObject({
+      ok: false,
+      kind: 'browser_error',
+      text: 'Browser error: Playwright Chromium executable not found',
+      error: { code: 'DRIVER_UNAVAILABLE', message: 'Playwright Chromium executable not found' },
+    });
+  });
+
+  it('preserves FORBIDDEN/UNAVAILABLE instead of OUTCOME_UNKNOWN on pre-execution failures for browser.act', async () => {
+    const disabledDispatcher = createDispatcher({ enabled: false });
+    const ctx = {
+      surface: 'mcp' as const,
+      principalId: 'mcp-client-pre',
+      scopes: ['workspace.write'] as const,
+      authorize: () => true,
+    };
+    const desc = disabledDispatcher.describe('xopc.browser.act', ctx);
+    await expect(
+      disabledDispatcher.call(
+        'xopc.browser.act',
+        { code: 'await page.title();' },
+        ctx,
+        { majorVersion: 1, descriptorDigest: desc.descriptorDigest, idempotencyKey: 'idem-mcp-disabled' },
+      ),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    const unavailableDispatcher = createDispatcher({ enabled: true, sessionManager: undefined });
+    const desc2 = unavailableDispatcher.describe('xopc.browser.act', ctx);
+    await expect(
+      unavailableDispatcher.call(
+        'xopc.browser.act',
+        { code: 'await page.title();' },
+        ctx,
+        { majorVersion: 1, descriptorDigest: desc2.descriptorDigest, idempotencyKey: 'idem-mcp-unavail' },
+      ),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
+  it('returns browser_not_ready with hint when readiness check fails before launching', async () => {
+    const executeScript = vi.fn();
+    const dispatcher = createDispatcher({
+      sessionManager: { executeScript, getSessionId: () => undefined } as unknown as BrowserSessionManager,
+      checkBrowserReadiness: async () => new BrowserNotReadyError({
+        driver: 'extension',
+        reason: 'extension_not_connected',
+        detail: 'Open Chrome and click the xopc extension icon.',
+        deepLink: '/settings/agent-browser?driver=extension',
+      }),
+    });
+    const ctx = {
+      surface: 'mcp' as const,
+      principalId: 'mcp-client-ready',
+      conversationId: 'conv-mcp-ready',
+      scopes: ['workspace.write'] as const,
+      authorize: () => true,
+    };
+    const desc = dispatcher.describe('xopc.browser.act', ctx);
+    const out = await dispatcher.call(
+      'xopc.browser.act',
+      { code: 'await page.goto("https://example.com");', browserTarget: 'chrome' },
+      ctx,
+      { majorVersion: 1, descriptorDigest: desc.descriptorDigest, idempotencyKey: 'idem-mcp-ready' },
+    );
+
+    expect(executeScript).not.toHaveBeenCalled();
+    expect(out).toMatchObject({
+      ok: false,
+      kind: 'browser_not_ready',
+      text: expect.stringContaining('Open Chrome and click the xopc extension icon.'),
+      hint: {
+        driver: 'extension',
+        reason: 'extension_not_connected',
+        detail: 'Open Chrome and click the xopc extension icon.',
+        deepLink: '/settings/agent-browser?driver=extension',
+      },
+      error: { code: 'DRIVER_UNAVAILABLE', message: expect.stringContaining('extension_not_connected') },
+    });
+  });
+
+  it('passes screenshot images through as MCP image blocks without bloating text JSON', async () => {
+    const executeScript = vi.fn(async () => ({
+      ok: true,
+      sessionId: 'sess-mcp-img',
+      backendKind: 'playwright' as const,
+      factsHeader: '[Browser | playwright | https://example.com]',
+      text: '[Browser | playwright | https://example.com]\nScreenshot captured',
+      images: [{ data: 'iVBORw0KGgoAAAANSUhEUg==', mimeType: 'image/png' }],
+      requestedClose: true,
+    }));
+    const dispatcher = createDispatcher({
+      sessionManager: { executeScript, getSessionId: () => 'sess-mcp-img' } as unknown as BrowserSessionManager,
+    });
+    const ctx = {
+      surface: 'mcp' as const,
+      principalId: 'mcp-client-img',
+      conversationId: 'conv-mcp-img',
+      scopes: ['workspace.write'] as const,
+      authorize: () => true,
+    };
+    const desc = dispatcher.describe('xopc.browser.act', ctx);
+    expect(desc.description).toContain('ariaSnapshot');
+    expect(desc.description).toContain('vault');
+    expect(desc.description).toContain('user');
+    expect(desc.description).toContain('state');
+
+    const out = await dispatcher.call(
+      'xopc.browser.act',
+      { code: 'await page.screenshot(); await page.close();' },
+      ctx,
+      { majorVersion: 1, descriptorDigest: desc.descriptorDigest, idempotencyKey: 'idem-mcp-img' },
+    ) as Record<string, unknown>;
+
+    expect(out).toMatchObject({
+      ok: true,
+      closed: true,
+      images: [{ data: 'iVBORw0KGgoAAAANSUhEUg==', mimeType: 'image/png' }],
+    });
+
+    const mcpResponse = toolResult(out, 'xopc.browser.act');
+    expect(mcpResponse.content).toEqual([
+      expect.objectContaining({ type: 'text' }),
+      { type: 'image', data: 'iVBORw0KGgoAAAANSUhEUg==', mimeType: 'image/png' },
+    ]);
+    expect((mcpResponse.content[0] as { text: string }).text).not.toContain('iVBORw0KGgoAAAANSUhEUg==');
+    expect(mcpResponse.structuredContent).not.toHaveProperty('images');
   });
 });

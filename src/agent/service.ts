@@ -724,6 +724,13 @@ export class AgentService {
     return this.agentManager.getBrowserRuntime();
   }
 
+  checkBrowserReadiness(
+    preferredTarget?: import('../browser/index.js').BrowserPreferredTarget,
+    conversationId?: string,
+  ) {
+    return this.agentManager.checkBrowserReadiness(preferredTarget, conversationId);
+  }
+
   async preflightTaskModel(conversationId: string): Promise<void> {
     const { config } = resolveEffectiveAgentConfigForSession(conversationId);
     this.modelManager.setSessionProfileDefault(conversationId, config.models.chat.primary, config.models.chat.fallbacks);

@@ -37,18 +37,18 @@ export function AutomationDiscovery({ language, projectId, onOpenConversation }:
   };
   const zh = language === 'zh';
   const [suggestions, setSuggestions] = useState(pickAutomationIdeas);
-  const content = <div className="mx-auto w-full max-w-3xl px-2 py-10 sm:px-6 md:py-20">
+  const content = <div className="mx-auto w-full max-w-3xl px-4 py-8 @[34rem]/discovery:px-6 @[40rem]/discovery:py-16">
     <div className="text-center">
       <CalendarClock className="mx-auto size-10 text-fg-muted" strokeWidth={1.3} aria-hidden />
       <h2 className="mt-4 text-xl font-semibold tracking-tight text-fg">{zh ? '安排任务' : 'Schedule a task'}</h2>
       <p className="mt-2 text-sm leading-6 text-fg-muted">{zh ? '说说你希望定期完成什么，我们一起安排好。' : 'Tell us what you’d like done regularly. We’ll work out the details together.'}</p>
     </div>
-    <div className="mb-3 mt-10 flex items-center justify-between text-xs text-fg-muted">
-      <span>{zh ? '也可以从这些想法开始' : 'Or start with an idea'}</span>
-      <button type="button" onClick={() => setSuggestions(pickAutomationIdeas())} className="flex items-center gap-1.5 rounded-md px-2 py-1.5 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent"><RefreshCw className="size-3.5" aria-hidden />{zh ? '换一组' : 'More ideas'}</button>
+    <div className="mb-3 mt-8 flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted @[34rem]/discovery:mt-10">
+      <span className="min-w-0">{zh ? '也可以从这些想法开始' : 'Or start with an idea'}</span>
+      <button type="button" onClick={() => setSuggestions(pickAutomationIdeas())} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent"><RefreshCw className="size-3.5 shrink-0" aria-hidden />{zh ? '换一组' : 'More ideas'}</button>
     </div>
-    <div className="grid gap-3 sm:grid-cols-2">
-      {suggestions.map(idea => <button type="button" key={idea[1]} disabled={busy} onClick={() => void open(zh ? idea[5] : idea[6])} className="flex min-h-28 items-center gap-4 rounded-xl border border-dashed border-edge bg-surface-panel px-5 py-4 transition-colors hover:border-edge-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+    <div className="grid grid-cols-1 gap-3 @[34rem]/discovery:grid-cols-2">
+      {suggestions.map(idea => <button type="button" key={idea[1]} disabled={busy} onClick={() => void open(zh ? idea[5] : idea[6])} className="flex min-h-24 items-center gap-3.5 rounded-xl border border-dashed border-edge bg-surface-panel px-4 py-3.5 text-left transition-colors hover:border-edge-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent @[34rem]/discovery:min-h-28 @[34rem]/discovery:gap-4 @[34rem]/discovery:px-5 @[34rem]/discovery:py-4">
         <span className="shrink-0 text-2xl" aria-hidden>{idea[0]}</span>
         <span className="min-w-0"><span className="block text-sm font-medium text-fg">{zh ? idea[1] : idea[3]}</span><span className="mt-1 block text-sm leading-5 text-fg-muted">{zh ? idea[2] : idea[4]}</span></span>
       </button>)}
@@ -56,5 +56,5 @@ export function AutomationDiscovery({ language, projectId, onOpenConversation }:
     <div className="mt-6 text-center"><button type="button" disabled={busy} onClick={() => void open()} className="rounded-md px-3 py-2 text-sm text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-accent">{zh ? '说说你想安排的其他任务' : 'Describe another task'}</button></div>
     {error ? <p role="alert" className="mt-3 text-center text-sm text-danger">{error}</p> : null}
   </div>;
-  return <section aria-label={zh ? '安排任务' : 'Schedule a task'}>{content}</section>;
+  return <section aria-label={zh ? '安排任务' : 'Schedule a task'} className="@container/discovery w-full min-w-0">{content}</section>;
 }

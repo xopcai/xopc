@@ -36,6 +36,8 @@ struct AppRootView: View {
     @State private var sidebarNextOffset: Int?
     @State private var sidebarNextCursor: String?
     @State private var sidebarRequest: UUID?
+    @State private var sidebarLoadingMore = false
+    @State private var sidebarRefreshTask: Task<Void, Never>?
     @State private var sidebarHistoryError = false
     @State private var sidebarMenuConversationID: String?
     @State private var sidebarRenameTarget: ConversationSummary?
@@ -509,6 +511,7 @@ struct AppRootView: View {
             }
             .modifier(ChatSidebarPresentation(isOpen: sidebarPresented && !linkedProjectChat, canOpenBySwipe: canDragSidebar,
                                               isMenuOpen: sidebarMenuConversationID != nil,
+                                              onPrepareOpen: { scheduleSidebarRefresh(immediate: true) },
                                               onSetOpen: setSidebar) { sidebar })
             .background(mobileTheme.canvas.ignoresSafeArea())
             .coordinateSpace(name: UnreadSwipeClearGeometry.coordinateSpaceName)
@@ -641,8 +644,18 @@ struct AppRootView: View {
                     )
                 }
                 .task(id: appState.gatewayConfiguration) {
-                    guard appState.gatewayConfiguration.isUsableForNetwork else { return }
-                    await loadDefaultAgent(using: appState.gatewayConfiguration)
+                    let configuration = appState.gatewayConfiguration
+                    let scope = ComposerDraftStore.accountScope(configuration)
+                    sidebarStore.configure(scope: scope)
+                    if sidebarRecents.isEmpty, let cached = await RecentConversationsStore.shared.read(scope: scope),
+                       !Task.isCancelled, configuration == appState.gatewayConfiguration, sidebarRecents.isEmpty
+                    {
+                        sidebarRecents = cached
+                    }
+                    guard configuration.isUsableForNetwork else { return }
+                    async let agents: Void = loadDefaultAgent(using: configuration)
+                    async let prewarm: Void = refreshSidebarModeData(using: configuration, allowBackground: true)
+                    _ = await (agents, prewarm)
                 }
                 .task(id: HomeChatLoad(configuration: appState.gatewayConfiguration,
                                        needsSelection: appState.assistantConversation == nil, retry: homeRetry))
@@ -667,7 +680,19 @@ struct AppRootView: View {
                     await refreshSidebarModeData(using: configuration)
                     await agents
                 }
+                .onChange(of: unreadState.latestTitlePatch) { _, patch in
+                    guard let patch else { return }
+                    applySidebarTitlePatch(id: patch.id, name: patch.name)
+                }
+                .onChange(of: unreadState.listRevision) { _, _ in
+                    scheduleSidebarRefresh(immediate: false)
+                }
+                .onChange(of: appState.sessionPromotionRevision) { _, _ in
+                    scheduleSidebarRefresh(immediate: true)
+                }
                 .onChange(of: ComposerDraftStore.accountScope(appState.gatewayConfiguration)) {
+                    sidebarRefreshTask?.cancel()
+                    sidebarRefreshTask = nil
                     sidebarMenuConversationID = nil
                     setSidebar(false)
                     sidebarStore.configure(scope: ComposerDraftStore.accountScope(appState.gatewayConfiguration))
@@ -680,6 +705,7 @@ struct AppRootView: View {
                     sidebarNextOffset = nil
                     sidebarNextCursor = nil
                     sidebarRequest = nil
+                    sidebarLoadingMore = false
                     sidebarHistoryError = false
                     assistantWorking = false
                     assistantReadTarget = nil
@@ -1710,6 +1736,8 @@ struct AppRootView: View {
     private func updateSessionChat(_ updated: ConversationSelection, sourceID: String?, route: SessionChatRoute) {
         appState.promoteSessionDraftInPlace(draftID: sourceID ?? updated.id, to: updated)
         appState.updateSessionConversation(updated, for: route)
+        upsertSidebarConversation(updated)
+        scheduleSidebarRefresh(immediate: false)
     }
 
     private func updateChatComposerFocus(_ focused: Bool, root: Bool, active: Bool) {
@@ -1761,7 +1789,8 @@ struct AppRootView: View {
                 hasUnreadSummary: unreadState.hasSummary(using: configuration),
                 selectedConversationID: appState.activeConversation?.id,
                 nextOffset: sidebarNextOffset,
-                isLoading: sidebarRequest != nil,
+                isPresented: sidebarPresented,
+                isLoading: sidebarLoadingMore || (sidebarRequest != nil && sidebarRecents.isEmpty),
                 hasError: sidebarHistoryError,
                 onOpenRecent: { conversation in
                     leaveLinkedProject()
@@ -2009,12 +2038,80 @@ struct AppRootView: View {
         }
     }
 
-    private func refreshSidebarModeData(using configuration: GatewayConfiguration) async {
-        guard sidebarPresented, configuration == appState.gatewayConfiguration else { return }
+    private func applySidebarTitlePatch(id: String, name: String) {
+        if let index = sidebarRecents.firstIndex(where: { $0.id == id }) {
+            sidebarRecents[index].name = name
+        }
+        sidebarStore.updateName(id: id, name: name)
+        appState.updateConversationTitle(id: id, title: name)
+    }
+
+    private func upsertSidebarConversation(_ conversation: ConversationSelection) {
+        guard !conversation.isDraft,
+              conversation.id != appState.assistantConversation?.id,
+              conversation.taskID == nil,
+              conversation.agentSetupLanguage == nil else { return }
+        let nowISO = ISO8601DateFormatter().string(from: .now)
+        let title = conversation.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let index = sidebarRecents.firstIndex(where: { $0.id == conversation.id }) {
+            let existing = sidebarRecents.remove(at: index)
+            let updated = ConversationSummary(
+                customData: existing.customData,
+                key: existing.key,
+                agentId: conversation.agentId,
+                name: title.isEmpty ? existing.name : title,
+                status: existing.status,
+                updatedAt: nowISO,
+                messageCount: max(1, existing.messageCount),
+                projectId: conversation.projectId ?? existing.projectId,
+                transcriptId: conversation.transcriptId ?? existing.transcriptId,
+                sourceChannel: existing.sourceChannel,
+                activeSchedule: existing.activeSchedule,
+                unreadCount: existing.unreadCount,
+                lastSeq: existing.lastSeq,
+                hasActiveRun: existing.hasActiveRun,
+                lastMessagePreview: existing.lastMessagePreview
+            )
+            let insertAt = existing.status == "pinned" ? 0 : (sidebarRecents.firstIndex(where: { $0.status != "pinned" }) ?? sidebarRecents.count)
+            sidebarRecents.insert(updated, at: min(insertAt, sidebarRecents.count))
+        } else {
+            let summary = ConversationSummary(
+                key: conversation.id,
+                agentId: conversation.agentId,
+                name: title.isEmpty ? nil : title,
+                status: "active",
+                updatedAt: nowISO,
+                messageCount: 1,
+                projectId: conversation.projectId,
+                transcriptId: conversation.transcriptId,
+                hasActiveRun: true
+            )
+            let insertAt = sidebarRecents.firstIndex(where: { $0.status != "pinned" }) ?? sidebarRecents.count
+            sidebarRecents.insert(summary, at: min(insertAt, sidebarRecents.count))
+        }
+    }
+
+    private func scheduleSidebarRefresh(immediate: Bool) {
+        let configuration = appState.gatewayConfiguration
+        guard configuration.isUsableForNetwork else { return }
+        sidebarRefreshTask?.cancel()
+        sidebarRefreshTask = Task {
+            if !immediate {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            }
+            guard !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
+            await refreshSidebarModeData(using: configuration, allowBackground: true)
+        }
+    }
+
+    private func refreshSidebarModeData(using configuration: GatewayConfiguration, allowBackground: Bool = false) async {
+        guard (sidebarPresented || allowBackground), configuration == appState.gatewayConfiguration else { return }
         let gateway = GatewayClient(configuration: configuration)
         let assistantID = appState.assistantConversation?.id
         if sidebarStore.archivedOnly {
-            await sidebarStore.loadArchived(gateway: gateway, refresh: true, assistantID: assistantID)
+            if sidebarPresented {
+                await sidebarStore.loadArchived(gateway: gateway, refresh: true, assistantID: assistantID)
+            }
         } else if sidebarStore.groupBy == .projects {
             await sidebarStore.loadProjects(
                 gateway: gateway,
@@ -2024,26 +2121,29 @@ struct AppRootView: View {
             )
         } else {
             async let names: Void = sidebarStore.loadProjectNamesIfNeeded(gateway: gateway)
-            await loadSidebarHistory(refresh: true)
-            await names
+            async let history: Void = loadSidebarHistory(refresh: true, allowBackground: allowBackground)
+            _ = await (names, history)
         }
     }
 
-    private func loadSidebarHistory(refresh: Bool) async {
-        guard sidebarPresented, !Task.isCancelled, sidebarRequest == nil,
-              let offset = refresh ? 0 : sidebarNextOffset else { return }
+    private func loadSidebarHistory(refresh: Bool, allowBackground: Bool = false) async {
+        guard (sidebarPresented || allowBackground), !Task.isCancelled else { return }
+        if !refresh {
+            guard sidebarRequest == nil, let _ = sidebarNextOffset else { return }
+        }
+        guard let offset = refresh ? 0 : sidebarNextOffset else { return }
         let configuration = appState.gatewayConfiguration
+        let requestedAt = Date.now
         let request = UUID()
         sidebarRequest = request
+        sidebarLoadingMore = !refresh
         sidebarHistoryError = false
         let cursor = refresh ? nil : sidebarNextCursor
-        if refresh {
-            sidebarNextOffset = nil
-            sidebarNextCursor = nil
-        }
+        let activeFilter = sidebarStore.filter
         defer {
             if sidebarRequest == request {
                 sidebarRequest = nil
+                sidebarLoadingMore = false
             }
         }
         do {
@@ -2052,17 +2152,40 @@ struct AppRootView: View {
                 startOffset: offset,
                 cursor: cursor,
                 excluding: appState.assistantConversation?.id,
-                sidebarFilter: sidebarStore.filter
+                sidebarFilter: activeFilter
             )
-            guard !Task.isCancelled, sidebarRequest == request, configuration == appState.gatewayConfiguration else { return }
-            let retained = refresh ? [] : sidebarRecents
-            var seen = Set(retained.map(\.key))
-            sidebarRecents = retained + page.items.filter { seen.insert($0.key).inserted }
-            sidebarNextOffset = page.nextOffset
-            sidebarNextCursor = page.nextCursor
+            guard !Task.isCancelled, sidebarRequest == request, configuration == appState.gatewayConfiguration,
+                  sidebarStore.filter == activeFilter else { return }
+            let hadAdditionalPages = refresh && sidebarPresented && sidebarRecents.count > page.items.count
+            let merged: [ConversationSummary]
+            if refresh {
+                if hadAdditionalPages {
+                    var seen = Set(page.items.map(\.key))
+                    merged = page.items + sidebarRecents.filter { seen.insert($0.key).inserted }
+                } else {
+                    var seen = Set<String>()
+                    merged = page.items.filter { seen.insert($0.key).inserted }
+                }
+            } else {
+                var seen = Set(sidebarRecents.map(\.key))
+                merged = sidebarRecents + page.items.filter { seen.insert($0.key).inserted }
+            }
+            if merged != sidebarRecents {
+                sidebarRecents = merged
+            }
+            if !hadAdditionalPages {
+                sidebarNextOffset = page.nextOffset
+                sidebarNextCursor = page.nextCursor
+            }
+            if refresh, activeFilter == .all {
+                let scope = ComposerDraftStore.accountScope(configuration)
+                Task { await RecentConversationsStore.shared.write(Array(merged.prefix(20)), scope: scope, requestedAt: requestedAt) }
+            }
         } catch {
             guard !Task.isCancelled, sidebarRequest == request, configuration == appState.gatewayConfiguration else { return }
-            sidebarHistoryError = true
+            if !refresh || sidebarRecents.isEmpty {
+                sidebarHistoryError = true
+            }
         }
     }
 

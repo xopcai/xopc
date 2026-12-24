@@ -544,6 +544,7 @@ export function registerMcpProductTools(dispatcher: CapabilityDispatcher, delega
   registerBrowserTools(dispatcher, {
     getConfig: delegation.getConfig,
     getBrowserRuntime: delegation.getBrowserRuntime,
+    checkBrowserReadiness: delegation.checkBrowserReadiness,
     getActiveRunId: delegation.getActiveRunId,
   });
   registerCalendarTools(dispatcher, delegation.getCalendar);

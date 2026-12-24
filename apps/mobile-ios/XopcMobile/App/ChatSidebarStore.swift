@@ -274,6 +274,22 @@ extension ChatSidebarStore {
             }
         }
     }
+    func updateName(id: String, name: String) {
+        if let idx = pinnedSessions.firstIndex(where: { $0.id == id }) {
+            pinnedSessions[idx].name = name
+        }
+        if let idx = inboxSessions.firstIndex(where: { $0.id == id }) {
+            inboxSessions[idx].name = name
+        }
+        if let idx = archivedConversations.firstIndex(where: { $0.id == id }) {
+            archivedConversations[idx].name = name
+        }
+        for idx in projectGroups.indices {
+            if let sIdx = projectGroups[idx].sessions.firstIndex(where: { $0.id == id }) {
+                projectGroups[idx].sessions[sIdx].name = name
+            }
+        }
+    }
 }
 
 private extension ChatSidebarStore {
@@ -377,23 +393,6 @@ private extension ChatSidebarStore {
         }
         if let iIdx = inboxSessions.firstIndex(where: { $0.id == id }) {
             inboxSessions[iIdx].status = status
-        }
-    }
-
-    func updateName(id: String, name: String) {
-        if let idx = pinnedSessions.firstIndex(where: { $0.id == id }) {
-            pinnedSessions[idx].name = name
-        }
-        if let idx = inboxSessions.firstIndex(where: { $0.id == id }) {
-            inboxSessions[idx].name = name
-        }
-        if let idx = archivedConversations.firstIndex(where: { $0.id == id }) {
-            archivedConversations[idx].name = name
-        }
-        for idx in projectGroups.indices {
-            if let sIdx = projectGroups[idx].sessions.firstIndex(where: { $0.id == id }) {
-                projectGroups[idx].sessions[sIdx].name = name
-            }
         }
     }
 }

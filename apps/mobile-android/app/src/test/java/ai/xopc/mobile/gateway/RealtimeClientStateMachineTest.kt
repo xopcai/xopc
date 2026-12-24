@@ -1296,4 +1296,87 @@ class RealtimeClientStateMachineTest {
 
     job.cancel()
   }
+
+  @Test
+  fun replayBurstYieldsToSiblingCoroutinesOnSameDispatcher() = runTest {
+    val h = TestHarness(this)
+    var appliedCount = 0
+    val job = h.start(this, onTopicEventApplied = { _, _, _ ->
+      appliedCount++
+      true
+    })
+    runCurrent()
+
+    val socket = h.latestSocket()
+    socket.emitOpen()
+    socket.emitReady()
+    runCurrent()
+
+    // Queue a burst of replay frames (simulating long-background catch-up).
+    repeat(20) { index ->
+      socket.emitSessionInvalidation(index + 1L)
+    }
+
+    var siblingRanAtCount = -1
+    val sibling = launch(h.dispatcher) {
+      siblingRanAtCount = appliedCount
+    }
+
+    runCurrent()
+    assertEquals(20, appliedCount)
+    assertTrue(
+      "Sibling coroutine on the main dispatcher should run before the entire replay burst drains (ran at $siblingRanAtCount)",
+      siblingRanAtCount in 0 until 20,
+    )
+    sibling.cancel()
+    job.cancel()
+  }
+
+  @Test
+  fun notifyBackgroundDoesNotHoldClientMonitorWhileSendingPing() = runTest {
+    var heldLockDuringSend = false
+    lateinit var clientRef: RealtimeClient
+    val sockets = CopyOnWriteArrayList<FakeWebSocket>()
+    val dispatcher = StandardTestDispatcher(testScheduler)
+    val customClient = RealtimeClient(
+      hostGateway = FakeGatewayAdapter(),
+      webSocketFactory = WebSocket.Factory { request, listener ->
+        val delegate = FakeWebSocket(request, listener).also { sockets.add(it) }
+        object : WebSocket by delegate {
+          override fun send(text: String): Boolean {
+            if (text.contains("\"background\"") && Thread.holdsLock(clientRef)) {
+              heldLockDuringSend = true
+            }
+            return delegate.send(text)
+          }
+        }
+      },
+      identityPublicKeyDer = { "test-pub" },
+      signPayload = { "test-sig" },
+      ioDispatcher = dispatcher,
+      clockMs = { testScheduler.currentTime },
+      randomUnit = { 0.5 },
+      isAppForeground = { true },
+      cancelDeviceInvocations = {},
+    )
+    clientRef = customClient
+    val job = launch(dispatcher) {
+      customClient.run(
+        onState = {},
+        onInvalidation = {},
+        onRunEvent = { true },
+      )
+    }
+    runCurrent()
+
+    val socket = sockets.last()
+    socket.emitOpen()
+    socket.emitReady()
+    runCurrent()
+
+    customClient.notifyBackground()
+    assertFalse("notifyBackground must not hold RealtimeClient monitor during socket.send", heldLockDuringSend)
+
+    job.cancel()
+  }
 }

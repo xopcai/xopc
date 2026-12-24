@@ -46,52 +46,54 @@ export function AutomationSplitLayout({ children, language, busy }: {
   const label = language === 'zh' ? '调整任务列表宽度' : 'Resize task list';
 
   return (
-    <section
-      ref={layoutRef}
-      aria-busy={busy}
-      className="grid min-h-0 min-w-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-y-3 md:grid-cols-[minmax(0,min(var(--automation-list-width),60%))_0.75rem_minmax(0,1fr)] md:grid-rows-1 md:gap-y-0"
-      style={{ '--automation-list-width': `${width}px` } as CSSProperties}
-    >
-      {children[0]}
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label={label}
-        aria-valuemin={MIN_WIDTH}
-        aria-valuemax={MAX_WIDTH}
-        aria-valuenow={width}
-        tabIndex={0}
-        title={language === 'zh' ? '左右拖动调整宽度，双击恢复默认' : 'Drag to resize, double-click to reset'}
-        className="relative hidden touch-none select-none cursor-col-resize focus-visible:outline-accent md:block"
-        onPointerDown={event => {
-          if (event.button !== 0) return;
-          event.preventDefault();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          const actualWidth = event.currentTarget.previousElementSibling?.getBoundingClientRect().width ?? width;
-          dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: actualWidth };
-          setDragging(true);
-        }}
-        onPointerMove={event => {
-          const drag = dragRef.current;
-          if (drag?.pointerId !== event.pointerId) return;
-          setWidth(clampWidth(drag.startWidth + event.clientX - drag.startX));
-        }}
-        onPointerUp={event => {
-          if (dragRef.current?.pointerId !== event.pointerId) return;
-          dragRef.current = null;
-          setDragging(false);
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        }}
-        onPointerCancel={() => { dragRef.current = null; setDragging(false); }}
-        onLostPointerCapture={() => { dragRef.current = null; setDragging(false); }}
-        onDoubleClick={() => setWidth(DEFAULT_WIDTH)}
-        onKeyDown={event => {
-          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-          event.preventDefault();
-          setWidth(clampWidth(event.key === 'Home' ? MIN_WIDTH : event.key === 'End' ? MAX_WIDTH : width + (event.key === 'ArrowLeft' ? -16 : 16)));
-        }}
-      />
-      {children[1]}
-    </section>
+    <div className="@container/automation-split flex min-h-0 min-w-0 flex-1 flex-col">
+      <section
+        ref={layoutRef}
+        aria-busy={busy}
+        className="grid min-h-0 min-w-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-y-3 @[42rem]/automation-split:grid-cols-[minmax(0,min(var(--automation-list-width),60%,calc(100%_-_19rem)))_0.75rem_minmax(0,1fr)] @[42rem]/automation-split:grid-rows-1 @[42rem]/automation-split:gap-y-0"
+        style={{ '--automation-list-width': `${width}px` } as CSSProperties}
+      >
+        {children[0]}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={label}
+          aria-valuemin={MIN_WIDTH}
+          aria-valuemax={MAX_WIDTH}
+          aria-valuenow={width}
+          tabIndex={0}
+          title={language === 'zh' ? '左右拖动调整宽度，双击恢复默认' : 'Drag to resize, double-click to reset'}
+          className="relative hidden touch-none select-none cursor-col-resize focus-visible:outline-accent @[42rem]/automation-split:block"
+          onPointerDown={event => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            const actualWidth = event.currentTarget.previousElementSibling?.getBoundingClientRect().width ?? width;
+            dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: actualWidth };
+            setDragging(true);
+          }}
+          onPointerMove={event => {
+            const drag = dragRef.current;
+            if (drag?.pointerId !== event.pointerId) return;
+            setWidth(clampWidth(drag.startWidth + event.clientX - drag.startX));
+          }}
+          onPointerUp={event => {
+            if (dragRef.current?.pointerId !== event.pointerId) return;
+            dragRef.current = null;
+            setDragging(false);
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }}
+          onPointerCancel={() => { dragRef.current = null; setDragging(false); }}
+          onLostPointerCapture={() => { dragRef.current = null; setDragging(false); }}
+          onDoubleClick={() => setWidth(DEFAULT_WIDTH)}
+          onKeyDown={event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            setWidth(clampWidth(event.key === 'Home' ? MIN_WIDTH : event.key === 'End' ? MAX_WIDTH : width + (event.key === 'ArrowLeft' ? -16 : 16)));
+          }}
+        />
+        {children[1]}
+      </section>
+    </div>
   );
 }

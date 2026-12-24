@@ -46,6 +46,7 @@ struct RunStreamEvent: Equatable, Sendable {
     var mcpAppSurfaces: [ChatMcpAppSurface] = []
     var userMessage: RunStreamUserMessage?
     var section: String?
+    var sessionName: String?
 
     var isTerminal: Bool {
         name == "run_end" || name == "error"

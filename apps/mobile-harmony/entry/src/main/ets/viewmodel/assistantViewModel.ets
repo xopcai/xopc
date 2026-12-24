@@ -310,6 +310,13 @@ export class XopcAssistantViewModel {
       void this.refreshUnread(viewedAssistant, viewedSession);
       return;
     }
+    if (event.event === 'session.updated'
+      || event.event === 'session.created'
+      || event.event === 'session.deleted'
+      || event.event === 'project.updated') {
+      if (onSessionsRefreshNeeded) onSessionsRefreshNeeded();
+      return;
+    }
     const data = event.data as XopcSessionUnreadEventData | undefined;
     if (!data) return;
     if (event.event === 'run.started' || event.event === 'run.completed') {
@@ -335,6 +342,7 @@ export class XopcAssistantViewModel {
         }
         this.unreadByConversation = nextMap;
         this.recomputeConversationTotals();
+        if (onSessionsRefreshNeeded) onSessionsRefreshNeeded();
       }
       return;
     }
@@ -399,7 +407,9 @@ export class XopcAssistantViewModel {
       });
       this.conversationsActiveRunCount = runCount;
       this.unreadVersion++;
-      if (isIncoming && onSessionsRefreshNeeded) onSessionsRefreshNeeded();
+      if ((isIncoming || reason === 'deleted' || reason === 'archived' || reason === 'reset') && onSessionsRefreshNeeded) {
+        onSessionsRefreshNeeded();
+      }
 
       const sessionTarget = viewedSession();
       const viewingSession = !!cid && sessionTarget?.conversationId === cid;

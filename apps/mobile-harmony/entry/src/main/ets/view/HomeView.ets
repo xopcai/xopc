@@ -43,7 +43,7 @@ import { XopcSpacesHubView } from './SpacesHubView';
 import { XopcBottomTabEditorSheet } from './BottomTabEditorSheet';
 import { XopcCapabilitiesView } from './CapabilitiesView';
 import { XopcCapabilityPanelView } from './CapabilityPanelView';
-import { XopcAssistantRecord, XopcAssistantReadTarget } from '../model/assistant';
+import { XopcAssistantRecord, XopcAssistantReadTarget, XopcSessionUnreadEventData } from '../model/assistant';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcAssistantSettings } from './AssistantSettings';
 import { XopcAssistantOverview } from './AssistantOverview';
@@ -299,6 +299,7 @@ export struct XopcHomeView {
   private navigationRevision: number = 0;
   private readonly onMotionChange = (reduced: boolean): void => { layoutState.reduceMotion = reduced; };
   private attentionTimer: number = -1;
+  private sidebarRefreshTimer: number = -1;
   private stopSessionUnreadListener?: () => void;
   private sessionReadTarget?: XopcAssistantReadTarget;
 
@@ -728,11 +729,20 @@ export struct XopcHomeView {
         void this.refreshSpaces();
         return;
       }
+      if (event.event === 'session.updated') {
+        const data = event.data as XopcSessionUnreadEventData | undefined;
+        const id = (data?.conversationId ?? data?.key ?? '').trim();
+        const name = (data?.name ?? '').trim();
+        if (id && name) {
+          this.sidebarSessions.patchName(id, name);
+          this.sidebarDisplay.patchName(id, name);
+        }
+      }
       this.assistant.handleSessionsEvent(
         event,
         (): XopcAssistantReadTarget | undefined => this.disposed ? undefined : this.viewedAssistant,
         (): XopcAssistantReadTarget | undefined => this.disposed ? undefined : this.viewedSessionTarget(),
-        (): void => { void this.chatRepository.refreshRecent().catch((): void => {}); },
+        (): void => { this.scheduleSidebarRefresh(); },
       );
     });
     void this.sidebarDisplay.restorePreferences(this.gatewayId).then((): void => {
@@ -764,6 +774,8 @@ export struct XopcHomeView {
     layoutState.bottomChromeInset = 0;
     notificationNavigation.onTarget = undefined;
     clearInterval(this.attentionTimer);
+    clearTimeout(this.sidebarRefreshTimer);
+    this.sidebarRefreshTimer = -1;
     this.sidebarSessions.dispose();
     this.sidebarDisplay.dispose();
     try { accessibility.offAnimationReduceStateChange(this.onMotionChange); } catch (_) {}
@@ -822,6 +834,8 @@ export struct XopcHomeView {
   }
 
   private resetForGatewaySwitch(): void {
+    clearTimeout(this.sidebarRefreshTimer);
+    this.sidebarRefreshTimer = -1;
     this.unreadSwipeState.reset();
     this.navigationRevision++;
     this.tabNav.resetForGatewaySwitch();
@@ -1270,13 +1284,35 @@ export struct XopcHomeView {
     this.sidebarConnectionRevision = gatewaySession.connectionRevision();
   }
 
+  private scheduleSidebarRefresh(immediate: boolean = false): void {
+    if (this.disposed || !gatewaySession.currentProfile()) return;
+    clearTimeout(this.sidebarRefreshTimer);
+    const run = (): void => {
+      this.sidebarRefreshTimer = -1;
+      if (this.disposed || !gatewaySession.currentProfile()) return;
+      void this.loadSidebarRecents(false);
+      if (this.sidebarDisplay.groupBy === 'projects' && !this.sidebarDisplay.archivedOnly) {
+        void this.sidebarDisplay.loadProjects(
+          this.visibleConversationId,
+          this.currentAssistantConversationId(),
+          this.sidebarSessions.items,
+        );
+      }
+    };
+    if (immediate) {
+      run();
+      return;
+    }
+    this.sidebarRefreshTimer = setTimeout(run, 250);
+  }
+
   private async loadSidebarRecents(more: boolean = false): Promise<void> {
     if (this.disposed || !gatewaySession.currentProfile()) return;
     if (this.sidebarConnectionRevision !== gatewaySession.connectionRevision()) {
       this.resetSidebarSessions();
       more = false;
     }
-    if (this.sidebarSessions.loading || this.sidebarSessions.loadingMore) return;
+    if (more && (this.sidebarSessions.loading || this.sidebarSessions.loadingMore)) return;
     await this.sidebarSessions.load(more, false, this.currentAssistantConversationId());
   }
 

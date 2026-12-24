@@ -263,7 +263,7 @@ function AppShellContent() {
   // Library: notes/space) don't re-trigger the enter animation or unmount the shell outlet.
   const routeKey = pathname.split('/')[1] || 'root';
   const pageTransitionKey = resolvePageTransitionKey(routeKey);
-  const usesWorkbenchCanvas = routeKey === 'capabilities' || WORKBENCH_CANVAS_PATHS.has(pathname.replace(/\/+$/, '') || '/');
+  const usesWorkbenchCanvas = routeKey === 'capabilities' || routeKey === 'notes' || WORKBENCH_CANVAS_PATHS.has(pathname.replace(/\/+$/, '') || '/');
   /** Routes that scroll inside the page (not on this shell wrapper). */
   const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'assistant' || routeKey === 'automations' || routeKey === 'calendar' || routeKey === 'tasks' || routeKey === 'user-model' || routeKey === 'debug' || pathname.startsWith('/projects/');
   const reservePageScrollGutters = !isSettingsRoute && (!routeUsesInternalScroll || usesWorkbenchCanvas);

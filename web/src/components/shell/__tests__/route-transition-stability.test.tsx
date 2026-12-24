@@ -217,6 +217,7 @@ describe('AppShell hub route transition stability', () => {
       const mainWrapper = container.querySelector('#app-main-content > div');
       expect(container.querySelector('[data-testid="primary-header"] h1')?.textContent).toBe('Notes');
       expect(container.textContent).toContain('Notes view');
+      expect(container.querySelector('#app-main-content')?.parentElement?.className).toContain('bg-surface-base');
 
       await act(async () => {
         await router.navigate('/space');

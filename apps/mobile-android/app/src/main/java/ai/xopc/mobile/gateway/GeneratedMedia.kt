@@ -88,12 +88,14 @@ class GeneratedMediaAccess internal constructor(private val gateway: GatewaySess
       parseItem(response, item.kind)
     }
 
-  private fun request(scope: GeneratedMediaScope, path: String, method: String = "GET", body: String = "") =
-    synchronized(gateway) {
-      val profile = gateway.currentProfile()
-      check(profile?.gatewayId == scope.gatewayId && profile.deviceId == scope.deviceId)
-      gateway.request(path, method, body)
-    }
+  private fun request(scope: GeneratedMediaScope, path: String, method: String = "GET", body: String = ""): String {
+    val profile = gateway.currentProfile()
+    check(profile?.gatewayId == scope.gatewayId && profile.deviceId == scope.deviceId) { "GATEWAY_CHANGED" }
+    val response = gateway.request(path, method, body, expectedGatewayId = scope.gatewayId)
+    val after = gateway.currentProfile()
+    check(after?.gatewayId == scope.gatewayId && after.deviceId == scope.deviceId) { "GATEWAY_CHANGED" }
+    return response
+  }
 
   internal suspend fun playbackUrl(kind: GeneratedMediaKind, conversationId: String, id: String,
     gatewayId: String? = null): String = runInterruptible(Dispatchers.IO) {

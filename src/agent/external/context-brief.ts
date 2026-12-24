@@ -168,7 +168,7 @@ export function buildExternalWarmContextBrief(params: {
       );
       if (browserEnabled) {
         lines.push(
-          '- Web Browsing (浏览器): use `xopc_browser_read({})` for a snapshot of the current tab and `xopc_browser_act({code})` for Playwright scripts. For login, CAPTCHA, MFA or payment, request user takeover with `await user.takeover({category, reason})`. Never bypass these checks.',
+          '- Web Browsing (浏览器): use `xopc_browser_read({})` for a snapshot of the current tab and `xopc_browser_act({code, idempotencyKey})` for Playwright scripts (pass a fresh unique `idempotencyKey` per distinct action). For login, CAPTCHA, MFA or payment, request user takeover with `await user.takeover({category, reason})`. Never bypass these checks.',
         );
       }
       lines.push(

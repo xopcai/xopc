@@ -11,6 +11,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.trySendBlocking
@@ -25,6 +26,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -361,6 +363,10 @@ internal class RealtimeClient internal constructor(
   private val unreadAndRunStatusEvents = setOf(
     "session.unread.updated",
     "session.schedule.updated",
+    "session.updated",
+    "session.created",
+    "session.deleted",
+    "project.updated",
     "run.started",
     "run.completed",
   )
@@ -452,13 +458,16 @@ internal class RealtimeClient internal constructor(
     signals.trySend(RealtimeSignal.Wakeup(reason))
   }
 
-  @Synchronized
   fun notifyBackground() {
-    appForeground = false
-    pendingProbe?.complete(ProbeOutcome.CANCELLED)
-    pendingProbe = null
-    logInfo("background phase=${transportSnapshot.phase} socketOpen=${readySocket != null}")
-    readySocket?.let { sendPing(it, false) }
+    val (probe, socket) = synchronized(this) {
+      appForeground = false
+      val pending = pendingProbe
+      pendingProbe = null
+      pending to readySocket
+    }
+    probe?.complete(ProbeOutcome.CANCELLED)
+    logInfo("background phase=${transportSnapshot.phase} socketOpen=${socket != null}")
+    socket?.let { sendPing(it, false) }
   }
 
   @Synchronized
@@ -1413,6 +1422,8 @@ internal class RealtimeClient internal constructor(
                 notifySubscriptions()
               }
             }
+            // Yield between frames so replay bursts after long background never starve UI rendering or input.
+            yield()
           }
         }
 
@@ -1546,17 +1557,23 @@ internal class RealtimeClient internal constructor(
     } finally {
       cancelDeviceInvocations()
       claim = null
-      synchronized(this) {
+      val probe = synchronized(this) {
         if (readySocket === socket) readySocket = null
-        pendingProbe?.complete(ProbeOutcome.FAILED)
+        val pending = pendingProbe
         pendingProbe = null
+        pending
       }
+      probe?.complete(ProbeOutcome.FAILED)
       if (established) {
         cursorRegistry.markDisconnected(hasCachedData)
         notifySubscriptions()
       }
       events.cancel()
-      if (established) socket.close(1000, "Closing") else socket.cancel()
+      withContext(NonCancellable + ioDispatcher) {
+        runCatching {
+          if (established) socket.close(1000, "Closing") else socket.cancel()
+        }
+      }
     }
   }
 
@@ -1753,25 +1770,27 @@ internal class RealtimeClient internal constructor(
   private var environmentSequence = 0L
   private var acknowledgedSequence = 0L
 
-  @Synchronized
   private fun sendPing(socket: WebSocket, foreground: Boolean): Boolean {
-    if (socket !== readySocket) return false
-    val active = foreground && appForeground
-    val payload = JSONObject().put("availability", if (active) "foreground" else "background")
-    if (active) {
-      val settings = java.util.TimeZone.getDefault().id to java.util.Locale.getDefault().toLanguageTag()
-      if (settings != environment) {
-        environment = settings
-        environmentSequence++
+    val frameText = synchronized(this) {
+      if (socket !== readySocket) return false
+      val active = foreground && appForeground
+      val payload = JSONObject().put("availability", if (active) "foreground" else "background")
+      if (active) {
+        val settings = java.util.TimeZone.getDefault().id to java.util.Locale.getDefault().toLanguageTag()
+        if (settings != environment) {
+          environment = settings
+          environmentSequence++
+        }
+        if (acknowledgedSequence != environmentSequence) {
+          payload.put("environment", JSONObject()
+            .put("sequence", environmentSequence)
+            .put("timezone", settings.first)
+            .put("locale", settings.second))
+        }
       }
-      if (acknowledgedSequence != environmentSequence) {
-        payload.put("environment", JSONObject()
-          .put("sequence", environmentSequence)
-          .put("timezone", settings.first)
-          .put("locale", settings.second))
-      }
+      frame("realtime.ping", payload)
     }
-    return socket.send(frame("realtime.ping", payload))
+    return socket.send(frameText)
   }
 
   private fun endpointHello(

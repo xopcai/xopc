@@ -5,6 +5,7 @@ import {
   checkBrowserReadiness,
   findDesktopManagedBrowserEndpoint,
   type BrowserNotReadyError,
+  type BrowserPreferredTarget,
 } from '../../../browser/index.js';
 import type { BrowserVaultService } from '../../../browser/vault/browser-vault.js';
 import type { Config } from '../../../config/schema.js';
@@ -99,6 +100,28 @@ export class BrowserRuntimeHost {
       log.warn({ err: e }, 'browserReadiness probe failed');
       return null;
     }
+  }
+
+  async checkReadinessForTarget(
+    preferredTarget?: BrowserPreferredTarget,
+    conversationId?: string,
+  ): Promise<BrowserNotReadyError | null> {
+    const chosen = preferredTarget && preferredTarget !== 'auto' ? preferredTarget : 'auto';
+    if (chosen === 'builtin') {
+      const cfg = this.deps.getConfig?.();
+      return checkBrowserReadiness(cfg ? { ...cfg, browser: this.builtinConfig(cfg) } : cfg, {
+        desktopManagedConnected: Boolean(this.desktopManagedBrowserEndpointId()),
+        checkExtensionInstall: false,
+      });
+    }
+    if (chosen === 'chrome' || this.hasExplicitExtensionBinding(conversationId)) {
+      const cfg = this.deps.getConfig?.();
+      return checkBrowserReadiness(
+        cfg ? { ...cfg, browser: { ...cfg.browser, driver: { kind: 'extension' } } } : cfg,
+        { extensionConnected: this.hasBrowserEndpoint(), checkExtensionInstall: false },
+      );
+    }
+    return this.checkReadinessCached();
   }
 
   invalidateReadinessCache(): void {

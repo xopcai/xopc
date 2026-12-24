@@ -46,21 +46,26 @@ private val HAPPY_EYEBALLS_EXECUTOR: ExecutorService = ThreadPoolExecutor(
   Thread(runnable, "xopc-happy-eyeballs").apply { isDaemon = true }
 }.apply { allowCoreThreadTimeOut(true) }
 
-// Owned by the session lock. Never hold that lock across network I/O.
+// Uses its own lightweight monitor so network-change invalidation on the main thread
+// never contends with session-level locks held during disk/Keystore operations.
 internal class RouteEvaluationGate {
   private var active: Any? = null
 
+  @Synchronized
   fun begin(recovering: Boolean): Any? {
     if (!recovering && active != null) return null
     return Any().also { active = it }
   }
 
+  @Synchronized
   fun isCurrent(ticket: Any): Boolean = ticket === active
 
+  @Synchronized
   fun finish(ticket: Any) {
     if (isCurrent(ticket)) active = null
   }
 
+  @Synchronized
   fun invalidate() { active = null }
 }
 
@@ -234,7 +239,6 @@ class GatewaySession internal constructor(
 
   internal fun nowMs(): Long = (System.currentTimeMillis() + clockOffsetMs).coerceAtLeast(0L)
 
-  @Synchronized
   fun updateNetworkEnvironment(environment: NetworkEnvironment) {
     routeEvaluations.invalidate()
     networkEnvironment = environment

@@ -113,6 +113,20 @@ export class XopcSessionsViewModel {
     this.error = '';
   }
 
+  patchName(id: string, name: string): void {
+    const trimmed = name.trim();
+    if (!id || !trimmed) return;
+    let changed = false;
+    const next = this.items.map((item: XopcSessionItem): XopcSessionItem => {
+      if (item.key !== id || item.name === trimmed) return item;
+      changed = true;
+      return this.copyWithName(item, trimmed);
+    });
+    if (changed) {
+      this.items = next;
+    }
+  }
+
   setSearch(text: string): void {
     if (this.busy) return;
     clearTimeout(this.searchTimer); this.generation++;
@@ -126,7 +140,8 @@ export class XopcSessionsViewModel {
     const generation = ++this.generation;
     const offset = more ? this.offset : 0;
     const cursor = more ? this.cursor : undefined;
-    this.loading = !more; this.loadingMore = more; this.error = '';
+    const silent = !more && this.sidebar && this.items.length > 0 && !userRefresh;
+    this.loading = !more && !silent; this.loadingMore = more; this.error = '';
     this.refreshing = !more && userRefresh;
     try {
       if (this.sidebar && this.sidebarFilter === 'all' && !this.hasSnapshot) {
@@ -185,7 +200,7 @@ export class XopcSessionsViewModel {
       this.hasSnapshot = true;
       // Selected rows outside the first page must survive a refresh after a partial batch failure.
     } catch (error) {
-      if (generation === this.generation && this.current()) this.error = (error as Error).message;
+      if (generation === this.generation && this.current() && !silent) this.error = (error as Error).message;
     } finally {
       if (generation === this.generation) { this.loading = false; this.loadingMore = false; this.refreshing = false; }
     }
