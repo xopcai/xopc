@@ -203,10 +203,18 @@ extension AssistantView {
     }
 
     private func mergeSavedDraft(_ input: SavedComposerDraft, into saved: inout SavedComposerDraft) {
-        if saved.text.isEmpty { saved.text = input.text }
-        if saved.attachments.isEmpty { saved.attachments = input.attachments }
-        if saved.references.isEmpty { saved.references = input.references }
-        if saved.replyTo == nil { saved.replyTo = input.replyTo }
+        if saved.text.isEmpty {
+            saved.text = input.text
+        }
+        if saved.attachments.isEmpty {
+            saved.attachments = input.attachments
+        }
+        if saved.references.isEmpty {
+            saved.references = input.references
+        }
+        if saved.replyTo == nil {
+            saved.replyTo = input.replyTo
+        }
     }
 
     private func restoreDraft(_ input: SavedComposerDraft, scope: String, voice: MessageAttachment?) {
@@ -225,10 +233,18 @@ extension AssistantView {
             }
             return
         }
-        if draft.isEmpty { draft = input.text }
-        if attachments.isEmpty { attachments = input.attachments }
-        if references.isEmpty { references = input.references }
-        if replyTo == nil { replyTo = input.replyTo }
+        if draft.isEmpty {
+            draft = input.text
+        }
+        if attachments.isEmpty {
+            attachments = input.attachments
+        }
+        if references.isEmpty {
+            references = input.references
+        }
+        if replyTo == nil {
+            replyTo = input.replyTo
+        }
         saveComposerDraft()
     }
 }

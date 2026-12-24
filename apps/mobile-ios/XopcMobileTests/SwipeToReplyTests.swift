@@ -22,17 +22,17 @@ struct SwipeToReplyTests {
         #expect(SwipeToReplyGeometry.visualOffset(forTranslationX: 0) == 0)
 
         let midOffset = SwipeToReplyGeometry.visualOffset(forTranslationX: -20)
-        #expect(abs(midOffset - (-17.0)) < 0.0001)
+        #expect(abs(midOffset - -17.0) < 0.0001)
 
         let atThreshold = SwipeToReplyGeometry.visualOffset(forTranslationX: -56)
-        #expect(abs(atThreshold - (-47.6)) < 0.0001)
+        #expect(abs(atThreshold - -47.6) < 0.0001)
 
         let postThreshold = SwipeToReplyGeometry.visualOffset(forTranslationX: -100)
         let expectedPost = -(47.6 + (100.0 - 56.0) * 0.22)
         #expect(abs(postThreshold - expectedPost) < 0.0001)
 
         let capped = SwipeToReplyGeometry.visualOffset(forTranslationX: -400)
-        #expect(abs(capped - (-74.0)) < 0.0001)
+        #expect(abs(capped - -74.0) < 0.0001)
     }
 
     @Test func reduceMotionScalesTravelWhilePreservingProgress() {

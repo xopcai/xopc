@@ -229,6 +229,7 @@ struct GatewayStub: GatewayServing {
     }
 
     func respondToClarification(_: ClarificationRequest, command _: ClarificationResponseCommand) async throws {}
+    // swiftlint:disable:next function_parameter_count
     func sendMessage(
         _: String,
         attachments _: [MessageAttachment],

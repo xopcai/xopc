@@ -26,10 +26,7 @@ extension DeviceEndpointHost {
 
     private func resolveRealtimeClientForAttempt() async -> GatewayClient {
         let baseClient = client
-        guard let profileID = baseClient.configuration.localIdentity else {
-            return baseClient
-        }
-        guard let winningURL = await GatewayPairingService.shared.resolveFastestRealtimeOrigin(
+        guard let profileID = baseClient.configuration.localIdentity, let winningURL = await GatewayPairingService.shared.resolveFastestRealtimeOrigin(
             profileID: profileID,
             currentToken: baseClient.configuration.token,
             currentBaseURL: baseClient.configuration.baseURL
