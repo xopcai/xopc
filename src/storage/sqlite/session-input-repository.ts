@@ -323,7 +323,9 @@ export const INTERRUPTED_INPUT_BLOCKER_SQL = `blocker.kind = 'message' AND block
   )`;
 
 export function claimNextSessionInput(
-  conversationId: string, runId: string, expectedInputId?: string,
+  conversationId: string,
+  runId: string | ((input: SessionInput) => string),
+  expectedInputId?: string,
 ): SessionInput | undefined {
   return runSqliteWriteTransaction((db) => {
     const preparation = db.prepare('SELECT state FROM session_preparations WHERE conversation_id=?').get(conversationId) as { state: string } | undefined;
@@ -381,11 +383,12 @@ export function claimNextSessionInput(
         AND session_inputs.id != json_extract(wait.data_json, '$.originInputId') LIMIT 1
       ), payload_json) WHERE id = ?`).run(readCurrentTranscriptId(db, conversationId), row.id);
     }
+    const resolvedRunId = typeof runId === 'function' ? runId(mapInput(row)) : runId;
     db.prepare(`UPDATE session_inputs SET status = 'running', run_id = ?, version = version + 1,
-      updated_at_ms = ? WHERE id = ?`).run(runId, now, row.id);
+      updated_at_ms = ? WHERE id = ?`).run(resolvedRunId, now, row.id);
     db.prepare(`UPDATE session_input_runtime SET active_run_id = ?, active_input_id = ?, owner_boot_id = ?,
       revision = revision + 1, updated_at_ms = ? WHERE conversation_id = ?`)
-      .run(runId, row.id, getGatewayBootId(), now, conversationId);
+      .run(resolvedRunId, row.id, getGatewayBootId(), now, conversationId);
     db.prepare('UPDATE session_input_control SET permitted_input_id = NULL WHERE conversation_id = ?').run(conversationId);
     const claimed = mapInput(db.prepare(`${SELECT_INPUTS} WHERE id = ?`).get(row.id) as InputRow);
     // Coalesce only contiguous, compatible conversational text. Original inputs remain durable.
@@ -403,7 +406,7 @@ export function claimNextSessionInput(
         const nextPayload = JSON.parse(next.payload_json ?? '{}') as SessionInputPayload | undefined;
         if (claimed.payload?.connectionBarrier && nextPayload?.waitId && nextPayload.waitId !== claimed.payload.waitId) break;
         db.prepare(`UPDATE session_inputs SET status = 'injecting', effective_delivery = 'steer', target_run_id = ?,
-          payload_json = ?, version = version + 1, updated_at_ms = ? WHERE id = ?`).run(runId,
+          payload_json = ?, version = version + 1, updated_at_ms = ? WHERE id = ?`).run(resolvedRunId,
             claimed.payload?.connectionBarrier ? JSON.stringify(claimed.payload) : next.payload_json, now, next.id);
         claimed.content += `\n\n${next.content}`;
       }

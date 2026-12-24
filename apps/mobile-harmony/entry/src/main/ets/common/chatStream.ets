@@ -6,6 +6,7 @@ import { chatA2uiUpdate, mergeChatA2uiUpdates } from './chatA2ui';
 /** Compact events reuse the existing run topic, replay cursor and lifecycle. */
 export function reduceChatStream(previous: XopcChatRow | undefined, event: string, payload: XopcStreamPayload, runId: string): XopcChatRow {
   const row: XopcChatRow = previous ? { id: previous.id, role: previous.role, text: previous.text,
+    transcriptEntryId: previous.transcriptEntryId,
     a2uiUpdates: previous.a2uiUpdates,
     timestampMs: previous.timestampMs,
     refs: previous.refs, outcome: previous.outcome, turnId: previous.turnId, live: previous.live,
@@ -46,15 +47,19 @@ export function reduceChatStream(previous: XopcChatRow | undefined, event: strin
       target.conversationSurface = true;
     }
     target.text += payload.delta || '';
-  } else if (event === 'assistant_message_end' && (payload.presentation === 'answer' || payload.presentation === 'narration')) {
-    blocks.forEach((block: XopcChatBlock): void => {
-      if (block.kind === 'text' && (!payload.messageId || block.segmentId === payload.messageId)) {
-        block.presentation = payload.presentation === 'narration' ? 'narration' : 'answer';
-        if (block.presentation === 'narration' && !block.conversationSurface) {
-          block.text = block.text.replace(/\s+/g, ' ').trim().slice(0, 160);
+  } else if (event === 'assistant_message_end') {
+    const entryId = typeof payload.transcriptEntryId === 'string' ? payload.transcriptEntryId.trim() : '';
+    if (entryId) row.transcriptEntryId = entryId;
+    if (payload.presentation === 'answer' || payload.presentation === 'narration') {
+      blocks.forEach((block: XopcChatBlock): void => {
+        if (block.kind === 'text' && (!payload.messageId || block.segmentId === payload.messageId)) {
+          block.presentation = payload.presentation === 'narration' ? 'narration' : 'answer';
+          if (block.presentation === 'narration' && !block.conversationSurface) {
+            block.text = block.text.replace(/\s+/g, ' ').trim().slice(0, 160);
+          }
         }
-      }
-    });
+      });
+    }
   } else if (event === 'ui_surface') {
     const update = chatA2uiUpdate(payload);
     if (update) row.a2uiUpdates = mergeChatA2uiUpdates(row.a2uiUpdates, [update]);

@@ -212,8 +212,9 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
   val hasPayload = composerValue.text.isNotBlank() || connection.draftRefs.isNotEmpty() ||
     connection.draftAttachments.isNotEmpty()
   val expandedComposer = (composerFocused && WindowInsets.isImeVisible && !showVoicePad) ||
+    (composerFocused && connection.draftReplyTo != null && !showVoicePad) ||
     composerValue.text.isNotEmpty() || connection.draftRefs.isNotEmpty() || connection.draftAttachments.isNotEmpty()
-  val showRootVoiceToggle = showVoicePad || !hasPayload
+  val showRootVoiceToggle = showVoicePad || !hasPayload || expandedComposer
   val voiceToggleDisabled = voiceBusy || voicePhase != "idle"
   val lifecycleOwner = LocalLifecycleOwner.current
   var foreground by remember(lifecycleOwner) {
@@ -306,8 +307,8 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
         ?: connection.agents.firstOrNull { it.id == activeAgentId }?.let { agentDisplayName(it) }
       AnimatedVisibility(
         visible = activeReply != null,
-        enter = xopcExpandPanelEnter(replyMotionAllowed, Alignment.Top),
-        exit = xopcExpandPanelExit(replyMotionAllowed, Alignment.Top),
+        enter = xopcExpandPanelEnter(replyMotionAllowed, Alignment.Bottom),
+        exit = xopcExpandPanelExit(replyMotionAllowed, Alignment.Bottom),
         label = "composer-reply-bar",
       ) {
         val shownReply = activeReply ?: lastReply
@@ -483,53 +484,42 @@ internal fun VoiceInputToggle(active: Boolean, disabled: Boolean, onClick: () ->
 }
 
 @Composable
-internal fun AssistantActionPanel(canRecord: Boolean, canReference: Boolean, onOpenReference: (String) -> Unit,
-  canPick: Boolean, onPick: (String) -> Unit, onVoiceAction: () -> Unit,
+internal fun AssistantActionPanel(canReference: Boolean, onOpenReference: (String) -> Unit,
+  canPick: Boolean, onPick: (String) -> Unit,
   canSwitchAgent: Boolean, onOpenAgentPicker: () -> Unit,
   showsSchedule: Boolean = false, onOpenSchedule: () -> Unit = {},
   showsSideChat: Boolean = false, onOpenSideChat: () -> Unit = {},
   showsVoiceCall: Boolean = false, canStartVoiceCall: Boolean = false, onStartVoiceCall: () -> Unit = {}) {
-  val actionRows = listOf(
-    listOf(
-      Triple(R.string.assistant_action_photos, R.drawable.action_photo, "photos"),
-      Triple(R.string.assistant_action_camera, R.drawable.action_camera, "camera"),
-      Triple(R.string.assistant_action_local_files, R.drawable.action_folder, "local-files"),
-      Triple(R.string.assistant_action_voice, R.drawable.action_microphone, "voice"),
-    ),
-    listOfNotNull(
-      Triple(R.string.assistant_action_reference_note, R.drawable.tab_notes, "reference-note"),
-      Triple(R.string.assistant_action_reference_task, R.drawable.tab_progress, "reference-task"),
-      Triple(R.string.assistant_action_reference_file, R.drawable.action_folder, "reference-file"),
-      Triple(R.string.assistant_action_switch_agent, R.drawable.tab_assistant, "switch-agent").takeIf { canSwitchAgent },
-    ),
-    listOfNotNull(
-      Triple(R.string.assistant_action_voice_natural, R.drawable.action_call, "voice-call").takeIf { showsVoiceCall },
-      Triple(R.string.chat_schedule_action_label, R.drawable.action_clock, "chat-schedule").takeIf { showsSchedule },
-      Triple(R.string.side_chat_title, R.drawable.chat_dock_conversations, "side-chat").takeIf { showsSideChat },
-    ),
-  )
+  val actionRows = listOfNotNull(
+    Triple(R.string.assistant_action_photos, R.drawable.action_photo, "photos"),
+    Triple(R.string.assistant_action_camera, R.drawable.action_camera, "camera"),
+    Triple(R.string.assistant_action_local_files, R.drawable.action_folder, "local-files"),
+    Triple(R.string.assistant_action_reference, R.drawable.action_link, "reference"),
+    Triple(R.string.assistant_action_switch_agent, R.drawable.tab_assistant, "switch-agent").takeIf { canSwitchAgent },
+    Triple(R.string.assistant_action_voice_natural, R.drawable.action_call, "voice-call").takeIf { showsVoiceCall },
+    Triple(R.string.chat_schedule_action_label, R.drawable.action_clock, "chat-schedule").takeIf { showsSchedule },
+    Triple(R.string.side_chat_title, R.drawable.chat_dock_conversations, "side-chat").takeIf { showsSideChat },
+  ).chunked(4)
   Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp).padding(top = 2.dp, bottom = 10.dp)
     .testTag("assistant-action-panel"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    actionRows.filter { it.isNotEmpty() }.forEach { row ->
+    actionRows.forEach { row ->
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         row.forEach { (label, icon, id) ->
           val enabled = when (id) {
-            "voice" -> canRecord
             "chat-schedule" -> showsSchedule
             "side-chat" -> showsSideChat
             "switch-agent" -> canSwitchAgent
             "voice-call" -> canStartVoiceCall
-            "reference-note", "reference-task" -> canReference
+            "reference" -> canReference
             else -> canPick
           }
           TextButton(onClick = {
-            when {
-              id == "voice" -> onVoiceAction()
-              id == "chat-schedule" -> onOpenSchedule()
-              id == "side-chat" -> onOpenSideChat()
-              id == "switch-agent" -> onOpenAgentPicker()
-              id == "voice-call" -> onStartVoiceCall()
-              id.startsWith("reference-") -> onOpenReference(id.removePrefix("reference-"))
+            when (id) {
+              "chat-schedule" -> onOpenSchedule()
+              "side-chat" -> onOpenSideChat()
+              "switch-agent" -> onOpenAgentPicker()
+              "voice-call" -> onStartVoiceCall()
+              "reference" -> onOpenReference("note")
               else -> onPick(id)
             }
           }, enabled = enabled, modifier = Modifier.weight(1f).height(84.dp).testTag("assistant-action-$id"),

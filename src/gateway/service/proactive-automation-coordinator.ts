@@ -238,7 +238,15 @@ export class GatewayProactiveAutomationCoordinator {
         ...(agentService.turnDispatcher ? {
           turnDispatcher: {
             processDirect: (message, conversationId, origin, _attachments, thinking, options) =>
-              agentService.turnDispatcher.processDirect(message, conversationId, origin, undefined, thinking, options),
+              this.deps.agentRunner.runAutomationTurn({
+                message,
+                conversationId,
+                origin,
+                thinking,
+                signal: options?.signal,
+                runId: options?.runId,
+                deadlineAtMs: options?.deadlineAtMs,
+              }),
           },
         } : {}),
         getModelForSession: (conversationId) => agentService.getModelForSession(conversationId),

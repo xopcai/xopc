@@ -57,6 +57,8 @@ struct MessageBubble: View {
     @State private var isActionsPresented = false
     @State private var isDetailPresented = false
     @State private var isSelectingText = false
+    @State private var selectionSnapshotText = ""
+    @State private var selectionSnapshotParts: [MarkdownPart] = []
     @State private var isSavingNote = false
     @State private var isSaveFeedbackPresented = false
     @State private var saveFeedback = ""
@@ -129,7 +131,7 @@ struct MessageBubble: View {
                 }
             }
             .environment(\.chatTextSelectionEnabled, false)
-            .modifier(MessageContextMenu(enabled: hasMessageActions && !isSelectingText, onOpen: { isActionsPresented = true }) {
+            .modifier(MessageContextMenu(enabled: hasMessageActions, onOpen: { isActionsPresented = true }) {
                 messageMenuActions
             })
         }
@@ -169,12 +171,22 @@ struct MessageBubble: View {
                 peakStreamingBubbleWidth = 0
             }
         }
+        .sheet(isPresented: $isSelectingText) {
+            ChatTextSelectionSheet(
+                sourceText: selectionSnapshotText,
+                markdownParts: selectionSnapshotParts,
+                onAskInSideChat: message.role == "assistant" ? onAskInSideChat : nil,
+                onCopied: { copyHapticCount += 1 },
+                onDismiss: { isSelectingText = false }
+            )
+        }
         .sheet(isPresented: $isDetailPresented) {
             MessageDetailView(
                 message: message,
                 configuration: configuration,
                 conversationID: conversationID,
-                assistantState: assistantState
+                assistantState: assistantState,
+                onAskInSideChat: message.role == "assistant" ? onAskInSideChat : nil
             )
             .environment(\.openURL, OpenURLAction { url in
                 if ChatMessageLink.resolve(url.absoluteString) != nil {
@@ -256,8 +268,16 @@ struct MessageBubble: View {
     }
 
     private var hasMessageActions: Bool {
-        (message.role == "assistant" && (!message.isPending || (canStopRun && onStopRun != nil)))
+        (message.role == "assistant" && (!message.isPending || !message.text.isEmpty || (canStopRun && onStopRun != nil)))
             || (message.role == "user" && (!message.text.isEmpty || (onReply != nil && message.canQuote)))
+    }
+
+    private func presentTextSelection() {
+        let snapshot = message.role == "assistant" ? (displayedAssistantText ?? message.text) : message.text
+        guard !snapshot.isEmpty else { return }
+        selectionSnapshotText = snapshot
+        selectionSnapshotParts = snapshot == message.text ? message.markdownParts : []
+        isSelectingText = true
     }
 
     @ViewBuilder
@@ -273,7 +293,17 @@ struct MessageBubble: View {
                 .disabled(isStoppingRun)
                 .accessibilityIdentifier("chat-stop-run-\(message.id)")
             }
-            if !message.isPending {
+            if message.isPending {
+                if !message.text.isEmpty {
+                    Button("复制", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = displayedAssistantText ?? message.text
+                        copyHapticCount += 1
+                    }
+                    .accessibilityIdentifier("chat-copy-\(message.id)")
+                    Button("选择文本", systemImage: "text.cursor") { presentTextSelection() }
+                        .accessibilityIdentifier("chat-select-text-\(message.id)")
+                }
+            } else {
                 if let onReply, message.canQuote {
                     Button(AppLocalization.string("引用回复", locale: locale), systemImage: "arrowshape.turn.up.left") {
                         onReply(message)
@@ -296,6 +326,8 @@ struct MessageBubble: View {
                     copyHapticCount += 1
                 }
                 .accessibilityIdentifier("chat-user-copy-\(message.id)")
+                Button("选择文本", systemImage: "text.cursor") { presentTextSelection() }
+                    .accessibilityIdentifier("chat-user-select-text-\(message.id)")
                 if message.attachments.isEmpty, message.references.isEmpty {
                     Button("再次编辑", systemImage: "pencil") { onReuseUserText(message.text) }
                         .accessibilityIdentifier("chat-user-reuse-\(message.id)")
@@ -461,7 +493,7 @@ struct MessageBubble: View {
                 copyHapticCount += 1
             }
             .accessibilityIdentifier("chat-copy-\(message.id)")
-            Button("选择文本", systemImage: "text.cursor") { isSelectingText = true }
+            Button("选择文本", systemImage: "text.cursor") { presentTextSelection() }
                 .accessibilityIdentifier("chat-select-text-\(message.id)")
             if let onAskInSideChat {
                 Button(
@@ -498,6 +530,7 @@ struct MessageBubble: View {
         if !codeBlocks.isEmpty {
             Button("复制代码", systemImage: "chevron.left.forwardslash.chevron.right") {
                 UIPasteboard.general.string = codeBlocks
+                copyHapticCount += 1
             }
         }
     }
@@ -505,9 +538,7 @@ struct MessageBubble: View {
     @ViewBuilder
     private var messageText: some View {
         if !message.text.isEmpty {
-            if isSelectingText {
-                ChatSelectableText(message: message, onAskInSideChat: onAskInSideChat) { isSelectingText = false }
-            } else if showsPreview {
+            if showsPreview {
                 Button {
                     isDetailPresented = true
                 } label: {

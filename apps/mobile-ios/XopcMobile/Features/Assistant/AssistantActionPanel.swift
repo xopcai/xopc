@@ -221,11 +221,10 @@ struct AssistantConnectionCard: View {
 }
 
 enum AssistantAction: String, CaseIterable, Identifiable {
-    case photo, camera, localFile, voice
-    case noteReference, taskReference, fileReference
-    case chatSchedule = "chat-schedule"
+    case photo, camera, localFile, reference
     case switchAgent = "switch-agent"
     case voiceCall = "voice-call"
+    case chatSchedule = "chat-schedule"
     case sideChat = "side-chat"
 
     var id: String {
@@ -236,11 +235,8 @@ enum AssistantAction: String, CaseIterable, Identifiable {
         switch self {
         case .photo: "照片"
         case .camera: "拍照"
-        case .localFile: "本地文件"
-        case .voice: "语音输入"
-        case .noteReference: "引用笔记"
-        case .taskReference: "引用任务"
-        case .fileReference: "引用文件"
+        case .localFile: "文件"
+        case .reference: "引用"
         case .chatSchedule: "chat_schedule_entrypoint_title"
         case .switchAgent: "切换 Agent"
         case .voiceCall: "语音通话"
@@ -252,30 +248,18 @@ enum AssistantAction: String, CaseIterable, Identifiable {
         switch self {
         case .photo: "photo"
         case .camera: "camera"
-        case .localFile, .fileReference: "folder"
-        case .voice: "mic"
-        case .noteReference: "doc"
-        case .taskReference: "checkmark.circle"
+        case .localFile: "folder"
+        case .reference: "link"
         case .chatSchedule: "clock.badge.checkmark"
         case .switchAgent: "person.crop.circle"
         case .voiceCall: "phone"
         case .sideChat: "bubble.left.and.bubble.right"
         }
     }
-
-    var referenceKind: ContextReferenceKind? {
-        switch self {
-        case .noteReference: .note
-        case .taskReference: .task
-        case .fileReference: .file
-        default: nil
-        }
-    }
 }
 
 struct AssistantActionPanel: View {
     @Environment(\.mobileTheme) private var mobileTheme
-    let canReferenceFiles: Bool
     let canSwitchAgent: Bool
     var showsChatSchedule = false
     var showsVoiceCall = false
@@ -311,7 +295,6 @@ struct AssistantActionPanel: View {
         LazyVGrid(columns: columns, spacing: 4) {
             ForEach(visibleActions) { action in
                 let enabled = switch action {
-                case .fileReference: canReferenceFiles
                 case .voiceCall: canStartVoiceCall
                 default: true
                 }
@@ -327,9 +310,6 @@ struct AssistantActionPanel: View {
                 .disabled(!enabled)
                 .accessibilityLabel(action.title)
                 .accessibilityIdentifier("assistant-action-\(action.rawValue)")
-                .accessibilityHint(action == .fileReference && !canReferenceFiles
-                    ? AppLocalization.string("发送第一条消息后可引用文件", locale: AppLocalization.selectedLocale)
-                    : "")
             }
         }
         .padding(8)

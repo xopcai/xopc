@@ -452,8 +452,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   }
   val externalLinkFailure = stringResource(R.string.message_open_link_failed)
   var messageActionsId by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
-  var selectingMessageId by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
-  BackHandler(selectingMessageId != null) { selectingMessageId = null }
+  var textSelectionRequest by remember(connection.selectedConversationId) { mutableStateOf<ChatTextSelectionRequest?>(null) }
   var messageDetailId by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
   val messageDetailScroll = remember(connection.selectedConversationId, messageDetailId) { ScrollState(0) }
   var previewRequest by remember(connection.selectedConversationId) { mutableStateOf<MessagePreviewRequest?>(null) }
@@ -799,11 +798,13 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       chatStarters?.collapse()
     }
   }
+  val currentOnActionsOpenChange by rememberUpdatedState(onActionsOpenChange)
   Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(insets)
     .onGloballyPositioned { if (it.isAttached) chatContentBounds = it.boundsInWindow() }
     .pointerInput(focusManager, keyboardController) {
       awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        currentOnActionsOpenChange(false)
         while (true) {
           val event = awaitPointerEvent(PointerEventPass.Final)
           if (event.changes.size != 1) break
@@ -1086,7 +1087,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           val isFailedMessage = message.role == "user" && message.id in failedQueuedIds
           val messageQuotable = isMessageQuotable(message, isStreaming = isStreamingMessage, isFailed = isFailedMessage)
           val swipeReplyEnabled = messageQuotable &&
-            selectingMessageId == null &&
+            textSelectionRequest == null &&
             messageActionsId == null &&
             !connection.isConversationDeleting(connection.selectedConversationId)
           val timeSeparator = ChatTimeFormatter.separatorLabel(index, timestampNowMs, locale, is24Hour = is24HourFormat) {
@@ -1119,13 +1120,13 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           },
             streaming = followBottom && connection.activeRunId != null && isLive,
             actionsEnabled = message.id in historyMessageIds ||
+              message.text.isNotBlank() ||
               (connection.activeRunId != null && message.role == "assistant" && message.turnId == connection.activeRunId),
             onMore = {
-              selectingMessageId = null
               messageActionsId = message.id
             },
-            selectingText = selectingMessageId == message.id,
-            onEndSelection = { if (selectingMessageId == message.id) selectingMessageId = null },
+            selectingText = false,
+            onEndSelection = {},
             onDismissMenu = { messageActionsId = null },
             menuContent = messageActionsId?.takeIf { it == message.id }
               ?.let { id -> displayMessages.firstOrNull { it.id == id } }?.let { actionsMessage ->
@@ -1153,18 +1154,23 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                     onQuoteMessage(buildMessageReplyTo(actionsMessage, activeReplyAssistantName))
                   }
                 }
-                val hasText = isPersistedMessage && actionsMessage.text.isNotBlank()
+                val hasAnyText = actionsMessage.text.isNotBlank()
+                val hasText = isPersistedMessage && hasAnyText
                 val codeText = remember(actionsMessage.text) { if (isPersistedMessage) extractMarkdownCodeBlocks(actionsMessage.text) else "" }
-                if (hasText) {
+                if (hasAnyText) {
                   MessageMenuItem(R.string.assistant_copy, R.drawable.message_copy, "copy") {
                     messageActionsId = null
                     onCopyMessageText(actionsMessage.text)
                   }
                   MessageMenuItem(R.string.assistant_select_text, R.drawable.message_select_text, "select-text") {
                     messageActionsId = null
-                    selectingMessageId = actionsMessage.id
+                    textSelectionRequest = ChatTextSelectionRequest(
+                      text = actionsMessage.text,
+                      messageId = actionsMessage.id,
+                      allowSideChat = isPersistedMessage && actionsMessage.role == "assistant",
+                    )
                   }
-                  if (onAskInSideChat != null && actionsMessage.role == "assistant") {
+                  if (hasText && onAskInSideChat != null && actionsMessage.role == "assistant") {
                     MessageMenuItem(R.string.side_chat_ask_action, R.drawable.chat_dock_conversations, "side-chat") {
                       messageActionsId = null
                       onAskInSideChat(actionsMessage.text, actionsMessage.id)
@@ -2250,6 +2256,16 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     }
     }
   }
+  textSelectionRequest?.let { request ->
+    ChatTextSelectionSheet(
+      sourceText = request.text,
+      onCopy = onCopyMessageText,
+      onAskInSideChat = if (request.allowSideChat && onAskInSideChat != null) {
+        { snippet -> onAskInSideChat(snippet, request.messageId) }
+      } else null,
+      onDismiss = { textSelectionRequest = null },
+    )
+  }
   val detailMessage = connection.messages.firstOrNull { it.id == messageDetailId }
   if (detailMessage != null) XopcBottomSheet(XopcSheetPreset.Large, onDismissRequest = { messageDetailId = null }) {
     Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f)
@@ -2258,6 +2274,26 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         title = stringResource(R.string.assistant_message_detail),
         onClose = { messageDetailId = null },
         closeTag = "message-detail-close",
+        trailing = {
+          if (detailMessage.text.isNotBlank()) {
+            IconButton(
+              onClick = {
+                val snapshot = detailMessage.text
+                val id = detailMessage.id
+                val allowSideChat = detailMessage.role == "assistant"
+                messageDetailId = null
+                textSelectionRequest = ChatTextSelectionRequest(snapshot, id, allowSideChat)
+              },
+              modifier = Modifier.testTag("message-detail-select-text"),
+            ) {
+              Icon(
+                painterResource(R.drawable.message_select_text),
+                contentDescription = stringResource(R.string.assistant_select_text),
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
+        },
       )
       Column(modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(messageDetailScroll)
         .testTag("message-detail-scroll")) {

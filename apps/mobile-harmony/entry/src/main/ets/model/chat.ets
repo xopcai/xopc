@@ -279,7 +279,7 @@ export interface XopcLiveExecutionStatus {
 }
 export interface XopcStreamUserMessageMetadata { steered?: boolean; clientMessageId?: string; replyTo?: XopcMessageReplyTo; }
 export interface XopcStreamUserMessage { role?: string; turnId?: string; content?: string | XopcContentBlock[]; attachments?: XopcHistoryMedia[]; media?: XopcHistoryMedia[]; metadata?: XopcStreamUserMessageMetadata; timestamp?: number; }
-export interface XopcStreamPayload { delta?: string; messageId?: string; message?: string | XopcStreamUserMessage; toolName?: string; status?: string;
+export interface XopcStreamPayload { delta?: string; messageId?: string; transcriptEntryId?: string; message?: string | XopcStreamUserMessage; toolName?: string; status?: string;
   kind?: string; surfaceId?: string; operation?: string; revision?: number; title?: string; preferredDisplayMode?: string;
   closeReason?: string | null; lastSubmission?: XopcUiSurfaceSubmissionReceipt | null; messagesV09?: XopcA2uiPacket[]; mcpAppState?: Object;
   stage?: string; toolCallId?: string; activity?: XopcStreamToolActivity; liveStatus?: XopcLiveExecutionStatus; textSurface?: string;

@@ -21,6 +21,7 @@ struct RunStreamUserMessage: Equatable, Sendable {
     let timestampMs: Int64?
     let steered: Bool
     var attachments: [HistoryAttachment] = []
+    var transcriptEntryId: String?
     var replyTo: MessageReplyTo?
 }
 
@@ -45,6 +46,7 @@ struct RunStreamEvent: Equatable, Sendable {
     var chatPreviews: [ChatPreviewSurface] = []
     var mcpAppSurfaces: [ChatMcpAppSurface] = []
     var userMessage: RunStreamUserMessage?
+    var transcriptEntryId: String?
     var section: String?
     var sessionName: String?
 

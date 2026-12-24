@@ -2005,6 +2005,7 @@ internal fun MainContent(
     )
   }
   val closeKeyboard: () -> Unit = {
+    assistantActionsOpen = false
     focusManager.clearFocus(force = true)
     keyboardController?.hide()
   }
@@ -2319,14 +2320,20 @@ internal fun MainContent(
                 starterContextBinding?.let { binding ->
                   StarterContextCollarChip(
                     binding = binding,
-                    onRemove = { chatStarters?.clearFocusedContextBinding() },
+                    onRemove = {
+                      assistantActionsOpen = false
+                      chatStarters?.clearFocusedContextBinding()
+                    },
                   )
                 }
                 bottomDesktopTarget?.let { target ->
                   DesktopTargetCollarChip(
                     target = target,
                     enabled = !activeChatConnection.sending && activeChatConnection.activeRunId == null,
-                    onReselect = onReselectConnectedComputer,
+                    onReselect = {
+                      assistantActionsOpen = false
+                      onReselectConnectedComputer()
+                    },
                   )
                 }
               },
@@ -2397,7 +2404,6 @@ internal fun MainContent(
                         closeKeyboard()
                         requestVoice("auto")
                       },
-                      canRecord = !inputVoiceBusy && !inputVoiceMode && inputVoice.phase == "idle" && !activeChatConnection.sending,
                       canReference = !activeChatConnection.sending,
                       canPick = !activeChatConnection.sending && !activeChatConnection.attachmentLoading &&
                         conversationId != null && conversationId == connection.selectedConversationId &&
@@ -2408,9 +2414,6 @@ internal fun MainContent(
                           onPickDraftAttachment(kind, target,
                             ChatAttachmentStore.MAX_ATTACHMENTS - activeChatConnection.draftAttachments.size)
                         }
-                      }, onVoiceAction = {
-                        assistantActionsOpen = false
-                        toggleInputVoice()
                       }, onOpenReference = { kind ->
                         assistantActionsOpen = false
                         assistantReferenceQuery = ""

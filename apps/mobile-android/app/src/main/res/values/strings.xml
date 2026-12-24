@@ -189,8 +189,9 @@
     <string name="assistant_send">Send</string>
     <string name="assistant_action_photos">Photos</string>
     <string name="assistant_action_camera">Camera</string>
-    <string name="assistant_action_local_files">Local files</string>
+    <string name="assistant_action_local_files">Files</string>
     <string name="assistant_action_voice">Voice input</string>
+    <string name="assistant_action_reference">Reference</string>
     <string name="assistant_action_reference_note">Reference note</string>
     <string name="assistant_action_reference_task">Reference task</string>
     <string name="assistant_action_reference_file">Reference file</string>

@@ -513,14 +513,15 @@ final class ParityAcceptanceUITests: XCTestCase {
         add.tap()
         XCTAssertTrue(app.buttons["照片"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["拍照"].exists)
-        XCTAssertTrue(app.buttons["本地文件"].exists)
-        XCTAssertTrue(app.buttons["语音输入"].exists)
-        XCTAssertTrue(app.buttons["引用笔记"].exists)
-        XCTAssertTrue(app.buttons["引用任务"].exists)
-        XCTAssertTrue(app.buttons["引用文件"].exists)
+        XCTAssertTrue(app.buttons["文件"].exists)
+        XCTAssertTrue(app.buttons["引用"].exists)
+        XCTAssertFalse(app.buttons["assistant-action-voice"].exists)
+        XCTAssertFalse(app.buttons["assistant-action-noteReference"].exists)
+        XCTAssertFalse(app.buttons["assistant-action-taskReference"].exists)
+        XCTAssertFalse(app.buttons["assistant-action-fileReference"].exists)
         XCTAssertFalse(app.buttons["assistant-action-newConversation"].exists)
         XCTAssertGreaterThan(app.buttons["照片"].frame.minY, app.descendants(matching: .any)["assistant-chat-composer"].frame.maxY)
-        app.buttons["引用任务"].tap()
+        app.buttons["引用"].tap()
         XCTAssertTrue(app.navigationBars["添加引用"].waitForExistence(timeout: 5))
         app.buttons["取消"].tap()
         add.tap()
@@ -556,6 +557,11 @@ final class ParityAcceptanceUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(panel.exists)
         capture("assistant-keyboard-after-add-panel")
+
+        app.buttons["assistant-actions-toggle"].tap()
+        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+        app.descendants(matching: .any)["chat-message-timeline"].firstMatch.tap()
+        XCTAssertFalse(panel.waitForExistence(timeout: 2))
 
         app.buttons["assistant-actions-toggle"].tap()
         XCTAssertTrue(panel.waitForExistence(timeout: 5))
@@ -2663,7 +2669,7 @@ final class MobileLayoutParityUITests: XCTestCase {
     func testReferencePickerSwipesBetweenNotesAndTasks() {
         app.openHomeDestination("assistant")
         app.buttons["assistant-actions-toggle"].tap()
-        app.buttons["引用笔记"].tap()
+        app.buttons["引用"].tap()
 
         let note = app.buttons["reference-item-note-note-1"]
         let task = app.buttons["reference-item-task-task-header"]

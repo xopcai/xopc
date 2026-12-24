@@ -398,6 +398,8 @@ private fun MarkdownDocument(
         overflow = TextOverflow.Ellipsis)
     }
   } else {
+    ChatTextSelection(LocalMarkdownSelection.current) {
+      CompositionLocalProvider(LocalMarkdownSelection provides false) {
     Column(modifier = modifier.testTag("markdown-content"),
       verticalArrangement = Arrangement.spacedBy(12.dp)) {
       val imageRenderer = LocalMarkdownImageRenderer.current
@@ -470,6 +472,8 @@ private fun MarkdownDocument(
             }
           }
         }
+      }
+    }
       }
     }
   }

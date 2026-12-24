@@ -275,3 +275,40 @@ struct SwipeToReplyTests {
         #expect(legacyDecoded.replyTo == nil)
     }
 }
+
+struct SwipeToReplyRealtimeAndLayoutTests {
+    @Test func badgeVerticalOffsetCentersShortRowsAndTracksTouchOnTallRows() {
+        #expect(SwipeToReplyGeometry.badgeVerticalOffset(rowHeight: 80, touchY: 16) == 0)
+        #expect(SwipeToReplyGeometry.badgeVerticalOffset(rowHeight: 600, touchY: nil) == 0)
+        #expect(abs(SwipeToReplyGeometry.badgeVerticalOffset(rowHeight: 600, touchY: 500) - 200) < 0.0001)
+        #expect(abs(SwipeToReplyGeometry.badgeVerticalOffset(rowHeight: 600, touchY: 4) - -272) < 0.0001)
+        #expect(abs(SwipeToReplyGeometry.badgeVerticalOffset(rowHeight: 600, touchY: 598) - 272) < 0.0001)
+    }
+
+    @Test func realtimeAssistantMessageEndDecodesTranscriptEntryId() throws {
+        let frameJSON = Data("""
+        {
+          "kind": "realtime.event",
+          "payload": {
+            "topic": "run:r-2",
+            "seq": 8,
+            "event": "assistant_message_end",
+            "data": {
+              "type": "assistant_message_end",
+              "payload": {
+                "messageId": "msg-a2",
+                "presentation": "answer",
+                "transcriptEntryId": "entry-live-a2"
+              }
+            }
+          }
+        }
+        """.utf8)
+        let frame = try JSONDecoder().decode(RealtimeServerFrame.self, from: frameJSON)
+        let event = try #require(frame.runEvent)
+        #expect(event.name == "assistant_message_end")
+        #expect(event.messageId == "msg-a2")
+        #expect(event.presentation == "answer")
+        #expect(event.transcriptEntryId == "entry-live-a2")
+    }
+}

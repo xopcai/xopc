@@ -26,9 +26,9 @@ const images: MessageAttachment[] = Array.from({ length: 25 }, (_, index) => ({
   id: `image-${index}`, name: `image-${index}.png`, type: 'image', mimeType: 'image/png', data: 'AQID',
 }));
 
-function Gallery({ start = 8, items = images }: { start?: number; items?: MessageAttachment[] }) {
+function Gallery({ start = 8, items = images, embedded = false }: { start?: number; items?: MessageAttachment[]; embedded?: boolean }) {
   const [attachment, setAttachment] = useState<MessageAttachment | null>(items[start]);
-  return <MemoryRouter><AttachmentPreviewDialog open={attachment !== null} attachment={attachment}
+  return <MemoryRouter><AttachmentPreviewDialog open={attachment !== null} embedded={embedded} attachment={attachment}
     images={items} onAttachmentChange={setAttachment} onClose={() => setAttachment(null)} /></MemoryRouter>;
 }
 
@@ -121,5 +121,38 @@ describe('attachment image gallery', () => {
   it('keeps single images free of gallery controls', async () => {
     await act(async () => root.render(<Gallery start={0} items={[images[0]]} />));
     expect(document.querySelector('[aria-label="Next image"]')).toBeNull();
+  });
+
+  it('supports ArrowLeft and ArrowRight in embedded preview and ignores editable inputs or blocking dialogs', async () => {
+    await act(async () => root.render(
+      <>
+        <textarea aria-label="Chat composer" />
+        <Gallery start={1} items={images.slice(0, 3)} embedded />
+      </>,
+    ));
+    expect(status()).toBe('2 / 3');
+
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+    expect(status()).toBe('3 / 3');
+
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+    expect(status()).toBe('2 / 3');
+
+    const composer = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat composer"]')!;
+    act(() => composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+    expect(status()).toBe('2 / 3');
+
+    const modal = document.createElement('div');
+    modal.setAttribute('role', 'dialog');
+    document.body.append(modal);
+    try {
+      act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+      expect(status()).toBe('2 / 3');
+    } finally {
+      modal.remove();
+    }
+
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+    expect(status()).toBe('1 / 3');
   });
 });

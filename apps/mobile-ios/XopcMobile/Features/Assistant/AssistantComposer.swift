@@ -54,7 +54,6 @@ struct AssistantComposer: View {
     @Binding var isActionPanelExpanded: Bool
 
     @Binding var attachmentError: String?
-    let canReferenceFiles: Bool
     let onSwitchAgent: (() -> Void)?
     var onOpenChatSchedule: (() -> Void)?
     var onOpenSideChat: (() -> Void)?
@@ -138,7 +137,6 @@ struct AssistantComposer: View {
             controls
             if isActionPanelExpanded {
                 AssistantActionPanel(
-                    canReferenceFiles: canReferenceFiles,
                     canSwitchAgent: onSwitchAgent != nil,
                     showsChatSchedule: onOpenChatSchedule != nil,
                     showsVoiceCall: showsVoiceCallInPanel,
@@ -283,7 +281,14 @@ struct AssistantComposer: View {
         VStack(alignment: .leading, spacing: 0) {
             if let replyTo {
                 replyPreviewBar(replyTo)
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .move(edge: .bottom).combined(with: .opacity),
+                                removal: .opacity
+                            )
+                    )
             }
             Group {
                 if rootChat {
@@ -304,7 +309,8 @@ struct AssistantComposer: View {
             .padding(.vertical, MobileDockLayout.composerVerticalPadding)
             .frame(minHeight: rootChat ? MobileDockLayout.controlHeight : nil)
         }
-        .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: replyTo)
+        .clipped()
+        .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: replyTo)
         .mobileDockControlSurface(mobileTheme, elevated: rootChat && !isActionPanelExpanded)
     }
 
@@ -644,13 +650,12 @@ struct AssistantComposer: View {
             showingPhotoPicker = true
         case .camera: showingCameraPicker = true
         case .localFile: showingFilePicker = true
-        case .voice: voiceMode = true
         case .chatSchedule: onOpenChatSchedule?()
         case .switchAgent: onSwitchAgent?()
         case .voiceCall: onStartVoiceCall?()
         case .sideChat: onOpenSideChat?()
-        case .noteReference, .taskReference, .fileReference:
-            referenceKind = action.referenceKind ?? .note
+        case .reference:
+            referenceKind = .note
             showingReferencePicker = true
         }
     }

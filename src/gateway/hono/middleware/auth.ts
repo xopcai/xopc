@@ -312,7 +312,32 @@ export function auth(config?: AuthConfig) {
             || !verifyRequestProofSignature(device, proof, requestProofMessage({
               gatewayId: getOrCreateGatewayIdentity().id, credential: providedCredential!, method: c.req.method,
               target: url.pathname + url.search, headers: name => c.req.header(name), proof,
-            }))) return c.json({ error: 'Unauthorized', code: 'REQUEST_PROOF_INVALID' }, 401);
+            }))) {
+            const proofFailure = !device
+              ? 'missing_device'
+              : device.requestProofVersion !== 1
+                ? 'unsupported_proof_version'
+                : !proof
+                  ? (proofHeader ? 'malformed_proof' : 'missing_proof')
+                  : Math.abs(Date.now() - proof.timestamp) > REQUEST_PROOF_WINDOW_MS
+                    ? 'timestamp_skew'
+                    : 'signature_mismatch';
+            log.warn(
+              {
+                path: c.req.path,
+                method: c.req.method,
+                clientIp,
+                deviceId: deviceIdentity.deviceId,
+                platform: device?.platform,
+                reason: 'request_proof_invalid',
+                proofFailure,
+                contentType: c.req.header('content-type') ?? undefined,
+                phase: 'gateway.http.auth',
+              },
+              `HTTP auth rejected: device request proof invalid (${proofFailure})`,
+            );
+            return c.json({ error: 'Unauthorized', code: 'REQUEST_PROOF_INVALID' }, 401);
+          }
           const isUpload = /^\/api\/endpoint-tools\/invocations\/[^/]+\/files$/.test(requestPath)
             || /^(multipart\/form-data|application\/octet-stream)/i.test(c.req.header('content-type') ?? '')
             || Number(c.req.header('content-length') ?? 0) > 65_536;
@@ -324,9 +349,33 @@ export function auth(config?: AuthConfig) {
           releaseBodyBudget = release;
           // Preserve the original stream and MIME headers for Hono formData parsing.
           if (proofDigest(Buffer.from(await c.req.raw.clone().arrayBuffer())) !== proof.digest) {
+            log.warn(
+              {
+                path: c.req.path,
+                method: c.req.method,
+                clientIp,
+                deviceId: deviceIdentity.deviceId,
+                platform: device.platform,
+                reason: 'request_body_mismatch',
+                phase: 'gateway.http.auth',
+              },
+              'HTTP auth rejected: device request body digest mismatch',
+            );
             return c.json({ error: 'Unauthorized', code: 'REQUEST_BODY_MISMATCH' }, 401);
           }
           if (!consumeRequestNonce(device.id, proof)) {
+            log.warn(
+              {
+                path: c.req.path,
+                method: c.req.method,
+                clientIp,
+                deviceId: deviceIdentity.deviceId,
+                platform: device.platform,
+                reason: 'request_replayed',
+                phase: 'gateway.http.auth',
+              },
+              'HTTP auth rejected: device request nonce replayed',
+            );
             return c.json({ error: 'Unauthorized', code: 'REQUEST_REPLAYED' }, 401);
           }
         }

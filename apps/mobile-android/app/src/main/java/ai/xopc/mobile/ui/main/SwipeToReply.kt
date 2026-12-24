@@ -6,6 +6,9 @@ import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.MessageReplyTo
 import ai.xopc.mobile.theme.LocalChatColors
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.Animatable
@@ -79,9 +82,9 @@ internal object SwipeToReplyPhysics {
   const val POST_THRESHOLD_DAMPING: Float = 0.22f
   const val BADGE_MIN_SCALE: Float = 0.55f
   const val BADGE_MAX_SCALE: Float = 1.0f
-  const val BADGE_POP_SCALE: Float = 1.18f
-  const val REBOUND_DAMPING_RATIO: Float = 0.78f
-  const val REBOUND_STIFFNESS: Float = 500f
+  const val BADGE_POP_SCALE: Float = 1.16f
+  const val REBOUND_DAMPING_RATIO: Float = 0.94f
+  const val REBOUND_STIFFNESS: Float = 720f
   const val PREVIEW_MAX_CHARS: Int = 140
 
   val SLOP: Dp = SLOP_DP.dp
@@ -159,6 +162,23 @@ internal object SwipeToReplyPhysics {
   }
 
   fun badgeAlpha(progress: Float): Float = progress.coerceIn(0f, 1f)
+
+  /**
+   * Keeps the reply badge centered on normal bubbles, and anchored near the user's finger
+   * vertically on tall bubbles (e.g. long AI replies) so it stays visible in the viewport.
+   */
+  fun computeBadgeTranslationYPx(
+    rowHeightPx: Float,
+    touchYPx: Float?,
+    tallRowThresholdPx: Float,
+    edgePaddingPx: Float,
+  ): Float {
+    if (touchYPx == null || rowHeightPx <= tallRowThresholdPx || rowHeightPx <= 0f) return 0f
+    val minY = min(edgePaddingPx, rowHeightPx / 2f)
+    val maxY = (rowHeightPx - minY).coerceAtLeast(minY)
+    val clampedY = touchYPx.coerceIn(minY, maxY)
+    return clampedY - rowHeightPx / 2f
+  }
 }
 
 internal fun isMessageQuotable(
@@ -224,10 +244,31 @@ internal fun buildMessageReplyTo(
 }
 
 private fun triggerReplyThresholdHaptic(view: View, haptics: HapticFeedback) {
+  val vibrated = runCatching {
+    val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      view.context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+    } else {
+      view.context.getSystemService(Vibrator::class.java)
+    }
+    if (vibrator != null && vibrator.hasVibrator()) {
+      val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+      } else {
+        VibrationEffect.createOneShot(20L, VibrationEffect.DEFAULT_AMPLITUDE)
+      }
+      vibrator.vibrate(effect)
+      true
+    } else {
+      false
+    }
+  }.getOrDefault(false)
+  if (vibrated) return
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+    if (!view.performHapticFeedback(HapticFeedbackConstants.CONFIRM, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)) {
+      haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
   } else {
-    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
   }
 }
 
@@ -258,6 +299,7 @@ internal fun SwipeToReplyRow(
   val badgePopScale = remember(messageId) { Animatable(1f) }
   var isArmed by remember(messageId) { mutableStateOf(false) }
   var rowCoordinates by remember(messageId) { mutableStateOf<LayoutCoordinates?>(null) }
+  var badgeTouchY by remember(messageId) { mutableStateOf<Float?>(null) }
 
   val slopPx = with(density) { SwipeToReplyPhysics.SLOP.toPx() }
   val edgeExclusionPx = with(density) { SwipeToReplyPhysics.EDGE_EXCLUSION.toPx() }
@@ -266,10 +308,13 @@ internal fun SwipeToReplyRow(
   val maxOffsetPx = with(density) { SwipeToReplyPhysics.MAX_OFFSET.toPx() }
   val thresholdVisualPx = thresholdPx * SwipeToReplyPhysics.PRE_THRESHOLD_DAMPING
   val badgeRevealShiftPx = with(density) { 12.dp.toPx() }
+  val tallRowThresholdPx = with(density) { 120.dp.toPx() }
+  val badgeEdgePaddingPx = with(density) { 28.dp.toPx() }
 
   LaunchedEffect(enabled) {
     if (!enabled) {
       isArmed = false
+      badgeTouchY = null
       offsetX.snapTo(0f)
       badgePopScale.snapTo(1f)
     }
@@ -286,8 +331,9 @@ internal fun SwipeToReplyRow(
         if (!enabled) return@pointerInput
         val effectiveSlopPx = maxOf(slopPx, viewConfiguration.touchSlop)
         awaitEachGesture {
+          // Do not bail on down.isConsumed: child combinedClickable / clickable on the bubble
+          // always consumes ACTION_DOWN on Main before the parent receives it.
           val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
-          if (down.isConsumed) return@awaitEachGesture
           val coords = rowCoordinates
           val windowWidth = view.width.toFloat()
           if (coords != null && coords.isAttached && windowWidth > 0f) {
@@ -298,6 +344,7 @@ internal fun SwipeToReplyRow(
           }
 
           var lock = SwipeToReplyGestureLock.Pending
+          var lockOriginDx = 0f
           var armed = false
           var cancelled = false
 
@@ -314,6 +361,9 @@ internal fun SwipeToReplyRow(
                 break
               }
               if (!change.pressed) {
+                if (lock == SwipeToReplyGestureLock.LockedLeft) {
+                  change.consume()
+                }
                 break
               }
               if (change.isConsumed) {
@@ -329,11 +379,15 @@ internal fun SwipeToReplyRow(
                 if (lock == SwipeToReplyGestureLock.Rejected) {
                   return@awaitEachGesture
                 }
+                if (lock == SwipeToReplyGestureLock.LockedLeft) {
+                  lockOriginDx = totalDx.coerceIn(-effectiveSlopPx, 0f)
+                  badgeTouchY = down.position.y
+                }
               }
 
               if (lock == SwipeToReplyGestureLock.LockedLeft) {
                 change.consume()
-                val rawDx = totalDx.coerceAtMost(0f)
+                val rawDx = (totalDx - lockOriginDx).coerceAtMost(0f)
                 val absDx = -rawDx
                 val visualOffset = SwipeToReplyPhysics.computeVisualOffsetPx(rawDx, thresholdPx, maxOffsetPx)
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -350,8 +404,8 @@ internal fun SwipeToReplyRow(
                   scope.launch {
                     if (currentMotionAllowed) {
                       badgePopScale.snapTo(1f)
-                      badgePopScale.animateTo(SwipeToReplyPhysics.BADGE_POP_SCALE, tween(80))
-                      badgePopScale.animateTo(1f, spring(dampingRatio = 0.65f, stiffness = 600f))
+                      badgePopScale.animateTo(SwipeToReplyPhysics.BADGE_POP_SCALE, tween(70))
+                      badgePopScale.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = 750f))
                     } else {
                       badgePopScale.snapTo(1f)
                     }
@@ -400,6 +454,12 @@ internal fun SwipeToReplyRow(
           scaleX = scale
           scaleY = scale
           translationX = (1f - progress) * badgeRevealShiftPx
+          translationY = SwipeToReplyPhysics.computeBadgeTranslationYPx(
+            rowHeightPx = rowCoordinates?.size?.height?.toFloat() ?: 0f,
+            touchYPx = badgeTouchY,
+            tallRowThresholdPx = tallRowThresholdPx,
+            edgePaddingPx = badgeEdgePaddingPx,
+          )
         }
         .size(32.dp)
         .background(

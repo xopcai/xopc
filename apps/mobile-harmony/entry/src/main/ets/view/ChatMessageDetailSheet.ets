@@ -23,6 +23,7 @@ export struct XopcChatMessageDetailSheet {
   @Event onNavigate: (route: XopcMobileRoute) => void = (): void => {};
   @Event onFillDraft: (text: string) => void = (): void => {};
   @Event onJumpToMessage: (messageId: string) => void = (_messageId: string): void => {};
+  @Event onSelectText: () => void = (): void => {};
   @Event onClose: () => void = (): void => {};
 
   @Local contentReady: boolean = false;
@@ -70,6 +71,12 @@ export struct XopcChatMessageDetailSheet {
             }
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        if (this.row.text) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.doc_text')).fontSize(18).fontColor([this.colors.foreground])
+          }.id('chat-message-detail-select-text').width(44).height(44).padding(0).backgroundColor(this.colors.input)
+            .accessibilityText($r('app.string.chat_select_text')).onClick((): void => { this.onSelectText(); })
+        }
       }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 12 }).alignItems(VerticalAlign.Center)
       Scroll() {
         Column() {

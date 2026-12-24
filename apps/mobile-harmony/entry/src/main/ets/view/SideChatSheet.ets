@@ -38,6 +38,7 @@ import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { appSettings } from '../service/settings';
 import { sideChatStore, XopcSideChatStore } from '../viewmodel/sideChatStore';
 import { XopcChatMessageContent } from './ChatMessageContent';
+import { XopcChatTextSelectionSheet } from './ChatSelectableText';
 import { XopcClarificationCard } from './ClarificationCard';
 import { XopcSideChatSettingsSheet } from './SideChatSettingsSheet';
 
@@ -55,6 +56,8 @@ export struct XopcSideChatSheet {
   @Event onOpenPromotedChat: (conversationId: string) => void = (_conversationId: string): void => {};
 
   @Local settingsOpen: boolean = false;
+  @Local textSelectionOpen: boolean = false;
+  @Local textSelectionSource: string = '';
   @Local selectionExpanded: boolean = false;
   @Local clarifySubmitting: boolean = false;
   @Local clarifyError: string = '';
@@ -199,6 +202,13 @@ export struct XopcSideChatSheet {
       MenuItem({ content: $r('app.string.chat_copy') }).onClick((): void => {
         const text = chatAnswerText(row);
         if (text) void copyChatMessage(text).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
+      })
+      MenuItem({ content: $r('app.string.chat_select_text') }).onClick((): void => {
+        const text = chatAnswerText(row);
+        if (text) {
+          this.textSelectionSource = text;
+          this.textSelectionOpen = true;
+        }
       })
       MenuItem({ content: $r('app.string.side_chat_quote_to_main') }).onClick((): void => {
         const text = chatAnswerText(row);
@@ -565,6 +575,20 @@ export struct XopcSideChatSheet {
           bottom: this.layout.keyboardVisible ? ROOT_DOCK_KEYBOARD_SPACING_VP : ROOT_DOCK_KEYBOARD_SPACING_VP + 8,
         }).backgroundColor(this.colors.chat.canvas)
       }
+      Column().id('side-chat-text-selection-sheet-host').width('100%').height(0)
+        .bindSheet($$this.textSelectionOpen, this.textSelectionSheet, xopcSheetOptions('immersive', {
+          backgroundColor: this.colors.panel,
+          dragBar: false,
+        }))
     }.width('100%').height('100%').backgroundColor(this.colors.chat.canvas)
+  }
+
+  @Builder
+  private textSelectionSheet() {
+    XopcChatTextSelectionSheet({
+      source: this.textSelectionSource,
+      canAskInSideChat: false,
+      onClose: (): void => { this.textSelectionOpen = false; },
+    })
   }
 }

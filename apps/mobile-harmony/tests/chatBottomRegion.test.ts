@@ -125,7 +125,7 @@ describe('chat bottom region composition', () => {
     expect(home).not.toContain("id('home-quick-composer')");
     expect(chat).toContain('XopcChatActionPanel({ open: this.panelOpen,');
     expect(actionPanel).toContain("this.actionTile('photos', $r('app.string.chat_photos')");
-    expect(actionPanel).toContain("this.actionTile('reference-note', $r('app.string.chat_reference_note')");
+    expect(actionPanel).toContain("this.actionTile('reference', $r('app.string.chat_reference')");
     expect(chat).not.toContain(".id('chat-composer-voice-call')");
   });
 
@@ -441,7 +441,7 @@ describe('chat bottom region composition', () => {
     expect(actionPanel).toContain(".id('chat-action-panel')");
     expect(actionPanel).toContain(".width('25%').height(84)");
     expect(Array.from(actionPanel.matchAll(/this\.actionTile\('([^']+)'/g), match => match[1])).toEqual([
-      'photos', 'camera', 'document', 'record-voice', 'reference-note', 'reference-task', 'reference-file', 'switch-agent', 'voice-call', 'schedule', 'side-chat',
+      'photos', 'camera', 'document', 'reference', 'switch-agent', 'voice-call', 'schedule', 'side-chat',
     ]);
     expect(actionPanel).toContain('if (this.canSwitchAgent)');
     expect(actionPanel).toContain('if (this.showVoiceCall)');
@@ -457,7 +457,7 @@ describe('chat bottom region composition', () => {
   it('keeps voice and rich follow-up capture available while an agent run is active', () => {
     const voiceToggle = chat.slice(chat.indexOf('@Builder\n  voiceToggle()'), chat.indexOf('@Builder\n  composerAddAction()'));
     expect(voiceToggle).not.toContain('!this.chat.runId');
-    for (const id of ['photos', 'camera', 'document', 'record-voice']) {
+    for (const id of ['photos', 'camera', 'document', 'reference']) {
       const action = actionPanel.split('\n').find(line => line.includes(`('${id}',`));
       expect(action).toBeDefined();
       expect(action).not.toContain('!this.chat.runId');

@@ -43,7 +43,7 @@ describe('chat message interactions', () => {
     expect(markdown).toContain('if ((item.item.rows || []).length > 40)');
   });
 
-  it('opens anchored long-press menus with haptics and selects assistant text inline', () => {
+  it('opens anchored long-press menus with haptics and opens the dedicated text selection sheet', () => {
     expect(chat).not.toContain('assistantMessageActions(');
     expect(chat).toContain('this.assistantMessageMenu(item.item) : undefined, ResponseType.LongPress');
     expect(chat).toContain('this.userMessageMenu(item.item) : undefined, ResponseType.LongPress');
@@ -53,15 +53,16 @@ describe('chat message interactions', () => {
     }
     expect(chat).not.toContain("id: 'execution'");
     expect(chat).toContain(".id('chat-assistant-menu-' + action.id)");
-    expect(chat).toMatch(/if \(action === 'select'\) \{[\s\S]*?this.selectingMessageId = row.id;/);
+    expect(chat).toMatch(/if \(action === 'select'\) \{[\s\S]*?this\.openTextSelection\(/);
     expect(chat).toContain("else if (action === 'detail') this.openMessageDetail(row);");
-    expect(content).toContain('XopcChatSelectableText({ source: this.previewMarkdown, rowId: this.row.id,');
-    expect(selection).toContain('this.controller.setTextSelection(start, start + initial.length, { menuPolicy: MenuPolicy.SHOW })');
+    expect(chat).toContain('XopcChatTextSelectionSheet({');
+    expect(selection).toContain('this.controller.setTextSelection(range[0], range[1], { menuPolicy: MenuPolicy.HIDE })');
     expect(selection).toContain('TextMenuItemId.SELECT_ALL');
     expect(selection).toContain('shareSelectedChatText');
+    expect(selection).toContain('copyChatMessage(text)');
     expect(detailSheet).toContain('textSelectable: true');
     expect(content).toContain('@Param textSelectable: boolean = false;');
-    expect(markdown).toContain('.copyOption(this.textSelectable ? CopyOptions.InApp : CopyOptions.None)');
+    expect(markdown).toContain('.copyOption(this.textSelectable ? CopyOptions.LocalDevice : CopyOptions.None)');
   });
 
   it('uses shared compact Markdown line and block spacing in chat', () => {

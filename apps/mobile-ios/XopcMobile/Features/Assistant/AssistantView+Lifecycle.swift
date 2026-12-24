@@ -293,8 +293,14 @@ extension AssistantView {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
                 .contentShape(.rect)
-                .simultaneousGesture(TapGesture().onEnded { composerFocused = false },
-                                     including: composerFocused && !isStarterDeckOverlayActive ? .all : .none)
+                .simultaneousGesture(TapGesture().onEnded {
+                    composerFocused = false
+                    if isActionPanelExpanded {
+                        withAnimation(MobileMotion.animation(MobileMotion.exitDuration, reduceMotion: reduceMotion)) {
+                            isActionPanelExpanded = false
+                        }
+                    }
+                }, including: (composerFocused || isActionPanelExpanded) && !isStarterDeckOverlayActive ? .all : .none)
                 .overlay {
                     if isStarterDeckOverlayActive {
                         ChatStarterDeckOverlayView(

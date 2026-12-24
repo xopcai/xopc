@@ -16,6 +16,8 @@ export const SWIPE_REPLY_MAX_OFFSET_VP: number = 74;
 export const SWIPE_REPLY_PRE_DAMPING: number = 0.85;
 export const SWIPE_REPLY_POST_DAMPING: number = 0.22;
 export const SWIPE_REPLY_REDUCE_MOTION_SCALE: number = 0.35;
+export const SWIPE_REPLY_TALL_ROW_VP: number = 120;
+export const SWIPE_REPLY_BADGE_EDGE_PADDING_VP: number = 28;
 export const SWIPE_REPLY_PREVIEW_MAX_CHARS: number = 140;
 
 export type SwipeReplyArmState = 'idle' | 'armed';
@@ -243,4 +245,23 @@ export function findPresentationRowIndexByReplyId(rows: XopcChatRow[], targetId:
     row.transcriptEntryId === id
     || row.id === id
     || (row.sourceIds !== undefined && row.sourceIds.includes(id)));
+}
+
+/**
+ * Vertically anchors the swipe-to-reply badge near the touch point on tall rows
+ * (such as multi-paragraph AI replies) while keeping short rows vertically centered.
+ */
+export function computeSwipeReplyBadgeOffsetY(
+  rowHeightVp: number,
+  touchYVp?: number,
+  tallRowThresholdVp: number = SWIPE_REPLY_TALL_ROW_VP,
+  edgePaddingVp: number = SWIPE_REPLY_BADGE_EDGE_PADDING_VP,
+): number {
+  if (!Number.isFinite(rowHeightVp) || rowHeightVp <= tallRowThresholdVp
+    || touchYVp === undefined || !Number.isFinite(touchYVp)) {
+    return 0;
+  }
+  const maxOffset = Math.max(0, rowHeightVp / 2 - edgePaddingVp);
+  const rawOffset = touchYVp - rowHeightVp / 2;
+  return Math.max(-maxOffset, Math.min(maxOffset, rawOffset));
 }

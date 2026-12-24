@@ -1,6 +1,6 @@
 import { parseFileResourceArtifactUri } from '@xopcai/gateway-contract';
 import * as Dialog from '@radix-ui/react-dialog';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useWorkspaceOwner } from '@/features/right-workspace/workspace-context';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -71,6 +71,7 @@ function AttachmentPreviewContent({
   const share = useShareLink();
   const { expanded, setExpanded } = useFilePreviewExpanded(open && !embeddedExpand, share.dialogOpen);
   const [openingLocalApp, setOpeningLocalApp] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   const { preview, fileType, hasExtractedText } = resolved;
   const imageIndex = attachment ? images.findIndex((image) =>
@@ -79,11 +80,33 @@ function AttachmentPreviewContent({
     || (!image.id && !image.uri && image.name === attachment.name && Boolean(image.data) && image.data === attachment.data),
   ) : -1;
   const hasGallery = fileType === 'image' && images.length > 1 && imageIndex >= 0 && Boolean(onAttachmentChange);
-  const navigateImage = (direction: 'previous' | 'next') => {
+  const navigateImage = useCallback((direction: 'previous' | 'next') => {
     if (!hasGallery || share.dialogOpen) return;
     const next = imageIndex + (direction === 'previous' ? -1 : 1);
     if (next >= 0 && next < images.length) onAttachmentChange?.(images[next]);
-  };
+  }, [hasGallery, imageIndex, images, onAttachmentChange, share.dialogOpen]);
+
+  useEffect(() => {
+    if (!open || !hasGallery || share.dialogOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      const container = containerRef.current;
+      if (!container || container.closest('[inert], [aria-hidden="true"]')) return;
+      if (document.querySelector('[data-file-preview-menu]')) return;
+      if (Array.from(document.querySelectorAll('[role="dialog"]')).some((dialog) => !dialog.contains(container))) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target?.isContentEditable || target?.closest(
+        'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="slider"], [role="spinbutton"], [role="tablist"], [role="menu"], [role="menubar"], [role="listbox"], [role="separator"]',
+      )) {
+        return;
+      }
+      event.preventDefault();
+      navigateImage(event.key === 'ArrowLeft' ? 'previous' : 'next');
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, hasGallery, share.dialogOpen, navigateImage]);
   const showToggle =
     fileType !== 'image' && fileType !== 'text' && fileType !== 'pptx' && hasExtractedText;
 
@@ -236,7 +259,13 @@ function AttachmentPreviewContent({
             ) : null}
   </>;
   if (embedded) {
-    const panel = <FilePreviewSurface expanded={embeddedExpand ? false : expanded}>{fileContent}</FilePreviewSurface>;
+    const panel = (
+      <FilePreviewSurface expanded={embeddedExpand ? false : expanded}>
+        <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {fileContent}
+        </div>
+      </FilePreviewSurface>
+    );
     return <>{panel}
     <ShareLinkDialog
       open={share.dialogOpen}
@@ -256,15 +285,6 @@ function AttachmentPreviewContent({
       <Dialog.Portal>
         <Dialog.Content
           aria-describedby={undefined}
-          onKeyDown={(event) => {
-            if (!hasGallery || share.dialogOpen || event.altKey || event.ctrlKey || event.metaKey) return;
-            const target = event.target as HTMLElement;
-            if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
-            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-              event.preventDefault();
-              navigateImage(event.key === 'ArrowLeft' ? 'previous' : 'next');
-            }
-          }}
           className={cn(
             'xopc-dialog-content-fullscreen fixed inset-0 flex h-[100dvh] w-full flex-row overflow-hidden',
             electronPreviewViewportClass(),
@@ -281,6 +301,7 @@ function AttachmentPreviewContent({
           />
 
           <div
+            ref={containerRef}
             className={cn(
               'flex h-full min-h-0 shrink-0 flex-col overflow-hidden',
               expanded ? 'w-full' : 'w-[min(100%,var(--max-width-app-main))]',

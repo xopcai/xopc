@@ -34,6 +34,7 @@ describe('device request proofs through HTTP authentication', () => {
     app = new Hono(); app.use(auth({ getResolvedAuth: () => ({ mode: 'token', token: ownerToken }) }));
     app.post('/api/test', async c => c.json(await c.req.json()));
     app.get('/api/test', c => c.json({ ok: true }));
+    app.delete('/api/side-chats/:id', c => c.json({ ok: true, id: c.req.param('id') }));
   });
   afterEach(() => { closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -128,6 +129,33 @@ describe('device request proofs through HTTP authentication', () => {
     expect(authenticateDeviceAccessToken(next.accessToken)).toBeDefined();
     expect(() => rotateDeviceRefreshToken({ ...input, requestProofVersion: undefined, signature })).toThrow();
     expect(rotateDeviceRefreshToken({ ...input, signature }).refreshToken).toBe(next.refreshToken);
+  });
+  it('accepts a bodyless DELETE when signed Content-Type matches the wire header and rejects drift', async () => {
+    enable();
+    const target = '/api/side-chats/11111111-1111-4111-8111-111111111111';
+    const matchingProof = sign('', { method: 'DELETE', target, contentType: 'application/json; charset=utf-8' });
+    const ok = await app.request(target, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json; charset=utf-8',
+        'X-Xopc-Proof': matchingProof,
+      },
+    });
+    expect(ok.status).toBe(200);
+
+    // Simulates Android HttpURLConnectionImpl injecting application/x-www-form-urlencoded after signing empty Content-Type.
+    const emptyContentTypeProof = sign('', { method: 'DELETE', target, contentType: '' });
+    const drifted = await app.request(target, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Xopc-Proof': emptyContentTypeProof,
+      },
+    });
+    expect(drifted.status).toBe(401);
+    expect(await drifted.json()).toEqual({ error: 'Unauthorized', code: 'REQUEST_PROOF_INVALID' });
   });
   it('accepts exactly one concurrent replay over a real HTTP listener', async () => {
     enable(); const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });

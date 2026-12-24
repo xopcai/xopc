@@ -3,8 +3,8 @@ import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 
 export const CHAT_ACTION_PANEL_OPEN_MS: number = XOPC_MOTION_STANDARD_MS;
 export const CHAT_ACTION_PANEL_CLOSE_MS: number = XOPC_MOTION_EXIT_MS;
+const CHAT_ACTION_GRID_SINGLE_ROW_HEIGHT: number = 96;
 const CHAT_ACTION_GRID_HEIGHT: number = 184;
-const CHAT_ACTION_GRID_EXPANDED_HEIGHT: number = 272;
 
 @ComponentV2
 export struct XopcChatActionPanel {
@@ -18,8 +18,12 @@ export struct XopcChatActionPanel {
   @Param disabledIds: string[] = [];
   @Event onSelect: (id: string) => void = (_id: string): void => {};
 
+  private hasSecondaryActions(): boolean {
+    return this.canSwitchAgent || this.showVoiceCall || this.showSchedule || this.showSideChat;
+  }
+
   private gridHeight(): number {
-    return (this.showVoiceCall || this.showSchedule || this.showSideChat) ? CHAT_ACTION_GRID_EXPANDED_HEIGHT : CHAT_ACTION_GRID_HEIGHT;
+    return this.hasSecondaryActions() ? CHAT_ACTION_GRID_HEIGHT : CHAT_ACTION_GRID_SINGLE_ROW_HEIGHT;
   }
 
   @Monitor('open')
@@ -57,18 +61,13 @@ export struct XopcChatActionPanel {
           this.actionTile('photos', $r('app.string.chat_photos'), $r('sys.symbol.picture'))
           this.actionTile('camera', $r('app.string.chat_camera'), $r('sys.symbol.camera'))
           this.actionTile('document', $r('app.string.chat_local_files'), $r('sys.symbol.folder'))
-          this.actionTile('record-voice', $r('app.string.record_voice'), $r('sys.symbol.mic'))
+          this.actionTile('reference', $r('app.string.chat_reference'), $r('sys.symbol.link'))
         }.width('100%')
-        Row() {
-          this.actionTile('reference-note', $r('app.string.chat_reference_note'), $r('sys.symbol.doc'))
-          this.actionTile('reference-task', $r('app.string.chat_reference_task'), $r('sys.symbol.checkmark_circle'))
-          this.actionTile('reference-file', $r('app.string.chat_reference_file'), $r('sys.symbol.folder'))
-          if (this.canSwitchAgent) {
-            this.actionTile('switch-agent', $r('app.string.chat_switch_agent'), $r('sys.symbol.person'))
-          }
-        }.width('100%')
-        if (this.showVoiceCall || this.showSchedule || this.showSideChat) {
+        if (this.hasSecondaryActions()) {
           Row() {
+            if (this.canSwitchAgent) {
+              this.actionTile('switch-agent', $r('app.string.chat_switch_agent'), $r('sys.symbol.person'))
+            }
             if (this.showVoiceCall) {
               this.actionTile('voice-call', $r('app.string.voice_call_action_natural'), $r('sys.symbol.phone'))
             }
