@@ -8,6 +8,8 @@ struct MessageDetailView: View {
     let configuration: GatewayConfiguration
     let conversationID: String?
     let assistantState: AssistantState?
+    var onAskInSideChat: ((String) -> Void)?
+    @State private var isSelectingText = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,7 +17,24 @@ struct MessageDetailView: View {
                 title: AppLocalization.string("消息详情", locale: locale),
                 closeID: "message-detail-close",
                 onClose: { dismiss() }
-            )
+            ) {
+                if !message.text.isEmpty {
+                    Button {
+                        isSelectingText = true
+                    } label: {
+                        Image(systemName: "text.cursor")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(mobileTheme.foreground)
+                            .frame(width: MobileDesignTokens.buttonHeightSm, height: MobileDesignTokens.buttonHeightSm)
+                            .background(mobileTheme.input, in: .circle)
+                            .frame(width: MobileDesignTokens.buttonHeightMd, height: MobileDesignTokens.buttonHeightMd)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(MobilePressStyle(radius: MobileDesignTokens.buttonHeightMd / 2))
+                    .accessibilityLabel(AppLocalization.string("选择文本", locale: locale))
+                    .accessibilityIdentifier("message-detail-select-text")
+                }
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if let timestampMs = message.timestampMs {
@@ -88,5 +107,13 @@ struct MessageDetailView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("message-detail-content")
         .mobileSheetPreset(.large)
+        .sheet(isPresented: $isSelectingText) {
+            ChatTextSelectionSheet(
+                sourceText: message.text,
+                markdownParts: message.markdownParts,
+                onAskInSideChat: onAskInSideChat,
+                onDismiss: { isSelectingText = false }
+            )
+        }
     }
 }

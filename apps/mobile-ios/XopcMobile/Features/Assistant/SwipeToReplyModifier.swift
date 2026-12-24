@@ -10,13 +10,15 @@ private final class SwipeToReplyHaptics {
     }
 
     func triggerArmed() {
-        generator.impactOccurred(intensity: 0.85)
+        generator.impactOccurred(intensity: 1.0)
+        generator.prepare()
     }
 }
 
 private struct SwipeToReplyGestureCapture: UIViewRepresentable {
     let enabled: Bool
-    let onBegan: () -> Void
+    let onTouchDown: () -> Void
+    let onBegan: (CGFloat, CGFloat) -> Void
     let onChanged: (CGFloat) -> Void
     let onEnded: (Bool) -> Void
 
@@ -65,6 +67,8 @@ private struct SwipeToReplyGestureCapture: UIViewRepresentable {
         private weak var hostScrollView: UIScrollView?
         private let pan = UIPanGestureRecognizer()
         private var receivedCurrentTouch = false
+        private var touchDownLocalY: CGFloat = 0
+        private var touchDownRowHeight: CGFloat = 0
 
         init(_ capture: SwipeToReplyGestureCapture) {
             self.capture = capture
@@ -91,12 +95,15 @@ private struct SwipeToReplyGestureCapture: UIViewRepresentable {
             guard capture.enabled,
                   let region,
                   let window = region.window,
-                  !region.isHidden,
-                  region.alpha > 0.01,
+                  isVisible(region, stoppingAt: window),
                   region.bounds.width > 0,
-                  region.bounds.height > 0,
-                  region.bounds.contains(touch.location(in: region))
+                  region.bounds.height > 0
             else {
+                return false
+            }
+
+            let localPoint = touch.location(in: region)
+            guard region.bounds.contains(localPoint) else {
                 return false
             }
 
@@ -125,6 +132,9 @@ private struct SwipeToReplyGestureCapture: UIViewRepresentable {
             }
 
             receivedCurrentTouch = true
+            touchDownLocalY = localPoint.y
+            touchDownRowHeight = region.bounds.height
+            capture.onTouchDown()
             return true
         }
 
@@ -139,17 +149,14 @@ private struct SwipeToReplyGestureCapture: UIViewRepresentable {
 
         func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
             guard receivedCurrentTouch, let scroll = other.view as? UIScrollView else { return false }
-            if other === scroll.panGestureRecognizer {
-                return true
-            }
-            return other is UIPanGestureRecognizer
+            return other === scroll.panGestureRecognizer
         }
 
         @objc private func handlePan() {
             let translationX = pan.translation(in: nil).x
             switch pan.state {
             case .began:
-                capture.onBegan()
+                capture.onBegan(touchDownRowHeight, touchDownLocalY)
                 capture.onChanged(translationX)
             case .changed:
                 capture.onChanged(translationX)
@@ -162,6 +169,20 @@ private struct SwipeToReplyGestureCapture: UIViewRepresentable {
             default:
                 break
             }
+        }
+
+        private func isVisible(_ startView: UIView, stoppingAt window: UIWindow) -> Bool {
+            var current: UIView? = startView
+            while let view = current {
+                if view.isHidden || view.alpha <= 0.01 {
+                    return false
+                }
+                if view === window {
+                    return true
+                }
+                current = view.superview
+            }
+            return false
         }
 
         private func isExcludedInteractiveControl(_ startView: UIView?, stoppingAt window: UIWindow) -> Bool {
@@ -197,7 +218,6 @@ private struct SwipeToReplyGestureCapture: UIViewRepresentable {
         }
 
         private static func enclosingVerticalScrollView(for region: UIView) -> UIScrollView? {
-            var candidate: UIScrollView?
             var current = region.superview
             while let view = current {
                 if let scroll = view as? UIScrollView, scroll.isScrollEnabled {
@@ -205,12 +225,12 @@ private struct SwipeToReplyGestureCapture: UIViewRepresentable {
                     let horizontalSpan = scroll.contentSize.width - scroll.bounds.width + inset.left + inset.right
                     let verticalSpan = scroll.contentSize.height - scroll.bounds.height + inset.top + inset.bottom
                     if verticalSpan > 1 || horizontalSpan <= 1 {
-                        candidate = scroll
+                        return scroll
                     }
                 }
                 current = view.superview
             }
-            return candidate
+            return nil
         }
     }
 }
@@ -226,24 +246,26 @@ struct SwipeToReplyModifier: ViewModifier {
     @State private var dragProgress: CGFloat = 0
     @State private var isArmed = false
     @State private var hasPassedSlop = false
+    @State private var dragOriginX: CGFloat = 0
+    @State private var badgeOffsetY: CGFloat = 0
     @State private var badgePopScale: CGFloat = 1.0
     @State private var popTask: Task<Void, Never>?
     @State private var haptics = SwipeToReplyHaptics()
 
     func body(content: Content) -> some View {
         ZStack(alignment: .trailing) {
-            if dragProgress > 0.01 || abs(dragOffset) > 0.5 {
-                replyBadge
-                    .padding(.trailing, 6)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+            replyBadge
+                .padding(.trailing, 6)
+                .offset(y: badgeOffsetY)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             content
                 .offset(x: dragOffset)
         }
         .background {
             SwipeToReplyGestureCapture(
                 enabled: enabled,
+                onTouchDown: { haptics.prepare() },
                 onBegan: handleBegan,
                 onChanged: handleChanged,
                 onEnded: handleEnded
@@ -273,9 +295,11 @@ struct SwipeToReplyModifier: ViewModifier {
             )
     }
 
-    private func handleBegan() {
+    private func handleBegan(rowHeight: CGFloat, touchY: CGFloat) {
         hasPassedSlop = false
+        dragOriginX = 0
         isArmed = false
+        badgeOffsetY = SwipeToReplyGeometry.badgeVerticalOffset(rowHeight: rowHeight, touchY: touchY)
         badgePopScale = 1.0
         popTask?.cancel()
         popTask = nil
@@ -286,9 +310,11 @@ struct SwipeToReplyModifier: ViewModifier {
         if !hasPassedSlop {
             guard SwipeToReplyGeometry.exceedsStartSlop(translationX: translationX) else { return }
             hasPassedSlop = true
+            dragOriginX = max(-SwipeToReplyGeometry.startSlop, min(0, translationX))
         }
+        let adjustedX = min(0, translationX - dragOriginX)
         let step = SwipeToReplyGeometry.step(
-            translationX: translationX,
+            translationX: adjustedX,
             currentlyArmed: isArmed,
             reduceMotion: reduceMotion
         )
@@ -307,7 +333,7 @@ struct SwipeToReplyModifier: ViewModifier {
         popTask = nil
         hasPassedSlop = false
         isArmed = false
-        let snapBack: Animation? = reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.78)
+        let snapBack: Animation? = reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.94)
         withAnimation(snapBack) {
             dragOffset = 0
             dragProgress = 0
@@ -321,14 +347,14 @@ struct SwipeToReplyModifier: ViewModifier {
     private func triggerBadgePop() {
         guard !reduceMotion else { return }
         popTask?.cancel()
-        let popIn: Animation = .spring(response: 0.14, dampingFraction: 0.52)
+        let popIn: Animation = .spring(response: 0.14, dampingFraction: 0.68)
         withAnimation(popIn) {
-            badgePopScale = 1.18
+            badgePopScale = 1.16
         }
         popTask = Task {
-            do { try await Task.sleep(for: .milliseconds(110)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
             guard !Task.isCancelled else { return }
-            let popOut: Animation = .spring(response: 0.20, dampingFraction: 0.72)
+            let popOut: Animation = .spring(response: 0.18, dampingFraction: 0.86)
             withAnimation(popOut) {
                 badgePopScale = 1.0
             }
@@ -340,6 +366,8 @@ struct SwipeToReplyModifier: ViewModifier {
         popTask?.cancel()
         popTask = nil
         hasPassedSlop = false
+        dragOriginX = 0
+        badgeOffsetY = 0
         isArmed = false
         dragOffset = 0
         dragProgress = 0

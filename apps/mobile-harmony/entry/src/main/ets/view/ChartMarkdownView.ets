@@ -119,7 +119,7 @@ export struct XopcChartMarkdownView {
       } else {
         Text('图表将在可见时加载；可点放大查看。').height(this.measuredHeight).fontColor(this.colors.secondary)
       }
-      if (this.showSource) { Text(this.content.slice(0, 4096)).fontSize(12).fontColor(this.colors.foreground).copyOption(CopyOptions.InApp) }
+      if (this.showSource) { Text(this.content.slice(0, 4096)).fontSize(12).fontColor(this.colors.foreground).copyOption(CopyOptions.LocalDevice) }
     }.width('100%').padding(8).alignItems(HorizontalAlign.Start)
   }
 

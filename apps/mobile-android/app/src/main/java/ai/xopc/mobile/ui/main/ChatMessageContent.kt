@@ -364,11 +364,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             if (message.text.isNotBlank()) {
-              if (selectingText) {
-                val origin = remember { bubbleCoordinates?.takeIf { it.isAttached }?.localToWindow(pressPosition) }
-                ChatSelectableText(message.text, pressInWindow = origin,
-                  onCopy = onCopy, onDone = onEndSelection)
-              } else if (showPreview) MessageTextPreview(message.id, message.text,
+              if (showPreview) MessageTextPreview(message.id, message.text,
                 messagePreviewLineLimit(message.role), bubbleColor)
               else {
                 MarkdownContent(
@@ -411,11 +407,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       }
       if (!isUser) MessageReferences(message.references, onOpenTarget)
       if (message.text.isNotBlank()) {
-        if (selectingText) {
-          val origin = remember { bubbleCoordinates?.takeIf { it.isAttached }?.localToWindow(pressPosition) }
-          ChatSelectableText(message.text, pressInWindow = origin,
-            onCopy = onCopy, onDone = onEndSelection)
-        } else if (showPreview) MessageTextPreview(message.id, message.text,
+        if (showPreview) MessageTextPreview(message.id, message.text,
           messagePreviewLineLimit(message.role), bubbleColor)
         else {
           val renderMarkdownImage: @Composable (String, String) -> Unit = remember(loadMedia, onOpenPreview) {

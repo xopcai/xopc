@@ -54,12 +54,13 @@ final class ChatTimelineScrollCommands {
     struct BottomRequest: Equatable {
         let id = UUID()
         let jumpID: UUID?
+        let animated: Bool
     }
 
     var bottomRequest: BottomRequest?
 
-    func scrollToBottom(jumpID: UUID? = nil) {
-        bottomRequest = BottomRequest(jumpID: jumpID)
+    func scrollToBottom(jumpID: UUID? = nil, animated: Bool = false) {
+        bottomRequest = BottomRequest(jumpID: jumpID, animated: animated)
     }
 }
 
@@ -95,6 +96,10 @@ private struct EdgePositionedChatTimeline: ViewModifier {
                         position.scrollTo(edge: .bottom)
                     } completion: {
                         onJumpCompleted(id)
+                    }
+                } else if request.animated, !reduceMotion {
+                    withAnimation(MobileMotion.standardCurve(duration: MobileMotion.standardDuration)) {
+                        position.scrollTo(edge: .bottom)
                     }
                 } else {
                     var transaction = Transaction()

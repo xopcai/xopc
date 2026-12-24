@@ -136,6 +136,30 @@ function GeneratedImageGallery({ job, baseUrl, initialIndex, initialUrl, languag
   const [index, setIndex] = useState(initialIndex);
   const position = Math.min(index, job.images.length - 1);
   const asset = job.images[position];
+
+  useEffect(() => {
+    if (job.images.length <= 1) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target?.isContentEditable || target?.closest(
+        'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="slider"], [role="spinbutton"]',
+      )) {
+        return;
+      }
+      event.preventDefault();
+      setIndex((current) => {
+        const clamped = Math.min(current, job.images.length - 1);
+        return event.key === 'ArrowLeft'
+          ? Math.max(0, clamped - 1)
+          : Math.min(job.images.length - 1, clamped + 1);
+      });
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [job.images.length]);
+
   if (!asset) return null;
   const src = `${baseUrl}/${asset.index}`;
   const m = labels[language];

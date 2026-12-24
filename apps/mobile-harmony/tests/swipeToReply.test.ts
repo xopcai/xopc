@@ -22,6 +22,7 @@ import {
   SWIPE_REPLY_THRESHOLD_VP,
   buildComposerReplyTarget,
   canStartSwipeToReplyPan,
+  computeSwipeReplyBadgeOffsetY,
   dampedSwipeReplyOffset,
   findPresentationRowIndexByReplyId,
   isQuotableChatRow,
@@ -34,6 +35,7 @@ import {
   truncateReplyPreview,
 } from '../entry/src/main/ets/common/swipeToReply.ets';
 import { historyRows } from '../entry/src/main/ets/common/chatProtocol.ets';
+import { reduceChatStream } from '../entry/src/main/ets/common/chatStream.ets';
 import { stripUserMessageForDisplay } from '../entry/src/main/ets/common/chatDisplay.ets';
 import { CHAT_REPLY_USER_BUBBLE_MIN_WIDTH_VP, chatUserReplyBubbleWidth } from '../entry/src/main/ets/common/chatBubbleLayout.ets';
 import { XopcChatDrafts } from '../entry/src/main/ets/service/chatDrafts.ets';
@@ -250,9 +252,10 @@ describe('reply target, protocol, draft, and bubble width contracts', () => {
     expect(SWIPE_REPLY_PAN_TAG).toBe('chat-message-swipe-quote');
     expect(chat).toContain('target.getId().startsWith(MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX)');
     expect(chat).toContain('!target.isEnd()');
-    expect(chat).toContain("effectId: 'haptic.effect.soft'");
-    expect(chat).toContain("type: 'time', duration: 16");
-    expect(chat).toContain('curve: xopcEmphasisSpring()');
+    expect(chat).toContain("effectId: 'haptic.effect.hard'");
+    expect(chat).toContain("type: 'time', duration: 24");
+    expect(chat).toContain('curve: xopcSnapSpring()');
+    expect(chat).toContain('.animation(undefined)');
     expect(chat).toContain(".id('chat-reply-bar')");
     expect(chat).toContain(".id('chat-reply-cancel')");
     expect(chat).toContain("$r('app.string.chat_reply_placeholder')");
@@ -260,5 +263,22 @@ describe('reply target, protocol, draft, and bubble width contracts', () => {
     expect(chat).toContain('this.pauseAutomaticScroll()');
     expect(content).toContain(".id('chat-message-reply-quote-' + this.row.id)");
     expect(content).toContain('this.onJumpToMessage(replyTo.messageId)');
+  });
+
+  it('vertically anchors swipe badge near touch Y on tall rows and preserves assistant_message_end transcriptEntryId', () => {
+    expect(computeSwipeReplyBadgeOffsetY(80, 15)).toBe(0);
+    expect(computeSwipeReplyBadgeOffsetY(600, undefined)).toBe(0);
+    expect(computeSwipeReplyBadgeOffsetY(600, 500)).toBe(200);
+    expect(computeSwipeReplyBadgeOffsetY(600, 5)).toBe(-272);
+    expect(computeSwipeReplyBadgeOffsetY(600, 598)).toBe(272);
+
+    const streaming = reduceChatStream(undefined, 'assistant_delta', { messageId: 'm1', delta: 'Hi there' }, 'run-1');
+    const finished = reduceChatStream(
+      streaming,
+      'assistant_message_end',
+      { messageId: 'm1', presentation: 'answer', transcriptEntryId: 'entry-a-live' },
+      'run-1',
+    );
+    expect(finished.transcriptEntryId).toBe('entry-a-live');
   });
 });

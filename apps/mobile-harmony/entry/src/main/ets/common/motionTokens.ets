@@ -11,6 +11,7 @@ export const XOPC_MOTION_SKELETON_MS: number = 1200;
 
 let cachedStandardCurve: ICurve | undefined = undefined;
 let cachedEmphasisSpring: ICurve | undefined = undefined;
+let cachedSnapSpring: ICurve | undefined = undefined;
 
 export function xopcStandardCurve(): ICurve {
   if (!cachedStandardCurve) {
@@ -24,6 +25,14 @@ export function xopcEmphasisSpring(): ICurve {
     cachedEmphasisSpring = curves.interpolatingSpring(0, 1, 228, 30);
   }
   return cachedEmphasisSpring;
+}
+
+/** Critically-damped fast snap-back spring (~220ms settle, zero overshoot wobble). */
+export function xopcSnapSpring(): ICurve {
+  if (!cachedSnapSpring) {
+    cachedSnapSpring = curves.interpolatingSpring(0, 1, 520, 44);
+  }
+  return cachedSnapSpring;
 }
 
 export function xopcMotionDuration(durationMs: number, reduceMotion: boolean = layoutState.reduceMotion): number {

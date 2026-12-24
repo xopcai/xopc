@@ -150,7 +150,7 @@ struct XopcMarkdownInline {
           .lineHeight(this.textLineHeight)
           .maxLines(Number.isFinite(this.lineLimit) ? this.lineLimit : undefined)
           .textOverflow({ overflow: Number.isFinite(this.lineLimit) ? TextOverflow.Ellipsis : TextOverflow.None })
-          .copyOption(this.textSelectable ? CopyOptions.InApp : CopyOptions.None).width('100%')
+          .copyOption(this.textSelectable ? CopyOptions.LocalDevice : CopyOptions.None).width('100%')
           .onTextSelectionChange((start: number, end: number): void => {
             this.selecting = start >= 0 && end > start;
             if (this.selecting) {
@@ -394,7 +394,7 @@ export struct XopcMarkdownView {
             }.width('100%')
             Scroll() {
               Text(this.codeText(item.item)).fontFamily('monospace').fontSize(14).lineHeight(22)
-                .fontColor(this.colors.foreground).copyOption(this.textSelectable ? CopyOptions.InApp : CopyOptions.None)
+                .fontColor(this.colors.foreground).copyOption(this.textSelectable ? CopyOptions.LocalDevice : CopyOptions.None)
             }.id(MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX + item.item.id)
               .width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto)
             if (markdownCodePreview(item.item.text).length < item.item.text.length) {

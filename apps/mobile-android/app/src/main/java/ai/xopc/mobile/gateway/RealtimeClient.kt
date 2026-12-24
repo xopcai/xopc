@@ -117,6 +117,7 @@ data class RunStreamEvent(
   val chatPreviews: List<ChatPreviewSurface> = emptyList(),
   val mcpAppSurfaces: List<ChatMcpAppSurface> = emptyList(),
   val userMessage: RunStreamUserMessage? = null,
+  val transcriptEntryId: String? = null,
 ) {
   companion object {
     fun parseUserMessage(json: JSONObject?): RunStreamUserMessage? {
@@ -200,6 +201,7 @@ data class RunStreamEvent(
           else -> emptyList()
         },
         userMessage = if (event == "user_message") parseUserMessage(payload.optJSONObject("message")) else null,
+        transcriptEntryId = (payload.opt("transcriptEntryId") as? String)?.trim()?.takeIf(String::isNotEmpty),
       )
     }
   }

@@ -84,4 +84,20 @@ enum SwipeToReplyGeometry {
         let clamped = min(1, max(0, progress))
         return Double(min(1, clamped * 1.15))
     }
+
+    static let tallRowThreshold: CGFloat = 120
+    static let badgeEdgePadding: CGFloat = 28
+
+    static func badgeVerticalOffset(
+        rowHeight: CGFloat,
+        touchY: CGFloat?,
+        tallRowThreshold: CGFloat = tallRowThreshold,
+        edgePadding: CGFloat = badgeEdgePadding
+    ) -> CGFloat {
+        guard let touchY, rowHeight > tallRowThreshold, rowHeight > 0 else { return 0 }
+        let minY = min(edgePadding, rowHeight / 2)
+        let maxY = max(minY, rowHeight - minY)
+        let clampedY = min(maxY, max(minY, touchY))
+        return clampedY - rowHeight / 2
+    }
 }

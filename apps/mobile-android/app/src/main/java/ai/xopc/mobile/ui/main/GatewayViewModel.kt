@@ -879,6 +879,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
               if (message.id == id) message.copy(
                 answerConfirmed = true,
                 executionStepCount = maxOf(message.executionStepCount, steps),
+                transcriptEntryId = event.transcriptEntryId ?: message.transcriptEntryId,
               ) else message
             })
           }

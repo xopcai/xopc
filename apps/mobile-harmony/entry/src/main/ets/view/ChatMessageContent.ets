@@ -305,7 +305,7 @@ export struct XopcChatMessageContent {
                 ForEach(item.item.review.findings || [], (finding: XopcReviewFinding, index: number) => {
                   Column({ space: 6 }) {
                     Text('P' + finding.priority + ' · ' + finding.title).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-                    if (finding.filePath) { Text(finding.filePath + (finding.lineStart ? ':' + finding.lineStart : '')).fontSize(12).fontFamily('monospace').fontColor(this.colors.chat.secondary).copyOption(this.textSelectable ? CopyOptions.InApp : CopyOptions.None) }
+                    if (finding.filePath) { Text(finding.filePath + (finding.lineStart ? ':' + finding.lineStart : '')).fontSize(12).fontFamily('monospace').fontColor(this.colors.chat.secondary).copyOption(this.textSelectable ? CopyOptions.LocalDevice : CopyOptions.None) }
                     XopcMarkdownView({ textSelectable: this.textSelectable, content: finding.body, conversationId: this.conversationId, compactReading: true,
                       onNavigate: this.onNavigate })
                   }.width('100%').padding(10).borderRadius(this.colors.corner(8)).backgroundColor(this.colors.grouped).alignItems(HorizontalAlign.Start)
@@ -329,7 +329,7 @@ export struct XopcChatMessageContent {
             this.reference(ref)
           }, (ref: XopcContextRef): string => ref.kind + ':' + ref.sourceId)
         } else {
-          Text(this.row.text).fontSize(13).fontColor(this.colors.chat.secondary).copyOption(this.textSelectable ? CopyOptions.InApp : CopyOptions.None)
+          Text(this.row.text).fontSize(13).fontColor(this.colors.chat.secondary).copyOption(this.textSelectable ? CopyOptions.LocalDevice : CopyOptions.None)
         }
         Repeat<XopcHistoryMedia>(this.audioMedia).each((item: RepeatItem<XopcHistoryMedia>) => {
           if (this.row.role === 'user') {

@@ -140,6 +140,7 @@ export interface ProcessDirectStreamingInput {
   thinking?: string;
   signal?: AbortSignal;
   runId?: string;
+  deadlineAtMs?: number;
   gatewayRunStartedMonotonic?: number;
   sourceContexts?: AgentSourceContext[];
   replyTo?: ResolvedMessageReplyTo;
@@ -635,6 +636,7 @@ async function* runProcessDirectStreamingInner(
                 disableDeepRecall: isTaskUpdate || isInternalResume || isUiSurfaceAction || isAsyncHandleWakeup,
                 gatewayRunStartedMonotonic: input.gatewayRunStartedMonotonic,
                 runId: input.runId,
+                deadlineAtMs: input.deadlineAtMs,
                 onEvent: (embeddedEvent) => {
                   const event = { ...embeddedEvent };
                   if (isSuccessfulWebchatTtsToolEvent(event)) {

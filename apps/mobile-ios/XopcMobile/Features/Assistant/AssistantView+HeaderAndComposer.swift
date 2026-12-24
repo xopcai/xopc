@@ -386,7 +386,6 @@ extension AssistantView {
             referenceKind: $referenceKind,
             isActionPanelExpanded: $isActionPanelExpanded,
             attachmentError: $attachmentError,
-            canReferenceFiles: conversation?.isDraft == false,
             onSwitchAgent: showsFloatingHeader && !isAssistantConversation ? { showingAgentPicker = true } : nil,
             onOpenChatSchedule: supportsChatSchedule ? { openChatScheduleSheet() } : nil,
             onOpenSideChat: canOpenSideChat ? { openComposerSideChat() } : nil,
@@ -404,6 +403,7 @@ extension AssistantView {
 
     func beginReply(to message: TimelineMessage) {
         guard message.canQuote else { return }
+        let needsFocusDeferral = voiceMode || isActionPanelExpanded
         isActionPanelExpanded = false
         voiceMode = false
         let author: String = if message.role == "user" {
@@ -412,8 +412,14 @@ extension AssistantView {
             currentAgentName
         }
         let target = ComposerReplyDraft.from(message: message, authorName: author, locale: locale)
-        MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
             replyTo = target
+        }
+        if !needsFocusDeferral {
+            if isActive, !sidebarOpen, !state.isLoadingHistory {
+                composerFocused = true
+            }
+            return
         }
         Task { @MainActor in
             await Task.yield()

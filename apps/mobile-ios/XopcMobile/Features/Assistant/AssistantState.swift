@@ -901,6 +901,9 @@ final class AssistantState {
             messages[existingIndex].isPending = false
             messages[existingIndex].isFailed = false
             messages[existingIndex].turnId = runID
+            if let entryID = userMsg.transcriptEntryId {
+                messages[existingIndex].transcriptEntryId = entryID
+            }
             if let replyTo = userMsg.replyTo {
                 messages[existingIndex].replyTo = replyTo
             }
@@ -923,6 +926,7 @@ final class AssistantState {
             isPending: false,
             turnId: runID,
             attachments: userMsg.attachments,
+            transcriptEntryId: userMsg.transcriptEntryId,
             replyTo: userMsg.replyTo,
             clientMessageID: userMsg.clientMessageId,
             timestampMs: timestampMs
@@ -950,6 +954,9 @@ final class AssistantState {
             messages[index].answerConfirmed = true
             messages[index].revealAnswer = !alreadyStreamingLive
             messages[index].executionStepCount = max(messages[index].executionStepCount, runProgress.completedToolCount)
+            if let entryID = event.transcriptEntryId {
+                messages[index].transcriptEntryId = entryID
+            }
         }
     }
 

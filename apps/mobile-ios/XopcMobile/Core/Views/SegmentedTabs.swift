@@ -215,6 +215,9 @@ struct HorizontalSwipeCapture: UIViewRepresentable {
         }
 
         func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            if other.name == "xopc.swipeToReply.pan", capture.rightOnly {
+                return false
+            }
             guard let scroll = other.view as? UIScrollView else { return false }
             if other === scroll.panGestureRecognizer {
                 if capturesHorizontalScrollPan(other, in: scroll) {
@@ -233,7 +236,7 @@ struct HorizontalSwipeCapture: UIViewRepresentable {
         private func isExcludedInteractiveControl(_ startView: UIView?, stoppingAt window: UIWindow) -> Bool {
             var target = startView
             while let view = target, view !== window {
-                if view is UISlider || view is UISwitch {
+                if view is UISlider || view is UISwitch || view is UITextView {
                     return true
                 }
                 target = view.superview

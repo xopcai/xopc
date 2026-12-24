@@ -35,6 +35,7 @@ struct RealtimeServerFrame: Decodable {
             chatPreviews: body?.chatPreviews ?? [],
             mcpAppSurfaces: body?.mcpAppSurfaces ?? [],
             userMessage: body?.userMessage,
+            transcriptEntryId: body?.transcriptEntryId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
             section: payload.data?.section,
             sessionName: payload.data?.name
         )
@@ -117,6 +118,7 @@ struct RealtimeUserMessagePayload: Decodable {
     let content: Content?
     let attachments: [HistoryAttachment]?
     let media: [HistoryAttachment]?
+    let transcriptEntryId: String?
     let metadata: Metadata?
     let timestamp: Double?
 
@@ -143,6 +145,7 @@ struct RealtimeUserMessagePayload: Decodable {
             timestampMs: timestamp.map { Int64($0) },
             steered: metadata?.steered == true,
             attachments: mergedAttachments,
+            transcriptEntryId: transcriptEntryId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
             replyTo: metadata?.replyTo
         )
     }
@@ -150,6 +153,7 @@ struct RealtimeUserMessagePayload: Decodable {
 
 struct RealtimeRunPayload: Decodable {
     let messageId: String?
+    let transcriptEntryId: String?
     let delta: String?
     let offset: Int?
     let status: String?
@@ -213,5 +217,11 @@ struct RealtimeRunPayload: Decodable {
 
     var mcpAppSurfaces: [ChatMcpAppSurface] {
         (deliveries ?? []).compactMap { $0.presentation?.mcpAppSurface }
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
     }
 }

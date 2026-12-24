@@ -1359,7 +1359,7 @@ class MainScreenTest {
         }, onSendMessage = { sends++ })
     }
     composeTestRule.onNodeWithTag("assistant-actions-toggle").performClick()
-    composeTestRule.onNodeWithTag("assistant-action-reference-note").assertIsEnabled().performClick()
+    composeTestRule.onNodeWithTag("assistant-action-reference").assertIsEnabled().performClick()
     composeTestRule.onNodeWithTag("assistant-reference-note-note-1").performClick()
     composeTestRule.onNodeWithTag("assistant-ref-note-note-1").assertExists()
     composeTestRule.onNodeWithTag("assistant-send").assertIsEnabled()
@@ -1394,7 +1394,8 @@ class MainScreenTest {
       }
     }
     composeTestRule.onNodeWithTag("assistant-actions-toggle").performClick()
-    composeTestRule.onNodeWithTag("assistant-action-reference-file").assertIsEnabled().performClick()
+    composeTestRule.onNodeWithTag("assistant-action-reference").assertIsEnabled().performClick()
+    composeTestRule.onNodeWithTag("assistant-reference-tab-file").performClick()
     composeTestRule.onNodeWithTag("assistant-reference-file-docs").performClick()
     composeTestRule.onNodeWithTag("assistant-reference-file-brief").assertIsDisplayed()
     composeTestRule.onNodeWithTag("assistant-reference-file-parent").performClick()
@@ -1427,8 +1428,7 @@ class MainScreenTest {
     }
     composeTestRule.onNodeWithTag("assistant-input").performTextInput("A longer draft")
     Espresso.closeSoftKeyboard()
-    composeTestRule.onNodeWithTag("assistant-actions-toggle").performClick()
-    composeTestRule.onNodeWithTag("assistant-action-voice").performClick()
+    composeTestRule.onNodeWithTag("assistant-voice-toggle").performClick()
     composeTestRule.onNodeWithTag("assistant-voice-record").assertExists()
     composeTestRule.runOnIdle { tab = HomeTab.Notes }
     composeTestRule.onNodeWithTag("assistant-voice-record").assertDoesNotExist()
@@ -3155,6 +3155,10 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("assistant-input").performClick()
     composeTestRule.onNodeWithTag("assistant-action-panel").assertDoesNotExist()
     composeTestRule.onNodeWithTag("assistant-input").assertIsFocused()
+    composeTestRule.onNodeWithTag("assistant-actions-toggle").performClick()
+    composeTestRule.onNodeWithTag("assistant-action-panel").assertExists()
+    composeTestRule.onNodeWithTag("assistant-content-area").performClick()
+    composeTestRule.onNodeWithTag("assistant-action-panel").assertDoesNotExist()
   }
 
   @Test fun assistantChatAvatarOpensOverviewAndClosesBackToTheSameConversation() {
@@ -3263,8 +3267,11 @@ class MainScreenTest {
         navState = rememberMobileTabNavState(MobileNavSnapshot().openOrdinaryChat(conversationId = id)))
     }
     composeTestRule.onNodeWithTag("assistant-actions-toggle").performClick()
-    listOf("photos", "camera", "local-files", "voice", "reference-note", "reference-task", "reference-file", "switch-agent", "voice-call").forEach {
+    listOf("photos", "camera", "local-files", "reference", "switch-agent", "voice-call").forEach {
       composeTestRule.onNodeWithTag("assistant-action-$it").assertExists()
+    }
+    listOf("voice", "reference-note", "reference-task", "reference-file").forEach {
+      composeTestRule.onNodeWithTag("assistant-action-$it").assertDoesNotExist()
     }
     composeTestRule.onNodeWithTag("assistant-action-new-chat").assertDoesNotExist()
     composeTestRule.onNodeWithTag("assistant-action-search").assertDoesNotExist()

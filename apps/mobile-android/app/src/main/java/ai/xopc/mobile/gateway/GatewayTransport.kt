@@ -113,6 +113,13 @@ class GatewayTransport : GatewayHttp {
         DeviceRequestProof.apply(connection, bearer, listOf(body.toByteArray(Charsets.UTF_8)))
         connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
       } else {
+        if (method == "DELETE") {
+          // Android's OkHttp-backed HttpURLConnectionImpl injects
+          // `Content-Type: application/x-www-form-urlencoded` for every method where
+          // `HttpMethod.permitsRequestBody` is true (including bodyless DELETE) when
+          // Content-Type is unset, which happens after DeviceRequestProof signs an empty header.
+          connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
         DeviceRequestProof.apply(connection, bearer)
       }
       val status = connection.responseCode

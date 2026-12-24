@@ -187,8 +187,9 @@
     <string name="assistant_send">发送</string>
     <string name="assistant_action_photos">照片</string>
     <string name="assistant_action_camera">拍照</string>
-    <string name="assistant_action_local_files">本地文件</string>
+    <string name="assistant_action_local_files">文件</string>
     <string name="assistant_action_voice">语音输入</string>
+    <string name="assistant_action_reference">引用</string>
     <string name="assistant_action_reference_note">引用笔记</string>
     <string name="assistant_action_reference_task">引用任务</string>
     <string name="assistant_action_reference_file">引用文件</string>

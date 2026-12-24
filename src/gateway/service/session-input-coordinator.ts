@@ -196,6 +196,12 @@ export class SessionInputCoordinator {
 
   constructor(private readonly deps: {
     prioritizeInput?: (input: SubmitSessionInput) => boolean;
+    resolveRunId?: (input: SessionInput) => string | undefined;
+    onInputSettled?: (
+      input: SessionInput,
+      status: 'completed' | 'failed' | 'cancelled' | 'suspended' | 'interrupted',
+      error?: string,
+    ) => void;
     interrupt?: (conversationId: string, runId: string, reason?: 'connection_cancel' | 'user_stop' | 'browser_suspend') => Promise<void>;
     coalesceWindowMs?: number;
     onInputReceived?: (conversationId: string) => void;
@@ -413,6 +419,10 @@ export class SessionInputCoordinator {
       });
     }
     void this.drain(conversationId);
+  }
+
+  notifyStateChanged(conversationId: string): SessionInputState {
+    return this.publish(conversationId);
   }
 
   private publish(conversationId: string): SessionInputState {
@@ -836,11 +846,14 @@ export class SessionInputCoordinator {
           continue;
         }
         this.resumeAfter.delete(conversationId);
-        const runId = crypto.randomUUID();
-        const input = claimNextSessionInput(conversationId, runId);
+        const input = claimNextSessionInput(
+          conversationId,
+          (claimedRow) => this.deps.resolveRunId?.(claimedRow) ?? crypto.randomUUID(),
+        );
         if (!input) {
           return;
         }
+        const runId = input.runId!;
         let allowed: boolean;
         try {
           allowed = !input.clientMessageId.startsWith(RETIRED_RESUME_PREFIX)
@@ -860,12 +873,14 @@ export class SessionInputCoordinator {
           log.warn({ err, conversationId, runId, inputId: input.id }, 'Session input preflight failed');
           finishBrowserAssistance(input, false);
           finishSessionInputRun(conversationId, runId, 'failed', 'Input preflight failed');
+          this.deps.onInputSettled?.(input, 'failed', 'Input preflight failed');
           if (input.kind === 'connection_resume') reconcileConnectionWaits();
           this.publish(conversationId);
           continue;
         }
         if (!allowed) {
           finishSessionInputRun(conversationId, runId, 'cancelled');
+          this.deps.onInputSettled?.(input, 'cancelled');
           finishBrowserAssistance(input, false);
           this.publish(conversationId);
           continue;
@@ -919,16 +934,18 @@ export class SessionInputCoordinator {
                   : result.status === 'aborted'
                     ? 'cancelled'
                     : 'failed';
+          const terminalError = terminal === 'interrupted'
+            ? 'Gateway restarted during delivery'
+            : terminal === 'failed'
+              ? result.summary
+              : undefined;
           finishSessionInputRun(
             conversationId,
             runId,
             terminal,
-            terminal === 'interrupted'
-              ? 'Gateway restarted during delivery'
-              : terminal === 'failed'
-                ? result.summary
-                : undefined,
+            terminalError,
           );
+          this.deps.onInputSettled?.(input, terminal, terminalError);
           finishBrowserAssistance(input, terminal === 'completed');
           if (terminal === 'suspended') {
             this.deps.emit('session.input-suspended', { conversationId, runId });

@@ -31,6 +31,8 @@ class SwipeToReplyPhysicsTest {
     assertEquals(74f, SwipeToReplyPhysics.MAX_OFFSET_DP, 0.001f)
     assertEquals(0.85f, SwipeToReplyPhysics.PRE_THRESHOLD_DAMPING, 0.001f)
     assertEquals(0.22f, SwipeToReplyPhysics.POST_THRESHOLD_DAMPING, 0.001f)
+    assertTrue(SwipeToReplyPhysics.REBOUND_DAMPING_RATIO >= 0.90f)
+    assertTrue(SwipeToReplyPhysics.REBOUND_STIFFNESS >= 650f)
   }
 
   @Test
@@ -308,5 +310,33 @@ class SwipeToReplyPhysicsTest {
     assertEquals("cm-img", built.clientMessageId)
     assertEquals("[Image]", built.mediaSummary)
     assertEquals("[Image]", built.preview)
+  }
+
+  @Test
+  fun badgeVerticalAnchorCentersShortRowsAndTracksTouchOnTallRows() {
+    // Short/normal row stays centered.
+    assertEquals(0f, SwipeToReplyPhysics.computeBadgeTranslationYPx(80f, 15f, 120f, 28f), 0.001f)
+    assertEquals(0f, SwipeToReplyPhysics.computeBadgeTranslationYPx(600f, null, 120f, 28f), 0.001f)
+    // Tall row tracks finger Y relative to vertical center (300f), clamped to [28, 572].
+    assertEquals(200f, SwipeToReplyPhysics.computeBadgeTranslationYPx(600f, 500f, 120f, 28f), 0.001f)
+    assertEquals(-272f, SwipeToReplyPhysics.computeBadgeTranslationYPx(600f, 5f, 120f, 28f), 0.001f)
+    assertEquals(272f, SwipeToReplyPhysics.computeBadgeTranslationYPx(600f, 598f, 120f, 28f), 0.001f)
+  }
+
+  @Test
+  fun assistantMessageEndStreamEventParsesTranscriptEntryId() {
+    val data = JSONObject()
+      .put("runId", "run-1")
+      .put("conversationId", "conv-1")
+      .put(
+        "payload",
+        JSONObject()
+          .put("messageId", "msg-1")
+          .put("presentation", "answer")
+          .put("transcriptEntryId", "entry-live-a1"),
+      )
+    val event = RunStreamEvent.parse("run:run-1", "assistant_message_end", data)
+    assertNotNull(event)
+    assertEquals("entry-live-a1", event!!.transcriptEntryId)
   }
 }

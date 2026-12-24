@@ -85,6 +85,7 @@ export type RunGatewayAgentOptions = {
   inputIdentity?: { inputId: string; clientMessageId: string };
   signal?: AbortSignal;
   runId?: string;
+  deadlineAtMs?: number;
   taskRunId?: string;
   sourceContexts?: AgentSourceContext[];
   replyTo?: ResolvedMessageReplyTo;
@@ -117,7 +118,7 @@ export async function *runGatewayAgent(
   attachments?: UserTurnAttachment[],
   thinking?: string,
   runOptions?: RunGatewayAgentOptions,
-): AsyncGenerator<RunGatewayAgentYield, { status: string; summary: string }, unknown> {
+): AsyncGenerator<RunGatewayAgentYield, { status: string; summary: string; responseText?: string }, unknown> {
   const runStartedAtMs = Date.now();
   const runStartedMonotonic = performance.now();
   const inputReceivedAtMs = runOptions?.inputReceivedAtMs ?? runStartedAtMs;
@@ -200,7 +201,8 @@ export async function *runGatewayAgent(
     if (!webchatMetadata) throw new Error('Session metadata is unavailable');
     const parsedSession = getConversationRouting(webchatConversationId);
     if (!parsedSession) throw new Error('Resolved webchat session key is invalid');
-    if (!getConnectionResumeInput(webchatConversationId, runId) && !isBrowserResume && !isSecretResume && !isAsyncHandleWakeup) {
+    const isAutomationOrigin = origin.type === 'system' && origin.source === 'automation';
+    if (!getConnectionResumeInput(webchatConversationId, runId) && !isBrowserResume && !isSecretResume && !isAsyncHandleWakeup && !isAutomationOrigin) {
       updateInteractionStateFromMessage({ conversationId: webchatConversationId, message });
       recordExplicitRelationshipFollowUp({
         conversationId: webchatConversationId,
@@ -509,7 +511,7 @@ export async function *runGatewayAgent(
           cappedAttachments,
           thinking,
           {
-            signal: mergedSignal, runId, gatewayRunStartedMonotonic: runStartedMonotonic, sourceContexts: runOptions?.sourceContexts, replyTo: runOptions?.replyTo, clientMessageId: runOptions?.inputIdentity?.clientMessageId, presentation: runOptions?.presentation,
+            signal: mergedSignal, runId, deadlineAtMs: runOptions?.deadlineAtMs, gatewayRunStartedMonotonic: runStartedMonotonic, sourceContexts: runOptions?.sourceContexts, replyTo: runOptions?.replyTo, clientMessageId: runOptions?.inputIdentity?.clientMessageId, presentation: runOptions?.presentation,
             onDeferredAudio: (audio) => {
               const event: SessionAudioReadyEvent = { conversationId, runId, ...audio, createdAtMs: Date.now() };
               publishRealtime('sessions', 'session.audio_ready', event);
@@ -632,9 +634,11 @@ export async function *runGatewayAgent(
         yield* emitAndYield(mapper.end(endStatus, endSummary));
         completeRealtimeTopic(runTopic);
         runTopicCompleted = true;
+        const responseText = externalAgent ? mapper.getLastAssistantText() : agentService.getLastAssistantPlainText(conversationId);
         return {
           status: cancelled ? 'aborted' : suspended ? 'suspended' : streamError ? 'error' : 'ok',
           summary: endSummary,
+          responseText,
         };
       } catch (error) {
         if (mergedSignal.aborted) {
@@ -710,7 +714,10 @@ export async function *runGatewayAgent(
             assistantPlainText,
             aborted: mergedSignal.aborted,
             ...(streamError !== undefined ? { streamError } : {}),
-            skipTaskReview: Boolean(externalAgent) || terminalStatus === 'suspended' || (reviewHint?.skipTaskReview ?? false),
+            skipTaskReview: Boolean(externalAgent)
+              || terminalStatus === 'suspended'
+              || (origin.type === 'system' && origin.source === 'automation')
+              || (reviewHint?.skipTaskReview ?? false),
             outboundMetadata: {},
           };
           if (mergedSignal.aborted) {

@@ -15,6 +15,7 @@ struct SideChatSheetView: View {
 
     @State private var showingSettings = false
     @State private var selectionExpanded = false
+    @State private var selectingTextSnapshot: String?
     @State private var now = Date()
     @FocusState private var isComposerFocused: Bool
 
@@ -142,6 +143,17 @@ struct SideChatSheetView: View {
             bottomBar
         }
         .background(mobileTheme.canvas)
+        .sheet(isPresented: Binding(
+            get: { selectingTextSnapshot != nil },
+            set: { if !$0 { selectingTextSnapshot = nil } }
+        )) {
+            if let snapshot = selectingTextSnapshot {
+                ChatTextSelectionSheet(
+                    sourceText: snapshot,
+                    onDismiss: { selectingTextSnapshot = nil }
+                )
+            }
+        }
         .sheet(isPresented: $showingSettings) {
             SideChatSettingsSheet(
                 store: store,
@@ -277,6 +289,16 @@ private extension SideChatSheetView {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .background(mobileTheme.bubble, in: .rect(cornerRadius: 16))
+                    .contextMenu {
+                        Button(isZh ? "复制" : "Copy", systemImage: "doc.on.doc") {
+                            UIPasteboard.general.string = row.text
+                        }
+                        if !row.text.isEmpty {
+                            Button(isZh ? "选择文本" : "Select text", systemImage: "text.cursor") {
+                                selectingTextSnapshot = row.text
+                            }
+                        }
+                    }
             }
         } else {
             MarkdownBodyView(
@@ -285,6 +307,7 @@ private extension SideChatSheetView {
                 conversationID: sideChatID,
                 markdown: row.text
             )
+            .environment(\.chatTextSelectionEnabled, false)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -292,6 +315,11 @@ private extension SideChatSheetView {
             .contextMenu {
                 Button(isZh ? "复制" : "Copy", systemImage: "doc.on.doc") {
                     UIPasteboard.general.string = row.text
+                }
+                if !row.text.isEmpty {
+                    Button(isZh ? "选择文本" : "Select text", systemImage: "text.cursor") {
+                        selectingTextSnapshot = row.text
+                    }
                 }
                 Button(isZh ? "引用到主对话" : "Quote to main chat", systemImage: "arrow.uturn.left") {
                     onQuoteToMainChat(row.text)

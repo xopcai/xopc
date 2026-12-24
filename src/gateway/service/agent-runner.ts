@@ -6,11 +6,16 @@ import {
   type SecretRequestView,
   type SecretSubmissionPayload,
 } from '@xopcai/gateway-contract';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
 
 import type { RealtimeAudience } from '../../realtime/broker.js';
-import { findSessionInputByRunId } from '../../storage/sqlite/session-input-repository.js';
+import {
+  findSessionInput,
+  findSessionInputByRunId,
+  insertSessionInput,
+} from '../../storage/sqlite/session-input-repository.js';
 import { isAssistantConversation } from '../../assistant/repository.js';
 import type { Config } from '../../config/schema.js';
 import type { MessageBus } from '../../infra/bus/index.js';
@@ -121,12 +126,22 @@ export interface GatewayAgentRunnerOptions {
 
 const MAX_TURN_CONTEXTS = 5;
 
+type AutomationTurnExecutionContext = {
+  runId: string;
+  signal?: AbortSignal;
+  deadlineAtMs?: number;
+  runInContext: <T>(fn: () => T) => T;
+  resolve: (result: { status: string; summary: string; responseText?: string }) => void;
+  reject: (error: unknown) => void;
+};
+
 export class GatewayAgentRunner {
   private readonly opts: GatewayAgentRunnerOptions;
   /** Per-run abort for webchat (POST /api/agent/abort or client disconnect). */
   private readonly runAbortControllers = new Map<string, AbortController>();
   private readonly runCompletions = new Map<string, Promise<void>>();
   private readonly resolveRunCompletions = new Map<string, () => void>();
+  private readonly automationTurns = new Map<string, AutomationTurnExecutionContext>();
   private readonly ephemeralClarifications = new EphemeralClarificationWaiter();
   /** Maps webchat session key → active `runId` for `clarify` tool routing. */
   private readonly activeWebchatRunBySession = new Map<string, string>();
@@ -221,6 +236,21 @@ export class GatewayAgentRunner {
         }
       },
       prioritizeInput: input => (input.origin.type !== 'system' || input.origin.source === 'cli') && isAssistantConversation(input.conversationId),
+      resolveRunId: input => this.automationTurns.get(input.clientMessageId)?.runId,
+      onInputSettled: (input, status, error) => {
+        const automationCtx = this.automationTurns.get(input.clientMessageId);
+        if (!automationCtx) return;
+        automationCtx.resolve({
+          status: status === 'completed'
+            ? 'ok'
+            : status === 'suspended'
+              ? 'suspended'
+              : status === 'cancelled'
+                ? 'aborted'
+                : 'error',
+          summary: error ?? '',
+        });
+      },
       interrupt: async (conversationId, runId, reason) => {
         const execution = this.activeExecutionBySession.get(conversationId);
         if (reason !== 'connection_cancel' && reason !== 'user_stop' && reason !== 'browser_suspend' && execution && execution.kind !== 'chat') return;
@@ -228,28 +258,40 @@ export class GatewayAgentRunner {
       },
       sessionExists: async (conversationId) => Boolean(await opts.sessionIndex.getSessionMetadata(conversationId)),
       execute: async (input) => {
-        const generator = this.runAgent(
-          input.content,
-          'webchat',
-          input.conversationId,
-          input.origin,
-          input.attachments,
-          input.thinking,
-          { inputReceivedAtMs: input.inputReceivedAtMs, inputIdentity: input.inputIdentity, runId: input.runId, taskRunId: input.taskRunId, sourceContexts: input.sourceContexts, replyTo: input.replyTo,
-            ...(input.origin.type === 'channel' && input.origin.channel === 'voice' ? { presentation: 'voice' as const } : {}) },
-        );
-        let result: { status: string; summary: string } | undefined;
-        let runError: string | undefined;
-        try {
+        const automationCtx = this.automationTurns.get(input.inputIdentity.clientMessageId);
+        const runTurn = async () => {
+          const generator = this.runAgent(
+            input.content,
+            'webchat',
+            input.conversationId,
+            input.origin,
+            input.attachments,
+            input.thinking,
+            {
+              inputReceivedAtMs: input.inputReceivedAtMs,
+              inputIdentity: input.inputIdentity,
+              runId: input.runId,
+              taskRunId: input.taskRunId,
+              sourceContexts: input.sourceContexts,
+              replyTo: input.replyTo,
+              ...(automationCtx?.signal ? { signal: automationCtx.signal } : {}),
+              ...(automationCtx?.deadlineAtMs !== undefined ? { deadlineAtMs: automationCtx.deadlineAtMs } : {}),
+              ...(input.origin.type === 'channel' && input.origin.channel === 'voice' ? { presentation: 'voice' as const } : {}),
+            },
+          );
           while (true) {
             const step = await generator.next();
-            if (step.done) {
-              result = step.value;
-              break;
-            }
+            if (step.done) return step.value;
           }
+        };
+        let result: { status: string; summary: string; responseText?: string } | undefined;
+        let runError: string | undefined;
+        try {
+          result = automationCtx ? await automationCtx.runInContext(runTurn) : await runTurn();
+          if (result) automationCtx?.resolve(result);
         } catch (err) {
           runError = err instanceof Error ? err.message : String(err);
+          automationCtx?.reject(err);
           opts.onSessionInputSettled?.({
             conversationId: input.conversationId,
             sessionInputId: input.inputIdentity.inputId,
@@ -416,7 +458,7 @@ export class GatewayAgentRunner {
     runOptions?: RunGatewayAgentOptions,
   ): AsyncGenerator<
     { type: string; [key: string]: unknown },
-    { status: string; summary: string },
+    { status: string; summary: string; responseText?: string },
     unknown
   > {
     const trackedRunId = runOptions?.runId;
@@ -466,6 +508,96 @@ export class GatewayAgentRunner {
         this.resolveRunCompletions.delete(trackedRunId);
         this.runCompletions.delete(trackedRunId);
       }
+    }
+  }
+
+  async runAutomationTurn(input: {
+    message: string;
+    conversationId: string;
+    origin: TurnOrigin;
+    thinking?: string;
+    signal?: AbortSignal;
+    runId?: string;
+    deadlineAtMs?: number;
+  }): Promise<string> {
+    if (input.signal?.aborted) {
+      throw input.signal.reason instanceof Error
+        ? input.signal.reason
+        : new Error('Automation run was cancelled');
+    }
+    const conversationId = input.conversationId.trim();
+    const session = await this.opts.sessionIndex.getSessionMetadata(conversationId);
+    if (!session) {
+      throw new Error('Automation session is unavailable');
+    }
+    const runId = input.runId?.trim() || crypto.randomUUID();
+    const clientMessageId = `automation:${runId}:${crypto.randomUUID()}`;
+    const runInContext = AsyncLocalStorage.snapshot();
+
+    let resolveTurn!: (result: { status: string; summary: string; responseText?: string }) => void;
+    let rejectTurn!: (error: unknown) => void;
+    const turnDone = new Promise<{ status: string; summary: string; responseText?: string }>((resolve, reject) => {
+      resolveTurn = resolve;
+      rejectTurn = reject;
+    });
+
+    this.automationTurns.set(clientMessageId, {
+      runId,
+      signal: input.signal,
+      deadlineAtMs: input.deadlineAtMs,
+      runInContext,
+      resolve: resolveTurn,
+      reject: rejectTurn,
+    });
+
+    const onAbort = () => {
+      const row = findSessionInput(conversationId, clientMessageId);
+      if (row && row.status === 'queued') {
+        this.inputs.remove(conversationId, row.id, row.version);
+        rejectTurn(input.signal?.reason instanceof Error
+          ? input.signal.reason
+          : new Error('Automation run was cancelled'));
+        return;
+      }
+      if (row && row.status === 'running' && row.runId) {
+        void this.abortAgentRun(row.runId).catch(() => {});
+      }
+    };
+    input.signal?.addEventListener('abort', onAbort, { once: true });
+
+    try {
+      insertSessionInput({
+        id: crypto.randomUUID(),
+        conversationId,
+        clientMessageId,
+        expectedTranscriptId: session.transcriptId,
+        requestedDelivery: 'next',
+        effectiveDelivery: 'next',
+        status: 'queued',
+        content: input.message,
+        thinking: input.thinking,
+        origin: input.origin,
+      });
+      this.inputs.notifyStateChanged(conversationId);
+      void this.inputs.drain(conversationId);
+
+      if (input.signal?.aborted) {
+        onAbort();
+      }
+
+      const outcome = await turnDone;
+      if (outcome.status === 'aborted') {
+        throw input.signal?.aborted && input.signal.reason instanceof Error
+          ? input.signal.reason
+          : new Error('Automation run was cancelled');
+      }
+      if (outcome.status !== 'ok' && outcome.status !== 'suspended') {
+        throw new Error(outcome.summary || 'Automation agent turn failed');
+      }
+      return outcome.responseText ?? '';
+    } finally {
+      input.signal?.removeEventListener('abort', onAbort);
+      this.automationTurns.delete(clientMessageId);
     }
   }
 

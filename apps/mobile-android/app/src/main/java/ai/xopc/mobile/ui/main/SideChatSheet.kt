@@ -128,6 +128,7 @@ internal fun SideChatModalSheet(
   val siblings = state.itemsForParent(parentConversationId)
   val rows = state.rowsFor(sideChatId)
   val draft = state.draftsById[sideChatId].orEmpty()
+  var selectingTextSnapshot by remember { mutableStateOf<String?>(null) }
   val endedReason = state.endedById[sideChatId]
   val listState = rememberLazyListState()
   val clipboard = LocalClipboardManager.current
@@ -291,6 +292,9 @@ internal fun SideChatModalSheet(
               stopping = sideChatId in state.stoppingIds,
               isZh = isZh,
               onCopy = { clipboard.setText(AnnotatedString(row.text)) },
+              onSelectText = {
+                if (row.text.isNotBlank()) selectingTextSnapshot = row.text
+              },
               onQuote = {
                 onQuoteToMainChat(row.text)
                 onCollapse()
@@ -430,6 +434,14 @@ internal fun SideChatModalSheet(
         }
       }
     }
+  }
+
+  selectingTextSnapshot?.let { snapshot ->
+    ChatTextSelectionSheet(
+      sourceText = snapshot,
+      onCopy = { selected -> clipboard.setText(AnnotatedString(selected)) },
+      onDismiss = { selectingTextSnapshot = null },
+    )
   }
 
   if (settingsOpen) {
@@ -584,22 +596,44 @@ private fun SideChatRowBubble(
   stopping: Boolean,
   isZh: Boolean,
   onCopy: () -> Unit,
+  onSelectText: () -> Unit,
   onQuote: () -> Unit,
   onAbort: () -> Unit,
 ) {
   if (row.role == "user") {
+    var menuOpen by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-      Surface(
-        shape = themedCorners(16),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        modifier = Modifier.widthIn(max = 300.dp),
-      ) {
-        Text(
-          text = row.text,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-        )
+      Box {
+        Surface(
+          shape = themedCorners(16),
+          color = MaterialTheme.colorScheme.surfaceContainerHighest,
+          modifier = Modifier
+            .widthIn(max = 300.dp)
+            .combinedClickable(onClick = {}, onLongClick = { if (row.text.isNotBlank()) menuOpen = true }),
+        ) {
+          Text(
+            text = row.text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+          )
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.assistant_copy)) },
+            onClick = {
+              menuOpen = false
+              onCopy()
+            },
+          )
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.assistant_select_text)) },
+            onClick = {
+              menuOpen = false
+              onSelectText()
+            },
+          )
+        }
       }
     }
   } else {
@@ -627,6 +661,15 @@ private fun SideChatRowBubble(
             onCopy()
           },
         )
+        if (row.text.isNotBlank()) {
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.assistant_select_text)) },
+            onClick = {
+              menuOpen = false
+              onSelectText()
+            },
+          )
+        }
         DropdownMenuItem(
           text = { Text(stringResource(R.string.side_chat_quote_to_main)) },
           onClick = {

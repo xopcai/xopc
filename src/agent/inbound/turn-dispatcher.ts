@@ -169,6 +169,7 @@ export class TurnDispatcher {
     options?: {
       signal?: AbortSignal;
       runId?: string;
+      deadlineAtMs?: number;
       gatewayRunStartedMonotonic?: number;
       sourceContexts?: AgentSourceContext[];
       replyTo?: ResolvedMessageReplyTo;
@@ -185,6 +186,7 @@ export class TurnDispatcher {
       thinking,
       signal: options?.signal,
       runId: options?.runId,
+      deadlineAtMs: options?.deadlineAtMs,
       gatewayRunStartedMonotonic: options?.gatewayRunStartedMonotonic,
       sourceContexts: options?.sourceContexts,
       replyTo: options?.replyTo,

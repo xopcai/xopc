@@ -19,9 +19,13 @@ extension AssistantView {
         return state.isLoadingHistory || !state.isCurrentConversation(conversation.id)
     }
 
-    func performImmediateBottomScroll(_ scroller: ScrollViewProxy) {
+    func performImmediateBottomScroll(_ scroller: ScrollViewProxy, animated: Bool = false) {
         if #available(iOS 18, *) {
-            timelineScrollCommands.scrollToBottom()
+            timelineScrollCommands.scrollToBottom(animated: animated)
+        } else if animated, !reduceMotion {
+            withAnimation(MobileMotion.standardCurve(duration: MobileMotion.standardDuration)) {
+                scroller.scrollTo("chat-bottom", anchor: .bottom)
+            }
         } else {
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -84,10 +88,18 @@ extension AssistantView {
             .onChange(of: chatHeaderClearance) { scheduleBottomScroll(scroller) }
             .onChange(of: followingBottom) { scheduleBottomScroll(scroller) }
             .onChange(of: sidebarOpen) { handleTimelineSidebarChange(scroller) }
-            .onChange(of: viewport.size.height, initial: true) {
-                timelineHeight = viewport.size.height
+            .onChange(of: viewport.size.height, initial: true) { oldHeight, newHeight in
+                timelineHeight = newHeight
                 restoreTimeline(scroller)
-                scheduleBottomScroll(scroller)
+                if timelineRevealed, oldHeight > 0, newHeight < oldHeight,
+                   isActive, !sidebarOpen, followingBottom, !userScrollingMessages, bottomJumpID == nil
+                {
+                    readingHistory.bottomScrollTask?.cancel()
+                    readingHistory.bottomScrollTask = nil
+                    performImmediateBottomScroll(scroller, animated: true)
+                } else {
+                    scheduleBottomScroll(scroller)
+                }
             }
             .onChange(of: scrollToLatestToken) {
                 guard scrollToLatestToken > 0, isActive else { return }
@@ -120,6 +132,11 @@ extension AssistantView {
 
     func timelineScrollInteraction() -> ChatScrollInteraction {
         ChatScrollInteraction(onStart: {
+            if isActionPanelExpanded {
+                withAnimation(MobileMotion.animation(MobileMotion.exitDuration, reduceMotion: reduceMotion)) {
+                    isActionPanelExpanded = false
+                }
+            }
             if !userScrollingMessages {
                 readingHistory.towardLatest = false
             }
@@ -468,7 +485,7 @@ extension AssistantView {
             onReply: { beginReply(to: $0) },
             onJumpToMessage: { jumpToQuotedMessage($0, scroller: scroller) },
             isHighlighted: highlightedMessageID == message.scrollID,
-            canSwipeToReply: !sidebarOpen,
+            canSwipeToReply: isActive && !sidebarOpen,
             canStopRun: state.isRunActive && message.role == "assistant" && message.turnId == state.runID,
             isStoppingRun: state.isStopping,
             onStopRun: {
