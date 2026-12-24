@@ -1,6 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 
+import { getMemoryFileStore, resetMemoryFileStoreForTest } from '../../../memory-store/index.js';
 import { writeKnowledgeItem } from '../../../knowledge-memory/index.js';
 import {
   closeXopcDatabase,
@@ -220,7 +225,16 @@ describe('execution context', () => {
     expect(fitted.rendered.length).toBeLessThanOrEqual(1_000);
   });
 
-  it('returns recalled memory as dynamic system context without rewriting the user message', async () => {
+  it('returns recalled memory as dynamic system context without rewriting the user message', async ({ onTestFinished }) => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'xopc-context-memory-'));
+    vi.stubEnv('XOPC_STATE_DIR', stateDir);
+    onTestFinished(() => {
+      resetMemoryFileStoreForTest();
+      vi.unstubAllEnvs();
+      rmSync(stateDir, { recursive: true, force: true });
+    });
+    const store = getMemoryFileStore();
+    await store.patchDoc('profile', { action: 'set_summary', content: 'Prefers concise responses.' }, { actor: 'user' });
     const conversationId = '00000000-0000-4000-8000-000000000001';
     createConversation({ agentId: 'main' }, '/workspace', conversationId);
     const message = {
@@ -228,16 +242,11 @@ describe('execution context', () => {
       content: [{ type: 'text' as const, text: 'Prepare the release' }],
       timestamp: 1_000,
     };
-    writeKnowledgeItem({
-      kind: 'decision',
-      scope: { type: 'project', id: 'project-1' },
-      canonicalKey: 'release:green-deployment',
+    await store.patchTarget('topic:release', {
+      action: 'add',
+      section: '核心要点',
       content: 'Release requires a green deployment.',
-      confidence: 0.9,
-      importance: 0.8,
-      originClass: 'owner',
-      now: 100,
-    });
+    }, { actor: 'user' });
     const coordinator = new ExecutionContextCoordinator({
       getConfig: () => ConfigSchema.parse({
         userContext: { knowledgeMemory: { contentSources: ['memory', 'connector'] } },
