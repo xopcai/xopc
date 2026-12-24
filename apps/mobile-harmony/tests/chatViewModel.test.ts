@@ -508,14 +508,14 @@ describe('chat history isolation', () => {
       expect(chat.connectionNotice).toBe('');
 
       realtimeClient.onState('reconnecting');
-      vi.advanceTimersByTime(1500);
+      vi.advanceTimersByTime(3000);
       expect(chat.connectionNotice).toBe('progress');
-      vi.advanceTimersByTime(6500);
+      vi.advanceTimersByTime(9000);
       expect(chat.connectionNotice).toBe('retry');
       realtimeClient.onState('network_offline');
       realtimeClient.onState('reconnecting');
       expect(chat.connectionNotice).toBe('progress');
-      vi.advanceTimersByTime(8000);
+      vi.advanceTimersByTime(12000);
       chat.reconnect();
       expect(mocks.reconnect).toHaveBeenCalledOnce();
       expect(chat.connectionNotice).toBe('progress');

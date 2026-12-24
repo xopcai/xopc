@@ -31,11 +31,14 @@ vi.mock('../entry/src/main/ets/service/deviceCrypto.ets', () => ({ XopcDeviceCry
   uuid() { return randomUUID(); } async publicKeyDer() { return 'public-key'; } async sign() { return 'signature'; }
 } }));
 vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySession: {
-  recoverRoute: async () => mocks.request('/api/health'),
-  currentProfile: () => ({ deviceId: 'device-1' }), request: mocks.request,
-  requestWithOrigin: async (...args: unknown[]) => {
+  recoverRouteWithCandidate: async () => {
+    const result = await mocks.request('/api/health');
     const origin = mocks.origin;
-    return { origin, result: await mocks.request(...args) };
+    return { result, origin, route: { origin } };
+  },
+  currentProfile: () => ({ deviceId: 'device-1' }), request: mocks.request,
+  requestOnRoute: async (route: { origin: string }, ...args: unknown[]) => {
+    return { origin: route.origin, route, result: await mocks.request(...args) };
   },
   activeOrigin: () => mocks.origin, verifyRoute: async () => {},
   updateNetworkEnvironment: mocks.updateNetworkEnvironment, evaluateBestRoute: mocks.evaluateBestRoute,
