@@ -34,6 +34,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ProductAutomationFeedback } from '@/features/automations/product-automation-feedback';
 import { pageContextDraftKey, pageContextDrafts } from '@/features/chat/context/page-context-draft';
 import { SessionManager } from '@/features/chat/session/session-manager';
+import type { WelcomeIdeaItem } from '@/features/chat/welcome/welcome-ideas';
 import { useReadAloudStore } from '@/features/voice/read-aloud-store';
 import { detectSpeechLanguage } from '@/features/voice/read-aloud-text';
 import { messages } from '@/i18n/messages';
@@ -662,6 +663,35 @@ function NoteDetailPanelInner({
     [recordings],
   );
   const hasAnyRecordings = readyRecordingsCount > 0 || recorder.isActive;
+  const recordingWelcomeIdeas = useMemo<readonly WelcomeIdeaItem[] | undefined>(() => {
+    if (!hasAnyRecordings) return undefined;
+    return [
+      {
+        id: 'note-recording:organize',
+        category: 'context',
+        icon: 'skills',
+        title: zh ? '整理成笔记并写入正文' : 'Organize into this note',
+        prompt: zh ? '整理成笔记并写入正文' : 'Organize into this note',
+        submitMode: 'prefill',
+      },
+      {
+        id: 'note-recording:takeaways',
+        category: 'context',
+        icon: 'tasks',
+        title: zh ? '提炼关键结论与待办' : 'Extract key takeaways & tasks',
+        prompt: zh ? '提炼关键结论与待办' : 'Extract key takeaways & tasks',
+        submitMode: 'prefill',
+      },
+      {
+        id: 'note-recording:open-questions',
+        category: 'context',
+        icon: 'question',
+        title: zh ? '有哪些没想清楚的地方？' : 'What questions remain open?',
+        prompt: zh ? '有哪些没想清楚的地方？' : 'What questions remain open?',
+        submitMode: 'prefill',
+      },
+    ];
+  }, [hasAnyRecordings, zh]);
   const isPreviewingSnapshot = previewSnapshot !== null;
   const hasOutline = headings.length >= 2 && previewSnapshot === null && mode !== 'source';
   const dockOutline = hasOutline && wideOutline && rightDrawer === null;
@@ -1639,24 +1669,6 @@ function NoteDetailPanelInner({
                     </button>
                   </header>
 
-                  {hasAnyRecordings && assistantConversationId ? (
-                    <div className="flex shrink-0 flex-wrap gap-1.5 border-b border-edge-subtle px-3 py-2">
-                      {(zh
-                        ? ['整理成笔记并写入正文', '提炼关键结论与待办', '有哪些没想清楚的地方？']
-                        : ['Organize into this note', 'Extract key takeaways & tasks', 'What questions remain open?']
-                      ).map((q) => (
-                        <button
-                          key={q}
-                          type="button"
-                          onClick={() => setAssistantDraft({ id: Date.now(), text: q })}
-                          className="rounded-full border border-edge-subtle bg-surface-grouped px-2.5 py-1 text-xs text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
-                        >
-                          {q}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-
                   <div className="flex min-h-0 min-w-0 flex-1 flex-col" onClick={handleChatAreaClick}>
                     {assistantConversationId ? (
                       <Suspense fallback={<EditorFallback />}>
@@ -1666,6 +1678,7 @@ function NoteDetailPanelInner({
                           sourceNoteInView
                           conversationId={assistantConversationId}
                           draftSeed={assistantDraft}
+                          welcomeIdeas={recordingWelcomeIdeas}
                           beforeSend={beforeAssistantSend}
                         />
                       </Suspense>

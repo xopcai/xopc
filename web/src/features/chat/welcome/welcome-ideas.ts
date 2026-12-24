@@ -18,7 +18,9 @@ export type WelcomeIdeaIcon =
   | 'browser'
   | 'voice'
   | 'customize'
-  | 'externalAgent';
+  | 'externalAgent'
+  | 'tasks'
+  | 'question';
 
 export type WelcomeIdeaCategory = 'context' | 'capability' | 'setup';
 export type WelcomeIdeaSubmitMode = 'prefill' | 'send' | 'navigate' | 'pick_workspace';

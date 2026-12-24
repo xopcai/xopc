@@ -121,6 +121,7 @@ export function ChatPage({
   embeddedAttachmentHandoffId,
   draftSeed,
   autoSendSeed,
+  welcomeIdeas: customWelcomeIdeas,
   sourceNoteInView = false,
   embedded = false,
   conversationId,
@@ -144,6 +145,7 @@ export function ChatPage({
   embeddedAttachmentHandoffId?: string;
   draftSeed?: { id: number; text: string } | null;
   autoSendSeed?: { id: number; text: string } | null;
+  welcomeIdeas?: readonly WelcomeIdeaItem[];
   sourceNoteInView?: boolean;
   automationWorkspace?: boolean;
   automationExecution?: boolean;
@@ -630,14 +632,25 @@ export function ChatPage({
     || skillDiscovery
     || (!embedded && sessionMetadata?.handoffFrom),
   );
-  const showWelcomeIdeas = Boolean(
+  const hasCustomWelcomeIdeas = Boolean(customWelcomeIdeas?.length);
+  const showDefaultWelcomeIdeas = Boolean(
     compactWelcomeLayout
     && !readOnly
     && !embedded
     && !hasCustomWelcomeOverlay
+    && !hasCustomWelcomeIdeas
     && !session.showSessionLoading
     && !session.sessionRoutePending,
   );
+  const showCustomWelcomeIdeas = Boolean(
+    hasCustomWelcomeIdeas
+    && compactWelcomeLayout
+    && !readOnly
+    && !hasCustomWelcomeOverlay
+    && !session.showSessionLoading
+    && !session.sessionRoutePending,
+  );
+  const showWelcomeIdeas = showDefaultWelcomeIdeas || showCustomWelcomeIdeas;
   const welcomeWorkspaceName =
     !scopedProject && session.workspaceSource === 'session_override' && session.effectiveWorkspacePath
       ? folderDisplayName(session.effectiveWorkspacePath)
@@ -651,7 +664,7 @@ export function ChatPage({
     && !taskId,
   );
   const welcomeIdeas = useWelcomeIdeas({
-    enabled: showWelcomeIdeas,
+    enabled: showDefaultWelcomeIdeas,
     language,
     surface: 'chat',
     recommendation: welcomeSpotlight.recommendation,
@@ -661,6 +674,21 @@ export function ChatPage({
     useSkillToken: !welcomeAgent.execution,
     resetKey: chatConversationId ?? scopedProject?.id ?? 'new-chat',
   });
+  const [dismissedCustomIdeaIds, setDismissedCustomIdeaIds] = useState<string[]>([]);
+  useEffect(() => {
+    setDismissedCustomIdeaIds([]);
+  }, [chatConversationId]);
+  const handleDismissCustomWelcomeIdea = useCallback((item: WelcomeIdeaItem) => {
+    setDismissedCustomIdeaIds((current) => (current.includes(item.id) ? current : [...current, item.id]));
+  }, []);
+  const activeWelcomeIdeaItems = useMemo(
+    () => (showCustomWelcomeIdeas && customWelcomeIdeas
+      ? customWelcomeIdeas.filter((item) => !dismissedCustomIdeaIds.includes(item.id))
+      : showDefaultWelcomeIdeas
+        ? welcomeIdeas.items
+        : []),
+    [customWelcomeIdeas, dismissedCustomIdeaIds, showCustomWelcomeIdeas, showDefaultWelcomeIdeas, welcomeIdeas.items],
+  );
   const displayWelcomeSpotlight = useMemo(
     () => (showWelcomeIdeas ? { ...welcomeSpotlight, recommendation: undefined } : welcomeSpotlight),
     [showWelcomeIdeas, welcomeSpotlight],
@@ -670,7 +698,7 @@ export function ChatPage({
     if (!recommendation) return null;
     if (
       showWelcomeIdeas
-      && !welcomeIdeas.items.some((item) => item.suggestionId === recommendation.id)
+      && !activeWelcomeIdeaItems.some((item) => item.suggestionId === recommendation.id)
     ) {
       return null;
     }
@@ -679,7 +707,7 @@ export function ChatPage({
       contextKind: welcomeSpotlight.contextKind,
       prompt: recommendation.prompt,
     };
-  }, [showWelcomeIdeas, welcomeIdeas.items, welcomeSpotlight]);
+  }, [activeWelcomeIdeaItems, showWelcomeIdeas, welcomeSpotlight]);
 
   const wasRunning = useRef(false);
   const running = stream.sending || stream.streaming;
@@ -1463,15 +1491,15 @@ export function ChatPage({
                 prepareContextSession: session.projectPreparation ? projectComposer.prepareSession : undefined,
                 welcomeDraftSeed: injectedDraftSeed ?? welcomeDraftSeed,
                 onDropWorkspaceFolder:
-                  showWelcomeIdeas && canChangeWorkingDirectory && !scopedProject
+                  showDefaultWelcomeIdeas && canChangeWorkingDirectory && !scopedProject
                     ? handleWelcomeWorkspaceSelected
                     : undefined,
-                welcomeIdeas: showWelcomeIdeas && welcomeIdeas.items.length > 0 ? (
+                welcomeIdeas: activeWelcomeIdeaItems.length > 0 ? (
                   <WelcomeIdeasList
-                    items={welcomeIdeas.items}
+                    items={activeWelcomeIdeaItems}
                     language={language}
                     disabled={readOnly || isLoadingHistory || projectComposer.busy || updatingContext || welcomeFolderPicker.picking}
-                    className="mb-2.5 px-1 sm:px-2"
+                    className={embedded ? 'mb-2 px-0.5' : 'mb-2.5 px-1 sm:px-2'}
                     onSelect={(item: WelcomeIdeaItem) => {
                       if (item.submitMode === 'pick_workspace') {
                         welcomeFolderPicker.pick();
@@ -1487,7 +1515,7 @@ export function ChatPage({
                       }
                       pushWelcomeDraftSeed(item.prompt);
                     }}
-                    onDismiss={welcomeIdeas.dismiss}
+                    onDismiss={showCustomWelcomeIdeas ? handleDismissCustomWelcomeIdea : welcomeIdeas.dismiss}
                   />
                 ) : null,
                 welcomeSuggestion: !skillDiscovery && compactWelcomeLayout ? welcomeSelection : null,

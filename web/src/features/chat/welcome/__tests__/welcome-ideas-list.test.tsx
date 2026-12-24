@@ -80,4 +80,54 @@ describe('WelcomeIdeasList', () => {
       submitMode: 'pick_workspace',
     }));
   });
+
+  it('renders custom recording-note ideas with skills, tasks, and question icons', () => {
+    const items: WelcomeIdeaItem[] = [
+      {
+        id: 'note-recording:organize',
+        category: 'context',
+        icon: 'skills',
+        title: '整理成笔记并写入正文',
+        prompt: '整理成笔记并写入正文',
+        submitMode: 'prefill',
+      },
+      {
+        id: 'note-recording:takeaways',
+        category: 'context',
+        icon: 'tasks',
+        title: '提炼关键结论与待办',
+        prompt: '提炼关键结论与待办',
+        submitMode: 'prefill',
+      },
+      {
+        id: 'note-recording:open-questions',
+        category: 'context',
+        icon: 'question',
+        title: '有哪些没想清楚的地方？',
+        prompt: '有哪些没想清楚的地方？',
+        submitMode: 'prefill',
+      },
+    ];
+    const onSelect = vi.fn<(item: WelcomeIdeaItem) => void>();
+    const onDismiss = vi.fn<(item: WelcomeIdeaItem) => void>();
+
+    act(() => {
+      root.render(
+        <WelcomeIdeasList
+          items={items}
+          language="zh"
+          onSelect={onSelect}
+          onDismiss={onDismiss}
+        />,
+      );
+    });
+
+    const rows = container.querySelectorAll('[data-welcome-idea-id]');
+    expect(rows).toHaveLength(3);
+    expect(container.textContent).toContain('整理成笔记并写入正文');
+    expect(container.textContent).toContain('提炼关键结论与待办');
+    expect(container.textContent).toContain('有哪些没想清楚的地方？');
+    act(() => rows[1].querySelectorAll('button')[0].click());
+    expect(onSelect).toHaveBeenCalledWith(items[1]);
+  });
 });

@@ -2,6 +2,7 @@ import {
   ArrowUpRight,
   AudioLines,
   Calendar,
+  CircleHelp,
   Clock,
   Compass,
   FileSearch,
@@ -9,6 +10,7 @@ import {
   FolderOpen,
   Globe,
   LayoutGrid,
+  ListChecks,
   MessageCircle,
   Monitor,
   Plug,
@@ -40,6 +42,8 @@ const IDEA_ICON_MAP: Record<WelcomeIdeaIcon, LucideIcon> = {
   voice: AudioLines,
   customize: SlidersHorizontal,
   externalAgent: Terminal,
+  tasks: ListChecks,
+  question: CircleHelp,
 };
 
 const IDEA_ICON_COLOR: Record<WelcomeIdeaIcon, string> = {
@@ -58,6 +62,8 @@ const IDEA_ICON_COLOR: Record<WelcomeIdeaIcon, string> = {
   voice: 'text-fg-muted group-hover:text-fg',
   customize: 'text-fg-muted group-hover:text-fg',
   externalAgent: 'text-accent',
+  tasks: 'text-fg-muted group-hover:text-fg',
+  question: 'text-fg-muted group-hover:text-fg',
 };
 
 export interface WelcomeIdeasListProps {

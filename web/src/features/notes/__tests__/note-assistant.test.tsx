@@ -17,18 +17,22 @@ const mocks = vi.hoisted(() => ({
     updatedAt: 1,
     remoteVersion: 1,
   },
+  recordings: [] as Array<Record<string, unknown>>,
   open: vi.fn(),
   get: vi.fn(),
   update: vi.fn(),
   mutate: vi.fn(),
   sent: vi.fn(),
+  chatProps: null as null | { conversationId: string; welcomeIdeas?: ReadonlyArray<{ id: string; title: string; prompt: string }> },
 }));
 
 vi.mock('swr', () => ({
   default: (key: unknown) => ({
     data: Array.isArray(key) && key[0] === 'note-detail'
       ? { ...mocks.note, id: key[1] }
-      : [],
+      : Array.isArray(key) && key[0] === 'note-recordings'
+        ? mocks.recordings
+        : [],
     isLoading: false,
     mutate: mocks.mutate,
   }),
@@ -66,14 +70,19 @@ vi.mock('@/features/chat/chat-page', () => ({
   ChatPage: ({
     conversationId,
     beforeSend,
+    welcomeIdeas,
   }: {
     conversationId: string;
     beforeSend: () => Promise<boolean>;
-  }) => (
-    <div data-conversation={conversationId}>
-      <button onClick={async () => { if (await beforeSend()) mocks.sent(); }}>Send</button>
-    </div>
-  ),
+    welcomeIdeas?: ReadonlyArray<{ id: string; title: string; prompt: string }>;
+  }) => {
+    mocks.chatProps = { conversationId, welcomeIdeas };
+    return (
+      <div data-conversation={conversationId}>
+        <button onClick={async () => { if (await beforeSend()) mocks.sent(); }}>Send</button>
+      </div>
+    );
+  },
 }));
 
 import { NoteDetailPanel } from '../note-detail-panel';
@@ -105,6 +114,8 @@ const render = async (id = 'note') => {
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.clearAllMocks();
+  mocks.recordings = [];
+  mocks.chatProps = null;
   mocks.open.mockResolvedValue({ conversationId: 'note-chat' });
   mocks.mutate.mockResolvedValue(mocks.note);
   mocks.update.mockResolvedValue(mocks.note);
@@ -156,4 +167,35 @@ it('flushes unsaved canvas text before sending a chat message', async () => {
   await act(async () => sendBtn.click());
   expect(mocks.update).toHaveBeenCalledWith('note', { markdown: 'Latest human edit' }, 1);
   expect(mocks.sent).toHaveBeenCalledTimes(1);
+});
+
+it('passes recording prompts to ChatPage welcomeIdeas instead of rendering a top strip', async () => {
+  mocks.recordings = [
+    {
+      id: 'rec-1',
+      noteId: 'note',
+      clipIndex: 1,
+      status: 'ready',
+      audioAttachmentId: 'att-1',
+      durationMs: 12_000,
+      transcriptText: 'Transcript content',
+      source: 'web',
+      recordedAt: 1000,
+      createdAt: 1000,
+      updatedAt: 1000,
+      segments: [],
+    },
+  ];
+  await render();
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-note-assistant-trigger]')!.click());
+
+  const aside = container.querySelector('aside')!;
+  expect(aside.textContent).not.toContain('Organize into this note');
+  expect(aside.textContent).not.toContain('整理成笔记并写入正文');
+  expect(mocks.chatProps?.welcomeIdeas).toHaveLength(3);
+  expect(mocks.chatProps?.welcomeIdeas?.map((item) => item.id)).toEqual([
+    'note-recording:organize',
+    'note-recording:takeaways',
+    'note-recording:open-questions',
+  ]);
 });
