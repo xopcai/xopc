@@ -58,10 +58,10 @@ describe('Harmony color schemes', () => {
   it('uses the approved light palette for the canvas, panels, inputs, and emphasis', () => {
     const palette = new Map(colors.color.map((item) => [item.name, item.value]));
     for (const [token, value] of Object.entries({
-      surface: '#F2F4F7', panel: '#FFFFFF', input: '#E0E6EF', foreground: '#111827',
-      secondary: '#475569', tertiary: '#526074', accent: '#3868EA', active: '#DCE3EE', border: '#DCE2EC',
+      surface: '#F5F5F7', panel: '#FFFFFF', input: '#E4E5E9', foreground: '#141518',
+      secondary: '#52555E', tertiary: '#5D616B', accent: '#2C5FE8', active: '#E7E8EC', border: '#E5E6EA',
     })) expect(palette.get(`theme_default_${token}_light`)).toBe(value);
-    expect(palette.get('chat_default_bubble_light')).toBe('#D3E0F2');
+    expect(palette.get('chat_default_bubble_light')).toBe('#ECEEF2');
     expect(palette.get('theme_attention_fill_light')).toBe('#FFF2D2');
   });
 

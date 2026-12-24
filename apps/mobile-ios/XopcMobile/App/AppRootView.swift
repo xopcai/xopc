@@ -2105,7 +2105,7 @@ struct AppRootView: View {
     }
 
     private func refreshSidebarModeData(using configuration: GatewayConfiguration, allowBackground: Bool = false) async {
-        guard (sidebarPresented || allowBackground), configuration == appState.gatewayConfiguration else { return }
+        guard sidebarPresented || allowBackground, configuration == appState.gatewayConfiguration else { return }
         let gateway = GatewayClient(configuration: configuration)
         let assistantID = appState.assistantConversation?.id
         if sidebarStore.archivedOnly {
@@ -2127,9 +2127,9 @@ struct AppRootView: View {
     }
 
     private func loadSidebarHistory(refresh: Bool, allowBackground: Bool = false) async {
-        guard (sidebarPresented || allowBackground), !Task.isCancelled else { return }
+        guard sidebarPresented || allowBackground, !Task.isCancelled else { return }
         if !refresh {
-            guard sidebarRequest == nil, let _ = sidebarNextOffset else { return }
+            guard sidebarRequest == nil, sidebarNextOffset != nil else { return }
         }
         guard let offset = refresh ? 0 : sidebarNextOffset else { return }
         let configuration = appState.gatewayConfiguration
@@ -2156,27 +2156,7 @@ struct AppRootView: View {
             )
             guard !Task.isCancelled, sidebarRequest == request, configuration == appState.gatewayConfiguration,
                   sidebarStore.filter == activeFilter else { return }
-            let hadAdditionalPages = refresh && sidebarPresented && sidebarRecents.count > page.items.count
-            let merged: [ConversationSummary]
-            if refresh {
-                if hadAdditionalPages {
-                    var seen = Set(page.items.map(\.key))
-                    merged = page.items + sidebarRecents.filter { seen.insert($0.key).inserted }
-                } else {
-                    var seen = Set<String>()
-                    merged = page.items.filter { seen.insert($0.key).inserted }
-                }
-            } else {
-                var seen = Set(sidebarRecents.map(\.key))
-                merged = sidebarRecents + page.items.filter { seen.insert($0.key).inserted }
-            }
-            if merged != sidebarRecents {
-                sidebarRecents = merged
-            }
-            if !hadAdditionalPages {
-                sidebarNextOffset = page.nextOffset
-                sidebarNextCursor = page.nextCursor
-            }
+            let merged = mergeSidebarPage(page, refresh: refresh)
             if refresh, activeFilter == .all {
                 let scope = ComposerDraftStore.accountScope(configuration)
                 Task { await RecentConversationsStore.shared.write(Array(merged.prefix(20)), scope: scope, requestedAt: requestedAt) }
@@ -2187,6 +2167,31 @@ struct AppRootView: View {
                 sidebarHistoryError = true
             }
         }
+    }
+
+    private func mergeSidebarPage(_ page: RecentConversationPage, refresh: Bool) -> [ConversationSummary] {
+        let hadAdditionalPages = refresh && sidebarPresented && sidebarRecents.count > page.items.count
+        let merged: [ConversationSummary]
+        if refresh {
+            if hadAdditionalPages {
+                var seen = Set(page.items.map(\.key))
+                merged = page.items + sidebarRecents.filter { seen.insert($0.key).inserted }
+            } else {
+                var seen = Set<String>()
+                merged = page.items.filter { seen.insert($0.key).inserted }
+            }
+        } else {
+            var seen = Set(sidebarRecents.map(\.key))
+            merged = sidebarRecents + page.items.filter { seen.insert($0.key).inserted }
+        }
+        if merged != sidebarRecents {
+            sidebarRecents = merged
+        }
+        if !hadAdditionalPages {
+            sidebarNextOffset = page.nextOffset
+            sidebarNextCursor = page.nextCursor
+        }
+        return merged
     }
 
     private func registerMobileAppToolBridge() {

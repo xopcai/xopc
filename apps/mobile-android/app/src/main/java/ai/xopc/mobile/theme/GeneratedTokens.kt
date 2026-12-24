@@ -94,7 +94,7 @@ object GeneratedDesignTokens {
         accentSoft = Color(0xFF1C2844),
         onAccent = Color(0xFF0D1220),
         danger = Color(0xFFFF8383),
-        chatUser = Color(0xFF2D323E),
+        chatUser = Color(0xFF303542),
         chatAssistant = Color(0xFF22242A),
         chatCard = Color(0xFF202228),
         chatReaction = Color(0xFF3B4252),

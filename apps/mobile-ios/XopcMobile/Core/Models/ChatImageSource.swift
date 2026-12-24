@@ -224,15 +224,15 @@ enum ChatImageLayout {
 
     private static func collageRowCounts(for visible: Int) -> [Int] {
         switch visible {
-        case 0: return []
-        case 1: return [1]
-        case 2: return [2]
-        case 4: return [2, 2]
-        case 5: return [2, 3]
-        case 6: return [3, 3]
-        case 7: return [2, 3, 2]
-        case 8: return [2, 3, 3]
-        default: return [3, 3, 3]
+        case 0: []
+        case 1: [1]
+        case 2: [2]
+        case 4: [2, 2]
+        case 5: [2, 3]
+        case 6: [3, 3]
+        case 7: [2, 3, 2]
+        case 8: [2, 3, 3]
+        default: [3, 3, 3]
         }
     }
 
@@ -243,8 +243,12 @@ enum ChatImageLayout {
         gap: CGFloat,
         tileWidth: CGFloat
     ) -> CGFloat {
-        if visible == 2 { return max(100, (safeWidth - gap) * 0.56) }
-        if visible == 4 { return min(144, max(96, tileWidth)) }
+        if visible == 2 {
+            return max(100, (safeWidth - gap) * 0.56)
+        }
+        if visible == 4 {
+            return min(144, max(96, tileWidth))
+        }
         if rowCount == 2 {
             let factor: CGFloat = visible == 5 ? 0.46 : 0.42
             let minimum: CGFloat = visible == 5 ? 92 : 88

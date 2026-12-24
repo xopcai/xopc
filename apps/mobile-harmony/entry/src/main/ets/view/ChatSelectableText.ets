@@ -219,8 +219,6 @@ export struct XopcChatTextSelectionSheet {
         .padding({ left: 16, right: 16, top: 14, bottom: 12 })
         .alignItems(VerticalAlign.Center)
 
-      Divider().strokeWidth(0.5).color(this.colors.border)
-
       Scroll() {
         Column() {
           Text(undefined, { controller: this.controller }) {
@@ -262,8 +260,6 @@ export struct XopcChatTextSelectionSheet {
         .scrollBar(BarState.Auto)
         .align(Alignment.TopStart)
         .backgroundColor(this.colors.surface)
-
-      Divider().strokeWidth(0.5).color(this.colors.border)
 
       Row({ space: 8 }) {
         Button(this.isAllSelected ? (this.isZh ? '取消全选' : 'Clear') : (this.isZh ? '全选' : 'All'))

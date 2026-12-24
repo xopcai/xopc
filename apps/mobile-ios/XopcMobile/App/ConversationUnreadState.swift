@@ -328,29 +328,37 @@ extension ConversationUnreadState {
                 listRevision &+= 1
             }
         case "session.updated":
-            if let cid = event.conversationId, !cid.isEmpty,
-               let rawName = event.sessionName?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !rawName.isEmpty
-            {
-                let nextRev = (latestTitlePatch?.revision ?? 0) &+ 1
-                latestTitlePatch = SessionTitlePatch(id: cid, name: rawName, revision: nextRev)
-            }
+            applySessionTitle(event)
             listRevision &+= 1
         case "session.created", "session.deleted", "project.updated":
             listRevision &+= 1
         case "session.unread.updated":
-            guard let payload = event.sessionUnread else { return }
-            switch payload.domain {
-            case "assistant": applyAssistantUnread(payload)
-            case "conversations": applyOrdinaryUnread(payload)
-            default: break
-            }
+            applySessionUnread(event)
         case "spaces.layout.updated":
             spacesSyncRevision &+= 1
         case let name where name.hasPrefix("local_app."):
             spacesSyncRevision &+= 1
         default:
             break
+        }
+    }
+
+    private func applySessionUnread(_ event: RunStreamEvent) {
+        guard let payload = event.sessionUnread else { return }
+        switch payload.domain {
+        case "assistant": applyAssistantUnread(payload)
+        case "conversations": applyOrdinaryUnread(payload)
+        default: break
+        }
+    }
+
+    private func applySessionTitle(_ event: RunStreamEvent) {
+        if let cid = event.conversationId, !cid.isEmpty,
+           let rawName = event.sessionName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawName.isEmpty
+        {
+            let nextRev = (latestTitlePatch?.revision ?? 0) &+ 1
+            latestTitlePatch = SessionTitlePatch(id: cid, name: rawName, revision: nextRev)
         }
     }
 

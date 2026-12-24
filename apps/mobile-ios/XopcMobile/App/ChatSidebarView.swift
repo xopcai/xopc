@@ -1,10 +1,6 @@
 import SwiftUI
 import UIKit
 
-enum SidebarConversationAction: String {
-    case markRead = "mark-read", pin, unpin, rename, share, archive, unarchive, delete
-}
-
 struct ChatSidebarView: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -461,10 +457,6 @@ private extension ChatSidebarView {
         Button(action: action) {
             sidebarGlyph(icon, size: 22).foregroundStyle(mobileTheme.foreground).frame(width: 44, height: 44).contentShape(.rect)
         }.buttonStyle(.plain).accessibilityLabel(title).accessibilityIdentifier(identifier)
-    }
-
-    func sidebarGlyph(_ icon: String, size: CGFloat) -> some View {
-        Image(icon).renderingMode(.template).resizable().frame(width: size, height: size).accessibilityHidden(true)
     }
 
     func row(_ title: LocalizedStringKey, symbol: String, action: @escaping () -> Void) -> some View {

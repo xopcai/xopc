@@ -216,7 +216,7 @@ enum GeneratedDesignTokens {
                 accentSoft: 0x1C2844,
                 onAction: 0x0D1220,
                 danger: 0xFF8383,
-                bubble: 0x2D323E,
+                bubble: 0x303542,
                 assistantBubble: 0x22242A,
                 card: 0x202228,
                 reaction: 0x3B4252
