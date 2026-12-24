@@ -464,6 +464,13 @@ export class AgentManager implements AgentInstanceGateway {
     return this.toolsFactory.getBrowserRuntime();
   }
 
+  checkBrowserReadiness(
+    preferredTarget?: import('../browser/index.js').BrowserPreferredTarget,
+    conversationId?: string,
+  ) {
+    return this.toolsFactory.checkBrowserReadiness(preferredTarget, conversationId);
+  }
+
   /**
    * Construct the dep bag passed to `AgentToolsFactory`. Closures reference
    * `this.*` so they remain valid across hot reloads (no rebuild needed).

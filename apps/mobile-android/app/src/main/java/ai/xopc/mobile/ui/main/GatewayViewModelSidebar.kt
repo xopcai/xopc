@@ -68,6 +68,48 @@ fun GatewayViewModel.loadRecentConversations() = requestRecentConversations(more
 
 fun GatewayViewModel.loadMoreRecentConversations() = requestRecentConversations(more = true)
 
+internal fun GatewayViewModel.scheduleSidebarRefresh(immediate: Boolean = false) {
+  val current = mutableState.value
+  if (current.profile == null || current.gatewayBusy || current.pairing) return
+  sidebarRefreshDebounceJob?.cancel()
+  sidebarRefreshDebounceJob = viewModelScope.launch {
+    if (!immediate) delay(250)
+    loadRecentConversations()
+  }
+}
+
+internal fun GatewayViewModel.applySidebarTitlePatch(conversationId: String, name: String) {
+  val trimmed = name.trim()
+  if (conversationId.isBlank() || trimmed.isBlank()) return
+  mutableState.update { state ->
+    val display = state.sidebarDisplay
+    state.copy(
+      recentConversations = state.recentConversations?.map { row ->
+        if (row.id == conversationId) row.copy(title = trimmed) else row
+      },
+      conversations = state.conversations.map { row ->
+        if (row.id == conversationId) row.copy(title = trimmed) else row
+      },
+      sidebarDisplay = display.copy(
+        pinnedSessions = display.pinnedSessions.map { row ->
+          if (row.id == conversationId) row.copy(title = trimmed) else row
+        },
+        inboxSessions = display.inboxSessions.map { row ->
+          if (row.id == conversationId) row.copy(title = trimmed) else row
+        },
+        archivedConversations = display.archivedConversations.map { row ->
+          if (row.id == conversationId) row.copy(title = trimmed) else row
+        },
+        projectGroups = display.projectGroups.map { group ->
+          group.copy(sessions = group.sessions.map { row ->
+            if (row.id == conversationId) row.copy(title = trimmed) else row
+          })
+        },
+      ),
+    )
+  }
+}
+
 internal fun GatewayViewModel.requestRecentConversations(more: Boolean) {
   val current = mutableState.value
   val profile = current.profile ?: return
@@ -81,10 +123,21 @@ internal fun GatewayViewModel.requestRecentConversations(more: Boolean) {
     val display = mutableState.value.sidebarDisplay
     if (display.archivedOnly || display.groupBy == SidebarGroupBy.Projects) return
   }
-  if (recentConversationsJob?.isActive == true) return
+  if (more) {
+    if (recentConversationsJob?.isActive == true) return
+  } else {
+    recentConversationsJob?.cancel()
+  }
   val requestedAt = System.currentTimeMillis()
-  mutableState.update { it.copy(recentConversationsLoading = true, recentConversationsError = false,
-    recentConversationsNextOffset = offset.takeIf { more }, recentConversationsNextCursor = cursor) }
+  val silentRefresh = !more && !current.recentConversations.isNullOrEmpty()
+  mutableState.update { state ->
+    state.copy(
+      recentConversationsLoading = if (silentRefresh) false else true,
+      recentConversationsError = false,
+      recentConversationsNextOffset = if (more) offset else state.recentConversationsNextOffset,
+      recentConversationsNextCursor = if (more) cursor else state.recentConversationsNextCursor,
+    )
+  }
   val activeFilter = mutableState.value.sidebarDisplay.filter
   recentConversationsJob = viewModelScope.launch {
     try {
@@ -92,8 +145,14 @@ internal fun GatewayViewModel.requestRecentConversations(more: Boolean) {
       mutableState.update { state ->
         val retained = if (more) state.recentConversations.orEmpty() else emptyList()
         val seen = retained.mapTo(mutableSetOf()) { it.id }
-        state.copy(recentConversations = retained + page.items.filter { seen.add(it.id) },
-          recentConversationsNextOffset = page.nextOffset, recentConversationsNextCursor = page.nextCursor)
+        val merged = retained + page.items.filter { seen.add(it.id) }
+        state.copy(
+          recentConversations = merged,
+          recentConversationsNextOffset = page.nextOffset,
+          recentConversationsNextCursor = page.nextCursor,
+          recentConversationsLoading = false,
+          recentConversationsError = false,
+        )
       }
       if (!more && activeFilter == SidebarSessionFilter.All) {
         withContext(Dispatchers.IO) { conversations.cacheRecent(profile, page.items, requestedAt) }
@@ -101,7 +160,12 @@ internal fun GatewayViewModel.requestRecentConversations(more: Boolean) {
     } catch (error: CancellationException) {
       throw error
     } catch (_: Exception) {
-      mutableState.update { it.copy(recentConversationsError = true) }
+      mutableState.update { state ->
+        state.copy(
+          recentConversationsError = if (!more && !state.recentConversations.isNullOrEmpty()) false else true,
+          recentConversationsLoading = false,
+        )
+      }
     } finally {
       if (isActive) mutableState.update { it.copy(recentConversationsLoading = false) }
     }
@@ -303,8 +367,12 @@ internal fun GatewayViewModel.loadSidebarProjects() {
   val assistantId = current.me.agent?.conversationId
   val selectedId = current.selectedConversationId
   sidebarProjectsJob?.cancel()
+  val hasExistingProjects = current.sidebarDisplay.projectGroups.isNotEmpty() || current.sidebarDisplay.inboxSessions.isNotEmpty()
   mutableState.update { state ->
-    state.copy(sidebarDisplay = state.sidebarDisplay.copy(projectsLoading = true, projectsError = false))
+    state.copy(sidebarDisplay = state.sidebarDisplay.copy(
+      projectsLoading = !hasExistingProjects,
+      projectsError = false,
+    ))
   }
   sidebarProjectsJob = viewModelScope.launch {
     val activeFilter = current.sidebarDisplay.filter

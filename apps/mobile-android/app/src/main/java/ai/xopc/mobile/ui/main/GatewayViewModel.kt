@@ -155,6 +155,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal var conversationHistoryScope: ConversationHistoryScope? = null
   internal var searchJob: Job? = null
   internal var recentConversationsJob: Job? = null
+  internal var sidebarRefreshDebounceJob: Job? = null
   internal var sidebarProjectsJob: Job? = null
   internal var sidebarArchivedJob: Job? = null
   internal var remoteConversationOffset = 0
@@ -217,9 +218,9 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal var realtimeNoticeJob: Job? = null
   internal var foregroundRouteCheckJob: Job? = null
   internal var realtimeReadyRevision = 0
-  internal var realtimeEnabled = false
+  @Volatile internal var realtimeEnabled = false
   internal var phoneOffline = false
-  internal var returnedFromBackground = false
+  @Volatile internal var returnedFromBackground = false
   internal var backgroundedAtMs: Long? = null
 
   init {
@@ -256,32 +257,43 @@ class GatewayViewModel internal constructor(application: Application, internal v
       viewModelScope.launch {
         var routeCheck: Job? = null
         var pendingNetworkLoss = false
-        var previous = connectivity.activeNetwork
+        val (initialNetwork, initialEnv) = withContext(Dispatchers.IO) {
+          val active = runCatching { connectivity.activeNetwork }.getOrNull()
+          active to connectivity.classifyNetworkEnvironment(active)
+        }
+        var previous = initialNetwork
         phoneOffline = previous == null
-        session.updateNetworkEnvironment(connectivity.classifyNetworkEnvironment(previous))
+        session.updateNetworkEnvironment(initialEnv)
         realtime.onNetworkChanged(if (previous == null) NetworkStatus.OFFLINE else NetworkStatus.ONLINE)
         connectivity.defaultNetworkChanges().catch {
           phoneOffline = false
           session.updateNetworkEnvironment(NetworkEnvironment.OTHER)
           if (realtimeEnabled) realtime.onNetworkChanged(NetworkStatus.UNKNOWN)
         }.collectLatest { event ->
-          val network = when {
+          val (network, environment) = when {
             event.network == null -> {
               pendingNetworkLoss = true
               delay(400)
-              connectivity.activeNetwork
+              withContext(Dispatchers.IO) {
+                val active = runCatching { connectivity.activeNetwork }.getOrNull()
+                active to connectivity.classifyNetworkEnvironment(active)
+              }
             }
             event.pathChanged -> {
               delay(500)
-              connectivity.activeNetwork
+              withContext(Dispatchers.IO) {
+                val active = runCatching { connectivity.activeNetwork }.getOrNull()
+                active to connectivity.classifyNetworkEnvironment(active)
+              }
             }
-            else -> event.network
+            else -> withContext(Dispatchers.IO) {
+              event.network to connectivity.classifyNetworkEnvironment(event.network)
+            }
           }
           val changed = event.pathChanged || network != previous || (pendingNetworkLoss && network != null)
           pendingNetworkLoss = false
           previous = network
           phoneOffline = network == null
-          val environment = connectivity.classifyNetworkEnvironment(network)
           if (changed) {
             runCatching {
               Log.i("XopcNetwork", "network changed online=${network != null} env=$environment pathChanged=${event.pathChanged}")
@@ -916,7 +928,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
         noteDraftLock.withLock { noteDraftStore.save(oldId, draft) }
       }
     }
-    val readers = listOf(searchJob, recentConversationsJob, historyJob, desktopTargetJob, olderHistoryJob, runStateJob, modelJob, agentJob,
+    val readers = listOf(searchJob, recentConversationsJob, sidebarRefreshDebounceJob, historyJob, desktopTargetJob, olderHistoryJob, runStateJob, modelJob, agentJob,
       contextJob, contextPanelJob, connectionWaitJob, clarificationJob, secretRequestJob, secretRequestPollJob, referenceJob, suggestionJob,
       progressJob, progressMoreJob, progressDetailJob, progressCommandJob, progressEditJob,
       projectsJob, projectDetailJob, automationJob, notesJob, sharesJob, noteDetailJob, noteHistoryJob,

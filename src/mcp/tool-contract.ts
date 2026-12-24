@@ -13,7 +13,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
   '2. Every write tool requires a unique idempotencyKey per write intent. If a local write returns OUTCOME_UNKNOWN, retry with the exact same arguments and idempotencyKey. For external writes (idempotentHint=false, such as browser_act, sessions_delete, or mcp_apps_call), verify current state with a read tool before retrying.',
   '3. On REVISION_CONFLICT, re-read the entity with its get tool to obtain the latest version/revision before retrying with a new idempotencyKey.',
   '4. For tasks and delegation: use xopc_tasks_create (capture or activation.mode="start") and xopc_tasks_command for durable workspace tasks, or xopc_agent_runs_agents -> xopc_agent_runs_start -> list/get/events/respond/result/artifact_read for specialist delegation.',
-  '5. When browser tools are granted, use `xopc_browser_read({})` for a snapshot of the current tab and `xopc_browser_act({code})` for Playwright scripts. For login, CAPTCHA, MFA or payment, request user takeover with `await user.takeover({category, reason})`. Never bypass these checks.',
+  '5. When browser tools are granted, use `xopc_browser_read({})` for a snapshot of the current tab and `xopc_browser_act({code, idempotencyKey})` for Playwright scripts (pass a fresh unique `idempotencyKey` per distinct action). For login, CAPTCHA, MFA or payment, request user takeover with `await user.takeover({category, reason})`. Never bypass these checks.',
   '6. Rich Interactive UI: default to plain Markdown or fenced ```chart blocks. Escalate to xopc_ui_surface_emit / xopc_ui_surface_update (A2UI v1.0; read resource xopc://ui/a2ui-guide for component schemas) for multi-field forms, side-by-side option comparisons, progress boards, or KPI + XopcChart dashboards. Use xopc_chat_preview_create / revise for custom interactive HTML/CSS/JS prototypes. For third-party MCP servers that return _meta.ui MCP Apps, call them via xopc_mcp_apps_call (after inspecting with xopc_mcp_apps_list_tools) so xopc renders the MCP App inline.',
   '7. Clickable xopc links: When an xopc_* tool returns an `Open in xopc:` link (e.g. `[Title](xopc://open?kind=note&id=...)`), reuse that Markdown link directly in your response so the user can jump straight to the created or referenced item. For workspace files, use `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`), unless replying in an external messaging channel.',
 ].join('\n');
@@ -24,7 +24,7 @@ export const MCP_STANDALONE_INSTRUCTIONS = [
   '2. Every write tool requires a unique `idempotencyKey` per write intent. If a local write returns `OUTCOME_UNKNOWN`, retry with the exact same arguments and `idempotencyKey`. For external writes (`idempotentHint=false`), verify current state with a read tool before retrying.',
   '3. On `REVISION_CONFLICT`, re-read the entity with its `*_get` tool to obtain the latest version/revision before retrying with a new `idempotencyKey`. On `SCOPE_DENIED`, inspect `xopc://connection/info` to see allowed `projectIds`.',
   '4. For project status summaries, prefer `xopc_projects_overview` over multiple sequential list/get calls. For tasks and delegation, use `xopc_tasks_create` / `xopc_tasks_command` or `xopc_agent_runs_*`.',
-  '5. When browser tools are granted, use `xopc_browser_read({})` for a snapshot of the current tab and `xopc_browser_act({code})` for Playwright scripts. For login, CAPTCHA, MFA or payment, request user takeover with `await user.takeover({category, reason})`. Never bypass these checks.',
+  '5. When browser tools are granted, use `xopc_browser_read({})` for a snapshot of the current tab and `xopc_browser_act({code, idempotencyKey})` for Playwright scripts (pass a fresh unique `idempotencyKey` per distinct action). For login, CAPTCHA, MFA or payment, request user takeover with `await user.takeover({category, reason})`. Never bypass these checks.',
 ].join('\n');
 
 const CONVERSATION_SCOPED_PREFIXES = [
@@ -167,14 +167,45 @@ export function toolFailure(code: string, operationId?: string, hint?: string) {
   };
 }
 
+function extractBrowserImageBlocks(
+  data: Record<string, unknown>,
+  capabilityId?: string,
+): {
+  sanitized: Record<string, unknown>;
+  images: Array<{ type: 'image'; data: string; mimeType: string }>;
+} {
+  if ((capabilityId !== 'xopc.browser.act' && capabilityId !== 'xopc.browser.read') || !Array.isArray(data.images)) {
+    return { sanitized: data, images: [] };
+  }
+  const images: Array<{ type: 'image'; data: string; mimeType: string }> = [];
+  for (const item of data.images) {
+    if (
+      item && typeof item === 'object'
+      && typeof (item as { data?: unknown }).data === 'string'
+      && typeof (item as { mimeType?: unknown }).mimeType === 'string'
+      && (item as { data: string }).data.length > 0
+    ) {
+      images.push({
+        type: 'image',
+        data: (item as { data: string }).data,
+        mimeType: (item as { mimeType: string }).mimeType,
+      });
+    }
+  }
+  const { images: _omitted, ...sanitized } = data;
+  return { sanitized, images };
+}
+
 export function toolResult(data: Record<string, unknown>, capabilityId?: string) {
-  const openHint = capabilityId ? formatMcpOpenInXopcHint(capabilityId, data) : undefined;
+  const { sanitized, images } = extractBrowserImageBlocks(data, capabilityId);
+  const openHint = capabilityId ? formatMcpOpenInXopcHint(capabilityId, sanitized) : undefined;
   return {
     content: [
-      { type: 'text' as const, text: JSON.stringify(data) },
+      { type: 'text' as const, text: JSON.stringify(sanitized) },
+      ...images,
       ...(openHint ? [{ type: 'text' as const, text: openHint }] : []),
     ],
-    structuredContent: data,
+    structuredContent: sanitized,
   };
 }
 

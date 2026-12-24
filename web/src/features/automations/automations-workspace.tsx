@@ -592,7 +592,7 @@ export function AutomationsWorkspace({
               <AutomationsPageSkeleton />
             ) : (
               <AutomationSplitLayout language={language} busy={scopeLoading}>
-                <aside className={cn('max-h-[28vh] min-h-0 min-w-0 flex-col overflow-hidden rounded-xl bg-surface-panel md:flex md:h-full md:max-h-none', executionView ? 'hidden' : 'flex')}>
+                <aside className={cn('max-h-[28vh] min-h-0 min-w-0 flex-col overflow-hidden rounded-xl bg-surface-panel @[42rem]/automation-split:flex @[42rem]/automation-split:h-full @[42rem]/automation-split:max-h-none', executionView ? 'hidden' : 'flex')}>
                   <div className="shrink-0 p-3">
                     <div
                       role="group"

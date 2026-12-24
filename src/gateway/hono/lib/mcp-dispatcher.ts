@@ -28,6 +28,7 @@ export function createGatewayMcpDispatcher(service: GatewayService) {
       }
     },
     getBrowserRuntime: () => service.agentService.getBrowserRuntime(),
+    checkBrowserReadiness: (preferredTarget, conversationId) => service.agentService.checkBrowserReadiness(preferredTarget, conversationId),
     getActiveRunId: conversationId => service.getActiveWebchatRunId(conversationId),
     wake: () => service.dispatchTaskRuns(),
     stop: runId => service.stopDelegatedTaskRun(runId),

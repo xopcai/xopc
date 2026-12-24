@@ -338,7 +338,7 @@ export function listMobileSessionPage(
 ): { items: SessionMetadata[]; next: SessionListPosition | null } {
   const { where, params } = sessionListFilter(query);
   const conditions = [
-    's.message_count > 0',
+    '(s.message_count > 0 OR EXISTS (SELECT 1 FROM session_inputs si WHERE si.conversation_id = s.conversation_id))',
     options.pinned ? "s.status = 'pinned'" : "s.status != 'pinned'",
     `COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.assistant') END, 0) != 1`,
   ];

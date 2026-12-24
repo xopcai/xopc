@@ -5,6 +5,7 @@ struct ChatSidebarPresentation<Sidebar: View>: ViewModifier {
     let isOpen: Bool
     let canOpenBySwipe: Bool
     var isMenuOpen: Bool = false
+    var onPrepareOpen: (() -> Void)?
     let onSetOpen: (Bool) -> Void
     @ViewBuilder let sidebar: () -> Sidebar
 
@@ -16,6 +17,7 @@ struct ChatSidebarPresentation<Sidebar: View>: ViewModifier {
                     let width = min(350, geometry.size.width * 0.84)
                     ChatSidebarLayer(width: width, isOpen: isOpen, canOpenBySwipe: canOpenBySwipe,
                                      isMenuOpen: isMenuOpen, reduceMotion: reduceMotion,
+                                     onPrepareOpen: onPrepareOpen,
                                      onSetOpen: onSetOpen, sidebar: sidebar())
                 }
                 .accessibilityHidden(!isOpen)
@@ -57,6 +59,7 @@ private struct ChatSidebarLayer<Sidebar: View>: View {
     let canOpenBySwipe: Bool
     let isMenuOpen: Bool
     let reduceMotion: Bool
+    let onPrepareOpen: (() -> Void)?
     let onSetOpen: (Bool) -> Void
     let sidebar: Sidebar
 
@@ -128,6 +131,9 @@ private struct ChatSidebarLayer<Sidebar: View>: View {
             dragOrigin = origin
             slide = nil
             mounted = true
+            if !isOpen {
+                onPrepareOpen?()
+            }
         }
         reveal = min(1, max(0, origin + distance / width))
     }

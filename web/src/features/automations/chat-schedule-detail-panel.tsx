@@ -333,8 +333,8 @@ export function ChatScheduleDetailPanel({
         ) : null}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
-        <div className="grid grid-cols-2 gap-3 rounded-xl border border-edge bg-surface-base p-4 sm:grid-cols-4">
+      <div className="@container/watch-detail min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        <div className="grid grid-cols-2 gap-3 rounded-xl border border-edge bg-surface-base p-4 @[34rem]/watch-detail:grid-cols-4">
           <div>
             <div className="text-xs text-fg-muted">{zh ? '下次执行' : 'Next run'}</div>
             <div className="mt-1 text-sm font-medium text-fg">

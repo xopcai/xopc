@@ -526,8 +526,13 @@ export async function *runGatewayAgent(
             if (externalAgent) {
               if (event.type === 'tool_execution_start' && typeof event.toolName === 'string' && isBrowserToolActivityId(event.toolName)) {
                 externalBrowserUsed = true;
-                const action = (event.args as { action?: unknown } | undefined)?.action;
-                externalBrowserClosed = action === 'close';
+                const args = event.args as { action?: unknown; code?: unknown } | undefined;
+                externalBrowserClosed = args?.action === 'close'
+                  || (typeof args?.code === 'string' && /\bpage\.close\s*\(/.test(args.code));
+              }
+              if (event.type === 'tool_execution_end' && typeof event.toolName === 'string' && isBrowserToolActivityId(event.toolName)) {
+                const details = (event.result as { details?: { closed?: unknown } } | undefined)?.details;
+                if (details?.closed === true) externalBrowserClosed = true;
               }
               if ((event.type === 'message_end' || event.type === 'assistant_snapshot') && event.message && typeof event.message === 'object') {
                 const msg = event.message as { role?: unknown; content?: unknown };

@@ -29,13 +29,14 @@ struct RealtimeServerFrame: Decodable {
             name: name, sequence: sequence, messageId: body?.messageId, delta: body?.delta,
             offset: body?.offset, status: body?.status ?? payload.data?.status, errorMessage: body?.errorMessageText,
             toolName: body?.toolName, stage: body?.stage, presentation: body?.presentation,
-            conversationId: payload.data?.conversationId, sessionUnread: sessionUnread,
+            conversationId: payload.data?.conversationId ?? payload.data?.key, sessionUnread: sessionUnread,
             toolCallId: body?.toolCallId, toolActivity: body?.activity, liveStatus: body?.liveStatus, textSurface: body?.textSurface,
             a2uiSurfaces: body?.a2uiSurfaces ?? [],
             chatPreviews: body?.chatPreviews ?? [],
             mcpAppSurfaces: body?.mcpAppSurfaces ?? [],
             userMessage: body?.userMessage,
-            section: payload.data?.section
+            section: payload.data?.section,
+            sessionName: payload.data?.name
         )
     }
 }
@@ -52,6 +53,8 @@ struct RealtimeRunEnvelope: Decodable {
     let type: String?
     let payload: RealtimeRunPayload?
     let conversationId: String?
+    let key: String?
+    let name: String?
     let domain: String?
     let transcriptId: String?
     let lastSeq: Int?

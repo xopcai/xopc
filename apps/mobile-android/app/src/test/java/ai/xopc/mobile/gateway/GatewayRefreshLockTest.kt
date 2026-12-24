@@ -36,4 +36,17 @@ class GatewayRefreshLockTest {
     pool.shutdownNow()
     assertEquals(1, maxInside.get())
   }
+
+  @Test fun routeEvaluationGateInvalidationIsIndependentAndThreadSafe() {
+    val gate = RouteEvaluationGate()
+    val ticket = gate.begin(recovering = false)
+    assertTrue(ticket != null && gate.isCurrent(ticket))
+    assertEquals(null, gate.begin(recovering = false))
+    gate.invalidate()
+    assertTrue(!gate.isCurrent(ticket!!))
+    val next = gate.begin(recovering = false)
+    assertTrue(next != null && gate.isCurrent(next))
+    gate.finish(next!!)
+    assertTrue(!gate.isCurrent(next))
+  }
 }

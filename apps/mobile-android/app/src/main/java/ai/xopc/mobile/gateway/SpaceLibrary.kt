@@ -105,10 +105,10 @@ class SpaceLibraryAccess internal constructor(private val gateway: GatewaySessio
 
   private suspend fun <T> scoped(profile: GatewayProfile, block: () -> T): T =
     runInterruptible(Dispatchers.IO) {
-      synchronized(gateway) {
-        checkProfile(profile)
-        block()
-      }
+      checkProfile(profile)
+      val result = gateway.withActiveGateway(profile.gatewayId, block)
+      checkProfile(profile)
+      result
     }
 
   private fun checkProfile(profile: GatewayProfile) {

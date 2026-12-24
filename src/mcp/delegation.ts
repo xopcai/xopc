@@ -57,6 +57,10 @@ export interface McpDelegationDeps {
   getMcpAppBridge?: () => McpAppRuntimeBridge | undefined;
   onUiSurfaceEvent?: (payload: import('@xopcai/gateway-contract').AgentStreamUiSurfacePayload, conversationId: string) => void;
   getBrowserRuntime?: () => BrowserSessionManager | undefined;
+  checkBrowserReadiness?: (
+    preferredTarget?: import('../browser/engine/browser-session-manager.js').BrowserPreferredTarget,
+    conversationId?: string,
+  ) => Promise<import('../browser/readiness.js').BrowserNotReadyError | null>;
   getActiveRunId?: (conversationId: string) => string | undefined;
   wake: () => void;
   stop: (runId: string) => void;

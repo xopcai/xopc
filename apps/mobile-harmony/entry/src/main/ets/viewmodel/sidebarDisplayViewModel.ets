@@ -125,6 +125,39 @@ export class XopcSidebarDisplayViewModel {
     this.archivedLoading = false;
   }
 
+  patchName(id: string, name: string): void {
+    const trimmed = name.trim();
+    if (!id || !trimmed) return;
+    const patchList = (rows: XopcSessionItem[]): XopcSessionItem[] => {
+      let changed = false;
+      const next = rows.map((row: XopcSessionItem): XopcSessionItem => {
+        if (row.key !== id || row.name === trimmed) return row;
+        changed = true;
+        return this.copySessionName(row, trimmed);
+      });
+      return changed ? next : rows;
+    };
+    const nextPinned = patchList(this.pinnedSessions);
+    if (nextPinned !== this.pinnedSessions) this.pinnedSessions = nextPinned;
+    const nextInbox = patchList(this.inboxSessions);
+    if (nextInbox !== this.inboxSessions) this.inboxSessions = nextInbox;
+    const nextArchived = patchList(this.archivedConversations);
+    if (nextArchived !== this.archivedConversations) this.archivedConversations = nextArchived;
+    let groupsChanged = false;
+    const nextGroups = this.projectGroups.map((group: XopcSidebarProjectGroup): XopcSidebarProjectGroup => {
+      const nextSessions = patchList(group.sessions);
+      if (nextSessions === group.sessions) return group;
+      groupsChanged = true;
+      return {
+        project: group.project,
+        sessions: nextSessions,
+        sessionTotal: group.sessionTotal,
+        sessionHasMore: group.sessionHasMore,
+      };
+    });
+    if (groupsChanged) this.projectGroups = nextGroups;
+  }
+
   resetForGateway(gatewayId: string): void {
     this.gatewayId = gatewayId;
     this.connection = gatewaySession.connectionRevision();
@@ -374,7 +407,8 @@ export class XopcSidebarDisplayViewModel {
     if (!gatewaySession.currentProfile()) return;
     const connection = gatewaySession.connectionRevision();
     const generation = ++this.projectGeneration;
-    this.projectsLoading = true;
+    const hasExisting = this.projectGroups.length > 0 || this.inboxSessions.length > 0 || this.pinnedSessions.length > 0;
+    this.projectsLoading = !hasExisting;
     this.projectsError = '';
     const activeFilter = this.filter;
     try {
@@ -473,7 +507,7 @@ export class XopcSidebarDisplayViewModel {
         this.projectsLoaded = true;
       } catch (_) {
         if (!this.isCurrent(connection) || generation !== this.projectGeneration) return;
-        this.projectsError = (error as Error).message;
+        if (!hasExisting) this.projectsError = (error as Error).message;
       }
     } finally {
       if (this.isCurrent(connection) && generation === this.projectGeneration) {

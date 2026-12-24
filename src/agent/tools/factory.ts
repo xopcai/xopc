@@ -88,10 +88,7 @@ import { createImageGenerationTool } from './image-generation-tool.js';
 import { createVideoDraftTool } from './video-draft-tool.js';
 import { createImageGenerateTool } from './image-generate-tool.js';
 import { isAsyncMediaChatChannel, isAsyncMediaChatSession } from '../../media/async-chat-session.js';
-import {
-  BrowserSessionManager,
-  checkBrowserReadiness,
-} from '../../browser/index.js';
+import { BrowserSessionManager } from '../../browser/index.js';
 import { BrowserRuntimeHost } from './browser/runtime-host.js';
 import { createBrowserTool } from './browser/tool/browser-tool.js';
 import { createDeviceUseTool } from './device-use-tool.js';
@@ -340,6 +337,13 @@ export class AgentToolsFactory {
 
   getBrowserRuntime(): BrowserSessionManager {
     return this.browserHost.ensureSessionManager();
+  }
+
+  checkBrowserReadiness(
+    preferredTarget?: import('../../browser/index.js').BrowserPreferredTarget,
+    conversationId?: string,
+  ): Promise<import('../../browser/index.js').BrowserNotReadyError | null> {
+    return this.browserHost.checkReadinessForTarget(preferredTarget, conversationId);
   }
 
   /** Describe existing targets without creating sessions or acquiring device leases. */
@@ -834,23 +838,10 @@ export class AgentToolsFactory {
                 ?? options?.conversationId
                 ?? this.deps.getCurrentContext()?.conversationId
                 ?? 'default',
-              getReadiness: async (preferredTarget) => {
-                const chosen = preferredTarget && preferredTarget !== 'auto' ? preferredTarget : 'auto';
-                if (chosen === 'builtin') {
-                  const cfg = this.deps.getConfig?.();
-                  return checkBrowserReadiness(cfg ? { ...cfg, browser: this.browserHost.builtinConfig(cfg) } : cfg, {
-                    desktopManagedConnected: Boolean(this.browserHost.desktopManagedBrowserEndpointId()), checkExtensionInstall: false,
-                  });
-                }
-                if (chosen === 'chrome' || this.browserHost.hasExplicitExtensionBinding(this.deps.sharedBrowserSessionManager?.taskKey ?? currentConversationId())) {
-                  const cfg = this.deps.getConfig?.();
-                  return checkBrowserReadiness(
-                    cfg ? { ...cfg, browser: { ...cfg.browser, driver: { kind: 'extension' } } } : cfg,
-                    { extensionConnected: this.browserHost.hasBrowserEndpoint(), checkExtensionInstall: false },
-                  );
-                }
-                return this.browserHost.checkReadinessCached();
-              },
+              getReadiness: (preferredTarget) => this.browserHost.checkReadinessForTarget(
+                preferredTarget,
+                this.deps.sharedBrowserSessionManager?.taskKey ?? currentConversationId(),
+              ),
             }),
           ]
         : []),

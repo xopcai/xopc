@@ -2,8 +2,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 export function AutomationsPageSkeleton() {
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4" aria-hidden="true">
-      <section className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-edge-subtle bg-edge-subtle xl:grid-cols-4">
+    <div className="@container/automations-skeleton flex min-h-0 flex-1 flex-col gap-4" aria-hidden="true">
+      <section className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-edge-subtle bg-edge-subtle @[52rem]/automations-skeleton:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
           <div key={i} className="flex min-h-12 items-center gap-2.5 bg-surface-panel px-3 py-2.5">
             <Skeleton className="size-4 rounded-full" />
@@ -12,7 +12,7 @@ export function AutomationsPageSkeleton() {
           </div>
         ))}
       </section>
-      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-3 md:grid-cols-[15rem_minmax(0,1fr)] md:grid-rows-1 lg:grid-cols-[17rem_minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-3 @[42rem]/automations-skeleton:grid-cols-[15rem_minmax(0,1fr)] @[42rem]/automations-skeleton:grid-rows-1 @[56rem]/automations-skeleton:grid-cols-[17rem_minmax(0,1fr)]">
         <section className="rounded-xl bg-surface-panel p-4">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 space-y-2">

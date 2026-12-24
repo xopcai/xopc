@@ -59,6 +59,8 @@ export interface XopcConversationUnreadPreview {
 
 export interface XopcSessionUnreadEventData {
   conversationId?: string;
+  key?: string;
+  name?: string;
   domain?: string;
   transcriptId?: string;
   lastSeq?: number;

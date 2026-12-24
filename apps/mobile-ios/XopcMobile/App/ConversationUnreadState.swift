@@ -4,6 +4,12 @@ import Observation
 @MainActor
 @Observable
 final class ConversationUnreadState {
+    struct SessionTitlePatch: Equatable {
+        let id: String
+        let name: String
+        let revision: Int
+    }
+
     private var accountScope: String?
     private(set) var assistant: ConversationUnreadItem?
     private(set) var conversationsTotalUnread = 0
@@ -13,6 +19,7 @@ final class ConversationUnreadState {
     private(set) var hasLoadedSummary = false
     private(set) var listRevision = 0
     private(set) var spacesSyncRevision = 0
+    private(set) var latestTitlePatch: SessionTitlePatch?
 
     func assistantItem(using configuration: GatewayConfiguration) -> ConversationUnreadItem? {
         ComposerDraftStore.accountScope(configuration) == accountScope ? assistant : nil
@@ -317,6 +324,20 @@ extension ConversationUnreadState {
         switch event.name {
         case "run.started", "run.completed":
             applyRunState(event, assistantConversationID: assistantConversationID)
+            if event.conversationId != assistantConversationID {
+                listRevision &+= 1
+            }
+        case "session.updated":
+            if let cid = event.conversationId, !cid.isEmpty,
+               let rawName = event.sessionName?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawName.isEmpty
+            {
+                let nextRev = (latestTitlePatch?.revision ?? 0) &+ 1
+                latestTitlePatch = SessionTitlePatch(id: cid, name: rawName, revision: nextRev)
+            }
+            listRevision &+= 1
+        case "session.created", "session.deleted", "project.updated":
+            listRevision &+= 1
         case "session.unread.updated":
             guard let payload = event.sessionUnread else { return }
             switch payload.domain {

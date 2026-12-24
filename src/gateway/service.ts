@@ -1634,7 +1634,14 @@ export class GatewayService {
     }
     if (type === 'config.reload') notifyUserContextChange({ kind: 'policy' });
     this.realtime.broker.publish('gateway', type, payload);
-    if (type === 'spaces.layout.updated' || type.startsWith('local_app.')) {
+    if (
+      type === 'spaces.layout.updated'
+      || type.startsWith('local_app.')
+      || type === 'session.updated'
+      || type === 'session.created'
+      || type === 'session.deleted'
+      || type === 'project.updated'
+    ) {
       this.realtime.broker.publish('sessions', type, payload);
     }
     let notificationPayload = payload;

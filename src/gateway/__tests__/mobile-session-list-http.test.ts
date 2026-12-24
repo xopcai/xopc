@@ -45,6 +45,13 @@ it('serves mobile cursor pages and ordered sidebar previews alongside the legacy
     const headers = { authorization: `Bearer ${token}` };
     const now = Date.now();
     const empty = seed('Empty', { updatedAt: now + 4, messageCount: 0 });
+    const starting = seed('Starting chat', { updatedAt: now + 5, messageCount: 0 });
+    db.prepare(`
+      INSERT INTO session_inputs (
+        id, conversation_id, client_message_id, requested_delivery, effective_delivery,
+        status, content, origin_json, position, created_at_ms, updated_at_ms
+      ) VALUES (?, ?, ?, 'next', 'next', 'queued', 'hello', '{"type":"webchat"}', 1, ?, ?)
+    `).run(randomUUID(), starting, randomUUID(), now + 5, now + 5);
     const archived = seed('Archived', { updatedAt: now + 3, status: 'archived' });
     const excluded = seed('Excluded', { updatedAt: now + 2 });
     const pinned = [seed('Pinned new', { updatedAt: now + 1, status: 'pinned' }),
@@ -55,19 +62,24 @@ it('serves mobile cursor pages and ordered sidebar previews alongside the legacy
     expect((await fetch(`${base}${list}&view=mobile`)).status).toBe(401);
     const legacyResponse = await fetch(`${base}${list}`, { headers });
     expect(legacyResponse.status).toBe(200);
-    expect(await legacyResponse.json()).toMatchObject({ total: 6, offset: 0, hasMore: true,
-      items: [{ key: empty, usage: { calls: 0 } }], childrenByConversationId: { [empty]: { total: 0 } } });
+    expect(await legacyResponse.json()).toMatchObject({ total: 7, offset: 0, hasMore: true,
+      items: [{ key: starting, usage: { calls: 0 } }], childrenByConversationId: { [starting]: { total: 0 } } });
 
     const mobile = `${base}${list}&view=mobile&sidebar=true&excludeConversationId=${excluded}`;
     const first = await (await fetch(mobile, { headers })).json();
     expect(first).toMatchObject({ view: 'mobile', hasMore: true, nextCursor: expect.any(String),
-      items: [{ key: pinned[0] }, { key: regular[0] }] });
+      items: [{ key: pinned[0] }, { key: starting }] });
     expect(first).not.toHaveProperty('total');
     expect(first).not.toHaveProperty('childrenByConversationId');
     expect(first.items[0]).not.toHaveProperty('usage');
+    // Remove starting and regular[0] to confirm cursor pagination still advances cleanly and excludes `empty`.
+    db.prepare('DELETE FROM session_inputs WHERE conversation_id = ?').run(starting);
+    db.prepare('DELETE FROM sessions WHERE conversation_id = ?').run(starting);
+    const second = await (await fetch(`${mobile}&cursor=${first.nextCursor}`, { headers })).json();
+    expect(second).toMatchObject({ hasMore: true, nextCursor: expect.any(String), items: [{ key: pinned[1] }, { key: regular[0] }] });
     db.prepare('DELETE FROM sessions WHERE conversation_id = ?').run(regular[0]!);
-    const next = await (await fetch(`${mobile}&cursor=${first.nextCursor}`, { headers })).json();
-    expect(next).toMatchObject({ hasMore: false, nextCursor: null, items: [{ key: pinned[1] }, { key: regular[1] }] });
+    const next = await (await fetch(`${mobile}&cursor=${second.nextCursor}`, { headers })).json();
+    expect(next).toMatchObject({ hasMore: false, nextCursor: null, items: [{ key: regular[1] }] });
     expect((await fetch(`${mobile}&cursor=invalid`, { headers })).status).toBe(400);
     expect((await fetch(`${base}${list}&view=mobile`, { headers }).then(response => response.json()))
       .childrenByConversationId[pinned[0]!]).toEqual({ total: 0, activeCount: 0, items: [] });
