@@ -151,7 +151,7 @@ enum ChatImageLayout {
 
     static func userPhotoBubbleWidth(maxBubbleWidth: CGFloat, textWidth: CGFloat, imageCount: Int, imageOnly: Bool) -> CGFloat {
         let safeMax = max(44, maxBubbleWidth)
-        if imageOnly && imageCount <= 1 {
+        if imageOnly, imageCount <= 1 {
             return min(safeMax, standalonePhotoMaxWidth)
         }
         let cappedMax = min(safeMax, userPhotoMaxWidth)
