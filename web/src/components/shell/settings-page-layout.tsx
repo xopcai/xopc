@@ -1,6 +1,6 @@
 import { ArrowLeft, ChevronRight, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { memo, Suspense, useCallback, useMemo, useState, type CSSProperties } from 'react';
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 
 import { APP_CHROME_DRAG_CLASS, APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
@@ -162,8 +162,29 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
       : 'detail',
   );
   const [mobileDirection, setMobileDirection] = useState<1 | -1>(1);
+  const prevPathnameRef = useRef(location.pathname);
+  const selectedFromListRef = useRef(false);
   const instantTraversal = useHistoryTraversalInstantNav(`${mobileView}:${location.pathname}`);
   const mobileTransition = instantTraversal ? INSTANT_TRANSITION : NAV_SPRING;
+
+  useEffect(() => {
+    if (prevPathnameRef.current === location.pathname) return;
+    prevPathnameRef.current = location.pathname;
+
+    if (selectedFromListRef.current) {
+      selectedFromListRef.current = false;
+      return;
+    }
+
+    const isOverviewPath = location.pathname === '/settings' || location.pathname === '/settings/overview';
+    if (isOverviewPath) {
+      setMobileDirection(-1);
+      setMobileView('list');
+    } else {
+      setMobileDirection(1);
+      setMobileView('detail');
+    }
+  }, [location.pathname]);
 
   /** Full-screen portal only: rail touches window edge and needs traffic-light inset on macOS Electron. */
   const settingsPortalFullscreen = useMediaQuery(SETTINGS_SHEET_PORTAL_BODY_MQ);
@@ -256,11 +277,13 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
       : m.nav.settings;
 
   const handleSelectMobileItem = useCallback(() => {
+    selectedFromListRef.current = true;
     setMobileDirection(1);
     setMobileView('detail');
   }, []);
 
   const handleMobileBackToList = useCallback(() => {
+    selectedFromListRef.current = false;
     setMobileDirection(-1);
     setMobileView('list');
   }, []);
@@ -398,7 +421,7 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
               </motion.div>
             ) : (
               <motion.div
-                key={`settings-mobile-detail:${location.pathname}`}
+                key="settings-mobile-detail"
                 data-settings-mobile-panel="detail"
                 custom={mobileDirection}
                 variants={mobileStackVariants}

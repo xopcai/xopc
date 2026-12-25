@@ -30,8 +30,11 @@ export function ChatHeightMotion({
   'data-open': dataOpen,
 }: ChatHeightMotionProps) {
   const [animating, setAnimating] = useState(false);
+  const [settledOpen, setSettledOpen] = useState(open);
 
   if (!keepMounted && !open) return null;
+
+  const isTransitioning = animating || settledOpen !== open;
 
   return (
     <motion.div
@@ -42,15 +45,18 @@ export function ChatHeightMotion({
         opacity: { duration: 0.16, ease: 'easeOut' },
       }}
       onAnimationStart={() => setAnimating(true)}
-      onAnimationComplete={() => setAnimating(false)}
+      onAnimationComplete={() => {
+        setAnimating(false);
+        setSettledOpen(open);
+      }}
       data-chat-height-motion=""
-      data-local-height-motion={animating ? 'true' : undefined}
+      data-local-height-motion={isTransitioning ? 'true' : undefined}
       data-open={dataOpen ?? open}
       aria-hidden={!open || undefined}
       inert={!open || undefined}
       style={{
-        overflow: open && !animating ? 'visible' : 'hidden',
-        visibility: !open && !animating ? 'hidden' : 'visible',
+        overflow: open && !isTransitioning ? 'visible' : 'hidden',
+        visibility: !open && !isTransitioning ? 'hidden' : 'visible',
       }}
       className={cn('min-w-0', className)}
     >

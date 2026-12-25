@@ -70,4 +70,31 @@ describe('MobileTimeWheelPicker integration in TimePicker', () => {
     expect(onChange).toHaveBeenCalledWith('14:45');
     expect(document.querySelector('[data-mobile-time-wheel-sheet]')).toBeNull();
   });
+
+  it('snaps unmatched minuteStep values, avoids scroll-smooth recenter conflicts, and exposes only canonical options', () => {
+    const onChange = vi.fn();
+
+    act(() => {
+      root.render(<TimePicker ariaLabel="Step time" value="09:32" minuteStep={5} onChange={onChange} />);
+    });
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Step time"]')!.click();
+    });
+
+    const sheet = document.querySelector<HTMLElement>('[data-mobile-time-wheel-sheet]')!;
+    const minuteList = sheet.querySelector<HTMLDivElement>('[role="listbox"][aria-label="Step time MM"]')!;
+    expect(minuteList.classList.contains('scroll-smooth')).toBe(false);
+
+    const canonicalOptions = minuteList.querySelectorAll('[role="option"]');
+    expect(canonicalOptions.length).toBe(12);
+    const selectedOptions = minuteList.querySelectorAll('[role="option"][aria-selected="true"]');
+    expect(selectedOptions.length).toBe(1);
+    expect(selectedOptions[0]?.textContent).toBe('30');
+
+    act(() => {
+      sheet.querySelector<HTMLButtonElement>('[data-mobile-time-wheel-confirm]')!.click();
+    });
+    expect(onChange).toHaveBeenCalledWith('09:30');
+  });
 });

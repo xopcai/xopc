@@ -39,10 +39,10 @@ export function AssistantWorkStatusTicker({
     overflowing: false,
     durationSec: MIN_MARQUEE_DURATION_SEC,
   });
-  const rootRef = useRef<HTMLSpanElement>(null);
+  const [rootElement, setRootElement] = useState<HTMLSpanElement | null>(null);
   const viewportRef = useRef<HTMLSpanElement>(null);
   const textRef = useRef<HTMLSpanElement>(null);
-  const ambientActive = useAmbientAnimationActive(rootRef, { enabled: !paused && !reducedMotion });
+  const ambientActive = useAmbientAnimationActive(rootElement, { enabled: !paused && !reducedMotion });
 
   const activeIndex = items.length > 0
     ? Math.max(0, items.findIndex(item => item.id === activeId))
@@ -136,7 +136,7 @@ export function AssistantWorkStatusTicker({
 
   return (
     <span
-      ref={rootRef}
+      ref={setRootElement}
       id={id}
       role="status"
       data-ambient-paused={ambientActive ? undefined : 'true'}

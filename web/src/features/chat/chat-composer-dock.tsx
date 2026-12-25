@@ -33,6 +33,7 @@ export function ChatComposerDock({
   skillDiscovery,
   hasMessages,
   messageCount = 0,
+  latestMessageKey = null,
   showSessionLoading,
   showScrollToBottom,
   onScrollToBottom,
@@ -60,6 +61,7 @@ export function ChatComposerDock({
   skillDiscovery: boolean;
   hasMessages: boolean;
   messageCount?: number;
+  latestMessageKey?: string | null;
   showSessionLoading: boolean;
   showScrollToBottom: boolean;
   onScrollToBottom: () => void;
@@ -107,23 +109,36 @@ export function ChatComposerDock({
   const activeDraftsList = scheduleState?.drafts ?? (scheduleState?.draft ? [scheduleState.draft] : []);
 
   const seenCountRef = useRef(messageCount);
+  const seenLatestKeyRef = useRef(latestMessageKey);
   const prevConversationIdRef = useRef(conversationId);
   const [hasUnreadWhileDetached, setHasUnreadWhileDetached] = useState(false);
 
   useEffect(() => {
-    if (prevConversationIdRef.current !== conversationId) {
+    if (prevConversationIdRef.current !== conversationId || showSessionLoading) {
       prevConversationIdRef.current = conversationId;
       seenCountRef.current = messageCount;
+      seenLatestKeyRef.current = latestMessageKey;
       setHasUnreadWhileDetached(false);
       return;
     }
     if (!showScrollToBottom) {
       seenCountRef.current = messageCount;
+      seenLatestKeyRef.current = latestMessageKey;
       setHasUnreadWhileDetached(false);
-    } else if (messageCount > seenCountRef.current) {
-      setHasUnreadWhileDetached(true);
+      return;
     }
-  }, [conversationId, messageCount, showScrollToBottom]);
+    const tailChanged = latestMessageKey !== null
+      ? latestMessageKey !== seenLatestKeyRef.current && messageCount >= seenCountRef.current
+      : messageCount > seenCountRef.current;
+    if (tailChanged) {
+      seenCountRef.current = messageCount;
+      seenLatestKeyRef.current = latestMessageKey;
+      setHasUnreadWhileDetached(true);
+    } else if (messageCount > seenCountRef.current) {
+      // Older history messages were prepended while scrolled up; sync count without flagging unread.
+      seenCountRef.current = messageCount;
+    }
+  }, [conversationId, latestMessageKey, messageCount, showScrollToBottom, showSessionLoading]);
 
   const hasNewMessages = showScrollToBottom && (hasUnreadWhileDetached || streaming);
 

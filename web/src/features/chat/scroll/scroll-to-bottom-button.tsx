@@ -43,17 +43,17 @@ export const ScrollToBottomDock = memo(function ScrollToBottomDock({
       <motion.button
         type="button"
         layout="position"
+        whileTap={visible ? { scale: 0.95 } : undefined}
         transition={UI_SPRING}
         className={cn(
           'group relative pointer-events-auto flex shrink-0 items-center justify-center rounded-full',
           'border border-edge-subtle bg-surface-overlay/85 text-fg-muted shadow-elevated backdrop-blur-xl',
           'hover:border-edge-strong hover:bg-surface-overlay hover:text-fg',
           expanded ? 'h-11 gap-1.5 px-3.5 sm:h-8 sm:px-3' : 'size-11 sm:size-8',
-          interaction.transition,
-          interaction.press,
+          'transition-[color,background-color,border-color,opacity] duration-150 ease-out motion-reduce:transition-none',
           interaction.focusRingPanel,
           visible
-            ? 'scale-100 opacity-100'
+            ? 'opacity-100'
             : 'pointer-events-none translate-y-1.5 scale-95 opacity-0',
           'motion-reduce:translate-y-0 motion-reduce:scale-100',
         )}

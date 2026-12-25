@@ -1384,6 +1384,14 @@ export function ChatPage({
               skillDiscovery={skillDiscovery}
               hasMessages={msgSlice.items.length > 0}
               messageCount={msgSlice.items.length}
+              latestMessageKey={
+                latestMessage?.renderKey
+                ?? latestMessage?.transcriptEntryId
+                ?? latestMessage?.clientSubmissionId
+                ?? latestMessage?.clientMessageId
+                ?? latestMessage?.turnId
+                ?? null
+              }
               showSessionLoading={session.showSessionLoading}
               showScrollToBottom={showScrollToBottom}
               onScrollToBottom={() => scrollToBottom(true)}

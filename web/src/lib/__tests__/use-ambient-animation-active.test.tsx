@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, useRef } from 'react';
+import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -103,5 +103,28 @@ describe('useAmbientAnimationActive', () => {
       root.render(<Probe enabled={false} />);
     });
     expect(probe()).toBe('false');
+  });
+
+  it('attaches IntersectionObserver when a callback-ref element mounts after initial render', () => {
+    function DeferredProbe({ visible }: { visible: boolean }) {
+      const [el, setEl] = useState<HTMLDivElement | null>(null);
+      const active = useAmbientAnimationActive(el);
+      return visible ? <div ref={setEl} data-testid="deferred-probe" data-active={String(active)} /> : null;
+    }
+
+    act(() => {
+      root.render(<DeferredProbe visible={false} />);
+    });
+    expect(observerCallback).toBeNull();
+
+    act(() => {
+      root.render(<DeferredProbe visible />);
+    });
+    expect(observerCallback).not.toBeNull();
+
+    act(() => {
+      observerCallback?.([{ isIntersecting: false } as IntersectionObserverEntry]);
+    });
+    expect(container.querySelector('[data-testid="deferred-probe"]')?.getAttribute('data-active')).toBe('false');
   });
 });

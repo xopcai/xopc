@@ -77,13 +77,13 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
   const [downloadFailed, setDownloadFailed] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
-  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
   const zoomRef = useRef(MIN_ZOOM);
   const offsetRef = useRef({ x: 0, y: 0 });
   const pointersRef = useRef(new Map<number, { x: number; y: number; target: HTMLElement }>());
   const pinchStartRef = useRef<{ distance: number; zoom: number } | null>(null);
   const panStartRef = useRef<{ id: number; x: number; y: number; ox: number; oy: number } | null>(null);
-  const dismissSwipeRef = useRef<{ id: number; startX: number; startY: number; active: boolean } | null>(null);
+  const dismissSwipeRef = useRef<{ id: number; startX: number; startY: number; active: boolean; startedOnBackdrop: boolean } | null>(null);
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const generation = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
@@ -150,8 +150,7 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
   }, [clearPointers, image]);
 
   useEffect(() => {
-    const stage = stageRef.current;
-    if (!image || !interactive || !stage) return;
+    if (!image || !interactive || !stageEl) return;
 
     const handleWheel = (event: globalThis.WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey && zoomRef.current === MIN_ZOOM) return;
@@ -160,15 +159,16 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
       updateZoom(zoomRef.current * factor);
     };
 
-    stage.addEventListener('wheel', handleWheel, { passive: false });
+    stageEl.addEventListener('wheel', handleWheel, { passive: false });
     return () => {
-      stage.removeEventListener('wheel', handleWheel);
+      stageEl.removeEventListener('wheel', handleWheel);
     };
-  }, [image, interactive, updateZoom]);
+  }, [image, interactive, stageEl, updateZoom]);
 
   const handleStagePointerDown = useCallback((event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 && event.pointerType === 'mouse') return;
     const target = event.currentTarget;
+    const startedOnBackdrop = event.target === target;
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY, target });
     try {
       target.setPointerCapture(event.pointerId);
@@ -183,6 +183,7 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
         pinchStartRef.current = { distance: dist, zoom: zoomRef.current };
         panStartRef.current = null;
         dismissSwipeRef.current = null;
+        lastTapRef.current = null;
         setDismissY(0);
         setIsGestureActive(true);
       }
@@ -205,6 +206,7 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
           startX: event.clientX,
           startY: event.clientY,
           active: false,
+          startedOnBackdrop,
         };
       }
     }
@@ -244,6 +246,7 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
       if (!swipe.active) {
         if (dy > SWIPE_SLOP_PX && dy > dx * 1.25) {
           swipe.active = true;
+          lastTapRef.current = null;
           setIsGestureActive(true);
         } else if (dx > SWIPE_SLOP_PX) {
           dismissSwipeRef.current = null;
@@ -269,8 +272,22 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
       pointersRef.current.delete(event.pointerId);
     }
 
+    const wasPinching = pinchStartRef.current !== null;
     if (pointersRef.current.size < 2) {
       pinchStartRef.current = null;
+    }
+
+    // Hand off seamlessly from pinch to single-finger pan when one finger stays down while zoomed.
+    if (wasPinching && interactive && pointersRef.current.size === 1 && zoomRef.current > MIN_ZOOM) {
+      const [remainingId, remaining] = Array.from(pointersRef.current.entries())[0];
+      panStartRef.current = {
+        id: remainingId,
+        x: remaining.x,
+        y: remaining.y,
+        ox: offsetRef.current.x,
+        oy: offsetRef.current.y,
+      };
+      return;
     }
 
     const swipe = dismissSwipeRef.current;
@@ -278,6 +295,7 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
       const dy = event.clientY - swipe.startY;
       const dx = Math.abs(event.clientX - swipe.startX);
       const wasSwiping = swipe.active;
+      const startedOnBackdrop = swipe.startedOnBackdrop;
       dismissSwipeRef.current = null;
       setIsGestureActive(false);
 
@@ -291,7 +309,7 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
       }
 
       // Tapping empty stage outside the image closes the lightbox cleanly.
-      if (Math.hypot(dx, dy) < SWIPE_SLOP_PX && event.target === event.currentTarget && zoomRef.current === MIN_ZOOM) {
+      if (Math.hypot(dx, dy) < SWIPE_SLOP_PX && startedOnBackdrop && zoomRef.current === MIN_ZOOM) {
         closeLightbox();
         return;
       }
@@ -311,6 +329,7 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
           lastTapRef.current = { time: now, x: event.clientX, y: event.clientY };
         }
       }
+      return;
     }
 
     if (panStartRef.current?.id === event.pointerId) {
@@ -333,6 +352,11 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
           lastTapRef.current = { time: now, x: event.clientX, y: event.clientY };
         }
       }
+      return;
+    }
+
+    if (pointersRef.current.size === 0) {
+      setIsGestureActive(false);
     }
   }, [closeLightbox, interactive, updateZoom]);
 
@@ -458,7 +482,7 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
                 </>
               ) : null}
               <motion.div
-                ref={stageRef}
+                ref={setStageEl}
                 data-lightbox-stage=""
                 initial={{ opacity: 0, scale: 0.94 }}
                 animate={{ opacity: 1, scale: dismissScale, y: dismissY }}

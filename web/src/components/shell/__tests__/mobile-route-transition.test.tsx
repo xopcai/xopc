@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -84,5 +84,33 @@ describe('MobileRouteTransition', () => {
     markHistoryTraversal(Date.now());
     render('/projects', 'work');
     expect(node().getAttribute('data-mobile-route-direction')).toBe('0');
+  });
+
+  it('preserves mounted children across intra-domain depth and sibling detail changes', () => {
+    let mountCount = 0;
+    function CountingProbe({ label }: { label: string }) {
+      useEffect(() => {
+        mountCount += 1;
+      }, []);
+      return <div data-testid="counting-probe">{label}</div>;
+    }
+
+    const render = (pathname: string, transitionKey: string) => {
+      act(() => {
+        root.render(
+          <MobileRouteTransition pathname={pathname} transitionKey={transitionKey}>
+            <CountingProbe label={pathname} />
+          </MobileRouteTransition>,
+        );
+      });
+    };
+
+    render('/projects', 'work');
+    expect(mountCount).toBe(1);
+
+    render('/projects/p1', 'work');
+    render('/projects/p1/tasks', 'work');
+    render('/projects/p1/notes', 'work');
+    expect(mountCount).toBe(1);
   });
 });

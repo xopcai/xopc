@@ -15,6 +15,8 @@ import { useEffect, useRef } from 'react';
 const SUPPRESS_AFTER_TRAVERSE_MS = 2_500;
 
 let suppressRouteAnimationUntil = Number.NEGATIVE_INFINITY;
+let activeTrackerCount = 0;
+let detachTrackers: (() => void) | null = null;
 
 export function isIosTouchPlatform(userAgent: string, maxTouchPoints: number): boolean {
   if (/\biP(?:hone|ad|od)\b/.test(userAgent)) return true;
@@ -44,24 +46,37 @@ export function useIosHistoryTraversalTracker(): void {
     );
     if (!iosPlatform) return;
 
-    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+    activeTrackerCount += 1;
+    if (activeTrackerCount === 1) {
+      const navigation = (window as Window & { navigation?: EventTarget }).navigation;
 
-    const handleNavigate = (event: Event) => {
-      const navigationType = (event as Event & { navigationType?: string }).navigationType;
-      if (navigationType !== 'traverse') return;
-      markHistoryTraversal(Date.now());
-    };
+      const handleNavigate = (event: Event) => {
+        const navigationType = (event as Event & { navigationType?: string }).navigationType;
+        if (navigationType === 'traverse') {
+          markHistoryTraversal(Date.now());
+        } else if (navigationType === 'push' || navigationType === 'replace') {
+          clearHistoryTraversal();
+        }
+      };
 
-    const handlePopState = () => {
-      markHistoryTraversal(Date.now());
-    };
+      const handlePopState = () => {
+        markHistoryTraversal(Date.now());
+      };
 
-    navigation?.addEventListener('navigate', handleNavigate);
-    window.addEventListener('popstate', handlePopState);
+      navigation?.addEventListener('navigate', handleNavigate);
+      window.addEventListener('popstate', handlePopState);
+      detachTrackers = () => {
+        navigation?.removeEventListener('navigate', handleNavigate);
+        window.removeEventListener('popstate', handlePopState);
+      };
+    }
 
     return () => {
-      navigation?.removeEventListener('navigate', handleNavigate);
-      window.removeEventListener('popstate', handlePopState);
+      activeTrackerCount = Math.max(0, activeTrackerCount - 1);
+      if (activeTrackerCount === 0 && detachTrackers) {
+        detachTrackers();
+        detachTrackers = null;
+      }
     };
   }, []);
 }
