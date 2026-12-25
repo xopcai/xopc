@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Skeleton } from '@/components/ui/skeleton';
 import { apiFetch } from '@/lib/fetch';
@@ -23,6 +23,28 @@ export function ManagedBrowserThumbnail({
 }) {
   const [image, setImage] = useState('');
   const [paused, setPaused] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inViewRef = useRef(true);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver !== 'function') {
+      inViewRef.current = true;
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries.at(-1);
+        if (entry) inViewRef.current = entry.isIntersecting;
+      },
+      { threshold: 0 },
+    );
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      inViewRef.current = true;
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -52,6 +74,11 @@ export function ManagedBrowserThumbnail({
       while (!controller.signal.aborted) {
         if (document.hidden) {
           clear();
+          await sleep(400);
+          continue;
+        }
+        if (!inViewRef.current) {
+          // Pause frame polling while offscreen, keeping the last decoded image mounted.
           await sleep(400);
           continue;
         }
@@ -116,7 +143,7 @@ export function ManagedBrowserThumbnail({
     );
   }
   return (
-    <div className="relative flex w-full flex-col bg-surface-grouped">
+    <div ref={containerRef} className="relative flex w-full flex-col bg-surface-grouped">
       {site ? (
         <div className="flex h-5 items-center gap-1.5 border-b border-edge-subtle bg-surface-panel px-2 text-[10px] text-fg-subtle">
           <span className="inline-flex gap-0.5" aria-hidden>

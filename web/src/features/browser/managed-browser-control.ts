@@ -242,11 +242,13 @@ export function useManagedBrowserControl(
   workspaceTabId: string,
   enabled = true,
   expectedSession?: string,
-  options?: { nativeView?: boolean },
+  options?: { nativeView?: boolean; onHandbackConfirmed?: (status: ManagedBrowserStatus) => void },
 ) {
   const clientId = useMemo(() => crypto.randomUUID(), []);
   const realtimeConnected = useGatewayRealtimeStore(state => state.connectionState === 'connected');
   const nativeView = options?.nativeView === true;
+  const onHandbackConfirmedRef = useRef(options?.onHandbackConfirmed);
+  onHandbackConfirmedRef.current = options?.onHandbackConfirmed;
   const [status, setStatus] = useState<ManagedBrowserStatus | null>(null);
   const [resolved, setResolved] = useState(false);
   const statusRef = useRef<ManagedBrowserStatus | null>(null);
@@ -362,7 +364,17 @@ export function useManagedBrowserControl(
         }),
       });
       ++revision.current;
-      applyStatus(payload);
+      const projectedPayload: ManagedBrowserStatus = action === 'handback'
+        ? {
+            ...payload,
+            ownControl: false,
+            assistanceStatus: payload.assistanceStatus === 'open' ? 'resuming' : payload.assistanceStatus,
+          }
+        : payload;
+      applyStatus(projectedPayload);
+      if (action === 'handback') {
+        onHandbackConfirmedRef.current?.(projectedPayload);
+      }
       if (!mounted.current || document.hidden) await release(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
