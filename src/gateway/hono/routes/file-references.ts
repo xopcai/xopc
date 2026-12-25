@@ -12,6 +12,7 @@ import {
 } from '../../file-path-classifier.js';
 import { classifyFileReferenceFsError } from '../../file-reference-errors.js';
 import { FileReferenceRegistry, type FileReferenceCapability } from '../../file-reference-registry.js';
+import { resolvePreviewFileWithFallbacks } from '../../file-resolve-fallback.js';
 import { getGatewayFileSpaceService } from '../../file-space-service.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
@@ -21,20 +22,56 @@ export function registerFileReferenceRoutes(app: Hono, deps: AuthenticatedRouteD
   const refs = new FileReferenceRegistry();
 
   app.post('/api/files/resolve-reference', async (c) => {
-    const body = await c.req.json<{ spaceId?: string; path?: string; conversationId?: string }>();
-    if (!body.spaceId || !body.path?.trim()) return c.json({ error: { message: 'spaceId and path are required' } }, 400);
+    const body = await c.req.json<{ spaceId?: string; path?: string; conversationId?: string; projectId?: string }>();
+    if (!body.path?.trim()) return c.json({ error: { message: 'path is required' } }, 400);
     try {
-      const space = await files.get(body.spaceId);
-      const conversationId = body.conversationId?.trim();
-      const agentId = space.bindings.find((binding) => binding.kind === 'agent')?.id;
+      const space = body.spaceId
+        ? await files.get(body.spaceId)
+        : await files.defaultSpace().catch(() => null);
+      const rawConversationId = body.conversationId?.trim() || space?.bindings.find((binding) => binding.kind === 'session')?.id;
+      const validConversationId = rawConversationId && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(rawConversationId)
+        ? rawConversationId
+        : undefined;
+      const conversationId = body.conversationId?.trim() || validConversationId;
+      const projectId = body.projectId?.trim() || space?.bindings.find((binding) => binding.kind === 'project')?.id;
+      const agentId = space?.bindings.find((binding) => binding.kind === 'agent')?.id;
       const ctx = {
-        ...buildFilePathClassifierContext(deps.service.currentConfig, conversationId, conversationId ? undefined : agentId),
-        workspaceRoot: space.root,
+        ...buildFilePathClassifierContext(deps.service.currentConfig, validConversationId, validConversationId ? undefined : agentId),
+        workspaceRoot: space?.root ?? '',
       };
       const inputPath = body.path.trim();
       const base = { inputPath, displayName: displayNameForPath(inputPath) };
-      const { candidate, invalid } = await resolveFileReferenceCandidate(inputPath, space.root, ctx);
-      if (!candidate || invalid) return c.json({ reference: { ...base, scope: 'invalid', exists: false, capabilities: [] } });
+      const { candidate, invalid } = await resolveFileReferenceCandidate(inputPath, space?.root ?? '', ctx);
+      if (!candidate || invalid) {
+        try {
+          const fallback = await resolvePreviewFileWithFallbacks({
+            rawPath: inputPath,
+            space,
+            sourceSpace: space,
+            conversationId,
+            projectId,
+            config: deps.service.currentConfig,
+            files,
+          });
+          return c.json({
+            reference: {
+              ...base,
+              displayName: fallback.resource.name,
+              scope: fallback.absolutePath ? 'external' : 'workspace',
+              ...(fallback.absolutePath ? { locationKind: 'host' as const } : {}),
+              exists: true,
+              isDirectory: fallback.resource.kind === 'directory',
+              fileId: fallback.resource.id,
+              workspaceRelativePath: fallback.resource.relativePath,
+              ...(fallback.absolutePath ? { absolutePath: fallback.absolutePath } : {}),
+              capabilities: fallback.resource.capabilities.filter((cap): cap is 'preview' | 'edit' => cap === 'preview' || cap === 'edit'),
+              mtimeMs: fallback.resource.modifiedAt,
+            },
+          });
+        } catch {
+          return c.json({ reference: { ...base, scope: 'invalid', exists: false, capabilities: [] } });
+        }
+      }
       let absolutePath: string;
       let info: Awaited<ReturnType<typeof stat>>;
       try {
@@ -43,7 +80,37 @@ export function registerFileReferenceRoutes(app: Hono, deps: AuthenticatedRouteD
       } catch (error) {
         const failure = classifyFileReferenceFsError(error);
         if (failure.code !== 'FILE_NOT_FOUND') return c.json({ error: { message: failure.message } }, failure.status === 403 ? 403 : 500);
-        return c.json({ reference: { ...base, scope: 'missing', absolutePath: candidate, exists: false, capabilities: ['copyPath'] } });
+        try {
+          const fallback = await resolvePreviewFileWithFallbacks({
+            rawPath: inputPath,
+            space,
+            sourceSpace: space,
+            conversationId,
+            projectId,
+            config: deps.service.currentConfig,
+            files,
+          });
+          if (fallback.absolutePath) {
+            absolutePath = await realpath(fallback.absolutePath);
+            info = await stat(absolutePath);
+          } else {
+            return c.json({
+              reference: {
+                ...base,
+                displayName: fallback.resource.name,
+                scope: 'workspace',
+                exists: true,
+                isDirectory: fallback.resource.kind === 'directory',
+                fileId: fallback.resource.id,
+                workspaceRelativePath: fallback.resource.relativePath,
+                capabilities: fallback.resource.capabilities.filter((cap): cap is 'preview' | 'edit' => cap === 'preview' || cap === 'edit'),
+                mtimeMs: fallback.resource.modifiedAt,
+              },
+            });
+          }
+        } catch {
+          return c.json({ reference: { ...base, scope: 'missing', absolutePath: candidate, exists: false, capabilities: ['copyPath'] } });
+        }
       }
       const classified = classifyFileLocation(absolutePath, ctx);
       const capabilities: FileReferenceCapability[] = info.isFile() || info.isDirectory()

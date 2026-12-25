@@ -9,7 +9,8 @@ import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { FileServiceError, type FileSpaceService, fileResourceFromPath, fileResourceId, parseFileResourceId, resolveFilePath } from '../../../files/file-service.js';
 import { listFileVersions, loadFileVersion, resolveFileVersion, saveFileVersion } from '../../../files/file-versions.js';
 import { fileRangeResponse, isAudioVideoMime } from '../../../media-shared/http/file-response.js';
-import { buildFilePathClassifierContext, resolveFileReferenceCandidate } from '../../file-path-classifier.js';
+import { readSpaceContent } from '../../../space/repository.js';
+import { resolvePreviewFileWithFallbacks } from '../../file-resolve-fallback.js';
 import { MAX_FILE_SPACE_UPLOAD_BYTES } from '../../chat-limits.js';
 import { getGatewayFileSpaceService } from '../../file-space-service.js';
 import { fuzzySubsequenceScore, fuzzySearchWorkspaceFiles, invalidateWorkspaceFileCache } from '../../workspace-file-search.js';
@@ -174,17 +175,29 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
 
   authenticated.post('/api/files/resolve', async (c) => {
     try {
-      const body = await c.req.json<{ spaceId?: string; path?: string; taskRunId?: string }>();
-      if (!body.spaceId || !body.path) throw new FileServiceError(400, 'spaceId and path are required');
-      const space = await files.get(body.spaceId);
+      const body = await c.req.json<{ spaceId?: string; path?: string; taskRunId?: string; conversationId?: string; projectId?: string }>();
+      if (!body.path?.trim()) throw new FileServiceError(400, 'path is required');
+      const space = body.spaceId
+        ? await files.get(body.spaceId)
+        : await files.defaultSpace().catch(() => null);
       // Forwarded task replies keep relative links from the worker's workspace.
-      const sourceConversationId = body.taskRunId ? new TaskRunRepository().get(body.taskRunId)?.conversationId : undefined;
-      if (body.taskRunId && !sourceConversationId) throw new FileServiceError(404, 'Task file context not found');
-      const sourceSpace = sourceConversationId ? await files.forContext('session', sourceConversationId) : space;
-      const ctx = { ...buildFilePathClassifierContext(deps.service.currentConfig, sourceConversationId), workspaceRoot: sourceSpace.root };
-      const { candidate, invalid } = await resolveFileReferenceCandidate(body.path, sourceSpace.root, ctx);
-      if (!candidate || invalid) throw new FileServiceError(400, 'Invalid file path');
-      return c.json(await files.resolveLocalResource(space, candidate));
+      const taskConversationId = body.taskRunId ? new TaskRunRepository().get(body.taskRunId)?.conversationId : undefined;
+      if (body.taskRunId && !taskConversationId) throw new FileServiceError(404, 'Task file context not found');
+      const sourceConversationId = taskConversationId ?? (body.conversationId?.trim() || undefined);
+      const sourceSpace = taskConversationId ? await files.forContext('session', taskConversationId) : space;
+      const resolved = await resolvePreviewFileWithFallbacks({
+        rawPath: body.path,
+        space,
+        sourceSpace,
+        conversationId: sourceConversationId ?? space?.bindings.find((binding) => binding.kind === 'session')?.id,
+        projectId: body.projectId?.trim() || space?.bindings.find((binding) => binding.kind === 'project')?.id,
+        config: deps.service.currentConfig,
+        files,
+      });
+      return c.json({
+        resource: resolved.resource,
+        ...(resolved.absolutePath ? { absolutePath: resolved.absolutePath } : {}),
+      });
     } catch (error) { return errorResponse(c, error); }
   });
 
@@ -196,17 +209,44 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
 
   authenticated.get('/api/files/:id/host-path', async (c) => {
     try {
-      return c.json({ absolutePath: (await files.resource(c.req.param('id'))).absolutePath });
+      const { absolutePath } = await files.resource(c.req.param('id'));
+      if (!absolutePath) throw new FileServiceError(404, 'File is not stored on the local filesystem');
+      return c.json({ absolutePath });
     } catch (error) { return errorResponse(c, error); }
   });
 
   authenticated.get('/api/files/:id/content', async (c) => {
     try {
-      const { resource, absolutePath } = await files.resource(c.req.param('id'));
+      const { resource, absolutePath, spaceVersion } = await files.resource(c.req.param('id'));
       if (resource.kind !== 'file') throw new FileServiceError(400, 'Resource is not a file');
       const playback = Boolean(c.req.query('playbackTicket'));
       if (playback && !isAudioVideoMime(resource.mimeType)) throw new FileServiceError(404, 'Media unavailable');
       if (c.req.header('if-none-match') === resource.revision) return c.body(null, 304);
+      if (spaceVersion) {
+        const content = await readSpaceContent(spaceVersion.itemId, spaceVersion.versionId, c.req.header('Range'), {
+          mediaOnly: playback,
+          headOnly: c.req.method === 'HEAD',
+        });
+        if (!content) throw new FileServiceError(404, 'File not found');
+        const headers = new Headers({
+          'Content-Type': resource.mimeType,
+          'Content-Disposition': contentDisposition('inline', resource.name),
+          ETag: resource.revision,
+          'Accept-Ranges': 'bytes',
+          ...(playback ? { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } : {}),
+        });
+        if (content.range === 'invalid') {
+          headers.set('Content-Range', `bytes */${content.size}`);
+          return new Response(null, { status: 416, headers });
+        }
+        if (content.range) {
+          headers.set('Content-Range', `bytes ${content.range.start}-${content.range.end}/${content.size}`);
+          headers.set('Content-Length', String(content.range.end - content.range.start + 1));
+          return new Response(content.body, { status: 206, headers });
+        }
+        headers.set('Content-Length', String(content.size));
+        return new Response(content.body, { headers });
+      }
       if (isAudioVideoMime(resource.mimeType)) {
         return fileRangeResponse(absolutePath, resource.size, c.req.header('Range'), {
           'Content-Type': resource.mimeType,
@@ -245,6 +285,7 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
   authenticated.get('/api/files/:id/versions', async (c) => {
     try {
       const { absolutePath } = await files.resource(c.req.param('id'));
+      if (!absolutePath) return c.json({ versions: [] });
       return c.json({ versions: await listFileVersions(absolutePath) });
     } catch (error) { return errorResponse(c, error); }
   });

@@ -193,7 +193,7 @@ export function ChatMarkdownView({
         taskRunId,
       });
     } catch (error) {
-      if (taskRunId || projectId || !conversationId) throw error;
+      if (taskRunId || (!projectId && !conversationId)) throw error;
       return fetchWorkspaceFileBlob(target.path);
     }
   }, [projectId, conversationId, taskRunId]);
@@ -224,8 +224,8 @@ export function ChatMarkdownView({
           });
           return;
         }
-        // A forwarded result can belong to the default workspace instead of the chat's Agent.
-        if (target.kind === 'workspace-relative' && !taskRunId && !projectId && conversationId) {
+        // A forwarded result or library artifact can belong to another workspace than the active chat/project.
+        if (target.kind === 'workspace-relative' && !taskRunId && (projectId || conversationId)) {
           const fallback = await resolveWorkspaceFileReference(target.path);
           const fallbackPath = fallback?.absolutePath || fallback?.workspaceRelativePath;
           if (fallbackPath && fallback?.capabilities.includes('preview')) {

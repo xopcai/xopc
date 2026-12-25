@@ -8,6 +8,7 @@ import type { FileCapability, FileResource, FileSpace, FileSpaceBinding } from '
 import { listAgentEntries, resolveAgentWorkspaceDir, resolveDefaultAgentId } from '../agent/agent-scope.js';
 import type { Config } from '../config/schema.js';
 import { resolveProjectAgentId, type ProjectService } from '../projects/index.js';
+import { resolveSpaceVersionForFilePreview, type SpaceFilePreviewEntry } from '../space/repository.js';
 
 const SKIPPED_NAMES = new Set(['.DS_Store', '.git', 'node_modules']);
 const TEXT_SNIFF_BYTES = 8 * 1024;
@@ -15,7 +16,7 @@ const TEXT_EXTENSIONS = new Set([
   'astro', 'bash', 'bat', 'c', 'cc', 'cfg', 'clj', 'cljs', 'cljc', 'cmd', 'conf', 'cpp', 'cs', 'css', 'csv', 'cts', 'cxx',
   'dart', 'editorconfig', 'edn', 'env', 'erl', 'ex', 'exs', 'fish', 'fs', 'fsx', 'gitattributes', 'gitignore', 'go', 'gql',
   'graphql', 'groovy', 'h', 'hh', 'hpp', 'hrl', 'htm', 'html', 'hxx', 'ini', 'java', 'js', 'json', 'json5', 'jsonc', 'jsx',
-  'kt', 'kts', 'less', 'lock', 'log', 'lua', 'm', 'markdown', 'md', 'mjs', 'mm', 'mts', 'nix', 'npmrc', 'php', 'pl', 'pm', 'properties',
+  'kt', 'kts', 'less', 'lock', 'log', 'lua', 'm', 'markdown', 'md', 'mdx', 'mjs', 'mm', 'mts', 'nix', 'npmrc', 'php', 'pl', 'pm', 'properties',
   'proto', 'ps1', 'py', 'pyw', 'r', 'rb', 'rs', 'sass', 'scala', 'scss', 'sh', 'sol', 'sql', 'svelte', 'svg', 'swift',
   'tf', 'tfvars', 'toml', 'ts', 'tsv', 'tsx', 'txt', 'vue', 'xml', 'xsd', 'xsl', 'yaml', 'yml', 'zsh',
 ]);
@@ -26,7 +27,8 @@ const TEXT_FILE_NAMES = new Set([
 ]);
 const MIME_TYPES: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
-  md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain', json: 'application/json', html: 'text/html', htm: 'text/html', css: 'text/css',
+  bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif', heic: 'image/heic', heif: 'image/heif',
+  md: 'text/markdown', markdown: 'text/markdown', mdx: 'text/markdown', txt: 'text/plain', json: 'application/json', html: 'text/html', htm: 'text/html', css: 'text/css',
   js: 'text/javascript', mjs: 'text/javascript', cjs: 'text/javascript', ts: 'text/typescript', tsx: 'text/typescript',
   csv: 'text/csv', tsv: 'text/tab-separated-values', xml: 'application/xml', yaml: 'application/yaml', yml: 'application/yaml',
   pdf: 'application/pdf', doc: 'application/msword',
@@ -34,8 +36,18 @@ const MIME_TYPES: Record<string, string> = {
   xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   zip: 'application/zip',
-  mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac',
-  mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska',
+  mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', weba: 'audio/webm',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', ogv: 'video/ogg',
+};
+
+export const SPACE_LIBRARY_SPACE_ID = 'space-library';
+const SPACE_LIBRARY_SPACE: ResolvedFileSpace = {
+  id: SPACE_LIBRARY_SPACE_ID,
+  title: 'Library',
+  kind: 'artifact_store',
+  bindings: [],
+  writable: false,
+  root: '',
 };
 
 export type ResolvedFileSpace = FileSpace & { root: string };
@@ -232,6 +244,43 @@ export class FileServiceError extends Error {
   }
 }
 
+export function parseSpaceLibraryRelativePath(relativePath: string): { itemId: string; versionId: string; fileName?: string } | null {
+  const parts = relativePath.replace(/\\/g, '/').replace(/^\/+/, '').split('/').filter(Boolean);
+  if (parts.length < 2) return null;
+  const [itemId, versionId, ...rest] = parts;
+  if (!itemId || !versionId || itemId === '.' || itemId === '..' || versionId === '.' || versionId === '..') return null;
+  return { itemId, versionId, fileName: rest.length > 0 ? rest.join('/') : undefined };
+}
+
+export function fileResourceFromSpaceVersion(entry: SpaceFilePreviewEntry): FileResource {
+  const name = entry.version.fileName || 'file';
+  const relativePath = `${entry.itemId}/${entry.version.id}/${name}`;
+  const rawMime = entry.version.mimeType?.split(';', 1)[0]?.trim().toLowerCase();
+  const textByName = isTextFileName(name);
+  const resolvedMime = (rawMime && rawMime !== 'application/octet-stream')
+    ? rawMime
+    : mimeType(name, false, entry.hasBody || textByName);
+  const textFile = entry.hasBody
+    || textByName
+    || resolvedMime.startsWith('text/')
+    || resolvedMime === 'application/json'
+    || resolvedMime === 'application/xml'
+    || resolvedMime === 'application/yaml';
+  return {
+    id: fileResourceId(SPACE_LIBRARY_SPACE_ID, relativePath),
+    spaceId: SPACE_LIBRARY_SPACE_ID,
+    name,
+    relativePath,
+    parentPath: `${entry.itemId}/${entry.version.id}`,
+    kind: 'file',
+    mimeType: resolvedMime,
+    size: entry.version.sizeBytes,
+    modifiedAt: Math.max(0, Math.round(entry.version.createdAt)),
+    revision: entry.version.id,
+    capabilities: capabilities(name, false, false, textFile),
+  };
+}
+
 export async function fileResourceFromPath(
   space: ResolvedFileSpace,
   absolutePath: string,
@@ -356,7 +405,7 @@ export class FileSpaceService {
     };
   }
 
-  async resolveLocalResource(space: ResolvedFileSpace, candidate: string): Promise<{ resource: FileResource; absolutePath?: string }> {
+  async resolveLocalResource(space: ResolvedFileSpace | null, candidate: string): Promise<{ resource: FileResource; absolutePath?: string }> {
     const absolutePath = await realpath(candidate).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw new FileServiceError(404, 'File not found');
       if (error.code === 'EACCES' || error.code === 'EPERM') throw new FileServiceError(403, 'File access denied');
@@ -365,14 +414,22 @@ export class FileSpaceService {
     const info = await stat(absolutePath);
     if (!info.isFile() && !info.isDirectory()) throw new FileServiceError(400, 'Not a file or directory');
     await access(absolutePath, constants.R_OK).catch(() => { throw new FileServiceError(403, 'File access denied'); });
-    if (isWithin(await realpath(space.root), absolutePath)) {
+    const spaceRoot = space?.root ? await realpath(space.root).catch(() => null) : null;
+    if (space && spaceRoot && isWithin(spaceRoot, absolutePath)) {
       return { resource: await fileResourceFromPath(space, absolutePath) };
     }
     const host = await this.hostSpace(absolutePath);
     return { resource: await fileResourceFromPath(host, absolutePath), absolutePath };
   }
 
+  resolveSpaceVersionResource(entry: SpaceFilePreviewEntry): { resource: FileResource } {
+    return { resource: fileResourceFromSpaceVersion(entry) };
+  }
+
   async get(id: string): Promise<ResolvedFileSpace> {
+    if (id === SPACE_LIBRARY_SPACE_ID) {
+      return SPACE_LIBRARY_SPACE;
+    }
     if (id.startsWith('host-')) {
       const root = Buffer.from(id.slice(5), 'base64url').toString('utf8');
       const space = await this.hostSpace(root);
@@ -389,9 +446,26 @@ export class FileSpaceService {
     return space;
   }
 
-  async resource(id: string): Promise<{ space: ResolvedFileSpace; resource: FileResource; absolutePath: string }> {
+  async resource(id: string): Promise<{
+    space: ResolvedFileSpace;
+    resource: FileResource;
+    absolutePath: string;
+    spaceVersion?: { itemId: string; versionId: string };
+  }> {
     const locator = parseFileResourceId(id);
     const space = await this.get(locator.spaceId);
+    if (space.id === SPACE_LIBRARY_SPACE_ID) {
+      const parsed = parseSpaceLibraryRelativePath(locator.relativePath);
+      if (!parsed) throw new FileServiceError(400, 'Invalid library file id');
+      const entry = await resolveSpaceVersionForFilePreview(parsed.itemId, parsed.versionId);
+      if (!entry) throw new FileServiceError(404, 'File not found');
+      return {
+        space,
+        resource: fileResourceFromSpaceVersion(entry),
+        absolutePath: entry.mediaPath ?? '',
+        spaceVersion: { itemId: entry.itemId, versionId: entry.version.id },
+      };
+    }
     const absolutePath = await resolveFilePath(space.root, locator.relativePath);
     const info = await stat(absolutePath);
     if (!info.isFile() && !info.isDirectory()) throw new FileServiceError(400, 'Not a file or directory');

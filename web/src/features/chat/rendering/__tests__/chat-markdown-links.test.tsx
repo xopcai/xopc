@@ -414,6 +414,33 @@ describe('chat Markdown links', () => {
     expect(openFile).not.toHaveBeenCalled();
   });
 
+  it('opens library and media artifact links via onWorkspaceFileOpen instead of stripping them', () => {
+    const openFile = vi.fn();
+    const itemId = '11111111-1111-4111-8111-111111111111';
+    const versionId = '22222222-2222-4222-8222-222222222222';
+    const container = renderMarkdown(
+      `[报告A](media://outbound/today-proactive-xopc-review---id.html) [报告B](xopc-space:${itemId}/${versionId}) [报告C](/api/spaces/items/${itemId}/versions/${versionId}/content)`,
+      openFile,
+    );
+    const links = Array.from(container.querySelectorAll('a'));
+    expect(links).toHaveLength(3);
+    for (const link of links) {
+      act(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    }
+    expect(openFile).toHaveBeenNthCalledWith(1, {
+      path: 'media://outbound/today-proactive-xopc-review---id.html',
+      kind: 'absolute',
+    });
+    expect(openFile).toHaveBeenNthCalledWith(2, {
+      path: `xopc-space:${itemId}/${versionId}`,
+      kind: 'absolute',
+    });
+    expect(openFile).toHaveBeenNthCalledWith(3, {
+      path: `/api/spaces/items/${itemId}/versions/${versionId}/content`,
+      kind: 'absolute',
+    });
+  });
+
   it('opens external HTTP links via Electron shell on Cmd+Click', async () => {
     const openExternalUrl = vi.fn(async () => ({ ok: true as const }));
     Object.defineProperty(window, 'electronAPI', {
