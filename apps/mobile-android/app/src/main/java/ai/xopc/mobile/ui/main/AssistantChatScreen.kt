@@ -46,7 +46,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.imeNestedScroll
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -127,6 +128,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -215,7 +217,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
   val assistantOverviewLabel = stringResource(R.string.assistant_overview_open)
-  val bottomChromeHeight = bottomChromeInsets.calculateBottomPadding()
   val uriHandler = LocalUriHandler.current
   val context = LocalContext.current
   val speechGateway = connection.profile?.let { "${it.gatewayId}:${it.deviceId}" }.orEmpty()
@@ -500,12 +501,26 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   val liveMessageIds = remember(connection.liveMessages) { connection.liveMessages.mapTo(HashSet()) { it.id } }
   var userScrolledTowardLatest by remember(readingPosition) { mutableStateOf(false) }
   var olderAnchor by remember(readingPosition) { mutableStateOf<Pair<String, Int>?>(null) }
-  val messageDragged by messageListState.interactionSource.collectIsDraggedAsState()
+  val messageDraggedState = messageListState.interactionSource.collectIsDraggedAsState()
   val density = LocalDensity.current
   val bottomGap = if (showConnectionWait) 104.dp else 12.dp
-  val bottomChromePx = with(density) { (bottomChromeHeight + bottomGap).roundToPx() }
   val latestLabelGapPx = with(density) { 24.dp.roundToPx() }
   val latestMarkerPx = with(density) { 1.dp.roundToPx() }
+  val imeInsets = WindowInsets.ime
+  val latestImeVisible by rememberUpdatedState(WindowInsets.isImeVisible)
+  val imeOccupying by remember(density, imeInsets) {
+    derivedStateOf { shouldTreatImeAsOccupying(latestImeVisible, imeInsets.getBottom(density)) }
+  }
+  val dismissKeyboardThresholdPx = with(density) { 8.dp.toPx() }
+  val scrollKeyboardDismissGuard = remember(readingPosition, dismissKeyboardThresholdPx) {
+    ChatScrollKeyboardDismissGuard(dismissKeyboardThresholdPx)
+  }
+  val latestKeyboardActive by rememberUpdatedState(imeOccupying || composerFocused)
+  val latestDismissKeyboard by rememberUpdatedState {
+    focusManager.clearFocus(force = true)
+    keyboardController?.hide()
+    Unit
+  }
   val answeredSecrets = remember(connection.secretRequests) {
     connection.secretRequests.filter { !it.isPending }
   }
@@ -535,7 +550,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     (if (hasHandoffOutgoing) 1 else 0) + (if (showUnanchoredBrowserActivity) 1 else 0) +
     (if (activeNextTurnSuggestion != null) 1 else 0)
   val latestRowIndexState by rememberUpdatedState(latestRowIndex)
-  val bottomChromePxState by rememberUpdatedState(bottomChromePx)
   val latestMarkerPxState by rememberUpdatedState(latestMarkerPx)
   val latestLabelGapPxState by rememberUpdatedState(latestLabelGapPx)
   var lastTranscript by readingPosition.transcriptId
@@ -616,8 +630,12 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       unseenReplyCount = 0
     }
   }
-  val showJumpBottom = positionedAtLatest && !followBottom && !latestVisible &&
-    (userScrolledTowardLatest || unseenReplyCount > 0)
+  val showJumpBottom by remember(readingPosition, messageListState) {
+    derivedStateOf {
+      positionedAtLatest && !followBottom && !latestVisible &&
+        (userScrolledTowardLatest || unseenReplyCount > 0)
+    }
+  }
   val jumpScope = rememberCoroutineScope()
   var jumpJob by remember(messageListState) { mutableStateOf<Job?>(null) }
   var highlightJob by remember(messageListState) { mutableStateOf<Job?>(null) }
@@ -677,10 +695,13 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     }
     observedSendSequence = connection.chatSendSequence
   }
-  val messageScrollDirection = remember(readingPosition) {
+  val messageScrollDirection = remember(readingPosition, scrollKeyboardDismissGuard) {
     object : NestedScrollConnection {
       override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         if (source == NestedScrollSource.UserInput && available.y != 0f) {
+          if (scrollKeyboardDismissGuard.onVerticalUserDrag(available.y, latestKeyboardActive)) {
+            latestDismissKeyboard()
+          }
           val atTopOfShortList = available.y > 0f && !messageListState.canScrollBackward
           val atBottomEdge = available.y < 0f && !messageListState.canScrollForward
           if ((atTopOfShortList || atBottomEdge) && latestIsVisible(latestLabelGapPxState)) {
@@ -695,19 +716,49 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         }
         return Offset.Zero
       }
+
+      override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        scrollKeyboardDismissGuard.resetGesture()
+        return Velocity.Zero
+      }
+    }
+  }
+  val welcomeScrollKeyboardDismiss = remember(scrollKeyboardDismissGuard) {
+    object : NestedScrollConnection {
+      override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (source == NestedScrollSource.UserInput && available.y != 0f) {
+          if (scrollKeyboardDismissGuard.onVerticalUserDrag(available.y, latestKeyboardActive)) {
+            latestDismissKeyboard()
+          }
+        }
+        return Offset.Zero
+      }
+
+      override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        scrollKeyboardDismissGuard.resetGesture()
+        return Velocity.Zero
+      }
     }
   }
   LaunchedEffect(readingPosition) {
     snapshotFlow {
-      (messageListState.isScrollInProgress || messageDragged) to waitingForUserScrollEnd
+      (messageListState.isScrollInProgress || messageDraggedState.value) to waitingForUserScrollEnd
     }.collect { (scrolling, waiting) ->
-      if (!scrolling && waiting) {
-        waitingForUserScrollEnd = false
-        if (userScrolledTowardLatest && latestIsVisible(latestLabelGapPxState)) {
-          followBottom = true
-          userScrolledTowardLatest = false
+      if (!scrolling) {
+        scrollKeyboardDismissGuard.resetGesture()
+        if (waiting) {
+          waitingForUserScrollEnd = false
+          if (userScrolledTowardLatest && latestIsVisible(latestLabelGapPxState)) {
+            followBottom = true
+            userScrolledTowardLatest = false
+          }
         }
       }
+    }
+  }
+  LaunchedEffect(imeOccupying, composerFocused) {
+    if (!imeOccupying && !composerFocused) {
+      scrollKeyboardDismissGuard.resetGesture()
     }
   }
   LaunchedEffect(connection.historyLoadingOlder, displayMessages.firstOrNull()?.renderId) {
@@ -767,7 +818,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       listOf(latest.messages.lastOrNull(), latest.liveMessages.lastOrNull(), latest.activeRunId,
         latest.historyLoading, latest.historyLoadingOlder, latest.optimisticText, latest.queuedInputs.size,
         generatedMedia.items.isNotEmpty(), activeSuggestionIdState,
-        latestRowIndexState, bottomChromePxState,
+        latestRowIndexState,
         layout.totalItemsCount, layout.viewportSize.height, layout.beforeContentPadding, layout.afterContentPadding,
         tailOverflow, timelineTailHeight, followBottom, waitingForUserScrollEnd)
     }.conflate().collect {
@@ -814,23 +865,40 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   var headerHeightPx by remember(scopedHeader, taskHeader, isAssistantChat) { mutableIntStateOf(0) }
   val headerClearance = if (headerHeightPx > 0) with(LocalDensity.current) { headerHeightPx.toDp() }
     else chatTopInset + if (isAssistantChat) 110.dp else 72.dp
-  val topClearancePx = with(LocalDensity.current) { headerClearance.toPx() }
-  val bottomClearancePx = with(LocalDensity.current) { bottomChromeHeight.toPx() }
-  val showStickyMusic = musicPlaying && activeMusic?.conversationId == selectedMessageConversationId &&
-    generatedMedia.items.any { it.kind == GeneratedMediaKind.Music && it.id == activeMusic?.id } &&
-    chatContentBounds?.let { viewport ->
-      musicCardBounds?.let { card ->
-        card.height <= 0 || card.bottom <= viewport.top + topClearancePx || card.top >= viewport.bottom - bottomClearancePx
-      } ?: true
-    } == true
+  val topClearancePx = with(density) { headerClearance.toPx() }
+  val showStickyMusic by remember(
+    musicPlaying,
+    activeMusic,
+    selectedMessageConversationId,
+    generatedMedia,
+    topClearancePx,
+    bottomChromeInsets,
+    density,
+  ) {
+    derivedStateOf {
+      val bottomClearancePx = with(density) { bottomChromeInsets.calculateBottomPadding().toPx() }
+      musicPlaying && activeMusic?.conversationId == selectedMessageConversationId &&
+        generatedMedia.items.any { it.kind == GeneratedMediaKind.Music && it.id == activeMusic?.id } &&
+        chatContentBounds?.let { viewport ->
+          musicCardBounds?.let { card ->
+            card.height <= 0 || card.bottom <= viewport.top + topClearancePx || card.top >= viewport.bottom - bottomClearancePx
+          } ?: true
+        } == true
+    }
+  }
   var stickyMusicHeightPx by remember { mutableIntStateOf(0) }
   var stickyBrowserHeightPx by remember { mutableIntStateOf(0) }
-  val showStickyBrowser = showLiveBrowserActivity &&
-    chatContentBounds?.let { viewport ->
-      browserCardBounds?.let { card ->
-        card.height <= 0 || card.bottom <= viewport.top + topClearancePx + 8f || card.top >= viewport.bottom - bottomClearancePx - 8f
-      } ?: true
-    } == true
+  val showStickyBrowser by remember(showLiveBrowserActivity, topClearancePx, bottomChromeInsets, density) {
+    derivedStateOf {
+      val bottomClearancePx = with(density) { bottomChromeInsets.calculateBottomPadding().toPx() }
+      showLiveBrowserActivity &&
+        chatContentBounds?.let { viewport ->
+          browserCardBounds?.let { card ->
+            card.height <= 0 || card.bottom <= viewport.top + topClearancePx + 8f || card.top >= viewport.bottom - bottomClearancePx - 8f
+          } ?: true
+        } == true
+    }
+  }
   LaunchedEffect(showStickyBrowser) {
     if (!showStickyBrowser) stickyBrowserHeightPx = 0
   }
@@ -916,7 +984,9 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         connection.historyBefore == null && connection.activeRunId == null &&
         connection.liveText.isBlank() && connection.optimisticText.isBlank() && !showStagedProgress) {
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()
-          .padding(top = contentTopClearance, bottom = bottomChromeHeight).testTag("assistant-welcome-viewport")) {
+          .nestedScroll(welcomeScrollKeyboardDismiss)
+          .padding(ChatMessagePadding(bottomChromeInsets, contentTopClearance, 0.dp))
+          .testTag("assistant-welcome-viewport")) {
           val viewportMaxHeight = maxHeight
           Column(modifier = Modifier.fillMaxSize()) {
             if (!isAssistantChat && connection.handoffFrom != null) {
@@ -1068,13 +1138,24 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             ?: connection.agents.firstOrNull { it.id == replyAgentId }?.let { agentDisplayName(it) }
           val suppressPlacementAnim = olderAnchor != null || connection.historyLoadingOlder ||
             (connection.activeRunId != null && (connection.liveText.isNotEmpty() || showStagedProgress || showAssistantWaiting))
-          val flingTapGuardActive by rememberUpdatedState(
-            messageListState.isScrollInProgress && !messageDragged && jumpJob == null && !followBottom,
-          )
+          val latestJumpJob by rememberUpdatedState(jumpJob)
+          val latestFollowBottom by rememberUpdatedState(followBottom)
+          val loadConversationMedia: suspend (ConversationMedia) -> ByteArray = remember(onLoadMessageMedia, selectedMessageConversationId) {
+            { media -> onLoadMessageMedia(selectedMessageConversationId, media) }
+          }
+          val loadConversationPlaybackUrl: (suspend (ConversationMedia) -> String?)? = remember(messageMediaStreaming, selectedMessageConversationId) {
+            messageMediaStreaming?.let { access -> { media -> access.playbackUrl(selectedMessageConversationId, media) } }
+          }
+          val openConversationPreview: (ConversationMedia, List<ConversationMedia>) -> Unit = remember(selectedMessageConversationId) {
+            { media, gallery -> previewRequest = MessagePreviewRequest(selectedMessageConversationId, media, gallery) }
+          }
+          val trackMusicBounds = musicPlaying && activeMusic?.conversationId == selectedMessageConversationId
           LazyColumn(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = timelineAlpha }.testTag("assistant-message-list")
             .pointerInput(messageListState) {
               awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val flingTapGuardActive = messageListState.isScrollInProgress && !messageDraggedState.value &&
+                  latestJumpJob == null && !latestFollowBottom
                 if (!flingTapGuardActive) return@awaitEachGesture
                 // Let down propagate so LazyColumn halts the fling and drag continuation still works;
                 // only swallow the pointer-up if it was a stationary tap stopping the fling.
@@ -1089,7 +1170,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                 }
               }
             }
-            .imeNestedScroll()
             .nestedScroll(messageScrollDirection),
             state = messageListState,
             contentPadding = ChatMessagePadding(bottomChromeInsets, effectiveTimelineHeaderClearance, bottomGap),
@@ -1180,11 +1260,22 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           val tailMeasurement = if (message.renderId == displayMessages.lastOrNull()?.renderId) {
             Modifier.onSizeChanged { timelineTailHeight = it.height }
           } else Modifier
-          val itemMotionModifier = if (timelineMotionAllowed) {
+          val animatePlacement = shouldAnimateTimelinePlacement(
+            motionAllowed = timelineMotionAllowed,
+            followBottom = followBottom,
+            suppressPlacementAnim = suppressPlacementAnim,
+          )
+          val animateFade = shouldAnimateTimelineFade(
+            motionAllowed = timelineMotionAllowed,
+            followBottom = followBottom,
+            suppressPlacementAnim = suppressPlacementAnim,
+            isLive = isLive,
+          )
+          val itemMotionModifier = if (animatePlacement || animateFade) {
             Modifier.animateItem(
-              fadeInSpec = tween(XopcMotionTokens.MicroMs, easing = XopcMotionTokens.StandardEasing),
-              fadeOutSpec = tween(XopcMotionTokens.MicroMs, easing = XopcMotionTokens.StandardEasing),
-              placementSpec = if (suppressPlacementAnim) null else tween(XopcMotionTokens.StandardMs, easing = XopcMotionTokens.StandardEasing),
+              fadeInSpec = if (animateFade) tween(XopcMotionTokens.MicroMs, easing = XopcMotionTokens.StandardEasing) else null,
+              fadeOutSpec = if (animateFade) tween(XopcMotionTokens.MicroMs, easing = XopcMotionTokens.StandardEasing) else null,
+              placementSpec = if (animatePlacement) tween(XopcMotionTokens.StandardMs, easing = XopcMotionTokens.StandardEasing) else null,
             )
           } else Modifier
           Column(itemMotionModifier.then(tailMeasurement).then(if (isLive) Modifier.testTag("assistant-live-output") else Modifier)) {
@@ -1331,9 +1422,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               }
             },
             onOpenTarget = onOpenMessageTarget,
-            onOpenPreview = { media, gallery ->
-              previewRequest = MessagePreviewRequest(connection.selectedConversationId, media, gallery)
-            }, onOpenLink = openLink, onCopy = onCopyMessageText,
+            onOpenPreview = openConversationPreview, onOpenLink = openLink, onCopy = onCopyMessageText,
             previewEligible = messagePreviewEligible(
               collapseLongMessages = ai.xopc.mobile.theme.LocalChatDisplayPreferences.current.collapseLongMessages,
               messageId = message.id,
@@ -1342,8 +1431,8 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             ),
             onViewMore = { messageDetailId = message.id },
             revealAnswer = connection.liveMessages.any { it.answerConfirmed && !it.conversationSurface && it.id in message.sourceIds },
-            loadMedia = { media -> onLoadMessageMedia(selectedMessageConversationId, media) },
-            loadPlaybackUrl = messageMediaStreaming?.let { access -> { media -> access.playbackUrl(selectedMessageConversationId, media) } },
+            loadMedia = loadConversationMedia,
+            loadPlaybackUrl = loadConversationPlaybackUrl,
             chatScheduleState = connection.chatScheduleState,
             chatScheduleBusy = connection.chatScheduleBusy,
             onActivateScheduleDraft = onActivateChatScheduleDraft,
@@ -1390,18 +1479,16 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                 onStopTask = browserStopTaskAction,
                 modifier = Modifier.padding(top = 8.dp),
                 onHandback = browserHandbackAction,
-                onBoundsChanged = { browserCardBounds = it },
+                onBoundsChanged = { if (showLiveBrowserActivity) browserCardBounds = it },
               )
             }
             generatedCards[message.renderId]?.let { cards ->
               GeneratedMediaRows(
                 cards, generatedMedia.submitting || mediaRunActive, generatedMedia.failedDraftId,
                 playGeneratedMedia, confirmGeneratedMedia, selectedMessageConversationId, activeMusic, openGeneratedMedia,
-                loadMedia = { media -> onLoadMessageMedia(selectedMessageConversationId, media) },
-                onOpenImage = { media, gallery ->
-                  previewRequest = MessagePreviewRequest(connection.selectedConversationId, media, gallery)
-                },
-              ) { musicCardBounds = it }
+                loadMedia = loadConversationMedia,
+                onOpenImage = openConversationPreview,
+              ) { if (trackMusicBounds) musicCardBounds = it }
             }
           }
         }
@@ -1410,11 +1497,9 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             GeneratedMediaRows(
               cards, generatedMedia.submitting || mediaRunActive, generatedMedia.failedDraftId,
               playGeneratedMedia, confirmGeneratedMedia, selectedMessageConversationId, activeMusic, openGeneratedMedia,
-              loadMedia = { media -> onLoadMessageMedia(selectedMessageConversationId, media) },
-              onOpenImage = { media, gallery ->
-                previewRequest = MessagePreviewRequest(connection.selectedConversationId, media, gallery)
-              },
-            ) { musicCardBounds = it }
+              loadMedia = loadConversationMedia,
+              onOpenImage = openConversationPreview,
+            ) { if (trackMusicBounds) musicCardBounds = it }
           }
         }
         if (browserStatus != null && showUnanchoredBrowserActivity) item(key = "assistant-browser-activity") {
@@ -1424,7 +1509,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             onTakeover = browserTakeoverAction,
             onStopTask = browserStopTaskAction,
             onHandback = browserHandbackAction,
-            onBoundsChanged = { browserCardBounds = it },
+            onBoundsChanged = { if (showLiveBrowserActivity) browserCardBounds = it },
           )
         }
         if (showStagedProgress || showAssistantWaiting) {
@@ -1821,7 +1906,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     }
   })
   if (showConnectionWait && connection.clarification == null && connection.activeSecretRequest == null) Box(modifier = Modifier.align(Alignment.BottomCenter)
-    .padding(start = 16.dp, end = 16.dp, bottom = bottomChromeHeight + 8.dp)) {
+    .padding(ChatBottomOverlayPadding(bottomChromeInsets, horizontal = 16.dp, extraBottom = 8.dp))) {
     ConnectionWaitCard(connection.connectionWait, onRefreshConnectionWait, onConnectionWaitAction)
   }
   val jumpMotionAllowed = rememberMotionAllowed()
@@ -1839,7 +1924,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         animationSpec = androidx.compose.animation.core.tween(jumpDurationMs, easing = XopcMotionTokens.StandardEasing),
       ),
     modifier = Modifier.align(Alignment.BottomCenter)
-      .padding(bottom = bottomChromeHeight + if (showConnectionWait) 108.dp else 4.dp),
+      .padding(ChatBottomOverlayPadding(bottomChromeInsets, extraBottom = if (showConnectionWait) 108.dp else 4.dp)),
   ) {
     val jumpLabel = stringResource(R.string.assistant_jump_bottom)
     val onJumpClick = {
@@ -1921,7 +2006,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     ChatStarterDeckOverlay(
       state = starterState,
       topInset = chatTopInset,
-      bottomClearance = bottomChromeHeight,
+      bottomClearance = if (starterState.mode != ChatStarterDeckMode.COLLAPSED) bottomChromeInsets.calculateBottomPadding() else 0.dp,
       isZh = modelLanguage == "zh",
       onCollapse = { chatStarters.collapse() },
       onReturnToExpanded = {

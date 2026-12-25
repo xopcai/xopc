@@ -39,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -429,6 +430,7 @@ internal fun BrowserAssistanceVaultSheet(
             Row(
               modifier = Modifier
                 .fillMaxWidth()
+                .clip(themedCorners(10))
                 .clickable(enabled = !isBusy) { saveToVault = !saveToVault },
               verticalAlignment = Alignment.CenterVertically,
             ) {

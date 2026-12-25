@@ -8,10 +8,16 @@ import {
   chatImageGridColumns,
   chatImageGridHeight,
   chatImageStackLayer,
+  clearChatImageMetricsCache,
   computeChatCollagePlan,
   computeChatImageStackCardSize,
+  computeNoteInlineImageHeight,
+  computeReadingImageHeight,
+  computeReadingImageWidth,
   computeSingleChatImageSize,
+  getCachedChatImageMetrics,
   imageZoomOffset,
+  rememberChatImageMetrics,
   visibleChatImageStackIndices,
   wrapChatImageStackIndex,
 } from '../entry/src/main/ets/common/chatImageViewport.ets';
@@ -124,5 +130,39 @@ describe('circular stacked photo deck and Markdown image grouping', () => {
     expect(isMarkdownGroupedSecondaryImage(blocks, 1)).toBe(true);
     expect(markdownImageGroupAt(blocks, 1)).toEqual([]);
     expect(markdownImageGroupAt(blocks, 3)).toHaveLength(1);
+  });
+});
+
+describe('chat image metrics cache and placeholder stability', () => {
+  it('caches image metrics with bounded LRU eviction and rejects invalid dimensions', () => {
+    clearChatImageMetricsCache();
+    expect(rememberChatImageMetrics('', 100, 100)).toBeUndefined();
+    expect(rememberChatImageMetrics('zero', 0, 100)).toBeUndefined();
+    expect(rememberChatImageMetrics('nan', Number.NaN, 100)).toBeUndefined();
+
+    const stored = rememberChatImageMetrics('img-1', 640, 1280);
+    expect(stored).toEqual({ width: 640, ratio: 0.5 });
+    expect(getCachedChatImageMetrics('img-1')).toEqual({ width: 640, ratio: 0.5 });
+
+    for (let i = 0; i < 520; i++) {
+      rememberChatImageMetrics(`bulk-${i}`, 200, 100);
+    }
+    expect(getCachedChatImageMetrics('img-1')).toBeUndefined();
+    expect(getCachedChatImageMetrics('bulk-519')).toEqual({ width: 200, ratio: 2 });
+
+    clearChatImageMetricsCache();
+    expect(getCachedChatImageMetrics('bulk-519')).toBeUndefined();
+  });
+
+  it('matches reading and note placeholder heights to final decoded heights when metrics are cached', () => {
+    const portraitRatio = 0.5;
+    const width = computeReadingImageWidth(300, 600, portraitRatio);
+    expect(width).toBe(140);
+    expect(computeReadingImageHeight(300, 600, portraitRatio, false)).toBe(180);
+    expect(computeReadingImageHeight(300, 600, portraitRatio, true)).toBeCloseTo(width / portraitRatio, 4);
+
+    expect(computeNoteInlineImageHeight(portraitRatio, false)).toBe(160);
+    expect(computeNoteInlineImageHeight(portraitRatio, true)).toBe(420);
+    expect(computeNoteInlineImageHeight(1.2, true)).toBeCloseTo(320 / 1.2, 4);
   });
 });

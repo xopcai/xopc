@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -50,10 +51,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -67,6 +70,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
@@ -122,7 +126,7 @@ internal fun sideChatAskSelection(
 
 internal val LocalSideChatController = staticCompositionLocalOf<SideChatController?> { null }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun SideChatModalSheet(
   state: SideChatUiState,
@@ -192,17 +196,43 @@ internal fun SideChatModalSheet(
     if (uri != null) onAddAttachments(listOf(uri))
   }
 
-  val scrollDirection = remember {
+  val density = LocalDensity.current
+  val imeInsets = WindowInsets.ime
+  val latestImeVisible by rememberUpdatedState(WindowInsets.isImeVisible)
+  val imeOccupying by remember(density, imeInsets) {
+    derivedStateOf { shouldTreatImeAsOccupying(latestImeVisible, imeInsets.getBottom(density)) }
+  }
+  val dismissThresholdPx = with(density) { 8.dp.toPx() }
+  val scrollKeyboardDismissGuard = remember(sideChatId, dismissThresholdPx) {
+    ChatScrollKeyboardDismissGuard(dismissThresholdPx)
+  }
+  val latestImeOccupying by rememberUpdatedState(imeOccupying)
+  val latestDismissKeyboard by rememberUpdatedState {
+    focusManager.clearFocus(force = true)
+    keyboardController?.hide()
+    Unit
+  }
+
+  val scrollDirection = remember(scrollKeyboardDismissGuard) {
     object : NestedScrollConnection {
       override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: NestedScrollSource): androidx.compose.ui.geometry.Offset {
-        if (source == NestedScrollSource.UserInput) {
+        if (source == NestedScrollSource.UserInput && available.y != 0f) {
+          if (scrollKeyboardDismissGuard.onVerticalUserDrag(available.y, latestImeOccupying)) {
+            latestDismissKeyboard()
+          }
           if (available.y > 0f) {
             followBottom = false
           }
-          focusManager.clearFocus()
-          keyboardController?.hide()
         }
         return androidx.compose.ui.geometry.Offset.Zero
+      }
+
+      override suspend fun onPostFling(
+        consumed: androidx.compose.ui.unit.Velocity,
+        available: androidx.compose.ui.unit.Velocity,
+      ): androidx.compose.ui.unit.Velocity {
+        scrollKeyboardDismissGuard.resetGesture()
+        return androidx.compose.ui.unit.Velocity.Zero
       }
     }
   }
@@ -223,8 +253,11 @@ internal fun SideChatModalSheet(
     }
   }
   LaunchedEffect(listState.isScrollInProgress) {
-    if (!listState.isScrollInProgress && !listState.canScrollForward) {
-      followBottom = true
+    if (!listState.isScrollInProgress) {
+      scrollKeyboardDismissGuard.resetGesture()
+      if (!listState.canScrollForward) {
+        followBottom = true
+      }
     }
   }
 
@@ -655,10 +688,28 @@ private fun SideChatComposerBar(
   onRemoveAttachment: (String) -> Unit,
   onSend: () -> Unit,
 ) {
+  val focusManager = LocalFocusManager.current
+  val density = LocalDensity.current
+  val imeInsets = WindowInsets.ime
+  val latestImeVisible by rememberUpdatedState(WindowInsets.isImeVisible)
+  val imeOccupying by remember(density, imeInsets) {
+    derivedStateOf { shouldTreatImeAsOccupying(latestImeVisible, imeInsets.getBottom(density)) }
+  }
   var composerFocused by remember { mutableStateOf(false) }
+  var sawImeWhileFocused by remember { mutableStateOf(false) }
+  LaunchedEffect(composerFocused, imeOccupying) {
+    if (!composerFocused) {
+      sawImeWhileFocused = false
+    } else if (imeOccupying) {
+      sawImeWhileFocused = true
+    } else if (sawImeWhileFocused) {
+      sawImeWhileFocused = false
+      focusManager.clearFocus(force = false)
+    }
+  }
   var attachMenuOpen by remember { mutableStateOf(false) }
   val hasPayload = draft.isNotBlank() || draftAttachments.isNotEmpty()
-  val expanded = (composerFocused && WindowInsets.isImeVisible) || draft.isNotEmpty() || draftAttachments.isNotEmpty()
+  val expanded = (composerFocused && imeOccupying) || draft.isNotEmpty() || draftAttachments.isNotEmpty()
   val canAttach = draftAttachments.size < ChatAttachmentStore.MAX_ATTACHMENTS && !sending
   val composerScheme = MaterialTheme.colorScheme
   val attachmentModels = remember(draftAttachments) {

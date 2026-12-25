@@ -6,6 +6,7 @@ import ai.xopc.mobile.gateway.ConversationContext
 import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalChatColors
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -419,8 +420,14 @@ internal fun ChatComposerContextDock(
   composer: @Composable () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val motionAllowed = rememberMotionAllowed()
   Column(modifier = modifier.fillMaxWidth()) {
-    if (showsCollar) {
+    AnimatedVisibility(
+      visible = showsCollar,
+      enter = xopcExpandPanelEnter(motionAllowed, Alignment.Bottom),
+      exit = xopcExpandPanelExit(motionAllowed, Alignment.Bottom),
+      label = "chat-context-collar",
+    ) {
       val scroll = rememberScrollState()
       CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Row(

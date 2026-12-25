@@ -121,6 +121,7 @@ internal fun AssistantChatActivityBar(
           contentAlignment = Alignment.Center,
           modifier = Modifier
             .defaultMinSize(minWidth = ASSISTANT_WORK_TOUCH_HEIGHT, minHeight = ASSISTANT_WORK_TOUCH_HEIGHT)
+            .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onOpenAttention)
             .semantics { contentDescription = attentionLabel }
             .testTag("chat-assistant-attention-compact"),
@@ -269,6 +270,7 @@ private fun AssistantWorkSlideButton(
     modifier = Modifier
       .fillMaxWidth()
       .height(ASSISTANT_WORK_TOUCH_HEIGHT)
+      .clip(CircleShape)
       .clickable(role = Role.Button, onClick = onClick)
       .semantics { contentDescription = task.title }
       .testTag("chat-assistant-work-${task.id}"),

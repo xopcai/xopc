@@ -791,7 +791,7 @@ export struct XopcChatSidebar {
                   ? $r('app.string.sidebar_show_more_count', visibility.remainingCount)
                   : $r('app.string.sidebar_show_more'))
                 .fontSize(12.5).fontColor(this.colors.secondary).width('100%').textAlign(TextAlign.Start)
-            }.width('100%').height(32).padding({ left: 10, right: 10 }).backgroundColor(Color.Transparent)
+            }.width('100%').height(32).padding({ left: 10, right: 10 }).borderRadius(this.colors.corner(10)).backgroundColor(Color.Transparent)
               .onClick((): void => { this.onToggleProjectExpanded(group.project.id); }, SIDEBAR_TAP_SLOP_VP)
           }
         }.width('100%').padding({ left: 8 })
@@ -812,6 +812,7 @@ export struct XopcChatSidebar {
           .fontSize(12.5).fontColor(this.colors.secondary).layoutWeight(1).textAlign(TextAlign.Start)
       }.width('100%').alignItems(VerticalAlign.Center)
     }.id('chat-sidebar-pinned-toggle').width('100%').height(32).padding({ left: 10, right: 10 })
+      .borderRadius(this.colors.corner(10))
       .backgroundColor(Color.Transparent)
       .onClick((): void => { this.display.togglePinnedExpanded(); }, SIDEBAR_TAP_SLOP_VP)
   }
@@ -955,7 +956,7 @@ export struct XopcChatSidebar {
                     }
                   }.width('100%').alignItems(VerticalAlign.Center)
                 }.id('chat-sidebar-standalone-toggle').width('100%').height(34)
-                  .padding({ left: 10, right: 10 }).backgroundColor(Color.Transparent)
+                  .padding({ left: 10, right: 10 }).borderRadius(this.colors.corner(10)).backgroundColor(Color.Transparent)
                   .onClick((): void => { this.display.toggleInboxCollapsed(); }, SIDEBAR_TAP_SLOP_VP)
               }
               if (!this.display.inboxCollapsed) {

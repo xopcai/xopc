@@ -26,10 +26,22 @@ export type LiveExecutionPhase =
   | 'retrying'
   | 'waiting';
 
+export type LiveExecutionStatusSource =
+  | 'opener'
+  | 'thinking'
+  | 'plan'
+  | 'narrator'
+  | 'tool'
+  | 'transition'
+  | 'responding'
+  | 'retry';
+
 /** Bounded, redacted, human-readable status projected server-side for live execution UI. */
 export interface LiveExecutionStatus {
   seq: number;
   phase: LiveExecutionPhase;
+  /** Origin of this status update so clients can build chronological thinking/plan/narrator milestones without duplicating tool steps. */
+  source?: LiveExecutionStatusSource;
   /** Layer-2 copy for work agents (concise, meaningful, may include safe entity/file/repo names). */
   text: string;
   /** Layer-1 calmer, de-technicalized short copy for personal assistant Ada. */
@@ -339,7 +351,9 @@ export type ProgressEvent = ChatStreamEnvelope<'progress', {
   stage: string;
   message: string;
   detail?: string;
+  toolCallId?: string;
   toolName?: string;
+  activity?: ToolActivity;
   completed?: number;
   total?: number;
   publicSummary?: string;
