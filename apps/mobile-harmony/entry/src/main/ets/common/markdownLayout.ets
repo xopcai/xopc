@@ -82,6 +82,22 @@ export function markdownReadingBlocks(blocks: XopcMarkdownBlock[]): XopcMarkdown
   });
 }
 
+/** Returns true when `blocks[index]` is a trailing image in a consecutive Markdown image run. */
+export function isMarkdownGroupedSecondaryImage(blocks: XopcMarkdownBlock[], index: number): boolean {
+  return index > 0 && blocks[index]?.kind === 'image' && blocks[index - 1]?.kind === 'image';
+}
+
+/** Collects consecutive Markdown image blocks starting at `index` (only at the run head). */
+export function markdownImageGroupAt(blocks: XopcMarkdownBlock[], index: number): XopcMarkdownBlock[] {
+  if (index < 0 || index >= blocks.length || blocks[index].kind !== 'image') return [];
+  if (isMarkdownGroupedSecondaryImage(blocks, index)) return [];
+  const group: XopcMarkdownBlock[] = [blocks[index]];
+  for (let next = index + 1; next < blocks.length && blocks[next].kind === 'image'; next++) {
+    group.push(blocks[next]);
+  }
+  return group;
+}
+
 export type XopcCodeTokenKind = 'plain' | 'comment' | 'string' | 'keyword' | 'number' | 'type';
 
 export interface XopcCodeToken {

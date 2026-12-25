@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { Download, Maximize, Minus, Plus, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Maximize, Minus, Plus, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
   createContext,
@@ -13,18 +13,21 @@ import {
   type ReactNode,
 } from 'react';
 
+import { Skeleton } from '@/components/ui/skeleton';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { UI_SPRING } from '@/lib/motion';
 import { useLocaleStore } from '@/stores/locale-store';
 
-type LightboxImage = {
+export type LightboxImage = {
   src: string;
   alt?: string;
+  load?: () => Promise<Blob>;
 };
 
 type ImageLightboxContextValue = {
   openImage: (src: string, alt?: string) => void;
+  openGallery: (images: LightboxImage[], startIndex?: number) => void;
 };
 
 const MIN_ZOOM = 1;
@@ -51,7 +54,7 @@ const ImageLightboxContext = createContext<ImageLightboxContextValue | null>(nul
 export function useImageLightbox(): ImageLightboxContextValue {
   const ctx = useContext(ImageLightboxContext);
   if (!ctx) {
-    return { openImage: () => {} };
+    return { openImage: () => {}, openGallery: () => {} };
   }
   return ctx;
 }
@@ -87,7 +90,37 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const generation = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
-  const [image, setImage] = useState<LightboxImage | null>(null);
+  const [gallery, setGallery] = useState<{ images: LightboxImage[]; index: number } | null>(null);
+  const [resolvedBlob, setResolvedBlob] = useState<{ key: string; url: string } | null>(null);
+  const image = gallery ? gallery.images[gallery.index] ?? null : null;
+  const hasGallery = (gallery?.images.length ?? 0) > 1;
+  const activeKey = gallery && image ? `${gallery.index}:${image.src}` : '';
+
+  useEffect(() => {
+    if (!image?.load) {
+      setResolvedBlob(null);
+      return;
+    }
+    let active = true;
+    let url: string | undefined;
+    void image.load().then((blob) => {
+      if (!active) return;
+      url = URL.createObjectURL(blob);
+      setResolvedBlob({ key: activeKey, url });
+    }).catch(() => {
+      if (active) setResolvedBlob(null);
+    });
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [activeKey, image]);
+
+  const activeSrc = image
+    ? image.load
+      ? (resolvedBlob?.key === activeKey ? resolvedBlob.url : undefined)
+      : image.src
+    : undefined;
 
   const updateZoom = useCallback((nextZoom: number) => {
     const clamped = clamp(nextZoom, MIN_ZOOM, MAX_ZOOM);
@@ -122,11 +155,10 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
   const closeLightbox = useCallback(() => {
     generation.current++;
     clearPointers();
-    setImage(null);
+    setGallery(null);
   }, [clearPointers]);
 
-  const openImage = useCallback((src: string, alt?: string) => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const resetViewState = useCallback(() => {
     generation.current++;
     clearPointers();
     zoomRef.current = MIN_ZOOM;
@@ -137,8 +169,44 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
     setDismissY(0);
     setDownloadFailed(false);
     setDownloading(false);
-    setImage({ src, alt });
   }, [clearPointers]);
+
+  const openGallery = useCallback((images: LightboxImage[], startIndex = 0) => {
+    if (!images.length) return;
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    resetViewState();
+    const safeIndex = ((startIndex % images.length) + images.length) % images.length;
+    setGallery({ images, index: safeIndex });
+  }, [resetViewState]);
+
+  const openImage = useCallback((src: string, alt?: string) => {
+    openGallery([{ src, alt }], 0);
+  }, [openGallery]);
+
+  const navigateGallery = useCallback((direction: -1 | 1) => {
+    resetViewState();
+    setGallery((prev) => {
+      if (!prev || prev.images.length < 2) return prev;
+      const nextIndex = (prev.index + direction + prev.images.length) % prev.images.length;
+      return { ...prev, index: nextIndex };
+    });
+  }, [resetViewState]);
+
+  useEffect(() => {
+    if (!hasGallery) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        navigateGallery(1);
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        navigateGallery(-1);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [hasGallery, navigateGallery]);
 
   useEffect(() => {
     if (!image) return;
@@ -360,7 +428,7 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
     }
   }, [closeLightbox, interactive, updateZoom]);
 
-  const value = useMemo(() => ({ openImage }), [openImage]);
+  const value = useMemo(() => ({ openImage, openGallery }), [openImage, openGallery]);
   const backdropOpacity = dismissY > 0 ? clamp(1 - dismissY / 320, 0.2, 1) : 1;
   const dismissScale = dismissY > 0 ? clamp(1 - dismissY / 900, 0.86, 1) : 1;
 
@@ -401,6 +469,34 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
                   <X className="size-5" aria-hidden />
                 </button>
               </Dialog.Close>
+              {hasGallery ? (
+                <>
+                  <button
+                    type="button"
+                    aria-label={labels.attachmentPreviewPreviousImage}
+                    onClick={() => navigateGallery(-1)}
+                    className={cn(
+                      'absolute left-[max(1rem,env(safe-area-inset-left))] top-1/2 z-10 -translate-y-1/2',
+                      'inline-flex size-11 items-center justify-center rounded-full border border-edge-subtle bg-surface-panel/85 text-fg-muted',
+                      'backdrop-blur-md transition-[background-color,color,transform] hover:bg-surface-hover hover:text-fg active:scale-95',
+                    )}
+                  >
+                    <ChevronLeft className="size-5" aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={labels.attachmentPreviewNextImage}
+                    onClick={() => navigateGallery(1)}
+                    className={cn(
+                      'absolute right-[max(1rem,env(safe-area-inset-right))] top-1/2 z-10 -translate-y-1/2',
+                      'inline-flex size-11 items-center justify-center rounded-full border border-edge-subtle bg-surface-panel/85 text-fg-muted',
+                      'backdrop-blur-md transition-[background-color,color,transform] hover:bg-surface-hover hover:text-fg active:scale-95',
+                    )}
+                  >
+                    <ChevronRight className="size-5" aria-hidden />
+                  </button>
+                </>
+              ) : null}
               {interactive ? (
                 <>
                   <div
@@ -409,6 +505,15 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
                       'rounded-full border border-edge bg-surface-panel/90 p-1 text-fg shadow-elevated backdrop-blur-xl',
                     )}
                   >
+                    {hasGallery && gallery ? (
+                      <span
+                        role="status"
+                        className="px-3 text-xs tabular-nums text-fg-muted"
+                        aria-live="polite"
+                      >
+                        {gallery.index + 1} / {gallery.images.length}
+                      </span>
+                    ) : null}
                     <button
                       type="button"
                       aria-label={labels.mermaidZoomOut}
@@ -441,14 +546,15 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
                     <button
                       type="button"
                       aria-label={labels.attachmentPreviewDownload}
-                      disabled={downloading}
+                      disabled={downloading || !activeSrc}
                       className="size-11 rounded-full p-3 hover:bg-surface-hover disabled:opacity-40"
                       onClick={async () => {
+                        if (!activeSrc) return;
                         const request = generation.current;
                         setDownloading(true);
                         setDownloadFailed(false);
                         try {
-                          const response = await fetch(image.src);
+                          const response = await fetch(activeSrc);
                           if (!response.ok) throw new Error('Download failed');
                           const blob = await response.blob();
                           if (request !== generation.current) return;
@@ -496,24 +602,28 @@ function ImageLightboxProviderRoot({ children, closeLabel = 'Close', interactive
                 onPointerUp={handleStagePointerUp}
                 onPointerCancel={clearPointers}
               >
-                <img
-                  src={image.src}
-                  alt={image.alt ?? ''}
-                  draggable={false}
-                  className={cn(
-                    'max-h-[min(80vh,900px)] max-w-[min(95vw,1200px)] select-none rounded-lg object-contain',
-                    !interactive && 'shadow-lg',
-                  )}
-                  style={
-                    interactive
-                      ? {
-                          transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${zoom})`,
-                          cursor: zoom > MIN_ZOOM ? 'grab' : undefined,
-                          transition: isGestureActive ? 'none' : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
-                        }
-                      : undefined
-                  }
-                />
+                {activeSrc ? (
+                  <img
+                    src={activeSrc}
+                    alt={image.alt ?? ''}
+                    draggable={false}
+                    className={cn(
+                      'max-h-[min(80vh,900px)] max-w-[min(95vw,1200px)] select-none rounded-lg object-contain',
+                      !interactive && 'shadow-lg',
+                    )}
+                    style={
+                      interactive
+                        ? {
+                            transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${zoom})`,
+                            cursor: zoom > MIN_ZOOM ? 'grab' : undefined,
+                            transition: isGestureActive ? 'none' : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
+                          }
+                        : undefined
+                    }
+                  />
+                ) : (
+                  <Skeleton className="h-64 w-64 rounded-xl" />
+                )}
               </motion.div>
             </Dialog.Content>
           </Dialog.Portal>

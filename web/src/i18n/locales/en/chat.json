@@ -1103,6 +1103,7 @@
     "attachmentPreviewOpenLocalFailed": "Could not open this spreadsheet in a local application",
     "imageDownloadFailed": "Could not download the image. Please try again.",
     "attachmentPreviewImage": "Preview image",
+    "imageStackCount": "{count} images",
     "turnOutcome": {
       "evidenceCount": "{{count}} checks",
       "heading": "Result from this turn",

@@ -168,3 +168,94 @@ export function rehypeChatFragments({ prefix }: { prefix: string }) {
     });
   };
 }
+
+function extractImageElementsFromParagraph(node: Element): Element[] | null {
+  if (node.tagName !== 'p' || !node.children.length) return null;
+  const images: Element[] = [];
+  for (const child of node.children) {
+    if (child.type === 'text') {
+      if (child.value.trim()) return null;
+      continue;
+    }
+    if (child.type !== 'element') return null;
+    if (child.tagName === 'br') continue;
+    if (child.tagName === 'img') {
+      if (typeof child.properties.src === 'string' && child.properties.src.trim()) {
+        images.push(child);
+      } else {
+        return null;
+      }
+      continue;
+    }
+    if (child.tagName === 'a' && child.children.length > 0) {
+      let foundImg = false;
+      for (const item of child.children) {
+        if (item.type === 'text') {
+          if (item.value.trim()) return null;
+          continue;
+        }
+        if (item.type === 'element' && item.tagName === 'img' && typeof item.properties.src === 'string' && item.properties.src.trim()) {
+          images.push(item);
+          foundImg = true;
+          continue;
+        }
+        return null;
+      }
+      if (!foundImg) return null;
+      continue;
+    }
+    return null;
+  }
+  return images.length > 0 ? images : null;
+}
+
+function groupConsecutiveImageChildren(children: Root['children']) {
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    if (child.type === 'element' && child.children.length > 0 && child.tagName !== 'p') {
+      groupConsecutiveImageChildren(child.children);
+    }
+    if (child.type !== 'element' || child.tagName !== 'p') continue;
+    const firstImages = extractImageElementsFromParagraph(child);
+    if (!firstImages) continue;
+
+    const collected: Element[] = [...firstImages];
+    let lastParagraphIndex = i;
+    let cursor = i + 1;
+
+    while (cursor < children.length) {
+      const candidate = children[cursor];
+      if (candidate.type === 'text' && !candidate.value.trim()) {
+        cursor += 1;
+        continue;
+      }
+      if (candidate.type === 'element' && candidate.tagName === 'p') {
+        const nextImages = extractImageElementsFromParagraph(candidate);
+        if (nextImages) {
+          collected.push(...nextImages);
+          lastParagraphIndex = cursor;
+          cursor += 1;
+          continue;
+        }
+      }
+      break;
+    }
+
+    if (collected.length >= 2) {
+      const stackNode: Element = {
+        type: 'element',
+        tagName: 'div',
+        properties: { dataChatImageStack: 'true' },
+        children: collected,
+      };
+      children.splice(i, lastParagraphIndex - i + 1, stackNode);
+    }
+  }
+}
+
+/** Group consecutive image-only Markdown paragraphs (or multi-image paragraphs) into a single image stack node. */
+export function rehypeChatImageGroups() {
+  return (tree: Root) => {
+    groupConsecutiveImageChildren(tree.children);
+  };
+}

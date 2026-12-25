@@ -362,6 +362,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
           images = userImageMedia,
           fillWidth = !userSingleStandalonePhoto,
           shape = themedCorners(top = mediaTopCorner, bottom = mediaBottomCorner),
+          compact = true,
           modifier = mediaPadding,
           load = loadMedia,
           onLongClick = longPressAction,
@@ -423,19 +424,21 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         else {
           val renderMarkdownImage: @Composable (String, String) -> Unit = remember(loadMedia, onOpenPreview) {
             { source, alt ->
-              val target = remember(source) { messageLinkTarget(source) }
-              val media = remember(source, alt) {
-                ConversationMedia(
-                  source,
-                  alt.ifBlank { target?.title ?: "Image" },
-                  "image",
-                  if (source.startsWith("data:image/")) source.substringAfter("data:").substringBefore(';') else "image/*",
-                  0,
-                  if (target?.kind == "workspace_file") "" else source,
-                  workspaceRelativePath = target?.takeIf { it.kind == "workspace_file" }?.id,
-                )
-              }
+              val media = remember(source, alt) { markdownImageToConversationMedia(source, alt) }
               MessageReadingImage(media, loadMedia) { onOpenPreview(media, listOf(media)) }
+            }
+          }
+          val renderMarkdownImageGroup: @Composable (List<MarkdownImageItem>) -> Unit = remember(loadMedia, onOpenPreview, isUser) {
+            { items ->
+              val groupMedia = remember(items) {
+                items.mapIndexed { idx, item -> markdownImageToConversationMedia(item.destination, item.alt, idx) }
+              }
+              MessageImageStack(
+                images = groupMedia,
+                compact = isUser,
+                load = loadMedia,
+                onOpen = { selected -> onOpenPreview(selected, groupMedia) },
+              )
             }
           }
           MarkdownContent(
@@ -446,6 +449,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
             streaming = activeStreaming,
             selectable = textSelectable,
             renderImage = renderMarkdownImage,
+            renderImageGroup = renderMarkdownImageGroup,
           )
         }
       }
@@ -717,12 +721,27 @@ internal fun MessageImageGrid(images: List<ConversationMedia>, load: (suspend (C
   )
 }
 
+private fun markdownImageToConversationMedia(source: String, alt: String, index: Int? = null): ConversationMedia {
+  val target = messageLinkTarget(source)
+  val id = if (index != null) "$source#$index" else source
+  return ConversationMedia(
+    id = id,
+    name = alt.ifBlank { target?.title ?: "Image" },
+    type = "image",
+    mimeType = if (source.startsWith("data:image/")) source.substringAfter("data:").substringBefore(';') else "image/*",
+    size = 0,
+    uri = if (target?.kind == "workspace_file") "" else source,
+    workspaceRelativePath = target?.takeIf { it.kind == "workspace_file" }?.id,
+  )
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun MessagePhotoGallery(
   images: List<ConversationMedia>,
   fillWidth: Boolean,
   shape: Shape,
+  compact: Boolean = false,
   modifier: Modifier = Modifier,
   load: (suspend (ConversationMedia) -> ByteArray)?,
   onLongClick: (() -> Unit)? = null,
@@ -741,68 +760,14 @@ private fun MessagePhotoGallery(
     )
     return
   }
-  val visibleImages = images.take(CHAT_IMAGE_MAX_VISIBLE)
-  val overflowCount = chatCollageOverflowCount(images.size)
-  val gap = CHAT_IMAGE_COLLAGE_GAP_DP.dp
-  BoxWithConstraints(modifier.fillMaxWidth().clip(shape).testTag("message-image-grid")) {
-    when (val plan = computeChatCollagePlan(images.size, maxWidth.value, CHAT_IMAGE_COLLAGE_GAP_DP)) {
-      is ChatCollagePlan.AsymmetricThree -> {
-        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-          val first = visibleImages[0]
-          key("${first.id.ifBlank { first.uri }}#0") {
-            MessageCollageTile(
-              item = first,
-              widthDp = plan.leftWidth,
-              heightDp = plan.totalHeight,
-              load = load,
-              onLongClick = onLongClick,
-              onOpen = { onOpen(first) },
-            )
-          }
-          Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-            for (index in 1..2) {
-              val item = visibleImages[index]
-              key("${item.id.ifBlank { item.uri }}#$index") {
-                MessageCollageTile(
-                  item = item,
-                  widthDp = plan.rightWidth,
-                  heightDp = plan.rightTileHeight,
-                  load = load,
-                  onLongClick = onLongClick,
-                  onOpen = { onOpen(item) },
-                )
-              }
-            }
-          }
-        }
-      }
-      is ChatCollagePlan.Rows -> {
-        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-          plan.rows.forEachIndexed { rowIndex, row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-              for (colIndex in 0 until row.count) {
-                val itemIndex = row.startIndex + colIndex
-                val image = visibleImages[itemIndex]
-                val badge = if (itemIndex == visibleImages.lastIndex && overflowCount > 0) overflowCount else 0
-                val tileKey = "${image.id.ifBlank { image.uri }}#$rowIndex:$colIndex"
-                key(tileKey) {
-                  MessageCollageTile(
-                    item = image,
-                    widthDp = row.tileWidth,
-                    heightDp = row.tileHeight,
-                    load = load,
-                    overflowCount = badge,
-                    onLongClick = onLongClick,
-                    onOpen = { onOpen(image) },
-                  )
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
+  MessageImageStack(
+    images = images,
+    compact = compact,
+    modifier = modifier,
+    load = load,
+    onLongClick = onLongClick,
+    onOpen = onOpen,
+  )
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -878,73 +843,6 @@ private fun MessagePhotoSingle(
           )
           TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.assistant_context_retry)) }
         }
-      }
-    }
-  }
-}
-
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-private fun MessageCollageTile(
-  item: ConversationMedia,
-  widthDp: Float,
-  heightDp: Float,
-  load: (suspend (ConversationMedia) -> ByteArray)?,
-  overflowCount: Int = 0,
-  onLongClick: (() -> Unit)? = null,
-  onOpen: () -> Unit,
-) {
-  val decodeTarget = (maxOf(widthDp, heightDp) * 3f).roundToInt().coerceIn(256, 1024)
-  val result by produceState<Result<android.graphics.Bitmap>?>(initialValue = null, item, load, decodeTarget) {
-    value = null
-    value = runCatching {
-      val bytes = load?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
-      withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, decodeTarget) ?: error("INVALID_IMAGE") }
-    }.onFailure { if (it is CancellationException) throw it }
-  }
-  val bitmap = result?.getOrNull()
-  val clickModifier = if (onLongClick != null) {
-    Modifier.combinedClickable(
-      onClick = onOpen,
-      onLongClick = onLongClick,
-      hapticFeedbackEnabled = true,
-      onLongClickLabel = stringResource(R.string.assistant_message_more),
-    )
-  } else {
-    Modifier.clickable(onClick = onOpen)
-  }
-  Box(
-    modifier = Modifier
-      .width(widthDp.dp)
-      .height(heightDp.dp)
-      .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-      .then(clickModifier)
-      .testTag("message-image-${item.id}"),
-    contentAlignment = Alignment.Center,
-  ) {
-    if (bitmap != null) {
-      androidx.compose.foundation.Image(
-        bitmap = bitmap.asImageBitmap(),
-        contentDescription = item.name,
-        modifier = Modifier.fillMaxSize().testTag("message-image-thumbnail-${item.id}"),
-        contentScale = ContentScale.Crop,
-      )
-    } else if (result == null) {
-      BrandLoadingIndicator(modifier = Modifier.size(20.dp))
-    } else {
-      ActionIcon(R.drawable.action_photo, size = 22.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    if (overflowCount > 0) {
-      Box(
-        modifier = Modifier.fillMaxSize().background(LocalStatusColors.current.scrim),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = "+$overflowCount",
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
-          color = Color.White,
-        )
       }
     }
   }
