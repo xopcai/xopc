@@ -39,6 +39,16 @@ export type ProjectUpdate = {
 export type ProjectKind = 'coding' | 'general' | 'unknown';
 export type ProjectKindSelection = 'auto' | 'coding' | 'general';
 
+export type ProjectDefaultInference = {
+  inference: {
+    kind: ProjectKind;
+    confidence: number;
+    reasons: string[];
+  };
+  defaultAgentId?: string;
+  executionMode: ProjectExecutionMode;
+};
+
 export type Project = {
   id: string;
   name: string;
@@ -240,6 +250,18 @@ export async function fetchProjectActivity(
   return fetchJson<ProjectActivityResponse>(
     apiUrl(`/api/projects/${encodeURIComponent(projectId)}/activity${suffix ? `?${suffix}` : ''}`),
   );
+}
+
+export async function inferProjectDefaults(input: {
+  name?: string;
+  description?: string;
+  workspaceRoot?: string;
+  projectKind?: ProjectKindSelection;
+}): Promise<ProjectDefaultInference> {
+  return fetchJson<ProjectDefaultInference>(apiUrl('/api/projects/infer-defaults'), {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
 }
 
 export async function createProject(input: {

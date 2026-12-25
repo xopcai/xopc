@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const chat = readFileSync(new URL('../entry/src/main/ets/view/ChatView.ets', import.meta.url), 'utf8');
+const composerShared = readFileSync(new URL('../entry/src/main/ets/view/ChatComposerShared.ets', import.meta.url), 'utf8');
 const collarChips = readFileSync(new URL('../entry/src/main/ets/view/ChatCollarChips.ets', import.meta.url), 'utf8');
 const voiceFeedback = readFileSync(new URL('../entry/src/main/ets/view/ChatVoiceGestureFeedback.ets', import.meta.url), 'utf8');
 const assistantChatActivity = readFileSync(new URL('../entry/src/main/ets/view/AssistantChatActivity.ets', import.meta.url), 'utf8');
@@ -48,7 +49,7 @@ describe('chat bottom region composition', () => {
     expect(home).toContain("route.page === 'task-chat' || (route.page === 'tasks' && route.itemId)");
     const collarIdx = chat.indexOf(".id('chat-context-collar')");
     expect(collarIdx).toBeGreaterThan(0);
-    expect(collarIdx).toBeLessThan(chat.indexOf(".id('chat-composer')"));
+    expect(collarIdx).toBeLessThan(chat.indexOf("shellId: 'chat-composer-shell'"));
     const tipBlock = chat.slice(chat.indexOf('  taskDetailsCollarChip()'), chat.indexOf('  draftQuickSetupCollarChips()'));
     expect(tipBlock).toContain('XopcTaskDetailsCollarChip(');
     expect(tipBlock).toContain("this.onNavigate({ page: 'task-detail', itemId: this.taskId })");
@@ -105,8 +106,11 @@ describe('chat bottom region composition', () => {
 
     expect(chat.match(/TextArea\(\{ text: this.draft/g)).toHaveLength(1);
     expect(chat).not.toContain("id('chat-dock-corner-mask')");
-    expect(chat).toContain(".id('chat-composer-shell').width('100%')");
-    expect(chat).toContain('.backgroundColor(this.panelOpen ? Color.Transparent : this.colors.panel)');
+    expect(chat).toContain("XopcChatComposerShell({");
+    expect(chat).toContain("shellId: 'chat-composer-shell'");
+    expect(chat).toContain('transparentSurface: this.panelOpen');
+    expect(composerShared).toContain(".id(this.shellId).width('100%')");
+    expect(composerShared).toContain('.backgroundColor(this.transparentSurface ? Color.Transparent : this.colors.panel)');
     expect(chat).toContain(".width('calc(100% - 24vp)')");
     const contextDock = chat.slice(chat.indexOf("if (this.showsBottomContextCollar())"), chat.indexOf(".id('chat-bottom-surface')"));
     expect(contextDock).toContain('.align(Alignment.TopStart).scrollable(ScrollDirection.Horizontal)');

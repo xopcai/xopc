@@ -3,29 +3,26 @@ import { agentDisplayName } from '../common/agentPresentation';
 import { MAX_ATTACHMENTS } from '../common/attachments';
 import {
   CHAT_MESSAGE_MAX_WIDTH,
-  chatPlainAssistantBubbleText,
-  chatTextBubbleWidth,
-  chatUserPhotoBubbleWidth,
+  chatAssistantBubbleWidth,
+  chatHasAssistantCardContent,
+  chatStandardUserBubbleWidth,
+  chatUserHasImages,
+  chatUserImageOnly,
 } from '../common/chatBubbleLayout';
 import { extractMarkdownCodeBlocks } from '../common/chatDisplay';
 import { chatStageStatus } from '../common/chatLiveActivity';
-import { chatAnswerStarted, chatAnswerText, chatDeliveries } from '../common/chatRichContent';
+import { chatAnswerText } from '../common/chatRichContent';
 import {
   COMPOSER_ADD_ACTION_SIZE_VP,
   COMPOSER_INPUT_MAX,
   COMPOSER_INPUT_MIN,
-  COMPOSER_TOOL_SIZE,
-  ROOT_COMPOSER_VERTICAL_PADDING_VP,
-  ROOT_DOCK_CONTROL_HEIGHT_VP,
   ROOT_DOCK_HORIZONTAL_PADDING_VP,
   ROOT_DOCK_KEYBOARD_SPACING_VP,
   ROOT_DOCK_TOP_PADDING_VP,
   composerExpanded,
   composerHasPayload,
 } from '../common/composerLayout';
-import { XOPC_RADIUS_COMPOSER } from '../common/designTokens';
 import { xopcSheetOptions, xopcToast } from '../common/dialogActions';
-import { filePreviewKind } from '../common/filePreview';
 import { xopcClickEffect } from '../common/motionTokens';
 import {
   formatSideChatRemaining,
@@ -41,10 +38,8 @@ import { userErrorMessage } from '../common/userError';
 import {
   XopcChatAgent,
   XopcChatAttachment,
-  XopcChatBlock,
   XopcChatModel,
   XopcChatRow,
-  XopcHistoryMedia,
 } from '../model/chat';
 import { XopcClarificationCommand } from '../model/clarification';
 import { XopcSideChatView } from '../model/sideChat';
@@ -54,6 +49,11 @@ import { pickChatPhoto } from '../service/chatPhotoPicker';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { appSettings } from '../service/settings';
 import { sideChatStore, XopcSideChatStore } from '../viewmodel/sideChatStore';
+import {
+  XopcChatComposerSendButton,
+  XopcChatComposerShell,
+  XopcChatDraftAttachmentStrip,
+} from './ChatComposerShared';
 import { XopcChatMessageContent } from './ChatMessageContent';
 import { XopcChatTextSelectionSheet } from './ChatSelectableText';
 import { XopcChatStepsView } from './ChatStepsView';
@@ -214,45 +214,13 @@ export struct XopcSideChatSheet {
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? this.activeAgentId();
   }
 
-  private userImageCount(row: XopcChatRow): number {
-    return (row.media || []).filter((file: XopcHistoryMedia): boolean =>
-      filePreviewKind(file.name, file.mimeType) === 'image').length;
-  }
-
-  private userHasImages(row: XopcChatRow): boolean {
-    return this.userImageCount(row) > 0;
-  }
-
-  private userImageOnly(row: XopcChatRow): boolean {
-    const media = row.media || [];
-    const imageCount = this.userImageCount(row);
-    return imageCount > 0 && imageCount === media.length && !row.text && !row.replyTo && !(row.refs?.length || 0);
-  }
-
-  private userBubbleWidth(row: XopcChatRow): string {
-    const imageCount = this.userImageCount(row);
-    if (imageCount > 0) return chatUserPhotoBubbleWidth(row.text, imageCount, this.userImageOnly(row));
-    const payloadCount = (row.media?.length || 0) + (row.refs?.length || 0);
-    if (payloadCount > 1) return chatTextBubbleWidth(row.text, 264);
-    if (payloadCount === 1) return chatTextBubbleWidth(row.text, 220);
-    return chatTextBubbleWidth(row.text, 44);
-  }
-
   private assistantBubbleWidth(row: XopcChatRow): string {
-    const text = chatPlainAssistantBubbleText(row);
-    if (!text) return '100%';
     const context = this.getUIContext();
-    const measured = context.getMeasureUtils().measureText({ textContent: text, fontSize: 16 });
-    return Math.max(44, Math.ceil(context.px2vp(measured)) + 30) + 'vp';
-  }
-
-  private hasAssistantCardContent(row: XopcChatRow): boolean {
-    return chatAnswerStarted(row)
-      || (row.media || []).length > 0
-      || (row.refs || []).length > 0
-      || (!row.live && (chatDeliveries(row).length > 0 || (row.outcome?.deliverables || []).length > 0))
-      || row.outcome?.status === 'failed'
-      || (row.blocks || []).some((block: XopcChatBlock): boolean => block.kind === 'review');
+    return chatAssistantBubbleWidth(
+      row,
+      (text: string): number => context.getMeasureUtils().measureText({ textContent: text, fontSize: 16 }),
+      (px: number): number => context.px2vp(px),
+    );
   }
 
   private dismissKeyboard(): void {
@@ -401,16 +369,56 @@ export struct XopcSideChatSheet {
   @Builder
   private composerRightActions() {
     Row({ space: 4 }) {
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.arrow_up')).fontSize(22).fontColor([this.colors.chat.onAction])
-      }.id('side-chat-send').width(COMPOSER_TOOL_SIZE).height(COMPOSER_TOOL_SIZE).padding(0)
-        .backgroundColor(this.colors.chat.action)
-        .opacity(this.hasPayload ? 1 : 0.32)
-        .enabled(this.hasPayload)
-        .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-        .accessibilityText($r('app.string.send'))
-        .onClick((): void => { void this.handleSend(); })
+      XopcChatComposerSendButton({
+        buttonId: 'side-chat-send',
+        buttonEnabled: this.hasPayload,
+        dimmedWhenDisabled: true,
+        onSend: (): void => { void this.handleSend(); },
+      })
     }
+  }
+
+  @Builder
+  private composerHeader() {
+    if (this.draftAttachments.length > 0) {
+      XopcChatDraftAttachmentStrip({
+        attachments: this.draftAttachments,
+        conversationId: this.sideChatId,
+        disabled: this.store.isSending(this.sideChatId),
+        idPrefix: 'side-chat-composer',
+        onRemove: (idx: number): void => {
+          const next = this.draftAttachments.filter((_a: XopcChatAttachment, i: number): boolean => i !== idx);
+          this.store.setDraftAttachments(this.sideChatId, next);
+        },
+      })
+    }
+  }
+
+  @Builder
+  private composerInputSlot() {
+    TextArea({
+      text: this.draftText,
+      placeholder: $r('app.string.side_chat_input_placeholder'),
+    })
+      .id('side-chat-composer-input')
+      .width('100%')
+      .constraintSize({
+        minHeight: COMPOSER_INPUT_MIN,
+        maxHeight: this.expandedComposer ? COMPOSER_INPUT_MAX : COMPOSER_INPUT_MIN,
+      })
+      .padding({
+        left: 4,
+        right: 4,
+        top: this.expandedComposer ? 5 : 10,
+        bottom: this.expandedComposer ? 5 : 10,
+      })
+      .lineHeight(20)
+      .backgroundColor(Color.Transparent)
+      .fontSize(16)
+      .fontColor(this.colors.foreground)
+      .placeholderColor(this.colors.light ? this.colors.tertiary : this.colors.chat.secondary)
+      .onEditChange((editing: boolean): void => { this.composerFocused = editing; })
+      .onChange((value: string): void => { this.store.setDraftText(this.sideChatId, value); })
   }
 
   @Builder
@@ -520,17 +528,17 @@ export struct XopcSideChatSheet {
                       textSelectable: false,
                     })
                   }.id('side-chat-user-bubble-' + row.id)
-                    .width(this.userBubbleWidth(row))
+                    .width(chatStandardUserBubbleWidth(row))
                     .constraintSize({ minWidth: 44, maxWidth: CHAT_MESSAGE_MAX_WIDTH })
-                    .padding(this.userHasImages(row) ? 0 : { left: 14, right: 14, top: 11, bottom: 11 })
+                    .padding(chatUserHasImages(row) ? 0 : { left: 14, right: 14, top: 11, bottom: 11 })
                     .alignItems(HorizontalAlign.Start)
-                    .backgroundColor(this.userImageOnly(row) ? Color.Transparent : this.colors.chat.bubble)
+                    .backgroundColor(chatUserImageOnly(row) ? Color.Transparent : this.colors.chat.bubble)
                     .borderRadius(this.colors.corner(18))
                     .bindContextMenu(row.text ? this.userRowMenu(row) : undefined, ResponseType.LongPress)
                 }.width('100%').justifyContent(FlexAlign.End)
               } else if (row.role === 'assistant') {
                 Column({ space: 2 }) {
-                  if (this.hasAssistantCardContent(row)) {
+                  if (chatHasAssistantCardContent(row, true)) {
                     Column() {
                       Column() {
                         XopcChatMessageContent({
@@ -691,75 +699,15 @@ export struct XopcSideChatSheet {
         }.width('100%').padding(16).backgroundColor(this.colors.panel)
       } else {
         Column() {
-          Column() {
-            if (this.draftAttachments.length > 0) {
-              Scroll() {
-                Row({ space: 6 }) {
-                  ForEach(this.draftAttachments, (att: XopcChatAttachment, idx: number) => {
-                    Row({ space: 4 }) {
-                      Text(att.name || 'File').fontSize(12).fontColor(this.colors.foreground).maxLines(1)
-                        .constraintSize({ maxWidth: 120 }).textOverflow({ overflow: TextOverflow.Ellipsis })
-                      SymbolGlyph($r('sys.symbol.xmark')).fontSize(11).fontColor([this.colors.secondary])
-                        .onClick((): void => {
-                          const next = this.draftAttachments.filter((_a: XopcChatAttachment, i: number): boolean => i !== idx);
-                          this.store.setDraftAttachments(this.sideChatId, next);
-                        })
-                    }.padding({ left: 10, right: 8, top: 5, bottom: 5 }).borderRadius(12).backgroundColor(this.colors.input)
-                  }, (att: XopcChatAttachment, idx: number): string => (att.name || 'att') + '-' + idx.toString())
-                }
-              }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
-                .padding({ left: 12, right: 12, top: 10, bottom: 4 })
-            }
-            Row({ space: 4 }) {
-              if (!this.expandedComposer) {
-                this.composerAttachButton()
-              }
-              Stack({ alignContent: Alignment.Start }) {
-                TextArea({
-                  text: this.draftText,
-                  placeholder: $r('app.string.side_chat_input_placeholder'),
-                })
-                  .id('side-chat-composer-input')
-                  .width('100%')
-                  .constraintSize({
-                    minHeight: COMPOSER_INPUT_MIN,
-                    maxHeight: this.expandedComposer ? COMPOSER_INPUT_MAX : COMPOSER_INPUT_MIN,
-                  })
-                  .padding({
-                    left: 4,
-                    right: 4,
-                    top: this.expandedComposer ? 5 : 10,
-                    bottom: this.expandedComposer ? 5 : 10,
-                  })
-                  .lineHeight(20)
-                  .backgroundColor(Color.Transparent)
-                  .fontSize(16)
-                  .fontColor(this.colors.foreground)
-                  .placeholderColor(this.colors.light ? this.colors.tertiary : this.colors.chat.secondary)
-                  .onEditChange((editing: boolean): void => { this.composerFocused = editing; })
-                  .onChange((value: string): void => { this.store.setDraftText(this.sideChatId, value); })
-              }.layoutWeight(1)
-              if (!this.expandedComposer) {
-                this.composerRightActions()
-              }
-            }.width('100%').padding({
-              left: this.expandedComposer ? 12 : 4,
-              right: this.expandedComposer ? 12 : 4,
-              top: this.expandedComposer ? 8 : ROOT_COMPOSER_VERTICAL_PADDING_VP,
-              bottom: this.expandedComposer ? 0 : ROOT_COMPOSER_VERTICAL_PADDING_VP,
-            })
-            if (this.expandedComposer) {
-              Row({ space: 4 }) {
-                this.composerAttachButton()
-                Blank().layoutWeight(1)
-                this.composerRightActions()
-              }.width('100%').padding({ left: 8, right: 8, bottom: 8 })
-            }
-          }.id('side-chat-composer-shell').width('100%')
-            .constraintSize({ minHeight: !this.expandedComposer ? ROOT_DOCK_CONTROL_HEIGHT_VP : 0 })
-            .backgroundColor(this.colors.panel)
-            .borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER))
-            .clip(true)
+          XopcChatComposerShell({
+            shellId: 'side-chat-composer-shell',
+            expanded: this.expandedComposer,
+            enforceCompactMinHeight: true,
+            header: () => { this.composerHeader(); },
+            leading: () => { this.composerAttachButton(); },
+            input: () => { this.composerInputSlot(); },
+            trailing: () => { this.composerRightActions(); },
+          })
         }.width('100%').padding({
           left: ROOT_DOCK_HORIZONTAL_PADDING_VP,
           right: ROOT_DOCK_HORIZONTAL_PADDING_VP,

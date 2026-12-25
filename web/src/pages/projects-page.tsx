@@ -20,6 +20,7 @@ import useSWR from 'swr';
 import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import {
   buildProjectBriefDraft,
   WORKSPACE_BRIEF_SKILL_NAME,
@@ -36,6 +37,8 @@ import {
   type Project,
   type ProjectStatus,
 } from '@/features/projects/api';
+import { directoryName } from '@/features/projects/detail/project-detail-shared';
+import { useProjectCreateCodingAgent } from '@/features/projects/use-project-create-coding-agent';
 import { TasksSectionSwitcher } from '@/features/tasks/tasks-section-switcher';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
@@ -172,6 +175,12 @@ export function ProjectsPage() {
     initialPath: workspaceRoot,
     onPicked: setWorkspaceRoot,
   });
+  const inferredFolderName = useMemo(() => directoryName(workspaceRoot), [workspaceRoot]);
+  const canSubmitCreate = Boolean(name.trim() || inferredFolderName);
+  const codingAgent = useProjectCreateCodingAgent({
+    open: createOpen,
+    workspaceRoot,
+  });
 
   const {
     data: projectsData,
@@ -231,14 +240,16 @@ export function ProjectsPage() {
     event.preventDefault();
     const trimmedName = name.trim();
     const trimmedWorkspaceRoot = workspaceRoot.trim();
-    if (!trimmedName || creating) return;
+    const effectiveName = trimmedName || directoryName(trimmedWorkspaceRoot);
+    if (!effectiveName || creating) return;
     setCreating(true);
     setCreateError(null);
     try {
       const project = await createProject({
-        name: trimmedName,
+        ...(trimmedName ? { name: trimmedName } : {}),
         ...(description.trim() ? { description: description.trim() } : {}),
         ...(trimmedWorkspaceRoot ? { workspaceRoot: trimmedWorkspaceRoot } : {}),
+        ...(codingAgent.effectiveAgentId ? { defaultAgentId: codingAgent.effectiveAgentId } : {}),
       });
       void mutateProjects(
         (current = []) => sortLoadedProjects([project, ...current.filter((item) => item.id !== project.id)]),
@@ -248,6 +259,7 @@ export function ProjectsPage() {
       setName('');
       setDescription('');
       setWorkspaceRoot('');
+      codingAgent.resetSelectedAgentId();
       setCreateOpen(false);
       window.dispatchEvent(new CustomEvent('project-updated', { detail: { id: project.id } }));
       if (trimmedWorkspaceRoot && briefAfterCreate) {
@@ -261,14 +273,19 @@ export function ProjectsPage() {
           }),
           autoSend: '1',
         });
-        navigate(`/chat/new?${params.toString()}`, { state: { forceNewChat: true } });
+        navigate(`/chat/new?${params.toString()}`, {
+          state: {
+            forceNewChat: true,
+            ...(project.defaultAgentId ? { agentId: project.defaultAgentId } : {}),
+          },
+        });
       }
     } catch (cause) {
       setCreateError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setCreating(false);
     }
-  }, [briefAfterCreate, creating, description, language, mutateProjects, name, navigate, workspaceRoot]);
+  }, [briefAfterCreate, codingAgent, creating, description, language, mutateProjects, name, navigate, workspaceRoot]);
 
   const mutateProject = useCallback(async (project: Project, action: 'pin' | 'archive') => {
     setBusyProjectId(project.id);
@@ -329,8 +346,14 @@ export function ProjectsPage() {
             <form onSubmit={submitCreate} className="flex min-h-0 flex-1 flex-col">
               <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
                 <label className="grid gap-1.5 text-sm font-medium text-fg">
-                  {t.projectName}
-                  <input className="h-10 rounded-lg border border-edge bg-surface-base px-3 font-normal outline-none focus:border-accent focus:ring-2 focus:ring-accent/20" value={name} onChange={(event) => setName(event.target.value)} maxLength={160} />
+                  {inferredFolderName ? t.projectNameOptional : t.projectName}
+                  <input
+                    className="h-10 rounded-lg border border-edge bg-surface-base px-3 font-normal outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    placeholder={inferredFolderName ? t.projectNameFolderFallback.replace('{{folder}}', inferredFolderName) : undefined}
+                    maxLength={160}
+                  />
                 </label>
                 <label className="grid gap-1.5 text-sm font-medium text-fg">
                   {management.descriptionLabel}
@@ -376,6 +399,23 @@ export function ProjectsPage() {
                     </span>
                   </button>
                   <p className="text-xs font-normal text-fg-muted">{t.workspaceSelectionHint}</p>
+                  {codingAgent.showCodingAgentPicker ? (
+                    <label className="mt-1.5 grid gap-1.5 text-sm font-medium text-fg">
+                      {t.codingAgentLabel}
+                      <Select
+                        value={codingAgent.selectedAgentId}
+                        aria-label={t.codingAgentLabel}
+                        onChange={(event) => codingAgent.setSelectedAgentId(event.target.value)}
+                      >
+                        {codingAgent.codingAgentOptions.map((agent) => (
+                          <SelectOption key={agent.id} value={agent.id}>
+                            {agentListDisplayName(agent, msg.agentsSettings)}
+                          </SelectOption>
+                        ))}
+                      </Select>
+                      <p className="text-xs font-normal text-fg-muted">{t.codingAgentHint}</p>
+                    </label>
+                  ) : null}
                   {workspaceRoot.trim() ? (
                     <label className="mt-1.5 flex cursor-pointer items-start gap-2.5 rounded-lg border border-edge-subtle bg-surface-panel px-3 py-2.5 text-xs font-normal text-fg">
                       <input
@@ -402,7 +442,7 @@ export function ProjectsPage() {
               </div>
               <div className="flex shrink-0 justify-end gap-2 border-t border-edge px-5 py-4">
                 <Dialog.Close asChild><Button type="button" variant="ghost">{t.cancel}</Button></Dialog.Close>
-                <Button type="submit" variant="primary" disabled={creating || !name.trim()}>
+                <Button type="submit" variant="primary" disabled={creating || !canSubmitCreate}>
                   {creating
                     ? t.creating
                     : (workspaceRoot.trim() && briefAfterCreate

@@ -23,14 +23,18 @@ import { XopcChatStepsView } from './ChatStepsView';
 import { chatHasRunningTool, chatStageStatus } from '../common/chatLiveActivity';
 import { CHAT_ACTION_PANEL_CLOSE_MS, CHAT_ACTION_PANEL_OPEN_MS, XopcChatActionPanel } from './ChatActionPanel';
 import { newSessionPreferences } from '../service/newSessionPreferences';
-import { chatAnswerText, chatAnswerStarted, chatAttachments, chatDeliveries } from '../common/chatRichContent';
+import { chatAnswerText, chatAnswerStarted } from '../common/chatRichContent';
 import { formatScheduleCadence, formatScheduleStatusLabel } from '../common/chatScheduleHelpers';
 import { XopcChatSchedulePrefill } from '../model/chatSchedule';
 import { XopcChatScheduleViewModel } from '../viewmodel/chatScheduleViewModel';
 import { XopcChatScheduleDock } from './ChatScheduleDock';
 import { XopcChatScheduleSheet } from './ChatScheduleSheet';
 import { extractMarkdownCodeBlocks } from '../common/chatDisplay';
-import { XopcChatMediaView } from './ChatMediaView';
+import {
+  XopcChatComposerSendButton,
+  XopcChatComposerShell,
+  XopcChatDraftAttachmentStrip,
+} from './ChatComposerShared';
 import { XopcGeneratedMediaRow, XopcGeneratedVideoDrawer } from './GeneratedMediaView';
 import { generatedMusicPlayback, XopcGeneratedMusicPlayback } from '../service/generatedMusicPlayback';
 import { XopcMusicTrack } from '../model/musicPlayback';
@@ -80,9 +84,8 @@ import { XopcChatPaletteViewModel } from '../viewmodel/chatPaletteViewModel';
 import { XopcPaletteItem } from '../common/composerTokens';
 import { COMPOSER_ADD_ACTION_SIZE_VP, COMPOSER_INPUT_MIN, COMPOSER_INPUT_MAX, COMPOSER_TOOL_SIZE,
   ROOT_COMPOSER_VERTICAL_PADDING_VP,
-  ROOT_DOCK_CONTROL_HEIGHT_VP, ROOT_DOCK_HORIZONTAL_PADDING_VP, ROOT_DOCK_KEYBOARD_SPACING_VP, ROOT_DOCK_TOP_PADDING_VP,
+  ROOT_DOCK_HORIZONTAL_PADDING_VP, ROOT_DOCK_KEYBOARD_SPACING_VP, ROOT_DOCK_TOP_PADDING_VP,
   composerExpanded, composerHasPayload } from '../common/composerLayout';
-import { XOPC_RADIUS_COMPOSER } from '../common/designTokens';
 import { XopcChatDraft } from '../service/chatDrafts';
 import { shareIntake } from '../service/shareIntake';
 import { voiceCall, XopcVoiceCall } from '../service/voiceCall';
@@ -91,8 +94,17 @@ import { seedChatMediaCache } from '../service/chatMedia';
 import { advanceAssistantAudio, latestAssistantAudio, XopcAssistantAudioState } from '../common/assistantAudioAutoplay';
 import { assistantAudioAutoplay } from '../service/assistantAudioAutoplay';
 import { chatMessageNeedsPreview, chatMessagePreviewEligible, latestChatMessageId } from '../common/chatMessagePreview';
-import { CHAT_MESSAGE_MAX_WIDTH, chatPlainAssistantBubbleText, chatTextBubbleWidth, chatUserPhotoBubbleWidth, chatUserReplyBubbleWidth } from '../common/chatBubbleLayout';
-import { filePreviewKind } from '../common/filePreview';
+import {
+  CHAT_MESSAGE_MAX_WIDTH,
+  chatAssistantBubbleWidth,
+  chatHasAssistantCardContent,
+  chatTextBubbleWidth,
+  chatUserHasImages,
+  chatUserImageCount,
+  chatUserImageOnly,
+  chatUserPhotoBubbleWidth,
+  chatUserReplyBubbleWidth,
+} from '../common/chatBubbleLayout';
 import { CHAT_MESSAGE_TAP_SLOP_VP, CHAT_SIDEBAR_PAN_DISTANCE_VP, CHAT_SIDEBAR_PAN_TAG,
   canStartChatSidebarPan } from '../common/chatSidebarGesture';
 import {
@@ -825,13 +837,6 @@ export struct XopcChatView {
       && Date.now() - reaction.createdAtMs < 1500 && this.atBottom && this.activePage && this.layout.foreground
       && !this.layout.reduceMotion ? 260 : 0;
   }
-  @Computed get attachmentPreviews(): XopcHistoryMedia[] {
-    return this.attachments.map((file: XopcChatAttachment, index: number): XopcHistoryMedia => {
-      const media: XopcHistoryMedia = { id: 'draft:' + index, name: file.name, type: file.type, mimeType: file.mimeType, size: file.size,
-        uri: file.uri || '', data: file.data, workspaceRelativePath: file.workspaceRelativePath };
-      return chatAttachments([media], media.id)[0] || media;
-    });
-  }
   @Local atBottom: boolean = true;
   @Local showJumpBottom: boolean = false;
   private scrolledTowardLatest: boolean = false;
@@ -1300,17 +1305,15 @@ export struct XopcChatView {
   }
 
   private userImageCount(row: XopcChatRow): number {
-    return (row.media || []).filter((file: XopcHistoryMedia): boolean => filePreviewKind(file.name, file.mimeType) === 'image').length;
+    return chatUserImageCount(row);
   }
 
   private userHasImages(row: XopcChatRow): boolean {
-    return this.userImageCount(row) > 0;
+    return chatUserHasImages(row);
   }
 
   private userImageOnly(row: XopcChatRow): boolean {
-    const media = row.media || [];
-    const imageCount = this.userImageCount(row);
-    return imageCount > 0 && imageCount === media.length && !row.text && !row.replyTo && !(row.refs?.length || 0);
+    return chatUserImageOnly(row);
   }
 
   private userBubbleWidth(row: XopcChatRow): string {
@@ -1562,11 +1565,12 @@ export struct XopcChatView {
   }
 
   private assistantBubbleWidth(row: XopcChatRow): string {
-    const text = chatPlainAssistantBubbleText(row);
-    if (!text) return '100%';
     const context = this.getUIContext();
-    const measured = context.getMeasureUtils().measureText({ textContent: text, fontSize: 16 });
-    return Math.max(44, Math.ceil(context.px2vp(measured)) + 30) + 'vp';
+    return chatAssistantBubbleWidth(
+      row,
+      (text: string): number => context.getMeasureUtils().measureText({ textContent: text, fontSize: 16 }),
+      (px: number): number => context.px2vp(px),
+    );
   }
 
   private openMessageDetail(row: XopcChatRow): void {
@@ -2404,17 +2408,192 @@ export struct XopcChatView {
         this.voiceToggle()
       }
       if (this.hasPayload) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.arrow_up')).fontSize(22).fontColor([this.colors.chat.onAction])
-        }.id('chat-send').width(COMPOSER_TOOL_SIZE).height(COMPOSER_TOOL_SIZE).padding(0)
-          .backgroundColor(this.colors.chat.action).responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-          .accessibilityText($r('app.string.send'))
-          .enabled(!!this.chat.selectedId && !this.chat.loading && !this.pickingAttachment
+        XopcChatComposerSendButton({
+          buttonId: 'chat-send',
+          buttonEnabled: !!this.chat.selectedId && !this.chat.loading && !this.pickingAttachment
             && this.voice.state === 'idle' && !this.voice.busy && !this.options.saving
             && (this.chat.connection === 'connected' ? !this.chat.cachedHistory && !this.options.loading && !!this.options.modelId
-              : !this.editingTurnId && this.chat.canQueue(this.draft)))
-          .onClick((): void => { void this.send(); })
+              : !this.editingTurnId && this.chat.canQueue(this.draft)),
+          onSend: (): void => { void this.send(); },
+        })
       }
+    }
+  }
+
+  @Builder
+  composerLeadingAction() {
+    if (this.rootChat) {
+      this.composerAddAction()
+    } else {
+      this.voiceToggle()
+    }
+  }
+
+  @Builder
+  composerShellHeader() {
+    if (this.editingTurnId) {
+      Column() {
+        Row({ space: 8 }) {
+          Text($r('app.string.chat_editing_latest'))
+            .fontSize(12).fontColor(this.colors.secondary).layoutWeight(1)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Button($r('app.string.cancel')).id('chat-edit-cancel').height(36)
+            .padding({ left: 8, right: 8 })
+            .backgroundColor(Color.Transparent).fontColor(this.colors.accent).fontSize(13)
+            .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+            .onClick((): void => { this.cancelEditing(); })
+        }.width('100%').padding({ left: 16, right: 8, top: 4, bottom: 2 }).alignItems(VerticalAlign.Center)
+        Column().width('100%').height(0.5).backgroundColor(this.colors.border)
+      }.id('chat-editing-banner').width('100%')
+    }
+    if (!this.editingTurnId && this.replyTo) {
+      Column() {
+        Row({ space: 10 }) {
+          Row({ space: 10 }) {
+            Column() {}
+              .width(3)
+              .height(34)
+              .borderRadius(1.5)
+              .backgroundColor(this.colors.accent)
+              .accessibilityLevel('no')
+            Column({ space: 2 }) {
+              Text($r('app.string.chat_reply_to_author', this.replyAuthorLabel(this.replyTo.role, this.replyTo.authorName)))
+                .id('chat-reply-bar-author')
+                .fontSize(12)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.colors.foreground)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(this.replyTo.preview || this.replyTo.mediaSummary || '')
+                .id('chat-reply-bar-preview')
+                .fontSize(12)
+                .fontColor(this.colors.secondary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+          }
+          .layoutWeight(1)
+          .alignItems(VerticalAlign.Center)
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(13)
+              .fontColor([this.colors.secondary])
+          }
+          .id('chat-reply-cancel')
+          .width(28)
+          .height(28)
+          .padding(0)
+          .backgroundColor(this.colors.panel)
+          .responseRegion({ x: -8, y: -8, width: 44, height: 44 })
+          .accessibilityText($r('app.string.chat_reply_dismiss'))
+          .onClick((): void => { this.clearReplyTo(); })
+        }
+        .width('100%')
+        .padding({ left: 14, right: 12, top: 10, bottom: 10 })
+        .alignItems(VerticalAlign.Center)
+        Column().width('100%').height(0.5).backgroundColor(this.colors.border)
+      }
+      .id('chat-reply-bar')
+      .width('100%')
+      .backgroundColor(this.colors.grouped)
+      .transition(
+        this.layout.reduceMotion
+          ? TransitionEffect.OPACITY.animation({ duration: 0 })
+          : TransitionEffect.OPACITY
+            .combine(TransitionEffect.translate({ y: 6 }))
+            .animation({
+              duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion),
+              curve: xopcStandardCurve(),
+            }),
+      )
+    }
+    if (this.attachments.length) {
+      XopcChatDraftAttachmentStrip({
+        attachments: this.attachments,
+        conversationId: this.chat.selectedId,
+        disabled: this.chat.sending,
+        idPrefix: 'chat-composer',
+        onRemove: (index: number): void => {
+          this.attachments = this.attachments.filter((_file: XopcChatAttachment, i: number): boolean => i !== index);
+        },
+      })
+    }
+  }
+
+  @Builder
+  composerInputSlot() {
+    if (this.showVoice || this.voice.state !== 'idle') {
+      Column() {
+        if (this.voice.state === 'ready' && !this.voiceHeld && !this.voiceFinishing && !this.voice.busy) {
+          Row({ space: 8 }) {
+            Button($r('app.string.cancel')).id('chat-voice-cancel').height(44).layoutWeight(1)
+              .backgroundColor(Color.Transparent).fontColor(this.colors.secondary)
+              .onClick((): void => { this.voice.cancel(); })
+            Button($r('app.string.retry')).id('chat-voice-retry').height(44).layoutWeight(1)
+              .backgroundColor(this.colors.accentSoft).fontColor(this.colors.accent)
+              .enabled(!this.chat.sending && !this.chat.loading && !this.chat.cachedHistory && this.chat.connection === 'connected')
+              .onClick((): void => { this.deliverVoiceRecording(); })
+          }.width('100%')
+        } else {
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Text(this.voiceHoldHint()).fontSize(15).fontWeight(FontWeight.Medium)
+              .fontColor(this.voiceDestination === 'cancel' ? this.colors.danger : this.colors.foreground)
+          }.id('chat-voice-record').width('100%').height(44).padding(0).borderRadius(this.colors.corner(14))
+            .backgroundColor(this.voiceHeld ? this.colors.grouped : Color.Transparent)
+            .enabled(this.voiceHeld || (!this.voiceFinishing && !this.voice.busy && !this.chat.sending))
+            .accessibilityText($r('app.string.voice_hold_to_speak'))
+            .onTouch((event: TouchEvent): void => { this.handleVoiceTouch(event); })
+        }
+      }.id('chat-voice-pad').width('100%')
+    } else {
+      // Keep one editor node across compact/expanded states so the IME and caret survive the first keystroke.
+      TextArea({ text: this.draftPresentation.text, placeholder: this.assistantConversation && !this.replyTo
+        ? $r('app.string.chat_ask_assistant', this.assistant?.displayName ?? '')
+        : (this.replyTo ? $r('app.string.chat_reply_placeholder') : $r('app.string.message_hint')),
+        controller: this.editor })
+        .id('chat-composer').width('100%').constraintSize({ minHeight: COMPOSER_INPUT_MIN, maxHeight: this.expandedComposer ? COMPOSER_INPUT_MAX : COMPOSER_INPUT_MIN })
+        .padding({ left: 4, right: 4, top: this.expandedComposer ? 5 : 10, bottom: this.expandedComposer ? 5 : 10 }).lineHeight(20)
+        .enabled(!this.restoringDraft).backgroundColor(Color.Transparent)
+        .enableKeyboardOnFocus(true)
+        .fontSize(16).fontColor(this.colors.foreground)
+        .placeholderColor(this.colors.light && !this.panelOpen ? this.colors.tertiary : this.colors.chat.secondary)
+        .onAppear((): void => { this.focusMountedComposer(); })
+        .onEditChange((editing: boolean): void => {
+          this.composerFocused = editing;
+          if (editing) {
+            this.setPanel(false);
+            if (this.pendingCaretOffset >= 0) {
+              const target = capabilityDisplayOffset(
+                this.draftPresentation,
+                Math.max(0, Math.min(this.pendingCaretOffset, this.draft.length)),
+              );
+              this.pendingCaretOffset = -1;
+              this.editor.caretPosition(target);
+            }
+          } else {
+            this.draftComposing = false;
+          }
+        })
+        .onWillChange((change: EditableTextChangeValue): boolean => {
+          this.draftChange = change.options;
+          return true;
+        })
+        .onChange((value: string, preview?: PreviewText): void => {
+          const change = this.draftChange; this.draftChange = undefined;
+          this.draftComposing = !!preview?.value;
+          if (!value && !this.draftComposing) this.chat.clearAcceptedSuggestion();
+          const presentation = this.draftPresentation;
+          const range = change?.oldContent === presentation.text ? change?.rangeBefore : undefined;
+          this.draft = editCapabilityText(this.draft, presentation, value, range?.start, range?.end);
+          this.cursor = capabilityWireOffset(this.draftPresentation, change?.rangeAfter.end ?? value.length);
+          this.palette.update(this.draft, this.cursor, this.chat.selectedId, appSettings.effectiveLanguage());
+        })
+        .onTextSelectionChange((start: number, end: number): void => {
+          this.cursor = capabilityWireOffset(this.draftPresentation, end);
+          if (start === end) this.palette.update(this.draft, this.cursor, this.chat.selectedId, appSettings.effectiveLanguage()); else this.palette.close();
+        })
     }
   }
 
@@ -2839,10 +3018,7 @@ export struct XopcChatView {
               .padding({ top: this.reactionFor(item.item) ? 14 : 0 })
           } else if (item.item.role === 'assistant') {
             Column({ space: 2 }) {
-              if (chatAnswerStarted(item.item) || (item.item.media || []).length > 0 || (item.item.refs || []).length > 0
-                || (!item.item.live && (chatDeliveries(item.item).length > 0 || (item.item.outcome?.deliverables || []).length > 0))
-                || (this.assistantConversation && item.item.outcome?.status === 'failed')
-                || (item.item.blocks || []).some((block: XopcChatBlock): boolean => block.kind === 'review')) {
+              if (chatHasAssistantCardContent(item.item, this.assistantConversation)) {
               Column() {
                 Column() {
                   XopcChatMessageContent({ skillLabels: this.skillLabels, row: item.item, onReading: (): void => { this.pauseAutomaticScroll(); }, animateStreaming: item.item.live === true && this.atBottom && this.activePage && this.layout.foreground && !this.layout.reduceMotion, conversationId: this.chat.selectedId,
@@ -3230,231 +3406,20 @@ export struct XopcChatView {
         .align(Alignment.TopStart).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
     }
     Column() {
-    Column() {
-      if (this.editingTurnId) {
-        Column() {
-          Row({ space: 8 }) {
-            Text($r('app.string.chat_editing_latest'))
-              .fontSize(12).fontColor(this.colors.secondary).layoutWeight(1)
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Button($r('app.string.cancel')).id('chat-edit-cancel').height(36)
-              .padding({ left: 8, right: 8 })
-              .backgroundColor(Color.Transparent).fontColor(this.colors.accent).fontSize(13)
-              .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
-              .onClick((): void => { this.cancelEditing(); })
-          }.width('100%').padding({ left: 16, right: 8, top: 4, bottom: 2 }).alignItems(VerticalAlign.Center)
-          Column().width('100%').height(0.5).backgroundColor(this.colors.border)
-        }.id('chat-editing-banner').width('100%')
-      }
-      if (!this.editingTurnId && this.replyTo) {
-        Column() {
-          Row({ space: 10 }) {
-            Row({ space: 10 }) {
-              Column() {}
-                .width(3)
-                .height(34)
-                .borderRadius(1.5)
-                .backgroundColor(this.colors.accent)
-                .accessibilityLevel('no')
-              Column({ space: 2 }) {
-                Text($r('app.string.chat_reply_to_author', this.replyAuthorLabel(this.replyTo.role, this.replyTo.authorName)))
-                  .id('chat-reply-bar-author')
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(this.colors.foreground)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(this.replyTo.preview || this.replyTo.mediaSummary || '')
-                  .id('chat-reply-bar-preview')
-                  .fontSize(12)
-                  .fontColor(this.colors.secondary)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
-            }
-            .layoutWeight(1)
-            .alignItems(VerticalAlign.Center)
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.xmark'))
-                .fontSize(13)
-                .fontColor([this.colors.secondary])
-            }
-            .id('chat-reply-cancel')
-            .width(28)
-            .height(28)
-            .padding(0)
-            .backgroundColor(this.colors.panel)
-            .responseRegion({ x: -8, y: -8, width: 44, height: 44 })
-            .accessibilityText($r('app.string.chat_reply_dismiss'))
-            .onClick((): void => { this.clearReplyTo(); })
-          }
-          .width('100%')
-          .padding({ left: 14, right: 12, top: 10, bottom: 10 })
-          .alignItems(VerticalAlign.Center)
-          Column().width('100%').height(0.5).backgroundColor(this.colors.border)
-        }
-        .id('chat-reply-bar')
-        .width('100%')
-        .backgroundColor(this.colors.grouped)
-        .transition(
-          this.layout.reduceMotion
-            ? TransitionEffect.OPACITY.animation({ duration: 0 })
-            : TransitionEffect.OPACITY
-              .combine(TransitionEffect.translate({ y: 6 }))
-              .animation({
-                duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion),
-                curve: xopcStandardCurve(),
-              }),
-        )
-      }
-      if (this.attachments.length) {
-        Scroll() {
-          Row({ space: 8 }) {
-            ForEach(this.attachments, (file: XopcChatAttachment, index: number) => {
-              if (file.mimeType.startsWith('image/')) {
-                Stack({ alignContent: Alignment.TopEnd }) {
-                  Column() {
-                    XopcChatMediaView({ file: this.attachmentPreviews[index], conversationId: this.chat.selectedId,
-                      draftPreview: true, compact: true, embedded: true, compactThumbnail: true,
-                      compactThumbnailWidth: 96, compactThumbnailHeight: 96, compactThumbnailContain: false,
-                      compactAvailable: true, compactDisclosure: false, compactMetadata: false })
-                  }.width('100%').height('100%')
-                  Button({ type: ButtonType.Circle }) {
-                    SymbolGlyph($r('sys.symbol.xmark')).fontSize(13).fontColor([Color.White])
-                  }.id('chat-composer-attachment-remove-' + index.toString()).width(28).height(28).padding(0)
-                    .margin({ top: 4, right: 4 }).backgroundColor(Color.Black).enabled(!this.chat.sending)
-                    .responseRegion({ x: -8, y: -8, width: 44, height: 44 })
-                    .accessibilityText($r('app.string.remove_attachment'))
-                    .onClick((): void => {
-                      this.attachments = this.attachments.filter((_file: XopcChatAttachment, i: number): boolean => i !== index);
-                    })
-                }.id('chat-composer-attachment-' + index.toString()).width(96).height(96)
-                  .borderRadius(this.colors.corner(12)).backgroundColor(this.colors.grouped).clip(true)
-              } else {
-                Row() {
-                  Column() {
-                    XopcChatMediaView({ file: this.attachmentPreviews[index], conversationId: this.chat.selectedId,
-                      draftPreview: true, compact: true, embedded: true, compactThumbnail: true,
-                      compactAvailable: true, compactDisclosure: false, compactMetadata: true })
-                  }.layoutWeight(1)
-                  Button({ type: ButtonType.Circle }) {
-                    SymbolGlyph($r('sys.symbol.xmark')).fontSize(13).fontColor([this.colors.secondary])
-                  }.id('chat-composer-attachment-remove-' + index.toString()).width(36).height(44).padding(0)
-                    .backgroundColor(Color.Transparent).enabled(!this.chat.sending)
-                    .accessibilityText($r('app.string.remove_attachment'))
-                    .onClick((): void => {
-                      this.attachments = this.attachments.filter((_file: XopcChatAttachment, i: number): boolean => i !== index);
-                    })
-                }.id('chat-composer-attachment-' + index.toString()).width(220).height(56)
-                  .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.grouped).clip(true)
-              }
-            }, (file: XopcChatAttachment, index: number): string => index.toString() + ':' + file.name + ':' + file.size.toString())
-          }.padding({ left: 12, right: 12, top: 10, bottom: 8 })
-        }.id('chat-composer-attachments').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
-          .width('100%').height(this.attachments.some((file: XopcChatAttachment): boolean => file.mimeType.startsWith('image/')) ? 114 : 74)
-          .align(Alignment.TopStart)
-      }
-      Row({ space: 4 }) {
-        if (!this.expandedComposer) {
-          if (this.rootChat) { this.composerAddAction() } else { this.voiceToggle() }
-        }
-        if (this.showVoice || this.voice.state !== 'idle') {
-          Column() {
-            if (this.voice.state === 'ready' && !this.voiceHeld && !this.voiceFinishing && !this.voice.busy) {
-              Row({ space: 8 }) {
-                Button($r('app.string.cancel')).id('chat-voice-cancel').height(44).layoutWeight(1)
-                  .backgroundColor(Color.Transparent).fontColor(this.colors.secondary)
-                  .onClick((): void => { this.voice.cancel(); })
-                Button($r('app.string.retry')).id('chat-voice-retry').height(44).layoutWeight(1)
-                  .backgroundColor(this.colors.accentSoft).fontColor(this.colors.accent)
-                  .enabled(!this.chat.sending && !this.chat.loading && !this.chat.cachedHistory && this.chat.connection === 'connected')
-                  .onClick((): void => { this.deliverVoiceRecording(); })
-              }.width('100%')
-            } else {
-              Button({ type: ButtonType.Normal, stateEffect: false }) {
-                Text(this.voiceHoldHint()).fontSize(15).fontWeight(FontWeight.Medium)
-                  .fontColor(this.voiceDestination === 'cancel' ? this.colors.danger : this.colors.foreground)
-              }.id('chat-voice-record').width('100%').height(44).padding(0).borderRadius(this.colors.corner(14))
-                .backgroundColor(this.voiceHeld ? this.colors.grouped : Color.Transparent)
-                .enabled(this.voiceHeld || (!this.voiceFinishing && !this.voice.busy && !this.chat.sending))
-                .accessibilityText($r('app.string.voice_hold_to_speak'))
-                .onTouch((event: TouchEvent): void => { this.handleVoiceTouch(event); })
-            }
-          }.id('chat-voice-pad').layoutWeight(1)
-        } else {
-          // Keep one editor node across compact/expanded states so the IME and caret survive the first keystroke.
-          Stack({ alignContent: Alignment.Start }) {
-            TextArea({ text: this.draftPresentation.text, placeholder: this.assistantConversation && !this.replyTo
-              ? $r('app.string.chat_ask_assistant', this.assistant?.displayName ?? '')
-              : (this.replyTo ? $r('app.string.chat_reply_placeholder') : $r('app.string.message_hint')),
-              controller: this.editor })
-              .id('chat-composer').width('100%').constraintSize({ minHeight: COMPOSER_INPUT_MIN, maxHeight: this.expandedComposer ? COMPOSER_INPUT_MAX : COMPOSER_INPUT_MIN })
-              .padding({ left: 4, right: 4, top: this.expandedComposer ? 5 : 10, bottom: this.expandedComposer ? 5 : 10 }).lineHeight(20)
-              .enabled(!this.restoringDraft).backgroundColor(Color.Transparent)
-              .enableKeyboardOnFocus(true)
-              .fontSize(16).fontColor(this.colors.foreground)
-              .placeholderColor(this.colors.light && !this.panelOpen ? this.colors.tertiary : this.colors.chat.secondary)
-              .onAppear((): void => { this.focusMountedComposer(); })
-              .onEditChange((editing: boolean): void => {
-                this.composerFocused = editing;
-                if (editing) {
-                  this.setPanel(false);
-                  if (this.pendingCaretOffset >= 0) {
-                    const target = capabilityDisplayOffset(
-                      this.draftPresentation,
-                      Math.max(0, Math.min(this.pendingCaretOffset, this.draft.length)),
-                    );
-                    this.pendingCaretOffset = -1;
-                    this.editor.caretPosition(target);
-                  }
-                } else {
-                  this.draftComposing = false;
-                }
-              })
-              .onWillChange((change: EditableTextChangeValue): boolean => {
-                this.draftChange = change.options;
-                return true;
-              })
-              .onChange((value: string, preview?: PreviewText): void => {
-                const change = this.draftChange; this.draftChange = undefined;
-                this.draftComposing = !!preview?.value;
-                if (!value && !this.draftComposing) this.chat.clearAcceptedSuggestion();
-                const presentation = this.draftPresentation;
-                const range = change?.oldContent === presentation.text ? change?.rangeBefore : undefined;
-                this.draft = editCapabilityText(this.draft, presentation, value, range?.start, range?.end);
-                this.cursor = capabilityWireOffset(this.draftPresentation, change?.rangeAfter.end ?? value.length);
-                this.palette.update(this.draft, this.cursor, this.chat.selectedId, appSettings.effectiveLanguage());
-              })
-              .onTextSelectionChange((start: number, end: number): void => {
-                this.cursor = capabilityWireOffset(this.draftPresentation, end);
-                if (start === end) this.palette.update(this.draft, this.cursor, this.chat.selectedId, appSettings.effectiveLanguage()); else this.palette.close();
-              })
-          }.layoutWeight(1)
-        }
-        if (!this.expandedComposer) { this.composerRightActions() }
-      }.width('100%').padding({ left: this.expandedComposer ? 12 : 4, right: this.expandedComposer ? 12 : 4,
-        top: this.expandedComposer ? 8 : this.rootChat ? ROOT_COMPOSER_VERTICAL_PADDING_VP : ROOT_DOCK_TOP_PADDING_VP,
-        bottom: this.expandedComposer ? 0 : this.rootChat ? ROOT_COMPOSER_VERTICAL_PADDING_VP : ROOT_DOCK_TOP_PADDING_VP })
-      if (this.expandedComposer) {
-        Row({ space: 4 }) {
-          if (this.rootChat) {
-            this.composerAddAction()
-          } else {
-            this.voiceToggle()
-          }
-          Blank().layoutWeight(1)
-          this.composerRightActions()
-        }.width('100%').padding({ left: 8, right: 8, bottom: 8 })
-      }
-    }.id('chat-composer-shell').width('100%')
-      .constraintSize({ minHeight: this.rootChat && !this.expandedComposer ? ROOT_DOCK_CONTROL_HEIGHT_VP : 0 })
-      .backgroundColor(this.panelOpen ? Color.Transparent : this.colors.panel)
-      .borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER))
-      .clip(true).margin({ bottom: ROOT_DOCK_KEYBOARD_SPACING_VP,
-        top: this.showsBottomContextCollar() ? 0 : 8 })
-    XopcChatActionPanel({ open: this.panelOpen, canSwitchAgent: this.canSwitchAgent, showVoiceCall: this.canSwitchAgent,
+      XopcChatComposerShell({
+        shellId: 'chat-composer-shell',
+        expanded: this.expandedComposer,
+        enforceCompactMinHeight: this.rootChat,
+        compactVerticalPadding: this.rootChat ? ROOT_COMPOSER_VERTICAL_PADDING_VP : ROOT_DOCK_TOP_PADDING_VP,
+        transparentSurface: this.panelOpen,
+        topMargin: this.showsBottomContextCollar() ? 0 : 8,
+        bottomMargin: ROOT_DOCK_KEYBOARD_SPACING_VP,
+        header: () => { this.composerShellHeader(); },
+        leading: () => { this.composerLeadingAction(); },
+        input: () => { this.composerInputSlot(); },
+        trailing: () => { this.composerRightActions(); },
+      })
+      XopcChatActionPanel({ open: this.panelOpen, canSwitchAgent: this.canSwitchAgent, showVoiceCall: this.canSwitchAgent,
       showSchedule: this.canManageSchedule,
       showSideChat: this.canOpenSideChat,
       disabledIds: this.disabledActionIds(),

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -292,42 +293,40 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
       skillsRevision = connection.skillsSyncRevision)
     val assistant = connection.me.agent?.takeIf { it.conversationId == connection.selectedConversationId }
     val composerScheme = MaterialTheme.colorScheme
-    Surface(
-      shape = themedCorners(XopcDesignTokens.RadiusComposer),
-      color = if (actionsOpen) Color.Transparent else floatingPillSurfaceColor(composerScheme),
-      modifier = Modifier.fillMaxWidth().testTag("assistant-composer-shell"),
-    ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-      val activeReply = connection.draftReplyTo
-      var lastReply by remember(connection.selectedConversationId) { mutableStateOf<MessageReplyTo?>(null) }
-      if (activeReply != null) lastReply = activeReply
-      val replyMotionAllowed = rememberMotionAllowed()
-      val activeAgentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId }
-      val fallbackReplyAssistantName = assistant?.displayName
-        ?: connection.agents.firstOrNull { it.id == activeAgentId }?.let { agentDisplayName(it) }
-      AnimatedVisibility(
-        visible = activeReply != null,
-        enter = xopcExpandPanelEnter(replyMotionAllowed, Alignment.Bottom),
-        exit = xopcExpandPanelExit(replyMotionAllowed, Alignment.Bottom),
-        label = "composer-reply-bar",
-      ) {
-        val shownReply = activeReply ?: lastReply
-        if (shownReply != null) {
-          ComposerReplyPreviewBar(
-            replyTo = shownReply,
-            fallbackAssistantName = fallbackReplyAssistantName,
-            enabled = !connection.sending,
-            onClear = onClearDraftReplyTo,
-          )
+    ChatComposerShell(
+      expanded = expandedComposer,
+      surfaceColor = if (actionsOpen) Color.Transparent else floatingPillSurfaceColor(composerScheme),
+      shellTag = "assistant-composer-shell",
+      header = {
+        val activeReply = connection.draftReplyTo
+        var lastReply by remember(connection.selectedConversationId) { mutableStateOf<MessageReplyTo?>(null) }
+        if (activeReply != null) lastReply = activeReply
+        val replyMotionAllowed = rememberMotionAllowed()
+        val activeAgentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId }
+        val fallbackReplyAssistantName = assistant?.displayName
+          ?: connection.agents.firstOrNull { it.id == activeAgentId }?.let { agentDisplayName(it) }
+        AnimatedVisibility(
+          visible = activeReply != null,
+          enter = xopcExpandPanelEnter(replyMotionAllowed, Alignment.Bottom),
+          exit = xopcExpandPanelExit(replyMotionAllowed, Alignment.Bottom),
+          label = "composer-reply-bar",
+        ) {
+          val shownReply = activeReply ?: lastReply
+          if (shownReply != null) {
+            ComposerReplyPreviewBar(
+              replyTo = shownReply,
+              fallbackAssistantName = fallbackReplyAssistantName,
+              enabled = !connection.sending,
+              onClear = onClearDraftReplyTo,
+            )
+          }
         }
-      }
-      Row(modifier = Modifier.fillMaxWidth()
-        .heightIn(min = ROOT_DOCK_CONTROL_HEIGHT).padding(horizontal = 4.dp),
-        verticalAlignment = if (!expandedComposer) Alignment.CenterVertically else Alignment.Bottom) {
-        if (!expandedComposer) {
-          if (rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
-          else VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
-        }
+      },
+      leadingAction = {
+        if (rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
+        else VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
+      },
+      inputSlot = {
         if (showVoicePad) {
           VoiceInputPad(Modifier.weight(1f), voiceHeld, voiceBusy, voicePhase,
             voiceDestination, voiceSeconds, onVoiceStart, onVoiceMove, onVoiceFinish,
@@ -358,25 +357,63 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
               innerTextField()
             }
           })
-        if (!expandedComposer) {
-          if (!rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
-          else if (showRootVoiceToggle) VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
-          AssistantComposerButtons(connection, onSendMessage, voiceBusy || voiceHeld)
+      },
+      trailingActions = {
+        if (!rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
+        else if (showRootVoiceToggle) VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
+        AssistantComposerButtons(connection, onSendMessage, voiceBusy || voiceHeld)
+      },
+    )
+  }
+}
+
+/** Shared composer pill shell used by both main chat and side chat so sizing, corners, and expansion stay identical. */
+@Composable
+internal fun ChatComposerShell(
+  expanded: Boolean,
+  surfaceColor: Color = floatingPillSurfaceColor(MaterialTheme.colorScheme),
+  shellTag: String,
+  header: @Composable () -> Unit = {},
+  leadingAction: @Composable () -> Unit,
+  inputSlot: @Composable RowScope.() -> Unit,
+  trailingActions: @Composable () -> Unit,
+) {
+  Surface(
+    shape = themedCorners(XopcDesignTokens.RadiusComposer),
+    color = surfaceColor,
+    modifier = Modifier.fillMaxWidth().testTag(shellTag),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+      header()
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = ROOT_DOCK_CONTROL_HEIGHT)
+          .padding(horizontal = 4.dp),
+        verticalAlignment = if (!expanded) Alignment.CenterVertically else Alignment.Bottom,
+      ) {
+        if (!expanded) {
+          leadingAction()
+        }
+        inputSlot()
+        if (!expanded) {
+          trailingActions()
         }
       }
-      if (expandedComposer) {
-        Row(modifier = Modifier.fillMaxWidth().heightIn(min = COMPOSER_ACTION_TOUCH_HEIGHT)
-          .padding(start = 4.dp, end = 4.dp),
-          horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-          if (rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
-          else VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
+      if (expanded) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = COMPOSER_ACTION_TOUCH_HEIGHT)
+            .padding(start = 4.dp, end = 4.dp),
+          horizontalArrangement = Arrangement.End,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          leadingAction()
           Spacer(Modifier.weight(1f))
-          if (!rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
-          else if (showRootVoiceToggle) VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
-          AssistantComposerButtons(connection, onSendMessage, voiceBusy || voiceHeld)
+          trailingActions()
         }
       }
-    }
     }
   }
 }
@@ -557,27 +594,56 @@ internal val COMPOSER_ACTION_TOUCH_WIDTH = 40.dp
 internal val COMPOSER_ACTION_TOUCH_HEIGHT = 44.dp
 
 @Composable
+internal fun ComposerSendButton(
+  enabled: Boolean,
+  onClick: () -> Unit,
+  contentDescription: String = stringResource(R.string.assistant_send),
+  buttonTag: String = "assistant-send",
+  circleTag: String? = "assistant-send-circle",
+) {
+  val sendCircleColor = if (enabled) LocalChatColors.current.action else LocalChatColors.current.action.copy(alpha = 0.38f)
+  IconButton(
+    onClick = onClick,
+    modifier = Modifier
+      .size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
+      .semantics { this.contentDescription = contentDescription }
+      .testTag(buttonTag),
+    enabled = enabled,
+  ) {
+    Box(
+      Modifier
+        .size(COMPOSER_ACTION_CIRCLE_SIZE)
+        .background(sendCircleColor, CircleShape)
+        .then(if (circleTag != null) Modifier.testTag(circleTag) else Modifier),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        painterResource(R.drawable.action_arrow_up),
+        contentDescription = null,
+        modifier = Modifier.size(16.dp),
+        tint = LocalChatColors.current.onAction,
+      )
+    }
+  }
+}
+
+@Composable
 internal fun AssistantComposerButtons(connection: ConnectionUiState,
   onSendMessage: () -> Unit, voiceBusy: Boolean) {
   val hasPayload = connection.draftText.isNotBlank() || connection.draftRefs.isNotEmpty() ||
     connection.draftAttachments.isNotEmpty()
   if (hasPayload) {
-    val sendLabel = stringResource(R.string.assistant_send)
     val sendEnabled = !voiceBusy && !connection.taskScopeLoading &&
       !connection.attachmentLoading &&
       (if (connection.realtimeStatus == "connected") connection.draftModelReady else connection.canQueueChat(connection.draftText)) &&
       !connection.isConversationDeleting(connection.selectedConversationId)
-    val sendCircleColor = if (sendEnabled) LocalChatColors.current.action else LocalChatColors.current.action.copy(alpha = 0.38f)
-    IconButton(onClick = onSendMessage,
-      modifier = Modifier.size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
-        .semantics { contentDescription = sendLabel }.testTag("assistant-send"),
-      enabled = sendEnabled) {
-      Box(Modifier.size(COMPOSER_ACTION_CIRCLE_SIZE).background(sendCircleColor, CircleShape)
-        .testTag("assistant-send-circle"), contentAlignment = Alignment.Center) {
-        Icon(painterResource(R.drawable.action_arrow_up), contentDescription = null,
-          modifier = Modifier.size(16.dp), tint = LocalChatColors.current.onAction)
-      }
-    }
+    ComposerSendButton(
+      enabled = sendEnabled,
+      onClick = onSendMessage,
+      contentDescription = stringResource(R.string.assistant_send),
+      buttonTag = "assistant-send",
+      circleTag = "assistant-send-circle",
+    )
   }
 }
 
