@@ -1,0 +1,24 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "isolatedModules": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "jsx": "react-jsx",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "paths": {
+      "@xopcai/xopc/extension-sdk": ["../../src/extensions/sdk/index.ts"],
+      "@xopcai/xopc/extension-sdk/*": ["../../src/extensions/sdk/*"],
+      "@xopcai/xopc/*": ["../../src/*"],
+      "@/*": ["../../web/src/*"],
+      "react": ["../../web/node_modules/@types/react/index.d.ts"],
+      "react/*": ["../../web/node_modules/@types/react/*"],
+      "react-dom": ["../../web/node_modules/@types/react-dom/index.d.ts"],
+      "react-dom/*": ["../../web/node_modules/@types/react-dom/*"],
+      "*": ["../../node_modules/*", "../../web/node_modules/*"]
+    }
+  },
+  "include": ["./**/*.ts", "./**/*.tsx", "../sqlite-fixture.ts", "../vitest.setup.ts"],
+  "exclude": ["../../node_modules", "../../web/node_modules", "../../dist"]
+}

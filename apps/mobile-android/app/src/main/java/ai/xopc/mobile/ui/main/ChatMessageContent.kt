@@ -1,0 +1,1813 @@
+package ai.xopc.mobile.ui.main
+
+import ai.xopc.mobile.theme.themedCorners
+import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.ChatA2uiSurface
+import ai.xopc.mobile.gateway.ChatMcpAppSurface
+import ai.xopc.mobile.gateway.ChatPreviewSurface
+import ai.xopc.mobile.gateway.ChatScheduleState
+import ai.xopc.mobile.gateway.ConversationArtifact
+import ai.xopc.mobile.gateway.ConversationMedia
+import ai.xopc.mobile.gateway.ConversationMessage
+import ai.xopc.mobile.gateway.ConversationReference
+import ai.xopc.mobile.gateway.ConversationTarget
+import ai.xopc.mobile.gateway.MessageReplyTo
+import ai.xopc.mobile.gateway.XopcLinkLoopback
+import ai.xopc.mobile.theme.CHAT_MESSAGE_WIDTH
+import ai.xopc.mobile.theme.LocalChatColors
+import ai.xopc.mobile.theme.LocalStatusColors
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.mutableFloatStateOf
+import kotlin.math.abs
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.graphics.lerp
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.media.MediaPlayer
+import android.net.Uri
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Card
+import androidx.compose.material3.Surface
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import java.io.File
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val assistantWideText = Regex("""[\r\n#`*_~\[\]<>|$\\]|^(?:[-+]\s|\d+[.)]\s)""")
+private const val ASSISTANT_MESSAGE_WIDTH = 0.92f
+
+internal data class MessagePreviewRequest(val conversationId: String, val media: ConversationMedia,
+  val imageGallery: List<ConversationMedia> = emptyList())
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
+  onOpenTarget: (ConversationTarget) -> Unit,
+  onOpenPreview: (ConversationMedia, List<ConversationMedia>) -> Unit,
+  onOpenLink: (String) -> Unit, onCopy: (String) -> Unit, actionsEnabled: Boolean = true, textSelectable: Boolean = false,
+  previewEligible: Boolean = false, onViewMore: () -> Unit = onMore,
+  revealAnswer: Boolean = false,
+  loadMedia: (suspend (ConversationMedia) -> ByteArray)? = null, streaming: Boolean = false,
+  loadPlaybackUrl: (suspend (ConversationMedia) -> String?)? = null,
+  onReading: () -> Unit = {}, selectingText: Boolean = false, onEndSelection: () -> Unit = {},
+  onDismissMenu: () -> Unit = {}, menuContent: (@Composable ColumnScope.() -> Unit)? = null,
+  chatScheduleState: ChatScheduleState? = null,
+  chatScheduleBusy: Boolean = false,
+  onActivateScheduleDraft: suspend (String, String) -> Unit = { _, _ -> },
+  onCancelScheduleDraft: suspend (String, String) -> Unit = { _, _ -> },
+  onEditScheduleProposal: (ChatSchedulePrefill) -> Unit = {},
+  onJumpToMessage: ((String) -> Unit)? = null,
+  highlighted: Boolean = false,
+  highlightRevision: Int = 0,
+  fallbackReplyAuthor: String? = null) {
+  val pauseFollowing by rememberUpdatedState(onReading)
+  val isUser = message.role == "user"
+  val chat = LocalChatColors.current
+  val motionAllowed = rememberMotionAllowed()
+  val highlightAlpha = remember(message.renderId) { Animatable(0f) }
+  LaunchedEffect(highlighted, highlightRevision) {
+    if (highlighted) {
+      if (motionAllowed) {
+        highlightAlpha.snapTo(0f)
+        highlightAlpha.animateTo(1f, tween(180))
+        delay(480L)
+        highlightAlpha.animateTo(0f, tween(620))
+      } else {
+        highlightAlpha.snapTo(1f)
+        delay(1_250L)
+        highlightAlpha.snapTo(0f)
+      }
+    } else {
+      highlightAlpha.snapTo(0f)
+    }
+  }
+  val baseBubbleColor = if (isUser) chat.user else chat.assistant
+  val bubbleColor = if (highlightAlpha.value > 0f) {
+    lerp(baseBubbleColor, MaterialTheme.colorScheme.primaryContainer, 0.45f * highlightAlpha.value)
+  } else baseBubbleColor
+  val messageImages = remember(message.media, message.outcome?.artifacts) {
+    (message.media.filter { mediaPreviewKind(it) == "image" } +
+      message.outcome?.artifacts.orEmpty().filter { it.availability == "available" && it.uri != null &&
+        (it.kind == "image" || it.mimeType?.startsWith("image/") == true) }.map {
+        ConversationMedia(it.artifactId, it.title, "image", it.mimeType.orEmpty(), it.sizeBytes ?: 0,
+          it.uri!!, it.workspaceRelativePath)
+      }).distinctBy { it.uri }
+  }
+  val (userImageMedia, userNonImageMedia) = remember(isUser, message.media) {
+    if (!isUser) emptyList<ConversationMedia>() to message.media
+    else message.media.partition { mediaPreviewKind(it) == "image" }
+  }
+  val hasUserImages = isUser && userImageMedia.isNotEmpty()
+  val hasUserBodyBelowImages = hasUserImages && (message.text.isNotBlank() || message.references.isNotEmpty() ||
+    userNonImageMedia.isNotEmpty() || message.a2uiSurfaces.isNotEmpty() || message.chatPreviews.isNotEmpty() ||
+    message.mcpAppSurfaces.isNotEmpty())
+  val userImageOnly = hasUserImages && message.replyTo == null && !hasUserBodyBelowImages
+  val userSingleStandalonePhoto = userImageOnly && userImageMedia.size == 1
+  val needsPreview = remember(message.role, message.text) { messageNeedsPreview(message.role, message.text) }
+  val showPreview = !selectingText && previewEligible && needsPreview
+  val voiceOnly = isUser && message.replyTo == null && message.text.isBlank() && message.references.isEmpty() &&
+    message.media.size == 1 && mediaPreviewKind(message.media.first()) == "audio"
+  val horizontalPadding = if (voiceOnly) 4.dp else 14.dp
+  val pacedAssistant = if (isUser) {
+    PacedAssistantText(message.text, streaming = false)
+  } else {
+    rememberPacedAssistantText(
+      messageId = message.renderId,
+      text = message.text,
+      streaming = streaming,
+      reveal = revealAnswer,
+      conversationSurface = message.conversationSurface,
+    )
+  }
+  val displayText = if (isUser || showPreview || selectingText) message.text else pacedAssistant.text
+  val activeStreaming = !isUser && pacedAssistant.streaming
+  var peakStreamingWidth by remember(message.renderId) { mutableStateOf(0.dp) }
+  BoxWithConstraints(modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
+    awaitPointerEventScope {
+      while (true) {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        if (event.changes.any { it.pressed && !it.previousPressed }) pauseFollowing()
+      }
+    }
+  }) {
+    val maxBubbleWidth = if (isUser) {
+      maxWidth.coerceIn(0.dp, 680.dp) * CHAT_MESSAGE_WIDTH
+    } else {
+      (maxWidth * ASSISTANT_MESSAGE_WIDTH).coerceIn(0.dp, 640.dp)
+    }
+    val textWidthAllowance = horizontalPadding * 2 + 2.dp
+    val contentCount = message.media.size + message.references.size + message.targets.size +
+      message.scheduleProposals.size + message.a2uiSurfaces.size +
+      message.chatPreviews.size + message.mcpAppSurfaces.size +
+      message.outcome?.artifacts.orEmpty().size
+    val hasWideSyntax = remember(isUser, displayText) { !isUser && assistantWideText.containsMatchIn(displayText) }
+    val wideAssistant = !isUser && (showPreview || contentCount > 0 || message.outcome?.status == "failed" || hasWideSyntax)
+    val minimumWidth = if (isUser) when {
+      voiceOnly -> 132.dp
+      message.replyTo != null -> 200.dp
+      message.media.size == 1 && mediaPreviewKind(message.media.first()) == "audio" -> 180.dp
+      contentCount > 1 -> 264.dp
+      message.media.any { mediaPreviewKind(it) == "image" } -> 148.dp
+      contentCount == 1 -> 220.dp
+      else -> 44.dp
+    } else 44.dp
+    val rawBubbleWidth = when {
+      wideAssistant -> maxBubbleWidth
+      hasUserImages -> {
+        val textLongest = message.text.lineSequence().maxOfOrNull { line ->
+          line.sumOf { if (it.code > 255) 16.0 else 8.8 }
+        } ?: 0.0
+        val quoteLongest = message.replyTo?.let { reply ->
+          val previewLine = reply.preview.ifBlank { reply.mediaSummary.orEmpty() }.take(32)
+          previewLine.sumOf { if (it.code > 255) 13.5 else 7.6 } + 34.0
+        } ?: 0.0
+        val estimatedWidth = maxOf(textLongest, quoteLongest).toFloat() + textWidthAllowance.value
+        computeUserPhotoBubbleWidth(
+          maxBubbleWidth = maxBubbleWidth.value,
+          textWidth = estimatedWidth,
+          imageCount = userImageMedia.size,
+          imageOnly = userImageOnly,
+        ).dp
+      }
+      isUser -> {
+        val textLongest = message.text.lineSequence().maxOfOrNull { line ->
+          line.sumOf { if (it.code > 255) 16.0 else 8.8 }
+        } ?: 0.0
+        val quoteLongest = message.replyTo?.let { reply ->
+          val previewLine = reply.preview.ifBlank { reply.mediaSummary.orEmpty() }.take(32)
+          previewLine.sumOf { if (it.code > 255) 13.5 else 7.6 } + 34.0
+        } ?: 0.0
+        val longestLine = maxOf(textLongest, quoteLongest)
+        (longestLine.dp + textWidthAllowance).coerceIn(minimumWidth, 360.dp)
+      }
+      else -> {
+        if (displayText.length > 80) {
+          maxBubbleWidth
+        } else {
+          val measured = rememberTextMeasurer().measure(displayText, MaterialTheme.typography.bodyLarge,
+            maxLines = 1, softWrap = false).size.width
+          (with(LocalDensity.current) { measured.toDp() } + textWidthAllowance).coerceAtLeast(minimumWidth)
+        }
+      }
+    }.coerceAtMost(maxBubbleWidth)
+    LaunchedEffect(activeStreaming, rawBubbleWidth) {
+      if (activeStreaming) {
+        if (rawBubbleWidth > peakStreamingWidth) peakStreamingWidth = rawBubbleWidth
+      } else {
+        peakStreamingWidth = 0.dp
+      }
+    }
+    val bubbleWidth = if (activeStreaming) maxOf(rawBubbleWidth, peakStreamingWidth).coerceAtMost(maxBubbleWidth) else rawBubbleWidth
+    Column(modifier = Modifier.fillMaxWidth()
+      .padding(top = if (isUser && message.agentReaction != null) 14.dp else 0.dp),
+      horizontalAlignment =
+      if (isUser) Alignment.End else Alignment.Start,
+      verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    var pressPosition by remember(message.id) { mutableStateOf(Offset.Zero) }
+    var menuAnchorFromQuickRow by remember(message.id) { mutableStateOf(false) }
+    var bubbleCoordinates by remember(message.id) { mutableStateOf<LayoutCoordinates?>(null) }
+    val widthModifier = if (userSingleStandalonePhoto) Modifier.widthIn(max = bubbleWidth) else Modifier.width(bubbleWidth)
+    val containerBackground = if (userImageOnly) {
+      if (highlightAlpha.value > 0f) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f * highlightAlpha.value)
+      else Color.Transparent
+    } else bubbleColor
+    val longPressAction = if (actionsEnabled && !selectingText) onMore else null
+    Box(widthModifier.onGloballyPositioned { bubbleCoordinates = it }
+      .pointerInput(message.id) {
+        awaitEachGesture { pressPosition = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position }
+      }) {
+    Column(modifier = widthModifier
+      .clip(themedCorners(if (isUser) 18 else 20))
+      .background(containerBackground)
+      .then(if (actionsEnabled && !selectingText) Modifier.combinedClickable(
+        onClick = { if (showPreview) onViewMore() },
+        onLongClick = {
+          menuAnchorFromQuickRow = false
+          onMore()
+        },
+        hapticFeedbackEnabled = true,
+        onLongClickLabel = stringResource(R.string.assistant_message_more))
+        .then(if (isUser) Modifier.testTag("message-more-${message.id}") else Modifier)
+        else Modifier)
+      .then(if (hasUserImages) Modifier else Modifier.padding(start = horizontalPadding, end = horizontalPadding,
+        top = if (voiceOnly) 0.dp else if (isUser) 11.dp else 13.dp,
+        bottom = if (voiceOnly) 0.dp else if (isUser) 11.dp else 13.dp))
+      .then(if (isUser) Modifier else Modifier.testTag("message-assistant-card-${message.id}")),
+      verticalArrangement = Arrangement.spacedBy(if (hasUserImages) 0.dp else 8.dp)) {
+      if (hasUserImages) {
+        if (message.replyTo != null) {
+          Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp)) {
+            MessageQuoteCard(
+              messageId = message.id,
+              replyTo = message.replyTo,
+              fallbackAssistantName = fallbackReplyAuthor,
+              onJump = onJumpToMessage,
+            )
+          }
+        }
+        val mediaTopCorner = when {
+          userImageOnly -> 18
+          message.replyTo != null -> 10
+          else -> 15
+        }
+        val mediaBottomCorner = when {
+          userImageOnly -> 18
+          hasUserBodyBelowImages -> 10
+          else -> 15
+        }
+        val mediaPadding = if (userImageOnly) Modifier else Modifier.padding(
+          start = CHAT_USER_MEDIA_INSET_DP.dp,
+          end = CHAT_USER_MEDIA_INSET_DP.dp,
+          top = if (message.replyTo != null) 0.dp else CHAT_USER_MEDIA_INSET_DP.dp,
+          bottom = if (hasUserBodyBelowImages) 0.dp else CHAT_USER_MEDIA_INSET_DP.dp,
+        )
+        MessagePhotoGallery(
+          images = userImageMedia,
+          fillWidth = !userSingleStandalonePhoto,
+          shape = themedCorners(top = mediaTopCorner, bottom = mediaBottomCorner),
+          modifier = mediaPadding,
+          load = loadMedia,
+          onLongClick = longPressAction,
+        ) { item ->
+          onOpenPreview(item, messageImages)
+        }
+        if (hasUserBodyBelowImages) {
+          Column(
+            modifier = Modifier.fillMaxWidth()
+              .padding(start = horizontalPadding, end = horizontalPadding, top = 8.dp, bottom = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            if (message.text.isNotBlank()) {
+              if (showPreview) MessageTextPreview(message.id, message.text,
+                messagePreviewLineLimit(message.role), bubbleColor)
+              else {
+                MarkdownContent(
+                  displayText,
+                  modifier = Modifier.fillMaxWidth(),
+                  onOpenLink = onOpenLink,
+                  onCopyCode = onCopy,
+                  streaming = false,
+                  selectable = textSelectable,
+                )
+              }
+            }
+            if (showPreview) TextButton(onClick = onViewMore, modifier = Modifier.testTag("message-view-more-${message.id}")) {
+              Text(stringResource(R.string.assistant_view_more), color = chat.action)
+            }
+            MessageReferences(message.references, onOpenTarget)
+            message.a2uiSurfaces.forEach { surface ->
+              androidx.compose.runtime.key(surface.id) { ChatA2uiPanel(surface) }
+            }
+            message.chatPreviews.forEach { preview ->
+              androidx.compose.runtime.key(preview.id) { ChatPreviewPanel(preview) }
+            }
+            message.mcpAppSurfaces.forEach { mcpApp ->
+              androidx.compose.runtime.key(mcpApp.surfaceId) { ChatMcpAppPanel(mcpApp) }
+            }
+            if (userNonImageMedia.isNotEmpty()) MessageMedia(message.id, userNonImageMedia, true,
+              message.text.isNotBlank(), onMore, loadMedia, loadPlaybackUrl) { item, gallery ->
+              if (item.uri.startsWith("https://")) onOpenLink(item.uri) else onOpenPreview(item, gallery)
+            }
+          }
+        }
+      } else {
+      if (isUser && message.replyTo != null) {
+        MessageQuoteCard(
+          messageId = message.id,
+          replyTo = message.replyTo,
+          fallbackAssistantName = fallbackReplyAuthor,
+          onJump = onJumpToMessage,
+        )
+      }
+      if (!isUser) MessageReferences(message.references, onOpenTarget)
+      if (message.text.isNotBlank()) {
+        if (showPreview) MessageTextPreview(message.id, message.text,
+          messagePreviewLineLimit(message.role), bubbleColor)
+        else {
+          val renderMarkdownImage: @Composable (String, String) -> Unit = remember(loadMedia, onOpenPreview) {
+            { source, alt ->
+              val target = remember(source) { messageLinkTarget(source) }
+              val media = remember(source, alt) {
+                ConversationMedia(
+                  source,
+                  alt.ifBlank { target?.title ?: "Image" },
+                  "image",
+                  if (source.startsWith("data:image/")) source.substringAfter("data:").substringBefore(';') else "image/*",
+                  0,
+                  if (target?.kind == "workspace_file") "" else source,
+                  workspaceRelativePath = target?.takeIf { it.kind == "workspace_file" }?.id,
+                )
+              }
+              MessageReadingImage(media, loadMedia) { onOpenPreview(media, listOf(media)) }
+            }
+          }
+          MarkdownContent(
+            displayText,
+            modifier = Modifier.fillMaxWidth(),
+            onOpenLink = onOpenLink,
+            onCopyCode = onCopy,
+            streaming = activeStreaming,
+            selectable = textSelectable,
+            renderImage = renderMarkdownImage,
+          )
+        }
+      }
+      if (isUser && showPreview) TextButton(onClick = onViewMore, modifier = Modifier.testTag("message-view-more-${message.id}")) {
+        Text(stringResource(R.string.assistant_view_more), color = chat.action)
+      }
+      if (isUser) MessageReferences(message.references, onOpenTarget)
+      message.a2uiSurfaces.forEach { surface ->
+        androidx.compose.runtime.key(surface.id) { ChatA2uiPanel(surface) }
+      }
+      message.chatPreviews.forEach { preview ->
+        androidx.compose.runtime.key(preview.id) { ChatPreviewPanel(preview) }
+      }
+      message.mcpAppSurfaces.forEach { mcpApp ->
+        androidx.compose.runtime.key(mcpApp.surfaceId) { ChatMcpAppPanel(mcpApp) }
+      }
+      if (message.media.isNotEmpty()) MessageMedia(message.id, message.media, isUser,
+        message.text.isNotBlank(), onMore, loadMedia, loadPlaybackUrl) { item, gallery ->
+        if (mediaPreviewKind(item) == "image") onOpenPreview(item, messageImages)
+        else if (item.uri.startsWith("https://")) onOpenLink(item.uri) else onOpenPreview(item, gallery)
+      }
+      val visibleTargets = remember(message.targets, message.a2uiSurfaces, message.chatPreviews, message.mcpAppSurfaces) {
+        filterVisibleMessageTargets(
+          targets = message.targets,
+          a2uiSurfaces = message.a2uiSurfaces,
+          chatPreviews = message.chatPreviews,
+          mcpAppSurfaces = message.mcpAppSurfaces,
+        )
+      }
+      if (!isUser && (message.outcome?.artifacts?.isNotEmpty() == true ||
+        visibleTargets.isNotEmpty() || message.scheduleProposals.isNotEmpty() ||
+        message.outcome?.status == "failed")) Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MessageOutcome(message.outcome?.artifacts.orEmpty(), message.outcome?.status,
+          message.outcome?.summary, loadMedia, { item, gallery ->
+            onOpenPreview(item, if (mediaPreviewKind(item) == "image") messageImages else gallery)
+          }, onOpenLink)
+        MessageTargets(visibleTargets, onOpenTarget)
+        message.scheduleProposals.forEach { proposal ->
+          ChatScheduleProposalCard(
+            proposal = proposal,
+            scheduleState = chatScheduleState,
+            busy = chatScheduleBusy,
+            onActivate = onActivateScheduleDraft,
+            onCancel = onCancelScheduleDraft,
+            onEdit = onEditScheduleProposal,
+          )
+        }
+      }
+      }
+    }
+
+    if (menuContent != null && !menuAnchorFromQuickRow) {
+      Box(Modifier.absoluteOffset { IntOffset(pressPosition.x.roundToInt(), pressPosition.y.roundToInt()) }) {
+        DropdownMenu(expanded = true, onDismissRequest = {
+          menuAnchorFromQuickRow = false
+          onDismissMenu()
+        },
+          modifier = Modifier.widthIn(min = 216.dp, max = 280.dp).heightIn(max = 480.dp),
+          shape = themedCorners(18), containerColor = MaterialTheme.colorScheme.surfaceContainer,
+          content = menuContent)
+      }
+    }
+
+    message.agentReaction?.takeIf { isUser }?.let { reaction ->
+      Box(Modifier.align(Alignment.TopStart).offset(x = (-16).dp, y = (-16).dp).size(30.dp, 31.dp)) {
+        Box(Modifier.offset(x = 4.dp).size(26.dp).background(chat.reaction, CircleShape),
+          contentAlignment = Alignment.Center) {
+          Text(reaction.emoji, fontSize = 15.sp, modifier = Modifier.clearAndSetSemantics {
+            contentDescription = "${reaction.actorName} ${reaction.emoji}"
+          })
+        }
+        Box(Modifier.offset(x = 3.dp, y = 23.dp).size(5.dp).background(chat.reaction, CircleShape))
+        Box(Modifier.offset(y = 28.dp).size(3.dp).background(chat.reaction, CircleShape))
+      }
+    }
+    }
+
+    if (!isUser && !streaming && !activeStreaming && message.answerConfirmed && actionsEnabled && !selectingText && message.text.isNotBlank()) {
+      AssistantQuickActionRow(
+        messageId = message.id,
+        onCopy = { onCopy(message.text) },
+        onMore = {
+          menuAnchorFromQuickRow = true
+          onMore()
+        },
+        menuContent = if (menuAnchorFromQuickRow) menuContent else null,
+        onDismissMenu = {
+          menuAnchorFromQuickRow = false
+          onDismissMenu()
+        },
+      )
+    }
+
+    }
+  }
+}
+
+@Composable
+private fun AssistantQuickActionRow(
+  messageId: String,
+  onCopy: () -> Unit,
+  onMore: () -> Unit,
+  menuContent: (@Composable ColumnScope.() -> Unit)? = null,
+  onDismissMenu: () -> Unit = {},
+) {
+  var copied by remember(messageId) { mutableStateOf(false) }
+  var copyResetJob by remember(messageId) { mutableStateOf<Job?>(null) }
+  val scope = rememberCoroutineScope()
+  val view = LocalView.current
+  val iconTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+  Row(
+    modifier = Modifier.padding(start = 2.dp),
+    horizontalArrangement = Arrangement.spacedBy(0.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    IconButton(
+      onClick = {
+        XopcHaptics.confirm(view)
+        onCopy()
+        copied = true
+        copyResetJob?.cancel()
+        copyResetJob = scope.launch {
+          delay(1500L)
+          copied = false
+        }
+      },
+      modifier = Modifier.size(40.dp).testTag("message-quick-copy-$messageId"),
+    ) {
+      Icon(
+        painter = painterResource(if (copied) R.drawable.action_check_circle else R.drawable.message_copy),
+        contentDescription = stringResource(R.string.assistant_copy),
+        tint = if (copied) MaterialTheme.colorScheme.primary else iconTint,
+        modifier = Modifier.size(16.dp),
+      )
+    }
+    Box {
+      IconButton(
+        onClick = {
+          XopcHaptics.click(view)
+          onMore()
+        },
+        modifier = Modifier.size(40.dp).testTag("message-quick-more-$messageId"),
+      ) {
+        Icon(
+          painter = painterResource(R.drawable.action_more_horizontal),
+          contentDescription = stringResource(R.string.assistant_message_more),
+          tint = iconTint,
+          modifier = Modifier.size(16.dp),
+        )
+      }
+      if (menuContent != null) {
+        DropdownMenu(
+          expanded = true,
+          onDismissRequest = onDismissMenu,
+          modifier = Modifier.widthIn(min = 216.dp, max = 280.dp).heightIn(max = 480.dp),
+          shape = themedCorners(18),
+          containerColor = MaterialTheme.colorScheme.surfaceContainer,
+          content = menuContent,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun MessageQuoteCard(
+  messageId: String,
+  replyTo: MessageReplyTo,
+  fallbackAssistantName: String?,
+  onJump: ((String) -> Unit)?,
+) {
+  val chat = LocalChatColors.current
+  val scheme = MaterialTheme.colorScheme
+  val author = replyAuthorDisplayName(replyTo, fallbackAssistantName)
+  val preview = when {
+    replyTo.unavailable -> stringResource(R.string.chat_reply_unavailable)
+    replyTo.preview.isNotBlank() -> replyTo.preview
+    !replyTo.mediaSummary.isNullOrBlank() -> replyTo.mediaSummary
+    else -> ""
+  }
+  val targetId = replyTo.messageId.ifBlank { replyTo.clientMessageId.orEmpty() }
+  val canJump = !replyTo.unavailable && targetId.isNotBlank() && onJump != null
+  val accentColor = if (replyTo.unavailable) scheme.outlineVariant else chat.action
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .height(IntrinsicSize.Min)
+      .clip(themedCorners(12))
+      .background(scheme.surface.copy(alpha = 0.56f))
+      .then(if (canJump) Modifier.clickable { onJump(targetId) } else Modifier)
+      .padding(horizontal = 9.dp, vertical = 7.dp)
+      .testTag("message-quote-$messageId"),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Box(
+      modifier = Modifier
+        .width(3.dp)
+        .fillMaxHeight()
+        .clip(CircleShape)
+        .background(accentColor),
+    )
+    Column(
+      modifier = Modifier.weight(1f),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Icon(
+          painter = painterResource(R.drawable.message_reply),
+          contentDescription = null,
+          tint = if (replyTo.unavailable) scheme.onSurfaceVariant else chat.action,
+          modifier = Modifier.size(13.dp),
+        )
+        Text(
+          text = author,
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = if (replyTo.unavailable) scheme.onSurfaceVariant else chat.action,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      if (preview.isNotEmpty()) {
+        Text(
+          text = preview,
+          style = MaterialTheme.typography.bodySmall,
+          color = scheme.onSurfaceVariant,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun MessageTextPreview(messageId: String, text: String, lineLimit: Int, background: Color) {
+  MarkdownContent(text, modifier = Modifier.testTag("message-preview-$messageId")
+    .messagePreviewFade(background),
+    maxLines = lineLimit, selectable = false)
+}
+
+private fun Modifier.messagePreviewFade(background: Color): Modifier = drawWithCache {
+  val fade = Brush.verticalGradient(
+    colors = listOf(background.copy(alpha = 0f), background),
+    startY = (size.height - 48.dp.toPx()).coerceAtLeast(0f),
+    endY = size.height,
+  )
+  onDrawWithContent {
+    drawContent()
+    drawRect(fade)
+  }
+}
+
+@Composable
+private fun MessageReferences(items: List<ConversationReference>, onOpen: (ConversationTarget) -> Unit) {
+  if (items.isEmpty()) return
+  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    items.forEach { item ->
+      Card(onClick = { onOpen(ConversationTarget(item.kind, item.sourceId, item.title,
+        capabilities = listOf("open"))) }, modifier = Modifier.fillMaxWidth()
+        .heightIn(min = 40.dp)
+        .testTag("message-reference-${item.kind}-${item.sourceId}"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Icon(painterResource(if (item.kind == "task") R.drawable.tab_progress else R.drawable.tab_notes),
+            contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp))
+          Text(item.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+          ActionIcon(R.drawable.action_chevron_right, color = MaterialTheme.colorScheme.onSurfaceVariant, size = 16.dp)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun MessageMedia(messageId: String, items: List<ConversationMedia>, isUser: Boolean,
+  userHasText: Boolean, onUserLongPress: () -> Unit,
+  load: (suspend (ConversationMedia) -> ByteArray)?,
+  loadPlaybackUrl: (suspend (ConversationMedia) -> String?)?,
+  onOpen: (ConversationMedia, List<ConversationMedia>) -> Unit) {
+  val (audio, images, attachments) = remember(items) {
+    val audioList = mutableListOf<ConversationMedia>()
+    val imageList = mutableListOf<ConversationMedia>()
+    val otherList = mutableListOf<ConversationMedia>()
+    for (item in items) {
+      when (mediaPreviewKind(item)) {
+        "audio" -> audioList.add(item)
+        "image" -> imageList.add(item)
+        else -> otherList.add(item)
+      }
+    }
+    Triple(audioList, imageList, otherList)
+  }
+  var expanded by remember(messageId, attachments.size) { mutableStateOf(false) }
+
+  audio.forEach { item ->
+    if (isUser) UserVoiceMessage(item, load, onUserLongPress,
+      loadPlaybackUrl = loadPlaybackUrl,
+      modifier = Modifier.widthIn(max = if (userHasText) 148.dp else 340.dp).fillMaxWidth())
+    else Card(onClick = { onOpen(item, emptyList()) }, modifier = Modifier
+      .widthIn(max = if (isUser && userHasText) 148.dp else 340.dp)
+      .heightIn(min = 48.dp).testTag("message-audio-${item.id}"),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+      Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ActionIcon(R.drawable.action_play, size = 18.dp, color = MaterialTheme.colorScheme.onSurface)
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+          ActionIcon(R.drawable.action_waveform, size = 20.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(mediaShortSize(item.size), style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
+  }
+
+  if (images.isNotEmpty()) MessageImageGrid(images, load) { onOpen(it, images) }
+
+  if (attachments.isNotEmpty()) {
+    if (!isUser) Text(stringResource(R.string.message_attachments), style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant)
+    (if (expanded) attachments else attachments.take(3)).forEach { item ->
+      MessageResultCapsule(title = item.name, icon = R.drawable.tab_notes,
+        metadata = mediaDetail(item.mimeType, item.size), enabled = true,
+        modifier = Modifier.testTag("message-media-${item.id}"), onClick = { onOpen(item, emptyList()) })
+    }
+    if (attachments.size > 3) TextButton(onClick = { expanded = !expanded },
+      modifier = Modifier.heightIn(min = 48.dp).testTag("message-attachments-toggle-$messageId")) {
+      Text(if (expanded) stringResource(R.string.message_fewer_attachments)
+        else stringResource(R.string.message_more_attachments, attachments.size - 3))
+    }
+  }
+}
+
+@Composable
+internal fun MessageImageGrid(images: List<ConversationMedia>, load: (suspend (ConversationMedia) -> ByteArray)?,
+  onOpen: (ConversationMedia) -> Unit) {
+  if (images.size == 1) {
+    MessageReadingImage(images.first(), load) { onOpen(images.first()) }
+    return
+  }
+  MessagePhotoGallery(
+    images = images,
+    fillWidth = true,
+    shape = themedCorners(12),
+    load = load,
+    onOpen = onOpen,
+  )
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun MessagePhotoGallery(
+  images: List<ConversationMedia>,
+  fillWidth: Boolean,
+  shape: Shape,
+  modifier: Modifier = Modifier,
+  load: (suspend (ConversationMedia) -> ByteArray)?,
+  onLongClick: (() -> Unit)? = null,
+  onOpen: (ConversationMedia) -> Unit,
+) {
+  if (images.isEmpty()) return
+  if (images.size == 1) {
+    MessagePhotoSingle(
+      item = images.first(),
+      fillWidth = fillWidth,
+      shape = shape,
+      modifier = modifier,
+      load = load,
+      onLongClick = onLongClick,
+      onOpen = { onOpen(images.first()) },
+    )
+    return
+  }
+  val visibleImages = images.take(CHAT_IMAGE_MAX_VISIBLE)
+  val overflowCount = chatCollageOverflowCount(images.size)
+  val gap = CHAT_IMAGE_COLLAGE_GAP_DP.dp
+  BoxWithConstraints(modifier.fillMaxWidth().clip(shape).testTag("message-image-grid")) {
+    when (val plan = computeChatCollagePlan(images.size, maxWidth.value, CHAT_IMAGE_COLLAGE_GAP_DP)) {
+      is ChatCollagePlan.AsymmetricThree -> {
+        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+          val first = visibleImages[0]
+          key("${first.id.ifBlank { first.uri }}#0") {
+            MessageCollageTile(
+              item = first,
+              widthDp = plan.leftWidth,
+              heightDp = plan.totalHeight,
+              load = load,
+              onLongClick = onLongClick,
+              onOpen = { onOpen(first) },
+            )
+          }
+          Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            for (index in 1..2) {
+              val item = visibleImages[index]
+              key("${item.id.ifBlank { item.uri }}#$index") {
+                MessageCollageTile(
+                  item = item,
+                  widthDp = plan.rightWidth,
+                  heightDp = plan.rightTileHeight,
+                  load = load,
+                  onLongClick = onLongClick,
+                  onOpen = { onOpen(item) },
+                )
+              }
+            }
+          }
+        }
+      }
+      is ChatCollagePlan.Rows -> {
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+          plan.rows.forEachIndexed { rowIndex, row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+              for (colIndex in 0 until row.count) {
+                val itemIndex = row.startIndex + colIndex
+                val image = visibleImages[itemIndex]
+                val badge = if (itemIndex == visibleImages.lastIndex && overflowCount > 0) overflowCount else 0
+                val tileKey = "${image.id.ifBlank { image.uri }}#$rowIndex:$colIndex"
+                key(tileKey) {
+                  MessageCollageTile(
+                    item = image,
+                    widthDp = row.tileWidth,
+                    heightDp = row.tileHeight,
+                    load = load,
+                    overflowCount = badge,
+                    onLongClick = onLongClick,
+                    onOpen = { onOpen(image) },
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun MessagePhotoSingle(
+  item: ConversationMedia,
+  fillWidth: Boolean,
+  shape: Shape,
+  modifier: Modifier = Modifier,
+  load: (suspend (ConversationMedia) -> ByteArray)?,
+  onLongClick: (() -> Unit)? = null,
+  onOpen: () -> Unit,
+) {
+  var attempt by remember(item) { mutableStateOf(0) }
+  val result by produceState<Result<android.graphics.Bitmap>?>(null, item, load, attempt) {
+    value = null
+    value = runCatching {
+      val bytes = load?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
+      withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, 1440) ?: error("INVALID_IMAGE") }
+    }.onFailure { if (it is CancellationException) throw it }
+  }
+  val boxModifier = if (fillWidth) modifier.fillMaxWidth() else modifier
+  BoxWithConstraints(boxModifier) {
+    val bitmap = result?.getOrNull()
+    val ratio = bitmap?.let { it.width.toFloat() / it.height.coerceAtLeast(1) }
+    val size = computeSingleChatImageSize(
+      availableWidth = maxWidth.value,
+      naturalRatio = ratio,
+      fillWidth = fillWidth,
+    )
+    val clickModifier = if (onLongClick != null) {
+      Modifier.combinedClickable(
+        onClick = onOpen,
+        onLongClick = onLongClick,
+        hapticFeedbackEnabled = true,
+        onLongClickLabel = stringResource(R.string.assistant_message_more),
+      )
+    } else {
+      Modifier.clickable(onClick = onOpen)
+    }
+    Box(
+      modifier = Modifier
+        .width(size.width.dp)
+        .height(size.height.dp)
+        .clip(shape)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        .then(clickModifier)
+        .testTag("message-image-${item.id}"),
+      contentAlignment = Alignment.Center,
+    ) {
+      if (bitmap != null) {
+        androidx.compose.foundation.Image(
+          bitmap = bitmap.asImageBitmap(),
+          contentDescription = item.name,
+          modifier = Modifier.fillMaxSize().testTag("message-image-thumbnail-${item.id}"),
+          contentScale = ContentScale.Crop,
+        )
+      } else if (result == null) {
+        BrandLoadingIndicator(modifier = Modifier.size(24.dp))
+      } else {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(12.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          ActionIcon(R.drawable.action_photo, size = 24.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Text(
+            item.name,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.assistant_context_retry)) }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun MessageCollageTile(
+  item: ConversationMedia,
+  widthDp: Float,
+  heightDp: Float,
+  load: (suspend (ConversationMedia) -> ByteArray)?,
+  overflowCount: Int = 0,
+  onLongClick: (() -> Unit)? = null,
+  onOpen: () -> Unit,
+) {
+  val decodeTarget = (maxOf(widthDp, heightDp) * 3f).roundToInt().coerceIn(256, 1024)
+  val result by produceState<Result<android.graphics.Bitmap>?>(initialValue = null, item, load, decodeTarget) {
+    value = null
+    value = runCatching {
+      val bytes = load?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
+      withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, decodeTarget) ?: error("INVALID_IMAGE") }
+    }.onFailure { if (it is CancellationException) throw it }
+  }
+  val bitmap = result?.getOrNull()
+  val clickModifier = if (onLongClick != null) {
+    Modifier.combinedClickable(
+      onClick = onOpen,
+      onLongClick = onLongClick,
+      hapticFeedbackEnabled = true,
+      onLongClickLabel = stringResource(R.string.assistant_message_more),
+    )
+  } else {
+    Modifier.clickable(onClick = onOpen)
+  }
+  Box(
+    modifier = Modifier
+      .width(widthDp.dp)
+      .height(heightDp.dp)
+      .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+      .then(clickModifier)
+      .testTag("message-image-${item.id}"),
+    contentAlignment = Alignment.Center,
+  ) {
+    if (bitmap != null) {
+      androidx.compose.foundation.Image(
+        bitmap = bitmap.asImageBitmap(),
+        contentDescription = item.name,
+        modifier = Modifier.fillMaxSize().testTag("message-image-thumbnail-${item.id}"),
+        contentScale = ContentScale.Crop,
+      )
+    } else if (result == null) {
+      BrandLoadingIndicator(modifier = Modifier.size(20.dp))
+    } else {
+      ActionIcon(R.drawable.action_photo, size = 22.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (overflowCount > 0) {
+      Box(
+        modifier = Modifier.fillMaxSize().background(LocalStatusColors.current.scrim),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = "+$overflowCount",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = Color.White,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun MessageReadingImage(item: ConversationMedia, load: (suspend (ConversationMedia) -> ByteArray)?, onOpen: () -> Unit) {
+  var attempt by remember(item) { mutableStateOf(0) }
+  val result by produceState<Result<android.graphics.Bitmap>?>(null, item, load, attempt) {
+    value = null
+    value = runCatching {
+      val bytes = load?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
+      withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, 1440) ?: error("INVALID_IMAGE") }
+    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+  }
+  BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val bitmap = result?.getOrNull()
+    val ratio = bitmap?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: (320f / 180f)
+    val width = minOf(maxWidth.value, 320f, 280f * ratio, bitmap?.width?.toFloat() ?: 320f)
+    val height = width / ratio
+    Card(onClick = onOpen, modifier = Modifier.width(width.dp).height(height.dp).testTag("message-image-${item.id}"),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+      if (bitmap != null) androidx.compose.foundation.Image(bitmap.asImageBitmap(), item.name,
+        modifier = Modifier.fillMaxWidth().height(height.dp).testTag("message-image-thumbnail-${item.id}"), contentScale = ContentScale.Fit)
+      else if (result == null) Box(Modifier.fillMaxWidth().height(height.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh))
+      else Column(Modifier.padding(12.dp)) {
+        Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.assistant_context_retry)) }
+      }
+    }
+  }
+}
+
+@Composable
+private fun MessageOutcome(items: List<ConversationArtifact>, status: String?, summary: String?,
+  load: (suspend (ConversationMedia) -> ByteArray)?,
+  onPreview: (ConversationMedia, List<ConversationMedia>) -> Unit, onOpenLink: (String) -> Unit) {
+  if (items.isEmpty() && status == null) return
+  if (status == "failed") Text(stringResource(R.string.message_result_failed),
+    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+  if (items.isEmpty() && !summary.isNullOrBlank()) Text(summary, style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant)
+  val images = items.filter { it.availability == "available" && it.uri != null &&
+    (it.kind == "image" || it.mimeType?.startsWith("image/") == true) }
+    .map { ConversationMedia(it.artifactId, it.title, "image", it.mimeType.orEmpty(),
+      it.sizeBytes ?: 0, it.uri!!, it.workspaceRelativePath) }
+  if (images.isNotEmpty()) MessageImageGrid(images, load) { onPreview(it, images) }
+  items.filterNot { item -> images.any { it.id == item.artifactId } }.forEach { item ->
+    val enabled = item.availability == "available" && (item.uri != null || item.shareUrl != null)
+    MessageResultCapsule(
+      title = item.title,
+      icon = R.drawable.tab_notes,
+      metadata = if (item.availability != "available") item.availability.replace('_', ' ')
+        else item.sizeBytes?.let { mediaDetail("", it) },
+      enabled = enabled,
+      modifier = Modifier.testTag("message-artifact-${item.artifactId}"),
+      onClick = {
+        if (item.uri != null) onPreview(ConversationMedia(item.artifactId, item.title, item.kind,
+          item.mimeType.orEmpty(), item.sizeBytes ?: 0, item.uri, item.workspaceRelativePath), emptyList())
+        else item.shareUrl?.let(onOpenLink)
+      },
+    )
+  }
+}
+
+internal fun filterVisibleMessageTargets(
+  targets: List<ConversationTarget>,
+  a2uiSurfaces: List<ChatA2uiSurface>,
+  chatPreviews: List<ChatPreviewSurface>,
+  mcpAppSurfaces: List<ChatMcpAppSurface>,
+): List<ConversationTarget> {
+  if (targets.isEmpty()) return targets
+  val previewIds = chatPreviews.mapTo(hashSetOf()) { it.id }
+  val a2uiIds = a2uiSurfaces.mapTo(hashSetOf()) { it.id }
+  val mcpAppIds = mcpAppSurfaces.mapTo(hashSetOf()) { it.surfaceId }
+  return targets.filterNot { target ->
+    when (target.kind) {
+      "chat_preview" -> target.id in previewIds
+      "mcp_app" -> target.id in mcpAppIds
+      "a2ui_surface" -> target.id in a2uiIds
+      else -> false
+    }
+  }
+}
+
+@Composable
+private fun MessageTargets(items: List<ConversationTarget>, onOpen: (ConversationTarget) -> Unit) {
+  items.take(6).forEach { item ->
+    MessageResultCapsule(
+      title = item.title,
+      icon = when (item.kind) {
+        "task", "project" -> R.drawable.tab_progress
+        "session" -> R.drawable.tab_conversations
+        else -> R.drawable.tab_notes
+      },
+      metadata = if (item.searchResult) {
+        val type = when (item.kind) {
+          "task" -> stringResource(R.string.chat_search_view_task)
+          "session" -> stringResource(R.string.chat_search_result_session)
+          "project" -> stringResource(R.string.chat_search_result_project)
+          else -> stringResource(R.string.chat_search_result_note)
+        }
+        listOfNotNull(type, item.projectTitle, item.summary).joinToString(" · ")
+      } else when (item.status) {
+        "running" -> stringResource(R.string.conversations_task_running)
+        "completed" -> stringResource(R.string.conversations_task_completed)
+        else -> null
+      },
+      enabled = "open" in item.capabilities,
+      modifier = Modifier.testTag("message-target-${item.kind}-${item.id}"),
+      onClick = { onOpen(if (item.kind == "task" && item.searchResult) item.copy(kind = "task-detail") else item) },
+    )
+    if (item.kind == "task" && item.searchResult && "continue_in_chat" in item.capabilities) {
+      TextButton(onClick = { onOpen(item) }, modifier = Modifier.testTag("message-target-continue-${item.id}")) {
+        Text(stringResource(R.string.chat_search_continue_task))
+      }
+    }
+  }
+}
+
+@Composable
+private fun MessageResultCapsule(
+  title: String,
+  icon: Int,
+  metadata: String?,
+  enabled: Boolean,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit,
+) {
+  Surface(
+    onClick = onClick,
+    enabled = enabled,
+    modifier = modifier.widthIn(max = 320.dp).fillMaxWidth().heightIn(min = 44.dp),
+    shape = themedCorners(18),
+    color = LocalChatColors.current.card,
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Icon(painterResource(icon), contentDescription = null,
+        tint = LocalChatColors.current.action, modifier = Modifier.size(18.dp))
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+          style = MaterialTheme.typography.bodyMedium)
+        if (!metadata.isNullOrBlank()) Text(metadata,
+          maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+      if (enabled) ActionIcon(R.drawable.action_chevron_right,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, size = 14.dp)
+    }
+  }
+}
+
+@Composable
+internal fun ColumnScope.MessageMediaPreview(request: MessagePreviewRequest,
+  load: suspend (String, ConversationMedia) -> ByteArray, streaming: MessageMediaStreaming?, onClose: () -> Unit) {
+  if (mediaPreviewKind(request.media) == "image") {
+    MessageImageGallery(request, load, onClose)
+    return
+  }
+  val context = LocalContext.current
+  val activeMedia = request.media
+  val video = mediaPreviewKind(activeMedia) == "video"
+  val audio = mediaPreviewKind(activeMedia) == "audio"
+  var retry by remember(request) { mutableStateOf(0) }
+  var playbackFailed by remember(request, retry) { mutableStateOf(false) }
+  val result by produceState<Result<MessagePreviewContent>?>(null, request.conversationId, activeMedia, retry) {
+    value = null
+    try {
+      val url = if (video || audio) streaming?.playbackUrl?.invoke(request.conversationId, activeMedia) else null
+      value = Result.success(if (url != null) MessagePreviewContent(Uri.parse(url))
+      else MessagePreviewContent(bytes = load(request.conversationId, activeMedia)))
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (error: Exception) { value = Result.failure(error) }
+  }
+  val export = rememberPreviewExport(activeMedia.mimeType.ifBlank { "application/octet-stream" })
+  val preview = result?.getOrNull()
+  val payload = preview?.bytes
+  val source = preview?.source
+  PreviewHeader(activeMedia.name, onClose, "message-media-preview-close") { dismiss ->
+    DropdownMenuItem(text = { Text(stringResource(R.string.preview_download)) }, enabled = preview != null, onClick = {
+      dismiss()
+      if (payload != null) export(activeMedia.name) { it.write(payload) }
+      else if (streaming != null && source != null) export(activeMedia.name) { output ->
+        val destination = File.createTempFile("chat-media-export-", ".part", context.cacheDir)
+        try {
+          streaming.download(request.conversationId, activeMedia, destination)
+          destination.inputStream().use { it.copyTo(output) }
+        } finally { destination.delete() }
+      }
+    })
+  }
+  Column(modifier = Modifier.fillMaxWidth().weight(1f)
+    .testTag("message-media-preview")) {
+    if (result == null) {
+      BrandLoadingPanel(
+        modifier = Modifier.fillMaxSize()
+          .padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp)
+          .testTag("message-media-preview-loading"),
+      )
+    } else if (playbackFailed || preview == null) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(stringResource(R.string.message_preview_unavailable), color = MaterialTheme.colorScheme.error,
+          modifier = Modifier.testTag("message-media-preview-error"))
+        if (audio || video) TextButton(onClick = { retry++ }) { Text(stringResource(R.string.music_retry)) }
+      }
+    } else if (video || audio) {
+      if (source != null) {
+        if (video) PreviewVideo(source, Modifier.fillMaxWidth().weight(1f), onError = { playbackFailed = true })
+        else Box(Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp)) {
+          AudioMessagePreview(source, onError = { playbackFailed = true })
+        }
+      } else if (payload != null) {
+        MessageLocalMediaPreview(payload, activeMedia, video, Modifier.fillMaxWidth().weight(1f),
+          onError = { playbackFailed = true })
+      }
+    } else if (payload == null) {
+      Text(stringResource(R.string.message_preview_unavailable), color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp))
+    } else if (previewFileKind(activeMedia.name, activeMedia.mimeType) == PreviewFileKind.SVG) {
+      FilePreviewContent(activeMedia.name, activeMedia.mimeType, payload,
+        modifier = Modifier.fillMaxWidth().weight(1f))
+    } else if (previewFileKind(activeMedia.name, activeMedia.mimeType) != PreviewFileKind.BINARY) {
+      FilePreviewContent(activeMedia.name, activeMedia.mimeType, payload,
+        modifier = Modifier.fillMaxWidth().weight(1f))
+    } else {
+      Box(Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp)) {
+        BinaryMessagePreview(payload, activeMedia)
+      }
+    }
+
+  }
+}
+
+internal data class MessageMediaStreaming(
+  val playbackUrl: suspend (String, ConversationMedia) -> String?,
+  val download: suspend (String, ConversationMedia, File) -> Unit,
+)
+
+private data class MessagePreviewContent(val source: Uri? = null, val bytes: ByteArray? = null)
+
+@Composable
+private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
+  load: suspend (String, ConversationMedia) -> ByteArray, onClose: () -> Unit) {
+  val gallery = request.imageGallery.takeIf { it.isNotEmpty() } ?: listOf(request.media)
+  val pager = rememberPagerState(initialPage = gallery.indexOfFirst { it.id == request.media.id }.coerceAtLeast(0),
+    pageCount = { gallery.size })
+  val scope = rememberCoroutineScope()
+  val context = LocalContext.current
+  val view = LocalView.current
+  var zoomed by remember(request) { mutableStateOf(false) }
+  LaunchedEffect(pager.currentPage) { zoomed = false }
+  val selectedImage = gallery[pager.currentPage.coerceIn(0, gallery.lastIndex)]
+  val export = rememberPreviewExport(selectedImage.mimeType.ifBlank { "image/*" })
+  val unavailableText = stringResource(R.string.message_preview_unavailable)
+  PreviewHeader(selectedImage.name, onClose, "message-media-preview-close") { dismiss ->
+    DropdownMenuItem(text = { Text(stringResource(R.string.sidebar_share_conversation)) }, onClick = {
+      dismiss()
+      scope.launch {
+        runCatching {
+          val bytes = load(request.conversationId, selectedImage)
+          val file = withContext(Dispatchers.IO) {
+            val directory = File(context.cacheDir, "message-media").apply { mkdirs() }
+            directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(15)?.forEach { it.delete() }
+            File.createTempFile("share-", mediaExtension(selectedImage.name), directory).apply { writeBytes(bytes) }
+          }
+          val uri = FileProvider.getUriForFile(context, "${context.packageName}.camera-capture", file)
+          val intent = Intent(Intent.ACTION_SEND)
+            .setType(selectedImage.mimeType.ifBlank { "image/*" })
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          context.startActivity(Intent.createChooser(intent, selectedImage.name))
+        }.onFailure {
+          if (it is CancellationException) throw it
+          xopcShowToast(context, unavailableText)
+        }
+      }
+    })
+    DropdownMenuItem(text = { Text(stringResource(R.string.preview_download)) }, onClick = {
+      dismiss()
+      export(selectedImage.name) { it.write(load(request.conversationId, selectedImage)) }
+    })
+  }
+  Column(Modifier.fillMaxWidth().weight(1f)
+    .testTag("message-media-preview")) {
+    HorizontalPager(pager, modifier = Modifier.fillMaxWidth().weight(1f).testTag("message-image-pager"),
+      beyondViewportPageCount = 1, userScrollEnabled = !zoomed,
+      key = { index -> "${gallery[index].id.ifBlank { gallery[index].uri }}#$index" }) { page ->
+      val media = gallery[page]
+      val bitmap by produceState<Result<android.graphics.Bitmap>?>(null, media, request.conversationId) {
+        value = null
+        value = runCatching {
+          val bytes = load(request.conversationId, media)
+          withContext(Dispatchers.Default) { requireNotNull(decodeChatThumbnail(bytes, 2560)) }
+        }.onFailure { if (it is CancellationException) throw it }
+      }
+      Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val image = bitmap?.getOrNull()
+        if (image != null) ZoomableMessageImage(
+          bitmap = image,
+          label = media.name,
+          identity = media.id,
+          active = page == pager.currentPage,
+          modifier = Modifier.fillMaxSize(),
+          onDismiss = {
+            XopcHaptics.click(view)
+            onClose()
+          },
+          onZoomChanged = { zoomed = it },
+        )
+        else if (bitmap == null) BrandLoadingPanel(modifier = Modifier.testTag("message-image-decoding"))
+        else Text(stringResource(R.string.message_preview_unavailable), modifier = Modifier.testTag("message-media-preview-error"))
+      }
+    }
+    if (gallery.size > 1 && !zoomed) {
+      MessageGalleryThumbnailStrip(
+        gallery = gallery,
+        currentPage = pager.currentPage,
+        conversationId = request.conversationId,
+        load = load,
+        onSelect = { target ->
+          XopcHaptics.selection(view)
+          scope.launch { pager.animateScrollToPage(target) }
+        },
+      )
+    }
+    if (gallery.size > 1) Row(
+      Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 10.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      OutlinedButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
+        enabled = pager.currentPage > 0, modifier = Modifier.testTag("message-image-previous")) {
+        Text(stringResource(R.string.message_previous_image))
+      }
+      Text(
+        "${pager.currentPage + 1} / ${gallery.size}",
+        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+      )
+      OutlinedButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
+        enabled = pager.currentPage < gallery.lastIndex, modifier = Modifier.testTag("message-image-next")) {
+        Text(stringResource(R.string.message_next_image))
+      }
+    }
+
+  }
+}
+
+@Composable
+private fun MessageGalleryThumbnailStrip(
+  gallery: List<ConversationMedia>,
+  currentPage: Int,
+  conversationId: String,
+  load: suspend (String, ConversationMedia) -> ByteArray,
+  onSelect: (Int) -> Unit,
+) {
+  val listState = rememberLazyListState()
+  val activeColor = LocalChatColors.current.action
+  LaunchedEffect(currentPage) {
+    runCatching { listState.animateScrollToItem(currentPage.coerceIn(0, gallery.lastIndex)) }
+  }
+  LazyRow(
+    state = listState,
+    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).testTag("message-image-thumbnail-strip"),
+    contentPadding = PaddingValues(horizontal = XopcDesignTokens.PagePaddingX),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    itemsIndexed(gallery, key = { index, item -> "thumb-${item.id.ifBlank { item.uri }}#$index" }) { index, media ->
+      val thumb by produceState<android.graphics.Bitmap?>(null, media, conversationId) {
+        value = runCatching {
+          val bytes = load(conversationId, media)
+          withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, 160) }
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+      }
+      val selected = index == currentPage
+      Box(
+        modifier = Modifier
+          .size(48.dp)
+          .clip(themedCorners(10))
+          .background(if (selected) activeColor else Color.Transparent)
+          .padding(if (selected) 2.dp else 0.dp)
+          .clip(themedCorners(8))
+          .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+          .clickable { onSelect(index) }
+          .testTag("message-image-thumb-$index"),
+        contentAlignment = Alignment.Center,
+      ) {
+        if (thumb != null) {
+          androidx.compose.foundation.Image(
+            bitmap = thumb!!.asImageBitmap(),
+            contentDescription = media.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun ZoomableMessageImage(
+  bitmap: android.graphics.Bitmap,
+  label: String,
+  identity: String,
+  active: Boolean,
+  modifier: Modifier = Modifier.fillMaxWidth().height(420.dp),
+  onDismiss: (() -> Unit)? = null,
+  onZoomChanged: (Boolean) -> Unit,
+) {
+  var zoom by remember(identity) { mutableFloatStateOf(1f) }
+  var offsetX by remember(identity) { mutableFloatStateOf(0f) }
+  var offsetY by remember(identity) { mutableFloatStateOf(0f) }
+  var dismissY by remember(identity) { mutableFloatStateOf(0f) }
+  var animJob by remember(identity) { mutableStateOf<Job?>(null) }
+  val scope = rememberCoroutineScope()
+  val view = LocalView.current
+  val motionAllowed = rememberMotionAllowed()
+  val zoomChanged by rememberUpdatedState(onZoomChanged)
+  val latestOnDismiss by rememberUpdatedState(onDismiss)
+  val dismissThresholdPx = with(LocalDensity.current) { 110.dp.toPx() }
+  LaunchedEffect(active) {
+    animJob?.cancel()
+    animJob = null
+    zoom = 1f
+    offsetX = 0f
+    offsetY = 0f
+    dismissY = 0f
+    zoomChanged(false)
+  }
+  val dismissFraction = (abs(dismissY) / (dismissThresholdPx * 2f)).coerceIn(0f, 0.35f)
+  Box(modifier.clipToBounds()) {
+    androidx.compose.foundation.Image(bitmap.asImageBitmap(), label,
+      modifier = Modifier.fillMaxSize()
+        .graphicsLayer {
+          val scale = zoom * (1f - dismissFraction * 0.25f)
+          scaleX = scale
+          scaleY = scale
+          translationX = offsetX
+          translationY = offsetY + dismissY
+          alpha = 1f - dismissFraction
+        }
+        .testTag(if (active) "message-media-preview-image" else "message-media-preview-cached-$identity"),
+      contentScale = ContentScale.Fit)
+    Box(
+      Modifier.matchParentSize()
+        .pointerInput(identity, bitmap, active, motionAllowed) {
+          fun clamp(candidate: Offset, scale: Float): Offset {
+            val fit = minOf(size.width.toFloat() / bitmap.width, size.height.toFloat() / bitmap.height)
+            val limitX = ((bitmap.width * fit * scale - size.width) / 2).coerceAtLeast(0f)
+            val limitY = ((bitmap.height * fit * scale - size.height) / 2).coerceAtLeast(0f)
+            return Offset(candidate.x.coerceIn(-limitX, limitX), candidate.y.coerceIn(-limitY, limitY))
+          }
+          detectTapGestures(
+            onDoubleTap = { tap ->
+              if (!active) return@detectTapGestures
+              XopcHaptics.selection(view)
+              animJob?.cancel()
+              val startZoom = zoom
+              val startX = offsetX
+              val startY = offsetY
+              val targetScale = if (startZoom > 1.05f) 1f else 2f
+              val targetOffset = if (targetScale <= 1.01f) {
+                Offset.Zero
+              } else {
+                clamp(
+                  Offset(size.width / 2f - tap.x, size.height / 2f - tap.y),
+                  targetScale,
+                )
+              }
+              zoomChanged(targetScale > 1.01f)
+              if (!motionAllowed) {
+                zoom = targetScale
+                offsetX = targetOffset.x
+                offsetY = targetOffset.y
+              } else {
+                animJob = scope.launch {
+                  val progress = Animatable(0f)
+                  progress.animateTo(1f, XopcMotionTokens.composerSpring()) {
+                    val t = value
+                    zoom = startZoom + (targetScale - startZoom) * t
+                    offsetX = startX + (targetOffset.x - startX) * t
+                    offsetY = startY + (targetOffset.y - startY) * t
+                  }
+                }
+              }
+            },
+          )
+        }
+        .pointerInput(identity, bitmap, active, dismissThresholdPx, motionAllowed) {
+          fun clamp(candidate: Offset, scale: Float): Offset {
+            val fit = minOf(size.width.toFloat() / bitmap.width, size.height.toFloat() / bitmap.height)
+            val limitX = ((bitmap.width * fit * scale - size.width) / 2).coerceAtLeast(0f)
+            val limitY = ((bitmap.height * fit * scale - size.height) / 2).coerceAtLeast(0f)
+            return Offset(candidate.x.coerceIn(-limitX, limitX), candidate.y.coerceIn(-limitY, limitY))
+          }
+          awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var totalDragX = 0f
+            var totalDragY = 0f
+            var movedPastSlop = false
+            var verticalDismissLocked = false
+            var horizontalRejected = false
+            do {
+              val event = awaitPointerEvent()
+              val pressedCount = event.changes.count { it.pressed }
+              if (active && pressedCount > 1) {
+                animJob?.cancel()
+                verticalDismissLocked = false
+                dismissY = 0f
+                val next = (zoom * event.calculateZoom()).coerceIn(1f, 3f)
+                val center = event.calculateCentroid(useCurrent = false) - Offset(size.width / 2f, size.height / 2f)
+                val currentOffset = Offset(offsetX, offsetY)
+                if (center.x.isFinite() && center.y.isFinite()) {
+                  val clamped = clamp(center - (center - currentOffset) * (next / zoom) + event.calculatePan(), next)
+                  offsetX = clamped.x
+                  offsetY = clamped.y
+                }
+                zoom = next
+                zoomChanged(next > 1.01f)
+                event.changes.forEach { it.consume() }
+              } else if (active && pressedCount == 1) {
+                val pan = event.calculatePan()
+                totalDragX += pan.x
+                totalDragY += pan.y
+                if (!movedPastSlop && Offset(totalDragX, totalDragY).getDistance() > viewConfiguration.touchSlop) {
+                  movedPastSlop = true
+                }
+                if (zoom > 1.01f) {
+                  // Only consume once pointer actually drags so stationary double-tap UP passes reach detectTapGestures.
+                  if (movedPastSlop) {
+                    animJob?.cancel()
+                    val clamped = clamp(Offset(offsetX + pan.x, offsetY + pan.y), zoom)
+                    offsetX = clamped.x
+                    offsetY = clamped.y
+                    event.changes.forEach { it.consume() }
+                  }
+                } else if (latestOnDismiss != null && movedPastSlop && !horizontalRejected) {
+                  if (!verticalDismissLocked) {
+                    if (totalDragY > 0f && totalDragY > abs(totalDragX) * 1.25f) {
+                      verticalDismissLocked = true
+                      animJob?.cancel()
+                    } else {
+                      horizontalRejected = true
+                    }
+                  }
+                  if (verticalDismissLocked) {
+                    dismissY = (dismissY + pan.y).coerceAtLeast(0f)
+                    event.changes.forEach { it.consume() }
+                  }
+                }
+              }
+            } while (event.changes.any { it.pressed })
+            if (verticalDismissLocked) {
+              if (dismissY >= dismissThresholdPx) {
+                dismissY = 0f
+                latestOnDismiss?.invoke()
+              } else if (dismissY > 0f) {
+                val startDismiss = dismissY
+                if (!motionAllowed) {
+                  dismissY = 0f
+                } else {
+                  animJob = scope.launch {
+                    val anim = Animatable(startDismiss)
+                    anim.animateTo(0f, XopcMotionTokens.composerSpring()) {
+                      dismissY = value
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+    )
+  }
+}
+
+@Composable
+private fun MessageLocalMediaPreview(bytes: ByteArray, media: ConversationMedia, video: Boolean,
+  modifier: Modifier, onError: () -> Unit) {
+  val context = LocalContext.current
+  var path by remember(media) { mutableStateOf<File?>(null) }
+  LaunchedEffect(media, bytes) {
+    var temporary: File? = null
+    try {
+      temporary = File.createTempFile("media-preview-", mediaExtension(media.name), context.cacheDir)
+      withContext(Dispatchers.IO) { temporary.writeBytes(bytes) }
+      path = temporary
+      kotlinx.coroutines.awaitCancellation()
+    } catch (error: kotlinx.coroutines.CancellationException) {
+      throw error
+    } catch (_: Exception) {
+      onError()
+    } finally {
+      temporary?.delete()
+    }
+  }
+  val file = path
+  if (file != null) {
+    if (video) PreviewVideo(file, modifier, onError = onError)
+    else Box(Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp)) {
+      AudioMessagePreview(Uri.fromFile(file), onError)
+    }
+  }
+  else BrandLoadingPanel(modifier = modifier)
+}
+
+@Composable
+private fun BinaryMessagePreview(payload: ByteArray, media: ConversationMedia) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  var error by remember(media.id) { mutableStateOf(false) }
+  Column(modifier = Modifier.fillMaxWidth().testTag("message-media-preview-binary"),
+    verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Text(mediaSymbol(media), style = MaterialTheme.typography.headlineMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(stringResource(R.string.message_preview_unsupported),
+      color = MaterialTheme.colorScheme.onSurfaceVariant)
+    OutlinedButton(onClick = {
+      scope.launch {
+        error = false
+        runCatching {
+          val file = withContext(Dispatchers.IO) {
+            val directory = File(context.cacheDir, "message-media").apply { mkdirs() }
+            directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(15)?.forEach { it.delete() }
+            File.createTempFile("open-", mediaExtension(media.name), directory).apply { writeBytes(payload) }
+          }
+          val uri = FileProvider.getUriForFile(context, "${context.packageName}.camera-capture", file)
+          val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, media.mimeType.ifBlank { "application/octet-stream" })
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          context.startActivity(Intent.createChooser(intent, media.name))
+        }.onFailure { error = true }
+      }
+    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("message-media-open-system")) {
+      Text(stringResource(R.string.message_open_with_app))
+    }
+    if (error) Text(stringResource(R.string.message_open_with_app_error), color = MaterialTheme.colorScheme.error)
+  }
+}
+
+@Composable
+private fun AudioMessagePreview(source: Uri, onError: () -> Unit) {
+  val context = LocalContext.current
+  val latestError by rememberUpdatedState(onError)
+  var player by remember(source) { mutableStateOf<MediaPlayer?>(null) }
+  var playing by remember(source) { mutableStateOf(false) }
+  var durationMs by remember(source) { mutableStateOf(0) }
+  var positionMs by remember(source) { mutableStateOf(0) }
+  var scrubMs by remember(source) { mutableStateOf<Float?>(null) }
+  DisposableEffect(source) {
+    val native = MediaPlayer()
+    try {
+      native.setOnPreparedListener {
+        durationMs = it.duration.coerceAtLeast(0)
+        player = it
+      }
+      native.setOnErrorListener { _, _, _ -> latestError(); true }
+      native.setOnCompletionListener {
+        playing = false
+        positionMs = durationMs
+      }
+      native.setOnSeekCompleteListener { runCatching { positionMs = it.currentPosition } }
+      native.setDataSource(context, source, XopcLinkLoopback.playerHeaders(source.toString()))
+      native.prepareAsync()
+    } catch (_: Exception) {
+      latestError()
+    }
+    onDispose { native.release() }
+  }
+  LaunchedEffect(player, playing) {
+    while (playing) {
+      player?.let { runCatching { positionMs = it.currentPosition } }
+      delay(200)
+    }
+  }
+  val ready = player
+  val seekLabel = stringResource(R.string.music_seek)
+  Column(modifier = Modifier.fillMaxWidth().testTag("message-media-preview-audio"),
+    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (ready == null) {
+      BrandLoadingPanel(minHeight = 120.dp)
+    } else {
+      Slider(
+        value = (scrubMs ?: positionMs.toFloat()).coerceIn(0f, durationMs.toFloat()),
+        onValueChange = { scrubMs = it },
+        onValueChangeFinished = {
+          scrubMs?.let { target ->
+            positionMs = target.toInt()
+            runCatching { ready.seekTo(positionMs.toLong(), MediaPlayer.SEEK_CLOSEST) }
+              .onFailure { latestError() }
+          }
+          scrubMs = null
+        },
+        valueRange = 0f..durationMs.coerceAtLeast(1).toFloat(),
+        enabled = durationMs > 0,
+        modifier = Modifier.semantics { contentDescription = seekLabel }.testTag("message-audio-progress"),
+      )
+      Text("${videoPlaybackTime(positionMs)} / ${videoPlaybackTime(durationMs)}",
+        style = MaterialTheme.typography.labelMedium)
+      OutlinedButton(onClick = {
+        runCatching {
+          if (playing) ready.pause() else {
+            if (durationMs > 0 && positionMs >= durationMs) ready.seekTo(0)
+            ready.start()
+          }
+          playing = !playing
+        }.onFailure {
+          playing = false
+          latestError()
+        }
+      }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("message-audio-toggle")) {
+        Text(stringResource(if (playing) R.string.message_audio_pause else R.string.message_audio_play))
+      }
+    }
+  }
+}
+
+private fun mediaDetail(mimeType: String, size: Long): String {
+  val type = mimeType.ifBlank { "file" }
+  if (size <= 0) return type
+  val formatted = if (size >= 1024 * 1024) "%.1f MB".format(size / (1024.0 * 1024.0))
+  else if (size >= 1024) "%.1f KB".format(size / 1024.0) else "$size B"
+  return "$type · $formatted"
+}
+
+private fun mediaShortSize(size: Long): String = when {
+  size <= 0 -> ""
+  size >= 1024 * 1024 -> "%.1f MB".format(size / (1024.0 * 1024.0))
+  size >= 1024 -> "%.1f KB".format(size / 1024.0)
+  else -> "$size B"
+}
+
+private fun mediaSymbol(media: ConversationMedia): String = when {
+  media.mimeType == "application/pdf" || media.name.endsWith(".pdf", ignoreCase = true) -> "PDF"
+  mediaPreviewKind(media) == "video" -> "▶"
+  mediaPreviewKind(media) == "text" -> "TXT"
+  else -> "▤"
+}
+
+private fun mediaPreviewKind(media: ConversationMedia): String {
+  val mimeType = media.mimeType.lowercase()
+  val extension = media.name.substringAfterLast('.', "").lowercase()
+  return when {
+    mimeType.startsWith("image/") || media.type == "image" ||
+      extension in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "heic") -> "image"
+    mimeType.startsWith("audio/") || media.type == "audio" ||
+      extension in setOf("mp3", "m4a", "aac", "wav", "ogg", "opus", "flac") -> "audio"
+    mimeType.startsWith("video/") || media.type == "video" || extension in setOf("mp4", "mov", "mkv", "webm") -> "video"
+    mimeType.startsWith("text/") || mimeType in setOf("application/json", "application/xml") ||
+      extension in setOf("txt", "md", "markdown", "json", "csv", "html", "htm", "xml", "log") -> "text"
+    else -> "binary"
+  }
+}
+
+private fun mediaExtension(name: String): String = name.substringAfterLast('.', "tmp")
+  .take(8).filter { it.isLetterOrDigit() }.ifBlank { "tmp" }.let { ".$it" }
+
+internal fun decodeChatThumbnail(bytes: ByteArray, maxPixel: Int): android.graphics.Bitmap? = runCatching {
+  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+  BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+  if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+  val limit = maxPixel.coerceAtLeast(1)
+  var sample = 1
+  while (maxOf(bounds.outWidth, bounds.outHeight) / sample > limit) sample *= 2
+  BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+}.getOrNull()

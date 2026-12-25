@@ -1,0 +1,1 @@
+ALTER TABLE work_discovery_onboarding ADD COLUMN first_chat_completed_at INTEGER;

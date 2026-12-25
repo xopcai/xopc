@@ -1,0 +1,30 @@
+.chat-terminal-canvas .xterm {
+  height: 100%;
+  padding: 0;
+  background-color: var(--color-surface-terminal);
+}
+
+/*
+ * @xterm/xterm v6 paints theme.background onto `.xterm-scrollable-element`
+ * instead of `.xterm-viewport`, leaving xterm.css's hardcoded `#000`
+ * background visible in the sub-row gap below `.xterm-screen`.
+ */
+.chat-terminal-canvas .xterm .xterm-viewport {
+  background-color: var(--color-surface-terminal);
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-edge-strong) 55%, transparent) transparent;
+}
+
+.chat-terminal-canvas .xterm-viewport::-webkit-scrollbar {
+  width: 6px;
+}
+
+.chat-terminal-canvas .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.chat-terminal-canvas .xterm-viewport::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: color-mix(in srgb, var(--color-edge-strong) 55%, transparent);
+}

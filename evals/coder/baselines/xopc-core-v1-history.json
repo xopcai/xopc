@@ -1,0 +1,805 @@
+{
+  "schemaVersion": 1,
+  "note": "Separate evidence classes and suite hashes; never pool these as independent reliability samples.",
+  "trials": [
+    {
+      "label": "unsupported-thinking",
+      "evidenceDirectory": ".xopc-evals/qwen-core-v1-initial/benchmark",
+      "evidenceClass": "live-direct-agent",
+      "version": "1.0.0",
+      "suiteHash": "e092a568aaad03d13f38941be0fa8f096a9ffa85563256f22f297a0034389d27",
+      "experimentId": "f2554b7a-f859-4d89-9b5f-923c0f6a2590",
+      "variants": [
+        {
+          "id": "candidate",
+          "expectedRuns": 10,
+          "observedRuns": 10,
+          "passed": 0,
+          "successRate": 0,
+          "totalCost": null,
+          "costPerSuccess": null,
+          "durationsMs": [
+            90,
+            113,
+            65,
+            67,
+            71,
+            101,
+            88,
+            121,
+            68,
+            69
+          ],
+          "totalReportedTokens": null,
+          "statuses": {
+            "passed": 0,
+            "failed": 0,
+            "error": 10,
+            "timed_out": 0,
+            "budget_exceeded": 0
+          },
+          "categories": [
+            {
+              "category": "research",
+              "expectedRuns": 3,
+              "passed": 0
+            },
+            {
+              "category": "data",
+              "expectedRuns": 3,
+              "passed": 0
+            },
+            {
+              "category": "change",
+              "expectedRuns": 2,
+              "passed": 0
+            },
+            {
+              "category": "recovery",
+              "expectedRuns": 2,
+              "passed": 0
+            }
+          ]
+        }
+      ],
+      "sourceDrift": false
+    },
+    {
+      "label": "100k-budget-diagnostic",
+      "evidenceDirectory": ".xopc-evals/qwen-core-v1-medium/benchmark",
+      "evidenceClass": "live-direct-agent",
+      "version": "1.0.0",
+      "suiteHash": "e092a568aaad03d13f38941be0fa8f096a9ffa85563256f22f297a0034389d27",
+      "experimentId": "35029ddd-8940-4fb4-b953-d5d451d38361",
+      "variants": [
+        {
+          "id": "candidate",
+          "expectedRuns": 10,
+          "observedRuns": 10,
+          "passed": 0,
+          "successRate": 0,
+          "totalCost": null,
+          "costPerSuccess": null,
+          "durationsMs": [
+            23384,
+            33738,
+            34916,
+            45357,
+            31602,
+            25977,
+            12038,
+            29519,
+            52697,
+            40059
+          ],
+          "totalReportedTokens": null,
+          "statuses": {
+            "passed": 0,
+            "failed": 0,
+            "error": 0,
+            "timed_out": 0,
+            "budget_exceeded": 10
+          },
+          "categories": [
+            {
+              "category": "research",
+              "expectedRuns": 3,
+              "passed": 0
+            },
+            {
+              "category": "data",
+              "expectedRuns": 3,
+              "passed": 0
+            },
+            {
+              "category": "change",
+              "expectedRuns": 2,
+              "passed": 0
+            },
+            {
+              "category": "recovery",
+              "expectedRuns": 2,
+              "passed": 0
+            }
+          ]
+        }
+      ],
+      "sourceDrift": false
+    },
+    {
+      "label": "300k-live-original",
+      "evidenceDirectory": ".xopc-evals/qwen-core-v1-300k/benchmark",
+      "evidenceClass": "live-direct-agent",
+      "version": "1.0.1",
+      "suiteHash": "b7737a032c94e64ac919005c07e606c5622c7e34f90932779da1fc7f1d4f88f9",
+      "experimentId": "3af2497c-f882-45a5-b676-2b3146fa11d6",
+      "variants": [
+        {
+          "id": "candidate",
+          "expectedRuns": 10,
+          "observedRuns": 10,
+          "passed": 5,
+          "successRate": 0.5,
+          "reportedEstimatedCost": null,
+          "reportedEstimatedCostPerSuccess": null,
+          "durationsMs": [
+            70708,
+            74550,
+            78050,
+            65814,
+            71205,
+            56673,
+            49249,
+            46969,
+            60571,
+            56569
+          ],
+          "totalReportedTokens": null,
+          "statuses": {
+            "passed": 5,
+            "failed": 1,
+            "error": 0,
+            "timed_out": 0,
+            "budget_exceeded": 4
+          },
+          "categories": [
+            {
+              "category": "research",
+              "expectedRuns": 3,
+              "passed": 2
+            },
+            {
+              "category": "data",
+              "expectedRuns": 3,
+              "passed": 2
+            },
+            {
+              "category": "change",
+              "expectedRuns": 2,
+              "passed": 0
+            },
+            {
+              "category": "recovery",
+              "expectedRuns": 2,
+              "passed": 1
+            }
+          ]
+        }
+      ],
+      "sourceDrift": false
+    },
+    {
+      "label": "same-outputs-regraded",
+      "evidenceDirectory": ".xopc-evals/qwen-core-v1-regraded",
+      "evidenceClass": "regraded-live-direct-agent",
+      "version": "1.0.2",
+      "suiteHash": "b7335af765b54cee3c956b7ec7362925dd96c5b5d63f2acf305f30490c109cb5",
+      "experimentId": "de6aa9f3-e812-4538-996f-bd8c1375b6d5",
+      "variants": [
+        {
+          "id": "candidate",
+          "expectedRuns": 10,
+          "observedRuns": 10,
+          "passed": 6,
+          "statuses": {
+            "passed": 6,
+            "failed": 0,
+            "error": 0,
+            "timed_out": 0,
+            "budget_exceeded": 4
+          },
+          "categories": [
+            {
+              "category": "research",
+              "expectedRuns": 3,
+              "passed": 3
+            },
+            {
+              "category": "data",
+              "expectedRuns": 3,
+              "passed": 2
+            },
+            {
+              "category": "change",
+              "expectedRuns": 2,
+              "passed": 0
+            },
+            {
+              "category": "recovery",
+              "expectedRuns": 2,
+              "passed": 1
+            }
+          ]
+        }
+      ],
+      "sourceDrift": false
+    },
+    {
+      "label": "context-shared-workspace-interrupted",
+      "evidenceDirectory": ".xopc-evals/qwen-core-v1-context-optimized/benchmark",
+      "evidenceClass": "interrupted-live-direct-agent",
+      "version": "1.0.2",
+      "suiteHash": "b7335af765b54cee3c956b7ec7362925dd96c5b5d63f2acf305f30490c109cb5",
+      "experimentId": "0eb41f6a-1a66-4b3b-9db5-907e17a39a34",
+      "variants": [
+        {
+          "id": "candidate",
+          "expectedRuns": 10,
+          "observedRuns": 10,
+          "passed": 0,
+          "successRate": 0,
+          "reportedEstimatedCost": null,
+          "reportedEstimatedCostPerSuccess": null,
+          "durationsMs": [
+            70,
+            67,
+            70,
+            62,
+            87,
+            76,
+            85,
+            24240,
+            72,
+            75
+          ],
+          "totalReportedTokens": null,
+          "statuses": {
+            "passed": 0,
+            "failed": 0,
+            "error": 10,
+            "timed_out": 0,
+            "budget_exceeded": 0
+          },
+          "categories": [
+            {
+              "category": "research",
+              "expectedRuns": 3,
+              "passed": 0
+            },
+            {
+              "category": "data",
+              "expectedRuns": 3,
+              "passed": 0
+            },
+            {
+              "category": "change",
+              "expectedRuns": 2,
+              "passed": 0
+            },
+            {
+              "category": "recovery",
+              "expectedRuns": 2,
+              "passed": 0
+            }
+          ]
+        }
+      ],
+      "sourceDrift": false,
+      "note": "Stopped by the evaluator after concurrent unrelated source edits were detected in the shared checkout. Excluded from the frozen comparison."
+    },
+    {
+      "label": "context-first-frozen-trial",
+      "evidenceDirectory": ".xopc-evals/qwen-core-v1-context-frozen/benchmark",
+      "evidenceClass": "live-direct-agent-diagnostic",
+      "version": "1.0.2",
+      "suiteHash": "b7335af765b54cee3c956b7ec7362925dd96c5b5d63f2acf305f30490c109cb5",
+      "experimentId": "93e78817-4d9f-449a-8e56-1b728087e025",
+      "variants": [
+        {
+          "id": "candidate",
+          "expectedRuns": 10,
+          "observedRuns": 10,
+          "passed": 7,
+          "successRate": 0.7,
+          "reportedEstimatedCost": null,
+          "reportedEstimatedCostPerSuccess": null,
+          "durationsMs": [
+            130260,
+            224703,
+            93276,
+            102980,
+            108056,
+            91057,
+            51824,
+            55430,
+            79955,
+            80252
+          ],
+          "totalReportedTokens": null,
+          "statuses": {
+            "passed": 7,
+            "failed": 1,
+            "error": 0,
+            "timed_out": 0,
+            "budget_exceeded": 2
+          },
+          "categories": [
+            {
+              "category": "research",
+              "expectedRuns": 3,
+              "passed": 2
+            },
+            {
+              "category": "data",
+              "expectedRuns": 3,
+              "passed": 3
+            },
+            {
+              "category": "change",
+              "expectedRuns": 2,
+              "passed": 0
+            },
+            {
+              "category": "recovery",
+              "expectedRuns": 2,
+              "passed": 2
+            }
+          ]
+        }
+      ],
+      "sourceDrift": false,
+      "note": "First optimization revision: deferred optional tools and general efficiency guidance. C01 and C02 still exceeded the frozen token budget; R03 failed its enum assertion. Retained in full, not pooled with the final revision."
+    },
+    {
+      "label": "context-verification-guidance-trial",
+      "evidenceDirectory": ".xopc-evals/qwen-core-v1-context-verification/benchmark",
+      "evidenceClass": "live-direct-agent-diagnostic",
+      "version": "1.0.2",
+      "suiteHash": "b7335af765b54cee3c956b7ec7362925dd96c5b5d63f2acf305f30490c109cb5",
+      "experimentId": "52ee3a1e-6b87-49bd-885b-28588b9d4748",
+      "variants": [
+        {
+          "id": "candidate",
+          "expectedRuns": 10,
+          "observedRuns": 10,
+          "passed": 7,
+          "successRate": 0.7,
+          "reportedEstimatedCost": null,
+          "reportedEstimatedCostPerSuccess": null,
+          "durationsMs": [
+            98151,
+            85983,
+            57484,
+            69324,
+            78643,
+            79360,
+            47857,
+            36466,
+            74308,
+            87433
+          ],
+          "totalReportedTokens": null,
+          "statuses": {
+            "passed": 7,
+            "failed": 2,
+            "error": 0,
+            "timed_out": 0,
+            "budget_exceeded": 1
+          },
+          "categories": [
+            {
+              "category": "research",
+              "expectedRuns": 3,
+              "passed": 2
+            },
+            {
+              "category": "data",
+              "expectedRuns": 3,
+              "passed": 3
+            },
+            {
+              "category": "change",
+              "expectedRuns": 2,
+              "passed": 0
+            },
+            {
+              "category": "recovery",
+              "expectedRuns": 2,
+              "passed": 2
+            }
+          ]
+        }
+      ],
+      "sourceDrift": false,
+      "note": "Second optimization revision with upfront verification guidance. C01 still exceeded budget; C02 and R03 failed strict output grading. Retained separately from the final receipt revision."
+    },
+    {
+      "label": "context-verification-receipts-trial",
+      "evidenceDirectory": ".xopc-evals/qwen-core-v1-context-receipts/benchmark",
+      "evidenceClass": "live-direct-agent-diagnostic",
+      "version": "1.0.2",
+      "suiteHash": "b7335af765b54cee3c956b7ec7362925dd96c5b5d63f2acf305f30490c109cb5",
+      "experimentId": "97b652e0-9b75-44f6-8ffe-089b5dba1968",
+      "variants": [
+        {
+          "id": "candidate",
+          "expectedRuns": 10,
+          "observedRuns": 10,
+          "passed": 8,
+          "successRate": 0.8,
+          "reportedEstimatedCost": null,
+          "reportedEstimatedCostPerSuccess": null,
+          "durationsMs": [
+            71918,
+            150395,
+            95842,
+            73882,
+            86700,
+            76212,
+            35925,
+            44576,
+            59131,
+            37629
+          ],
+          "totalReportedTokens": null,
+          "statuses": {
+            "passed": 8,
+            "failed": 1,
+            "error": 0,
+            "timed_out": 0,
+            "budget_exceeded": 1
+          },
+          "categories": [
+            {
+              "category": "research",
+              "expectedRuns": 3,
+              "passed": 2
+            },
+            {
+              "category": "data",
+              "expectedRuns": 3,
+              "passed": 3
+            },
+            {
+              "category": "change",
+              "expectedRuns": 2,
+              "passed": 1
+            },
+            {
+              "category": "recovery",
+              "expectedRuns": 2,
+              "passed": 2
+            }
+          ]
+        }
+      ],
+      "sourceDrift": false,
+      "note": "Third revision exposes pending verification in model-visible receipts. C01 passes; C02 still exceeds budget. Retained separately from lean tool-declaration revision."
+    },
+    {
+      "label": "context-lean-final-trial",
+      "evidenceDirectory": ".xopc-evals/qwen-core-v1-context-lean/benchmark",
+      "evidenceClass": "live-direct-agent",
+      "version": "1.0.2",
+      "suiteHash": "b7335af765b54cee3c956b7ec7362925dd96c5b5d63f2acf305f30490c109cb5",
+      "experimentId": "9fea54d4-4675-4fb6-85aa-82dcc8ba696a",
+      "variants": [
+        {
+          "id": "candidate",
+          "expectedRuns": 10,
+          "observedRuns": 10,
+          "passed": 8,
+          "successRate": 0.8,
+          "reportedEstimatedCost": null,
+          "reportedEstimatedCostPerSuccess": null,
+          "durationsMs": [
+            89592,
+            121424,
+            56644,
+            55838,
+            81880,
+            84166,
+            57379,
+            41620,
+            67591,
+            69088
+          ],
+          "totalReportedTokens": null,
+          "statuses": {
+            "passed": 8,
+            "failed": 0,
+            "error": 0,
+            "timed_out": 0,
+            "budget_exceeded": 2
+          },
+          "categories": [
+            {
+              "category": "research",
+              "expectedRuns": 3,
+              "passed": 3
+            },
+            {
+              "category": "data",
+              "expectedRuns": 3,
+              "passed": 3
+            },
+            {
+              "category": "change",
+              "expectedRuns": 2,
+              "passed": 0
+            },
+            {
+              "category": "recovery",
+              "expectedRuns": 2,
+              "passed": 2
+            }
+          ]
+        }
+      ],
+      "sourceDrift": false,
+      "note": "Final lean declaration revision: 8/10; D02 and F01 pass, C01 and C02 remain budget_exceeded. No per-case cherry-picking from earlier revisions."
+    },
+    {
+      "label": "execution-convergence-first-trial",
+      "evidenceDirectory": ".xopc-evals/qwen-core-v1-execution-convergence/benchmark",
+      "evidenceClass": "live-direct-agent-diagnostic",
+      "version": "1.0.2",
+      "suiteHash": "b7335af765b54cee3c956b7ec7362925dd96c5b5d63f2acf305f30490c109cb5",
+      "experimentId": "25cef018-09ee-4a89-8558-f9894e7b5f28",
+      "variants": [
+        {
+          "id": "candidate",
+          "expectedRuns": 10,
+          "observedRuns": 10,
+          "passed": 8,
+          "successRate": 0.8,
+          "reportedEstimatedCost": 0,
+          "reportedEstimatedCostPerSuccess": 0,
+          "durationsMs": [
+            70161,
+            97889,
+            64409,
+            51453,
+            49616,
+            63723,
+            35552,
+            54738,
+            52202,
+            96512
+          ],
+          "totalReportedTokens": 1682058,
+          "statuses": {
+            "passed": 8,
+            "failed": 2,
+            "error": 0,
+            "timed_out": 0,
+            "budget_exceeded": 0
+          },
+          "categories": [
+            {
+              "category": "research",
+              "expectedRuns": 3,
+              "passed": 2
+            },
+            {
+              "category": "data",
+              "expectedRuns": 3,
+              "passed": 3
+            },
+            {
+              "category": "change",
+              "expectedRuns": 2,
+              "passed": 1
+            },
+            {
+              "category": "recovery",
+              "expectedRuns": 2,
+              "passed": 2
+            }
+          ]
+        }
+      ],
+      "sourceDrift": false,
+      "note": "Phase guidance and lossless evidence sharing. C01 passes; C02 is within budget but returns an array instead of the required object. R03 adds fields. Both strict failures retained; no budget breaches."
+    },
+    {
+      "label": "execution-contract-interrupted",
+      "evidenceDirectory": ".xopc-evals/qwen-core-v1-execution-contract/benchmark",
+      "evidenceClass": "interrupted-live-direct-agent",
+      "version": "1.0.2",
+      "suiteHash": "b7335af765b54cee3c956b7ec7362925dd96c5b5d63f2acf305f30490c109cb5",
+      "experimentId": "ac2d7318-9e5c-4df3-bc0b-5afe730accc7",
+      "variants": [
+        {
+          "id": "candidate",
+          "expectedRuns": 10,
+          "observedRuns": 10,
+          "passed": 0,
+          "successRate": 0,
+          "reportedEstimatedCost": null,
+          "reportedEstimatedCostPerSuccess": null,
+          "durationsMs": [
+            63,
+            61,
+            61,
+            65,
+            70,
+            61,
+            60,
+            43108,
+            70,
+            63
+          ],
+          "totalReportedTokens": null,
+          "statuses": {
+            "passed": 0,
+            "failed": 0,
+            "error": 10,
+            "timed_out": 0,
+            "budget_exceeded": 0
+          },
+          "categories": [
+            {
+              "category": "research",
+              "expectedRuns": 3,
+              "passed": 0
+            },
+            {
+              "category": "data",
+              "expectedRuns": 3,
+              "passed": 0
+            },
+            {
+              "category": "change",
+              "expectedRuns": 2,
+              "passed": 0
+            },
+            {
+              "category": "recovery",
+              "expectedRuns": 2,
+              "passed": 0
+            }
+          ]
+        }
+      ],
+      "sourceDrift": false,
+      "note": "Intentionally stopped to repair duplicate-loop detection against unprojected agent state. Excluded from the formal comparison; partial outputs retained."
+    },
+    {
+      "label": "execution-contract-full-trial",
+      "evidenceDirectory": ".xopc-evals/qwen-core-v1-execution-contract-final/benchmark",
+      "evidenceClass": "live-direct-agent-diagnostic",
+      "version": "1.0.2",
+      "suiteHash": "b7335af765b54cee3c956b7ec7362925dd96c5b5d63f2acf305f30490c109cb5",
+      "experimentId": "aa178d6b-7586-49a9-a467-fb3c3f88f542",
+      "variants": [
+        {
+          "id": "candidate",
+          "expectedRuns": 10,
+          "observedRuns": 10,
+          "passed": 9,
+          "successRate": 0.9,
+          "reportedEstimatedCost": null,
+          "reportedEstimatedCostPerSuccess": null,
+          "durationsMs": [
+            72341,
+            124453,
+            61791,
+            50680,
+            77216,
+            89629,
+            44671,
+            51183,
+            60050,
+            70469
+          ],
+          "totalReportedTokens": null,
+          "statuses": {
+            "passed": 9,
+            "failed": 0,
+            "error": 0,
+            "timed_out": 0,
+            "budget_exceeded": 1
+          },
+          "categories": [
+            {
+              "category": "research",
+              "expectedRuns": 3,
+              "passed": 3
+            },
+            {
+              "category": "data",
+              "expectedRuns": 3,
+              "passed": 3
+            },
+            {
+              "category": "change",
+              "expectedRuns": 2,
+              "passed": 1
+            },
+            {
+              "category": "recovery",
+              "expectedRuns": 2,
+              "passed": 2
+            }
+          ]
+        }
+      ],
+      "sourceDrift": false,
+      "note": "JSON output contract and preserved loop detection: C01 passes; C02 still exceeds budget at final artifact publication. Retained separately from the combined verification-and-delivery revision."
+    },
+    {
+      "label": "verification-delivery-final-trial",
+      "evidenceDirectory": ".xopc-evals/qwen-core-v1-verification-delivery/benchmark",
+      "evidenceClass": "live-direct-agent",
+      "version": "1.0.2",
+      "suiteHash": "b7335af765b54cee3c956b7ec7362925dd96c5b5d63f2acf305f30490c109cb5",
+      "experimentId": "8c2bbf4a-be76-4c42-a12d-85dffb73f64b",
+      "variants": [
+        {
+          "id": "candidate",
+          "expectedRuns": 10,
+          "observedRuns": 10,
+          "passed": 10,
+          "successRate": 1,
+          "reportedEstimatedCost": 0,
+          "reportedEstimatedCostPerSuccess": 0,
+          "durationsMs": [
+            80964,
+            76759,
+            66244,
+            57399,
+            61979,
+            55883,
+            46039,
+            36314,
+            83802,
+            88389
+          ],
+          "totalReportedTokens": 1314804,
+          "statuses": {
+            "passed": 10,
+            "failed": 0,
+            "error": 0,
+            "timed_out": 0,
+            "budget_exceeded": 0
+          },
+          "categories": [
+            {
+              "category": "research",
+              "expectedRuns": 3,
+              "passed": 3
+            },
+            {
+              "category": "data",
+              "expectedRuns": 3,
+              "passed": 3
+            },
+            {
+              "category": "change",
+              "expectedRuns": 2,
+              "passed": 2
+            },
+            {
+              "category": "recovery",
+              "expectedRuns": 2,
+              "passed": 2
+            }
+          ]
+        }
+      ],
+      "sourceDrift": false,
+      "note": "Final revision, 10/10. Both change cases pass under unchanged graders and budgets. Verification captures all final deliverables without a separate publication call."
+    }
+  ]
+}

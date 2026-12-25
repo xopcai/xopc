@@ -1,0 +1,447 @@
+package ai.xopc.mobile.ui.main
+
+import androidx.compose.ui.graphics.luminance
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Architecture guard tests for the unified three-platform mobile design system on Android.
+ * Mirrors HarmonyOS uiInteractionConsistency.test.ts and iOS UIArchitectureGuardTests.swift.
+ */
+class UiArchitectureGuardTest {
+
+  private fun mainSourceDir(): File {
+    val candidates = listOf(
+      File("src/main"),
+      File("app/src/main"),
+    )
+    return candidates.firstOrNull { it.resolve("java/ai/xopc/mobile/ui/main").isDirectory }
+      ?: error("Could not locate Android ui/main source directory from ${File(".").absolutePath}")
+  }
+
+  private fun uiMainDir(): File = mainSourceDir().resolve("java/ai/xopc/mobile/ui/main")
+
+  private fun uiMainKotlinFiles(): List<File> =
+    uiMainDir().listFiles { f -> f.isFile && f.extension == "kt" }?.sortedBy { it.name }.orEmpty()
+
+  @Test
+  fun designTokensMatchThreePlatformSpec() {
+    assertEquals(16f, XopcDesignTokens.PagePaddingX.value)
+    assertEquals(20f, XopcDesignTokens.SheetPaddingX.value)
+    assertEquals(8, XopcDesignTokens.RadiusXs)
+    assertEquals(12, XopcDesignTokens.RadiusSm)
+    assertEquals(16, XopcDesignTokens.RadiusMd)
+    assertEquals(20, XopcDesignTokens.RadiusLg)
+    assertEquals(24, XopcDesignTokens.RadiusComposer)
+    assertEquals(36f, XopcDesignTokens.ButtonHeightSm.value)
+    assertEquals(44f, XopcDesignTokens.ButtonHeightMd.value)
+    assertEquals(48f, XopcDesignTokens.ButtonHeightLg.value)
+  }
+
+  @Test
+  fun motionTokensMatchThreePlatformSpec() {
+    assertEquals(140, XopcMotionTokens.MicroMs)
+    assertEquals(180, XopcMotionTokens.ExitMs)
+    assertEquals(220, XopcMotionTokens.StandardMs)
+    assertEquals(230, XopcMotionTokens.PagerMs)
+    assertEquals(280, XopcMotionTokens.EmphasisMs)
+    assertEquals(1200, XopcMotionTokens.SkeletonMs)
+  }
+
+  @Test
+  fun noRawModalBottomSheetOutsideMobileChrome() {
+    val offenders = uiMainKotlinFiles()
+      .filter { it.name != "MobileChrome.kt" }
+      .filter { Regex("""\bModalBottomSheet\s*\(""").containsMatchIn(it.readText()) }
+      .map { it.name }
+    assertTrue("Use XopcBottomSheet instead of raw ModalBottomSheet in: $offenders", offenders.isEmpty())
+  }
+
+  @Test
+  fun noRawPullToRefreshBoxOutsideMobileChrome() {
+    val offenders = uiMainKotlinFiles()
+      .filter { it.name != "MobileChrome.kt" }
+      .filter { Regex("""(?<!Xopc)\bPullToRefreshBox\s*\(""").containsMatchIn(it.readText()) }
+      .map { it.name }
+    assertTrue("Use XopcPullToRefreshBox instead of raw PullToRefreshBox in: $offenders", offenders.isEmpty())
+  }
+
+  @Test
+  fun noRawPageBackButtonOutsideSharedChrome() {
+    val allowed = setOf("MobileChrome.kt", "PageSearch.kt")
+    val offenders = uiMainKotlinFiles()
+      .filter { it.name !in allowed }
+      .filter { Regex("""\bPageBackButton\s*\(""").containsMatchIn(it.readText()) }
+      .map { it.name }
+    assertTrue("Use XopcPageHeader instead of hand-rolled PageBackButton in: $offenders", offenders.isEmpty())
+  }
+
+  @Test
+  fun noHardcodedBusinessHexColorsInUiMain() {
+    // Allowlist strictly brand mascot and capability icon fallback canvas.
+    val allowed = setOf("LoopiIcon.kt", "CapabilityLogo.kt")
+    val offenders = uiMainKotlinFiles()
+      .filter { it.name !in allowed }
+      .filter { Regex("""Color\(0x[0-9A-Fa-f]{6,8}\)""").containsMatchIn(it.readText()) }
+      .map { it.name }
+    assertTrue("Use semantic MaterialTheme/LocalStatusColors instead of hardcoded Color(0x...) in: $offenders", offenders.isEmpty())
+  }
+
+  @Test
+  fun noDecorativeBorderStrokeInClarificationCard() {
+    val clarification = File(uiMainDir(), "ClarificationCard.kt").readText()
+    assertTrue(
+      "ClarificationCard must follow borderless Calm Intelligence surface hierarchy",
+      !clarification.contains("BorderStroke("),
+    )
+  }
+
+  @Test
+  fun markdownRenderingAvoidsDecorativeBoxBorders() {
+    val markdown = File(uiMainDir(), "MarkdownContent.kt").readText()
+    val nonCheckboxBorders = Regex("""\.border\(([^)]*)\)""")
+      .findAll(markdown)
+      .map { it.value }
+      .filterNot { it.contains("CircleShape") }
+      .toList()
+    assertTrue(
+      "MarkdownContent must use borderless layered surfaces and hairline row dividers instead of box borders: $nonCheckboxBorders",
+      nonCheckboxBorders.isEmpty(),
+    )
+  }
+
+  @Test
+  fun noDecorativeSurfaceBordersOrShadowsInUiMain() {
+    val files = uiMainKotlinFiles()
+    val borderStrokeOffenders = files.filter { it.readText().contains("BorderStroke(") }.map { it.name }
+    assertTrue(
+      "Use borderless layered surface colors instead of BorderStroke in: $borderStrokeOffenders",
+      borderStrokeOffenders.isEmpty(),
+    )
+    val shadowOffenders = files.filter {
+      val text = it.readText()
+      text.contains("shadowElevation") || text.contains("tonalElevation")
+    }.map { it.name }
+    assertTrue(
+      "Use flat layered surface colors instead of shadow/tonal elevation in: $shadowOffenders",
+      shadowOffenders.isEmpty(),
+    )
+    val tabBar = File(uiMainDir(), "FloatingTabBar.kt").readText()
+    val assistantComposer = File(uiMainDir(), "AssistantComposer.kt").readText()
+    assertTrue(
+      "FloatingTabBar must use opaque scheme.surface via floatingPillSurfaceColor",
+      tabBar.contains("internal fun floatingPillSurfaceColor(scheme: ColorScheme): Color = scheme.surface"),
+    )
+    assertTrue(
+      "AssistantComposer must share floatingPillSurfaceColor with FloatingTabBar",
+      assistantComposer.contains("floatingPillSurfaceColor(composerScheme)"),
+    )
+  }
+
+  @Test
+  fun noRawToastMakeTextOutsideMobileChrome() {
+    val offenders = uiMainKotlinFiles()
+      .filter { it.name != "MobileChrome.kt" }
+      .filter { Regex("""Toast\.makeText\s*\(""").containsMatchIn(it.readText()) }
+      .map { it.name }
+    assertTrue("Use xopcShowToast instead of raw Toast.makeText in: $offenders", offenders.isEmpty())
+  }
+
+  @Test
+  fun noUnusedModalBottomSheetImportsOutsideMobileChrome() {
+    val offenders = uiMainKotlinFiles()
+      .filter { it.name != "MobileChrome.kt" }
+      .filter { it.readText().contains("import androidx.compose.material3.ModalBottomSheet") }
+      .map { it.name }
+    assertTrue("Remove unused ModalBottomSheet imports in: $offenders", offenders.isEmpty())
+  }
+
+  @Test
+  fun unifiedSearchFieldAndHorizontalPagerAdoptedAcrossCoreScreens() {
+    for (file in listOf("CapabilitiesScreen.kt", "SpaceLibraryScreen.kt")) {
+      val text = File(uiMainDir(), file).readText()
+      assertTrue("$file must adopt XopcPageSearchField", text.contains("XopcPageSearchField("))
+    }
+    for (file in listOf("NotesScreen.kt", "ConversationsScreen.kt")) {
+      val text = File(uiMainDir(), file).readText()
+      assertTrue("$file must adopt BottomActionSearchBar", text.contains("BottomActionSearchBar("))
+      assertTrue("$file must adopt ActiveSearchChip", text.contains("ActiveSearchChip("))
+    }
+    val dockSearchBar = File(uiMainDir(), "DockSearchBar.kt").readText()
+    val bottomActionSearchBar = dockSearchBar.substringAfter("internal fun BottomActionSearchBar(")
+    assertTrue(
+      "BottomActionSearchBar must center collapsed controls",
+      bottomActionSearchBar.contains("Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)"),
+    )
+    assertTrue(
+      "BottomActionSearchBar must not push actions to the trailing edge",
+      !bottomActionSearchBar.contains("contentAlignment = Alignment.CenterEnd"),
+    )
+    for (file in listOf("MainScreen.kt", "ConversationsScreen.kt", "ContextPanelSheet.kt", "SpaceLibraryScreen.kt")) {
+      val text = File(uiMainDir(), file).readText()
+      assertTrue("$file must not use swipePageSelection", !text.contains("swipePageSelection("))
+    }
+    val conversationsScreen = File(uiMainDir(), "ConversationsScreen.kt").readText()
+    val contextPanel = File(uiMainDir(), "ContextPanelSheet.kt").readText()
+    assertTrue("ConversationsScreen sessions pager must disable horizontal swipe switching", conversationsScreen.contains("userScrollEnabled = false"))
+    assertTrue("ContextPanelSheet reference picker must support horizontal swipe tab switching", contextPanel.contains("assistant-reference-pager"))
+    assertTrue("Conversations top filter must not expose experts", !conversationsScreen.contains("sessions-mode-experts"))
+    val spaceLibrary = File(uiMainDir(), "SpaceLibraryScreen.kt").readText()
+    assertTrue("SpaceLibraryScreen must disable horizontal swipe switching on root tab and enable it on top-tab subpage",
+      spaceLibrary.contains("userScrollEnabled = !isLibraryRoot"))
+    val progress = File(uiMainDir(), "ProgressScreen.kt").readText()
+    assertTrue("ProgressScreen projects must support horizontal swipe tab switching", progress.contains("progress-projects-pager"))
+    assertTrue("ProgressScreen tasks must support horizontal swipe tab switching", progress.contains("progress-tasks-pager"))
+    val automations = File(uiMainDir(), "AutomationScreens.kt").readText()
+    assertTrue("AutomationScreens must support horizontal swipe tab switching", automations.contains("automations-pager"))
+    val schedule = File(uiMainDir(), "ChatScheduleSheet.kt").readText()
+    assertTrue("ChatScheduleSheet must support horizontal swipe tab switching", schedule.contains("chat-schedule-pager"))
+    assertTrue("ProgressScreen tasks must use PageSearchButton in header",
+      progress.contains("PageSearchButton(taskSearchOpen, R.string.progress_search, \"progress-open-search\")"))
+    assertTrue("ProgressScreen tasks must use unified XopcPageSearchField",
+      progress.contains("tag = \"progress-task-search\""))
+    val notes = File(uiMainDir(), "NotesScreen.kt").readText()
+    assertTrue("NotesScreen must switch filters via PageTitleMenu without HorizontalPager",
+      notes.contains("PageTitleMenu(") && !notes.contains("HorizontalPager("))
+    val capabilities = File(uiMainDir(), "CapabilitiesScreen.kt").readText()
+    val searchIdx = capabilities.indexOf("XopcPageSearchField(")
+    val listIdx = capabilities.indexOf("XopcPullToRefreshBox(")
+    assertTrue("CapabilitiesScreen must place search above list content", searchIdx in 0 until listIdx)
+    assertTrue("CapabilitiesScreen must not show PageTitleMenu switcher", !capabilities.contains("PageTitleMenu("))
+    assertTrue("CapabilitiesScreen must not use HorizontalPager", !capabilities.contains("HorizontalPager("))
+    assertTrue("CapabilitiesScreen skill market button must use action_capabilities icon",
+      capabilities.contains("R.drawable.action_capabilities"))
+
+    val moreScreen = File(uiMainDir(), "MobileMoreScreen.kt").readText()
+    assertTrue("More screen must not collapse capabilities into a single card",
+      !moreScreen.contains("more-capabilities") && !moreScreen.contains("more_capabilities"))
+    val drawableDir = mainSourceDir().resolve("res/drawable")
+    for ((entryId, drawable) in listOf(
+      "more-capability-plugins" to "more_plugins",
+      "more-capability-skills" to "more_skills",
+      "more-capability-connections" to "more_connections",
+      "more-capability-devices" to "more_devices",
+      "more-capability-agents" to "more_agents",
+      "more-capability-channels" to "more_channels",
+    )) {
+      assertTrue("More screen must flatten $entryId", moreScreen.contains(entryId))
+      assertTrue("More screen must reference R.drawable.$drawable", moreScreen.contains("R.drawable.$drawable"))
+      assertTrue("Drawable $drawable.xml must exist", File(drawableDir, "$drawable.xml").isFile)
+    }
+  }
+
+  @Test
+  fun auxiliarySemanticColorsMatchThreePlatformSpec() {
+    val generatedTokensFile = File(uiMainDir().parentFile.parentFile, "theme/GeneratedTokens.kt")
+    val source = generatedTokensFile.readText()
+    val requiredHex = listOf(
+      "0x61000000", "0x7A000000",
+      "0xFFFFF2D2", "0xFF734600", "0xFF352C22", "0xFFFFBC63",
+      "0xFFFDECEC", "0xFF382124",
+      "0xFF176141", "0xFFE6F5EC", "0xFF66D89A", "0xFF1A2F24",
+    )
+    for (hex in requiredHex) {
+      assertTrue("GeneratedTokens.kt must define canonical cross-platform semantic color $hex", source.contains(hex))
+    }
+  }
+
+  @Test
+  fun listSkeletonsSheetHeadersHapticsAndExpandMotionAdopted() {
+    val segmentedTabs = File(uiMainDir(), "SegmentedTabs.kt").readText()
+    assertTrue("SegmentedTabs must trigger haptic feedback on tab switch", segmentedTabs.contains("LocalHapticFeedback"))
+
+    for (file in listOf("NotesScreen.kt", "ConversationsScreen.kt", "AboutYouScreen.kt", "AutomationScreens.kt", "ProgressScreen.kt")) {
+      val text = File(uiMainDir(), file).readText()
+      assertTrue("$file must adopt XopcListSkeleton for list loading", text.contains("XopcListSkeleton("))
+    }
+
+    for (file in listOf("ChatOptionsPanel.kt", "ConversationShareSheet.kt", "AssistantProfileSheet.kt", "ModelSettingsScreen.kt", "AssistantChatScreen.kt")) {
+      val text = File(uiMainDir(), file).readText()
+      assertTrue("$file must adopt XopcSheetHeader", text.contains("XopcSheetHeader("))
+    }
+
+    for (file in listOf("MainScreen.kt", "NotesScreen.kt", "AutomationScreens.kt", "ProgressScreen.kt")) {
+      val text = File(uiMainDir(), file).readText()
+      assertTrue("$file must animate expandable search/filter with xopcExpandPanelEnter", text.contains("xopcExpandPanelEnter("))
+    }
+  }
+
+  @Test
+  fun transparentFloatingHeadersAndCapsuleChromeAdoptedAcrossPages() {
+    val chrome = File(uiMainDir(), "MobileChrome.kt").readText()
+    assertTrue("MobileChrome must provide XopcFloatingHeaderScaffold", chrome.contains("fun XopcFloatingHeaderScaffold("))
+    assertTrue("MobileChrome must provide XopcHeaderIconButton", chrome.contains("fun XopcHeaderIconButton("))
+    assertTrue("XopcPageHeader must use a capsule by default", chrome.contains("plainTitle: Boolean = false"))
+    assertTrue("XopcPageHeader must use the floating CircleShape capsule unless a plain title is requested",
+      Regex("""shape = CircleShape,\s*color = if \(plainTitle\) Color\.Transparent else floatingPillSurfaceColor\(""").containsMatchIn(chrome))
+
+    val pageSearch = File(uiMainDir(), "PageSearch.kt").readText()
+    assertTrue("PageTitleMenu must render in a CircleShape capsule", pageSearch.contains("shape = CircleShape"))
+    assertTrue("PageSearchButton must delegate to XopcHeaderIconButton", pageSearch.contains("XopcHeaderIconButton("))
+
+    for (file in listOf(
+      "ConversationsScreen.kt", "NotesScreen.kt", "ProgressScreen.kt", "SpaceLibraryScreen.kt",
+      "CapabilitiesScreen.kt", "AboutYouScreen.kt", "SettingsScreen.kt",
+      "ShareCenterScreen.kt", "GatewayProfilesScreen.kt", "ModelSettingsScreen.kt", "VoiceNoteScreen.kt",
+    )) {
+      val text = File(uiMainDir(), file).readText()
+      assertTrue("$file must host its header in XopcFloatingHeaderScaffold", text.contains("XopcFloatingHeaderScaffold("))
+    }
+
+    val taskChat = File(uiMainDir(), "TaskChatChrome.kt").readText()
+    assertTrue("TaskChatChrome header must use an opaque background surface", taskChat.contains("color = MaterialTheme.colorScheme.background"))
+    val mainScreen = File(uiMainDir(), "MainScreen.kt").readText()
+    assertTrue("MainScreen must dock chat context chips above the composer", mainScreen.contains("ChatComposerContextDock("))
+    val chatHeaderChrome = File(uiMainDir(), "ChatHeaderChrome.kt").readText()
+    assertTrue("ChatHeaderIdentityPill must render in a floating CircleShape capsule",
+      chatHeaderChrome.contains("shape = CircleShape,\n    color = floatingPillSurfaceColor(MaterialTheme.colorScheme)"))
+  }
+
+  @Test
+  fun noRetiredDiscussionApiOrLegacyVoiceNoteSplit() {
+    val srcRoot = checkNotNull(uiMainDir().parentFile?.parentFile?.parentFile?.parentFile)
+    val kotlinFiles = srcRoot.walkTopDown()
+      .filter { it.isFile && it.extension == "kt" && it.name != "UiArchitectureGuardTest.kt" }
+      .toList()
+    val retiredEndpoints = listOf("/api/" + "discussions", "/api/" + "discussion-capture", "/api/" + "home")
+    val apiOffenders = kotlinFiles
+      .filter { file ->
+        val text = file.readText()
+        retiredEndpoints.any { endpoint -> text.contains(endpoint, ignoreCase = true) }
+      }
+      .map { it.name }
+    assertTrue("Retired discussion endpoints must not exist in Android sources: $apiOffenders", apiOffenders.isEmpty())
+
+    val notesScreen = File(uiMainDir(), "NotesScreen.kt").readText()
+    assertTrue("NotesScreen must use unified NoteRecordingsSection without legacy VoiceNoteResult split",
+      notesScreen.contains("NoteRecordingsSection(") && !notesScreen.contains("VoiceNoteResult("))
+    val nav = File(uiMainDir(), "MobileTabNavigation.kt").readText()
+    assertTrue("MobileTabNavigation must not declare legacy DiscussionNote route",
+      !nav.contains("DiscussionNote"))
+  }
+
+  @Test
+  fun composerSendButtonUsesCompactCircleWithoutComposerAbort() {
+    assertEquals(32f, COMPOSER_ACTION_CIRCLE_SIZE.value)
+    assertEquals(40f, COMPOSER_ACTION_TOUCH_WIDTH.value)
+    assertEquals(44f, COMPOSER_ACTION_TOUCH_HEIGHT.value)
+    assertTrue(
+      "Visual circle must leave balanced breathing room inside the compact dock control",
+      COMPOSER_ACTION_CIRCLE_SIZE < ROOT_DOCK_CONTROL_HEIGHT,
+    )
+    val assistantComposer = File(uiMainDir(), "AssistantComposer.kt").readText()
+    assertTrue(
+      assistantComposer.contains("circleTag = \"assistant-send-circle\"") &&
+        assistantComposer.contains("Modifier.testTag(circleTag)"),
+    )
+    assertTrue(
+      "Composer must not render an abort button; stop lives on the live execution status",
+      !assistantComposer.contains("testTag(\"assistant-stop\")") && !assistantComposer.contains("testTag(\"assistant-stop-circle\")"),
+    )
+    assertTrue(assistantComposer.contains("R.drawable.action_arrow_up"))
+    val liveStatus = File(uiMainDir(), "AssistantWaitingBubble.kt").readText()
+    assertTrue(liveStatus.contains("testTag(\"assistant-live-stop\")"))
+    val sideChat = File(uiMainDir(), "SideChatSheet.kt").readText()
+    assertTrue(
+      "SideChat must share ComposerSendButton from AssistantComposer instead of duplicating send button geometry",
+      sideChat.contains("ComposerSendButton(") && assistantComposer.contains(".size(COMPOSER_ACTION_CIRCLE_SIZE)"),
+    )
+  }
+
+  @Test
+  fun composerActionRowsKeepStableHeightAcrossPlaceholderAndInput() {
+    val assistantComposer = File(uiMainDir(), "AssistantComposer.kt").readText()
+    assertTrue(
+      "VoiceInputToggle and AssistantAddAction must match COMPOSER_ACTION_TOUCH_HEIGHT so toggling voice/send never jumps composer height",
+      assistantComposer.contains("Modifier.size(COMPOSER_ACTION_TOUCH_HEIGHT).semantics") &&
+        assistantComposer.contains("Modifier.size(COMPOSER_ACTION_TOUCH_HEIGHT).testTag(\"assistant-actions-toggle\")"),
+    )
+    assertTrue(
+      "AssistantComposer expanded bottom row must enforce min height COMPOSER_ACTION_TOUCH_HEIGHT",
+      assistantComposer.contains(".heightIn(min = COMPOSER_ACTION_TOUCH_HEIGHT)"),
+    )
+    assertTrue(
+      "AssistantComposer must expand on focus+IME for both root and non-root chats",
+      assistantComposer.contains("(composerFocused && WindowInsets.isImeVisible && !showVoicePad)"),
+    )
+    val sideChat = File(uiMainDir(), "SideChatSheet.kt").readText()
+    assertTrue(
+      "SideChatComposerBar must expand on focus+IME and delegate layout to shared ChatComposerShell",
+      sideChat.contains("(composerFocused && WindowInsets.isImeVisible) || draft.isNotEmpty()") &&
+        sideChat.contains("ChatComposerShell(") &&
+        sideChat.contains("DraftAttachmentStrip("),
+    )
+    assertTrue(
+      "SideChat must align message rendering, live execution status, and composer actions with main chat",
+      sideChat.contains("ChatMessageCard(") &&
+        sideChat.contains("LiveExecutionStatusBar(") &&
+        sideChat.contains("SideChatAttachAction(") &&
+        sideChat.contains("ClarificationCard("),
+    )
+  }
+
+  @Test
+  fun bottomSheetsAndPreviewsAnchorAsBottomDrawers() {
+    val chrome = File(uiMainDir(), "MobileChrome.kt").readText()
+    assertTrue(
+      "XopcBottomSheet must round only the top corners so sheets sit flush at the bottom edge",
+      chrome.contains("shape = themedGroupItemCorners(XopcDesignTokens.RadiusLg, isFirst = true, isLast = false)") &&
+        !chrome.contains("shape = themedCorners(XopcDesignTokens.RadiusLg)"),
+    )
+    val musicUi = File(uiMainDir(), "MusicPlaybackUi.kt").readText()
+    assertTrue(
+      "MobilePreviewSheet must delegate to the full-width bottom drawer XopcBottomSheet",
+      musicUi.contains("drawerHeightFraction = heightFraction"),
+    )
+    val notes = File(uiMainDir(), "NotesScreen.kt").readText()
+    val noteAttachmentSection = notes.substringAfter("val attachmentToPreview = previewAttachment")
+      .substringBefore("if (aiOpen)")
+    assertTrue(
+      "NotesScreen attachment preview must use MobilePreviewSheet drawer instead of AlertDialog",
+      noteAttachmentSection.contains("MobilePreviewSheet(") && !noteAttachmentSection.contains("AlertDialog("),
+    )
+    val chart = File(uiMainDir(), "ChartMarkdownView.kt").readText()
+    assertTrue(
+      "ChartMarkdownView expanded preview must use MobilePreviewSheet drawer instead of Dialog",
+      chart.contains("MobilePreviewSheet(") && !chart.contains("Dialog("),
+    )
+  }
+
+  @Test
+  fun noRawSwitchOutsideMobileChrome() {
+    val offenders = uiMainKotlinFiles()
+      .filter { it.name != "MobileChrome.kt" }
+      .filter { Regex("""(?<!Xopc)\bSwitch\s*\(""").containsMatchIn(it.readText()) }
+      .map { it.name }
+    assertTrue("Use XopcSwitch instead of raw Material3 Switch in: $offenders", offenders.isEmpty())
+  }
+
+  @Test
+  fun xopcSwitchMaintainsWcagContrastAcrossAllPalettes() {
+    fun contrastRatio(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color): Float {
+      val la = a.luminance()
+      val lb = b.luminance()
+      val lighter = maxOf(la, lb)
+      val darker = minOf(la, lb)
+      return (lighter + 0.05f) / (darker + 0.05f)
+    }
+
+    for (scheme in ai.xopc.mobile.theme.AppearancePreference.schemes) {
+      for (dark in listOf(false, true)) {
+        val palette = ai.xopc.mobile.theme.GeneratedDesignTokens.palette(scheme, dark)
+        val checkedContrast = contrastRatio(palette.onAccent, palette.accent)
+        val uncheckedContrast = contrastRatio(palette.secondary, palette.active)
+        assertTrue(
+          "Checked switch contrast too low for $scheme (dark=$dark): $checkedContrast",
+          checkedContrast >= 3.0f,
+        )
+        assertTrue(
+          "Unchecked switch contrast too low for $scheme (dark=$dark): $uncheckedContrast",
+          uncheckedContrast >= 3.0f,
+        )
+      }
+    }
+  }
+}

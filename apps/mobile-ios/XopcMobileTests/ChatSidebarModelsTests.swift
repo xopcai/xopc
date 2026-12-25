@@ -1,0 +1,168 @@
+import XCTest
+@testable import XopcMobile
+
+final class ChatSidebarModelsTests: XCTestCase {
+    private var defaults: UserDefaults!
+    private var suiteName: String!
+
+    override func setUp() {
+        super.setUp()
+        suiteName = "ai.xopc.tests.sidebar.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)!
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults = nil
+        suiteName = nil
+        super.tearDown()
+    }
+
+    func testPreferencesPersistenceAndDefaultCollapse() {
+        XCTAssertEqual(SidebarPreferencesStore.readGroupBy(defaults: defaults), .recent)
+        XCTAssertEqual(SidebarPreferencesStore.readSortBy(defaults: defaults), .manual)
+
+        SidebarPreferencesStore.writeGroupBy(.projects, defaults: defaults)
+        SidebarPreferencesStore.writeSortBy(.recent, defaults: defaults)
+        XCTAssertEqual(SidebarPreferencesStore.readGroupBy(defaults: defaults), .projects)
+        XCTAssertEqual(SidebarPreferencesStore.readSortBy(defaults: defaults), .recent)
+
+        let empty = SidebarPreferencesStore.readCollapseState(scope: "gw-1", defaults: defaults)
+        XCTAssertFalse(SidebarPreferencesStore.isProjectCollapsed(projectID: "p1", index: 0, activeProjectID: nil, state: empty))
+        XCTAssertFalse(SidebarPreferencesStore.isProjectCollapsed(projectID: "p2", index: 1, activeProjectID: nil, state: empty))
+        XCTAssertTrue(SidebarPreferencesStore.isProjectCollapsed(projectID: "p3", index: 2, activeProjectID: nil, state: empty))
+        XCTAssertFalse(SidebarPreferencesStore.isProjectCollapsed(projectID: "p3", index: 2, activeProjectID: "p3", state: empty))
+
+        let updated = SidebarProjectCollapseState(collapsed: ["p1"], expanded: ["p3"])
+        SidebarPreferencesStore.writeCollapseState(updated, scope: "gw-1", defaults: defaults)
+        let restored = SidebarPreferencesStore.readCollapseState(scope: "gw-1", defaults: defaults)
+        XCTAssertTrue(SidebarPreferencesStore.isProjectCollapsed(projectID: "p1", index: 0, activeProjectID: "p1", state: restored))
+        XCTAssertFalse(SidebarPreferencesStore.isProjectCollapsed(projectID: "p3", index: 2, activeProjectID: nil, state: restored))
+    }
+
+    func testCompactRelativeTimeAndPeriodGrouping() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = Date(timeIntervalSince1970: 1_796_655_600) // 2026-12-07 15:00:00Z
+        let iso = ISO8601DateFormatter()
+
+        let zhLocale = Locale(identifier: "zh_Hans")
+        let enLocale = Locale(identifier: "en_US")
+        XCTAssertEqual(
+            SidebarOrdering.compactRelativeTime(isoString: iso.string(from: now.addingTimeInterval(-10)), now: now, locale: zhLocale, calendar: calendar),
+            "刚刚"
+        )
+        XCTAssertEqual(
+            SidebarOrdering.compactRelativeTime(isoString: iso.string(from: now.addingTimeInterval(-10)), now: now, locale: enLocale, calendar: calendar),
+            "now"
+        )
+        XCTAssertEqual(
+            SidebarOrdering.compactRelativeTime(isoString: iso.string(from: now.addingTimeInterval(-720)), now: now, locale: zhLocale, calendar: calendar),
+            "12m"
+        )
+        XCTAssertEqual(
+            SidebarOrdering.compactRelativeTime(isoString: iso.string(from: now.addingTimeInterval(-86400)), now: now, locale: zhLocale, calendar: calendar),
+            "昨天"
+        )
+        XCTAssertEqual(
+            SidebarOrdering.compactRelativeTime(isoString: iso.string(from: now.addingTimeInterval(-4 * 86400)), now: now, locale: enLocale, calendar: calendar),
+            "4d"
+        )
+    }
+
+    func testPinnedVisibilityLimitAndActiveProtection() {
+        let ids = (1 ... 8).map { "pin-\($0)" }
+
+        let five = Array(ids.prefix(5))
+        let atLimit = SidebarPreferencesStore.resolvePinnedVisibility(five, activeID: nil, isExpanded: false, idOf: { $0 })
+        XCTAssertEqual(atLimit.visibleItems, five)
+        XCTAssertEqual(atLimit.remainingCount, 0)
+        XCTAssertFalse(atLimit.canToggle)
+        XCTAssertFalse(atLimit.showLess)
+
+        let collapsed = SidebarPreferencesStore.resolvePinnedVisibility(ids, activeID: nil, isExpanded: false, idOf: { $0 })
+        XCTAssertEqual(collapsed.visibleItems, five)
+        XCTAssertEqual(collapsed.remainingCount, 3)
+        XCTAssertTrue(collapsed.canToggle)
+        XCTAssertFalse(collapsed.showLess)
+
+        let expanded = SidebarPreferencesStore.resolvePinnedVisibility(ids, activeID: nil, isExpanded: true, idOf: { $0 })
+        XCTAssertEqual(expanded.visibleItems, ids)
+        XCTAssertEqual(expanded.remainingCount, 0)
+        XCTAssertTrue(expanded.canToggle)
+        XCTAssertTrue(expanded.showLess)
+
+        let activeBeyond = SidebarPreferencesStore.resolvePinnedVisibility(ids, activeID: "pin-6", isExpanded: false, idOf: { $0 })
+        XCTAssertEqual(activeBeyond.visibleItems, Array(ids.prefix(6)))
+        XCTAssertEqual(activeBeyond.remainingCount, 2)
+        XCTAssertTrue(activeBeyond.canToggle)
+        XCTAssertFalse(activeBeyond.showLess)
+
+        let activeLast = SidebarPreferencesStore.resolvePinnedVisibility(ids, activeID: "pin-8", isExpanded: false, idOf: { $0 })
+        XCTAssertEqual(activeLast.visibleItems, ids)
+        XCTAssertEqual(activeLast.remainingCount, 0)
+        XCTAssertFalse(activeLast.canToggle)
+        XCTAssertFalse(activeLast.showLess)
+    }
+
+    func testFilterUnpinnedExcludesPinnedStatusAndPinnedIDsWhilePreservingOrder() {
+        let rows = [
+            ConversationSummary(
+                key: "pin-status", agentId: "main", name: "Pinned status", status: "pinned",
+                updatedAt: "2026-12-07T12:00:00Z", messageCount: 2, projectId: "p1", transcriptId: nil
+            ),
+            ConversationSummary(
+                key: "pin-set", agentId: "main", name: "Pinned set", status: "active",
+                updatedAt: "2026-12-07T11:30:00Z", messageCount: 2, projectId: "p1", transcriptId: nil
+            ),
+            ConversationSummary(
+                key: "reg-new", agentId: "main", name: "Regular new", status: "active",
+                updatedAt: "2026-12-07T11:00:00Z", messageCount: 2, projectId: "p1", transcriptId: nil
+            ),
+            ConversationSummary(
+                key: "reg-old", agentId: "main", name: "Regular old", status: "active",
+                updatedAt: "2026-12-07T09:00:00Z", messageCount: 2, projectId: "p1", transcriptId: nil
+            )
+        ]
+
+        let filtered = SidebarOrdering.filterUnpinned(rows, pinnedIDs: ["pin-set"])
+        XCTAssertEqual(filtered.map(\.key), ["reg-new", "reg-old"])
+    }
+
+    func testSidebarFilterPersistenceAndSessionMatching() {
+        XCTAssertEqual(SidebarPreferencesStore.readFilter(defaults: defaults), .all)
+        SidebarPreferencesStore.writeFilter(.automation, defaults: defaults)
+        XCTAssertEqual(SidebarPreferencesStore.readFilter(defaults: defaults), .automation)
+        SidebarPreferencesStore.writeFilter(.chat, defaults: defaults)
+        XCTAssertEqual(SidebarPreferencesStore.readFilter(defaults: defaults), .chat)
+
+        let ordinary = ConversationSummary(
+            key: "ordinary", agentId: "main", name: "Ordinary", status: "active",
+            updatedAt: "2026-12-07T12:00:00Z", messageCount: 2, projectId: nil, transcriptId: nil,
+            sourceChannel: "webchat"
+        )
+        let run = ConversationSummary(
+            customData: .init(origin: "automation", automationId: "a1"),
+            key: "run", agentId: "main", name: "Run", status: "active",
+            updatedAt: "2026-12-07T12:00:00Z", messageCount: 2, projectId: nil, transcriptId: nil,
+            sourceChannel: "automation"
+        )
+        let setup = ConversationSummary(
+            customData: .init(automationSetup: .init(automationId: "a1")),
+            key: "setup", agentId: "main", name: "Setup", status: "active",
+            updatedAt: "2026-12-07T12:00:00Z", messageCount: 2, projectId: nil, transcriptId: nil,
+            sourceChannel: "webchat"
+        )
+        let scheduled = ConversationSummary(
+            key: "scheduled", agentId: "main", name: "Scheduled", status: "active",
+            updatedAt: "2026-12-07T12:00:00Z", messageCount: 2, projectId: nil, transcriptId: nil,
+            sourceChannel: "webchat",
+            activeSchedule: .init(id: "cs-1", mode: "watch", nextRunAtMs: nil)
+        )
+
+        let items = [ordinary, run, setup, scheduled]
+        XCTAssertEqual(items.filter { $0.matchesSidebarFilter(.all) }.map(\.key), ["ordinary", "run", "setup", "scheduled"])
+        XCTAssertEqual(items.filter { $0.matchesSidebarFilter(.chat) }.map(\.key), ["ordinary", "scheduled"])
+        XCTAssertEqual(items.filter { $0.matchesSidebarFilter(.automation) }.map(\.key), ["run", "setup", "scheduled"])
+    }
+}

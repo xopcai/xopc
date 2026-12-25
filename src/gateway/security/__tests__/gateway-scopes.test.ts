@@ -1,0 +1,244 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  DEFAULT_BROWSER_EXTENSION_SCOPES,
+  DEFAULT_MOBILE_SCOPES,
+  hasGatewayScope,
+  parseGatewayScopes,
+  requiredGatewayScope,
+} from '../gateway-scopes.js';
+
+describe('gateway scopes', () => {
+  it('grants paired phones session-level access to generated music', () => {
+    const jobs = '/api/music-generation/sessions/session-id/jobs';
+    const audio = `${jobs}/${'a'.repeat(64)}/audio`;
+    for (const path of [jobs, audio]) {
+      expect(requiredGatewayScope('GET', path)).toBe('sessions.read');
+    }
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'sessions.read')).toBe(true);
+    expect(requiredGatewayScope('POST', jobs)).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/music-generation/settings')).toBe('gateway.admin');
+  });
+  it('allows paired phones to read chat starters and welcome readiness', () => {
+    expect(requiredGatewayScope('GET', '/api/chat/welcome-readiness')).toBe('sessions.read');
+    expect(requiredGatewayScope('GET', '/api/chat/starters')).toBe('sessions.read');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'sessions.read')).toBe(true);
+    expect(requiredGatewayScope('POST', '/api/chat/starters/feedback')).toBe('tasks.write');
+    expect(requiredGatewayScope('GET', '/api/chat/starters/feedback')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/chat/starters/feedback/extra')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/chat/starters')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/home')).toBe('gateway.admin');
+  });
+  it('allows paired phones to read and resolve proactive inbox items without granting browser extension access', () => {
+    expect(requiredGatewayScope('GET', '/api/proactive/inbox')).toBe('tasks.read');
+    expect(requiredGatewayScope('POST', '/api/proactive/inbox/item-1/act')).toBe('tasks.write');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'tasks.read')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'tasks.write')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'tasks.read')).toBe(false);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'tasks.write')).toBe(false);
+    expect(requiredGatewayScope('POST', '/api/proactive/inbox')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/proactive/inbox/item-1/act')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/proactive/inbox/item-1/act/extra')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/proactive/signals/endpoint')).toBe('gateway.admin');
+  });
+  it('requires voice configuration permission without granting general administration', () => {
+    expect(requiredGatewayScope('PUT', '/api/voice/selection')).toBe('voice.configure');
+    expect(requiredGatewayScope('POST', '/api/voice/boson/reveal-api-key')).toBe('voice.configure');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'voice.configure')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'gateway.admin')).toBe(false);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'voice.configure')).toBe(false);
+  });
+  it('allows paired phones to read and respond to session confirmations', () => {
+    expect(requiredGatewayScope('GET', '/api/connectors/approvals')).toBe('sessions.read');
+    expect(requiredGatewayScope('POST', '/api/connectors/approvals/respond')).toBe('sessions.write');
+    for (const [method, path] of [['GET', '/api/connectors/approvals'], ['POST', '/api/connectors/approvals/respond']]) {
+      expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, requiredGatewayScope(method, path)!)).toBe(true);
+    }
+    for (const [method, path] of [['GET', '/api/connectors/catalog'], ['POST', '/api/connectors/approvals'], ['DELETE', '/api/connectors/approvals/respond']]) {
+      expect(requiredGatewayScope(method, path)).toBe('gateway.admin');
+    }
+  });
+  it('maps read and write operations separately', () => {
+    expect(requiredGatewayScope('GET', '/api/assistant')).toBe('sessions.read');
+    expect(requiredGatewayScope('POST', '/api/assistant')).toBe('sessions.write');
+    expect(requiredGatewayScope('PATCH', '/api/assistant/profile')).toBe('sessions.write');
+    expect(requiredGatewayScope('PUT', '/api/assistant/avatar')).toBe('sessions.write');
+    expect(requiredGatewayScope('GET', '/api/user-context/avatar')).toBe('sessions.read');
+    expect(requiredGatewayScope('PUT', '/api/user-context/avatar')).toBe('sessions.write');
+    expect(requiredGatewayScope('DELETE', '/api/user-context/avatar')).toBe('sessions.write');
+    expect(requiredGatewayScope('GET', '/api/self-config/inspect')).toBe('gateway.status');
+    expect(requiredGatewayScope('GET', '/api/self-config/changes')).toBe('gateway.status');
+    expect(requiredGatewayScope('POST', '/api/self-config/changes/chg-1/rollback')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/setup/models')).toBe('gateway.admin');
+    expect(requiredGatewayScope('PUT', '/api/agents/personal/avatar')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/assistant/activity')).toBe('tasks.read');
+    expect(requiredGatewayScope('GET', '/api/assistant-other')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/automations/simulate')).toBe('automations.read');
+    expect(requiredGatewayScope('POST', '/api/automations/draft')).toBe('automations.write');
+    expect(requiredGatewayScope('POST', '/api/automations/simulate-other')).toBe('automations.write');
+    expect(requiredGatewayScope('POST', '/api/notes/note/ai/edit')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/notes/note/ai/edit-other')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/sessions/a')).toBe('sessions.read');
+    expect(requiredGatewayScope('POST', '/api/sessions/a/inputs')).toBe('sessions.write');
+    expect(requiredGatewayScope('GET', '/api/sidebar/chat-list')).toBe('sessions.read');
+    expect(requiredGatewayScope('PUT', '/api/sidebar/layouts/projects')).toBe('sessions.write');
+    expect(requiredGatewayScope('GET', '/api/chat-schedules')).toBe('sessions.read');
+    expect(requiredGatewayScope('POST', '/api/chat-schedules')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/chat-schedules/extra')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/tasks')).toBe('tasks.read');
+    expect(requiredGatewayScope('PATCH', '/api/tasks/a')).toBe('tasks.write');
+    expect(requiredGatewayScope('GET', '/api/task-runs/a')).toBe('tasks.read');
+    expect(requiredGatewayScope('GET', '/api/task-runs/a/events')).toBe('tasks.read');
+    expect(requiredGatewayScope('POST', '/api/task-runs/a/feedback')).toBe('tasks.write');
+    expect(requiredGatewayScope('POST', '/api/task-runs/a/cancel')).toBe('tasks.write');
+    expect(requiredGatewayScope('GET', '/api/task-runs-other')).toBe('gateway.admin');
+  });
+
+
+  it('restricts AI usage and cost data to gateway administrators', () => {
+    expect(requiredGatewayScope('GET', '/api/observability/traces')).toBe('gateway.admin');
+    expect(requiredGatewayScope('PUT', '/api/observability/tracing/langfuse/credentials')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/usage/summary')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/usage/events')).toBe('gateway.admin');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'gateway.admin')).toBe(false);
+  });
+
+  it('allows mobile workspace access to the shared library without gateway admin access', () => {
+    expect(requiredGatewayScope('GET', '/api/spaces/items')).toBe('workspace.read');
+    expect(requiredGatewayScope('GET', '/api/spaces/items/item/versions/version/content')).toBe('workspace.read');
+    expect(requiredGatewayScope('PATCH', '/api/spaces/items/item')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/spaces/items/item')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/spaces/items/item/restore')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/spaces/items/item/purge')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/spaces/items-other')).toBe('gateway.admin');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'workspace.write')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'workspace.read')).toBe(false);
+  });
+
+  it('allows paired phones to list, create, sync, and refine custom apps without admin privileges', () => {
+    expect(requiredGatewayScope('GET', '/api/local-apps')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/local-apps')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/local-apps')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/spaces/layout')).toBe('workspace.read');
+    expect(requiredGatewayScope('PATCH', '/api/spaces/layout')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/spaces/layout')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/local-apps/app-1/bundle/rel-1')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/bundle/rel-1')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/extensions/local-app-1/ui-grant')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/extensions/local-app-1/ui-grant')).toBe('gateway.admin');
+    expect(requiredGatewayScope('DELETE', '/api/extensions/local-app-1/ui-grant')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/local-apps/app-1/records/habits')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/records/habits')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/records/sync')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/local-apps/app-1/records/sync')).toBe('gateway.admin');
+    expect(requiredGatewayScope('PATCH', '/api/local-apps/app-1/records/habits/rec-1')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/local-apps/app-1/records/habits/rec-1')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/mobile-refine')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/local-apps/mobile-jobs')).toBe('workspace.read');
+    expect(requiredGatewayScope('DELETE', '/api/local-apps/mobile-jobs')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/local-apps/mobile-create')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/local-apps/mobile-create')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/blueprint/confirm')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/mobile-publish')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/local-apps/app-1/mobile-job')).toBe('workspace.write');
+    expect(requiredGatewayScope('PATCH', '/api/local-apps/app-1/quick-settings')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/local-apps/app-1/records/seed')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/rollback')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/local-apps/store')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/local-apps/store')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/local-apps/store/morning-brief')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/local-apps/store/install')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/local-apps/store/install')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/upgrade')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/local-apps/app-1/store')).toBe('workspace.write');
+
+    for (const [method, path] of [
+      ['GET', '/api/local-apps/app-1'],
+      ['PATCH', '/api/local-apps/app-1'],
+      ['DELETE', '/api/local-apps/app-1'],
+      ['POST', '/api/local-apps/app-1/install'],
+      ['DELETE', '/api/local-apps/app-1/install'],
+      ['POST', '/api/local-apps/app-1/enable'],
+      ['POST', '/api/local-apps/app-1/disable'],
+      ['POST', '/api/local-apps/app-1/validate'],
+      ['POST', '/api/local-apps/app-1/development-conversation'],
+    ]) {
+      expect(requiredGatewayScope(method, path)).toBe('gateway.admin');
+    }
+
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, requiredGatewayScope('POST', '/api/local-apps')!)).toBe(true);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, requiredGatewayScope('GET', '/api/local-apps')!)).toBe(false);
+  });
+
+  it('authorizes only native capability panel reads and commands for supported categories', () => {
+    const base = '/api/capabilities/mobile-actions/panel/';
+    for (const category of ['plugins', 'skills', 'connections', 'agents', 'channels']) {
+      expect(requiredGatewayScope('GET', base + category)).toBe('agents.read');
+      expect(requiredGatewayScope('POST', base + category)).toBe('sessions.write');
+    }
+    expect(requiredGatewayScope('DELETE', base + 'channels')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', base + 'channel-admin')).toBe('gateway.admin');
+    expect(requiredGatewayScope('PATCH', '/api/config')).toBe('gateway.admin');
+  });
+
+  it('allows phones to inspect and correct understanding', () => {
+    expect(requiredGatewayScope('GET', '/api/user-model')).toBe('workspace.read');
+    expect(requiredGatewayScope('PATCH', '/api/user-model/assertions/a')).toBe('workspace.write');
+    expect(requiredGatewayScope('PATCH', '/api/user-model/settings')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/user-model/assertions/a')).toBe('workspace.write');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'workspace.read')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'workspace.write')).toBe(true);
+  });
+
+  it('fails closed for unclassified routes', () => {
+    expect(requiredGatewayScope('GET', '/api/new-feature')).toBe('gateway.admin');
+    expect(hasGatewayScope(['gateway.status'], 'gateway.admin')).toBe(false);
+  });
+
+  it('allows gateway administrators to access every scope', () => {
+    expect(hasGatewayScope(['gateway.admin'], 'sessions.write')).toBe(true);
+  });
+
+  it('scopes agent store endpoints while isolating browser extensions from installing agents', () => {
+    expect(requiredGatewayScope('GET', '/api/agents/store')).toBe('agents.read');
+    expect(requiredGatewayScope('GET', '/api/agents/store/pr-reviewer')).toBe('agents.read');
+    expect(requiredGatewayScope('POST', '/api/agents/store/install')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/agents/pr-reviewer/upgrade')).toBe('gateway.admin');
+    expect(requiredGatewayScope('DELETE', '/api/agents/pr-reviewer/store')).toBe('gateway.admin');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'workspace.write')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'workspace.write')).toBe(false);
+  });
+
+  it('limits browser extensions to chat, device, and automation capabilities', () => {
+    expect(DEFAULT_BROWSER_EXTENSION_SCOPES).toEqual([
+      'gateway.status',
+      'agents.read',
+      'agents.run',
+      'sessions.read',
+      'sessions.write',
+      'device.self',
+      'automations.read',
+      'automations.write',
+    ]);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'workspace.read')).toBe(false);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'gateway.admin')).toBe(false);
+  });
+
+  it('allows paired mobile clients to use in-chat browser assistance vault login and OTP endpoints', () => {
+    expect(requiredGatewayScope('GET', '/api/browser/assistance/conv-1/vault')).toBe('sessions.read');
+    expect(requiredGatewayScope('POST', '/api/browser/assistance/conv-1/vault-login')).toBe('agents.run');
+    expect(requiredGatewayScope('POST', '/api/browser/assistance/conv-1/vault-otp')).toBe('agents.run');
+    expect(requiredGatewayScope('POST', '/api/browser/assistance/conv-1/vault')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/browser/assistance/conv-1/vault-login')).toBe('gateway.admin');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'sessions.read')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'agents.run')).toBe(true);
+  });
+
+  it('drops retired phone scopes when reading stored devices while still rejecting unknown scopes', () => {
+    expect(parseGatewayScopes(JSON.stringify(['gateway.status', 'phone.view', 'phone.control', 'sessions.read']))).toEqual([
+      'gateway.status',
+      'sessions.read',
+    ]);
+    expect(() => parseGatewayScopes(JSON.stringify(['gateway.status', 'unknown.scope']))).toThrow('Stored device scopes are invalid');
+  });
+});

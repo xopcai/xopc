@@ -1,0 +1,300 @@
+import { composerSubmitIntent } from './composer-submit-intent';
+import { useCallback, useRef } from 'react';
+
+import type {
+  ComposerContextRef,
+  ComposerDispatchReceipt,
+  ComposerDraft,
+  ComposerSendHandler,
+  WireAttachment,
+} from '@/features/chat/composer/composer.types';
+import type { ComposerReplyTarget } from '@/features/chat/reply/message-reply-utils';
+import { commitAcceptedSend } from './commit-accepted-send';
+import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
+import { MAX_PENDING_FOLLOW_UPS } from '@/features/chat/follow-up/pending-follow-up.types';
+import type { PendingFollowUp } from '@/features/chat/follow-up/pending-follow-up.types';
+import type { ChatMessages } from '@/i18n/messages';
+
+/**
+ * Shared guard + payload extraction for send/flush/interrupt.
+ * Returns null if voice is recording (stops it) or if the draft is empty.
+ */
+function harvestDraft(opts: {
+  voiceActive: boolean;
+  cancelVoiceInput: () => void;
+  getTextValue: () => string;
+  getAttachmentCount: () => number;
+  wireAttachmentsPayload: () => WireAttachment[];
+  getContextRefs: () => ComposerContextRef[];
+  getReplyTo?: () => ComposerReplyTarget | null;
+}): ComposerDraft | null {
+  if (opts.voiceActive) {
+    opts.cancelVoiceInput();
+    return null;
+  }
+
+  const text = opts.getTextValue();
+  const contextRefs = opts.getContextRefs();
+  if (!text.trim() && opts.getAttachmentCount() === 0 && contextRefs.length === 0) return null;
+
+  const wirePayload = opts.wireAttachmentsPayload();
+  const replyTo = opts.getReplyTo?.() ?? null;
+  return structuredClone({
+    text,
+    attachments: wirePayload,
+    contextRefs,
+    ...(replyTo ? { replyTo } : {}),
+  });
+}
+
+export interface UseComposerActionsOptions {
+  chat: ChatMessages;
+  runBusy: boolean;
+  voiceActive: boolean;
+  cancelVoiceInput: () => void;
+  editingFollowUpId: string | null;
+  editingUserTurnId?: string | null;
+  blocked?: boolean;
+  queuePaused?: boolean;
+  draftScope?: { gatewayIdentity: string | undefined; conversationId: string | null };
+  onFinishUserEdit?: () => void;
+  onFinishFollowUpEdit?: () => void;
+
+  getTextValue: () => string;
+  getAttachmentCount: () => number;
+  wireAttachmentsPayload: () => WireAttachment[];
+  getContextRefs: () => ComposerContextRef[];
+  getReplyTo?: () => ComposerReplyTarget | null;
+  getThinkingLevel: () => string;
+
+  onSend: ComposerSendHandler;
+  onDispatched?: (receipt: ComposerDispatchReceipt, draft: ComposerDraft) => void;
+  onAddPendingFollowUp?: (
+    text: string,
+    attachments?: WireAttachment[],
+    contextRefs?: ComposerContextRef[],
+    interrupt?: boolean,
+    delivery?: 'next' | 'steer',
+    replyTo?: ComposerReplyTarget | null,
+  ) => void | Promise<void>;
+  onCommitEditFollowUp: (
+    id: string,
+    text: string,
+    attachments?: PendingFollowUp['attachments'],
+    thinkingLevel?: string,
+    contextRefs?: ComposerContextRef[],
+  ) => void | boolean | Promise<boolean>;
+  pendingFollowUpsCount: number;
+
+  resetEditor: () => void;
+  clearAttachments: () => void;
+  clearContextRefs: () => void;
+  clearReplyTo?: () => void;
+  clearEditFollowUpRef: () => void;
+  /** After a draft is committed (send, queue, interrupt); used for input history. */
+  onUserTextCommitted?: (text: string, conversationId?: string) => void;
+}
+
+export interface UseComposerActionsReturn {
+  send: () => void;
+  flushSteeringDraft: (interrupt?: boolean, delivery?: 'next' | 'steer') => Promise<void>;
+  steerDraft: () => void;
+  queueDraft: () => void;
+}
+
+export function useComposerActions(options: UseComposerActionsOptions): UseComposerActionsReturn {
+  const latestOptions = useRef(options);
+  latestOptions.current = options;
+  const {
+    chat: m,
+    runBusy,
+    voiceActive,
+    cancelVoiceInput,
+    editingFollowUpId,
+    getTextValue,
+    getAttachmentCount,
+    wireAttachmentsPayload,
+    getContextRefs,
+    getReplyTo,
+    getThinkingLevel,
+    onSend,
+    onDispatched,
+    onAddPendingFollowUp,
+    onCommitEditFollowUp,
+    pendingFollowUpsCount,
+    resetEditor,
+    clearAttachments,
+    clearContextRefs,
+    clearReplyTo,
+    clearEditFollowUpRef,
+    onUserTextCommitted,
+  } = options;
+
+  const readers = {
+    getTextValue,
+    getAttachmentCount,
+    wireAttachmentsPayload,
+    getContextRefs,
+    getReplyTo,
+  };
+  const followUpSubmissionRef = useRef(false);
+
+  const flushRef = useRef<() => void>(() => {});
+  const editCommitPending = useRef(false);
+  const send = useCallback(() => {
+    const submittedAt = performance.now();
+    const intent = composerSubmitIntent(latestOptions.current);
+    if (intent === 'blocked') return;
+    if (intent === 'queue') { flushRef.current(); return; }
+    const draft = harvestDraft({
+      voiceActive,
+      cancelVoiceInput,
+      ...readers,
+    });
+    if (!draft) return;
+
+    if (intent === 'saveFollowUp') {
+      if (editCommitPending.current || !editingFollowUpId) return;
+      editCommitPending.current = true;
+      void Promise.resolve().then(() => onCommitEditFollowUp(editingFollowUpId, draft.text,
+        draft.attachments, getThinkingLevel(), draft.contextRefs)).then(accepted => {
+        if (accepted === false) return;
+        onUserTextCommitted?.(draft.text);
+        const latest = latestOptions.current;
+        if (latest.draftScope !== options.draftScope || latest.editingFollowUpId !== editingFollowUpId || latest.getTextValue() !== draft.text
+          || JSON.stringify(latest.wireAttachmentsPayload()) !== JSON.stringify(draft.attachments)
+          || JSON.stringify(latest.getContextRefs()) !== JSON.stringify(draft.contextRefs)) return;
+        latest.onFinishFollowUpEdit?.();
+        clearEditFollowUpRef();
+      }).catch(error => showComposerNotification('error', error instanceof Error ? error.message : String(error)))
+        .finally(() => { editCommitPending.current = false; });
+      return;
+    }
+    const sendArgs: Parameters<ComposerSendHandler> = [
+      draft.text,
+      draft.attachments.length > 0 ? draft.attachments : undefined,
+      getThinkingLevel(),
+      draft.contextRefs.length > 0 ? draft.contextRefs : undefined,
+      { submittedAt, replyTo: draft.replyTo ?? null, onDispatched: (receipt) => onDispatched?.(receipt, draft) },
+    ];
+    const result = onSend(...sendArgs);
+    commitAcceptedSend(result, (conversationId) => {
+      onUserTextCommitted?.(draft.text, conversationId);
+      const latest = latestOptions.current;
+      const sourceScope = options.draftScope;
+      const currentScope = latest.draftScope;
+      // Preparing a project's first conversation binds the same editor to the accepted target.
+      const boundToAcceptedTarget = intent === 'send' && sourceScope?.conversationId === null
+        && conversationId !== undefined && currentScope?.conversationId === conversationId
+        && currentScope.gatewayIdentity === sourceScope.gatewayIdentity;
+      if ((!boundToAcceptedTarget && currentScope !== sourceScope) || latest.getTextValue() !== draft.text
+        || JSON.stringify(latest.wireAttachmentsPayload()) !== JSON.stringify(draft.attachments)
+        || JSON.stringify(latest.getContextRefs()) !== JSON.stringify(draft.contextRefs)) return;
+      if (intent === 'replaceTurn') {
+        if (latest.editingUserTurnId === options.editingUserTurnId) latest.onFinishUserEdit?.();
+        return;
+      }
+      resetEditor();
+      clearAttachments();
+      clearContextRefs();
+      clearReplyTo?.();
+    });
+  }, [
+    runBusy, editingFollowUpId, onCommitEditFollowUp, clearEditFollowUpRef,
+    voiceActive,
+    cancelVoiceInput,
+    onSend,
+    onDispatched, options.editingUserTurnId, options.draftScope,
+    getThinkingLevel,
+    onUserTextCommitted,
+    resetEditor,
+    clearAttachments,
+    clearContextRefs,
+    clearReplyTo,
+    getTextValue,
+    getAttachmentCount,
+    wireAttachmentsPayload,
+    getContextRefs,
+    getReplyTo,
+  ]);
+
+  const flushSteeringDraft = useCallback(async (
+    interrupt = false,
+    delivery: 'next' | 'steer' = 'steer',
+  ) => {
+    if (latestOptions.current.editingFollowUpId || latestOptions.current.editingUserTurnId) { send(); return; }
+    if (!runBusy && pendingFollowUpsCount === 0) return;
+    const draft = harvestDraft({
+      voiceActive,
+      cancelVoiceInput,
+      ...readers,
+    });
+    if (!draft) return;
+
+    if (latestOptions.current.blocked) return;
+
+    if (!onAddPendingFollowUp) return;
+    if (followUpSubmissionRef.current) return;
+    if (pendingFollowUpsCount >= MAX_PENDING_FOLLOW_UPS) {
+      showComposerNotification('warning', m.followUpQueueMaxReached, { max: MAX_PENDING_FOLLOW_UPS });
+      return;
+    }
+
+    followUpSubmissionRef.current = true;
+    try {
+      await onAddPendingFollowUp(draft.text, draft.attachments.length ? draft.attachments : undefined,
+        draft.contextRefs.length ? draft.contextRefs : undefined, interrupt, delivery, draft.replyTo ?? null);
+      onUserTextCommitted?.(draft.text);
+      const latest = latestOptions.current;
+      if (latest.draftScope !== options.draftScope || latest.editingFollowUpId || latest.editingUserTurnId
+        || latest.getTextValue() !== draft.text
+        || JSON.stringify(latest.wireAttachmentsPayload()) !== JSON.stringify(draft.attachments)
+        || JSON.stringify(latest.getContextRefs()) !== JSON.stringify(draft.contextRefs)) return;
+      resetEditor();
+      clearAttachments();
+      clearContextRefs();
+      clearReplyTo?.();
+    } catch (error) {
+      showComposerNotification('error', m.followUpQueueSubmitFailed, {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      followUpSubmissionRef.current = false;
+    }
+  }, [
+    send, runBusy,
+    voiceActive,
+    cancelVoiceInput,
+    editingFollowUpId,
+    pendingFollowUpsCount,
+    onAddPendingFollowUp,
+    onCommitEditFollowUp,
+    getThinkingLevel,
+    options.draftScope,
+    m.followUpQueueMaxReached,
+    m.followUpQueueSubmitFailed,
+    clearEditFollowUpRef,
+    onUserTextCommitted,
+    resetEditor,
+    clearAttachments,
+    clearContextRefs,
+    clearReplyTo,
+    getTextValue,
+    getAttachmentCount,
+    wireAttachmentsPayload,
+    getContextRefs,
+    getReplyTo,
+  ]);
+
+  flushRef.current = () => { void flushSteeringDraft(false, 'steer'); };
+
+  const steerDraft = useCallback(() => {
+    void flushSteeringDraft(false, 'steer');
+  }, [flushSteeringDraft]);
+
+  const queueDraft = useCallback(() => {
+    void flushSteeringDraft(false, 'next');
+  }, [flushSteeringDraft]);
+
+  return { send, flushSteeringDraft, steerDraft, queueDraft };
+}

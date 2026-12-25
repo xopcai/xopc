@@ -1,0 +1,431 @@
+# Build distributable Electron apps (electron-vite + electron-builder).
+# Artifacts: dist/release/* per job (see scripts/electron-builder.pack.yml).
+#
+# If you previously had `.github/workflows/electron.yml` and see two "Electron Build" in Actions,
+# the old workflow is orphaned after rename: disable it with:
+#   gh api -X PUT repos/<owner>/<repo>/actions/workflows/<old-workflow-id>/disable
+#
+# Coverage (GitHub-hosted runners):
+#   - macOS: Apple Silicon runner builds both Intel (x64) + arm64 in one job
+#   - Windows: x64 + arm64 (separate runners; release job merges both `latest.yml` so auto-update works)
+#   - Linux: x64 (AppImage+deb) + arm64 AppImage only on ubuntu-24.04-arm (deb/fpm on arm64 CI is unreliable).
+#
+# Triggers:
+#   - workflow_dispatch (manual) — builds artifacts; optionally republishes them to `release_tag`
+#   - git tag push: v* (e.g. v0.2.3) — builds + Release assets when every matrix job succeeds
+#
+# Private repos: arm64 Linux/Windows runners require available quota on your plan
+# (see GitHub docs: “Standard GitHub-hosted runners for private repositories”).
+#
+# Optional secrets (macOS signing / notarization):
+#   - CSC_LINK: base64/file URL certificate for electron-builder (macOS only)
+#   - CSC_KEY_PASSWORD: password for that certificate
+#   - APPLE_ID: Apple ID email for notarytool
+#   - APPLE_APP_SPECIFIC_PASSWORD: app-specific password (appleid.apple.com), not your Apple ID password
+#   - APPLE_TEAM_ID: 10-character Team ID (Membership details in developer.apple.com)
+# Alternative notarization auth: APPLE_API_KEY (base64 .p8), APPLE_API_KEY_ID, APPLE_API_ISSUER
+# Enable notarization in scripts/electron-builder.pack.yml: mac.notarize: true
+#
+# Optional secrets (Windows signing; enables signed Windows releases):
+#   - WIN_CSC_LINK: base64/file URL for Windows Authenticode certificate
+#   - WIN_CSC_KEY_PASSWORD: password for that certificate
+#
+# Inspect runs locally (after `gh auth login`):
+#   ./scripts/gh-electron-build-runs.sh
+#   gh run list --workflow=electron-build.yml --limit 15
+#   gh run view <run-id> --log-failed
+#
+# Release uploads: use `gh` with per-file uploads + backoff to reduce GitHub REST secondary rate limits
+# (bulk upload actions can burst the API and fail with "exceeded a secondary rate limit").
+
+name: Electron Build
+
+on:
+  workflow_call:
+    inputs:
+      prepare_only:
+        type: boolean
+        required: true
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional existing v* tag to create or replace release assets for
+        required: false
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+# @vscode/ripgrep postinstall uses GITHUB_TOKEN for api.github.com (avoids 403 / rate limits on shared runners).
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: electron-build-${{ inputs.prepare_only && 'candidate-' || '' }}${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.resolve.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Resolve verified candidate for release tag
+        id: resolve
+        if: ${{ !inputs.prepare_only && (startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          export RELEASE_VERSION="$(node -p 'require("./package.json").version')"
+          node scripts/release-candidate.mjs
+
+  package:
+    needs: candidate
+    if: needs.candidate.outputs.run_id == ''
+    name: ${{ matrix.artifact_name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS arm64 host → produce Intel + Apple Silicon artifacts (dmg/zip per arch).
+          - os: macos-latest
+            artifact_name: macos-x64-arm64
+            electron_builder_args: '--mac --x64 --arm64'
+            rust_targets: 'x86_64-apple-darwin,aarch64-apple-darwin'
+          - os: windows-latest
+            artifact_name: windows-x64
+            electron_builder_args: '--win --x64'
+            rust_targets: 'x86_64-pc-windows-msvc'
+          - os: windows-11-arm
+            artifact_name: windows-arm64
+            electron_builder_args: '--win --arm64'
+            rust_targets: 'aarch64-pc-windows-msvc'
+          - os: ubuntu-latest
+            artifact_name: linux-x64
+            electron_builder_args: '--linux --x64'
+            rust_targets: 'x86_64-unknown-linux-gnu'
+          - os: ubuntu-24.04-arm
+            artifact_name: linux-arm64
+            electron_builder_args: '--linux appimage --arm64'
+            rust_targets: 'aarch64-unknown-linux-gnu'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+          cache: pnpm
+
+      - name: Setup Rust toolchain (xopc-link-daemon)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - name: Cache Rust desktop native builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native/xopc-link
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build node + gateway web UI
+        shell: bash
+        # `build:web` → dist/gateway/static/root (required for gateway `/` and `/assets/*`; without it users see "UI not found").
+        run: pnpm run build:ci
+
+      - name: Verify gateway UI static files
+        shell: bash
+        run: test -f dist/gateway/static/root/index.html
+
+      - name: Verify Chrome extension bridge artifacts
+        shell: bash
+        run: test -f dist/browser-ext/dist/background.js
+
+      - name: Build Electron app
+        shell: bash
+        env:
+          # Hosted runners can download and verify upstream release assets directly.
+          ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+          ELECTRON_BUILDER_BINARIES_MIRROR: https://github.com/electron-userland/electron-builder-binaries/releases/download/
+          # Avoid hard-link issues on some Windows runners when packaging.
+          USE_HARD_LINKS: false
+          # Build exact Rust P2P daemon slice(s) for this matrix job.
+          XOPC_LINK_DAEMON_TARGETS: ${{ matrix.rust_targets }}
+          # Signing: only export CSC_* when BOTH secrets are set. Partial config (e.g. CSC_LINK
+          # without CSC_KEY_PASSWORD) makes electron-builder attempt import and fail with
+          # "empty password" and ".../xopc not a file" on the workspace path.
+          # Windows must never fall back to generic CSC_* because macOS Developer ID
+          # certificates can be Authenticode-applied to .exe files but fail updater trust checks.
+          _EB_CSC_LINK: ${{ secrets.CSC_LINK }}
+          _EB_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          _EB_WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          _EB_WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          # Optional full Windows certificate Subject DN; unsigned builds do not require it.
+          XOPC_WINDOWS_PUBLISHER: ${{ vars.WINDOWS_PUBLISHER }}
+          # Notarization (used when mac.notarize is true in scripts/electron-builder.pack.yml)
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [[ "${{ matrix.os }}" == windows* ]]; then
+            if [[ -n "${_EB_WIN_CSC_LINK:-}" && -n "${_EB_WIN_CSC_KEY_PASSWORD:-}" ]]; then
+              export WIN_CSC_LINK="$_EB_WIN_CSC_LINK"
+              export WIN_CSC_KEY_PASSWORD="$_EB_WIN_CSC_KEY_PASSWORD"
+            else
+              echo "⚠️ WIN_CSC_LINK/WIN_CSC_KEY_PASSWORD not set; building unsigned Windows installer"
+              unset CSC_LINK CSC_KEY_PASSWORD
+              export CSC_IDENTITY_AUTO_DISCOVERY=false
+            fi
+          elif [[ -n "${_EB_CSC_LINK:-}" && -n "${_EB_CSC_KEY_PASSWORD:-}" ]]; then
+            export CSC_LINK="$_EB_CSC_LINK"
+            export CSC_KEY_PASSWORD="$_EB_CSC_KEY_PASSWORD"
+          fi
+          unset _EB_CSC_LINK _EB_CSC_KEY_PASSWORD _EB_WIN_CSC_LINK _EB_WIN_CSC_KEY_PASSWORD
+
+          pnpm run electron:build:artifacts
+          if find out/main/chunks -name '*validate-channel-configs*' 2>/dev/null | grep -q .; then
+            echo "❌ Electron main bundle still includes validate-channel-configs chunk"
+            exit 1
+          fi
+          if grep -E 'from["'\''](zod|pino|dotenv|electron-updater)["'\'']' out/main/index.js out/main/chunks/*.js 2>/dev/null; then
+            echo "❌ Electron main bundle externalizes runtime npm deps (set main.build.externalizeDeps=false)"
+            exit 1
+          fi
+          if [ ! -f out/server/schema.sql ]; then
+            echo "❌ out/server/schema.sql missing (build-electron-server must copy SQLite DDL beside index.js)"
+            exit 1
+          fi
+          if [ ! -d dist/electron/extensions ]; then
+            echo "❌ dist/electron/extensions missing (electron:extensions:build must run before packaging)"
+            exit 1
+          fi
+          # electron-builder.mjs hides pnpm workspace markers + verifies asar node_modules size on success.
+          # macOS: build architectures sequentially to avoid DMG temp file conflicts
+          if [[ "${{ matrix.os }}" == "macos-latest" ]]; then
+            mac_manifest_dir="$(mktemp -d)"
+            trap 'rm -rf "$mac_manifest_dir"' EXIT
+            echo "Building macOS x64..."
+            bash scripts/build-electron-with-retry.sh --mac --x64
+            # The following arm64 build overwrites latest-mac.yml, so retain the x64 input first.
+            cp dist/release/latest-mac.yml "$mac_manifest_dir/latest-mac-x64.yml"
+            echo "Building macOS arm64..."
+            bash scripts/build-electron-with-retry.sh --mac --arm64
+            node scripts/merge-macos-electron-latest-yml.mjs \
+              "$mac_manifest_dir/latest-mac-x64.yml" \
+              dist/release/latest-mac.yml \
+              dist/release/latest-mac.yml
+          else
+            bash scripts/build-electron-with-retry.sh ${{ matrix.electron_builder_args }}
+          fi
+
+      - name: Notarize and verify both macOS disk images
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        env:
+          REQUIRE_NOTARIZATION: ${{ inputs.prepare_only || startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${APPLE_ID:-}" || -z "${APPLE_APP_SPECIFIC_PASSWORD:-}" || -z "${APPLE_TEAM_ID:-}" ]]; then
+            if [[ "$REQUIRE_NOTARIZATION" == true ]]; then
+              echo "::error::Apple notarization credentials are required for a macOS release candidate"
+              exit 1
+            fi
+            echo "::warning::Apple notarization credentials are unavailable for this build"
+            exit 0
+          fi
+
+          version="$(node -p 'require("./package.json").version')"
+          notary_jobs=()
+          for arch in x64 arm64; do
+            dmg="dist/release/xopc-$version-$arch.dmg"
+            test -f "$dmg"
+            (
+              codesign --verify --strict "$dmg"
+              node scripts/notarize-electron-artifact.mjs submit "$dmg" "$RUNNER_TEMP/xopc-notary-$arch.json" --wait
+              xcrun stapler staple "$dmg"
+              xcrun stapler validate "$dmg"
+            ) &
+            notary_jobs+=("$!")
+          done
+          failed=0
+          for pid in "${notary_jobs[@]}"; do
+            wait "$pid" || failed=1
+          done
+          test "$failed" -eq 0
+          node scripts/refresh-electron-mac-artifacts.mjs dist/release
+
+          for arch in x64 arm64; do
+            (
+              dmg="dist/release/xopc-$version-$arch.dmg"
+              mount_dir="$(mktemp -d)"
+              trap 'hdiutil detach "$mount_dir" -quiet || true; rmdir "$mount_dir" || true' EXIT
+              hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount_dir" -quiet
+              app="$mount_dir/xopc.app"
+              p2p_daemon="$app/Contents/Resources/bin/xopc-link-daemon"
+              expected_arch="$arch"
+              if [[ "$arch" == x64 ]]; then expected_arch=x86_64; fi
+              test "$(lipo -archs "$app/Contents/MacOS/xopc")" = "$expected_arch"
+              test -x "$p2p_daemon"
+              test "$(lipo -archs "$p2p_daemon")" = "$expected_arch"
+              codesign --verify --strict "$p2p_daemon"
+              echo "Verified xopc and xopc-link-daemon Mach-O architecture: $expected_arch"
+              node scripts/verify-notarized-mac-artifact.mjs "$dmg" "$app" "$RUNNER_TEMP/xopc-notary-verification-$arch.json"
+            )
+          done
+
+      - name: Upload macOS notarization evidence
+        if: ${{ !cancelled() && matrix.os == 'macos-latest' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-notarization-evidence
+          path: ${{ runner.temp }}/xopc-notary-*.json
+          if-no-files-found: ignore
+
+      - name: Verify artifacts
+        env:
+          VERIFY_RELEASE: ${{ inputs.prepare_only || startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Checking build artifacts..."
+          if [ ! -d "dist/release" ]; then
+            echo "❌ dist/release directory not found!"
+            exit 1
+          fi
+
+          artifacts="$(bash scripts/list-electron-release-upload-files.sh dist/release || true)"
+          if [ -z "$artifacts" ]; then
+            echo "❌ No installable artifacts found in dist/release!"
+            echo "Contents of dist/release:"
+            find dist/release -type f
+            exit 1
+          fi
+
+          artifact_count="$(echo "$artifacts" | wc -l | tr -d ' ')"
+          echo "✅ Found ${artifact_count} publishable artifact(s):"
+          echo "$artifacts"
+
+          if [[ "$VERIFY_RELEASE" == true && "${{ matrix.os }}" == windows* ]]; then
+            exe_path="$(find dist/release -maxdepth 1 -name 'xopc-*.exe' -type f | head -n 1)"
+            if [ -z "$exe_path" ]; then
+              echo "❌ Windows installer not found for signature verification"
+              exit 1
+            fi
+            XOPC_SIGN_VERIFY_EXE="$exe_path" powershell -NoProfile -Command '
+              $s = Get-AuthenticodeSignature -LiteralPath $env:XOPC_SIGN_VERIFY_EXE
+              $s | Format-List Status, StatusMessage, SignatureType, SignerCertificate
+              if ($null -eq $s.SignerCertificate) {
+                Write-Warning "Windows installer is not Authenticode signed; release will not support trusted Windows auto-update"
+              } else {
+                if ($s.Status -ne "Valid") { Write-Error "Invalid Windows installer signature: $($s.Status) - $($s.StatusMessage)"; exit 1 }
+                $subject = [string] $s.SignerCertificate.Subject
+                $issuer = [string] $s.SignerCertificate.Issuer
+                if ($subject -match "Developer ID Application" -or $issuer -match "Apple") {
+                  Write-Error "Windows installer was signed with a macOS Developer ID certificate: $subject / $issuer"
+                  exit 1
+                }
+              }
+              $updateConfigPath = "dist/release/win-unpacked/resources/app-update.yml"
+              if (Test-Path -LiteralPath $updateConfigPath) {
+                $updateConfig = Get-Content -LiteralPath $updateConfigPath -Raw
+                if ($updateConfig -match "Developer ID Application" -or $updateConfig -match "Apple") {
+                  Write-Error "Windows app-update.yml contains macOS publisher metadata"
+                  exit 1
+                }
+              }
+            '
+          fi
+
+      # electron-builder also leaves unpacked app directories in dist/release. Stage only
+      # the installable files so Actions artifacts do not contain a second copy of each app.
+      - name: Stage release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          upload_dir="dist/release-upload"
+          rm -rf "$upload_dir"
+          mkdir -p "$upload_dir"
+
+          while IFS= read -r artifact; do
+            relative_path="${artifact#dist/release/}"
+            destination="$upload_dir/$relative_path"
+            mkdir -p "$(dirname "$destination")"
+            cp "$artifact" "$destination"
+          done < <(bash scripts/list-electron-release-upload-files.sh dist/release)
+
+          test -n "$(find "$upload_dir" -type f -print -quit)"
+          find "$upload_dir" -type f -print | sort
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: xopc-electron-${{ matrix.artifact_name }}
+          path: dist/release-upload
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+          # Installers are already compressed; recompressing them saves almost no space.
+          compression-level: 0
+
+  # Runs only when all `package` matrix jobs succeed. If any platform fails, this job is skipped
+  # (no partial GitHub Release).
+  release:
+    name: Publish GitHub Release
+    needs: [candidate, package]
+    if: >-
+      ${{ !cancelled() && !inputs.prepare_only && needs.candidate.result == 'success' &&
+          (needs.candidate.outputs.run_id != '' || needs.package.result == 'success') &&
+          (startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.release_tag, 'v')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: xopc-electron-*
+          path: release-assets
+          merge-multiple: false
+          github-token: ${{ needs.candidate.outputs.run_id != '' && github.token || '' }}
+          run-id: ${{ needs.candidate.outputs.run_id || github.run_id }}
+
+      - name: Require verified artifacts from every target
+        run: |
+          for target in macos-x64-arm64 windows-x64 windows-arm64 linux-x64 linux-arm64; do
+            dir="release-assets/xopc-electron-$target"
+            test -d "$dir"
+            test -n "$(bash scripts/list-electron-release-upload-files.sh "$dir")"
+          done
+
+      # Windows x64 and arm64 each emit latest.yml. Preserve both updater targets.
+      - name: Merge Windows Electron latest.yml
+        run: ruby scripts/merge-windows-electron-latest-yml.rb release-assets
+
+      - name: Publish and verify release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: bash scripts/upload-electron-release-assets.sh "$GITHUB_REPOSITORY" "$RELEASE_TAG" release-assets

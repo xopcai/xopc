@@ -1,0 +1,71 @@
+name: Windows SignPath Readiness
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'electron/update-preferences.ts'
+      - 'electron/auto-updater.ts'
+      - 'electron/main.ts'
+      - 'electron/installer-quit.ts'
+      - 'electron/gateway-process.ts'
+      - 'electron/resources/**'
+      - 'scripts/*inventory*'
+      - 'scripts/*windows*readiness*'
+      - 'scripts/lib/windows-pe-version-info.mjs'
+      - 'scripts/verify-windows-installer-ui.ps1'
+      - 'scripts/verify-windows-installer-upgrade.mjs'
+      - 'scripts/__tests__/windows-installer-processes.test.ts'
+      - 'patches/app-builder-lib@26.15.3.patch'
+      - 'scripts/build-voice-hotkey-helper*'
+      - 'scripts/electron-builder*'
+      - '.github/workflows/windows-signpath-readiness.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/xopc-link
+      - run: pnpm install --frozen-lockfile
+      - name: Installer process regressions and native legacy upgrade acceptance
+        run: |
+          pnpm exec vitest run --project scripts scripts/__tests__/windows-installer-processes.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-windows-installer-upgrade.mjs
+      - run: pnpm run build:ci
+      - run: pnpm run electron:build:artifacts
+      - name: Build unsigned readiness installer
+        run: node scripts/electron-builder.mjs --win --${{ matrix.arch }}
+      - name: Native installer and installed-app acceptance
+        run: node --import tsx scripts/verify-windows-signpath-readiness.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: signpath-readiness-${{ matrix.arch }}
+          path: |
+            reports/windows-signpath-*.json
+            reports/windows-installer-upgrade.json
+            dist/release/dependency-inventory-*.json
+          if-no-files-found: warn

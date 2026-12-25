@@ -1,0 +1,115 @@
+{
+  "id": "weixin",
+  "name": "WeChat (Weixin) Channel",
+  "description": "WeChat ilink channel (private workspace sources; ships inside @xopcai/xopc dist/)",
+  "version": "0.1.0",
+  "kind": "channel",
+  "main": "src/index.js",
+  "channels": [
+    "weixin"
+  ],
+  "channelContributions": {
+    "weixin": {
+      "label": "Weixin",
+      "description": "Personal WeChat channel through QR login",
+      "docsPath": "/channels/weixin",
+      "order": 20,
+      "configPath": "channels.weixin",
+      "capabilities": {
+        "login": true,
+        "pairing": true,
+        "doctor": false,
+        "multiAccount": true,
+        "streaming": true,
+        "media": true
+      },
+      "configSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": false,
+            "title": "Enabled"
+          },
+          "accounts": {
+            "type": "object",
+            "additionalProperties": true,
+            "title": "Accounts"
+          },
+          "dmPolicy": {
+            "type": "string",
+            "enum": [
+              "pairing",
+              "allowlist",
+              "open",
+              "disabled"
+            ],
+            "default": "open",
+            "title": "DM policy"
+          }
+        }
+      },
+      "actions": {
+        "login.start": {
+          "label": "Log in",
+          "result": "qr"
+        },
+        "login.status": {
+          "label": "Login status",
+          "result": "poll"
+        }
+      },
+      "i18n": {
+        "zh": {
+          "label": "微信",
+          "description": "通过扫码登录的个人微信消息通道",
+          "configSchema": {
+            "properties": {
+              "enabled": {
+                "title": "启用"
+              },
+              "accounts": {
+                "title": "账号"
+              },
+              "dmPolicy": {
+                "title": "私聊策略"
+              }
+            }
+          },
+          "actions": {
+            "login.start": {
+              "label": "微信扫码登录"
+            },
+            "login.status": {
+              "label": "登录状态"
+            }
+          }
+        }
+      }
+    }
+  },
+  "activation": {
+    "onChannels": [
+      "weixin"
+    ]
+  },
+  "setup": {
+    "providers": [],
+    "requiresRuntime": true
+  },
+  "engines": {
+    "xopc": ">=0.0.106 <1.0.0"
+  },
+  "contracts": {
+    "channels": [
+      "weixin"
+    ],
+    "tools": [
+      "weixin_list_targets",
+      "weixin_send_message",
+      "weixin_read_observed_messages",
+      "weixin_account_status"
+    ]
+  }
+}

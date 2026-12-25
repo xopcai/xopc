@@ -1,0 +1,229 @@
+# electron-builder config used when --project <packDir> is set (paths relative to pack dir,
+# except `directories.output` which is absolute via env interpolation so artifacts land in
+# the repo's dist/release/).
+appId: ai.xopc.xopc
+productName: xopc
+executableName: xopc
+
+npmRebuild: false
+nodeGypRebuild: false
+
+artifactName: ${productName}-${version}-${arch}.${ext}
+
+publish:
+  provider: generic
+  url: https://xopc.ai/api/download
+
+directories:
+  output: ${env.XOPC_ELECTRON_RELEASE_OUTPUT}
+  buildResources: _pack-resources/build-resources
+
+beforeBuild: _pack-resources/electron-before-build.cjs
+
+files:
+  - '**/*'
+  - '!**/*.map'
+  # Build-time staging only (extraResources / beforeBuild / mac entitlements). On Windows,
+  # pnpm junctions under _pack-resources/ (e.g. playwright-core) break asar extraction.
+  - '!_pack-resources/**'
+
+# Run the Gateway and load its runtime files directly from the filesystem.
+asarUnpack:
+  - 'out/server/**'
+  - 'node_modules/**'
+  - 'dist/electron/extensions/**'
+  - 'skills/**'
+  # The packaged Electron main process starts a gateway subprocess with ELECTRON_RUN_AS_NODE.
+  # Keep the SPA assets on the real filesystem too; Windows is less tolerant of serving
+  # many files from app.asar in that subprocess and can otherwise boot to a blank shell.
+  - 'dist/gateway/static/root/**'
+
+extraMetadata:
+  main: out/main/index.js
+  desktopName: ai.xopc.xopc.desktop
+
+extraResources:
+  - from: _pack-resources/compliance
+    to: compliance
+    filter:
+      - "**/*"
+  - from: _pack-resources/rg
+    to: bin
+    filter:
+      - rg
+      - rg.exe
+  - from: _pack-resources/voice-hotkey
+    to: bin
+    filter:
+      - voice-hotkey-helper
+      - voice-hotkey-helper.exe
+  - from: _pack-resources/sleep-helper
+    to: bin
+    filter:
+      - xopc-sleep-helper
+      - xopc-sleep-helper.exe
+  - from: _pack-resources/p2p-link
+    to: bin
+    filter:
+      - xopc-link-daemon
+      - xopc-link-daemon.exe
+  # Playwright Chromium install + CDP (must stay a real package tree; not esbuild-bundled).
+  # types/ is .d.ts only; lib/vite/ is the Trace Viewer UI we never invoke.
+  - from: _pack-resources/playwright-core
+    to: playwright-core
+    filter:
+      - '**/*'
+      - '!types/**'
+      - '!lib/vite/**'
+  # Chrome extension bridge (sideload copy source; must be real files, not inside app.asar)
+  - from: _pack-resources/browser-ext
+    to: browser-ext
+    filter:
+      - '**/*'
+  - from: _pack-resources/build-resources
+    to: resources
+    filter:
+      - '**/*.png'
+
+protocols:
+  - name: xopc
+    schemes:
+      - xopc
+
+electronFuses:
+  # Keep RunAsNode enabled: the packaged desktop starts the gateway subprocess with
+  # ELECTRON_RUN_AS_NODE until it moves to utilityProcess or a standalone Node runtime.
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+
+# Limit Chromium UI locales (file dialogs, context menus) to the ones xopc supports.
+# Names must match Electron's packaged locale `.pak` basenames. Using `en` / `zh_CN`
+# leaves Windows packaged installs with an empty `locales/` directory, which makes
+# Chromium fail locale resource lookup during renderer startup.
+electronLanguages:
+  - en-US
+  - zh-CN
+  - zh-TW
+
+mac:
+  fileAssociations: &chatFileAssociations
+    - ext: [png]
+      name: Chat attachment
+      mimeType: image/png
+      role: Viewer
+      rank: Alternate
+    - ext: [jpg, jpeg]
+      name: Chat attachment
+      mimeType: image/jpeg
+      role: Viewer
+      rank: Alternate
+    - ext: [webp]
+      name: Chat attachment
+      mimeType: image/webp
+      role: Viewer
+      rank: Alternate
+    - ext: [gif]
+      name: Chat attachment
+      mimeType: image/gif
+      role: Viewer
+      rank: Alternate
+    - ext: [pdf]
+      name: Chat attachment
+      mimeType: application/pdf
+      role: Viewer
+      rank: Alternate
+    - ext: [txt]
+      name: Chat attachment
+      mimeType: text/plain
+      role: Viewer
+      rank: Alternate
+    - ext: [md]
+      name: Chat attachment
+      mimeType: text/markdown
+      role: Viewer
+      rank: Alternate
+    - ext: [csv]
+      name: Chat attachment
+      mimeType: text/csv
+      role: Viewer
+      rank: Alternate
+    - ext: [tsv]
+      name: Chat attachment
+      mimeType: text/tab-separated-values
+      role: Viewer
+      rank: Alternate
+    - ext: [json]
+      name: Chat attachment
+      mimeType: application/json
+      role: Viewer
+      rank: Alternate
+    - ext: [docx]
+      name: Chat attachment
+      mimeType: application/vnd.openxmlformats-officedocument.wordprocessingml.document
+      role: Viewer
+      rank: Alternate
+    - ext: [xlsx]
+      name: Chat attachment
+      mimeType: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+      role: Viewer
+      rank: Alternate
+    - ext: [pptx]
+      name: Chat attachment
+      mimeType: application/vnd.openxmlformats-officedocument.presentationml.presentation
+      role: Viewer
+      rank: Alternate
+  icon: icon.icns
+  category: public.app-category.productivity
+  hardenedRuntime: true
+  entitlements: '__XOPC_ELECTRON_ENTITLEMENTS__'
+  entitlementsInherit: '__XOPC_ELECTRON_ENTITLEMENTS__'
+  extendInfo:
+    NSMicrophoneUsageDescription: 'xopc needs microphone access to record voice messages in chat.'
+    NSScreenCaptureUsageDescription: 'xopc needs screen recording access for screen capture and vision features.'
+    NSAppleEventsUsageDescription: 'xopc uses Apple Events only when you choose to analyze Apple Notes, Calendar, and Reminders for work understanding.'
+  notarize: true
+
+dmg:
+  sign: true
+  background: dmg-background.png
+  iconSize: 96
+  iconTextSize: 13
+  contents:
+    - x: 160
+      y: 240
+      type: file
+    - x: 380
+      y: 240
+      type: link
+      path: /Applications
+
+win:
+  icon: icon.ico
+  # The default NSIS association macro changes extension defaults; use our Open With registration.
+  fileAssociations: []
+  target:
+    - nsis
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  runAfterFinish: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: xopc
+  buildUniversalInstaller: false
+  include: _pack-resources/build-resources/external-intake.nsh
+
+linux:
+  syncDesktopName: true
+  fileAssociations: *chatFileAssociations
+  icon: icons
+  category: Utility
+  target:
+    - AppImage
+    - deb

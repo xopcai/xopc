@@ -1,0 +1,13 @@
+{
+  "capabilitiesHub": {
+    "moreActions": "More actions",
+    "discoverLoading": "Loading capabilities…",
+    "searchPlaceholder": "Search skills, connections, and plugins",
+    "searchLabel": "Search capabilities",
+    "filterAll": "All",
+    "partialResults": "Some sources are unavailable. Showing the remaining results.",
+    "loadFailed": "Could not load the capability catalog.",
+    "emptyTitle": "No matching capabilities",
+    "noDescription": "No description"
+  }
+}

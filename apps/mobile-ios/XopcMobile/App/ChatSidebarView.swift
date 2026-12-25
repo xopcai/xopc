@@ -1,0 +1,500 @@
+import SwiftUI
+import UIKit
+
+struct ChatSidebarView: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject var store: ChatSidebarStore
+    @Binding var menuConversationID: String?
+    @State private var menuClosing = false
+    @State private var displayOptionsOpen = false
+    let onClose: () -> Void
+    let onNavigate: (HomeDestination) -> Void
+    let onNew: () -> Void
+    var onCreateProject: () -> Void = {}
+    var recentConversations: [ConversationSummary] = []
+    var hiddenConversationIDs: Set<String> = []
+    var unreadByConversation: [String: ConversationUnreadItem] = [:]
+    var hasUnreadSummary = false
+    var selectedConversationID: String?
+    var nextOffset: Int?
+    var isPresented = true
+    var isLoading = false
+    var hasError = false
+    var onOpenRecent: (ConversationSummary) -> Void = { _ in }
+    var onLoadMore: () -> Void = {}
+    var onRetry: () -> Void = {}
+    var onReloadProjects: () -> Void = {}
+    var onToggleProjectExpanded: (String) -> Void = { _ in }
+    var onLoadMoreArchived: () -> Void = {}
+    var onRetryArchived: () -> Void = {}
+    var onDisplayOptionsChanged: () -> Void = {}
+    var canDelete: (ConversationSummary) -> Bool = { _ in true }
+    var onConversationAction: (SidebarConversationAction, ConversationSummary) -> Void = { _, _ in }
+
+    private var activeProjectID: String? {
+        guard let selectedConversationID else { return nil }
+        return allVisibleConversations.first(where: { $0.key == selectedConversationID })?.projectId
+            ?? store.projectGroups.first(where: { $0.sessions.contains(where: { $0.id == selectedConversationID }) })?.id
+    }
+
+    private var filteredRecentConversations: [ConversationSummary] {
+        recentConversations.filter { isVisible($0) && $0.matchesSidebarFilter(store.filter) }
+    }
+
+    private var allVisibleConversations: [ConversationSummary] {
+        if store.archivedOnly {
+            return archivedRows
+        }
+        if store.groupBy == .projects {
+            return (store.pinnedSessions + store.projectGroups.flatMap(\.sessions) + store.inboxSessions).filter(isVisible)
+        }
+        return filteredRecentConversations
+    }
+
+    private var archivedRows: [ConversationSummary] {
+        store.archivedConversations.filter(isVisible)
+    }
+
+    private func isVisible(_ row: ConversationSummary) -> Bool {
+        !hiddenConversationIDs.contains(row.id)
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            topBar
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    SidebarActiveFilterChip(filter: store.filter) { store.setFilter(.all); onDisplayOptionsChanged() }
+                    if store.archivedOnly {
+                        archivedContent
+                    } else if store.groupBy == .projects {
+                        projectsContent
+                    } else {
+                        recentContent
+                    }
+                }
+                .padding(.bottom, 8)
+                .transaction { $0.animation = nil }
+            }
+            .scrollIndicators(.hidden)
+            .accessibilityIdentifier("chat-sidebar-list")
+            bottomToolbar
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(mobileTheme.panel.ignoresSafeArea(edges: .vertical))
+        .accessibilityHidden(menuConversationID != nil || displayOptionsOpen)
+        .overlayPreferenceValue(SidebarDisplayOptionsAnchor.self) { anchor in
+            displayOptionsOverlay(anchor: anchor)
+        }
+        .overlayPreferenceValue(SidebarConversationMenuAnchor.self) { anchor in
+            conversationMenuOverlay(anchor: anchor)
+        }
+        .accessibilityAction(.escape) {
+            if displayOptionsOpen {
+                displayOptionsOpen = false
+            } else if menuConversationID != nil {
+                dismissConversationMenu()
+            } else {
+                onClose()
+            }
+        }
+        .onChange(of: allVisibleConversations.map(\.id)) { _, ids in
+            if let menuConversationID, !ids.contains(menuConversationID) {
+                self.menuConversationID = nil
+            }
+        }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 0) {
+            Text("对话").font(.title2.weight(.semibold)).lineLimit(1)
+            Spacer(minLength: 8)
+            sidebarIcon("全部对话", icon: "SidebarHistory", identifier: "chat-sidebar-history") { onNavigate(.conversations) }
+            sidebarIcon("更多", icon: "ChatDockMore", identifier: "chat-sidebar-more") { onNavigate(.moreBrowse) }
+            circleButton("关闭导航", symbol: "xmark", action: onClose).accessibilityIdentifier("chat-sidebar-close")
+        }
+        .padding(.leading, 10)
+    }
+
+    private var bottomToolbar: some View {
+        HStack(spacing: 12) {
+            Button(action: onNew) {
+                HStack(spacing: 8) {
+                    sidebarGlyph("SidebarCompose", size: 20)
+                    Text("新建").font(.subheadline.weight(.semibold)).lineLimit(1)
+                }
+                .foregroundStyle(mobileTheme.action)
+                .padding(.horizontal, 14)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(mobileTheme.accentSoft, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("新建对话")
+            .accessibilityIdentifier("chat-sidebar-new")
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                sidebarIcon("搜索对话", icon: "SidebarSearch", identifier: "chat-sidebar-search") { onNavigate(.conversationSearch) }
+                sidebarIcon("设置", icon: "SidebarSettings", identifier: "chat-sidebar-settings") { onNavigate(.settings) }
+            }
+            .padding(.horizontal, 4)
+            .background(mobileTheme.grouped, in: Capsule())
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat-sidebar-toolbar")
+    }
+
+    @ViewBuilder
+    private var recentContent: some View {
+        let pinned = filteredRecentConversations.filter { $0.status == "pinned" }
+        let unpinned = filteredRecentConversations.filter { $0.status != "pinned" }
+        if !pinned.isEmpty {
+            pinnedSection(pinned)
+        }
+        let periods = SidebarOrdering.groupRecentByPeriod(unpinned)
+        if periods.isEmpty {
+            sectionHeader("最近对话", trailingOptions: pinned.isEmpty)
+        } else {
+            ForEach(Array(periods.enumerated()), id: \.element.period.rawValue) { idx, bucket in
+                sectionHeader(LocalizedStringKey(bucket.period.title), trailingOptions: pinned.isEmpty && idx == 0)
+                ForEach(bucket.items) { conversation in
+                    historyRow(conversation, showProjectSubtitle: true)
+                }
+            }
+        }
+        paginationFooter
+    }
+
+    @ViewBuilder
+    private var projectsContent: some View {
+        let pinned = store.pinnedSessions.filter(isVisible)
+        let pinnedIDs = Set(pinned.map(\.key))
+        if !pinned.isEmpty {
+            pinnedSection(pinned)
+        }
+        HStack(spacing: 4) {
+            Text("项目")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(mobileTheme.secondary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            Button(action: onCreateProject) {
+                Image(systemName: "folder.badge.plus")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(mobileTheme.secondary)
+                    .frame(width: 30, height: 30)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("新建项目")
+            .accessibilityIdentifier("chat-sidebar-new-project")
+            if pinned.isEmpty {
+                displayOptionsTrigger
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 2)
+
+        if store.projectsLoading, store.projectGroups.isEmpty, store.inboxSessions.isEmpty {
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 44)
+        } else if store.projectsError, store.projectGroups.isEmpty, store.inboxSessions.isEmpty {
+            row("重试", symbol: "arrow.clockwise", action: onReloadProjects)
+        } else {
+            ForEach(Array(store.projectGroups.enumerated()), id: \.element.id) { idx, group in
+                projectGroupView(group: group, index: idx, pinnedIDs: pinnedIDs)
+            }
+            let inbox = SidebarOrdering.filterUnpinned(store.inboxSessions.filter(isVisible), pinnedIDs: pinnedIDs)
+            if !inbox.isEmpty {
+                if !store.projectGroups.isEmpty {
+                    Divider().padding(.horizontal, 8).padding(.vertical, 6)
+                }
+                Button { store.inboxCollapsed.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Text("其他对话").font(.caption.weight(.semibold)).foregroundStyle(mobileTheme.secondary)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(mobileTheme.secondary)
+                            .rotationEffect(.degrees(store.inboxCollapsed ? 0 : 90))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                if !store.inboxCollapsed {
+                    ForEach(inbox) { conversation in
+                        historyRow(conversation, showProjectSubtitle: false)
+                    }
+                }
+            }
+            if store.projectGroups.isEmpty, inbox.isEmpty, pinned.isEmpty {
+                Text("暂无对话").font(.subheadline).foregroundStyle(mobileTheme.secondary).padding(.horizontal, 10).padding(.vertical, 12)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var paginationFooter: some View {
+        if isLoading {
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 44).accessibilityIdentifier("chat-sidebar-loading")
+        } else if hasError {
+            row("重试", symbol: "arrow.clockwise", action: onRetry).accessibilityIdentifier("chat-sidebar-retry")
+        } else if let nextOffset {
+            row("加载更多", symbol: "chevron.down", action: onLoadMore)
+                .accessibilityIdentifier("chat-sidebar-load-more")
+                .onAppear {
+                    if isPresented {
+                        onLoadMore()
+                    }
+                }
+                .id(nextOffset)
+        } else if filteredRecentConversations.isEmpty {
+            Text("暂无对话").font(.subheadline).foregroundStyle(mobileTheme.secondary).padding(.horizontal, 10).padding(.vertical, 12)
+        }
+    }
+
+    private var displayOptionsTrigger: some View {
+        SidebarDisplayOptionsButton(isActiveFilter: store.archivedOnly || store.filter != .all, isOpen: displayOptionsOpen) {
+            displayOptionsOpen.toggle()
+        }
+        .anchorPreference(key: SidebarDisplayOptionsAnchor.self, value: .bounds) { displayOptionsOpen ? $0 : nil }
+    }
+}
+
+private extension ChatSidebarView {
+    @ViewBuilder
+    func pinnedSection(_ pinned: [ConversationSummary]) -> some View {
+        let slice = SidebarPreferencesStore.resolvePinnedVisibility(
+            pinned,
+            activeID: selectedConversationID,
+            isExpanded: store.pinnedExpanded,
+            idOf: \.key
+        )
+        sectionHeader("置顶", trailingOptions: true)
+        ForEach(slice.visibleItems) { conversation in
+            historyRow(conversation, showProjectSubtitle: true)
+        }
+        if slice.canToggle {
+            Button {
+                store.pinnedExpanded.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: slice.showLess ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                    Text(slice.showLess ? "收起" : "展开其余 \(slice.remainingCount) 条")
+                        .font(.caption.weight(.medium))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(mobileTheme.secondary)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 32)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-sidebar-pinned-toggle")
+        }
+        Divider().padding(.horizontal, 8).padding(.vertical, 6)
+    }
+
+    func sectionHeader(_ title: LocalizedStringKey, trailingOptions: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(mobileTheme.secondary).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            if trailingOptions {
+                displayOptionsTrigger
+            }
+        }
+        .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
+    }
+
+    func projectGroupView(group: SidebarProjectGroup, index: Int, pinnedIDs: Set<String>) -> some View {
+        var group = group
+        let visible = group.sessions.filter(isVisible)
+        group.sessionTotal = max(visible.count, group.sessionTotal - (group.sessions.count - visible.count))
+        group.sessions = visible
+        let unpinned = SidebarOrdering.filterUnpinned(visible, pinnedIDs: pinnedIDs)
+        return SidebarProjectGroupBlock(
+            group: group,
+            isCollapsed: store.isProjectCollapsed(group.id, index: index, activeProjectID: activeProjectID),
+            isExpanded: store.expandedProjectIDs.contains(group.id),
+            isLoadingMore: store.loadingProjectIDs.contains(group.id),
+            unpinned: unpinned,
+            selectedConversationID: selectedConversationID,
+            hasRunning: unpinned.contains { isRunning($0) },
+            hasUnread: unpinned.contains { unreadCount(for: $0) > 0 },
+            onToggleCollapsed: { store.toggleProjectCollapsed(group.id, index: index, activeProjectID: activeProjectID) },
+            onToggleExpanded: { onToggleProjectExpanded(group.id) },
+            rowContent: { historyRow($0, showProjectSubtitle: false) }
+        )
+    }
+
+    @ViewBuilder
+    var archivedContent: some View {
+        sectionHeader("已归档", trailingOptions: true)
+        ForEach(archivedRows) { historyRow($0, showProjectSubtitle: true) }
+        if store.archivedLoading {
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 44)
+        } else if store.archivedError {
+            row("重试", symbol: "arrow.clockwise", action: onRetryArchived)
+        } else if let next = store.archivedNextOffset {
+            row("加载更多", symbol: "chevron.down", action: onLoadMoreArchived).onAppear(perform: onLoadMoreArchived).id(next)
+        } else if archivedRows.isEmpty {
+            Text("暂无已归档对话").font(.subheadline).foregroundStyle(mobileTheme.secondary).padding(.horizontal, 10).padding(.vertical, 12)
+        }
+    }
+
+    func historyRow(_ conversation: ConversationSummary, showProjectSubtitle: Bool) -> some View {
+        let selected = selectedConversationID == conversation.key
+        let menuTarget = menuConversationID == conversation.key
+        let count = unreadCount(for: conversation)
+        let running = isRunning(conversation)
+        let projectName = showProjectSubtitle ? conversation.projectId.flatMap { store.projectNames[$0] } : nil
+        let relativeTime = SidebarOrdering.compactRelativeTime(isoString: conversation.updatedAt)
+        return Button {
+            onOpenRecent(conversation)
+        } label: {
+            SidebarConversationRowLabel(
+                name: conversation.displayName, projectName: projectName, relativeTime: relativeTime,
+                selected: selected, menuTarget: menuTarget, showsIndicator: running || count > 0,
+                isAutomationRun: conversation.isAutomationRun,
+                isAutomationSetup: conversation.isAutomationSetup,
+                activeScheduleMode: conversation.activeSchedule?.mode
+            )
+        }
+        .buttonStyle(SidebarConversationButtonStyle { openConversationMenu(conversation, haptic: true) })
+        .background { SidebarSecondaryClick(enabled: menuConversationID == nil && !menuClosing) { openConversationMenu(conversation, haptic: false) } }
+        .anchorPreference(key: SidebarConversationMenuAnchor.self, value: .bounds) { menuTarget ? $0 : nil }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(count > 0 ? Text("\(count) 条未读消息") : Text(verbatim: ""))
+        .accessibilityAction(named: Text("会话操作")) { openConversationMenu(conversation, haptic: false) }
+        .accessibilityIdentifier("chat-sidebar-conversation-\(conversation.key)")
+    }
+
+    func displayOptionsOverlay(anchor: Anchor<CGRect>?) -> some View {
+        GeometryReader { geometry in
+            if let anchor, displayOptionsOpen {
+                let rect = geometry[anchor]
+                Color.clear.contentShape(Rectangle())
+                    .onTapGesture { displayOptionsOpen = false }
+                    .accessibilityHidden(true)
+                SidebarDisplayOptionsMenu(
+                    groupBy: store.groupBy, sortBy: store.sortBy, filter: store.filter, archivedOnly: store.archivedOnly,
+                    canToggleCollapseAll: store.projectGroups.count > 1,
+                    allProjectsCollapsed: store.allProjectsCollapsed(activeProjectID: activeProjectID),
+                    onSelectGroupBy: { store.setGroupBy($0); onDisplayOptionsChanged() },
+                    onSelectSortBy: { store.setSortBy($0) },
+                    onSelectFilter: { store.setFilter($0); onDisplayOptionsChanged() },
+                    onToggleArchivedOnly: { store.setArchivedOnly($0); onDisplayOptionsChanged() },
+                    onToggleCollapseAll: { store.toggleAllProjectsCollapsed(activeProjectID: activeProjectID) },
+                    onDismiss: { displayOptionsOpen = false }
+                )
+                .position(
+                    x: min(max(128, rect.maxX - 116), geometry.size.width - 124),
+                    y: min(rect.maxY + 122, geometry.size.height - 150)
+                )
+            }
+        }
+        .allowsHitTesting(displayOptionsOpen)
+    }
+
+    func conversationMenuOverlay(anchor: Anchor<CGRect>?) -> some View {
+        GeometryReader { geometry in
+            if let anchor, let menu = allVisibleConversations.first(where: { $0.key == menuConversationID }) {
+                let row = geometry[anchor]
+                Color.clear.contentShape(Rectangle()).onTapGesture { dismissConversationMenu() }.accessibilityHidden(true)
+                SidebarConversationMenuLayout(row: row) {
+                    let menuContent = SidebarConversationMenu(
+                        conversation: menu,
+                        canMarkRead: canMarkRead(menu),
+                        canDelete: canDelete(menu),
+                        onAction: { performConversationAction($0, conversation: menu) }
+                    )
+                    ViewThatFits(in: .vertical) {
+                        menuContent
+                        ScrollView { menuContent }
+                    }
+                    .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("chat-sidebar-conversation-menu")
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape) { dismissConversationMenu() }
+                }
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97, anchor: UnitPoint(
+                    x: row.minX / max(1, geometry.size.width), y: row.midY / max(1, geometry.size.height)
+                ))))
+            }
+        }
+        .allowsHitTesting(menuConversationID != nil || menuClosing)
+    }
+
+    func isRunning(_ conversation: ConversationSummary) -> Bool {
+        unreadByConversation[conversation.key]?.hasActiveRun ?? (hasUnreadSummary ? false : conversation.hasActiveRun ?? false)
+    }
+
+    func unreadCount(for conversation: ConversationSummary) -> Int {
+        ConversationRowPresentation.resolvedUnreadCount(
+            live: unreadByConversation[conversation.key], fallback: conversation.unreadCount, hasUnreadSummary: hasUnreadSummary
+        )
+    }
+
+    func canMarkRead(_ conversation: ConversationSummary) -> Bool {
+        let transcriptID = unreadByConversation[conversation.key]?.transcriptId ?? conversation.transcriptId ?? ""
+        return unreadCount(for: conversation) > 0 && !transcriptID.isEmpty
+    }
+
+    func circleButton(_ title: LocalizedStringKey, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.title3).frame(width: 46, height: 46).background(mobileTheme.card, in: Circle())
+        }.buttonStyle(.plain).accessibilityLabel(title)
+    }
+
+    func sidebarIcon(_ title: LocalizedStringKey, icon: String, identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            sidebarGlyph(icon, size: 22).foregroundStyle(mobileTheme.foreground).frame(width: 44, height: 44).contentShape(.rect)
+        }.buttonStyle(.plain).accessibilityLabel(title).accessibilityIdentifier(identifier)
+    }
+
+    func row(_ title: LocalizedStringKey, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol).font(.body.weight(.medium)).foregroundStyle(mobileTheme.secondary)
+                    .frame(width: 24, height: 24).accessibilityHidden(true)
+                Text(title).lineLimit(1)
+                Spacer(minLength: 0)
+            }.frame(minHeight: 44).padding(.horizontal, 10).contentShape(.rect)
+        }.buttonStyle(.plain)
+    }
+
+    func openConversationMenu(_ conversation: ConversationSummary, haptic: Bool) {
+        guard menuConversationID == nil, !menuClosing else { return }
+        displayOptionsOpen = false
+        if haptic {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) { menuConversationID = conversation.key }
+    }
+
+    func dismissConversationMenu(then action: (() -> Void)? = nil) {
+        guard menuConversationID != nil, !menuClosing else { return }
+        menuClosing = true
+        withAnimation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion)) { menuConversationID = nil } completion: {
+            menuClosing = false
+            action?()
+        }
+    }
+
+    func performConversationAction(_ action: SidebarConversationAction, conversation: ConversationSummary) {
+        switch action {
+        case .markRead, .pin, .unpin, .archive, .unarchive:
+            onConversationAction(action, conversation)
+            dismissConversationMenu()
+        case .rename, .share, .delete:
+            dismissConversationMenu { onConversationAction(action, conversation) }
+        }
+    }
+}

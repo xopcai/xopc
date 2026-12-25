@@ -1,0 +1,12 @@
+.hvigor/
+oh_modules/
+build/
+local.properties
+*.p12
+*.p7b
+*.cer
+signing/
+.test/
+entry/libs/
+entry/src/ohosTest/resources/rawfile/native-test-ca.pem
+entry/src/ohosTest/resources/rawfile/p2p-live-target.json

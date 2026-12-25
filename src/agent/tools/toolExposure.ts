@@ -1,0 +1,32 @@
+import type { AgentTool } from '@earendil-works/pi-agent-core';
+
+import { getXopcToolMetadata, setXopcToolMetadata } from '../embedded/tool-metadata.js';
+
+// Keep hot file/exec/research/memory/delegation loops eager so routine turns never mutate `tools[]`
+// and bust the KV prompt cache, while deferring lower-frequency admin/setup/async-wait schemas to `tool_search`.
+export const EAGER_CORE_TOOLS: ReadonlySet<string> = new Set([
+  'read_file', 'write_file', 'apply_patch', 'grep', 'find', 'list_dir', 'exec_command',
+  // High-frequency web, clarification, and skill loading stay eager.
+  'web_search', 'web_fetch', 'clarify', 'skill_view',
+  // Active Memory 2.0 search/write stays eager; full note reads load via `tool_search`.
+  'memory_search', 'memory_write',
+  'delegate_task', 'delegate_subagent',
+  'task_collaboration',
+]);
+
+const AGENT_EAGER_TOOLS: Readonly<Record<string, ReadonlySet<string>>> = {
+  coder: new Set(['worktree_delivery']),
+};
+
+export function isEagerCoreTool(name: string, agentId?: string): boolean {
+  const normalized = name.trim().toLowerCase();
+  if (EAGER_CORE_TOOLS.has(normalized)) return true;
+  const roleKey = agentId?.trim().toLowerCase();
+  return Boolean(roleKey && AGENT_EAGER_TOOLS[roleKey]?.has(normalized));
+}
+
+/** Defer declarations, not permissions. pi tool_search loads the unchanged contract on demand. */
+export function withCoreToolExposure(tool: AgentTool, agentId?: string): AgentTool {
+  if (isEagerCoreTool(tool.name, agentId) || getXopcToolMetadata(tool)?.exposure !== undefined) return tool;
+  return setXopcToolMetadata(tool, { ...getXopcToolMetadata(tool), exposure: 'deferred' });
+}

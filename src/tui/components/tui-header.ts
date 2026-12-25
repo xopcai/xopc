@@ -1,0 +1,79 @@
+import type { Component, KeybindingsManager } from '@earendil-works/pi-tui';
+import { truncateToWidth } from '@earendil-works/pi-tui';
+
+import { theme } from '../theme.js';
+import { formatKeyIds } from '../format-tui-hotkeys.js';
+
+export type TuiHeaderModel = {
+  version: string;
+  connectionLabel: string;
+  conversationId: string;
+  showHints: boolean;
+};
+
+const COMPACT_HINTS =
+  'escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · alt+o tools';
+const STARTUP_HELP_HINT = 'Press /start to show full startup help and loaded resources.';
+
+/** Collapsible startup header (pi-style hints subset). */
+export class TuiHeader implements Component {
+  private extensionLines: string[] = [];
+  private extensionComponents: Component[] = [];
+
+  constructor(
+    private readonly getModel: () => TuiHeaderModel,
+    private readonly keybindings?: KeybindingsManager,
+  ) {}
+
+  setExtensionLines(lines: string[]): void {
+    this.extensionLines = lines;
+  }
+
+  setExtensionComponents(components: Component[]): void {
+    this.extensionComponents = components;
+  }
+
+  setCustomComponent(component: Component | undefined): void {
+    this.customComponent = component;
+  }
+
+  invalidate(): void {}
+
+  private getCompactHints(): string {
+    if (!this.keybindings) return COMPACT_HINTS;
+    const interrupt = formatKeyIds(this.keybindings, 'app.interrupt', { capitalize: false });
+    const clear = formatKeyIds(this.keybindings, 'app.clear', { capitalize: false });
+    const exit = formatKeyIds(this.keybindings, 'app.exit', { capitalize: false });
+    const tools = formatKeyIds(this.keybindings, 'app.tools.expand', { capitalize: false });
+    return `${interrupt} interrupt · ${clear}/${exit} clear/exit · / commands · ! bash · ${tools} tools`;
+  }
+
+  render(width: number): string[] {
+    if (this.customComponent) {
+      const rendered = this.customComponent.render(width);
+      return rendered.map((line) => truncateToWidth(line, width, theme.dim('…')));
+    }
+
+    const { version, connectionLabel, conversationId, showHints } = this.getModel();
+    const title = theme.header(`xopc tui v${version} — ${connectionLabel} — ${conversationId}`);
+    const lines = [truncateToWidth(title, width, theme.dim('…'))];
+
+    if (showHints) {
+      lines.push(truncateToWidth(theme.dim(this.getCompactHints()), width, theme.dim('…')));
+      lines.push(truncateToWidth(theme.dim(STARTUP_HELP_HINT), width, theme.dim('…')));
+    }
+
+    for (const extLine of this.extensionLines) {
+      lines.push(truncateToWidth(theme.dim(extLine), width, theme.dim('…')));
+    }
+    for (const component of this.extensionComponents) {
+      for (const line of component.render(width)) {
+        lines.push(truncateToWidth(line, width, theme.dim('…')));
+      }
+    }
+
+    return lines;
+  }
+
+  private customComponent: Component | undefined;
+}

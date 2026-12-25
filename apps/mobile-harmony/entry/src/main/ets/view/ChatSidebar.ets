@@ -1,0 +1,1106 @@
+import { deviceInfo } from '@kit.BasicServicesKit';
+import { vibrator } from '@kit.SensorServiceKit';
+import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
+import { XOPC_MOTION_EXIT_MS, XOPC_MOTION_MICRO_MS, xopcClickEffect, xopcStandardCurve } from '../common/motionTokens';
+import {
+  filterUnpinnedSidebarSessions,
+  formatCompactSidebarTime,
+  groupSidebarRecentByPeriod,
+  hasActiveScheduleSession,
+  isAutomationRunSession,
+  isAutomationSetupSession,
+  matchesSidebarFilter,
+  resolveSidebarPinnedVisibility,
+  resolveSidebarProjectVisibility,
+  XopcSidebarGroupBy,
+  XopcSidebarPinnedVisibility,
+  XopcSidebarProjectGroup,
+  XopcSidebarProjectVisibility,
+  XopcSidebarRecentBucket,
+  XopcSidebarRecentPeriod,
+  XopcSidebarSessionFilter,
+  XopcSidebarSortBy,
+} from '../common/sidebarPreferences';
+import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { XopcConversationUnreadItem } from '../model/assistant';
+import { XopcMobileRoute } from '../model/home';
+import { XopcSessionItem } from '../model/chat';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
+import { appSettings } from '../service/settings';
+import { resolveSessionRowActiveRun, resolveSessionRowUnreadCount } from '../viewmodel/assistantViewModel';
+import { XopcSidebarDisplayViewModel } from '../viewmodel/sidebarDisplayViewModel';
+import { XopcConversationShare } from './ConversationShare';
+import { XopcSessionRenameForm } from './SessionRenameForm';
+
+const SIDEBAR_TAP_SLOP_VP = 8;
+
+interface XopcSidebarRecentRow {
+  rowKey: string;
+  period?: XopcSidebarRecentPeriod;
+  item?: XopcSessionItem;
+}
+
+class XopcSidebarMenuAccessibility implements AttributeModifier<ButtonAttribute> {
+  private open: () => void;
+
+  constructor(open: () => void) {
+    this.open = open;
+  }
+
+  applyNormalAttribute(button: ButtonAttribute): void {
+    if (deviceInfo.sdkApiVersion >= 26) {
+      button.accessibilityCustomActions([{ name: $r('app.string.sidebar_conversation_actions'), onAction: this.open }]);
+    }
+  }
+}
+
+@ComponentV2
+export struct XopcChatSidebar {
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Param reveal: number = 1;
+  @Param drawerWidth: number = 0;
+  @Param interactive: boolean = false;
+  @Param recentConversations: XopcSessionItem[] = [];
+  @Param hiddenConversationIds: string[] = [];
+  @Param selectedConversationId: string = '';
+  @Param recentLoading: boolean = false;
+  @Param recentHasMore: boolean = false;
+  @Param recentError: boolean = false;
+  @Param actionsBusy: boolean = false;
+  @Param actionError: string = '';
+  @Param dismissMenuRevision: number = 0;
+  @Param unreadByConversation: Map<string, XopcConversationUnreadItem> = new Map<string, XopcConversationUnreadItem>();
+  @Param unreadVersion: number = 0;
+  @Param unreadSummaryLoaded: boolean = false;
+  @Param display: XopcSidebarDisplayViewModel = new XopcSidebarDisplayViewModel();
+  @Event onMarkRead: (id: string, transcriptId: string, seq: number) => void =
+    (_id: string, _transcriptId: string, _seq: number): void => {};
+  @Event onRename: (id: string, name: string) => Promise<boolean> =
+    async (_id: string, _name: string): Promise<boolean> => false;
+  @Event onMutate: (item: XopcSessionItem, action: string) => void =
+    (_item: XopcSessionItem, _action: string): void => {};
+  @Event onMenuVisibilityChange: (open: boolean) => void = (_open: boolean): void => {};
+  @Event onSetGroupBy: (next: XopcSidebarGroupBy) => void = (_next: XopcSidebarGroupBy): void => {};
+  @Event onSetSortBy: (next: XopcSidebarSortBy) => void = (_next: XopcSidebarSortBy): void => {};
+  @Event onSetFilter: (next: XopcSidebarSessionFilter) => void = (_next: XopcSidebarSessionFilter): void => {};
+  @Event onSetArchivedOnly: (next: boolean) => void = (_next: boolean): void => {};
+  @Event onToggleProjectExpanded: (projectId: string) => void = (_projectId: string): void => {};
+  @Event onRetryProjects: () => void = (): void => {};
+  @Event onLoadMoreArchived: () => void = (): void => {};
+  @Event onRetryArchived: () => void = (): void => {};
+  @Event onCreateProject: () => void = (): void => {};
+  @Local menuConversation: XopcSessionItem | undefined = undefined;
+  @Local menuClosing: boolean = false;
+  @Local menuOffsetX: number = 0;
+  @Local menuOffsetY: number = 0;
+  @Local menuWidth: number = 220;
+  @Local menuHeight: number = 0;
+  @Local displayOptionsOpen: boolean = false;
+  @Local displayOptionsSubmenu: string = '';
+  @Local displayOptionsOffsetX: number = 14;
+  @Local displayOptionsOffsetY: number = 88;
+  @Local renameOpen: boolean = false;
+  @Local shareOpen: boolean = false;
+  @Local renameText: string = '';
+  @Local renameAttempted: boolean = false;
+  @Local actionItemKey: string = '';
+  @Event onOpenConversation: (id: string) => void = (_id: string): void => {};
+  @Event onLoadMore: () => void = (): void => {};
+  @Event onRetry: () => void = (): void => {};
+  @Event onClose: () => void = (): void => {};
+  @Event onDismissDrag: (offset: number) => void = (_offset: number): void => {};
+  @Event onDismissEnd: (offset: number, velocity: number) => void = (_offset: number, _velocity: number): void => {};
+  @Event onNew: () => void = (): void => {};
+  @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
+
+  private go(page: string): void {
+    this.onNavigate({ page, itemId: '' });
+  }
+
+  private titleFor(item: XopcSessionItem): string {
+    return item.name?.trim() || item.title?.trim() || item.displayName?.trim() || '';
+  }
+
+  private unreadFor(item: XopcSessionItem): XopcConversationUnreadItem | undefined {
+    const _version = this.unreadVersion;
+    return this.unreadByConversation.get(item.key);
+  }
+
+  private unreadCountFor(item: XopcSessionItem): number {
+    return resolveSessionRowUnreadCount(this.unreadFor(item), item.unreadCount, this.unreadSummaryLoaded);
+  }
+
+  private hasActiveRunFor(item: XopcSessionItem): boolean {
+    return resolveSessionRowActiveRun(this.unreadFor(item), item.hasActiveRun, this.unreadSummaryLoaded);
+  }
+
+  private hasLiveIndicatorFor(item: XopcSessionItem): boolean {
+    return this.hasActiveRunFor(item) || this.unreadCountFor(item) > 0;
+  }
+
+  private projectHasIndicator(sessions: XopcSessionItem[]): boolean {
+    for (const item of sessions) {
+      if (this.hasLiveIndicatorFor(item)) return true;
+    }
+    return false;
+  }
+
+  private projectNameFor(item: XopcSessionItem): string {
+    if (!item.projectId) return '';
+    return this.display.projectNames[item.projectId] ?? '';
+  }
+
+  private formatRelativeTime(item: XopcSessionItem): string {
+    const rm = this.getUIContext().getHostContext()?.resourceManager;
+    const justNow = rm?.getStringSync($r('app.string.sidebar_time_just_now').id) ?? 'now';
+    const yesterday = rm?.getStringSync($r('app.string.sidebar_period_yesterday').id) ?? 'Yesterday';
+    const isZh = appSettings.effectiveLanguage().startsWith('zh');
+    return formatCompactSidebarTime(item.updatedAt, justNow, yesterday, isZh);
+  }
+
+  private periodLabel(period: XopcSidebarRecentPeriod): Resource {
+    if (period === 'today') return $r('app.string.sidebar_period_today');
+    if (period === 'yesterday') return $r('app.string.sidebar_period_yesterday');
+    return $r('app.string.sidebar_period_older');
+  }
+
+  private unreadDescriptionFor(item: XopcSessionItem): string {
+    const count = this.unreadCountFor(item);
+    if (count <= 0) return '';
+    return this.getUIContext().getHostContext()?.resourceManager
+      .getStringSync($r('app.string.assistant_unread_messages').id, count) ?? '';
+  }
+
+  private canMarkRead(item: XopcSessionItem): boolean {
+    const live = this.unreadFor(item);
+    return !!(live?.transcriptId || item.transcriptId) &&
+      resolveSessionRowUnreadCount(live, item.unreadCount, this.unreadSummaryLoaded) > 0;
+  }
+
+  private canDelete(item: XopcSessionItem): boolean {
+    return !this.hasActiveRunFor(item);
+  }
+
+  private visibleItems(items: XopcSessionItem[]): XopcSessionItem[] {
+    return items.filter((item: XopcSessionItem): boolean =>
+      !this.hiddenConversationIds.includes(item.key) && matchesSidebarFilter(item, this.display.filter));
+  }
+
+  private hasActiveDisplayFilter(): boolean {
+    return this.display.archivedOnly || this.display.filter !== 'all';
+  }
+
+  private filterChipLabel(filter: XopcSidebarSessionFilter): Resource {
+    return filter === 'automation'
+      ? $r('app.string.sidebar_filter_chip_automation')
+      : $r('app.string.sidebar_filter_chip_chat');
+  }
+
+  private filterOptionLabel(filter: XopcSidebarSessionFilter): Resource {
+    if (filter === 'chat') return $r('app.string.sidebar_filter_chat');
+    if (filter === 'automation') return $r('app.string.sidebar_filter_automation');
+    return $r('app.string.sidebar_filter_all');
+  }
+
+  private activePinnedItems(): XopcSessionItem[] {
+    if (this.display.groupBy === 'projects' && this.display.projectsLoaded) {
+      return this.visibleItems(this.display.pinnedSessions);
+    }
+    return this.visibleItems(this.recentConversations).filter((item: XopcSessionItem): boolean => item.status === 'pinned');
+  }
+
+  private pinnedVisibility(): XopcSidebarPinnedVisibility<XopcSessionItem> {
+    return resolveSidebarPinnedVisibility(
+      this.activePinnedItems(),
+      this.selectedConversationId,
+      this.display.pinnedExpanded,
+      (item: XopcSessionItem): string => item.key,
+    );
+  }
+
+  private unpinnedRecentItems(): XopcSessionItem[] {
+    return this.visibleItems(this.recentConversations).filter((item: XopcSessionItem): boolean => item.status !== 'pinned');
+  }
+
+  private recentPeriodRows(): XopcSidebarRecentRow[] {
+    const buckets: XopcSidebarRecentBucket[] = groupSidebarRecentByPeriod(this.unpinnedRecentItems());
+    const rows: XopcSidebarRecentRow[] = [];
+    for (const bucket of buckets) {
+      rows.push({ rowKey: 'period:' + bucket.period, period: bucket.period });
+      for (const item of bucket.items) {
+        rows.push({ rowKey: 'recent:' + item.key, item });
+      }
+    }
+    return rows;
+  }
+
+  private activeProjectId(): string {
+    return this.display.activeProjectIdFor(this.selectedConversationId, this.recentConversations);
+  }
+
+  private activePinnedKeys(): Set<string> {
+    return new Set<string>(this.activePinnedItems().map((item: XopcSessionItem): string => item.key));
+  }
+
+  private visibleUnpinnedInboxItems(): XopcSessionItem[] {
+    return filterUnpinnedSidebarSessions(this.visibleItems(this.display.inboxSessions), this.activePinnedKeys());
+  }
+
+  private visibleProjectGroup(group: XopcSidebarProjectGroup): XopcSidebarProjectGroup {
+    const sessions = this.visibleItems(group.sessions);
+    return {
+      project: group.project,
+      sessions,
+      sessionTotal: Math.max(sessions.length, group.sessionTotal - (group.sessions.length - sessions.length)),
+      sessionHasMore: group.sessionHasMore,
+    };
+  }
+
+  private projectVisibility(group: XopcSidebarProjectGroup): XopcSidebarProjectVisibility {
+    return resolveSidebarProjectVisibility(
+      group,
+      this.activePinnedKeys(),
+      this.selectedConversationId,
+      this.display.expandedProjectIds.includes(group.project.id),
+    );
+  }
+
+  private openDisplayOptions(): void {
+    if (!this.interactive || this.menuConversation || this.menuClosing) return;
+    if (this.displayOptionsOpen) {
+      this.closeDisplayOptions();
+      return;
+    }
+    const context = this.getUIContext();
+    const components = context.getComponentUtils();
+    const host = components.getRectangleById('chat-sidebar-layer');
+    const drawer = components.getRectangleById('chat-sidebar');
+    const trigger = components.getRectangleById('chat-sidebar-display-options');
+    const cardWidth = 236;
+    if (host.size.width > 0 && drawer.size.width > 0) {
+      const drawerRight = context.px2vp(drawer.windowOffset.x - host.windowOffset.x + drawer.size.width);
+      this.displayOptionsOffsetX = Math.max(14, drawerRight - cardWidth - 12);
+    } else {
+      this.displayOptionsOffsetX = 14;
+    }
+    if (host.size.height > 0 && trigger.size.height > 0) {
+      this.displayOptionsOffsetY = context.px2vp(trigger.windowOffset.y - host.windowOffset.y + trigger.size.height) + 6;
+    } else {
+      this.displayOptionsOffsetY = 96;
+    }
+    this.displayOptionsSubmenu = '';
+    this.displayOptionsOpen = true;
+    this.onMenuVisibilityChange(true);
+  }
+
+  private closeDisplayOptions(): void {
+    if (!this.displayOptionsOpen) return;
+    this.displayOptionsOpen = false;
+    this.displayOptionsSubmenu = '';
+    this.onMenuVisibilityChange(false);
+  }
+
+  private openMenu(item: XopcSessionItem, anchorId: string, haptic: boolean = false): void {
+    if (!this.interactive || this.menuConversation || this.menuClosing || this.actionsBusy || this.displayOptionsOpen) return;
+    const context = this.getUIContext();
+    const components = context.getComponentUtils();
+    const host = components.getRectangleById('chat-sidebar-layer');
+    const list = components.getRectangleById('chat-sidebar-list');
+    const row = components.getRectangleById(anchorId);
+    if (!host.size.width || !list.size.height || !row.size.height) return;
+    const width = context.px2vp(list.size.width);
+    const top = context.px2vp(list.windowOffset.y - host.windowOffset.y);
+    const bottom = top + context.px2vp(list.size.height);
+    const rowTop = context.px2vp(row.windowOffset.y - host.windowOffset.y);
+    const below = rowTop + context.px2vp(row.size.height) + 6;
+    this.menuWidth = Math.min(220, width);
+    const estimatedHeight = item.status === 'archived' ? 104 : (this.canMarkRead(item) ? 276 : 232);
+    this.menuHeight = Math.min(estimatedHeight, bottom - top);
+    const above = rowTop - this.menuHeight - 6;
+    this.menuOffsetX = context.px2vp(list.windowOffset.x - host.windowOffset.x);
+    this.menuOffsetY = Math.max(top, Math.min(bottom - this.menuHeight,
+      below + this.menuHeight <= bottom || above < top ? below : above));
+    this.menuConversation = item;
+    this.onMenuVisibilityChange(true);
+    if (haptic) {
+      vibrator.startVibration({ type: 'time', duration: 12 }, { id: 0, usage: 'touch' }).catch((): void => {});
+    }
+  }
+
+  @Monitor('dismissMenuRevision')
+  onDismissMenuRequest(): void {
+    this.closeDisplayOptions();
+    this.dismissMenu();
+  }
+
+  private dismissMenu(action: string = ''): void {
+    const item = this.menuConversation;
+    if (!item || this.menuClosing) return;
+    this.menuClosing = true;
+    this.menuConversation = undefined;
+    const immediate = action === 'mark-read' || action === 'pin' || action === 'unpin'
+      || action === 'archive' || action === 'unarchive';
+    if (immediate) void this.performMenuAction(item, action);
+    const delay = this.layout.reduceMotion ? 0 : XOPC_MOTION_MICRO_MS;
+    setTimeout((): void => {
+      this.menuClosing = false;
+      this.onMenuVisibilityChange(false);
+      if (action && !immediate) void this.performMenuAction(item, action);
+    }, delay);
+  }
+
+  private menuTransition(): TransitionEffect {
+    if (this.layout.reduceMotion) return TransitionEffect.IDENTITY;
+    return TransitionEffect.asymmetric(
+      TransitionEffect.opacity(0).combine(TransitionEffect.scale({ x: 0.97, y: 0.97 }))
+        .animation({ duration: XOPC_MOTION_EXIT_MS, curve: xopcStandardCurve() }),
+      TransitionEffect.opacity(0).combine(TransitionEffect.scale({ x: 0.97, y: 0.97 }))
+        .animation({ duration: XOPC_MOTION_MICRO_MS, curve: xopcStandardCurve() }),
+    );
+  }
+
+  private async performMenuAction(item: XopcSessionItem, action: string): Promise<void> {
+    if (!this.interactive || this.actionsBusy || !action) return;
+    if (action === 'mark-read') {
+      const live = this.unreadFor(item);
+      const transcript = live?.transcriptId || item.transcriptId || '';
+      if (transcript) this.onMarkRead(item.key, transcript, live?.lastSeq ?? item.lastSeq ?? 0);
+      return;
+    }
+    if (action === 'share' || action === 'rename') {
+      this.actionItemKey = item.key;
+      if (action === 'share') this.shareOpen = true;
+      else {
+        this.renameText = this.titleFor(item);
+        this.renameAttempted = false;
+        this.renameOpen = true;
+      }
+      return;
+    }
+    if (action === 'delete') {
+      if (!this.canDelete(item)) return;
+      const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+        title: $r('app.string.delete'),
+        message: $r('app.string.sidebar_delete_conversation', this.titleFor(item)),
+        confirmLabel: $r('app.string.delete'),
+        destructive: true,
+      });
+      if (!confirmed || !this.interactive || !this.canDelete(item)) return;
+    }
+    this.onMutate(item, action);
+  }
+
+  @Builder
+  menuItem(action: string, label: Resource, icon: Resource, allowed: boolean = true) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 10 }) {
+        SymbolGlyph(icon).fontSize(19)
+          .fontColor([action === 'delete' ? this.colors.danger : this.colors.foreground])
+          .accessibilityLevel('no')
+        Text(label).fontSize(16).fontColor(action === 'delete' ? this.colors.danger : this.colors.foreground)
+      }.width('100%').alignItems(VerticalAlign.Center)
+    }.id('chat-sidebar-action-' + action).height(44).width('100%')
+      .padding({ left: 14, right: 14 }).borderRadius(0)
+      .backgroundColor(Color.Transparent).accessibilityText(label)
+      .enabled(allowed)
+      .opacity(allowed ? 1 : 0.38)
+      .onClick((): void => { this.dismissMenu(action); })
+  }
+
+  @Builder
+  conversationMenu(item: XopcSessionItem) {
+    Scroll() {
+      Column() {
+        if (item.status === 'archived') {
+          this.menuItem('unarchive', $r('app.string.unarchive'), $r('sys.symbol.archivebox'))
+          this.menuItem('delete', $r('app.string.delete'), $r('sys.symbol.trash'), this.canDelete(item))
+        } else {
+          if (this.canMarkRead(item)) {
+            this.menuItem('mark-read', $r('app.string.sessions_mark_read'), $r('sys.symbol.checkmark_circle'))
+          }
+          if (item.status === 'pinned') {
+            this.menuItem('unpin', $r('app.string.unpin'), $r('sys.symbol.pin'))
+          } else {
+            this.menuItem('pin', $r('app.string.pin'), $r('sys.symbol.pin'))
+          }
+          this.menuItem('rename', $r('app.string.sessions_rename'), $r('sys.symbol.pencil_line'))
+          this.menuItem('share', $r('app.string.chat_share'), $r('sys.symbol.share'))
+          this.menuItem('archive', $r('app.string.archive'), $r('sys.symbol.archivebox'))
+          this.menuItem('delete', $r('app.string.delete'), $r('sys.symbol.trash'), this.canDelete(item))
+        }
+      }.width('100%').padding({ top: 6, bottom: 6 })
+    }.id('chat-sidebar-conversation-menu').width(this.menuWidth).height(this.menuHeight)
+      .backgroundColor(this.colors.panel).scrollBar(BarState.Off)
+      .borderRadius(this.colors.corner(18)).clip(true)
+      .position({ x: this.menuOffsetX, y: this.menuOffsetY })
+      .transition(this.menuTransition())
+  }
+
+  @Builder
+  displayOptionsChoice(id: string, label: Resource, selected: boolean, onSelect: () => void) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 8 }) {
+        Text(label).fontSize(14)
+          .fontColor(selected ? this.colors.accent : this.colors.foreground)
+          .fontWeight(selected ? FontWeight.Medium : FontWeight.Normal)
+          .layoutWeight(1).textAlign(TextAlign.Start)
+        if (selected) {
+          SymbolGlyph($r('sys.symbol.checkmark')).fontSize(14).fontColor([this.colors.accent]).accessibilityLevel('no')
+        }
+      }.width('100%').alignItems(VerticalAlign.Center)
+    }.id(id).width('100%').height(36).padding({ left: 20, right: 14 }).borderRadius(0)
+      .backgroundColor(selected ? this.colors.accentSoft : Color.Transparent)
+      .onClick((): void => { onSelect(); })
+  }
+
+  @Builder
+  displayOptionsPopover() {
+    Column() {
+      // Group By
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 8 }) {
+          Text($r('app.string.sidebar_group_by')).fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground).layoutWeight(1).textAlign(TextAlign.Start)
+          Text(this.display.groupBy === 'projects'
+            ? $r('app.string.sidebar_group_project') : $r('app.string.sidebar_group_recent'))
+            .fontSize(13).fontColor(this.colors.secondary)
+          SymbolGlyph(this.displayOptionsSubmenu === 'groupBy'
+            ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+            .fontSize(12).fontColor([this.colors.tertiary]).accessibilityLevel('no')
+        }.width('100%').alignItems(VerticalAlign.Center)
+      }.id('chat-sidebar-option-group-by').width('100%').height(42).padding({ left: 14, right: 14 })
+        .backgroundColor(Color.Transparent)
+        .onClick((): void => {
+          this.displayOptionsSubmenu = this.displayOptionsSubmenu === 'groupBy' ? '' : 'groupBy';
+        })
+
+      if (this.displayOptionsSubmenu === 'groupBy') {
+        this.displayOptionsChoice(
+          'chat-sidebar-group-projects',
+          $r('app.string.sidebar_group_project'),
+          this.display.groupBy === 'projects',
+          (): void => {
+            this.onSetGroupBy('projects');
+            this.displayOptionsSubmenu = '';
+          },
+        )
+        this.displayOptionsChoice(
+          'chat-sidebar-group-recent',
+          $r('app.string.sidebar_group_recent'),
+          this.display.groupBy === 'recent',
+          (): void => {
+            this.onSetGroupBy('recent');
+            this.displayOptionsSubmenu = '';
+          },
+        )
+      }
+
+      // Sort By (only when grouped by Project and not Archived Only)
+      if (this.display.groupBy === 'projects' && !this.display.archivedOnly) {
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 8 }) {
+            Text($r('app.string.sidebar_sort_by')).fontSize(14).fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.foreground).layoutWeight(1).textAlign(TextAlign.Start)
+            Text(this.display.sortBy === 'manual'
+              ? $r('app.string.sidebar_sort_manual') : $r('app.string.sidebar_sort_recent'))
+              .fontSize(13).fontColor(this.colors.secondary)
+            SymbolGlyph(this.displayOptionsSubmenu === 'sortBy'
+              ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+              .fontSize(12).fontColor([this.colors.tertiary]).accessibilityLevel('no')
+          }.width('100%').alignItems(VerticalAlign.Center)
+        }.id('chat-sidebar-option-sort-by').width('100%').height(42).padding({ left: 14, right: 14 })
+          .backgroundColor(Color.Transparent)
+          .onClick((): void => {
+            this.displayOptionsSubmenu = this.displayOptionsSubmenu === 'sortBy' ? '' : 'sortBy';
+          })
+
+        if (this.displayOptionsSubmenu === 'sortBy') {
+          this.displayOptionsChoice(
+            'chat-sidebar-sort-manual',
+            $r('app.string.sidebar_sort_manual'),
+            this.display.sortBy === 'manual',
+            (): void => {
+              this.onSetSortBy('manual');
+              this.displayOptionsSubmenu = '';
+            },
+          )
+          this.displayOptionsChoice(
+            'chat-sidebar-sort-recent',
+            $r('app.string.sidebar_sort_recent'),
+            this.display.sortBy === 'recent',
+            (): void => {
+              this.onSetSortBy('recent');
+              this.displayOptionsSubmenu = '';
+            },
+          )
+        }
+      }
+
+      // Filter selector
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 6 }) {
+          Text($r('app.string.sidebar_filter_by')).fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground).layoutWeight(1).textAlign(TextAlign.Start)
+          Text(this.filterOptionLabel(this.display.filter))
+            .fontSize(13).fontColor(this.colors.secondary)
+          SymbolGlyph(this.displayOptionsSubmenu === 'filter'
+            ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+            .fontSize(12).fontColor([this.colors.tertiary]).accessibilityLevel('no')
+        }.width('100%').alignItems(VerticalAlign.Center)
+      }.id('chat-sidebar-option-filter').width('100%').height(42).padding({ left: 14, right: 14 })
+        .backgroundColor(Color.Transparent)
+        .onClick((): void => {
+          this.displayOptionsSubmenu = this.displayOptionsSubmenu === 'filter' ? '' : 'filter';
+        })
+
+      if (this.displayOptionsSubmenu === 'filter') {
+        this.displayOptionsChoice(
+          'chat-sidebar-filter-all',
+          $r('app.string.sidebar_filter_all'),
+          this.display.filter === 'all',
+          (): void => {
+            this.onSetFilter('all');
+            this.displayOptionsSubmenu = '';
+          },
+        )
+        this.displayOptionsChoice(
+          'chat-sidebar-filter-chat',
+          $r('app.string.sidebar_filter_chat'),
+          this.display.filter === 'chat',
+          (): void => {
+            this.onSetFilter('chat');
+            this.displayOptionsSubmenu = '';
+          },
+        )
+        this.displayOptionsChoice(
+          'chat-sidebar-filter-automation',
+          $r('app.string.sidebar_filter_automation'),
+          this.display.filter === 'automation',
+          (): void => {
+            this.onSetFilter('automation');
+            this.displayOptionsSubmenu = '';
+          },
+        )
+      }
+
+      // Archived Only switch
+      Row({ space: 8 }) {
+        Text($r('app.string.sidebar_archived_only')).fontSize(14).fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.foreground).layoutWeight(1).textAlign(TextAlign.Start)
+        Toggle({ type: ToggleType.Switch, isOn: this.display.archivedOnly })
+          .id('chat-sidebar-option-archived-only')
+          .selectedColor(this.colors.accent)
+          .onChange((isOn: boolean): void => {
+            if (isOn !== this.display.archivedOnly) {
+              this.onSetArchivedOnly(isOn);
+            }
+          })
+      }.width('100%').height(44).padding({ left: 14, right: 12 }).alignItems(VerticalAlign.Center)
+
+      // Collapse / Expand all projects
+      if (this.display.groupBy === 'projects' && !this.display.archivedOnly && this.display.projectGroups.length > 1) {
+        Button({ type: ButtonType.Normal }) {
+          Row() {
+            Text(this.display.allProjectsCollapsed(this.activeProjectId())
+              ? $r('app.string.sidebar_expand_all') : $r('app.string.sidebar_collapse_all'))
+              .fontSize(14).fontColor(this.colors.secondary).layoutWeight(1).textAlign(TextAlign.Start)
+          }.width('100%').alignItems(VerticalAlign.Center)
+        }.id('chat-sidebar-option-collapse-all').width('100%').height(40).padding({ left: 14, right: 14 })
+          .backgroundColor(Color.Transparent)
+          .onClick((): void => {
+            this.display.toggleAllProjectsCollapsed(this.activeProjectId());
+            this.closeDisplayOptions();
+          })
+      }
+    }.id('chat-sidebar-display-options-card').width(236).padding({ top: 6, bottom: 6 })
+      .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16)).clip(true)
+      .position({ x: this.displayOptionsOffsetX, y: this.displayOptionsOffsetY })
+      .transition(this.menuTransition())
+  }
+
+  @Builder
+  renameSheet() {
+    XopcSessionRenameForm({
+      name: this.renameText, busy: this.actionsBusy, error: this.renameAttempted ? this.actionError : '',
+      onChange: (name: string): void => { this.renameText = name; },
+      onCancel: (): void => { this.renameOpen = false; },
+      onSave: async (): Promise<void> => {
+        this.renameAttempted = true;
+        if (await this.onRename(this.actionItemKey, this.renameText)) this.renameOpen = false;
+      },
+    })
+  }
+
+  @Builder
+  shareSheet() {
+    XopcConversationShare({ conversationId: this.actionItemKey, onClose: (): void => { this.shareOpen = false; } })
+  }
+
+  @Builder
+  displayOptionsTrigger() {
+    Button({ type: ButtonType.Normal }) {
+      SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
+        .fontSize(15)
+        .fontColor([this.hasActiveDisplayFilter() ? this.colors.accent : this.colors.secondary])
+        .accessibilityLevel('no')
+    }.id('chat-sidebar-display-options').width(28).height(28).padding(0)
+      .borderRadius(this.colors.corner(7))
+      .backgroundColor(this.hasActiveDisplayFilter() ? this.colors.accentSoft : Color.Transparent)
+      .accessibilityText($r('app.string.sidebar_display_options'))
+      .clickEffect(xopcClickEffect())
+      .onClick((): void => { this.openDisplayOptions(); }, SIDEBAR_TAP_SLOP_VP)
+  }
+
+  @Builder
+  sectionHeading(label: Resource, showOptions: boolean = false, showNewProject: boolean = false) {
+    Row({ space: 4 }) {
+      Text(label).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+        .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      if (showNewProject) {
+        Button({ type: ButtonType.Normal }) {
+          SymbolGlyph($r('sys.symbol.plus')).fontSize(15).fontColor([this.colors.secondary]).accessibilityLevel('no')
+        }.id('chat-sidebar-new-project').width(28).height(28).padding(0)
+          .borderRadius(this.colors.corner(7)).backgroundColor(Color.Transparent)
+          .accessibilityText($r('app.string.sidebar_new_project')).clickEffect(xopcClickEffect())
+          .onClick((): void => { this.onCreateProject(); }, SIDEBAR_TAP_SLOP_VP)
+      }
+      if (showOptions) {
+        this.displayOptionsTrigger()
+      }
+    }.width('100%').padding({ left: 12, right: 6, top: 10, bottom: 4 }).alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  historyEntry(item: XopcSessionItem, showProjectSubtitle: boolean = false, customAnchorId: string = '') {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 8 }) {
+        if (this.hasLiveIndicatorFor(item)) {
+          Circle().width(6).height(6).fill(this.colors.accent).accessibilityLevel('no')
+        }
+        Column({ space: 2 }) {
+          Text(this.titleFor(item) || $r('app.string.sessions'))
+            .fontSize(14.5).fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontWeight(this.selectedConversationId === item.key ? FontWeight.Medium : FontWeight.Normal)
+            .width('100%').textAlign(TextAlign.Start)
+          if (showProjectSubtitle && this.projectNameFor(item).length > 0) {
+            Text(this.projectNameFor(item))
+              .fontSize(11.5).fontColor(this.colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%').textAlign(TextAlign.Start)
+          }
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        if (hasActiveScheduleSession(item)) {
+          SymbolGlyph(item.activeSchedule?.mode === 'direct' ? $r('sys.symbol.clock') : $r('sys.symbol.eye'))
+            .fontSize(12).fontColor([this.colors.success]).accessibilityLevel('no')
+        }
+        if (isAutomationSetupSession(item)) {
+          SymbolGlyph($r('sys.symbol.bolt'))
+            .fontSize(12).fontColor([this.colors.secondary]).accessibilityLevel('no')
+        } else if (isAutomationRunSession(item)) {
+          SymbolGlyph($r('sys.symbol.clock'))
+            .fontSize(12).fontColor([this.colors.secondary]).accessibilityLevel('no')
+        }
+        if (this.formatRelativeTime(item).length > 0) {
+          Text(this.formatRelativeTime(item))
+            .fontSize(11.5).fontColor(this.colors.tertiary).maxLines(1)
+        }
+      }.width('100%').alignItems(VerticalAlign.Center)
+    }.id(customAnchorId || ('chat-sidebar-conversation-' + item.key)).width('100%')
+      .constraintSize({ minHeight: showProjectSubtitle && this.projectNameFor(item).length > 0 ? 50 : 42 })
+      .backgroundColor(this.menuConversation?.key === item.key ? this.colors.active
+        : this.selectedConversationId === item.key ? this.colors.accentSoft : Color.Transparent)
+      .borderRadius(this.colors.corner(10)).padding({ left: 10, right: 10, top: 6, bottom: 6 })
+      .accessibilitySelected(this.selectedConversationId === item.key)
+      .accessibilityDescription(this.unreadDescriptionFor(item))
+      .attributeModifier(new XopcSidebarMenuAccessibility((): void => {
+        this.openMenu(item, customAnchorId || ('chat-sidebar-conversation-' + item.key));
+      }))
+      .onClick((): void => { this.onOpenConversation(item.key); }, SIDEBAR_TAP_SLOP_VP)
+      .onMouse((event: MouseEvent): void => {
+        if (event.button === MouseButton.Right && event.action === MouseAction.Release) {
+          event.stopPropagation();
+          this.openMenu(item, customAnchorId || ('chat-sidebar-conversation-' + item.key));
+        }
+      })
+      .gesture(LongPressGesture({ duration: 300, repeat: false }).onAction((): void => {
+        this.openMenu(item, customAnchorId || ('chat-sidebar-conversation-' + item.key), true);
+      }))
+  }
+
+  @Builder
+  projectGroupBlock(
+    group: XopcSidebarProjectGroup,
+    index: number,
+    activeProjectId: string,
+    visibility: XopcSidebarProjectVisibility,
+  ) {
+    Column({ space: 2 }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(11).fontColor([this.colors.tertiary])
+            .rotate({ angle: this.display.isProjectCollapsed(group.project.id, index, activeProjectId) ? 0 : 90 })
+            .accessibilityLevel('no')
+          SymbolGlyph($r('sys.symbol.folder'))
+            .fontSize(15)
+            .fontColor([visibility.hasActiveSession ? this.colors.accent : this.colors.secondary])
+            .accessibilityLevel('no')
+          Text(group.project.name)
+            .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1).textAlign(TextAlign.Start)
+          if (group.project.pinnedAt !== undefined && group.project.pinnedAt > 0) {
+            SymbolGlyph($r('sys.symbol.pin')).fontSize(11).fontColor([this.colors.tertiary]).accessibilityLevel('no')
+          }
+          if (this.display.isProjectCollapsed(group.project.id, index, activeProjectId)) {
+            if (this.projectHasIndicator(visibility.unpinnedSessions)) {
+              Circle().width(6).height(6).fill(this.colors.accent).accessibilityLevel('no')
+            }
+            if (visibility.totalUnpinned > 0) {
+              Text(String(visibility.totalUnpinned))
+                .fontSize(11.5).fontColor(this.colors.tertiary)
+            }
+          }
+        }.width('100%').alignItems(VerticalAlign.Center)
+      }.id('chat-sidebar-project-' + group.project.id).width('100%').height(38)
+        .padding({ left: 8, right: 10 }).borderRadius(this.colors.corner(8))
+        .backgroundColor(Color.Transparent)
+        .onClick((): void => {
+          this.display.toggleProjectCollapsed(group.project.id, index, activeProjectId);
+        }, SIDEBAR_TAP_SLOP_VP)
+
+      if (!this.display.isProjectCollapsed(group.project.id, index, activeProjectId)
+        && (visibility.visibleSessions.length > 0 || visibility.canToggle)) {
+        Column({ space: 2 }) {
+          ForEach(
+            visibility.visibleSessions,
+            (item: XopcSessionItem): void => {
+              this.historyEntry(item, false)
+            },
+            (item: XopcSessionItem): string => 'proj:' + group.project.id + ':' + item.key,
+          )
+          if (this.display.loadingProjectIds.includes(group.project.id)) {
+            Row() {
+              LoadingProgress().width(16).height(16).color(this.colors.secondary)
+            }.width('100%').height(32).justifyContent(FlexAlign.Center)
+          } else if (visibility.canToggle) {
+            Button({ type: ButtonType.Normal }) {
+              Text(visibility.showLess
+                ? $r('app.string.sidebar_show_less')
+                : visibility.remainingCount > 0
+                  ? $r('app.string.sidebar_show_more_count', visibility.remainingCount)
+                  : $r('app.string.sidebar_show_more'))
+                .fontSize(12.5).fontColor(this.colors.secondary).width('100%').textAlign(TextAlign.Start)
+            }.width('100%').height(32).padding({ left: 10, right: 10 }).backgroundColor(Color.Transparent)
+              .onClick((): void => { this.onToggleProjectExpanded(group.project.id); }, SIDEBAR_TAP_SLOP_VP)
+          }
+        }.width('100%').padding({ left: 8 })
+          .margin({ left: 13 })
+      }
+    }.width('100%')
+  }
+
+  @Builder
+  pinnedToggleButton() {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 6 }) {
+        SymbolGlyph(this.pinnedVisibility().showLess ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+          .fontSize(11).fontColor([this.colors.secondary]).accessibilityLevel('no')
+        Text(this.pinnedVisibility().showLess
+          ? $r('app.string.sidebar_show_less')
+          : $r('app.string.sidebar_show_more_count', this.pinnedVisibility().remainingCount))
+          .fontSize(12.5).fontColor(this.colors.secondary).layoutWeight(1).textAlign(TextAlign.Start)
+      }.width('100%').alignItems(VerticalAlign.Center)
+    }.id('chat-sidebar-pinned-toggle').width('100%').height(32).padding({ left: 10, right: 10 })
+      .backgroundColor(Color.Transparent)
+      .onClick((): void => { this.display.togglePinnedExpanded(); }, SIDEBAR_TAP_SLOP_VP)
+  }
+
+  @Builder
+  sidebarIcon(icon: Resource, label: Resource, id: string, action: () => void) {
+    Button({ type: ButtonType.Circle }) {
+      Image(icon).width(22).height(22)
+        .fillColor(this.colors.foreground)
+        .accessibilityLevel('no')
+    }.id(id).width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+      .accessibilityText(label).clickEffect(xopcClickEffect())
+      .onClick((): void => { action(); }, SIDEBAR_TAP_SLOP_VP)
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Start }) {
+      Column().width('100%').height('100%').backgroundColor(this.colors.scrim)
+        .opacity(this.reveal)
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+        .accessibilityLevel('no').onClick((): void => { this.onClose(); })
+      Column() {
+        Row() {
+          Text($r('app.string.sessions')).fontSize(22).fontWeight(FontWeight.Bold)
+            .fontColor(this.colors.foreground).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          this.sidebarIcon($r('app.media.sidebar_history'), $r('app.string.sidebar_all_conversations'), 'chat-sidebar-history',
+            (): void => { this.go('sessions'); })
+          this.sidebarIcon($r('app.media.chat_dock_more'), $r('app.string.more'), 'chat-sidebar-more',
+            (): void => { this.go('more'); })
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.xmark')).fontSize(17).fontColor([this.colors.foreground])
+          }.id('chat-sidebar-close').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+            .clickEffect(xopcClickEffect()).accessibilityText($r('app.string.chat_close_drawer'))
+            .onClick((): void => { this.onClose(); })
+        }.width('100%').padding({ left: 10, bottom: 8 })
+
+        List({ space: 2 }) {
+          if (this.display.filter !== 'all') {
+            ListItem() {
+              Row({ space: 4 }) {
+                Text(this.filterChipLabel(this.display.filter))
+                  .fontSize(11.5).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph($r('sys.symbol.xmark')).fontSize(10).fontColor([this.colors.accent]).accessibilityLevel('no')
+                }.id('chat-sidebar-filter-clear').width(20).height(20).padding(0).backgroundColor(Color.Transparent)
+                  .accessibilityText($r('app.string.sidebar_filter_clear'))
+                  .onClick((): void => { this.onSetFilter('all'); }, SIDEBAR_TAP_SLOP_VP)
+              }.padding({ left: 10, right: 4, top: 4, bottom: 4 }).backgroundColor(this.colors.accentSoft)
+                .borderRadius(999).margin({ left: 10, bottom: 4 })
+            }
+          }
+          if (this.display.archivedOnly) {
+            ListItem() { this.sectionHeading($r('app.string.sessions_archived'), true, false) }
+            ForEach(this.visibleItems(this.display.archivedConversations),
+              (item: XopcSessionItem): void => { ListItem() { this.historyEntry(item, true) } },
+              (item: XopcSessionItem): string => 'archived:' + item.key)
+            if (this.display.archivedLoading) {
+              ListItem() {
+                Row() {
+                  LoadingProgress().width(22).height(22).color(this.colors.secondary)
+                }.id('chat-sidebar-archived-loading').width('100%').height(44).justifyContent(FlexAlign.Center)
+              }
+            } else if (this.display.archivedHasMore || this.display.archivedError.length > 0) {
+              ListItem() {
+                Button(this.display.archivedError.length > 0 ? $r('app.string.retry') : $r('app.string.load_more'))
+                  .id('chat-sidebar-archived-load-more').width('100%').height(44)
+                  .fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+                  .onClick((): void => {
+                    if (this.display.archivedError.length > 0) this.onRetryArchived();
+                    else this.onLoadMoreArchived();
+                  })
+              }
+            } else if (this.visibleItems(this.display.archivedConversations).length === 0) {
+              ListItem() {
+                Text($r('app.string.sidebar_archived_empty')).fontSize(14).fontColor(this.colors.secondary)
+                  .width('100%').padding({ left: 12, right: 12, top: 14 })
+              }
+            }
+          } else if (this.display.groupBy === 'projects') {
+            if (this.activePinnedItems().length > 0) {
+              ListItem() { this.sectionHeading($r('app.string.sessions_pinned'), true, false) }
+              ForEach(this.pinnedVisibility().visibleItems,
+                (item: XopcSessionItem): void => { ListItem() { this.historyEntry(item, true) } },
+                (item: XopcSessionItem): string => 'pinned:' + item.key)
+              if (this.pinnedVisibility().canToggle) {
+                ListItem() { this.pinnedToggleButton() }
+              }
+            }
+
+            ListItem() {
+              this.sectionHeading(
+                $r('app.string.sidebar_projects_heading'),
+                this.activePinnedItems().length === 0,
+                true,
+              )
+            }
+
+            ForEach(
+              this.display.orderedProjects(),
+              (group: XopcSidebarProjectGroup, index: number): void => {
+                ListItem() {
+                  this.projectGroupBlock(
+                    this.visibleProjectGroup(group),
+                    index,
+                    this.activeProjectId(),
+                    this.projectVisibility(this.visibleProjectGroup(group)),
+                  )
+                }
+              },
+              (group: XopcSidebarProjectGroup): string => 'group:' + group.project.id,
+            )
+
+            if (this.display.projectsLoading && this.display.projectGroups.length === 0) {
+              ListItem() {
+                Row() {
+                  LoadingProgress().width(22).height(22).color(this.colors.secondary)
+                }.id('chat-sidebar-projects-loading').width('100%').height(44).justifyContent(FlexAlign.Center)
+              }
+            } else if (this.display.projectsError.length > 0 && this.display.projectGroups.length === 0) {
+              ListItem() {
+                Button($r('app.string.retry'))
+                  .id('chat-sidebar-projects-retry').width('100%').height(44)
+                  .fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+                  .onClick((): void => { this.onRetryProjects(); })
+              }
+            }
+
+            if (this.visibleUnpinnedInboxItems().length > 0) {
+              ListItem() {
+                Button({ type: ButtonType.Normal }) {
+                  Row({ space: 6 }) {
+                    SymbolGlyph($r('sys.symbol.chevron_right'))
+                      .fontSize(11).fontColor([this.colors.tertiary])
+                      .rotate({ angle: this.display.inboxCollapsed ? 0 : 90 })
+                      .accessibilityLevel('no')
+                    Text($r('app.string.sidebar_standalone_heading'))
+                      .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+                      .layoutWeight(1).textAlign(TextAlign.Start)
+                    if (this.display.inboxCollapsed) {
+                      Text(String(this.visibleUnpinnedInboxItems().length)).fontSize(11.5).fontColor(this.colors.tertiary)
+                    }
+                  }.width('100%').alignItems(VerticalAlign.Center)
+                }.id('chat-sidebar-standalone-toggle').width('100%').height(34)
+                  .padding({ left: 10, right: 10 }).backgroundColor(Color.Transparent)
+                  .onClick((): void => { this.display.toggleInboxCollapsed(); }, SIDEBAR_TAP_SLOP_VP)
+              }
+              if (!this.display.inboxCollapsed) {
+                ForEach(
+                  this.visibleUnpinnedInboxItems(),
+                  (item: XopcSessionItem): void => { ListItem() { this.historyEntry(item, false) } },
+                  (item: XopcSessionItem): string => 'inbox:' + item.key,
+                )
+              }
+            }
+
+            if (!this.display.projectsLoading && this.display.projectsError.length === 0
+              && this.display.projectGroups.length === 0 && this.visibleUnpinnedInboxItems().length === 0
+              && this.activePinnedItems().length === 0) {
+              ListItem() {
+                Text($r('app.string.sidebar_no_conversations')).fontSize(14).fontColor(this.colors.secondary)
+                  .width('100%').padding({ left: 12, right: 12, top: 14 })
+              }
+            }
+          } else {
+            // Recent view (grouped by time periods)
+            if (this.activePinnedItems().length > 0) {
+              ListItem() { this.sectionHeading($r('app.string.sessions_pinned'), true, false) }
+              ForEach(this.pinnedVisibility().visibleItems,
+                (item: XopcSessionItem): void => { ListItem() { this.historyEntry(item, true) } },
+                (item: XopcSessionItem): string => 'pinned:' + item.key)
+              if (this.pinnedVisibility().canToggle) {
+                ListItem() { this.pinnedToggleButton() }
+              }
+            }
+
+            if (this.unpinnedRecentItems().length > 0 || this.activePinnedItems().length === 0) {
+              ListItem() {
+                this.sectionHeading($r('app.string.sessions_recent'), this.activePinnedItems().length === 0, false)
+              }
+            }
+
+            ForEach(
+              this.recentPeriodRows(),
+              (row: XopcSidebarRecentRow): void => {
+                ListItem() {
+                  if (row.period !== undefined) {
+                    Text(this.periodLabel(row.period))
+                      .fontSize(11).fontWeight(FontWeight.Medium).fontColor(this.colors.tertiary)
+                      .width('100%').padding({ left: 12, top: 6, bottom: 2 })
+                  } else if (row.item !== undefined) {
+                    this.historyEntry(row.item, true)
+                  }
+                }
+              },
+              (row: XopcSidebarRecentRow): string => row.rowKey,
+            )
+
+            if (this.recentLoading) {
+              ListItem() {
+                Row() {
+                  LoadingProgress().width(22).height(22).color(this.colors.secondary)
+                }.id('chat-sidebar-loading').width('100%').height(44).justifyContent(FlexAlign.Center)
+              }
+            } else if (this.recentHasMore || this.recentError) {
+              ListItem() {
+                Button(this.recentError ? $r('app.string.retry') : $r('app.string.load_more'))
+                  .id('chat-sidebar-load-more').width('100%').height(44)
+                  .fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+                  .onClick((): void => {
+                    if (this.recentError) this.onRetry();
+                    else this.onLoadMore();
+                  })
+              }
+            } else if (this.activePinnedItems().length === 0 && this.unpinnedRecentItems().length === 0) {
+              ListItem() {
+                Text($r('app.string.sidebar_no_conversations')).fontSize(14).fontColor(this.colors.secondary)
+                  .width('100%').padding({ left: 12, right: 12, top: 14 })
+              }
+            }
+          }
+        }.id('chat-sidebar-list').layoutWeight(1).width('100%').scrollBar(BarState.Off)
+          .onReachEnd((): void => {
+            if (!this.interactive) return;
+            if (this.display.archivedOnly) {
+              if (this.display.archivedHasMore && !this.display.archivedLoading && !this.display.archivedError) {
+                this.onLoadMoreArchived();
+              }
+            } else if (this.display.groupBy === 'recent') {
+              if (this.recentHasMore && !this.recentLoading && !this.recentError) this.onLoadMore();
+            }
+          })
+
+        Row({ space: 12 }) {
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 8 }) {
+              Image($r('app.media.sidebar_compose')).width(20).height(20)
+                .fillColor(this.colors.accent)
+                .accessibilityLevel('no')
+              Text($r('app.string.sidebar_new_action')).fontSize(14).fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.accent).maxLines(1)
+            }
+          }.id('chat-sidebar-new').constraintSize({ minHeight: 44, minWidth: 44 })
+            .padding({ left: 14, right: 14 }).backgroundColor(this.colors.accentSoft)
+            .accessibilityText($r('app.string.new_chat')).clickEffect(xopcClickEffect())
+            .onClick((): void => { this.onNew(); }, SIDEBAR_TAP_SLOP_VP)
+          Blank().layoutWeight(1)
+          Row() {
+            this.sidebarIcon($r('app.media.sidebar_search'), $r('app.string.sessions_search'), 'chat-sidebar-search',
+              (): void => { this.go('sessions-search'); })
+            this.sidebarIcon($r('app.media.sidebar_settings'), $r('app.string.settings'), 'chat-sidebar-settings',
+              (): void => { this.go('settings'); })
+          }.padding({ left: 4, right: 4 }).backgroundColor(this.colors.grouped)
+            .borderRadius(22)
+        }.id('chat-sidebar-toolbar').width('100%').margin({ top: 8, bottom: 8 })
+      }.id('chat-sidebar').width('84%').constraintSize({ maxWidth: 350 }).height('100%')
+        .padding({ left: 14, right: 14, top: this.getUIContext().px2vp(this.layout.systemTopInsetPx) + 8 })
+        .alignItems(HorizontalAlign.Start).backgroundColor(this.colors.panel)
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+        .translate({ x: (this.reveal - 1) * this.drawerWidth })
+        .accessibilityLevel(this.menuConversation || this.displayOptionsOpen ? 'no-hide-descendants' : 'auto')
+      if (this.menuConversation || this.menuClosing || this.displayOptionsOpen) {
+        Column().width('100%').height('100%').backgroundColor(Color.Transparent)
+          .accessibilityLevel('no').onClick((): void => {
+            if (this.displayOptionsOpen) this.closeDisplayOptions();
+            else this.dismissMenu();
+          })
+      }
+      if (this.menuConversation) {
+        this.conversationMenu(this.menuConversation)
+      }
+      if (this.displayOptionsOpen) {
+        this.displayOptionsPopover()
+      }
+      Column().width(0).height(0)
+        .bindSheet($$this.renameOpen, this.renameSheet, xopcSheetOptions('compact'))
+      Column().width(0).height(0)
+        .bindSheet($$this.shareOpen, this.shareSheet, xopcSheetOptions('immersive', { backgroundColor: this.colors.panel }))
+    }.id('chat-sidebar-layer').width('100%').height('100%')
+      .priorityGesture(PanGesture({ direction: PanDirection.Left, distance: SIDEBAR_TAP_SLOP_VP })
+        .onActionUpdate((event: GestureEvent): void => {
+          if (!this.menuConversation && !this.menuClosing && !this.displayOptionsOpen) this.onDismissDrag(event.offsetX);
+        })
+        .onActionEnd((event: GestureEvent): void => {
+          if (!this.menuConversation && !this.menuClosing && !this.displayOptionsOpen) this.onDismissEnd(event.offsetX, event.velocityX);
+        })
+        .onActionCancel((): void => {
+          if (!this.menuConversation && !this.menuClosing && !this.displayOptionsOpen) this.onDismissEnd(0, 0);
+        }))
+      .hitTestBehavior(this.interactive ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(this.interactive ? 'auto' : 'no-hide-descendants')
+  }
+}

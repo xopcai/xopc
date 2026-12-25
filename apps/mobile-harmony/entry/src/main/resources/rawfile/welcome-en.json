@@ -1,0 +1,48 @@
+{
+  "copy": {
+    "headline": "What do you want to move forward?",
+    "acceptSuggestionHint": "Tap to fill",
+    "recommendations": {
+      "projectBlocked": {
+        "title": "Unblock this work: {{blockedReason}}",
+        "prompt": "Project {{projectName}} is blocked by: {{blockedReason}}. Check the relevant context, identify the smallest executable way to unblock it, and proceed.",
+        "reason": "{{projectName}} project · currently blocked"
+      },
+      "projectFailure": {
+        "title": "Resolve the latest failure: {{recentFailure}}",
+        "prompt": "Project {{projectName}} recently failed: {{recentFailure}}. Find the cause, propose the smallest fix, and explain how to verify it.",
+        "reason": "{{projectName}} project · latest failure"
+      },
+      "projectNextAction": {
+        "title": "Continue: {{nextAction}}",
+        "prompt": "Continue the defined next action for project {{projectName}}: {{nextAction}}. Check the current state, then carry it out.",
+        "reason": "{{projectName}} project · next action is known"
+      },
+      "taskAttention": {
+        "title": "Resolve the open question: {{attentionSummary}}",
+        "prompt": "Task {{taskTitle}} needs attention: {{attentionSummary}}. Explain what decision or input is needed from me, then continue.",
+        "reason": "{{taskTitle}} · waiting for your decision"
+      },
+      "taskFailure": {
+        "title": "Recover the failed task: {{recentFailure}}",
+        "prompt": "Task {{taskTitle}} recently failed: {{recentFailure}}. Analyze the cause, fix recoverable problems, and show verification before retrying.",
+        "reason": "{{taskTitle}} · latest failure"
+      },
+      "taskReview": {
+        "title": "Review the result and close the gaps",
+        "prompt": "Check task {{taskTitle}} against its acceptance criteria. List passes, gaps, and evidence, then decide whether it is complete.",
+        "reason": "{{taskTitle}} · ready for review"
+      },
+      "taskClosed": {
+        "title": "Summarize the result and remaining work",
+        "prompt": "Summarize the result, verification evidence, and remaining work for task {{taskTitle}}, then decide whether a follow-up task is needed.",
+        "reason": "{{taskTitle}} · completed"
+      },
+      "taskNextAction": {
+        "title": "Continue the next action: {{nextAction}}",
+        "prompt": "Continue the defined next action for task {{taskTitle}}: {{nextAction}}. Check the task constraints, then proceed.",
+        "reason": "{{taskTitle}} · next action is known"
+      }
+    }
+  }
+}

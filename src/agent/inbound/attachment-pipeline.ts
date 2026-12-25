@@ -1,0 +1,366 @@
+import type { AgentMessage } from '@earendil-works/pi-agent-core';
+import type { ImageContent } from '@earendil-works/pi-ai';
+import { stripRuntimeUserMessageEnvelope } from '@xopcai/gateway-contract';
+
+import type { Config } from '../../config/schema.js';
+import { extractProfileAgentId } from '../../config/agent-profile.js';
+import {
+  isImageInboundAttachment,
+  type MediaRef,
+} from '../../channels/attachments/inbound-persist.js';
+import { readMediaReference } from '../../media/media-reference.js';
+import { mimeTypeFromMediaPath } from '../../media/store.js';
+import { expandAtFileMentionsInPlainText } from '../context/expand-at-file-mentions.js';
+import { readAgentMessageContent } from '../memory/agent-message-access.js';
+import { resolveInboundImageContentParts } from '../image/inbound-image-handling.js';
+import {
+  MODEL_IMAGE_MAX_BYTES,
+  MODEL_IMAGE_SOURCE_MAX_BYTES,
+  prepareImageForModel,
+} from '../image/prepare-image-for-model.js';
+import { resolveImageHandlingStrategy } from '../image/vision-detection.js';
+import type { AgentInstanceGateway } from '../agent-instance-gateway.js';
+
+export type TranscriptUserMessage = AgentMessage & {
+  media?: MediaRef[];
+  MediaPath?: string;
+  MediaPaths?: string[];
+  MediaTypes?: string[];
+};
+
+export type LlmUserTurn = {
+  text: string;
+  images: ImageContent[];
+};
+
+function textBlocksFromContent(content: unknown): string[] {
+  if (typeof content === 'string') {
+    return content.trim() ? [content] : [];
+  }
+  if (!Array.isArray(content)) {
+    return [];
+  }
+  const out: string[] = [];
+  for (const block of content) {
+    if (block && typeof block === 'object' && (block as { type?: string }).type === 'text') {
+      const t = (block as { text?: string }).text;
+      if (typeof t === 'string' && t.trim()) {
+        out.push(t);
+      }
+    }
+  }
+  return out;
+}
+
+function joinTextBlocks(parts: string[]): string {
+  return parts.join('\n').trim();
+}
+
+function buildMediaPathFields(media: MediaRef[]): Pick<TranscriptUserMessage, 'MediaPath' | 'MediaPaths' | 'MediaTypes'> {
+  if (!media.length) return {};
+  return {
+    MediaPath: media[0]!.path,
+    MediaPaths: media.map((m) => m.path),
+    MediaTypes: media.map((m) => m.mimeType),
+  };
+}
+
+function assertUserContentHasNoInlineMedia(content: unknown): void {
+  if (!Array.isArray(content)) {
+    return;
+  }
+  for (const block of content) {
+    if (!block || typeof block !== 'object') {
+      continue;
+    }
+    const type = (block as { type?: string }).type;
+    if (type === 'image') {
+      throw new Error('User transcript content must not contain image blocks');
+    }
+  }
+}
+
+export function assertTranscriptUserMessage(message: AgentMessage): void {
+  if ((message as { role?: string }).role !== 'user') {
+    return;
+  }
+  assertUserContentHasNoInlineMedia((message as { content?: unknown }).content);
+  const media = (message as TranscriptUserMessage).media;
+  if (!media?.length) {
+    return;
+  }
+  for (const ref of media) {
+    if (!ref.uri?.trim()) {
+      throw new Error('User transcript media ref missing uri');
+    }
+    if ('data' in ref && typeof (ref as { data?: unknown }).data === 'string') {
+      throw new Error('User transcript media ref must not include data');
+    }
+  }
+}
+
+async function readImageBase64FromRef(ref: MediaRef): Promise<{ data: string; mimeType: string }> {
+  const loaded = await readMediaReference(ref.uri, MODEL_IMAGE_SOURCE_MAX_BYTES);
+  const prepared = await prepareImageForModel(
+    loaded.buffer,
+    ref.mimeType || mimeTypeFromMediaPath(loaded.path),
+    MODEL_IMAGE_MAX_BYTES,
+  );
+  return {
+    data: prepared.buffer.toString('base64'),
+    mimeType: prepared.mimeType,
+  };
+}
+
+function formatMediaAttachedLine(ref: MediaRef): string {
+  const safeName = (ref.name || 'attachment').replace(/[\r\n\]]+/g, ' ').trim() || 'attachment';
+  return `[media attached: ${safeName} (${ref.mimeType}, ${ref.size} bytes)]`;
+}
+
+function appendMediaAttachedLines(
+  textParts: string[],
+  media: MediaRef[],
+  suppressMediaPromptUris?: ReadonlySet<string>,
+): void {
+  for (const ref of media) {
+    if (!isImageInboundAttachment(ref) && !suppressMediaPromptUris?.has(ref.uri)) {
+      textParts.push(
+        [
+          formatMediaAttachedLine(ref),
+          `xopc-media-uri:${ref.uri}`,
+          `xopc-media-path:${ref.path}`,
+          'Use the read_file tool with the xopc-media-uri value when you need to inspect this attachment.',
+        ].join('\n'),
+      );
+    }
+  }
+}
+
+async function expandUserText(
+  text: string,
+  conversationId: string,
+  agentManager: AgentInstanceGateway,
+): Promise<string> {
+  if (!text.trim()) {
+    return '';
+  }
+  let out = text;
+  if (/@file:/.test(out)) {
+    const root = agentManager.getResolvedWorkspaceForSession(conversationId);
+    out = await expandAtFileMentionsInPlainText(out, root);
+  }
+  return out.trim();
+}
+
+/**
+ * Build the transcript row for a user turn (text + media metadata only).
+ */
+export async function buildTranscriptUserMessage(opts: {
+  text: string;
+  prepared: MediaRef[] | undefined;
+  conversationId: string;
+  modelRef: string;
+  config: Config | undefined;
+  agentManager: AgentInstanceGateway;
+  /** Keep these attachments in transcript metadata without exposing read_file hints to the LLM. */
+  suppressMediaPromptUris?: ReadonlySet<string>;
+}): Promise<TranscriptUserMessage> {
+  const expandedText = await expandUserText(opts.text, opts.conversationId, opts.agentManager);
+  const prepared = opts.prepared ?? [];
+  const imageRefs = prepared.filter(isImageInboundAttachment);
+
+  const textParts: string[] = [];
+  if (expandedText) {
+    textParts.push(expandedText);
+  }
+
+  const strategy = resolveImageHandlingStrategy(opts.modelRef);
+
+  appendMediaAttachedLines(
+    textParts,
+    prepared.filter((m) => !isImageInboundAttachment(m)),
+    opts.suppressMediaPromptUris,
+  );
+
+  if (imageRefs.length > 0 && strategy !== 'native') {
+    const images = await Promise.all(imageRefs.map((ref) => readImageBase64FromRef(ref)));
+    const agentId = opts.config ? extractProfileAgentId(opts.conversationId) : undefined;
+    const parts = await resolveInboundImageContentParts({
+      modelRef: opts.modelRef,
+      cfg: opts.config,
+      agentId,
+      userTextForContext: expandedText,
+      images,
+    });
+    for (const part of parts) {
+      if (part.type === 'text' && part.text.trim()) {
+        textParts.push(part.text.trim());
+      }
+    }
+  }
+
+  if (textParts.length === 0 && prepared.length > 0) {
+    for (const ref of prepared) {
+      textParts.push(formatMediaAttachedLine(ref));
+    }
+  }
+
+  const content = joinTextBlocks(textParts);
+  const message: TranscriptUserMessage = {
+    role: 'user',
+    content,
+    timestamp: Date.now(),
+    ...(prepared.length > 0 ? { media: prepared, ...buildMediaPathFields(prepared) } : {}),
+  };
+  assertTranscriptUserMessage(message);
+  return message;
+}
+
+/** Hydrate images from media store for the current LLM prompt. */
+export async function hydrateUserTurnForLlm(opts: {
+  message: TranscriptUserMessage;
+  modelRef: string;
+}): Promise<LlmUserTurn> {
+  const text = joinTextBlocks(textBlocksFromContent(readAgentMessageContent(opts.message)));
+  const media = opts.message.media ?? [];
+  const images: ImageContent[] = [];
+
+  if (resolveImageHandlingStrategy(opts.modelRef) === 'native') {
+    for (const ref of media.filter(isImageInboundAttachment)) {
+      const loaded = await readImageBase64FromRef(ref);
+      images.push({ type: 'image', data: loaded.data, mimeType: loaded.mimeType });
+    }
+  }
+
+  return { text, images };
+}
+
+const pendingTranscriptBySession = new Map<string, TranscriptUserMessage>();
+const activeTranscriptUserBySession = new Map<string, TranscriptUserMessage>();
+const pendingSteeringTranscripts = new Map<string, Array<{ message: TranscriptUserMessage; queuedText: string }>>();
+
+/** Retain each queued steer separately so image bytes never enter transcript storage. */
+export function registerSteeringTranscript(conversationId: string, message: TranscriptUserMessage, queuedText: string): () => void {
+  assertTranscriptUserMessage(message);
+  const pending = pendingSteeringTranscripts.get(conversationId) ?? [];
+  const entry = { message, queuedText: queuedText.trim() };
+  pending.push(entry);
+  pendingSteeringTranscripts.set(conversationId, pending);
+  return () => {
+    const index = pending.indexOf(entry);
+    if (index >= 0) pending.splice(index, 1);
+    if (pending.length === 0 && pendingSteeringTranscripts.get(conversationId) === pending) pendingSteeringTranscripts.delete(conversationId);
+  };
+}
+
+function messageTextForPendingCompare(message: AgentMessage): string {
+  return joinTextBlocks(textBlocksFromContent(readAgentMessageContent(message)));
+}
+
+function pendingMatchesMessage(pending: TranscriptUserMessage, message: AgentMessage): boolean {
+  const pendingText = messageTextForPendingCompare(pending);
+  const actualText = messageTextForPendingCompare(message);
+  if (!pendingText) {
+    return true;
+  }
+  if (!actualText) {
+    return false;
+  }
+  if (actualText.includes(pendingText) || pendingText.includes(actualText)) {
+    return true;
+  }
+  const pendingUserText = stripRuntimeUserMessageEnvelope(pendingText).trim();
+  const actualUserText = stripRuntimeUserMessageEnvelope(actualText).trim();
+  return Boolean(pendingUserText)
+    && (actualUserText === pendingUserText
+      || actualUserText.includes(pendingUserText)
+      || pendingUserText.includes(actualUserText));
+}
+
+export function setPendingTranscriptUserMessage(conversationId: string, message: TranscriptUserMessage): void {
+  assertTranscriptUserMessage(message);
+  pendingTranscriptBySession.set(conversationId, message);
+  activeTranscriptUserBySession.set(conversationId, message);
+}
+
+export function getPendingTranscriptUserText(conversationId: string): string | undefined {
+  const message = pendingTranscriptBySession.get(conversationId);
+  if (!message) return undefined;
+  return stripRuntimeUserMessageEnvelope(messageTextForPendingCompare(message)).trim();
+}
+
+/** The active owner's utterance remains available after its persistence receipt is consumed. */
+export function getActiveTranscriptUserText(conversationId: string): string | undefined {
+  const message = activeTranscriptUserBySession.get(conversationId);
+  return message ? stripRuntimeUserMessageEnvelope(messageTextForPendingCompare(message)).trim() : undefined;
+}
+
+export function takePendingTranscriptUserMessage(conversationId: string): TranscriptUserMessage | undefined {
+  const msg = pendingTranscriptBySession.get(conversationId);
+  pendingTranscriptBySession.delete(conversationId);
+  return msg;
+}
+
+export function clearPendingTranscriptUserMessage(conversationId: string, message?: TranscriptUserMessage): void {
+  if (!message || pendingTranscriptBySession.get(conversationId) === message) {
+    pendingTranscriptBySession.delete(conversationId);
+  }
+  if (!message || activeTranscriptUserBySession.get(conversationId) === message) {
+    activeTranscriptUserBySession.delete(conversationId);
+  }
+}
+
+export function getActiveTranscriptUserMedia(conversationId: string): readonly MediaRef[] | undefined {
+  const message = activeTranscriptUserBySession.get(conversationId);
+  return message ? message.media ?? [] : undefined;
+}
+
+export function pendingTranscriptReferencesMediaUri(conversationId: string, uri: string): boolean {
+  const pending = pendingTranscriptBySession.get(conversationId);
+  return pending?.media?.some((ref) => ref.uri === uri.trim()) === true;
+}
+
+function consumeSteeringTranscript(
+  conversationId: string,
+  message: AgentMessage,
+): TranscriptUserMessage | undefined {
+  const steering = pendingSteeringTranscripts.get(conversationId);
+  if (!steering?.length) return undefined;
+  const text = messageTextForPendingCompare(message).trim();
+  const exact = steering.findIndex(entry => entry.queuedText === text);
+  const index = exact >= 0 ? exact : steering.findIndex(entry => pendingMatchesMessage(entry.message, message));
+  if (index < 0) return undefined;
+  const [pending] = steering.splice(index, 1);
+  if (steering.length === 0) pendingSteeringTranscripts.delete(conversationId);
+  return pending!.message;
+}
+
+export function transformSteeringUserMessageForPersistence(
+  conversationId: string | undefined,
+  message: AgentMessage,
+): AgentMessage {
+  if (!conversationId || (message as { role?: string }).role !== 'user') {
+    return message;
+  }
+  return consumeSteeringTranscript(conversationId, message) ?? message;
+}
+
+export function transformUserMessageForPersistence(
+  conversationId: string | undefined,
+  message: AgentMessage,
+): AgentMessage {
+  if ((message as { role?: string }).role !== 'user') {
+    return message;
+  }
+  if (conversationId) {
+    const pending = pendingTranscriptBySession.get(conversationId);
+    if (pending && pendingMatchesMessage(pending, message)) {
+      pendingTranscriptBySession.delete(conversationId);
+      return pending;
+    }
+    const steered = consumeSteeringTranscript(conversationId, message);
+    if (steered) return steered;
+  }
+  assertTranscriptUserMessage(message);
+  return message;
+}

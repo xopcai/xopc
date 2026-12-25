@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fit Harmony's complete artwork into the visible 72dp of Android's 108dp canvas. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:inset="16.666667%">
+    <bitmap
+        android:src="@drawable/launcher_artwork"
+        android:gravity="fill"
+        android:filter="true" />
+</inset>

@@ -1,0 +1,169 @@
+import { readWorkspaceFile } from '../../sandbox/fileAccess.js';
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const saveMediaBufferMock = vi.fn();
+const readMediaBufferMock = vi.fn();
+const imageGenerationReferencesMediaUriMock = vi.fn();
+
+vi.mock('../../sandbox/fileAccess.js', () => ({ readWorkspaceFile: vi.fn() }));
+
+vi.mock('../../../media/store.js', () => ({
+  MEDIA_MAX_BYTES: 5 * 1024 * 1024,
+  MEDIA_ARTIFACT_MAX_BYTES: 50 * 1024 * 1024,
+  mimeTypeFromMediaPath: (filePath: string) =>
+    filePath.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream',
+  saveMediaBuffer: (...args: unknown[]) => saveMediaBufferMock(...args),
+  readMediaBuffer: (...args: unknown[]) => readMediaBufferMock(...args),
+}));
+
+vi.mock('../../../media/session-references.js', () => ({
+  imageGenerationReferencesMediaUri: (...args: unknown[]) => imageGenerationReferencesMediaUriMock(...args),
+}));
+
+import { createSendMediaTool } from '../send-media.js';
+
+const readFileMock = vi.mocked(readWorkspaceFile);
+
+function savedMedia(contentType: string) {
+  return {
+    id: 'photo---id.webp',
+    bucket: 'outbound' as const,
+    contentType,
+    path: '/state/media/outbound/photo---id.webp',
+    size: 12,
+    uri: 'media://outbound/photo---id.webp',
+  };
+}
+
+describe('send_media', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('persists Webchat media in the tool result without publishing to a channel adapter', async () => {
+    const webp = Buffer.concat([
+      Buffer.from('RIFF'),
+      Buffer.alloc(4),
+      Buffer.from('WEBP'),
+    ]);
+    readFileMock.mockReturnValue(webp);
+    saveMediaBufferMock.mockResolvedValue(savedMedia('image/webp'));
+    const publishOutbound = vi.fn();
+    const tool = createSendMediaTool(
+      '/tmp/workspace',
+      { publishOutbound } as any,
+      () => ({ channel: 'webchat', chatId: 'chat-1' }),
+    );
+
+    const result = await tool.execute('call-1', {
+      filePath: '/tmp/workspace/generated.jpeg',
+      caption: 'Generated image',
+    });
+
+    expect(publishOutbound).not.toHaveBeenCalled();
+    expect(saveMediaBufferMock).toHaveBeenCalledWith(
+      webp,
+      expect.objectContaining({ bucket: 'outbound', contentType: 'image/webp' }),
+    );
+    expect(result.details).toMatchObject({
+      caption: 'Generated image',
+      media: [{
+        type: 'photo',
+        mimeType: 'image/webp',
+        uri: 'media://outbound/photo---id.webp',
+      }],
+      artifacts: [{
+        artifactId: 'photo---id.webp',
+        kind: 'image',
+        location: 'artifact_store',
+        uri: 'media://outbound/photo---id.webp',
+      }],
+    });
+    expect(result.content[0]?.text).toContain('Media attached');
+  });
+
+  it('still dispatches persisted media to configured non-Webchat channels', async () => {
+    const svg = Buffer.from('<svg/>');
+    readFileMock.mockReturnValue(svg);
+    saveMediaBufferMock.mockResolvedValue(savedMedia('image/svg+xml'));
+    const publishOutbound = vi.fn().mockResolvedValue(undefined);
+    const tool = createSendMediaTool(
+      '/tmp/workspace',
+      { publishOutbound } as any,
+      () => ({
+        channel: 'telegram',
+        chatId: '123456',
+        metadata: { accountId: 'personal', threadId: '42', channelReplyId: 'msg-9' },
+      }),
+    );
+
+    const result = await tool.execute('call-1', { filePath: '/tmp/workspace/icon.svg' });
+
+    expect(publishOutbound).toHaveBeenCalledWith(expect.objectContaining({
+      channel: 'telegram',
+      mediaType: 'document',
+      mediaUrl: expect.stringMatching(/^data:image\/svg\+xml;base64,/),
+      metadata: {
+        accountId: 'personal',
+        threadId: '42',
+        channelReplyId: 'msg-9',
+        mediaFileName: 'icon.svg',
+      },
+    }));
+    expect(result.details).toMatchObject({
+      media: [{ uri: 'media://outbound/photo---id.webp' }],
+      artifacts: [{ kind: 'image', uri: 'media://outbound/photo---id.webp' }],
+    });
+  });
+
+  it('returns an error when no conversation context is active', async () => {
+    const tool = createSendMediaTool(
+      '/tmp/workspace',
+      { publishOutbound: vi.fn() } as any,
+      () => null,
+    );
+
+    const result = await tool.execute('call-1', { filePath: 'image.png' });
+
+    expect(result.content[0]?.text).toContain('No active conversation context');
+    expect(readFileMock).not.toHaveBeenCalled();
+  });
+
+  it('sends a conversation-scoped generated media:// URI without requiring a workspace path', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+    const id = `image-${'a'.repeat(64)}-0.png`;
+    const uri = `media://outbound/${id}`;
+    imageGenerationReferencesMediaUriMock.mockReturnValue(true);
+    readMediaBufferMock.mockResolvedValue({ buffer: png, path: `/state/media/outbound/${id}` });
+    const publishOutbound = vi.fn();
+    const tool = createSendMediaTool(
+      '/tmp/workspace',
+      { publishOutbound } as any,
+      () => ({ channel: 'webchat', chatId: 'chat-1', conversationId: 'conv-1' }),
+    );
+
+    const result = await tool.execute('call-media-uri', { filePath: uri });
+
+    expect(imageGenerationReferencesMediaUriMock).toHaveBeenCalledWith('conv-1', uri);
+    expect(readFileMock).not.toHaveBeenCalled();
+    expect(result.details).toMatchObject({
+      media: [{ id, bucket: 'outbound', type: 'photo', mimeType: 'image/png', uri }],
+      artifacts: [{ artifactId: id, kind: 'image', mimeType: 'image/png', uri }],
+    });
+  });
+
+  it('rejects a media:// URI that does not belong to the active conversation', async () => {
+    imageGenerationReferencesMediaUriMock.mockReturnValue(false);
+    const tool = createSendMediaTool(
+      '/tmp/workspace',
+      { publishOutbound: vi.fn() } as any,
+      () => ({ channel: 'webchat', chatId: 'chat-1', conversationId: 'conv-1' }),
+    );
+
+    const result = await tool.execute('call-unowned', { filePath: 'media://outbound/other.png' });
+
+    expect(result.content[0]?.text).toContain('not available in this conversation');
+    expect(readMediaBufferMock).not.toHaveBeenCalled();
+  });
+});

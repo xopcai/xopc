@@ -1,0 +1,209 @@
+name: Mobile Android Release
+
+on:
+  push:
+    tags:
+      - "mobile-android-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;27.1.12297006"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/xopc-link
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Restore existing Production signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_PRODUCTION_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PRODUCTION_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_PRODUCTION_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_PRODUCTION_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing Production signing secret: $name"
+              exit 1
+            fi
+          done
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/xopc-production.jks"
+
+      - name: Test and build native Android debug app
+        working-directory: apps/mobile-android
+        env:
+          ORG_GRADLE_PROJECT_XOPC_UPLOAD_STORE_FILE: ${{ runner.temp }}/xopc-production.jks
+          ORG_GRADLE_PROJECT_XOPC_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_PRODUCTION_KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_XOPC_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_PRODUCTION_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_XOPC_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PRODUCTION_KEY_PASSWORD }}
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Build signed Production APK and AAB and Beta APK
+        working-directory: apps/mobile-android
+        env:
+          ORG_GRADLE_PROJECT_XOPC_UPLOAD_STORE_FILE: ${{ runner.temp }}/xopc-production.jks
+          ORG_GRADLE_PROJECT_XOPC_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_PRODUCTION_KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_XOPC_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_PRODUCTION_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_XOPC_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PRODUCTION_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleDirectRelease :app:bundleRelease :app:assembleBeta
+
+      - name: Verify package IDs, versions and signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=apps/mobile-android/app/build/outputs/apk/directRelease/app-directRelease.apk
+          aab=apps/mobile-android/app/build/outputs/bundle/release/app-release.aab
+          beta_apk=apps/mobile-android/app/build/outputs/apk/beta/app-beta.apk
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
+          expected=5F749E9195465B637D4C64D92F871B7CD0B5C5E92D205E0086F181AFA80D7495
+          actual_apk="$("$build_tools/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          actual_beta="$("$build_tools/apksigner" verify --print-certs "$beta_apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          actual_aab="$(keytool -printcert -jarfile "$aab" | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':')"
+          actual_apk="${actual_apk^^}"
+          actual_aab="${actual_aab^^}"
+          actual_beta="${actual_beta^^}"
+          echo "Expected certificate SHA-256: $expected"
+          echo "APK certificate SHA-256: ${actual_apk:-<missing>}"
+          echo "AAB certificate SHA-256: ${actual_aab:-<missing>}"
+          echo "Beta APK certificate SHA-256: ${actual_beta:-<missing>}"
+          if [[ "$actual_apk" != "$expected" || "$actual_aab" != "$expected" || "$actual_beta" != "$expected" ]]; then
+            echo "::error::Native Android artifacts are not signed by the pinned Production certificate"
+            exit 1
+          fi
+          apk_badging="$("$build_tools/aapt" dump badging "$apk")"
+          package_line="$(grep '^package:' <<< "$apk_badging")"
+          echo "$package_line"
+          [[ "$package_line" == *"name='ai.xopc.xopc'"* ]]
+          version_code="$(sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" <<< "$package_line")"
+          test -n "$version_code" && test "$version_code" -gt 78
+          version_name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package_line")"
+          test -n "$version_name"
+          min_sdk="$(sed -n "s/^sdkVersion:'\([0-9][0-9]*\)'.*/\1/p" <<< "$apk_badging")"
+          test -n "$min_sdk"
+          beta_badging="$("$build_tools/aapt" dump badging "$beta_apk")"
+          beta_package_line="$(grep '^package:' <<< "$beta_badging")"
+          echo "$beta_package_line"
+          [[ "$beta_package_line" == *"name='ai.xopc.xopc.beta'"* && "$beta_package_line" == *"versionCode='$version_code'"* ]]
+          [[ "$beta_package_line" == *"versionName='$version_name-beta'"* ]]
+          beta_min_sdk="$(sed -n "s/^sdkVersion:'\([0-9][0-9]*\)'.*/\1/p" <<< "$beta_badging")"
+          test -n "$beta_min_sdk"
+          "$build_tools/aapt" dump permissions "$apk" | grep -q "android.permission.REQUEST_INSTALL_PACKAGES"
+          "$build_tools/aapt" dump permissions "$beta_apk" | grep -q "android.permission.REQUEST_INSTALL_PACKAGES"
+          if unzip -p "$aab" base/manifest/AndroidManifest.xml | grep -aq "REQUEST_INSTALL_PACKAGES"; then
+            echo "::error::Google Play AAB must not declare REQUEST_INSTALL_PACKAGES"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^mobile-android-v([0-9]+\.[0-9]+\.[0-9]+)(-retry\.[1-9][0-9]*)?$ ]]; then
+              echo "::error::Invalid Android release tag: $GITHUB_REF_NAME"
+              exit 1
+            fi
+            test "$version_name" = "${BASH_REMATCH[1]}"
+          fi
+          {
+            echo "ANDROID_VERSION_CODE=$version_code"
+            echo "ANDROID_VERSION_NAME=$version_name"
+            echo "ANDROID_MIN_SDK=$min_sdk"
+            echo "ANDROID_BETA_MIN_SDK=$beta_min_sdk"
+          } >> "$GITHUB_ENV"
+
+      - name: Prepare release assets and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets beta-assets
+          cp apps/mobile-android/app/build/outputs/apk/directRelease/app-directRelease.apk release-assets/xopc-android.apk
+          cp apps/mobile-android/app/build/outputs/bundle/release/app-release.aab release-assets/xopc-android.aab
+          cp apps/mobile-android/app/build/outputs/apk/beta/app-beta.apk beta-assets/xopc-android-beta.apk
+          node scripts/apps/mobile-native/generate-android-update-metadata.mjs \
+            --stable-apk release-assets/xopc-android.apk \
+            --stable-package ai.xopc.xopc \
+            --stable-version-code "$ANDROID_VERSION_CODE" \
+            --stable-version-name "$ANDROID_VERSION_NAME" \
+            --stable-min-sdk "$ANDROID_MIN_SDK" \
+            --beta-apk beta-assets/xopc-android-beta.apk \
+            --beta-package ai.xopc.xopc.beta \
+            --beta-version-code "$ANDROID_VERSION_CODE" \
+            --beta-version-name "${ANDROID_VERSION_NAME}-beta" \
+            --beta-min-sdk "$ANDROID_BETA_MIN_SDK" \
+            --out release-assets/android-update.json
+          (cd release-assets && sha256sum xopc-android.apk xopc-android.aab android-update.json > SHA256SUMS)
+          (cd beta-assets && sha256sum xopc-android-beta.apk > SHA256SUMS)
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: xopc-native-android-production
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: xopc-native-android-beta
+          path: beta-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/mobile-android-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: xopc-native-android-production
+          path: release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: xopc-native-android-beta
+          path: beta-assets
+      - name: Add Beta APK to release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp beta-assets/xopc-android-beta.apk release-assets/
+          (cd release-assets && sha256sum xopc-android.apk xopc-android.aab xopc-android-beta.apk android-update.json > SHA256SUMS)
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            Native Android release. Package: `ai.xopc.xopc`.
+            Signed with the existing Production Android certificate. Data from the retired client is not migrated; pair again if needed.
+            Beta APK: `xopc-android-beta.apk`. Package: `ai.xopc.xopc.beta`.
+            Verify downloads against `SHA256SUMS`.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,1132 @@
+import { randomUUID } from 'node:crypto';
+
+import type { KeybindingsManager, TUI } from '@earendil-works/pi-tui';
+
+import type {
+  TuiBackend,
+  TuiCompactionResult,
+  TuiModelChoice,
+  TuiShareRequest,
+  TuiSessionStats,
+  TuiSessionItem,
+  TuiStartupResources,
+  TuiTranscriptTreeEntry,
+  TuiAgentInfo,
+} from './tui-backend.js';
+import type { ChatLog } from './components/chat-log.js';
+import type { SessionTimelineItem } from '../session/transcript-outline.js';
+import { runTuiProjectCommand } from './commands/project-command.js';
+import { runTimelineCommand } from './commands/timeline-command.js';
+import {
+  formatKeyIds,
+  formatXopcTuiHotkeys,
+  type TuiHotkeyExtensionShortcut,
+} from './format-tui-hotkeys.js';
+import { getTuiKeybindingsPath } from './tui-keybindings-file.js';
+import type { TuiState } from './tui-types.js';
+import {
+  isValidAgentId,
+  normalizeAgentId,
+} from '../routing/agent-session-key.js';
+import {
+  normalizeReasoningLevel,
+  normalizeThinkLevel,
+  normalizeVerboseLevel,
+  type ReasoningLevel,
+  type ThinkLevel,
+  type VerboseLevel,
+} from '../agent/transcript/thinking-types.js';
+import {
+  getAuthStorePath,
+  listAllProfiles as listAllAuthProfiles,
+  listProfilesForProvider,
+  removeAuthProfile,
+  type AuthProfileEntry,
+} from '../auth/profiles/index.js';
+import { loadConfig, resolveConfigPath } from '../config/index.js';
+import type { TuiSlashCommandContext, TuiSlashCommandHandler } from '../extensions/types/tui.js';
+import { provenanceTracker } from '../extensions/security.js';
+import type { ProjectTrustStoreEntry } from '../projects/trust/trust-store.js';
+import { providerSupportsOAuth } from '../providers/index.js';
+import { formatTuiStartupText } from './tui-startup-text.js';
+
+export interface SlashCommandDef {
+  name: string;
+  originalName?: string;
+  description: string;
+}
+
+export type TuiExtensionSlashCommandEntry = SlashCommandDef & {
+  handler: TuiSlashCommandHandler;
+  getContext?: () => TuiSlashCommandContext;
+};
+
+function keyLabel(
+  keybindings: KeybindingsManager | undefined,
+  id: Parameters<KeybindingsManager['getKeys']>[0],
+  fallback: string,
+): string {
+  return keybindings ? formatKeyIds(keybindings, id, { capitalize: true }) : fallback;
+}
+
+export function getSlashCommands(
+  isLocal: boolean,
+  keybindings?: KeybindingsManager,
+): SlashCommandDef[] {
+  const abortKey = keyLabel(keybindings, 'app.interrupt', 'Escape');
+  const toolsKey = keyLabel(keybindings, 'app.tools.expand', 'Ctrl+O');
+  const thinkingKey = keyLabel(keybindings, 'app.thinking.toggle', 'Ctrl+T');
+  const conversationId = keyLabel(keybindings, 'app.session.resume', 'Ctrl+Shift+P');
+  const modelCycleKey = keyLabel(keybindings, 'app.model.cycleForward', 'Ctrl+P');
+  const paletteKey = keyLabel(keybindings, 'app.palette.open', 'Alt+K');
+  return [
+    { name: 'palette', description: `Open command palette (${paletteKey})` },
+    { name: 'help', description: 'Show available commands' },
+    { name: 'abort', description: `Abort active run (or press ${abortKey})` },
+    { name: 'recover', description: 'Reload history and reattach to a stalled run' },
+    { name: 'retry', description: 'Abort current run if needed and resend the last user message' },
+    { name: 'tools', description: `Toggle tool output expanded/collapsed (or ${toolsKey})` },
+    { name: 'thinking', description: `Toggle thinking display (or ${thinkingKey})` },
+    { name: 'copy', description: 'Copy last answer, or /copy code to choose a code block' },
+    { name: 'search', description: 'Search transcript content and jump to a matching row' },
+    { name: 'raw', description: 'Inspect the persisted transcript as JSON' },
+    { name: 'exit', description: 'Exit the TUI' },
+    { name: 'model', description: 'Open model picker (optional search text)' },
+    { name: 'login', description: 'Login to an OAuth provider' },
+    { name: 'logout', description: 'Remove stored provider auth profiles' },
+    { name: 'usage', description: 'Show token usage statistics' },
+    { name: 'answer', description: 'Answer the pending question or approval' },
+    { name: 'attach', description: 'Attach a local image: /attach <path>' },
+    { name: 'attachments', description: 'List or remove draft attachments' },
+    { name: 'plan', description: 'Toggle Plan mode (inspection only)' },
+    { name: 'permissions', description: 'Choose session tool access' },
+    { name: 'diff', description: 'Inspect staged, unstaged and untracked changes' },
+    { name: 'skills', description: 'Browse skills and insert a skill command' },
+    { name: 'mcp', description: 'Manage MCP connections, tools and sign-in' },
+    { name: 'plugins', description: 'Install, update, authorize and manage plugins' },
+    { name: 'subagents', description: 'Watch delegated work or /subagents stop <id>' },
+    { name: 'terminal', description: 'Attach a running PTY job; Ctrl+] detaches' },
+    { name: 'ps', description: 'List background jobs or inspect /ps <id>' },
+    { name: 'stop', description: 'Stop a background job: /stop <id|all>' },
+    { name: 'stdin', description: 'Send pipe input: /stdin <id> <text>' },
+    { name: 'review', description: 'Review current workspace changes for correctness issues' },
+    { name: 'project', description: 'Manage current project context' },
+    { name: 'agent', description: 'Show or switch agent for this TUI session' },
+    { name: 'agents', description: 'List available agents' },
+    { name: 'tui-default-agent', description: 'Set default agent for new TUI sessions' },
+    { name: 'new', description: 'Start a new isolated TUI conversation' },
+    { name: 'fork', description: 'Fork current session transcript into a new session' },
+    { name: 'rewind', description: 'Rewind conversation and/or workspace to a prior turn checkpoint' },
+    { name: 'trust', description: 'Manage project trust and show extension security policy' },
+    { name: 'archived', description: 'Browse archived conversations' },
+    { name: 'archive', description: 'Archive this conversation, preserving its transcript' },
+    { name: 'delete', description: 'Delete this conversation after confirmation' },
+    { name: 'cd', description: 'Change the workspace on the execution host' },
+    { name: 'worktree', description: 'List, create, select or remove managed project worktrees' },
+    { name: 'pwd', description: 'Show the active workspace and execution host' },
+    { name: 'rename', description: 'Show or set current session display name' },
+    { name: 'reset', description: 'Reset current session transcript and reload history' },
+    { name: 'clear', description: 'Clear the view and start a fresh conversation' },
+    { name: 'list', description: 'List sessions' },
+    { name: 'resume', description: `Open session picker (or ${conversationId})` },
+    { name: 'tree', description: 'Inspect the current transcript tree' },
+    { name: 'timeline', description: 'Jump to a previous turn in the current session' },
+    { name: 'scoped-models', description: `Choose models for ${modelCycleKey} cycling` },
+    { name: 'compact', description: 'Compact session history' },
+    { name: 'think', description: 'Set thinking level (e.g. /think high)' },
+    { name: 'reasoning', description: 'Set reasoning visibility (e.g. /reasoning stream)' },
+    { name: 'verbose', description: 'Toggle verbose mode' },
+    { name: 'status', description: 'Show agent status' },
+    { name: 'config', description: 'Show current configuration' },
+    { name: 'context', description: 'Show context budget' },
+    { name: 'side', description: 'Ask a persistent side question (/side history | clear)' },
+    { name: 'export', description: 'Export session (markdown/html/json)' },
+    { name: 'import', description: 'Import an xopc JSON session export' },
+    { name: 'share', description: 'Create a share link for a workspace file/folder/site' },
+    { name: 'settings', description: 'Open TUI settings overlay' },
+    { name: 'reload', description: 'Reload keybindings, TUI settings, theme, and extension UI' },
+    { name: 'start', description: 'Show welcome message' },
+    { name: 'hotkeys', description: 'Show resolved keyboard shortcuts' },
+    { name: 'changelog', description: 'Show version history' },
+  ].filter(command => isLocal || !['login', 'logout', 'trust'].includes(command.name));
+}
+
+function formatExtraSlashCommands(commands: SlashCommandDef[], seen: Set<string>): string[] {
+  const lines: string[] = [];
+  for (const command of commands) {
+    const name = command.name.replace(/^\//, '').trim().toLowerCase();
+    const originalName = command.originalName?.replace(/^\//, '').trim().toLowerCase();
+    if (!name || seen.has(name) || (originalName && seen.has(originalName))) continue;
+    seen.add(name);
+    lines.push(`  /${name} — ${command.description}`);
+  }
+  return lines;
+}
+
+export function formatTuiHelpText(
+  isLocal: boolean,
+  keybindings?: KeybindingsManager,
+  extraSlashCommands: SlashCommandDef[] = [],
+  skillSlashCommands: SlashCommandDef[] = [],
+): string {
+  const commands = getSlashCommands(isLocal, keybindings);
+  const interrupt = keyLabel(keybindings, 'app.interrupt', 'Escape');
+  const thinkCycle = keyLabel(keybindings, 'app.mode.cycle', 'Shift+Tab');
+  const modelNext = keyLabel(keybindings, 'app.model.cycleForward', 'Ctrl+P');
+  const modelPrev = keyLabel(keybindings, 'app.model.cycleBackward', 'Shift+Ctrl+P');
+  const modelPicker = keyLabel(keybindings, 'app.model.select', 'Ctrl+L');
+  const sessionPicker = keyLabel(keybindings, 'app.session.resume', 'Ctrl+Shift+P');
+  const sessionTree = keyLabel(keybindings, 'app.session.tree', '(not bound)');
+  const sessionFork = keyLabel(keybindings, 'app.session.fork', '(not bound)');
+  const toolExpand = keyLabel(keybindings, 'app.tools.expand', 'Ctrl+O');
+  const thinkingToggle = keyLabel(keybindings, 'app.thinking.toggle', 'Ctrl+T');
+  const editorExternal = keyLabel(keybindings, 'app.editor.external', 'Ctrl+G');
+  const suspend = keyLabel(keybindings, 'app.suspend', 'Ctrl+Z');
+  const followUp = keyLabel(keybindings, 'app.message.followUp', 'Tab');
+  const pasteImage = keyLabel(keybindings, 'app.clipboard.pasteImage', 'Ctrl+V / Alt+V');
+  const clearInput = keyLabel(keybindings, 'app.clear', 'Ctrl+C');
+  const exit = keyLabel(keybindings, 'app.exit', 'Ctrl+D');
+  const lines = ['Available commands:'];
+  for (const c of commands) {
+    lines.push(`  /${c.name} — ${c.description}`);
+  }
+  const seenCommands = new Set(commands.map((command) => command.name));
+  const skillCommandLines = formatExtraSlashCommands(skillSlashCommands, seenCommands);
+  if (skillCommandLines.length > 0) {
+    lines.push('', 'Skill commands:');
+    lines.push(...skillCommandLines);
+  }
+
+  const extraCommandLines = formatExtraSlashCommands(extraSlashCommands, seenCommands);
+  if (extraCommandLines.length > 0) {
+    lines.push('', 'Extension commands:');
+    lines.push(...extraCommandLines);
+  }
+  lines.push('', 'Keyboard shortcuts:');
+  lines.push(`  ${interrupt} — Abort active run`);
+  lines.push(`  ${thinkCycle} — Toggle Default / Plan mode`);
+  lines.push(`  ${modelNext} / ${modelPrev} — Next / previous model (/model)`);
+  lines.push(`  ${modelPicker} — Model picker`);
+  lines.push(`  ${sessionPicker} — Session picker (rename/delete)`);
+  lines.push(`  ${sessionTree} — Session tree`);
+  lines.push(`  ${sessionFork} — Fork current session`);
+  lines.push(`  /scoped-models — Limit ${modelNext} model cycle set`);
+  lines.push(`  ${toolExpand} — Toggle tool output`);
+  lines.push(`  ${thinkingToggle} — Toggle thinking block display`);
+  lines.push(`  ${editorExternal} — Edit draft in $EDITOR`);
+  lines.push(`  ${suspend} — Suspend to shell (Unix)`);
+  lines.push(`  ${followUp} — Queue follow-up while busy (sends when this reply finishes)`);
+  lines.push('  Enter (while busy) — Steer: inject at next tool boundary');
+  lines.push(`  ${pasteImage} — Paste image from clipboard`);
+  lines.push('  /settings — Theme, thinking display, terminal progress, …');
+  lines.push(`  ${getTuiKeybindingsPath()} — Custom shortcuts (use /reload)`);
+  lines.push(`  ${clearInput} — Clear input; repeat within ~0.5s to exit when empty`);
+  lines.push(`  ${exit} — Exit when input empty`);
+  lines.push('  !cmd — Local shell (gated; runs on this machine)');
+  lines.push('', 'Use /hotkeys for the resolved binding list from the active keymap.');
+  return lines.join('\n');
+}
+
+export function formatTuiStartText(
+  state: TuiState,
+  isLocal: boolean,
+  keybindings?: KeybindingsManager,
+  resources?: TuiStartupResources,
+): string {
+  return formatTuiStartupText({
+    state,
+    isLocal,
+    keybindings,
+    resources,
+    expanded: true,
+  });
+}
+
+import {
+  formatTuiConfigInfo,
+  formatTuiContextInfo,
+  formatTuiLoginInfo,
+  formatTuiModelsInfo,
+  formatTuiSessionInfo,
+  formatTuiSessionListInfo,
+  formatTuiStoredAuthProfilesInfo,
+  formatTuiTranscriptTreeInfo,
+  formatTuiTrustInfo,
+  formatTuiUsageInfo,
+  loadTuiChangelogInfo,
+  nextVerboseLevel,
+  parseTuiExportRequest,
+  parseTuiImportRequest,
+  parseTuiShareRequest,
+  writeTuiDebugInfo,
+  type TuiExportRequest,
+  type TuiImportRequest,
+} from './tui-command-formatters.js';
+
+export type CommandHandlerDeps = {
+  state: TuiState;
+  chatLog: ChatLog;
+  tui: TUI;
+  client?: TuiBackend;
+  refreshSessionInfo?: () => void | Promise<void>;
+  isLocalMode: boolean;
+  abortActive: () => Promise<void>;
+  runControlCommand?: (name: string, args: string) => Promise<string | undefined>;
+  sendMessage: (text: string) => void;
+  requestExit: () => void;
+  updateFooter: () => void;
+  keybindings: KeybindingsManager;
+  uiOverlays?: {
+    openModelPicker: (initialSearch?: string) => void;
+    openAgentPicker?: () => void;
+    openReviewLauncher?: () => void;
+    openSessionPicker: () => void;
+    openTranscriptTree: () => void;
+    openTimeline: (initialSearch?: string) => void;
+    openUserMessageFork: () => void;
+    openScopedModels: () => void;
+    openThinkingSelector: () => void;
+    openSettings: () => void;
+    openCommandPalette?: () => void;
+    openProjectTrust: () => void;
+    reloadKeybindings: () => void | Promise<void>;
+  };
+  setThinkingLevel?: (level: ThinkLevel) => void | Promise<void>;
+  setReasoningLevel?: (level: ReasoningLevel) => void | Promise<void>;
+  setVerboseLevel?: (level: VerboseLevel) => void | Promise<void>;
+  copyLastAssistant?: (mode?: string) => void | Promise<void>;
+  renameCurrentSession?: (name: string) => void | Promise<void>;
+  runCompaction?: (instructions?: string) => void | Promise<void | TuiCompactionResult>;
+  listModels?: () => TuiModelChoice[] | Promise<TuiModelChoice[]>;
+  switchModel?: (modelRef: string) => void | Promise<void>;
+  listSessions?: () => TuiSessionItem[] | Promise<TuiSessionItem[]>;
+  listAgents?: () => TuiAgentInfo[] | Promise<TuiAgentInfo[]>;
+  setTuiDefaultAgent?: (agentId: string) => { agentId: string } | Promise<{ agentId: string }>;
+  switchAgentSession?: (conversationId: string, agentId: string) => void | Promise<void>;
+  getSessionStats?: () => TuiSessionStats | Promise<TuiSessionStats>;
+  getStartupResources?: () => TuiStartupResources | undefined;
+  loadTranscriptTree?: () => TuiTranscriptTreeEntry[] | Promise<TuiTranscriptTreeEntry[]>;
+  loadTimeline?: () => SessionTimelineItem[] | Promise<SessionTimelineItem[]>;
+  loadHistoryWindow?: (opts: {
+    rowNumber: number;
+    before?: number;
+    after?: number;
+  }) => boolean | Promise<boolean>;
+  loadSessionHistory?: () => void | Promise<void>;
+  exportSession?: (request: TuiExportRequest) => void | Promise<void>;
+  importSession?: (request: TuiImportRequest) => void | Promise<void>;
+  createShare?: (request: TuiShareRequest) => void | Promise<void>;
+  authProfiles?: {
+    listAll: () => AuthProfileEntry[] | Promise<AuthProfileEntry[]>;
+    listProvider: (provider: string) => AuthProfileEntry[] | Promise<AuthProfileEntry[]>;
+    remove: (profileId: string) => boolean | Promise<boolean>;
+    getStorePath: () => string;
+  };
+  projectTrust?: {
+    cwd: string;
+    hasProjectResources: () => boolean;
+    getStorePath: () => string;
+    getEntry: () => ProjectTrustStoreEntry | null;
+    getSessionDecision: () => boolean | null;
+  };
+  runLogin?: (provider?: string) => void | Promise<void>;
+  runSideQuery?: (question: string) => void | Promise<void>;
+  forkSession?: (rawKey?: string) => void | Promise<void>;
+  skillSlashCommands?: SlashCommandDef[];
+  extensionSlashCommands?: TuiExtensionSlashCommandEntry[];
+  extensionShortcuts?: TuiHotkeyExtensionShortcut[];
+  currentAgentId?: string;
+  setSession?: (rawKey: string) => Promise<void>;
+  newSession?: () => Promise<void>;
+  resetSession?: () => Promise<void>;
+  recoverStream?: () => void | Promise<void>;
+  retryLastMessage?: () => void | Promise<void>;
+};
+
+function defaultAuthProfiles(): NonNullable<CommandHandlerDeps['authProfiles']> {
+  return {
+    listAll: () => listAllAuthProfiles(),
+    listProvider: (provider) => listProfilesForProvider(provider),
+    remove: (profileId) => removeAuthProfile(profileId),
+    getStorePath: () => getAuthStorePath(),
+  };
+}
+
+function formatAgentsList(agents: TuiAgentInfo[], currentAgentId?: string): string {
+  if (agents.length === 0) {
+    return 'No agents available.';
+  }
+  const current = currentAgentId?.trim().toLowerCase();
+  const sorted = [...agents].sort((a, b) => {
+    if (a.id === current && b.id !== current) return -1;
+    if (b.id === current && a.id !== current) return 1;
+    if (a.id === 'coder' && b.id !== 'coder') return -1;
+    if (b.id === 'coder' && a.id !== 'coder') return 1;
+    return a.id.localeCompare(b.id);
+  });
+  return [
+    'Available agents:',
+    ...sorted.map((agent) => {
+      const marker = agent.id === current ? '*' : ' ';
+      const label = agent.displayName ? ` — ${agent.displayName}` : '';
+      return `${marker} ${agent.id}${label}`;
+    }),
+    '',
+    'Switch with: /agent <id>',
+  ].join('\n');
+}
+
+function formatCurrentAgent(state: TuiState): string {
+  const parsed = state.sessionInfo;
+  if (!parsed) {
+    return `Current session is not an agent session.\nSession: ${state.currentConversationId}`;
+  }
+  const lines = [
+    `Current agent: ${parsed.agentId}`,
+    `Session: ${state.currentConversationId}`,
+  ];
+  const workspace = state.sessionInfo.effectiveWorkspacePath?.trim();
+  if (workspace) lines.push(`Workspace: ${workspace}`);
+  const provider = state.sessionInfo.modelProvider?.trim();
+  const model = state.sessionInfo.model?.trim();
+  if (model) lines.push(`Model: ${provider ? `${provider}/${model}` : model}`);
+  return lines.join('\n');
+}
+
+/** Returns false when the input has no TUI command handler. */
+export function createTuiCommandHandler(deps: CommandHandlerDeps): (input: string) => false | void {
+
+  const {
+    state,
+    chatLog,
+    tui,
+    isLocalMode,
+    abortActive,
+    sendMessage,
+    requestExit,
+    updateFooter,
+    keybindings,
+    uiOverlays,
+    skillSlashCommands = [],
+    extensionSlashCommands = [],
+    extensionShortcuts = [],
+    setSession,
+    resetSession,
+  } = deps;
+
+  const runReset = async () => {
+    await abortActive();
+    if (resetSession) {
+      await resetSession();
+      chatLog.addSystem(`session ${state.currentConversationId} reset`);
+    } else {
+      chatLog.clearAll();
+      chatLog.addSystem('Session cleared (reset not available in this mode).');
+    }
+    tui.requestRender();
+  };
+
+  return (input: string) => {
+    const trimmed = input.replace(/^\//, '').trim();
+    const [commandName, ...restParts] = trimmed.split(/\s+/);
+    const normalizedCommand = (commandName ?? '').toLowerCase();
+    const commandArgs = restParts.join(' ');
+    const conversationId = state.currentConversationId;
+    const reportCommandError = (error: unknown) => {
+      if (state.currentConversationId !== conversationId) return;
+      chatLog.addSystem(`/${normalizedCommand} failed: ${error instanceof Error ? error.message : String(error)}`);
+      tui.requestRender();
+    };
+
+    switch (normalizedCommand) {
+      case 'archived':
+      case 'archive':
+      case 'delete':
+      case 'cd':
+      case 'worktree':
+      case 'pwd':
+      case 'answer':
+      case 'attach':
+      case 'attachments':
+      case 'plan':
+      case 'permissions':
+      case 'diff':
+      case 'search':
+      case 'raw':
+      case 'skills':
+      case 'mcp':
+      case 'plugins':
+      case 'subagents':
+      case 'terminal':
+      case 'ps':
+      case 'stop':
+      case 'stdin':
+      case 'rewind':
+        if (!deps.runControlCommand) {
+          chatLog.addSystem('Session controls are unavailable.');
+          tui.requestRender();
+          return;
+        }
+        void deps.runControlCommand(normalizedCommand, commandArgs).then((message) => {
+          if (message) chatLog.addSystem(message);
+        }).catch((error: unknown) => {
+          chatLog.addSystem(`${normalizedCommand} failed: ${error instanceof Error ? error.message : String(error)}`);
+        }).finally(() => tui.requestRender());
+        return;
+      case 'palette':
+        if (deps.uiOverlays?.openCommandPalette) {
+          deps.uiOverlays.openCommandPalette();
+        } else {
+          chatLog.addSystem('Command palette is not available in this mode.');
+          tui.requestRender();
+        }
+        return;
+      case 'help':
+        chatLog.addSystem(formatTuiHelpText(
+          isLocalMode,
+          keybindings,
+          extensionSlashCommands,
+          skillSlashCommands,
+        ));
+        tui.requestRender();
+        return;
+      case 'start':
+        chatLog.addSystem(formatTuiStartText(state, isLocalMode, keybindings, deps.getStartupResources?.()));
+        tui.requestRender();
+        return;
+      case 'hotkeys':
+        chatLog.addSystem(formatXopcTuiHotkeys(keybindings, extensionShortcuts));
+        tui.requestRender();
+        return;
+      case 'changelog':
+        chatLog.addSystem(loadTuiChangelogInfo());
+        tui.requestRender();
+        return;
+      case 'debug':
+        try {
+          const debugPath = writeTuiDebugInfo({ state, tui });
+          chatLog.addSystem(`Debug log written\n${debugPath}`);
+        } catch (err) {
+          const errorMessage = err instanceof Error ? err.message : String(err);
+          chatLog.addSystem(`Debug log failed: ${errorMessage}`);
+        }
+        tui.requestRender();
+        return;
+      case 'status':
+        void Promise.resolve(deps.getSessionStats?.())
+          .catch(() => undefined)
+          .then((stats) => {
+            chatLog.addSystem(formatTuiSessionInfo(state, stats));
+            tui.requestRender();
+          }).catch(reportCommandError);
+        return;
+      case 'project':
+        void runTuiProjectCommand(state, commandArgs, deps.client)
+          .then(async ({ output, mutated }) => {
+            chatLog.addSystem(output);
+            if (mutated) {
+              await deps.refreshSessionInfo?.();
+            }
+          })
+          .catch((err: unknown) => {
+            const errorMessage = err instanceof Error ? err.message : String(err);
+            chatLog.addSystem(`Project command failed: ${errorMessage}`);
+          })
+          .finally(() => tui.requestRender());
+        return;
+      case 'agents':
+        if (uiOverlays?.openAgentPicker) {
+          uiOverlays.openAgentPicker();
+          return;
+        }
+        void Promise.resolve(deps.listAgents?.() ?? [])
+          .then((agents) => {
+            const current = state.sessionInfo?.agentId;
+            chatLog.addSystem(formatAgentsList(agents, current));
+            tui.requestRender();
+          })
+          .catch((err: unknown) => {
+            const errorMessage = err instanceof Error ? err.message : String(err);
+            chatLog.addSystem(`Agents list failed: ${errorMessage}`);
+            tui.requestRender();
+          });
+        return;
+      case 'agent': {
+        const targetRaw = commandArgs.trim();
+        if (!targetRaw) {
+          chatLog.addSystem(formatCurrentAgent(state));
+          tui.requestRender();
+          return;
+        }
+        void (async () => {
+          const parsedCurrent = state.sessionInfo;
+          if (!parsedCurrent.agentId) {
+            chatLog.addSystem('Cannot switch agent: current session is not an agent session.');
+            tui.requestRender();
+            return;
+          }
+          if (state.activeRunId) {
+            chatLog.addSystem('Cannot switch agent while a run is active. Abort first.');
+            tui.requestRender();
+            return;
+          }
+          if (!isValidAgentId(targetRaw)) {
+            chatLog.addSystem(`Invalid agent id: ${targetRaw}`);
+            tui.requestRender();
+            return;
+          }
+          const targetAgentId = normalizeAgentId(targetRaw);
+          const agents = await Promise.resolve(deps.listAgents?.() ?? []);
+          if (!agents.some((agent) => agent.enabled !== false && agent.id === targetAgentId)) {
+            chatLog.addSystem(`Unknown agent: ${targetAgentId}`);
+            tui.requestRender();
+            return;
+          }
+          const targetConversationId = randomUUID();
+          if (targetAgentId === state.sessionInfo.agentId) {
+            chatLog.addSystem(`Already using agent: ${targetAgentId}`);
+            tui.requestRender();
+            return;
+          }
+          if (!deps.switchAgentSession) {
+            chatLog.addSystem('Agent switching is not available in this mode.');
+            tui.requestRender();
+            return;
+          }
+          await deps.switchAgentSession(targetConversationId, targetAgentId);
+          chatLog.addSystem(`Switched to agent: ${targetAgentId}\nSession: ${targetConversationId}`);
+          tui.requestRender();
+        })().catch((err: unknown) => {
+          const errorMessage = err instanceof Error ? err.message : String(err);
+          chatLog.addSystem(`Agent switch failed: ${errorMessage}`);
+          tui.requestRender();
+        });
+        return;
+      }
+      case 'tui-default-agent': {
+        const targetRaw = commandArgs.trim();
+        if (!targetRaw) {
+          void Promise.resolve(deps.listAgents?.() ?? [])
+            .then((agents) => {
+              chatLog.addSystem([
+                'Usage: /tui-default-agent <agent-id>',
+                'This changes new TUI sessions only; the current session is unchanged.',
+                '',
+                formatAgentsList(agents, state.sessionInfo?.agentId),
+              ].join('\n'));
+              tui.requestRender();
+            })
+            .catch((err: unknown) => {
+              const errorMessage = err instanceof Error ? err.message : String(err);
+              chatLog.addSystem(`TUI default agent help failed: ${errorMessage}`);
+              tui.requestRender();
+            });
+          return;
+        }
+        void (async () => {
+          if (!isValidAgentId(targetRaw)) {
+            chatLog.addSystem(`Invalid agent id: ${targetRaw}`);
+            tui.requestRender();
+            return;
+          }
+          if (!deps.setTuiDefaultAgent) {
+            chatLog.addSystem('TUI default agent updates are not available in this mode.');
+            tui.requestRender();
+            return;
+          }
+          const result = await deps.setTuiDefaultAgent(normalizeAgentId(targetRaw));
+          chatLog.addSystem(
+            `TUI default agent set to ${result.agentId}. New TUI sessions will use it.`,
+          );
+          tui.requestRender();
+        })().catch((err: unknown) => {
+          const errorMessage = err instanceof Error ? err.message : String(err);
+          chatLog.addSystem(`TUI default agent update failed: ${errorMessage}`);
+          tui.requestRender();
+        });
+        return;
+      }
+      case 'usage':
+        void Promise.resolve(deps.getSessionStats?.())
+          .catch(() => undefined)
+          .then((stats) => {
+            chatLog.addSystem(formatTuiUsageInfo(state, stats));
+            tui.requestRender();
+          }).catch(reportCommandError);
+        return;
+      case 'context':
+        chatLog.addSystem(formatTuiContextInfo(state));
+        tui.requestRender();
+        return;
+      case 'config':
+        chatLog.addSystem(formatTuiConfigInfo(state));
+        tui.requestRender();
+        return;
+      case 'trust':
+        if (!isLocalMode) {
+          chatLog.addSystem('Workspace trust is managed on the connected Gateway.');
+          tui.requestRender();
+          return;
+        }
+        if (uiOverlays?.openProjectTrust) {
+          uiOverlays.openProjectTrust();
+          return;
+        }
+        chatLog.addSystem(
+          formatTuiTrustInfo(loadConfig(), {
+            configPath: resolveConfigPath(),
+            provenance: provenanceTracker.getAll(),
+            cwd: deps.projectTrust?.cwd,
+            hasProjectResources: deps.projectTrust?.hasProjectResources(),
+            projectTrustStorePath: deps.projectTrust?.getStorePath(),
+            projectTrustEntry: deps.projectTrust?.getEntry(),
+            projectTrustSessionDecision: deps.projectTrust?.getSessionDecision(),
+          }),
+        );
+        tui.requestRender();
+        return;
+      case 'export':
+        if (!deps.exportSession) {
+          chatLog.addSystem('Export is not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        void Promise.resolve(deps.exportSession(parseTuiExportRequest(commandArgs))).then(() => {
+          tui.requestRender();
+        }).catch(reportCommandError);
+        return;
+      case 'import':
+        if (!deps.importSession) {
+          chatLog.addSystem('Import is not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        void Promise.resolve(deps.importSession(parseTuiImportRequest(commandArgs))).then(() => {
+          tui.requestRender();
+        }).catch(reportCommandError);
+        return;
+      case 'share': {
+        if (!deps.createShare) {
+          chatLog.addSystem('Share is not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        const request = parseTuiShareRequest(commandArgs);
+        if (!request) {
+          chatLog.addSystem(
+            [
+              'Usage: /share <workspace-path> [friend|colleague|public] [--site|--zip|--file]',
+              'Optional: --title "Title" --description "Description"',
+            ].join('\n'),
+          );
+          tui.requestRender();
+          return;
+        }
+        void Promise.resolve(deps.createShare(request)).then(() => {
+          tui.requestRender();
+        }).catch(reportCommandError);
+        return;
+      }
+      case 'side': {
+        const question = commandArgs.trim();
+        if (!deps.runSideQuery) {
+          chatLog.addSystem('/side is not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        void Promise.resolve(deps.runSideQuery(question)).then(() => {
+          tui.requestRender();
+        }).catch(reportCommandError);
+        return;
+      }
+      case 'model': {
+        const ref = commandArgs.trim();
+        if (ref === 'list') {
+          void Promise.resolve(deps.listModels?.() ?? []).then(models => {
+            if (state.currentConversationId === conversationId) { chatLog.addSystem(formatTuiModelsInfo(models)); tui.requestRender(); }
+          }).catch(reportCommandError);
+        } else if (ref.includes('/')) {
+          if (!deps.switchModel) { chatLog.addSystem('Model switching is not available in this mode.'); tui.requestRender(); return; }
+          void Promise.resolve(deps.switchModel(ref)).then(() => tui.requestRender()).catch(reportCommandError);
+        } else if (uiOverlays) uiOverlays.openModelPicker(ref || undefined);
+        else { chatLog.addSystem('Use /model list or /model <provider/model>.'); tui.requestRender(); }
+        return;
+      }
+      case 'list':
+        void Promise.resolve(deps.listSessions?.() ?? []).then((sessions) => {
+          chatLog.addSystem(
+            formatTuiSessionListInfo(sessions, { currentConversationId: state.currentConversationId }),
+          );
+          tui.requestRender();
+        }).catch(reportCommandError);
+        return;
+      case 'tree':
+        if (uiOverlays) {
+          uiOverlays.openTranscriptTree();
+          return;
+        }
+        if (deps.loadTranscriptTree) {
+          void Promise.resolve(deps.loadTranscriptTree()).then((entries) => {
+            chatLog.addSystem(formatTuiTranscriptTreeInfo(entries));
+            tui.requestRender();
+          }).catch(reportCommandError);
+          return;
+        }
+        chatLog.addSystem('Transcript tree is unavailable in this mode. Use /resume to open another conversation.');
+        tui.requestRender();
+        return;
+      case 'timeline':
+        void runTimelineCommand(commandArgs, deps).catch((err: unknown) => {
+          const errorMessage = err instanceof Error ? err.message : String(err);
+          chatLog.addSystem(`Timeline failed: ${errorMessage}`);
+          tui.requestRender();
+        });
+        return;
+      case 'login':
+        if (!isLocalMode) {
+          chatLog.addSystem('Manage provider credentials on the connected Gateway. /login does not change remote credentials.');
+          tui.requestRender();
+          return;
+        }
+        if (deps.runLogin && (!commandArgs.trim() || providerSupportsOAuth(commandArgs.trim()))) {
+          void Promise.resolve(deps.runLogin(commandArgs.trim() || undefined))
+            .catch((err) => {
+              const errorMessage = err instanceof Error ? err.message : String(err);
+              chatLog.addSystem(`Login failed: ${errorMessage}`);
+            })
+            .finally(() => tui.requestRender());
+          return;
+        }
+        chatLog.addSystem(formatTuiLoginInfo(commandArgs));
+        tui.requestRender();
+        return;
+      case 'logout': {
+        if (!isLocalMode) {
+          chatLog.addSystem('Manage provider credentials on the connected Gateway. /logout does not change remote credentials.');
+          tui.requestRender();
+          return;
+        }
+        const provider = commandArgs.trim();
+        const authProfiles = deps.authProfiles ?? defaultAuthProfiles();
+        void (async () => {
+          try {
+            if (!provider) {
+              const profiles = await authProfiles.listAll();
+              chatLog.addSystem(
+                formatTuiStoredAuthProfilesInfo(profiles, { authStorePath: authProfiles.getStorePath() }),
+              );
+              tui.requestRender();
+              return;
+            }
+
+            const profiles = await authProfiles.listProvider(provider);
+            if (profiles.length === 0) {
+              chatLog.addSystem(
+                [
+                  `No stored auth profiles found for provider: ${provider}`,
+                  'Environment variables and config credentials are unchanged.',
+                ].join('\n'),
+              );
+              tui.requestRender();
+              return;
+            }
+
+            let removed = 0;
+            for (const profile of profiles) {
+              if (await authProfiles.remove(profile.profileId)) {
+                removed += 1;
+              }
+            }
+            chatLog.addSystem(
+              [
+                `Logged out from ${provider}: removed ${removed} stored auth profile${removed === 1 ? '' : 's'}.`,
+                'Environment variables and config credentials are unchanged.',
+              ].join('\n'),
+            );
+          } catch (err) {
+            const errorMessage = err instanceof Error ? err.message : String(err);
+            chatLog.addSystem(`Logout failed: ${errorMessage}`);
+          }
+          tui.requestRender();
+        })();
+        return;
+      }
+      case 'exit':
+        requestExit();
+        return;
+      case 'abort':
+        void abortActive().then(() => {
+          chatLog.addSystem('Stopped.');
+        }).catch((error: unknown) => {
+          chatLog.addSystem(`Stop not confirmed: ${error instanceof Error ? error.message : String(error)}`);
+        }).finally(() => tui.requestRender());
+        return;
+      case 'recover':
+        if (!deps.recoverStream) {
+          chatLog.addSystem('Stream recovery is not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        void Promise.resolve(deps.recoverStream?.())
+          .catch((err: unknown) => {
+            const errorMessage = err instanceof Error ? err.message : String(err);
+            chatLog.addSystem(`Recover failed: ${errorMessage}`);
+          })
+          .finally(() => tui.requestRender());
+        return;
+      case 'retry':
+        if (!deps.retryLastMessage) {
+          chatLog.addSystem('Retry is not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        void Promise.resolve(deps.retryLastMessage?.())
+          .catch((err: unknown) => {
+            const errorMessage = err instanceof Error ? err.message : String(err);
+            chatLog.addSystem(`Retry failed: ${errorMessage}`);
+          })
+          .finally(() => tui.requestRender());
+        return;
+      case 'tools':
+        state.toolsExpanded = !state.toolsExpanded;
+        chatLog.setToolsExpanded(state.toolsExpanded);
+        chatLog.addSystem(`Tools: ${state.toolsExpanded ? 'expanded' : 'collapsed'}`);
+        tui.requestRender();
+        return;
+      case 'thinking':
+        state.showThinking = !state.showThinking;
+        chatLog.setShowThinking(state.showThinking);
+        chatLog.addSystem(`Thinking display: ${state.showThinking ? 'on' : 'off'}`);
+        updateFooter();
+        tui.requestRender();
+        return;
+      case 'copy':
+        if (!deps.copyLastAssistant) {
+          chatLog.addSystem('Copy is not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        void Promise.resolve(deps.copyLastAssistant?.(commandArgs || undefined)).then(() => {
+          tui.requestRender();
+        }).catch(reportCommandError);
+        return;
+      case 'rename': {
+        const name = commandArgs.trim();
+        if (!name) {
+          const currentName = state.sessionInfo.displayName?.trim();
+          chatLog.addSystem(currentName ? `Session name: ${currentName}` : 'Usage: /rename <name>');
+          tui.requestRender();
+          return;
+        }
+        if (!deps.renameCurrentSession) {
+          chatLog.addSystem('Session rename is not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        void Promise.resolve(deps.renameCurrentSession?.(name)).then(() => {
+          tui.requestRender();
+        }).catch(reportCommandError);
+        return;
+      }
+      case 'resume':
+        if (!uiOverlays) {
+          chatLog.addSystem('Session picker is not available in this mode. Use /list to show sessions.');
+          tui.requestRender();
+          return;
+        }
+        uiOverlays?.openSessionPicker();
+        return;
+      case 'scoped-models':
+        if (!uiOverlays) {
+          chatLog.addSystem('Scoped model picker is not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        uiOverlays?.openScopedModels();
+        return;
+      case 'think': {
+        const level = normalizeThinkLevel(commandArgs);
+        if (!commandArgs.trim()) {
+          if (!uiOverlays) {
+            const current = state.sessionInfo.thinkingLevel?.trim();
+            chatLog.addSystem(
+              current ? `Thinking level: ${current}` : 'Usage: /think <off|low|medium|high>',
+            );
+            tui.requestRender();
+            return;
+          }
+          uiOverlays?.openThinkingSelector();
+          return;
+        }
+        if (!level) {
+          chatLog.addSystem(`Invalid thinking level: ${commandArgs}`);
+          tui.requestRender();
+          return;
+        }
+        if (!deps.setThinkingLevel) {
+          chatLog.addSystem('Thinking level changes are not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        void Promise.resolve(deps.setThinkingLevel?.(level)).then(() => {
+          tui.requestRender();
+        }).catch(reportCommandError);
+        return;
+      }
+      case 'reasoning': {
+        const level = normalizeReasoningLevel(commandArgs);
+        if (!commandArgs.trim()) {
+          const current = state.sessionInfo.reasoningLevel?.trim();
+          chatLog.addSystem(
+            current
+              ? `Reasoning visibility: ${current}`
+              : 'Usage: /reasoning <off|on|stream>',
+          );
+          tui.requestRender();
+          return;
+        }
+        if (!level) {
+          chatLog.addSystem(`Invalid reasoning visibility: ${commandArgs}`);
+          tui.requestRender();
+          return;
+        }
+        if (!deps.setReasoningLevel) {
+          chatLog.addSystem('Reasoning visibility changes are not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        void Promise.resolve(deps.setReasoningLevel?.(level)).then(() => {
+          tui.requestRender();
+        }).catch(reportCommandError);
+        return;
+      }
+      case 'verbose': {
+        const raw = commandArgs.trim();
+        const level = raw ? normalizeVerboseLevel(raw) : nextVerboseLevel(state.sessionInfo.verboseLevel);
+        if (!level) {
+          chatLog.addSystem(`Invalid verbose level: ${commandArgs}`);
+          tui.requestRender();
+          return;
+        }
+        if (!deps.setVerboseLevel) {
+          chatLog.addSystem('Verbose mode changes are not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        void Promise.resolve(deps.setVerboseLevel?.(level)).then(() => {
+          tui.requestRender();
+        }).catch(reportCommandError);
+        return;
+      }
+      case 'settings':
+        if (!uiOverlays) {
+          chatLog.addSystem('Settings are not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        uiOverlays?.openSettings();
+        return;
+      case 'reload':
+        if (!uiOverlays) {
+          chatLog.addSystem('Reload is not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        void Promise.resolve(uiOverlays?.reloadKeybindings())
+          .then(() => {
+            chatLog.addSystem('Reloaded keybindings, TUI settings, theme, and extension UI.');
+            tui.requestRender();
+          })
+          .catch((err: unknown) => {
+            const errorMessage = err instanceof Error ? err.message : String(err);
+            chatLog.addSystem(`Reload failed: ${errorMessage}`);
+            tui.requestRender();
+          });
+        return;
+      case 'compact':
+        if (!deps.runCompaction) {
+          chatLog.addSystem('Compaction is not available in this mode.');
+          tui.requestRender();
+          return;
+        }
+        void deps.runCompaction?.(commandArgs.trim() || undefined);
+        return;
+      case 'review':
+        if (!commandArgs.trim()) {
+          if (uiOverlays?.openReviewLauncher) {
+            uiOverlays.openReviewLauncher();
+          } else {
+            chatLog.addSystem('Usage: /review --uncommitted | /review --base <branch> | /review --commit <sha> | /review --custom <instructions>');
+            tui.requestRender();
+          }
+          return;
+        }
+        sendMessage(input);
+        return;
+      default:
+        break;
+    }
+
+    switch (normalizedCommand) {
+      case 'clear':
+      case 'new': {
+        void (async () => {
+          try {
+            await abortActive();
+            if (normalizedCommand === 'clear') chatLog.clearAll();
+            if (deps.newSession) {
+              await deps.newSession();
+              chatLog.addSystem(`new session: ${state.currentConversationId}`);
+            } else if (setSession) {
+              await setSession(randomUUID());
+              chatLog.addSystem(`new session: ${state.currentConversationId}`);
+            } else {
+              chatLog.clearAll();
+              chatLog.addSystem('New session requires gateway or local session support.');
+            }
+            tui.requestRender();
+          } catch (err) {
+            const errorMessage = err instanceof Error ? err.message : String(err);
+            chatLog.addSystem(`new session failed: ${errorMessage}`);
+            tui.requestRender();
+          }
+        })();
+        return;
+      }
+      case 'fork': {
+        if (!commandArgs.trim() && uiOverlays) {
+          uiOverlays.openUserMessageFork();
+          return;
+        }
+        void Promise.resolve(deps.forkSession?.(commandArgs.trim() || undefined)).then(() => {
+          tui.requestRender();
+        }).catch(reportCommandError);
+        return;
+      }
+      case 'reset':
+        void runReset().catch((error: unknown) => {
+          chatLog.addSystem(`Reset failed: ${error instanceof Error ? error.message : String(error)}`);
+          tui.requestRender();
+        });
+        return;
+      default:
+        break;
+    }
+
+    const extensionCmd = extensionSlashCommands.find((c) => c.name === normalizedCommand);
+    if (extensionCmd) {
+      void Promise.resolve(
+        extensionCmd.handler(commandArgs, extensionCmd.getContext?.()),
+      ).then(() => {
+        tui.requestRender();
+      }).catch(reportCommandError);
+      return;
+    }
+
+    if (skillSlashCommands.some(({ name }) => name.toLowerCase() === normalizedCommand)) {
+      sendMessage(input);
+      return;
+    }
+    return false;
+  };
+}

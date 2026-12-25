@@ -1,0 +1,60 @@
+diff --git a/dist/core/mcp-config-schema.d.ts b/dist/core/mcp-config-schema.d.ts
+index 0000000..1111111 100644
+--- a/dist/core/mcp-config-schema.d.ts
++++ b/dist/core/mcp-config-schema.d.ts
+@@ -27,6 +27,8 @@ declare const mcpOAuthJson: Schema<{
+     clientId?: string | undefined;
+     callbackPort?: number | undefined;
+     callbackUrl?: string | undefined;
++    /** Trusted host relay URI; the native listener remains loopback. */
++    callbackRelayUrl?: string | undefined;
+     scope?: string | undefined;
+     authServerMetadataUrl?: string | undefined;
+     clientSecret?: string | undefined;
+@@ -60,6 +62,8 @@ declare const mcpHttpServerJson: Schema<{
+         clientId?: string | undefined;
+         callbackPort?: number | undefined;
+         callbackUrl?: string | undefined;
++        /** Trusted host relay URI; the native listener remains loopback. */
++        callbackRelayUrl?: string | undefined;
+         scope?: string | undefined;
+         authServerMetadataUrl?: string | undefined;
+         clientSecret?: string | undefined;
+diff --git a/dist/extensions/mcp/oauth.d.ts b/dist/extensions/mcp/oauth.d.ts
+index 0000000..1111111 100644
+--- a/dist/extensions/mcp/oauth.d.ts
++++ b/dist/extensions/mcp/oauth.d.ts
+@@ -56,7 +56,7 @@ export interface McpSignInPrompt {
+ export declare function signInMcpServer(options: {
+     serverUrl: string;
+     store: McpOAuthServerStore;
+-    settings: McpOAuthSettings;
++    settings: McpOAuthSettings & { callbackRelayUrl?: string };
+     challenge?: OAuthChallenge;
+     prompt: McpSignInPrompt;
+     signal?: AbortSignal;
+diff --git a/dist/extensions/mcp/oauth.js b/dist/extensions/mcp/oauth.js
+index 0000000..1111111 100644
+--- a/dist/extensions/mcp/oauth.js
++++ b/dist/extensions/mcp/oauth.js
+@@ -168,7 +168,7 @@ export async function signInMcpServer(options) {
+         renderPage: renderCallbackPage,
+     });
+     try {
+-        const signIn = { serverUrl, store, settings, redirectUrl, challenge, signal, ...PI_CLIENT };
++        const signIn = { serverUrl, store, settings, redirectUrl: settings.callbackRelayUrl ?? redirectUrl, challenge, signal, ...PI_CLIENT };
+         const authorization = await startMcpSignIn(signIn);
+         if (authorization.kind === "authorized")
+             return;
+diff --git a/dist/extensions/mcp/runtime.js b/dist/extensions/mcp/runtime.js
+index 0000000..1111111 100644
+--- a/dist/extensions/mcp/runtime.js
++++ b/dist/extensions/mcp/runtime.js
+@@ -170,6 +170,7 @@ export class McpServerConnection {
+                 : resolveConfigValueOrThrow(oauth.clientSecret, `MCP server "${this.entry.name}" oauth.clientSecret`),
+             callbackPort: oauth.callbackPort,
+             callbackUrl: oauth.callbackUrl,
++            callbackRelayUrl: oauth.callbackRelayUrl,
+             scope: oauth.scope,
+             clientName: oauth.clientName,
+             clientRegistration: oauth.clientRegistration,

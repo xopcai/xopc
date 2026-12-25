@@ -1,0 +1,68 @@
+import type { AssistantMessage } from '@earendil-works/pi-ai';
+import type { Config } from '../../config/schema.js';
+import { extractTextContent } from '../context/workspace.js';
+import type { ToolModelConfig } from './tool-model-config.js';
+
+export type ImageModelConfig = ToolModelConfig;
+
+export function decodeDataUrl(dataUrl: string): {
+  buffer: Buffer;
+  mimeType: string;
+  kind: 'image';
+} {
+  const trimmed = dataUrl.trim();
+  const match = /^data:([^;,]+);base64,([a-z0-9+/=\r\n]+)$/i.exec(trimmed);
+  if (!match) {
+    throw new Error('Invalid data URL (expected base64 data: URL).');
+  }
+  const mimeType = (match[1] ?? '').trim().toLowerCase();
+  if (!mimeType.startsWith('image/')) {
+    throw new Error(`Unsupported data URL type: ${mimeType || 'unknown'}`);
+  }
+  const b64 = (match[2] ?? '').trim();
+  const buffer = Buffer.from(b64, 'base64');
+  if (buffer.length === 0) {
+    throw new Error('Invalid data URL: empty payload.');
+  }
+  return { buffer, mimeType, kind: 'image' };
+}
+
+export function coerceImageAssistantText(params: {
+  message: AssistantMessage;
+  provider: string;
+  model: string;
+}): string {
+  const stop = params.message.stopReason;
+  const errorMessage = params.message.errorMessage?.trim();
+  if (stop === 'error' || stop === 'aborted') {
+    throw new Error(
+      errorMessage
+        ? `Image model failed (${params.provider}/${params.model}): ${errorMessage}`
+        : `Image model failed (${params.provider}/${params.model})`,
+    );
+  }
+  if (errorMessage) {
+    throw new Error(`Image model failed (${params.provider}/${params.model}): ${errorMessage}`);
+  }
+  const text = extractTextContent(
+    params.message.content as Array<{ type: string; text?: string }>,
+  );
+  if (text.trim()) {
+    return text.trim();
+  }
+  throw new Error(`Image model returned no text (${params.provider}/${params.model}).`);
+}
+
+export function applyImageGenerationModelConfigDefaults(
+  cfg: Config | undefined,
+  imageGenerationModelConfig: ToolModelConfig,
+): Config | undefined {
+  if (!cfg) {
+    return undefined;
+  }
+  const primary = imageGenerationModelConfig.primary?.trim();
+  if (!primary) {
+    return cfg;
+  }
+  return cfg;
+}

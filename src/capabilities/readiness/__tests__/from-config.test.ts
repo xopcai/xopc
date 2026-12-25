@@ -1,0 +1,51 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { initializeTestAgentCatalog } from '../../../agent-catalog/test-support.js';
+import { ConfigSchema } from '../../../config/schema.js';
+import type { ModelCatalogSnapshot } from '../../../providers/model-catalog-store.js';
+import { closeXopcDatabase } from '../../../storage/sqlite/index.js';
+import { buildCapabilityPlansForConfig } from '../from-config.js';
+
+beforeAll(() => initializeTestAgentCatalog());
+afterAll(() => closeXopcDatabase());
+
+function catalog(): ModelCatalogSnapshot {
+  return {
+    sources: {
+      'xopc-cloud': {
+        providerId: 'xopc-cloud', baseUrl: 'https://router.test/v1', api: 'openai-completions',
+        etag: 'v2', recommendedModel: 'chat', recommended: { vision: 'vision' }, lastSuccessAt: Date.now(),
+        models: [
+          { id: 'a-vision-preview', name: 'Vision preview', availability: 'available', kind: 'language', input: ['text', 'image'], output: ['text'], operations: ['chat.completions'], reasoning: false, contextWindow: 128_000, maxOutputTokens: 8_192, stability: 'preview', priority: 1 },
+          { id: 'vision', name: 'Vision', availability: 'available', kind: 'language', input: ['text', 'image'], output: ['text'], operations: ['chat.completions'], reasoning: false, contextWindow: 128_000, maxOutputTokens: 8_192 },
+          { id: 'image', name: 'Image', availability: 'available', kind: 'image', input: ['text'], output: ['image'], operations: ['images.generate'], reasoning: false, contextWindow: 128_000, maxOutputTokens: null },
+          { id: 'stt', name: 'STT', availability: 'available', kind: 'stt', input: ['audio'], output: ['text'], operations: ['audio.transcription'], reasoning: false, contextWindow: 128_000, maxOutputTokens: null },
+          { id: 'tts', name: 'TTS', availability: 'available', kind: 'tts', input: ['text'], output: ['audio'], operations: ['audio.speech'], reasoning: false, contextWindow: 128_000, maxOutputTokens: null, tts: { maxCharacters: 1_000, languages: ['zh'], outputFormats: ['mp3'], streaming: false, speed: false, pitch: false, instructions: false, defaultVoice: 'coral' } },
+        ],
+      },
+    },
+  };
+}
+
+describe('buildCapabilityPlansForConfig', () => {
+  it('makes every cloud capability ready without persisted modality config', () => {
+    const config = ConfigSchema.parse({});
+    const plans = buildCapabilityPlansForConfig(config, {
+      catalog: catalog(), providerReady: (provider) => provider === 'xopc-cloud' || provider === 'edge',
+    });
+
+    expect(plans.vision.primary).toMatchObject({ provider: 'xopc-cloud', model: 'vision' });
+    expect(plans['image-generation'].primary).toMatchObject({ provider: 'xopc-cloud', model: 'image' });
+    expect(plans.stt.status).toBe('disabled');
+    expect(plans.tts.primary).toMatchObject({ provider: 'xopc-cloud', model: 'tts', metadata: { defaultVoice: 'coral' } });
+  });
+
+  it('rejects cloud candidates when OAuth is not ready but retains Edge TTS', () => {
+    const plans = buildCapabilityPlansForConfig(ConfigSchema.parse({}), {
+      catalog: catalog(), providerReady: (provider) => provider === 'edge',
+    });
+    expect(plans.vision.status).toBe('unavailable');
+    expect(plans.vision.rejected[0]?.reasons).toContain('oauth_not_connected');
+    expect(plans.tts.primary).toMatchObject({ provider: 'edge', source: 'credentialless-fallback' });
+  });
+});

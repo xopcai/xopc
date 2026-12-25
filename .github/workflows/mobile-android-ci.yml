@@ -1,0 +1,69 @@
+name: Mobile Android CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - "apps/mobile-android/**"
+      - "scripts/apps/mobile-native/**"
+      - "native/xopc-link/**"
+      - "package.json"
+      - "packages/markdown-math/**"
+      - "packages/chart-spec/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/mobile-android-ci.yml"
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "apps/mobile-android/**"
+      - "scripts/apps/mobile-native/**"
+      - "native/xopc-link/**"
+      - "package.json"
+      - "packages/markdown-math/**"
+      - "packages/chart-spec/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/mobile-android-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-android-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;27.1.12297006"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/xopc-link
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Test and build native Android
+        working-directory: apps/mobile-android
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBeta
+      - uses: actions/upload-artifact@v7
+        with:
+          name: xopc-native-android-beta-ci
+          path: apps/mobile-android/app/build/outputs/apk/beta/app-beta.apk
+          if-no-files-found: error
+          retention-days: 7

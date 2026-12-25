@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="push_title">Notifications</string>
+    <string name="push_on">On</string>
+    <string name="push_off">Off</string>
+    <string name="push_enable">Enable</string>
+    <string name="push_disable">Disable</string>
+    <string name="push_permission">Allow notifications in system settings.</string>
+    <string name="push_unconfigured">Push notifications are unavailable in this build.</string>
+    <string name="push_registration_failed">Check the Gateway connection and XOPC Cloud push authorization, then try again.</string>
+    <string name="push_setting_title">Push notifications</string>
+    <string name="push_description">Receive chat, task and automation alerts.</string>
+    <string name="push_system_settings">Open system settings</string>
+    <string name="push_retry">Retry</string>
+    <string name="push_cloud_auth_required">Reauthorize XOPC Cloud on your Gateway.</string>
+    <string name="push_cloud_unavailable">XOPC Cloud push is temporarily unavailable.</string>
+    <string name="push_gateway_unreachable">Could not reach your Gateway. Check that it is online.</string>
+    <string name="push_token_unavailable">Could not get a push token from Firebase.</string>
+    <string name="keepalive_channel_name">Active assistant connection</string>
+    <string name="keepalive_notification_title">xopc is running in the background</string>
+    <string name="keepalive_notification_text">Keeping your assistant connection active</string>
+    <string name="push_browser_takeover_channel_name">Browser takeover alerts</string>
+</resources>

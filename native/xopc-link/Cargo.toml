@@ -1,0 +1,28 @@
+[workspace]
+members = [
+    "crates/xopc-link-core",
+    "crates/xopc-link-daemon",
+    "crates/xopc-link-bench",
+    "crates/xopc-link-mobile-ffi",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive", "env"] }
+data-encoding = "2.9"
+hex = "0.4"
+iroh = "1.6.0"
+rand = "0.9"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+subtle = "2.6"
+tokio = { version = "1.48", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2.5"

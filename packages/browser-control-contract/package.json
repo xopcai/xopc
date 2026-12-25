@@ -1,0 +1,13 @@
+{
+  "name": "@xopcai/browser-control-contract",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./remote": "./src/remote.ts",
+    "./embedded": "./src/embedded.ts",
+    "./managed-live": "./src/managed-live.ts",
+    "./agent-overlay": "./src/agent-overlay.ts"
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "name": "@xopcai/xopc-extension-telegram",
+  "version": "0.0.601",
+  "private": true,
+  "description": "Bundled Telegram channel sources (compiled with core into dist/extensions/; not published to npm).",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./*": "./dist/*"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@inquirer/prompts": "^8.4.2",
+    "abort-controller": "^3.0.0",
+    "grammy": "^1.46.0",
+    "undici": "^8.10.2",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@grammyjs/types": "5.0.0",
+    "typescript": "^6.0.3"
+  },
+  "peerDependencies": {
+    "@xopcai/xopc": "workspace:*"
+  },
+  "xopc": {
+    "bundledChannel": {
+      "export": "telegramPlugin",
+      "order": 10
+    }
+  },
+  "keywords": [
+    "xopc",
+    "xopc-extension",
+    "telegram"
+  ],
+  "license": "MIT"
+}

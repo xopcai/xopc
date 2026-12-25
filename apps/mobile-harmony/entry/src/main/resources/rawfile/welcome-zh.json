@@ -1,0 +1,48 @@
+{
+  "copy": {
+    "headline": "今天想推进什么？",
+    "acceptSuggestionHint": "点击填入",
+    "recommendations": {
+      "projectBlocked": {
+        "title": "解除当前阻塞：{{blockedReason}}",
+        "prompt": "项目「{{projectName}}」当前被“{{blockedReason}}”阻塞。请先核对相关上下文，给出解除阻塞的最小可执行方案并开始推进。",
+        "reason": "{{projectName}} 项目 · 当前阻塞"
+      },
+      "projectFailure": {
+        "title": "解决最近的失败：{{recentFailure}}",
+        "prompt": "项目「{{projectName}}」最近出现失败：“{{recentFailure}}”。请定位原因，提出最小修复方案，并说明如何验证。",
+        "reason": "{{projectName}} 项目 · 最近一次失败"
+      },
+      "projectNextAction": {
+        "title": "继续推进：{{nextAction}}",
+        "prompt": "继续推进项目「{{projectName}}」已经明确的下一步：“{{nextAction}}”。请先核对当前状态，然后直接执行。",
+        "reason": "{{projectName}} 项目 · 已明确下一步"
+      },
+      "taskAttention": {
+        "title": "处理待确认事项：{{attentionSummary}}",
+        "prompt": "任务「{{taskTitle}}」当前需要处理：“{{attentionSummary}}”。请先说明需要我决定或补充什么，再继续推进。",
+        "reason": "{{taskTitle}} · 等待你的决定"
+      },
+      "taskFailure": {
+        "title": "恢复失败的任务：{{recentFailure}}",
+        "prompt": "任务「{{taskTitle}}」最近失败：“{{recentFailure}}”。请分析原因，修复可恢复的问题，并给出重试前的验证结果。",
+        "reason": "{{taskTitle}} · 最近一次失败"
+      },
+      "taskReview": {
+        "title": "审查结果并补齐缺口",
+        "prompt": "请按任务「{{taskTitle}}」的验收标准核对当前结果，列出通过项、缺口和证据，再给出是否可以完成的结论。",
+        "reason": "{{taskTitle}} · 待验收"
+      },
+      "taskClosed": {
+        "title": "总结结果和遗留工作",
+        "prompt": "总结任务「{{taskTitle}}」的完成结果、验证证据和遗留工作，并判断是否需要创建后续任务。",
+        "reason": "{{taskTitle}} · 已完成"
+      },
+      "taskNextAction": {
+        "title": "继续下一步：{{nextAction}}",
+        "prompt": "继续任务「{{taskTitle}}」已经明确的下一步：“{{nextAction}}”。请核对任务约束后直接推进。",
+        "reason": "{{taskTitle}} · 已明确下一步"
+      }
+    }
+  }
+}
