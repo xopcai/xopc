@@ -76,11 +76,22 @@ export async function startInteractiveChat(
       return;
     }
 
+    if (!trimmed) {
+      rl.prompt();
+      return;
+    }
+
     rl.pause();
-    const response = await renderStreamToTerminal(agent, input, conversationId);
-    if (response.trim()) recordCompletedConversationTurn();
-    rl.resume();
-    rl.prompt();
+    try {
+      const response = await renderStreamToTerminal(agent, input, conversationId);
+      if (response.trim()) recordCompletedConversationTurn();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`\n❌ Error: ${msg}`);
+    } finally {
+      rl.resume();
+      rl.prompt();
+    }
   });
 
   rl.on('close', () => {
