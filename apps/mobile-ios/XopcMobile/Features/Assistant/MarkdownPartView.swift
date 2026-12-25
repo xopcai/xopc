@@ -564,16 +564,16 @@ private enum MarkdownCodeSyntax {
         if trimmed.contains("import SwiftUI") || trimmed.contains("func ") && trimmed.contains("->") {
             return "Swift"
         }
-        if trimmed.contains("fun ") && (trimmed.contains("val ") || trimmed.contains("@Composable")) {
+        if trimmed.contains("fun "), trimmed.contains("val ") || trimmed.contains("@Composable") {
             return "Kotlin"
         }
-        if trimmed.contains("def ") && trimmed.contains(":") {
+        if trimmed.contains("def "), trimmed.contains(":") {
             return "Python"
         }
         if trimmed.contains("const ") || trimmed.contains("function ") || trimmed.contains("interface ") {
             return "TypeScript"
         }
-        if trimmed.uppercased().contains("SELECT ") && trimmed.uppercased().contains(" FROM ") {
+        if trimmed.uppercased().contains("SELECT "), trimmed.uppercased().contains(" FROM ") {
             return "SQL"
         }
         if trimmed.hasPrefix("#!/") || trimmed.hasPrefix("$ ") || trimmed.hasPrefix("git ") || trimmed.hasPrefix("pnpm ") {
