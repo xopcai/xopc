@@ -340,20 +340,28 @@ private struct ChatGalleryImagePage: View {
         }
         .task(id: prefetch) {
             if prefetch {
-                if image == nil { await load() }
+                if image == nil {
+                    await load()
+                }
             } else {
                 image = nil
             }
         }
         .onChange(of: active) { _, nowActive in
             zoom = 1; imageOffset = .zero; pinchStartZoom = nil; dragStartOffset = nil
-            if nowActive { activeImage = image }
+            if nowActive {
+                activeImage = image
+            }
         }
         .onChange(of: requestedZoom) { _, next in
-            if active, next != zoom { changeZoom(next) }
+            if active, next != zoom {
+                changeZoom(next)
+            }
         }
         .onChange(of: zoom) { _, next in
-            if active { requestedZoom = next }
+            if active {
+                requestedZoom = next
+            }
         }
     }
 
@@ -373,7 +381,9 @@ private struct ChatGalleryImagePage: View {
                     handleDoubleTap(at: location, image: image, viewport: size)
                 }
                 .onChange(of: isPinching) { _, activePinch in
-                    if !activePinch { pinchStartZoom = nil; dragStartOffset = nil }
+                    if !activePinch {
+                        pinchStartZoom = nil; dragStartOffset = nil
+                    }
                 }
                 .accessibilityLabel(item.title)
         } else if let error {
@@ -415,7 +425,9 @@ private struct ChatGalleryImagePage: View {
         DragGesture(minimumDistance: 10)
             .onChanged { value in
                 guard !isPinching, zoom > 1 else { return }
-                if dragStartOffset == nil { dragStartOffset = imageOffset }
+                if dragStartOffset == nil {
+                    dragStartOffset = imageOffset
+                }
                 let start = dragStartOffset ?? .zero
                 imageOffset = bounded(
                     CGSize(width: start.width + value.translation.width, height: start.height + value.translation.height),
@@ -448,8 +460,12 @@ private struct ChatGalleryImagePage: View {
         let ratio = zoom.isFinite && zoom > 0 ? next / zoom : 1
         imageOffset = CGSize(width: imageOffset.width * ratio, height: imageOffset.height * ratio)
         zoom = next
-        if let image { imageOffset = bounded(imageOffset, image: image, viewport: viewportSize) }
-        if next == 1 { imageOffset = .zero }
+        if let image {
+            imageOffset = bounded(imageOffset, image: image, viewport: viewportSize)
+        }
+        if next == 1 {
+            imageOffset = .zero
+        }
     }
 
     private func bounded(_ proposed: CGSize, image: UIImage, viewport: CGSize) -> CGSize {
@@ -468,7 +484,9 @@ private struct ChatGalleryImagePage: View {
 
     @MainActor private func load() async {
         image = nil
-        if active { activeImage = nil }
+        if active {
+            activeImage = nil
+        }
         error = nil
         zoom = 1
         imageOffset = .zero
@@ -488,7 +506,9 @@ private struct ChatGalleryImagePage: View {
             guard let decoded else { throw ChatImageError.invalidResponse }
             let loaded = UIImage(cgImage: decoded)
             image = loaded
-            if active { activeImage = loaded }
+            if active {
+                activeImage = loaded
+            }
         } catch is CancellationError {
         } catch {
             self.error = AppLocalization.resolve("请检查网络后重试")
