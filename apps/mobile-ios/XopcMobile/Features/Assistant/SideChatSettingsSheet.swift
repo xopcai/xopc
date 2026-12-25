@@ -288,7 +288,7 @@ private extension SideChatSettingsSheet {
                     .foregroundStyle(mobileTheme.secondary)
             }
             if !currentParentItems.isEmpty {
-                groupSection(title: isZh ? "当前对话" : "Current conversation", items: currentParentItems, isCurrentParent: true)
+                groupSection(title: isZh ? "当前对话" : "Current chat", items: currentParentItems, isCurrentParent: true)
             }
             if !otherParentItems.isEmpty {
                 groupSection(title: isZh ? "其他对话" : "Other chats", items: otherParentItems, isCurrentParent: false)
