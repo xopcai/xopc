@@ -127,9 +127,10 @@ export function FilePreviewHeader({
     ['zoom', 'search', 'rotate', 'pageNavigation'].includes(capability),
   );
   const hasSecondaryControls = hasPreviewControls || Boolean(textView);
+  const avoidsFloatingOverlay = controller.plugin.id === 'spreadsheet' || controller.plugin.id === 'unsupported';
   const workspaceMinimal = Boolean(hideClose && hideExpand && !leading && !treeControl);
-  const minimalOverlay = workspaceMinimal && !hasSecondaryControls;
-  const minimalCompactBar = workspaceMinimal && hasSecondaryControls;
+  const minimalOverlay = workspaceMinimal && !hasSecondaryControls && !avoidsFloatingOverlay;
+  const minimalCompactBar = workspaceMinimal && (hasSecondaryControls || avoidsFloatingOverlay);
   const canEdit = controller.plugin.capabilities.includes('edit') && Boolean(edit);
 
   useEffect(() => {

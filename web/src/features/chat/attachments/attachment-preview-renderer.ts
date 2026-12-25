@@ -301,7 +301,7 @@ export async function renderExcelInContainer(
     const initialIndex = Math.max(0, names.indexOf(options?.initialSheet ?? ''));
     const tabContainer = document.createElement('div');
     tabContainer.className =
-      'z-30 flex shrink-0 gap-1 overflow-x-auto border-b border-edge bg-surface-panel px-2 pt-1 dark:border-edge';
+      'flex shrink-0 gap-1 overflow-x-auto border-b border-edge bg-surface-panel px-2 pt-1 dark:border-edge';
 
     const sheetContents: HTMLElement[] = [];
 

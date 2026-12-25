@@ -253,8 +253,9 @@ struct ChatImageSourceTests {
     }
 }
 
+@MainActor
 extension ChatImageSourceTests {
-    @MainActor @Test func thumbnailCacheExposesSynchronousImageAndAspectRatio() async throws {
+    @Test func thumbnailCacheExposesSynchronousImageAndAspectRatio() async throws {
         MarkdownImageView.clearThumbnailCache()
         defer { MarkdownImageView.clearThumbnailCache() }
 

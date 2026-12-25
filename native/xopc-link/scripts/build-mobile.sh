@@ -40,23 +40,17 @@ require_executable() {
 mkdir -p "$OUT_DIR"
 
 build_ios() {
-  echo "==> Building iOS XCFramework (arm64 device + arm64/x86_64 simulator)..."
   export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
   local targets=(aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios)
+  if [[ "${XOPC_IOS_SIMULATOR_ONLY:-0}" == 1 ]]; then
+    targets=(aarch64-apple-ios-sim)
+  fi
+  echo "==> Building iOS XCFramework (${targets[*]})..."
   local target
   rustup target add "${targets[@]}" >/dev/null
   for target in "${targets[@]}"; do
     cargo build --locked --manifest-path "$ROOT_DIR/Cargo.toml" --release -p xopc-link-mobile-ffi --target "$target"
   done
-
-  # XCFrameworks require one library per platform variant.
-  local simulator_lib="$OUT_DIR/ios-simulator/libxopc_link_mobile_ffi.a"
-  mkdir -p "$OUT_DIR/ios-simulator"
-  xcrun lipo -create \
-    "$ROOT_DIR/target/aarch64-apple-ios-sim/release/libxopc_link_mobile_ffi.a" \
-    "$ROOT_DIR/target/x86_64-apple-ios/release/libxopc_link_mobile_ffi.a" \
-    -output "$simulator_lib"
-  xcrun lipo "$simulator_lib" -verify_arch arm64 x86_64
 
   local headers_dir="$OUT_DIR/ios-headers"
   rm -rf "$headers_dir" "$OUT_DIR/XopcLinkFFI.xcframework"
@@ -69,9 +63,23 @@ module XopcLinkFFI {
 }
 MODULEMAP
 
+  local simulator_lib="$ROOT_DIR/target/aarch64-apple-ios-sim/release/libxopc_link_mobile_ffi.a"
+  local libraries
+  if [[ ${#targets[@]} -gt 1 ]]; then
+    # XCFrameworks require one library per platform variant.
+    mkdir -p "$OUT_DIR/ios-simulator"
+    xcrun lipo -create "$simulator_lib" \
+      "$ROOT_DIR/target/x86_64-apple-ios/release/libxopc_link_mobile_ffi.a" \
+      -output "$OUT_DIR/ios-simulator/libxopc_link_mobile_ffi.a"
+    simulator_lib="$OUT_DIR/ios-simulator/libxopc_link_mobile_ffi.a"
+    xcrun lipo "$simulator_lib" -verify_arch arm64 x86_64
+  fi
+  libraries=(-library "$simulator_lib" -headers "$headers_dir")
+  if [[ ${#targets[@]} -gt 1 ]]; then
+    libraries+=(-library "$ROOT_DIR/target/aarch64-apple-ios/release/libxopc_link_mobile_ffi.a" -headers "$headers_dir")
+  fi
   xcodebuild -create-xcframework \
-    -library "$ROOT_DIR/target/aarch64-apple-ios/release/libxopc_link_mobile_ffi.a" -headers "$headers_dir" \
-    -library "$simulator_lib" -headers "$headers_dir" \
+    "${libraries[@]}" \
     -output "$OUT_DIR/XopcLinkFFI.xcframework"
   echo "OK: $OUT_DIR/XopcLinkFFI.xcframework"
 }

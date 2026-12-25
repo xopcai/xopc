@@ -211,4 +211,88 @@ describe('VirtualCdpServer (Playwright connectOverCDP over tab-scoped CDP)', () 
       await fixture.cleanup();
     }
   }, 30_000);
+
+  it('isolates screencast frames to the subscribing secondary session and disables Fetch on abrupt disconnect', async () => {
+    const WebSocket = (await import('ws')).default;
+    const listeners = new Set<(event: CdpRelayEvent) => void>();
+    const sentCommands: Array<{ tabId: string; method: string }> = [];
+    const mockBackend: CdpTabBackend = {
+      async listTabs() {
+        return [{ tabId: 't1', title: 'Test', url: 'https://example.com/' }];
+      },
+      async createTab() {
+        return { tabId: 't2', title: '', url: 'about:blank' };
+      },
+      async activateTab() {},
+      async closeTab() {},
+      async sendCommand(tabId, method) {
+        sentCommands.push({ tabId, method });
+        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'f1' } } };
+        return {};
+      },
+      onEvent(listener) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+    };
+    const relay = new VirtualCdpServer(mockBackend);
+    const wsUrl = await relay.start();
+    const ws = new WebSocket(wsUrl);
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    const events: Array<{ sessionId?: string; method?: string; id?: number; result?: Record<string, unknown> }> = [];
+    const sendRpc = (payload: Record<string, unknown>) => new Promise<Record<string, unknown>>((resolve) => {
+      const id = payload.id as number;
+      const onMsg = (raw: Buffer) => {
+        const parsed = JSON.parse(String(raw)) as Record<string, unknown>;
+        if (parsed.id === id) {
+          ws.off('message', onMsg);
+          resolve(parsed);
+        }
+      };
+      ws.on('message', onMsg);
+      ws.send(JSON.stringify(payload));
+    });
+    ws.on('message', (raw) => {
+      const parsed = JSON.parse(String(raw)) as { sessionId?: string; method?: string };
+      if (parsed.method) events.push(parsed);
+    });
+
+    try {
+      await sendRpc({ id: 1, method: 'Target.setAutoAttach', params: { autoAttach: true } });
+      const attached = events.find((e) => e.method === 'Target.attachedToTarget') as
+        | { params?: { sessionId?: string; targetInfo?: { targetId?: string } } }
+        | undefined;
+      const primaryId = attached!.params!.sessionId!;
+      const targetId = attached!.params!.targetInfo!.targetId!;
+
+      const secReply = await sendRpc({ id: 2, method: 'Target.attachToTarget', params: { targetId, flatten: true } });
+      const secondaryId = (secReply.result as { sessionId: string }).sessionId;
+
+      await sendRpc({ id: 3, sessionId: primaryId, method: 'Fetch.enable', params: {} });
+      await sendRpc({ id: 4, sessionId: secondaryId, method: 'Page.startScreencast', params: { format: 'jpeg' } });
+
+      const before = events.length;
+      for (const l of listeners) {
+        l({ tabId: 't1', method: 'Page.screencastFrame', params: { data: 'abc', sessionId: 1 } });
+        l({ tabId: 't1', method: 'Network.dataReceived', params: { requestId: 'r1' } });
+        l({ tabId: 't1', method: 'Network.responseReceived', params: { requestId: 'r1' } });
+      }
+      await new Promise((r) => setTimeout(r, 30));
+
+      const emitted = events.slice(before);
+      expect(emitted.filter((e) => e.method === 'Page.screencastFrame').map((e) => e.sessionId)).toEqual([secondaryId]);
+      expect(emitted.filter((e) => e.method === 'Network.dataReceived')).toHaveLength(0);
+      expect(emitted.filter((e) => e.method === 'Network.responseReceived').map((e) => e.sessionId)).toEqual([primaryId]);
+
+      ws.close();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(sentCommands.some((c) => c.tabId === 't1' && c.method === 'Fetch.disable')).toBe(true);
+      expect(sentCommands.some((c) => c.tabId === 't1' && c.method === 'Page.stopScreencast')).toBe(true);
+    } finally {
+      await relay.close();
+    }
+  });
 });

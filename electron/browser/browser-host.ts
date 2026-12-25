@@ -22,6 +22,7 @@ import {
   EMBEDDED_BROWSER_MAX_RUN_TTL_MS,
   EMBEDDED_BROWSER_PENDING_TTL_MS,
   EMBEDDED_BROWSER_PROTOCOL_VERSION,
+  type DesktopManagedBrowserPolicy,
   type DesktopManagedBrowserReply,
   type DesktopManagedBrowserRequest,
   type EmbeddedBrowserCommand,
@@ -31,6 +32,7 @@ import {
   type SiteSessionHandoffState,
 } from '@xopcai/browser-control-contract/embedded';
 
+import { assertBrowserUrlAllowed } from '../../src/browser/url-policy.js';
 import { DesktopFillReceiver } from '../../src/browser/vault/desktop-fill.js';
 import { credentialFillScript, totpFillScript } from '../../src/browser/vault/fill-script.js';
 import { resolveStateDir } from '../../src/config/paths.js';
@@ -41,8 +43,10 @@ import { ElectronManagedCdpBridge } from './managed-cdp-host.js';
 import { ElectronManagedBrowserExecutor } from './managed-executor.js';
 import {
   buildCompatibleBrowserUserAgent,
+  createSecChUaHeaderSanitizer,
   EmbeddedBrowserProfileStore,
-  sanitizeSecChUaHeaders,
+  resolveElectronProxyConfig,
+  type EmbeddedOutboundProxyConfig,
 } from './profile-store.js';
 import { SiteSessionHandoffManager } from './site-handoff.js';
 import { fillSiteLogin, SiteLoginStore } from './site-login.js';
@@ -81,6 +85,7 @@ export interface EmbeddedTabGrantRecord {
 export interface EmbeddedBrowserHostOptions {
   userDataDir?: string;
   resolveVerifiedGatewayId?: () => string | undefined;
+  resolveOutboundProxy?: () => EmbeddedOutboundProxyConfig | undefined;
   handoffProviders?: SiteSessionHandoffProvider[];
   openExternalUrl?: (url: string) => Promise<void>;
   onGrantRevoked?: (grant: EmbeddedTabGrantRecord, reason: string) => void;
@@ -116,9 +121,47 @@ function shouldAllowControlledAuthPopup(details: Electron.HandlerDetails, safeUr
   return false;
 }
 
+type ManagedSecurityPolicy = {
+  allowedPrivateHosts: Set<string>;
+  navigationOrigin?: string;
+};
+
+function safeHttpOrigin(rawUrl: string): string | undefined {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.origin;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function isSameMainFrameCertUrl(certUrl: string, candidateUrl?: string): boolean {
+  if (!certUrl || !candidateUrl) return false;
+  if (certUrl === candidateUrl) return true;
+  try {
+    const a = new URL(certUrl);
+    const b = new URL(candidateUrl);
+    return a.origin === b.origin && a.pathname === b.pathname;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeManagedPolicy(policy?: DesktopManagedBrowserPolicy): ManagedSecurityPolicy {
+  const allowedPrivateHosts = new Set<string>();
+  for (const host of policy?.allowedPrivateHosts ?? []) {
+    const normalized = host.trim().toLowerCase();
+    if (normalized) allowedPrivateHosts.add(normalized);
+  }
+  const navigationOrigin = policy?.navigationOrigin ? safeHttpOrigin(policy.navigationOrigin) : undefined;
+  return { allowedPrivateHosts, ...(navigationOrigin ? { navigationOrigin } : {}) };
+}
+
 type Entry = {
   view: WebContentsView;
   contents: Electron.WebContents;
+  profile: Electron.Session;
   partition: string;
   state: EmbeddedBrowserState;
   requested?: string;
@@ -148,6 +191,11 @@ export class EmbeddedBrowserHost {
   private screenLocked = false;
   private downloadHandlers = new Map<Electron.Session, (event: Electron.Event, item: Electron.DownloadItem, source: Electron.WebContents) => void>();
   private headerSanitizedSessions = new Set<Electron.Session>();
+  private managedGuardSessions = new Set<Electron.Session>();
+  private appliedProxySignatures = new WeakMap<Electron.Session, string>();
+  private outboundProxyOverride?: EmbeddedOutboundProxyConfig;
+  private hasOutboundProxyOverride = false;
+  private managedWebContentsPolicies = new Map<number, ManagedSecurityPolicy>();
   private readonly managedExecutor = new ElectronManagedBrowserExecutor();
   private readonly managedCdpBridge = new ElectronManagedCdpBridge();
   private readonly vaultReceiver = new DesktopFillReceiver();
@@ -157,6 +205,7 @@ export class EmbeddedBrowserHost {
     activeTabId: string;
     tabIds: string[];
     status: 'running' | 'thinking' | 'needs_user' | 'idle';
+    policy: ManagedSecurityPolicy;
     actionLabel?: string;
     reason?: string;
   }>();
@@ -220,6 +269,99 @@ export class EmbeddedBrowserHost {
     });
     // NOTE: Normal OS window blur (switching to another desktop app while xopc stays visible)
     // intentionally does NOT pause or revoke an active embedded tab grant.
+  }
+
+  syncOutboundProxy(proxy?: EmbeddedOutboundProxyConfig): void {
+    this.outboundProxyOverride = proxy;
+    this.hasOutboundProxyOverride = true;
+    for (const profile of this.downloadHandlers.keys()) {
+      this.applyProxyToSession(profile);
+    }
+  }
+
+  private applyProxyToSession(profile: Electron.Session): void {
+    if (typeof profile.setProxy !== 'function') return;
+    const outboundProxy = this.hasOutboundProxyOverride
+      ? this.outboundProxyOverride
+      : this.options.resolveOutboundProxy?.();
+    const proxyConfig = resolveElectronProxyConfig(outboundProxy);
+    const signature = JSON.stringify(proxyConfig);
+    if (this.appliedProxySignatures.get(profile) === signature) return;
+    this.appliedProxySignatures.set(profile, signature);
+    void profile.setProxy(proxyConfig).catch(() => {});
+  }
+
+  private registerManagedWebContentsPolicy(tab: Entry, policy: ManagedSecurityPolicy): void {
+    const wc = tab.contents;
+    if (wc.isDestroyed()) return;
+    if (typeof wc.setBackgroundThrottling === 'function') {
+      wc.setBackgroundThrottling(false);
+    }
+    if (typeof wc.id === 'number') {
+      this.managedWebContentsPolicies.set(wc.id, policy);
+      this.ensureManagedRequestGuard(tab.profile);
+    }
+  }
+
+  private unregisterManagedWebContentsPolicy(tab: Entry): void {
+    const wc = tab.contents;
+    if (!wc.isDestroyed() && typeof wc.setBackgroundThrottling === 'function') {
+      wc.setBackgroundThrottling(true);
+    }
+    if (typeof wc.id === 'number') {
+      this.managedWebContentsPolicies.delete(wc.id);
+    }
+    if (this.managedWebContentsPolicies.size === 0) {
+      this.clearManagedRequestGuards();
+    }
+  }
+
+  private ensureManagedRequestGuard(profile: Electron.Session): void {
+    if (this.managedGuardSessions.has(profile) || typeof profile.webRequest?.onBeforeRequest !== 'function') {
+      return;
+    }
+    profile.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
+      const wcId = details.webContentsId;
+      if (typeof wcId !== 'number') {
+        callback({});
+        return;
+      }
+      const policy = this.managedWebContentsPolicies.get(wcId);
+      if (!policy) {
+        callback({});
+        return;
+      }
+      const rawUrl = details.url;
+      if (policy.navigationOrigin && safeHttpOrigin(rawUrl) !== policy.navigationOrigin) {
+        callback({ cancel: true });
+        return;
+      }
+      let privateHostAllowed = false;
+      if (policy.allowedPrivateHosts.size > 0) {
+        try {
+          privateHostAllowed = policy.allowedPrivateHosts.has(new URL(rawUrl).hostname.toLowerCase());
+        } catch {
+          privateHostAllowed = false;
+        }
+      }
+      try {
+        assertBrowserUrlAllowed(rawUrl, { privateHostAllowed });
+      } catch {
+        callback({ cancel: true });
+        return;
+      }
+      callback({});
+    });
+    this.managedGuardSessions.add(profile);
+  }
+
+  private clearManagedRequestGuards(): void {
+    for (const profile of this.managedGuardSessions) {
+      if (typeof profile.webRequest?.onBeforeRequest === 'function') {
+        profile.webRequest.onBeforeRequest(null);
+      }
+    }
+    this.managedGuardSessions.clear();
   }
 
   hasFocusedTab(): boolean {
@@ -346,6 +488,7 @@ export class EmbeddedBrowserHost {
     if (this.tabs.size >= 24) throw new Error('Close a browser tab before opening another (limit: 24)');
 
     const profile = session.fromPartition(partition);
+    this.applyProxyToSession(profile);
     if (!this.downloadHandlers.has(profile)) {
       let compatUa = '';
       if (typeof profile.getUserAgent === 'function' && typeof profile.setUserAgent === 'function') {
@@ -356,8 +499,10 @@ export class EmbeddedBrowserHost {
       }
       if (!this.headerSanitizedSessions.has(profile) && typeof profile.webRequest?.onBeforeSendHeaders === 'function') {
         const effectiveUa = compatUa || (typeof profile.getUserAgent === 'function' ? profile.getUserAgent() : '');
-        profile.webRequest.onBeforeSendHeaders((details, callback) => {
-          callback({ requestHeaders: sanitizeSecChUaHeaders(details.requestHeaders, effectiveUa) });
+        const sanitizeHeaders = createSecChUaHeaderSanitizer(effectiveUa);
+        profile.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
+          const next = sanitizeHeaders(details.requestHeaders);
+          callback(next ? { requestHeaders: next } : {});
         });
         this.headerSanitizedSessions.add(profile);
       }
@@ -387,6 +532,7 @@ export class EmbeddedBrowserHost {
     const tab: Entry = {
       view,
       contents: view.webContents,
+      profile,
       partition,
       state: {
         id: randomUUID(),
@@ -564,10 +710,16 @@ export class EmbeddedBrowserHost {
     });
 
     wc.on('will-attach-webview', (event) => event.preventDefault());
-    wc.on('certificate-error', (event, _url, _error, _certificate, callback) => {
+    wc.on('certificate-error', (event, certUrl, _error, _certificate, callback) => {
       event.preventDefault();
       callback(false);
-      this.update(tab, { error: 'The site certificate could not be verified.' });
+      // Only show a full-page certificate error when the main document itself failed verification;
+      // broken third-party subresource certs should be rejected silently without hiding the page.
+      const isMainFrameCert = isSameMainFrameCertUrl(certUrl, tab.requested)
+        || isSameMainFrameCertUrl(certUrl, wc.getURL());
+      if (isMainFrameCert) {
+        this.update(tab, { error: 'The site certificate could not be verified.' });
+      }
     });
     wc.on('did-start-navigation', (_event, url, inPlace, main) => {
       if (main) {
@@ -636,6 +788,7 @@ export class EmbeddedBrowserHost {
     });
     wc.on('destroyed', () => {
       clearTimeout(tab.hideDebounceTimer);
+      this.unregisterManagedWebContentsPolicy(tab);
       this.revokeGrantForTab(tab.state.id, 'tab_closed');
       this.handoff.cancel(tab.state.id, 'tab_closed');
       this.managedExecutor.clearTab(tab.state.id);
@@ -1065,13 +1218,18 @@ export class EmbeddedBrowserHost {
       }));
   }
 
-  private ensureManagedSessionTab(sessionId: string, conversationId?: string): {
+  private ensureManagedSessionTab(
+    sessionId: string,
+    conversationId?: string,
+    rawPolicy?: DesktopManagedBrowserPolicy,
+  ): {
     session: {
       sessionId: string;
       conversationId: string;
       activeTabId: string;
       tabIds: string[];
       status: 'running' | 'thinking' | 'needs_user' | 'idle';
+      policy: ManagedSecurityPolicy;
       actionLabel?: string;
       reason?: string;
     };
@@ -1080,8 +1238,12 @@ export class EmbeddedBrowserHost {
     const scope = conversationId?.trim() || sessionId;
     let session = this.managedSessions.get(sessionId);
     if (session) {
+      if (rawPolicy) {
+        session.policy = normalizeManagedPolicy(rawPolicy);
+      }
       const active = this.tabs.get(session.activeTabId);
       if (active && !active.contents.isDestroyed()) {
+        this.registerManagedWebContentsPolicy(active, session.policy);
         return { session, tab: active };
       }
       session.tabIds = session.tabIds.filter((id) => {
@@ -1090,7 +1252,9 @@ export class EmbeddedBrowserHost {
       });
       if (session.tabIds.length > 0) {
         session.activeTabId = session.tabIds[0]!;
-        return { session, tab: this.tabs.get(session.activeTabId)! };
+        const fallbackTab = this.tabs.get(session.activeTabId)!;
+        this.registerManagedWebContentsPolicy(fallbackTab, session.policy);
+        return { session, tab: fallbackTab };
       }
     }
 
@@ -1099,6 +1263,7 @@ export class EmbeddedBrowserHost {
     const identity = this.identity || this.options.resolveVerifiedGatewayId?.() || 'managed-desktop';
     const ensured = existing ? existing.state : this.ensure({ workspaceTabId, scope, identity });
     const tab = this.entry(ensured.id);
+    const policy = normalizeManagedPolicy(rawPolicy);
 
     session = {
       sessionId,
@@ -1106,8 +1271,10 @@ export class EmbeddedBrowserHost {
       activeTabId: tab.state.id,
       tabIds: [tab.state.id],
       status: 'running',
+      policy,
     };
     this.managedSessions.set(sessionId, session);
+    this.registerManagedWebContentsPolicy(tab, policy);
     tab.state.managed = {
       sessionId,
       conversationId: scope,
@@ -1154,7 +1321,7 @@ export class EmbeddedBrowserHost {
       }
 
       if (request.op === 'createSession') {
-        const { session } = this.ensureManagedSessionTab(request.sessionId, request.conversationId);
+        const { session } = this.ensureManagedSessionTab(request.sessionId, request.conversationId, request.policy);
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, tabs: this.buildManagedTabList(session) };
       }
 
@@ -1172,6 +1339,7 @@ export class EmbeddedBrowserHost {
             const newTab = this.entry(created.id);
             session.tabIds.push(newTab.state.id);
             session.activeTabId = newTab.state.id;
+            this.registerManagedWebContentsPolicy(newTab, session.policy);
             newTab.state.managed = { sessionId: session.sessionId, conversationId: session.conversationId, status: session.status };
             this.emit({ kind: 'open-managed-tab', workspaceTabId: newWorkspaceTabId, scope: session.conversationId, title: 'Browser', url: rawUrl });
             if (rawUrl && rawUrl !== 'about:blank') {
@@ -1197,8 +1365,14 @@ export class EmbeddedBrowserHost {
           },
           closeTab: async (tabId: string) => {
             session.tabIds = session.tabIds.filter((id) => id !== tabId);
-            if (this.tabs.has(tabId)) this.close(tabId);
+            const target = this.tabs.get(tabId);
+            if (target) {
+              this.unregisterManagedWebContentsPolicy(target);
+              this.close(tabId);
+            }
           },
+          canDetachDebugger: (tabId: string) => !this.activePickers.has(tabId),
+          nativeSubresourceGuard: true,
         });
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, cdpEndpoint, tabs: this.buildManagedTabList(session) };
       }
@@ -1211,6 +1385,9 @@ export class EmbeddedBrowserHost {
           session.actionLabel = undefined;
           for (const tabId of session.tabIds) {
             const tab = this.tabs.get(tabId);
+            if (tab) {
+              this.unregisterManagedWebContentsPolicy(tab);
+            }
             if (tab && !tab.contents.isDestroyed()) {
               await this.managedExecutor.updateFloatingPill(tab.contents, null);
               await this.managedExecutor.detachSession(tab.contents);
@@ -1523,6 +1700,8 @@ export class EmbeddedBrowserHost {
     this.activePickers.clear();
     void this.managedCdpBridge.closeAll();
     this.managedSessions.clear();
+    this.managedWebContentsPolicies.clear();
+    this.clearManagedRequestGuards();
     this.revokeAllGrants('host_disposed');
     this.handoff.dispose();
     this.hideActive();
@@ -1612,6 +1791,10 @@ export class EmbeddedBrowserService {
 
   revokeAllGrants(reason: string): void {
     this.getActiveHost()?.revokeAllGrants(reason);
+  }
+
+  syncOutboundProxy(proxy?: EmbeddedOutboundProxyConfig): void {
+    this.getActiveHost()?.syncOutboundProxy(proxy);
   }
 }
 
