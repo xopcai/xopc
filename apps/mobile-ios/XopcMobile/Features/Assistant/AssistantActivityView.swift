@@ -103,7 +103,12 @@ struct LiveExecutionStatusBar: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .contentShape(Rectangle())
+                .padding(.leading, 4)
+                .padding(.trailing, 8)
+                .padding(.vertical, 4)
+                .contentShape(Capsule())
+                .contentShape(.hoverEffect, .capsule)
+                .hoverEffect(.highlight, isEnabled: canExpandDetails)
                 .onTapGesture {
                     guard canExpandDetails else { return }
                     MobileHaptics.selection()
@@ -450,81 +455,5 @@ private struct LiveStatusMarqueeLine: View {
         Text(verbatim: text)
             .font(.subheadline)
             .foregroundStyle(baseColor)
-    }
-}
-
-private struct LiveExecutionDetailDrawer: View {
-    @Environment(\.mobileTheme) private var mobileTheme
-    let rows: [LiveStepRow]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(rows) { step in
-                let headline = if let target = step.target, !target.isEmpty {
-                    "\(step.title) · \(target)"
-                } else {
-                    step.title
-                }
-                stepRow(
-                    title: headline,
-                    isMilestone: step.kind == "milestone",
-                    count: step.count,
-                    meta: step.meta,
-                    isRunning: step.status == "running",
-                    isFailed: step.status == "error"
-                )
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(12), style: .continuous))
-        .padding(.leading, 32)
-        .accessibilityIdentifier("assistant-live-details")
-    }
-
-    private func stepRow(title: String, isMilestone: Bool, count: Int, meta: String?, isRunning: Bool, isFailed: Bool) -> some View {
-        let iconName: String = if isFailed {
-            "exclamationmark.circle.fill"
-        } else if isMilestone {
-            isRunning ? "sparkles" : "sparkle"
-        } else {
-            isRunning ? "circle.dotted" : "checkmark.circle.fill"
-        }
-        let iconColor: Color = if isFailed {
-            mobileTheme.danger
-        } else if isRunning {
-            mobileTheme.action
-        } else if isMilestone {
-            mobileTheme.tertiary
-        } else {
-            mobileTheme.success
-        }
-        return HStack(spacing: 7) {
-            Image(systemName: iconName)
-                .font(.caption2)
-                .foregroundStyle(iconColor)
-                .frame(width: 14)
-            Text(verbatim: title)
-                .font(.caption)
-                .foregroundStyle(isRunning ? mobileTheme.foreground : mobileTheme.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if count > 1 {
-                Text(verbatim: "×\(count)")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(mobileTheme.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(mobileTheme.input, in: Capsule())
-            }
-            if let meta, !meta.isEmpty {
-                Text(verbatim: meta)
-                    .font(.caption2)
-                    .foregroundStyle(isFailed ? mobileTheme.danger : mobileTheme.tertiary)
-                    .lineLimit(1)
-            }
-        }
     }
 }

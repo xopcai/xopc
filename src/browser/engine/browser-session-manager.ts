@@ -258,8 +258,8 @@ export class BrowserSessionManager {
       };
     }
 
-    const url = active.controller.safePageUrl();
-    const title = await active.controller.safePageTitle();
+    const url = outcome.url ?? active.controller.safePageUrl();
+    const title = outcome.title ?? await active.controller.safePageTitle();
     this.options.liveSink?.setSource(conversationId, {
       browserSessionId: active.sessionId,
       handle: active.liveHandle,
@@ -394,6 +394,7 @@ export class BrowserSessionManager {
           }
         : undefined,
       desktopFillSecret: this.options.desktopFillSecret,
+      navigationOrigin: this.options.navigationOrigin,
     });
 
     let controller!: GuardedPageController;

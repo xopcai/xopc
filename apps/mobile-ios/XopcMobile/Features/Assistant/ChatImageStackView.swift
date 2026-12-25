@@ -14,7 +14,9 @@ struct ChatImageStackView: View {
     @State private var dragOffsetX: CGFloat = 0
     @State private var showsPreview = false
 
-    private var count: Int { items.count }
+    private var count: Int {
+        items.count
+    }
 
     private var safeActiveIndex: Int {
         ChatImageStackLayout.wrappedIndex(activeIndex, count: count)

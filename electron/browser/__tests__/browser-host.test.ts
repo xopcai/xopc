@@ -259,3 +259,122 @@ describe('readOnly in-page floating dock hit-test', () => {
     expect(view.webContents.focus).toHaveBeenCalledOnce();
   });
 });
+
+describe('embedded browser network & performance fixes', () => {
+  it('resolves Electron proxy configs cleanly for custom, direct, env, and default system modes', async () => {
+    const { resolveElectronProxyConfig } = await import('../profile-store.js');
+    expect(resolveElectronProxyConfig(undefined, {})).toEqual({ mode: 'system' });
+    expect(resolveElectronProxyConfig({ mode: 'direct', url: '', noProxy: '' }, { HTTPS_PROXY: 'http://127.0.0.1:7897' }))
+      .toEqual({ mode: 'direct' });
+    expect(resolveElectronProxyConfig({ mode: 'custom', url: 'http://127.0.0.1:7897', noProxy: '.corp.local' }, {}))
+      .toEqual({
+        mode: 'fixed_servers',
+        proxyRules: 'http://127.0.0.1:7897',
+        proxyBypassRules: '<local>;localhost;127.0.0.1;[::1];.corp.local',
+      });
+    expect(resolveElectronProxyConfig({ mode: 'environment' }, { HTTPS_PROXY: 'http://127.0.0.1:7890/', NO_PROXY: 'example.internal' }))
+      .toEqual({
+        mode: 'fixed_servers',
+        proxyRules: 'http://127.0.0.1:7890',
+        proxyBypassRules: '<local>;localhost;127.0.0.1;[::1];example.internal',
+      });
+  });
+
+  it('uses zero-copy fast path in createSecChUaHeaderSanitizer when headers are already clean', async () => {
+    const { createSecChUaHeaderSanitizer } = await import('../profile-store.js');
+    const cleanUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.7103.48 Safari/537.36';
+    const sanitize = createSecChUaHeaderSanitizer(cleanUa);
+    expect(sanitize({ 'User-Agent': cleanUa, Accept: 'text/html' })).toBeNull();
+    const rewritten = sanitize({
+      'User-Agent': cleanUa,
+      'Sec-CH-UA': '"Electron";v="36", "Chromium";v="136"',
+    });
+    expect(rewritten?.['Sec-CH-UA']).toBe('"Chromium";v="136", "Google Chrome";v="136", "Not-A.Brand";v="99"');
+  });
+
+  it('rejects third-party subresource certificate errors without hiding the main document', () => {
+    const host = new EmbeddedBrowserHost(win);
+    const tab = host.ensure(owner());
+    host.navigate(tab.id, 'https://app.example.com/dashboard');
+    const wc = mocks.views[0].webContents;
+    const cbSub = vi.fn();
+    wc.emit('certificate-error', { preventDefault: vi.fn() }, 'https://bad-cdn.other.test/pixel.png', 'ERR_CERT_DATE_INVALID', {}, cbSub);
+    expect(cbSub).toHaveBeenCalledWith(false);
+    expect(win.webContents.send).not.toHaveBeenCalledWith('browser:event', expect.objectContaining({
+      kind: 'state',
+      state: expect.objectContaining({ error: 'The site certificate could not be verified.' }),
+    }));
+
+    const cbMain = vi.fn();
+    wc.emit('certificate-error', { preventDefault: vi.fn() }, 'https://app.example.com/dashboard', 'ERR_CERT_DATE_INVALID', {}, cbMain);
+    expect(cbMain).toHaveBeenCalledWith(false);
+    expect(win.webContents.send).toHaveBeenCalledWith('browser:event', expect.objectContaining({
+      kind: 'state',
+      state: expect.objectContaining({ error: 'The site certificate could not be verified.' }),
+    }));
+  });
+
+  it('disables background throttling and enforces native SSRF webRequest guard for managed tabs, then cleans up on closeSession', async () => {
+    let onBeforeRequestCb: ((details: any, cb: (res: any) => void) => void) | null = null;
+    const onBeforeRequest = vi.fn((_filterOrNull: any, cb?: any) => {
+      onBeforeRequestCb = typeof cb === 'function' ? cb : null;
+    });
+    const setProxy = vi.fn(async () => {});
+    mocks.profile.webRequest = { onBeforeRequest, onBeforeSendHeaders: vi.fn() };
+    mocks.profile.setProxy = setProxy;
+
+    const host = new EmbeddedBrowserHost(win, {
+      resolveOutboundProxy: () => ({ mode: 'custom', url: 'http://127.0.0.1:7897', noProxy: '' }),
+    });
+    const manual = host.ensure(owner('manual'));
+    mocks.views[0].webContents.id = 101;
+    expect(setProxy).toHaveBeenCalledWith(expect.objectContaining({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:7897' }));
+
+    const res = await host.executeManagedCommand({
+      version: 1,
+      op: 'createSession',
+      sessionId: 'sess-guard',
+      conversationId: 'conv-guard',
+      policy: { allowedPrivateHosts: ['127.0.0.1'] },
+    });
+    expect(res.ok).toBe(true);
+    const managedWc = mocks.views[1].webContents;
+    managedWc.id = 202;
+    managedWc.setBackgroundThrottling = vi.fn();
+
+    // Re-invoke createSession so numeric id is registered cleanly.
+    await host.executeManagedCommand({
+      version: 1,
+      op: 'createSession',
+      sessionId: 'sess-guard',
+      conversationId: 'conv-guard',
+      policy: { allowedPrivateHosts: ['127.0.0.1'] },
+    });
+    expect(managedWc.setBackgroundThrottling).toHaveBeenCalledWith(false);
+    expect(onBeforeRequestCb).toBeTypeOf('function');
+
+    // Cloud metadata SSRF is blocked for managed tab.
+    const cbMeta = vi.fn();
+    onBeforeRequestCb!({ webContentsId: 202, url: 'http://169.254.169.254/latest/meta-data/' }, cbMeta);
+    expect(cbMeta).toHaveBeenCalledWith({ cancel: true });
+
+    // Allowed private host (127.0.0.1) passes for managed tab.
+    const cbAllowedLocal = vi.fn();
+    onBeforeRequestCb!({ webContentsId: 202, url: 'http://127.0.0.1:8080/api' }, cbAllowedLocal);
+    expect(cbAllowedLocal).toHaveBeenCalledWith({});
+
+    // Other private IPs are blocked for managed tab, but allowed for manual browsing tab (101).
+    const cbPrivateManaged = vi.fn();
+    onBeforeRequestCb!({ webContentsId: 202, url: 'http://192.168.1.10/admin' }, cbPrivateManaged);
+    expect(cbPrivateManaged).toHaveBeenCalledWith({ cancel: true });
+    const cbPrivateManual = vi.fn();
+    onBeforeRequestCb!({ webContentsId: 101, url: 'http://192.168.1.10/admin' }, cbPrivateManual);
+    expect(cbPrivateManual).toHaveBeenCalledWith({});
+
+    // Closing the managed session restores background throttling and detaches the webRequest guard.
+    await host.executeManagedCommand({ version: 1, op: 'closeSession', sessionId: 'sess-guard' });
+    expect(managedWc.setBackgroundThrottling).toHaveBeenCalledWith(true);
+    expect(onBeforeRequest).toHaveBeenLastCalledWith(null);
+    expect(manual.id).toBeTruthy();
+  });
+});

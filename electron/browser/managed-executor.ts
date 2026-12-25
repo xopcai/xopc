@@ -29,6 +29,7 @@ export class ElectronManagedBrowserExecutor {
     Electron.WebContents,
     { takeover?: AgentOverlayTargetRect; stop?: AgentOverlayTargetRect }
   >();
+  private readonly isolatedWorlds = new WeakMap<Electron.WebContents, { contextId: number; url: string }>();
 
   clearTab(_tabId: string): void {
     // Retained for host lifecycle symmetry; WeakMap entries GC with WebContents.
@@ -38,6 +39,7 @@ export class ElectronManagedBrowserExecutor {
     const binding = this.overlayBindings.get(wc);
     this.overlayBindings.delete(wc);
     this.overlayDockRects.delete(wc);
+    this.isolatedWorlds.delete(wc);
 
     if (wc.isDestroyed()) return;
     const dbg = wc.debugger;
@@ -100,10 +102,30 @@ export class ElectronManagedBrowserExecutor {
     };
     const onDetach = () => {
       this.overlayBindings.delete(wc);
+      this.isolatedWorlds.delete(wc);
     };
     dbg.on('message', listener);
     dbg.on('detach', onDetach);
     this.overlayBindings.set(wc, { listener, onDetach });
+  }
+
+  private async resolveOverlayContextId(wc: Electron.WebContents, dbg: Electron.Debugger): Promise<number | undefined> {
+    const currentUrl = wc.getURL();
+    const cached = this.isolatedWorlds.get(wc);
+    if (cached && cached.url === currentUrl) {
+      return cached.contextId;
+    }
+    const tree = await dbg.sendCommand('Page.getFrameTree') as { frameTree?: { frame?: { id?: string } } } | null;
+    const frameId = tree?.frameTree?.frame?.id;
+    if (!frameId) return undefined;
+    const world = await dbg.sendCommand('Page.createIsolatedWorld', {
+      frameId,
+      worldName: XOPC_OVERLAY_WORLD_NAME,
+      grantUniveralAccess: true,
+    }) as { executionContextId?: number } | null;
+    if (typeof world?.executionContextId !== 'number') return undefined;
+    this.isolatedWorlds.set(wc, { contextId: world.executionContextId, url: currentUrl });
+    return world.executionContextId;
   }
 
   private async runInOverlayWorld<T>(wc: Electron.WebContents, code: string): Promise<T | undefined> {
@@ -112,24 +134,31 @@ export class ElectronManagedBrowserExecutor {
     if (dbg && typeof dbg.isAttached === 'function' && dbg.isAttached() && typeof dbg.sendCommand === 'function') {
       try {
         await this.ensureOverlayBindings(wc);
-        const tree = await dbg.sendCommand('Page.getFrameTree') as { frameTree?: { frame?: { id?: string } } } | null;
-        const frameId = tree?.frameTree?.frame?.id;
-        if (frameId) {
-          const world = await dbg.sendCommand('Page.createIsolatedWorld', {
-            frameId,
-            worldName: XOPC_OVERLAY_WORLD_NAME,
-            grantUniveralAccess: true,
-          }) as { executionContextId?: number } | null;
-          if (typeof world?.executionContextId === 'number') {
+        const contextId = await this.resolveOverlayContextId(wc, dbg);
+        if (typeof contextId === 'number') {
+          try {
             const evalRes = await dbg.sendCommand('Runtime.evaluate', {
-              contextId: world.executionContextId,
+              contextId,
               expression: code,
               returnByValue: true,
             }) as { result?: { value?: T } } | null;
             return evalRes?.result?.value;
+          } catch {
+            // Cached executionContextId may be stale after an in-place/same-URL reload; recreate once.
+            this.isolatedWorlds.delete(wc);
+            const refreshedId = await this.resolveOverlayContextId(wc, dbg);
+            if (typeof refreshedId === 'number') {
+              const evalRes = await dbg.sendCommand('Runtime.evaluate', {
+                contextId: refreshedId,
+                expression: code,
+                returnByValue: true,
+              }) as { result?: { value?: T } } | null;
+              return evalRes?.result?.value;
+            }
           }
         }
       } catch {
+        this.isolatedWorlds.delete(wc);
         // Fall back to Electron isolated world when CDP frame tree or isolated world creation is unavailable.
       }
     }

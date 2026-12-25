@@ -59,6 +59,16 @@ const READ_ONLY_BLOCKED_PREFIXES = [
   'DOM.removeNode',
 ];
 
+/** High-frequency CDP events that Playwright ignores; drop before WebSocket JSON serialization. */
+const IGNORED_RELAY_EVENTS = new Set([
+  'Network.dataReceived',
+  'Network.resourceChangedPriority',
+  'Network.policyUpdated',
+  'Network.trustTokenOperationDone',
+  'Network.reportingApiReportAdded',
+  'Network.reportingApiEndpointsChangedForOrigin',
+]);
+
 function safeOrigin(rawUrl: string): string | undefined {
   try {
     const parsed = new URL(rawUrl);
@@ -87,6 +97,9 @@ export class VirtualCdpServer {
   private readonly sessionToTab = new Map<string, string>();
   private readonly tabToSessions = new Map<string, Set<string>>();
   private readonly primarySessionByTab = new Map<string, string>();
+  private readonly screencastSessionsByTab = new Map<string, Set<string>>();
+  private readonly fetchSessionsByTab = new Map<string, Set<string>>();
+  private readonly secondaryDomainsBySession = new Map<string, Set<string>>();
   private readonly browserSessions = new Set<string>();
   private readonly tabToTarget = new Map<string, string>();
   private readonly targetToTab = new Map<string, string>();
@@ -121,6 +134,8 @@ export class VirtualCdpServer {
     this.port = addr.port;
 
     this.unsubscribeEvents = this.backend.onEvent((event) => {
+      if (this.clients.size === 0) return;
+      if (IGNORED_RELAY_EVENTS.has(event.method)) return;
       if (this.constraint && event.tabId !== this.constraint.singleTabId) return;
       const sessionIds = this.tabToSessions.get(event.tabId);
       if (!sessionIds || sessionIds.size === 0) return;
@@ -131,7 +146,8 @@ export class VirtualCdpServer {
           if (cached) cached.url = frame.url;
         }
       }
-      for (const sessionId of sessionIds) {
+      const targets = this.resolveEventTargetSessions(event.tabId, event.method, sessionIds);
+      for (const sessionId of targets) {
         this.broadcast({
           sessionId,
           method: event.method,
@@ -156,6 +172,9 @@ export class VirtualCdpServer {
       });
       ws.on('close', () => {
         this.clients.delete(ws);
+        if (this.clients.size === 0) {
+          void this.disableDanglingTabFeatures();
+        }
       });
     });
 
@@ -171,6 +190,7 @@ export class VirtualCdpServer {
       ws.close();
     }
     this.clients.clear();
+    await this.disableDanglingTabFeatures();
     if (this.wss) {
       const server = this.wss;
       this.wss = null;
@@ -187,11 +207,14 @@ export class VirtualCdpServer {
     const primarySessionId = this.primarySessionByTab.get(tabId);
     this.tabToSessions.delete(tabId);
     this.primarySessionByTab.delete(tabId);
+    this.screencastSessionsByTab.delete(tabId);
+    this.fetchSessionsByTab.delete(tabId);
     this.tabToTarget.delete(tabId);
     this.targetToTab.delete(targetId);
     this.tabInfoCache.delete(tabId);
     for (const sessionId of sessionIds) {
       this.sessionToTab.delete(sessionId);
+      this.secondaryDomainsBySession.delete(sessionId);
     }
     if (primarySessionId) {
       this.broadcast({
@@ -360,7 +383,18 @@ export class VirtualCdpServer {
           }
           const tabId = this.sessionToTab.get(targetSessionId);
           this.sessionToTab.delete(targetSessionId);
+          this.secondaryDomainsBySession.delete(targetSessionId);
           if (tabId) {
+            const screencastSet = this.screencastSessionsByTab.get(tabId);
+            if (screencastSet?.delete(targetSessionId) && screencastSet.size === 0) {
+              this.screencastSessionsByTab.delete(tabId);
+              void this.backend.sendCommand(tabId, 'Page.stopScreencast', {}).catch(() => {});
+            }
+            const fetchSet = this.fetchSessionsByTab.get(tabId);
+            if (fetchSet?.delete(targetSessionId) && fetchSet.size === 0) {
+              this.fetchSessionsByTab.delete(tabId);
+              void this.backend.sendCommand(tabId, 'Fetch.disable', {}).catch(() => {});
+            }
             const sessions = this.tabToSessions.get(tabId);
             sessions?.delete(targetSessionId);
             if (sessions && sessions.size === 0) {
@@ -418,7 +452,93 @@ export class VirtualCdpServer {
       }
     }
 
+    this.trackSessionSubscription(tabId, sessionId, method);
     return this.backend.sendCommand(tabId, method, params);
+  }
+
+  private trackSessionSubscription(tabId: string, sessionId: string, method: string): void {
+    if (method === 'Page.startScreencast') {
+      let set = this.screencastSessionsByTab.get(tabId);
+      if (!set) {
+        set = new Set<string>();
+        this.screencastSessionsByTab.set(tabId, set);
+      }
+      set.add(sessionId);
+    } else if (method === 'Page.stopScreencast') {
+      const set = this.screencastSessionsByTab.get(tabId);
+      if (set) {
+        set.delete(sessionId);
+        if (set.size === 0) this.screencastSessionsByTab.delete(tabId);
+      }
+    } else if (method === 'Fetch.enable') {
+      let set = this.fetchSessionsByTab.get(tabId);
+      if (!set) {
+        set = new Set<string>();
+        this.fetchSessionsByTab.set(tabId, set);
+      }
+      set.add(sessionId);
+    } else if (method === 'Fetch.disable') {
+      const set = this.fetchSessionsByTab.get(tabId);
+      if (set) {
+        set.delete(sessionId);
+        if (set.size === 0) this.fetchSessionsByTab.delete(tabId);
+      }
+    }
+
+    if (this.primarySessionByTab.get(tabId) !== sessionId) {
+      const dot = method.indexOf('.');
+      if (dot > 0) {
+        const domain = method.slice(0, dot);
+        const op = method.slice(dot + 1);
+        if (op === 'enable') {
+          let domains = this.secondaryDomainsBySession.get(sessionId);
+          if (!domains) {
+            domains = new Set<string>();
+            this.secondaryDomainsBySession.set(sessionId, domains);
+          }
+          domains.add(domain);
+        } else if (op === 'disable') {
+          this.secondaryDomainsBySession.get(sessionId)?.delete(domain);
+        }
+      }
+    }
+  }
+
+  private resolveEventTargetSessions(tabId: string, method: string, allSessions: Set<string>): Iterable<string> {
+    if (method === 'Page.screencastFrame') {
+      const screencastSessions = this.screencastSessionsByTab.get(tabId);
+      return screencastSessions && screencastSessions.size > 0 ? screencastSessions : allSessions;
+    }
+    if (method === 'Fetch.requestPaused' || method === 'Fetch.authRequired') {
+      const fetchSessions = this.fetchSessionsByTab.get(tabId);
+      if (fetchSessions && fetchSessions.size > 0) return fetchSessions;
+      const primary = this.primarySessionByTab.get(tabId);
+      return primary ? [primary] : allSessions;
+    }
+    if (allSessions.size === 1) return allSessions;
+    const primary = this.primarySessionByTab.get(tabId);
+    const dot = method.indexOf('.');
+    const domain = dot > 0 ? method.slice(0, dot) : '';
+    const targets: string[] = [];
+    for (const sid of allSessions) {
+      if (sid === primary) {
+        targets.push(sid);
+      } else if (domain && this.secondaryDomainsBySession.get(sid)?.has(domain)) {
+        targets.push(sid);
+      }
+    }
+    return targets;
+  }
+
+  private async disableDanglingTabFeatures(): Promise<void> {
+    const fetchTabs = [...this.fetchSessionsByTab.keys()];
+    this.fetchSessionsByTab.clear();
+    const screencastTabs = [...this.screencastSessionsByTab.keys()];
+    this.screencastSessionsByTab.clear();
+    await Promise.all([
+      ...fetchTabs.map((tabId) => this.backend.sendCommand(tabId, 'Fetch.disable', {}).catch(() => {})),
+      ...screencastTabs.map((tabId) => this.backend.sendCommand(tabId, 'Page.stopScreencast', {}).catch(() => {})),
+    ]);
   }
 
   private async listAllowedTabs(): Promise<CdpRelayTabInfo[]> {

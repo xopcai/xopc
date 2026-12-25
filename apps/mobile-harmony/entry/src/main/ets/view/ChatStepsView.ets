@@ -246,73 +246,89 @@ export struct XopcChatStepsView {
   build() {
     Column({ space: 6 }) {
       Row({ space: 10 }) {
-        XopcAssistantAvatar({
-          extent: 22,
-          activePage: this.animateDots && (this.isActivelyRunning || this.stageStatus === 'waiting'),
-          waiting: this.stageStatus === 'waiting',
-          agentId: this.agentId,
-          appearance: this.agentAppearance,
-          avatarReference: this.agentAvatarReference,
-          fallbackLabel: this.agentFallbackLabel,
-          revision: this.agentRevision,
-          compact: true,
-          working: this.isActivelyRunning,
-        })
-        if (this.stageStatus) {
-          Row() {
-            this.statusText(
-              this.terminalResource,
-              this.stageStatus === 'failed' ? this.colors.danger : this.colors.secondary,
-              false,
-            )
-          }.layoutWeight(1)
-        } else {
-          Stack({ alignContent: Alignment.Start }) {
-            if (this.slotParity === 0) {
-              Stack({ alignContent: Alignment.Start }) {
-                this.statusText(
-                  this.slot0Text || this.placeholderResource,
-                  this.colors.secondary,
-                  this.animateDots,
-                )
-              }
-              .width('100%')
-              .height(22)
-              .transition(this.lineTransition())
-            } else {
-              Stack({ alignContent: Alignment.Start }) {
-                this.statusText(
-                  this.slot1Text || this.placeholderResource,
-                  this.colors.secondary,
-                  this.animateDots,
-                )
-              }
-              .width('100%')
-              .height(22)
-              .transition(this.lineTransition())
-            }
-          }
-          .layoutWeight(1)
-          .height(22)
-          .clip(true)
-          .opacity(this.animateDots && this.shimmerGlow ? 0.64 : 1.0)
-          .animation({
-            duration: this.animateDots ? LIVE_STATUS_PULSE_MS : 0,
-            curve: Curve.EaseInOut,
-            iterations: this.animateDots ? -1 : 1,
-            playMode: PlayMode.Alternate,
+        Row({ space: 10 }) {
+          XopcAssistantAvatar({
+            extent: 22,
+            activePage: this.animateDots && (this.isActivelyRunning || this.stageStatus === 'waiting'),
+            waiting: this.stageStatus === 'waiting',
+            agentId: this.agentId,
+            appearance: this.agentAppearance,
+            avatarReference: this.agentAvatarReference,
+            fallbackLabel: this.agentFallbackLabel,
+            revision: this.agentRevision,
+            compact: true,
+            working: this.isActivelyRunning,
           })
+          if (this.stageStatus) {
+            Row() {
+              this.statusText(
+                this.terminalResource,
+                this.stageStatus === 'failed' ? this.colors.danger : this.colors.secondary,
+                false,
+              )
+            }.layoutWeight(1)
+          } else {
+            Stack({ alignContent: Alignment.Start }) {
+              if (this.slotParity === 0) {
+                Stack({ alignContent: Alignment.Start }) {
+                  this.statusText(
+                    this.slot0Text || this.placeholderResource,
+                    this.colors.secondary,
+                    this.animateDots,
+                  )
+                }
+                .width('100%')
+                .height(22)
+                .transition(this.lineTransition())
+              } else {
+                Stack({ alignContent: Alignment.Start }) {
+                  this.statusText(
+                    this.slot1Text || this.placeholderResource,
+                    this.colors.secondary,
+                    this.animateDots,
+                  )
+                }
+                .width('100%')
+                .height(22)
+                .transition(this.lineTransition())
+              }
+            }
+            .layoutWeight(1)
+            .height(22)
+            .clip(true)
+            .opacity(this.animateDots && this.shimmerGlow ? 0.64 : 1.0)
+            .animation({
+              duration: this.animateDots ? LIVE_STATUS_PULSE_MS : 0,
+              curve: Curve.EaseInOut,
+              iterations: this.animateDots ? -1 : 1,
+              playMode: PlayMode.Alternate,
+            })
+          }
+          if (this.canExpandDetails) {
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(13)
+              .fontColor([this.colors.tertiary])
+              .rotate({ angle: this.detailsExpanded ? 180 : 0 })
+              .animation(this.layout.reduceMotion
+                ? { duration: 0, curve: Curve.Linear }
+                : { duration: XOPC_MOTION_MICRO_MS, curve: xopcComposerSpring() })
+              .accessibilityLevel('no')
+          }
         }
-        if (this.canExpandDetails) {
-          SymbolGlyph($r('sys.symbol.chevron_down'))
-            .fontSize(13)
-            .fontColor([this.colors.tertiary])
-            .rotate({ angle: this.detailsExpanded ? 180 : 0 })
-            .animation(this.layout.reduceMotion
-              ? { duration: 0, curve: Curve.Linear }
-              : { duration: XOPC_MOTION_MICRO_MS, curve: xopcComposerSpring() })
-            .accessibilityLevel('no')
-        }
+        .layoutWeight(1)
+        .constraintSize({ minHeight: 30 })
+        .padding({ left: 4, right: 8, top: 4, bottom: 4 })
+        .borderRadius(999)
+        .clip(true)
+        .alignItems(VerticalAlign.Center)
+        .hoverEffect(this.canExpandDetails ? HoverEffect.Highlight : HoverEffect.None)
+        .clickEffect(this.canExpandDetails ? xopcClickEffect() : null)
+        .onClick((): void => {
+          if (!this.canExpandDetails) return;
+          xopcHaptic('selection');
+          this.detailsExpanded = !this.detailsExpanded;
+        })
+
         if (!this.stageStatus && this.canStop) {
           Button({ type: ButtonType.Capsule }) {
             if (this.stopping) {
@@ -335,13 +351,8 @@ export struct XopcChatStepsView {
         }
       }
       .width('100%')
-      .constraintSize({ minHeight: 28 })
+      .constraintSize({ minHeight: 30 })
       .alignItems(VerticalAlign.Center)
-      .onClick((): void => {
-        if (!this.canExpandDetails) return;
-        xopcHaptic('selection');
-        this.detailsExpanded = !this.detailsExpanded;
-      })
 
       if (this.detailsExpanded && this.canExpandDetails) {
         Column({ space: 6 }) {
@@ -387,8 +398,8 @@ export struct XopcChatStepsView {
           }, (step: XopcLiveStepRow): string => `${step.id}:${step.kind}:${step.status}:${step.count}:${step.target ?? ''}:${step.meta ?? ''}`)
         }
         .id('chat-live-details')
-        .width('calc(100% - 32vp)')
-        .margin({ left: 32 })
+        .width('calc(100% - 36vp)')
+        .margin({ left: 36 })
         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
         .borderRadius(this.colors.corner(12))
         .backgroundColor(this.colors.panel)

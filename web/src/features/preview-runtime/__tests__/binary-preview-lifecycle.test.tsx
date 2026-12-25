@@ -8,6 +8,7 @@ vi.mock('@/features/chat/attachments/attachment-preview-renderer', () => ({
 }));
 import { renderPdfInContainer } from '@/features/chat/attachments/attachment-preview-renderer';
 import { PdfPreviewPluginView } from '@/features/preview-runtime/plugins/binary-plugins';
+import { PreviewRuntimeView, usePreviewRuntimeController } from '@/features/preview-runtime/preview-runtime';
 import type { PreviewRuntimeRenderProps } from '@/features/preview-runtime/preview-types';
 
 const renderPdf = vi.mocked(renderPdfInContainer);
@@ -70,5 +71,34 @@ describe('binary preview lifecycle', () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain('Valid PDF');
     expect(renderPdf).toHaveBeenCalledTimes(2);
+  });
+
+  it('isolates PreviewRuntimeView stacking context so plugin z-indexes cannot occlude header toolbars', async () => {
+    function Harness() {
+      const descriptor = {
+        id: 'doc-1',
+        fileName: 'note.txt',
+        mimeType: 'text/plain',
+        type: 'text' as const,
+        context: 'workspace' as const,
+        source: { kind: 'workspace' as const, path: 'note.txt' },
+      };
+      const controller = usePreviewRuntimeController(descriptor);
+      return (
+        <PreviewRuntimeView
+          descriptor={descriptor}
+          textContent="hello"
+          binaryBuffer={null}
+          loading={false}
+          loadError={null}
+          language="en"
+          actions={{ onDownload: vi.fn(), canDownload: true }}
+          controller={controller}
+        />
+      );
+    }
+
+    await act(async () => root.render(<Harness />));
+    expect(host.firstElementChild?.classList.contains('isolate')).toBe(true);
   });
 });

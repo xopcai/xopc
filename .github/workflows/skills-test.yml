@@ -2,6 +2,7 @@ name: Skills Test
 
 on:
   push:
+    branches: ['**']
     paths:
       - '.github/workflows/skills-test.yml'
       - '**/package.json'
@@ -20,6 +21,8 @@ on:
       - 'src/agent/skills/**'
       - 'src/cli/commands/skills*.ts'
   workflow_dispatch:
+  schedule:
+    - cron: '37 3 * * 2'
 
 env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -31,7 +34,11 @@ jobs:
 
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # The weekly run covers macOS; branch changes cover Linux and Windows.
+        os: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest","macos-latest","windows-latest"]'
+          || github.event_name == 'schedule' && '["macos-latest"]'
+          || '["ubuntu-latest","windows-latest"]') }}
         node-version: [26.12.1]
 
     steps:
@@ -89,6 +96,7 @@ jobs:
 
   security-audit:
     name: Security Audit
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     
     steps:

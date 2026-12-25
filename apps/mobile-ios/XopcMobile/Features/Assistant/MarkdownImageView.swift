@@ -22,6 +22,7 @@ struct MarkdownImageView: View {
         cache.countLimit = 64
         return cache
     }()
+
     @MainActor private static let aspectRatios: NSCache<AspectRatioCacheKey, NSNumber> = {
         let cache = NSCache<AspectRatioCacheKey, NSNumber>()
         cache.countLimit = 512
@@ -95,8 +96,12 @@ struct MarkdownImageView: View {
     }
 
     private var placeholderHeight: CGFloat {
-        if let safeTileSize { return safeTileSize }
-        if compact { return 108 }
+        if let safeTileSize {
+            return safeTileSize
+        }
+        if compact {
+            return 108
+        }
         if let ratio = Self.cachedAspectRatio(source: source, configuration: configuration, conversationID: conversationID) {
             return min(280, max(120, 320 / ratio))
         }

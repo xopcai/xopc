@@ -1,6 +1,46 @@
 import { useLayoutEffect, type RefObject } from 'react';
 
 const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper], [data-browser-occluder]';
+const LAYOUT_ANIMATION_PROPERTIES = new Set([
+  'transform',
+  'translate',
+  'scale',
+  'width',
+  'height',
+  'minWidth',
+  'maxWidth',
+  'minHeight',
+  'maxHeight',
+  'flexBasis',
+  'left',
+  'right',
+  'top',
+  'bottom',
+  'inset',
+  'marginLeft',
+  'marginRight',
+  'marginTop',
+  'marginBottom',
+]);
+
+function isLayoutMovingAnimation(animation: Animation): boolean {
+  if (animation.playState !== 'running') return false;
+  const transitionProp = (animation as { transitionProperty?: unknown }).transitionProperty;
+  if (typeof transitionProp === 'string' && transitionProp.length > 0) {
+    const camel = transitionProp.replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+    return LAYOUT_ANIMATION_PROPERTIES.has(camel);
+  }
+  const effect = animation.effect as { getKeyframes?: () => Array<Record<string, unknown>> } | null;
+  if (effect && typeof effect.getKeyframes === 'function') {
+    const frames = effect.getKeyframes();
+    if (frames.length > 0) {
+      return frames.some((frame) =>
+        Object.keys(frame).some((prop) => LAYOUT_ANIMATION_PROPERTIES.has(prop)),
+      );
+    }
+  }
+  return true;
+}
 
 function rectsIntersect(a: DOMRect, b: DOMRect): boolean {
   return (
@@ -79,7 +119,7 @@ export function useBrowserLayout(
           return getComputedStyle(el).visibility !== 'hidden';
         });
       const ancestors = [node.closest('[data-right-workspace]'), node.closest('[role="tabpanel"]')].filter(Boolean) as HTMLElement[];
-      const moving = ancestors.some(el => el.getAnimations().some(a => a.playState === 'running'));
+      const moving = ancestors.some((el) => typeof el.getAnimations === 'function' && el.getAnimations().some(isLayoutMovingAnimation));
       const shown = !overlay && !moving && hasLayoutBox && document.visibilityState === 'visible';
       const bounds = shown
         ? {
@@ -114,7 +154,7 @@ export function useBrowserLayout(
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'data-state'],
+        attributeFilter: ['style', 'hidden', 'aria-hidden', 'data-state'],
       });
     }
     const focus = () => { previous = ''; schedule(); };

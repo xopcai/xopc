@@ -151,4 +151,47 @@ describe('useBrowserLayout', () => {
     flushRaf();
     expect(present).toHaveBeenCalledWith('tab-1', null, { readOnly: false });
   });
+
+  it('does not hide the native WebContentsView for non-layout ancestor transitions like opacity', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const present = vi.fn(async () => {});
+    window.electronAPI = { browser: { present } } as any;
+
+    let rafCallbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', vi.fn((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    }));
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    vi.stubGlobal('ResizeObserver', class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+    });
+    vi.stubGlobal('MutationObserver', class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+    });
+
+    const flushRaf = () => {
+      const pending = rafCallbacks;
+      rafCallbacks = [];
+      for (const cb of pending) cb(0);
+    };
+
+    container = document.createElement('div');
+    container.setAttribute('data-right-workspace', '');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => root!.render(<Harness id="tab-1" visible />));
+
+    const box = container.querySelector('[data-testid="browser-box"]')!;
+    mockBox(box, { x: 600, y: 80, width: 500, height: 600 });
+    Object.defineProperty(container, 'getAnimations', {
+      value: () => [{ playState: 'running', transitionProperty: 'opacity' }],
+      configurable: true,
+    });
+
+    flushRaf();
+    expect(present).toHaveBeenLastCalledWith('tab-1', { x: 600, y: 80, width: 500, height: 600 }, { readOnly: false });
+  });
 });

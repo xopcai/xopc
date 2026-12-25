@@ -122,7 +122,7 @@ export function PreviewRuntimeView(
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="isolate flex min-h-0 flex-1 flex-col overflow-hidden">
       <PluginRender
         key={`${props.descriptor.id}:${controller.plugin.id}`}
         pluginRender={controller.plugin.render}

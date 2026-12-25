@@ -11,6 +11,7 @@ import {
 } from 'electron';
 
 import { getProviderAuthService } from '../../src/providers/provider-auth-service.js';
+import type { EmbeddedOutboundProxyConfig } from '../browser/profile-store.js';
 import type { EmbeddedBrowserService } from '../browser/browser-host.js';
 import { DesktopEndpointHost } from '../endpoint/desktop-host.js';
 import {
@@ -121,6 +122,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
   let activeGateway: DesktopGatewayTarget | undefined;
   let desktopEndpointHost: DesktopEndpointHost | undefined;
   let cachedVerifiedGatewayId: string | undefined;
+  let cachedOutboundProxy: EmbeddedOutboundProxyConfig | undefined;
   let gatewayConnectionError: string | undefined;
   let gatewaySwitching = false;
   let gatewayRevision = 0;
@@ -147,6 +149,15 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     const live = desktopEndpointHost?.getVerifiedGatewayId();
     if (live) cachedVerifiedGatewayId = live;
     return cachedVerifiedGatewayId;
+  }
+
+  function updateOutboundProxy(proxy: EmbeddedOutboundProxyConfig | undefined): void {
+    cachedOutboundProxy = proxy;
+    deps.embeddedBrowser?.syncOutboundProxy(proxy);
+  }
+
+  function getOutboundProxy(): EmbeddedOutboundProxyConfig | undefined {
+    return cachedOutboundProxy;
   }
 
   async function initializeDesktopGateway(): Promise<void> {
@@ -196,7 +207,8 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     if (shouldEmbedGateway()) {
       reportProgress({ phase: 'preparing-workspace' });
       const paths = getElectronUserPaths();
-      const { port, token, bind, bindHost } = await ensureGatewayConfigForElectron(paths);
+      const { port, token, bind, bindHost, outboundProxy } = await ensureGatewayConfigForElectron(paths);
+      updateOutboundProxy(outboundProxy);
       if (
         !getGatewayConnection()
         || getGatewayConnection()!.port !== port
@@ -295,13 +307,14 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
       target = { ...remote, scope: remote.origin };
     } else {
       await resolveLocalWindowLoad(reportProgress);
+      const ensuredConfig = await ensureGatewayConfigForElectron(getElectronUserPaths());
+      updateOutboundProxy(ensuredConfig.outboundProxy);
       if (!getGatewayConnection()) {
-        const config = await ensureGatewayConfigForElectron(getElectronUserPaths());
-        registerGatewayConnection({ port: config.port, token: config.token });
+        registerGatewayConnection({ port: ensuredConfig.port, token: ensuredConfig.token });
       }
       const local = getGatewayConnection();
       if (!local) throw new Error('Local Gateway is unavailable');
-      localRoots = (await ensureGatewayConfigForElectron(getElectronUserPaths())).fileIpcRoots;
+      localRoots = ensuredConfig.fileIpcRoots;
       target = { origin: localGatewayOrigin(local), token: local.token, scope: 'local' };
     }
     // Stop every native invocation and old realtime connection before changing authority.
@@ -392,7 +405,11 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
         const { port, token } = await restartEmbeddedGatewayFromSavedConfig({
           configPath: paths.configPath,
           workspacePath: paths.workspacePath,
-          resolveCredentials: () => ensureGatewayConfigForElectron(paths),
+          resolveCredentials: async () => {
+            const ensured = await ensureGatewayConfigForElectron(paths);
+            updateOutboundProxy(ensured.outboundProxy);
+            return ensured;
+          },
         });
         setEmbeddedGatewayCredentials(port, token);
         deps.embeddedBrowser?.revokeAllGrants('gateway_restarted');
@@ -582,6 +599,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     getActiveGateway: () => activeGateway,
     getDesktopEndpointHost: () => desktopEndpointHost,
     getVerifiedGatewayId,
+    getOutboundProxy,
     getDesktopFileRoots: () => desktopFileRoots,
     hasGatewayExitedUnexpectedly: () => gatewayExitedUnexpectedly,
     registerGatewayIpc,

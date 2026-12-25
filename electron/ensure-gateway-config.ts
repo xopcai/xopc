@@ -14,6 +14,7 @@ import {
 import { initWorkspaceCore } from '../src/cli/utils/init-workspace-core.js';
 import { resolveGatewayBindMode, resolveGatewayEffectiveHost } from '../src/config/gateway-bind.js';
 import { resolveConfigPath, resolveStateDir } from '../src/config/paths.js';
+import type { OutboundProxyConfig } from '../src/config/outbound-proxy.js';
 import type { Config, GatewayBindMode } from '../src/config/schema.js';
 import { ConfigSchema } from '../src/config/schema.js';
 import { readConfigFileSnapshot } from '../src/config/config-file.js';
@@ -90,7 +91,8 @@ async function reuseOlderGateway(paths: ElectronUserPaths) {
   if (!agent || agent.workspace != null && typeof agent.workspace !== 'string') throw new Error('Reused Gateway default agent is invalid');
   const workspace = agent.workspace?.trim() ? resolveUserPath(agent.workspace) : resolveDefaultAgentWorkspaceDir(process.env);
   return { port, token, bind, bindHost: bindHost === '::' ? '::' : bindHost,
-    fileIpcRoots: [paths.electronUserData, workspace, resolveAgentProfileDir(id)] };
+    fileIpcRoots: [paths.electronUserData, workspace, resolveAgentProfileDir(id)],
+    outboundProxy: config.gateway?.outboundProxy };
 }
 
 /**
@@ -103,6 +105,7 @@ export async function ensureGatewayConfigForElectron(paths: ElectronUserPaths): 
   bind: GatewayBindMode;
   bindHost: string;
   fileIpcRoots: string[];
+  outboundProxy?: OutboundProxyConfig;
 }> {
   configurePackagedSqliteAssetRoot();
   const reused = await reuseOlderGateway(paths);
@@ -168,5 +171,6 @@ export async function ensureGatewayConfigForElectron(paths: ElectronUserPaths): 
     bind,
     bindHost,
     fileIpcRoots: resolveElectronFileIpcRoots(finalConfig, paths),
+    outboundProxy: finalConfig.gateway?.outboundProxy,
   };
 }

@@ -373,6 +373,7 @@ export interface SiteSessionHandoffState {
 
 export interface DesktopManagedBrowserPolicy {
   allowedPrivateHosts?: string[];
+  navigationOrigin?: string;
   domainPolicy?: {
     mode: 'open' | 'allowlist';
     allowlist: string[];
@@ -396,6 +397,7 @@ export type DesktopManagedBrowserRequest =
       op: 'createSession';
       sessionId: string;
       conversationId?: string;
+      policy?: DesktopManagedBrowserPolicy;
     }
   | {
       version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;

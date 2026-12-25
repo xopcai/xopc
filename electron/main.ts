@@ -815,6 +815,7 @@ app.whenReady().then(async () => {
   embeddedBrowserService = new EmbeddedBrowserService({
     userDataDir: app.getPath('userData'),
     resolveVerifiedGatewayId: () => gatewayCoordinator.getVerifiedGatewayId(),
+    resolveOutboundProxy: () => gatewayCoordinator.getOutboundProxy(),
   });
   await gatewayCoordinator.initializeDesktopGateway();
   gatewayCoordinator.ensureEndpointHost();

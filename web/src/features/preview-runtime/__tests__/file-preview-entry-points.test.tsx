@@ -249,4 +249,45 @@ describe('common file preview header', () => {
     expect(meta.textContent).toContain('docs/LICENSING.md');
     expect(meta.textContent).toContain('Last modified: 2026-10-30 09:00');
   });
+
+  it.each([
+    { type: 'spreadsheet' as const, fileName: 'sales.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    { type: 'unsupported' as const, fileName: 'archive.bin', mimeType: 'application/octet-stream' },
+  ])('uses a non-floating compact toolbar for tabbed $type previews so actions stay reachable above top chrome', async ({ type, fileName, mimeType }) => {
+    useLocaleStore.setState({ language: 'en' });
+    const onDownload = vi.fn();
+    await act(async () => root.render(<MemoryRouter>
+      <FilePreview
+        language="en"
+        descriptor={{ id: `tab-${type}`, context: 'workspace', fileName, mimeType, type, source: { kind: 'workspace', path: `reports/${fileName}` } }}
+        loading={false}
+        loadError={null}
+        textContent={null}
+        binaryBuffer={new ArrayBuffer(4)}
+        actions={{ canDownload: true, onDownload }}
+        header={{
+          expanded: false,
+          hideClose: true,
+          hideExpand: true,
+          onClose: vi.fn(),
+        }}
+      />
+    </MemoryRouter>));
+
+    const labels = messages('en').workspace;
+    expect(container.querySelector('[data-workspace-toolbar="floating"]')).toBeNull();
+    expect(container.querySelector('.file-preview-top-fade')).toBeNull();
+    const toolbar = container.querySelector<HTMLElement>('[data-workspace-toolbar=""]')!;
+    expect(toolbar).not.toBeNull();
+    const moreButton = toolbar.querySelector<HTMLButtonElement>(`button[aria-label="${labels.moreActions}"]`)!;
+    expect(moreButton).not.toBeNull();
+
+    await act(async () => moreButton.click());
+    const downloadItem = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .find((item) => item.textContent === labels.download);
+    expect(downloadItem).toBeDefined();
+    expect(downloadItem?.disabled).toBe(false);
+    await act(async () => downloadItem!.click());
+    expect(onDownload).toHaveBeenCalledOnce();
+  });
 });

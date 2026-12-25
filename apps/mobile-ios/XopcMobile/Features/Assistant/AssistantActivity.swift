@@ -35,7 +35,9 @@ private func stripZhOngoingPrefix(_ raw: String) -> String {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.hasPrefix("正在") {
         let stripped = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !stripped.isEmpty { return stripped }
+        if !stripped.isEmpty {
+            return stripped
+        }
     }
     return trimmed
 }
@@ -102,93 +104,20 @@ struct AssistantRunProgress: Equatable {
 
     /// Builds a unified chronological timeline combining thinking/plan/narrator milestones and tool steps.
     func executionDrawerRows(isAssistant: Bool, maxRows: Int = 8) -> [LiveStepRow] {
-        struct MutableGroup {
-            let id: String
-            let kind: String
-            let rawTitle: String
-            let target: String?
-            var count: Int
-            var hasRunning: Bool
-            var lastStatus: String
-            var lastDetail: String?
-            var totalDurationMs: Int
-            var hasDuration: Bool
-        }
-        var groups: [MutableGroup] = []
-        for entry in timeline {
-            if entry.isInternal { continue }
+        var groups: [LiveStepGroup] = []
+        for entry in timeline where !entry.isInternal {
             let resolvedTitle = isAssistant
                 ? (trimmedNonEmpty(entry.ambientLabel) ?? trimmedNonEmpty(entry.label))
                 : trimmedNonEmpty(entry.label)
-            guard let rawTitle = resolvedTitle else {
-                continue
-            }
+            guard let rawTitle = resolvedTitle else { continue }
             let target = (isAssistant || entry.kind != "tool") ? nil : trimmedNonEmpty(entry.target)
-            let normalizedTitle = entry.kind == "milestone" ? stripZhOngoingPrefix(rawTitle) : rawTitle
-            if let lastIndex = groups.indices.last {
-                let prev = groups[lastIndex]
-                let prevNormalized = prev.kind == "milestone" ? stripZhOngoingPrefix(prev.rawTitle) : prev.rawTitle
-                if prev.kind == entry.kind && prevNormalized == normalizedTitle && prev.target == target {
-                    if entry.kind == "tool" { groups[lastIndex].count += 1 }
-                    if entry.status == "running" { groups[lastIndex].hasRunning = true }
-                    groups[lastIndex].lastStatus = entry.status
-                    if let detail = entry.detail { groups[lastIndex].lastDetail = detail }
-                    if let durationMs = entry.durationMs {
-                        groups[lastIndex].totalDurationMs += durationMs
-                        groups[lastIndex].hasDuration = true
-                    }
-                    continue
-                }
+            if let index = groups.indices.last, groups[index].matches(entry, rawTitle: rawTitle, target: target) {
+                groups[index].append(entry)
+            } else {
+                groups.append(LiveStepGroup(entry, rawTitle: rawTitle, target: target))
             }
-            groups.append(MutableGroup(
-                id: entry.id,
-                kind: entry.kind,
-                rawTitle: rawTitle,
-                target: target,
-                count: 1,
-                hasRunning: entry.status == "running",
-                lastStatus: entry.status,
-                lastDetail: entry.detail,
-                totalDurationMs: entry.durationMs ?? 0,
-                hasDuration: entry.durationMs != nil
-            ))
         }
-        return groups.suffix(maxRows).map { group in
-            let status: String = if group.hasRunning {
-                "running"
-            } else if group.lastStatus == "error" {
-                "error"
-            } else {
-                "done"
-            }
-            let title = if group.kind == "milestone" && status != "running" {
-                stripZhOngoingPrefix(group.rawTitle)
-            } else {
-                group.rawTitle
-            }
-            let meta: String?
-            if isAssistant || group.kind != "tool" || status == "running" {
-                meta = nil
-            } else {
-                var parts: [String] = []
-                if status == "error", let detail = trimmedNonEmpty(group.lastDetail) {
-                    parts.append(detail)
-                }
-                if group.hasDuration, let formatted = formatStepDurationMs(group.totalDurationMs) {
-                    parts.append(formatted)
-                }
-                meta = parts.isEmpty ? nil : parts.joined(separator: " · ")
-            }
-            return LiveStepRow(
-                id: group.id,
-                kind: group.kind,
-                title: title,
-                target: group.target,
-                count: group.count,
-                meta: meta,
-                status: status
-            )
-        }
+        return groups.suffix(maxRows).map { $0.row(isAssistant: isAssistant) }
     }
 
     mutating func begin(_ id: String) {
@@ -260,10 +189,18 @@ struct AssistantRunProgress: Equatable {
         closeRunningMilestones()
         let activity = event.toolActivity
         if let index = timeline.firstIndex(where: { $0.kind == "tool" && $0.id == callID }) {
-            if let label = activity?.label { timeline[index].label = label }
-            if let ambientLabel = activity?.ambientLabel { timeline[index].ambientLabel = ambientLabel }
-            if let target = activity?.target { timeline[index].target = target }
-            if activity?.isInternal == true { timeline[index].isInternal = true }
+            if let label = activity?.label {
+                timeline[index].label = label
+            }
+            if let ambientLabel = activity?.ambientLabel {
+                timeline[index].ambientLabel = ambientLabel
+            }
+            if let target = activity?.target {
+                timeline[index].target = target
+            }
+            if activity?.isInternal == true {
+                timeline[index].isInternal = true
+            }
             timeline[index].status = "running"
         } else {
             timeline.append(.init(
@@ -286,10 +223,18 @@ struct AssistantRunProgress: Equatable {
               let index = timeline.firstIndex(where: { $0.kind == "tool" && $0.id == callID }),
               let activity = event.toolActivity
         else { return }
-        if let label = activity.label { timeline[index].label = label }
-        if let ambientLabel = activity.ambientLabel { timeline[index].ambientLabel = ambientLabel }
-        if let target = activity.target { timeline[index].target = target }
-        if activity.isInternal == true { timeline[index].isInternal = true }
+        if let label = activity.label {
+            timeline[index].label = label
+        }
+        if let ambientLabel = activity.ambientLabel {
+            timeline[index].ambientLabel = ambientLabel
+        }
+        if let target = activity.target {
+            timeline[index].target = target
+        }
+        if activity.isInternal == true {
+            timeline[index].isInternal = true
+        }
     }
 
     private mutating func finishTool(_ event: RunStreamEvent) {
@@ -301,12 +246,24 @@ struct AssistantRunProgress: Equatable {
             timeline.lastIndex(where: { $0.kind == "tool" && $0.status == "running" })
         }
         guard let index else { return }
-        if let label = activity?.label { timeline[index].label = label }
-        if let ambientLabel = activity?.ambientLabel { timeline[index].ambientLabel = ambientLabel }
-        if let target = activity?.target { timeline[index].target = target }
-        if let detail = activity?.detail { timeline[index].detail = detail }
-        if let durationMs = activity?.durationMs { timeline[index].durationMs = durationMs }
-        if activity?.isInternal == true { timeline[index].isInternal = true }
+        if let label = activity?.label {
+            timeline[index].label = label
+        }
+        if let ambientLabel = activity?.ambientLabel {
+            timeline[index].ambientLabel = ambientLabel
+        }
+        if let target = activity?.target {
+            timeline[index].target = target
+        }
+        if let detail = activity?.detail {
+            timeline[index].detail = detail
+        }
+        if let durationMs = activity?.durationMs {
+            timeline[index].durationMs = durationMs
+        }
+        if activity?.isInternal == true {
+            timeline[index].isInternal = true
+        }
         timeline[index].status = nextStatus
     }
 
@@ -351,5 +308,80 @@ struct AssistantRunProgress: Equatable {
             return []
         }
         return stages
+    }
+}
+
+private struct LiveStepGroup {
+    let id: String
+    let kind: String
+    let rawTitle: String
+    let target: String?
+    var count = 1
+    var hasRunning: Bool
+    var lastStatus: String
+    var lastDetail: String?
+    var totalDurationMs: Int
+    var hasDuration: Bool
+
+    init(_ entry: LiveTimelineEntry, rawTitle: String, target: String?) {
+        id = entry.id
+        kind = entry.kind
+        self.rawTitle = rawTitle
+        self.target = target
+        hasRunning = entry.status == "running"
+        lastStatus = entry.status
+        lastDetail = entry.detail
+        totalDurationMs = entry.durationMs ?? 0
+        hasDuration = entry.durationMs != nil
+    }
+
+    func matches(_ entry: LiveTimelineEntry, rawTitle: String, target: String?) -> Bool {
+        guard kind == entry.kind, self.target == target else { return false }
+        return kind == "milestone"
+            ? stripZhOngoingPrefix(self.rawTitle) == stripZhOngoingPrefix(rawTitle)
+            : self.rawTitle == rawTitle
+    }
+
+    mutating func append(_ entry: LiveTimelineEntry) {
+        if kind == "tool" {
+            count += 1
+        }
+        if entry.status == "running" {
+            hasRunning = true
+        }
+        lastStatus = entry.status
+        if let detail = entry.detail {
+            lastDetail = detail
+        }
+        if let durationMs = entry.durationMs {
+            totalDurationMs += durationMs
+            hasDuration = true
+        }
+    }
+
+    func row(isAssistant: Bool) -> LiveStepRow {
+        let status = hasRunning ? "running" : (lastStatus == "error" ? "error" : "done")
+        let title = kind == "milestone" && status != "running" ? stripZhOngoingPrefix(rawTitle) : rawTitle
+        return LiveStepRow(
+            id: id,
+            kind: kind,
+            title: title,
+            target: target,
+            count: count,
+            meta: metadata(isAssistant: isAssistant, status: status),
+            status: status
+        )
+    }
+
+    private func metadata(isAssistant: Bool, status: String) -> String? {
+        guard !isAssistant, kind == "tool", status != "running" else { return nil }
+        var parts: [String] = []
+        if status == "error", let detail = trimmedNonEmpty(lastDetail) {
+            parts.append(detail)
+        }
+        if hasDuration, let duration = formatStepDurationMs(totalDurationMs) {
+            parts.append(duration)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
