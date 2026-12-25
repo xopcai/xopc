@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="capture" path="camera-capture/" />
+    <cache-path name="message_media" path="message-media/" />
+    <cache-path name="charts" path="charts/" />
+    <cache-path name="app_updates" path="app-updates/" />
+</paths>

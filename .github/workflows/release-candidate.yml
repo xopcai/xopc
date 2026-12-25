@@ -1,0 +1,77 @@
+name: xopc Release Candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-candidate-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the release branch
+        run: test "$GITHUB_REF" = refs/heads/main
+
+  npm:
+    needs: source
+    uses: ./.github/workflows/npm-publish.yml
+    with:
+      prepare_only: true
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      packages: write
+
+  ios:
+    needs: source
+    uses: ./.github/workflows/mobile-ios-testflight.yml
+    with:
+      prepare_only: true
+    permissions:
+      contents: read
+      actions: read
+    secrets: inherit
+
+  harmony:
+    needs: source
+    uses: ./.github/workflows/mobile-harmony-ci.yml
+    with:
+      prepare_only: true
+    permissions:
+      contents: read
+      actions: read
+    secrets: inherit
+
+  electron:
+    needs: source
+    uses: ./.github/workflows/electron-build.yml
+    with:
+      prepare_only: true
+    permissions:
+      actions: read
+      contents: write
+    secrets: inherit
+
+  checks:
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        command: ['pnpm run lint', 'pnpm -C web run react-doctor', 'pnpm run mobile:test:stream']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: ${{ matrix.command }}

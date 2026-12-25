@@ -1,0 +1,1068 @@
+import { registerRequestProof } from './requestProof';
+import { XopcDeviceCrypto } from './deviceCrypto';
+import { chatHistoryCache } from './chatHistoryCache';
+import { chatModelCache } from './chatModelCache';
+import { chatSessionCache } from './chatSessionCache';
+import { newSessionPreferences } from './newSessionPreferences';
+import { XopcSecureStore } from './secureStore';
+import { XopcTransport, XopcHttpError } from './transport';
+import { XopcTransferAuth } from '../model/files';
+import { XopcGatewayProfiles, gatewayCredentialKey } from './gatewayProfiles';
+import { formatMobilePairingInvitation, formatMobilePairingInvitationV5, makeP2pRoute, pairingProof, readMobilePairingInvitation, validateRoutes } from '../common/protocol';
+import { xopcLinkTransport } from './xopcLinkNative';
+import { XopcLinkPathSnapshot, XopcLinkStartResult } from './xopcLinkTransport';
+import {
+  XopcInvitation, XopcP2pLinkInvitation, XopcDevice, XopcPairingBody, XopcPairingJournal, XopcPairingResponse, XopcProfile, XopcGatewayProbe,
+  XopcSignedEnvelope, XopcProbeBody, XopcProbeProof, XopcRefreshAttempt, XopcRefreshBody, XopcRoute,
+  XopcRefreshProof, XopcNonceBody, XopcIdentityProof, XopcTokens, XopcNetworkEnvironment
+} from '../model/gateway';
+
+export const HAPPY_EYEBALLS_FALLBACK_DELAY_MS: number = 1800;
+export const HAPPY_EYEBALLS_WIFI_DELAY_MS: number = 1500;
+export const HAPPY_EYEBALLS_CELLULAR_DELAY_MS: number = 700;
+const RECOVERY_FALLBACK_DELAY_MS: number = 350;
+const PROACTIVE_ROUTE_SWITCH_COOLDOWN_MS: number = 10000;
+
+// Refresh tokens rotate one-shot; any two sessions of the same Gateway (active + isolated probe/activation
+// candidates) must never present the same token concurrently, or the Gateway revokes the device.
+const refreshLocks: Map<string, Promise<void>> = new Map<string, Promise<void>>();
+const probeTasks: Map<string, Promise<XopcGatewayProbe>> = new Map<string, Promise<XopcGatewayProbe>>();
+
+async function withRefreshLock<T>(gatewayId: string, job: () => Promise<T>): Promise<T> {
+  const previous = refreshLocks.get(gatewayId) ?? Promise.resolve();
+  let release: () => void = (): void => {};
+  const gate = new Promise<void>((resolve: () => void): void => { release = resolve; });
+  const tail = previous.then((): Promise<void> => gate);
+  refreshLocks.set(gatewayId, tail);
+  try {
+    await previous;
+    return await job();
+  } finally {
+    release();
+    if (refreshLocks.get(gatewayId) === tail) refreshLocks.delete(gatewayId);
+  }
+}
+
+interface XopcStatusPayload { status: string; version?: string; }
+interface XopcRefreshCandidate { route: XopcRoute; origin: string; tokens: XopcTokens; }
+interface XopcRequestCandidate { route: XopcRoute; origin: string; result: string; }
+interface XopcSendState { sent: boolean; }
+
+function raceStaggered<T>(
+  primary: (isCancelled: () => boolean) => Promise<T>,
+  fallback: (isCancelled: () => boolean) => Promise<T>,
+  delayMs: number,
+  isFatal: (error: Error) => boolean
+): Promise<T> {
+  return new Promise<T>((resolve: (value: T) => void, reject: (reason: Error) => void): void => {
+    let settled = false;
+    let fallbackStarted = false;
+    let primaryFailed = false;
+    let fallbackFailed = false;
+    let lastError: Error = new Error('NO_VERIFIED_ROUTE');
+    let timer: number = -1;
+
+    const isCancelled = (): boolean => settled;
+
+    const clearTimer = (): void => {
+      if (timer !== -1) {
+        clearTimeout(timer);
+        timer = -1;
+      }
+    };
+
+    const finishResolve = (value: T): void => {
+      if (settled) return;
+      settled = true;
+      clearTimer();
+      resolve(value);
+    };
+
+    const finishReject = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimer();
+      reject(error);
+    };
+
+    const startFallback = (): void => {
+      if (settled || fallbackStarted) return;
+      fallbackStarted = true;
+      clearTimer();
+      fallback(isCancelled).then((value: T): void => {
+        finishResolve(value);
+      }).catch((error: Error): void => {
+        if (settled) return;
+        if (isFatal(error)) {
+          finishReject(error);
+          return;
+        }
+        fallbackFailed = true;
+        lastError = error;
+        if (primaryFailed) {
+          finishReject(lastError);
+        }
+      });
+    };
+
+    timer = setTimeout((): void => {
+      timer = -1;
+      startFallback();
+    }, delayMs);
+
+    primary(isCancelled).then((value: T): void => {
+      finishResolve(value);
+    }).catch((error: Error): void => {
+      if (settled) return;
+      if (isFatal(error)) {
+        finishReject(error);
+        return;
+      }
+      primaryFailed = true;
+      lastError = error;
+      if (!fallbackStarted) {
+        startFallback();
+      } else if (fallbackFailed) {
+        finishReject(lastError);
+      }
+    });
+  });
+}
+
+export class XopcGatewaySession {
+  private store: XopcSecureStore;
+  private crypto: XopcDeviceCrypto;
+  private transport: XopcTransport;
+  private profile?: XopcProfile;
+  private tokens?: XopcTokens;
+  private clockOffsetMs: number = 0;
+  private refreshTask?: Promise<string>;
+  private pairingTask?: Promise<XopcProfile>;
+  private p2pKeyTask?: Promise<string>;
+  private generation: number = 0;
+  private verifiedUntil: Map<string, number> = new Map<string, number>();
+  private foreground: boolean = true;
+  private profiles: XopcGatewayProfiles;
+  private changing: boolean = false;
+  private switching: boolean = false;
+  private networkEnvironment: XopcNetworkEnvironment = 'other';
+  private lastProactiveEvaluationMs: number = 0;
+  private evaluatingBestRoute: boolean = false;
+
+  updateNetworkEnvironment(environment: XopcNetworkEnvironment): void {
+    this.networkEnvironment = environment;
+  }
+
+  currentNetworkEnvironment(): XopcNetworkEnvironment {
+    return this.networkEnvironment;
+  }
+
+  private effectiveHappyEyeballsDelayMs(): number {
+    if (this.networkEnvironment === 'cellular') return HAPPY_EYEBALLS_CELLULAR_DELAY_MS;
+    if (this.networkEnvironment === 'wifi') return HAPPY_EYEBALLS_WIFI_DELAY_MS;
+    return HAPPY_EYEBALLS_WIFI_DELAY_MS;
+  }
+
+  private orderRoutesForAutoSelection(profile: XopcProfile): XopcRoute[] {
+    if (!profile.pinnedRoute) {
+      const p2p = profile.routes.find((item: XopcRoute): boolean => item.kind === 'p2p' || item.p2pLink !== undefined);
+      if (p2p) {
+        return [p2p, ...profile.routes.filter((item: XopcRoute): boolean => item.id !== p2p.id)];
+      }
+    }
+    return profile.routes.slice().sort((left: XopcRoute, right: XopcRoute): number =>
+      (left.id === profile.activeRouteId ? -1 : 0) - (right.id === profile.activeRouteId ? -1 : 0));
+  }
+
+  async evaluateBestRoute(environment: XopcNetworkEnvironment = this.networkEnvironment, forceFailover: boolean = false): Promise<boolean> {
+    this.networkEnvironment = environment;
+    if (environment === 'offline' || this.changing || this.switching || this.pairingTask || this.evaluatingBestRoute) {
+      return false;
+    }
+    const current = this.profile;
+    if (!current || current.routes.length < 2) return false;
+    if (!forceFailover) {
+      if (current.pinnedRoute) return false;
+      const now = Date.now();
+      if (now - this.lastProactiveEvaluationMs < PROACTIVE_ROUTE_SWITCH_COOLDOWN_MS) return false;
+      this.lastProactiveEvaluationMs = now;
+    }
+    this.evaluatingBestRoute = true;
+    const generation = this.generation;
+    const previousRouteId = current.activeRouteId;
+    try {
+      const p2pRoute = current.routes.find((item: XopcRoute): boolean => item.kind === 'p2p' || item.p2pLink !== undefined);
+      if (!forceFailover && p2pRoute && p2pRoute.p2pLink) {
+        const token = await this.accessToken();
+        this.assertGeneration(generation);
+        if (previousRouteId === p2pRoute.id) {
+          // Currently on P2P: stay on P2P if healthy; otherwise fall through to Happy Eyeballs failover.
+          try {
+            const origin = await this.resolveRoute(p2pRoute);
+            await this.verifyRoute(current, origin);
+            this.bindRequestProof(token, current, origin);
+            await this.transport.request(origin, '/api/health', 'GET', '', token);
+            return false;
+          } catch (_) {
+            // Fall through to failover below.
+          }
+        } else {
+          // Currently on HTTPS fallback: probe P2P in background (make-before-break) and upgrade when optimal.
+          try {
+            const origin = await this.resolveRoute(p2pRoute);
+            await this.verifyRoute(current, origin);
+            this.bindRequestProof(token, current, origin);
+            await this.transport.request(origin, '/api/health', 'GET', '', token);
+            const snapshot = await xopcLinkTransport.peerPath(p2pRoute.p2pLink.endpointId);
+            const isDirect = snapshot !== null && (
+              snapshot.selectedKind === 'direct_lan'
+              || snapshot.selectedKind === 'direct_ipv6'
+              || snapshot.selectedKind === 'direct_ipv4'
+            );
+            if (environment === 'wifi' || isDirect) {
+              const updated = await this.profiles.setActiveRoute(current.gatewayId, p2pRoute.id, false);
+              if (generation === this.generation) this.profile = updated;
+              return true;
+            }
+            return false;
+          } catch (_) {
+            return false;
+          }
+        }
+      }
+
+      await this.recoverRoute(environment);
+      this.assertGeneration(generation);
+      return this.profile?.activeRouteId !== previousRouteId;
+    } catch (_) {
+      return false;
+    } finally {
+      this.evaluatingBestRoute = false;
+    }
+  }
+
+  async recoverRoute(environment: XopcNetworkEnvironment): Promise<string> {
+    const winner = await this.recoverRouteWithCandidate(environment, RECOVERY_FALLBACK_DELAY_MS);
+    return winner.result;
+  }
+
+  async recoverRouteWithCandidate(
+    environment: XopcNetworkEnvironment,
+    fallbackDelayMs: number = 300,
+  ): Promise<XopcRequestCandidate> {
+    this.networkEnvironment = environment;
+    const generation = this.generation;
+    const previousRouteId = this.profile?.activeRouteId;
+    const winner = await this.requestWithOrigin('/api/health', 'GET', '', '', undefined, fallbackDelayMs);
+    this.assertGeneration(generation);
+    const current = this.profile;
+    if (current && current.activeRouteId === winner.route.id && previousRouteId !== winner.route.id) {
+      const updated = await this.profiles.setActiveRoute(current.gatewayId, winner.route.id, false);
+      this.assertGeneration(generation);
+      if (this.profile === current && current.activeRouteId === winner.route.id) this.profile = updated;
+    }
+    return winner;
+  }
+
+  async requestOnRoute(
+    route: XopcRoute,
+    path: string,
+    method: string,
+    body: string,
+    idempotencyKey: string = '',
+    extraHeaders?: Record<string, string>,
+  ): Promise<XopcRequestCandidate> {
+    const generation = this.generation;
+    const token = await this.accessToken();
+    this.assertGeneration(generation);
+    const profile = this.profile;
+    if (!profile) throw new Error('NOT_PAIRED');
+    const sendState: XopcSendState = { sent: false };
+    const winner = await this.attemptRequestRoute(
+      profile, route, path, method, body, token, idempotencyKey, generation, sendState, (): boolean => false, extraHeaders
+    );
+    this.assertGeneration(generation);
+    return winner;
+  }
+
+  constructor(store: XopcSecureStore = new XopcSecureStore(), crypto: XopcDeviceCrypto = new XopcDeviceCrypto(),
+    transport: XopcTransport = new XopcTransport()) {
+    this.store = store; this.crypto = crypto; this.transport = transport;
+    this.profiles = new XopcGatewayProfiles(store);
+  }
+
+  setForeground(value: boolean): void { this.foreground = value; }
+  isForeground(): boolean { return this.foreground; }
+
+  async restore(progress: (code: string) => void = (_code: string): void => {}): Promise<XopcProfile | undefined> {
+    const generation = this.generation;
+    await this.profiles.restore();
+    this.assertGeneration(generation);
+    this.profile = this.profiles.active();
+    const pending = await this.store.read('pairing');
+    this.assertGeneration(generation);
+    if (pending) {
+      const journal = JSON.parse(pending) as XopcPairingJournal;
+      const link = journal.invitation.version === 5 ? formatMobilePairingInvitationV5(journal.invitation)
+        : formatMobilePairingInvitation(journal.invitation);
+      return this.pair(link, progress);
+    }
+    return this.profile;
+  }
+
+  currentProfile(): XopcProfile | undefined { return this.profile; }
+  async deviceCapabilityAllowed(tool: string, revision: number): Promise<boolean> {
+    const value = await this.store.read(this.deviceCapabilityKey(tool, revision));
+    this.assertConnection(revision);
+    return value === 'allowed';
+  }
+  async allowDeviceCapability(tool: string, revision: number): Promise<void> {
+    await this.store.write(this.deviceCapabilityKey(tool, revision), 'allowed');
+    this.assertConnection(revision);
+  }
+  private deviceCapabilityKey(tool: string, revision: number): string {
+    this.assertConnection(revision);
+    const profile = this.profile;
+    if (!profile) throw new Error('NOT_PAIRED');
+    return gatewayCredentialKey(profile.gatewayId, 'capability.' + profile.deviceId + '.' + tool);
+  }
+  connectionRevision(): number { return this.generation; }
+  assertConnection(revision: number): void {
+    this.assertGeneration(revision);
+    if (this.changing) throw new Error('OPERATION_CANCELLED');
+  }
+  savedProfiles(): XopcProfile[] { return this.profiles.list(); }
+
+  probeProfile(gatewayId: string): Promise<XopcGatewayProbe> {
+    const inFlight = probeTasks.get(gatewayId);
+    if (inFlight) return inFlight;
+    const task = this.probeProfileOnce(gatewayId);
+    probeTasks.set(gatewayId, task);
+    const clear = (): void => { if (probeTasks.get(gatewayId) === task) probeTasks.delete(gatewayId); };
+    task.then(clear, clear);
+    return task;
+  }
+
+  private async probeProfileOnce(gatewayId: string): Promise<XopcGatewayProbe> {
+    const target = this.profiles.list().find((item: XopcProfile): boolean => item.gatewayId === gatewayId);
+    if (!target) throw new Error('NOT_PAIRED');
+    const session = this.profile?.gatewayId === gatewayId ? this : new XopcGatewaySession(this.store, this.crypto, this.transport);
+    if (session !== this) session.profile = {
+      gatewayId: target.gatewayId, name: target.name, gatewayPublicKey: target.gatewayPublicKey,
+      deviceId: target.deviceId, routes: target.routes.slice(), activeRouteId: target.activeRouteId
+    };
+    const started = Date.now();
+    const raw = await session.request('/api/status');
+    const payload = JSON.parse(raw) as XopcStatusPayload;
+    if (typeof payload.status !== 'string') throw new Error('INVALID_GATEWAY_STATUS');
+    return {
+      gatewayId, status: payload.status, latencyMs: Date.now() - started,
+      routeUrl: session.activeRouteUrl(), checkedAt: Date.now(),
+      version: typeof payload.version === 'string' ? payload.version.trim() : ''
+    };
+  }
+
+  async activate(gatewayId: string): Promise<void> {
+    if (this.changing || this.switching || this.pairingTask) throw new Error('GATEWAY_OPERATION_BUSY');
+    if (this.profile?.gatewayId === gatewayId) return;
+    const target = this.profiles.list().find((item: XopcProfile): boolean => item.gatewayId === gatewayId);
+    if (!target) throw new Error('NOT_PAIRED');
+    this.switching = true;
+    try {
+      // Verify in an isolated session. Failed switches never publish the candidate profile or token.
+      const candidate = new XopcGatewaySession(this.store, this.crypto, this.transport);
+      candidate.profile = {
+        gatewayId: target.gatewayId, name: target.name, gatewayPublicKey: target.gatewayPublicKey,
+        deviceId: target.deviceId, routes: target.routes.slice(), activeRouteId: target.activeRouteId
+      };
+      await candidate.request('/api/status');
+      if (this.refreshTask) { try { await this.refreshTask; } catch (_) {} }
+      this.changing = true; ++this.generation;
+      await this.profiles.activate(gatewayId);
+      this.profile = candidate.profile; this.tokens = candidate.tokens; this.clockOffsetMs = candidate.clockOffsetMs; this.verifiedUntil.clear();
+    } finally { this.changing = false; this.switching = false; }
+  }
+
+  async selectRoute(gatewayId: string, routeId: string): Promise<XopcGatewayProbe> {
+    if (this.changing || this.switching || this.pairingTask) throw new Error('GATEWAY_OPERATION_BUSY');
+    const current = this.profile;
+    if (!current || current.gatewayId !== gatewayId) throw new Error('GATEWAY_CHANGED');
+    const route = current.routes.find((item: XopcRoute): boolean => item.id === routeId);
+    if (!route) throw new Error('NO_VERIFIED_ROUTE');
+    const generation = this.generation;
+    const started = Date.now();
+    this.switching = true;
+    try {
+      const token = await this.accessToken();
+      let payload: XopcStatusPayload | undefined;
+      for (let proxyAttempt = 0; proxyAttempt < 2; proxyAttempt++) {
+        let origin = '';
+        try {
+          origin = await this.resolveRoute(route);
+          await this.verifyRoute(current, origin);
+          this.bindRequestProof(token, current, origin);
+          const raw = await this.transport.request(origin, '/api/status', 'GET', '', token);
+          payload = JSON.parse(raw) as XopcStatusPayload;
+          break;
+        } catch (error) {
+          this.assertGeneration(generation);
+          const err = error as Error;
+          if (proxyAttempt === 0 && origin && this.isLoopbackConnectError(err) && this.invalidateDeadP2pProxy(current, route, origin)) {
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (!payload || typeof payload.status !== 'string' || !payload.status.trim()) throw new Error('INVALID_GATEWAY_STATUS');
+      this.assertGeneration(generation);
+      this.changing = true;
+      const selected = await this.profiles.setActiveRoute(gatewayId, routeId, route.kind !== 'p2p' && !route.p2pLink);
+      this.assertGeneration(generation);
+      this.profile = selected;
+      ++this.generation;
+      return {
+        gatewayId, status: payload.status, latencyMs: Date.now() - started,
+        routeUrl: route.url, checkedAt: Date.now(), version: typeof payload.version === 'string' ? payload.version.trim() : ''
+      };
+    } finally { this.changing = false; this.switching = false; }
+  }
+
+  async renameProfile(gatewayId: string, name: string): Promise<void> {
+    if (this.changing || this.switching || this.pairingTask) throw new Error('GATEWAY_OPERATION_BUSY');
+    this.changing = true;
+    try { await this.profiles.rename(gatewayId, name); this.profile = this.profiles.active(); }
+    finally { this.changing = false; }
+  }
+
+  async removeProfile(gatewayId: string): Promise<void> {
+    if (this.changing || this.switching || this.pairingTask) throw new Error('GATEWAY_OPERATION_BUSY');
+    this.changing = true; ++this.generation;
+    try {
+      if (this.refreshTask) { try { await this.refreshTask; } catch (_) {} }
+      const active = this.profile?.gatewayId === gatewayId;
+      await chatHistoryCache.remove(gatewayId);
+      await chatModelCache.remove(gatewayId);
+      await chatSessionCache.remove(gatewayId);
+      await newSessionPreferences.remove(gatewayId);
+      await this.profiles.remove(gatewayId);
+      if (active) { this.profile = this.profiles.active(); this.tokens = undefined; this.verifiedUntil.clear(); }
+      // Device and endpoint keys are shared by the remaining profiles and must survive removal.
+    } finally { this.changing = false; }
+  }
+
+  async pair(link: string, progress: (code: string) => void): Promise<XopcProfile> {
+    if (this.pairingTask) return this.pairingTask;
+    if (this.changing || this.switching) throw new Error('GATEWAY_OPERATION_BUSY');
+    this.changing = true;
+    const generation = ++this.generation;
+    this.pairingTask = this.pairInternal(link, progress, generation);
+    try { return await this.pairingTask; } finally { this.pairingTask = undefined; this.changing = false; }
+  }
+
+  private assertGeneration(generation: number): void {
+    if (generation !== this.generation) throw new Error('OPERATION_CANCELLED');
+  }
+
+  private async pairInternal(link: string, progress: (code: string) => void, generation: number): Promise<XopcProfile> {
+    if (this.refreshTask) { try { await this.refreshTask; } catch (_) {} }
+    this.assertGeneration(generation);
+    const saved = await this.store.read('pairing');
+    // A completed request can be recovered after the invitation expiry, using only its durable journal.
+    const invitation = readMobilePairingInvitation(link, saved ? 0 : Date.now());
+    const existing = this.profiles.list().find((item: XopcProfile): boolean => item.gatewayId === invitation.gatewayId);
+    const pin = await this.store.read(gatewayCredentialKey(invitation.gatewayId, 'identity'));
+    if ((existing && existing.gatewayPublicKey !== invitation.gatewayPublicKey) || (pin && pin !== invitation.gatewayPublicKey)) {
+      throw new Error('GATEWAY_IDENTITY_MISMATCH');
+    }
+    let journal: XopcPairingJournal;
+    if (saved) {
+      journal = JSON.parse(saved) as XopcPairingJournal;
+      if (JSON.stringify(journal.invitation) !== JSON.stringify(invitation)) throw new Error('PAIRING_ALREADY_PENDING');
+    } else {
+      const origin = await this.probe(invitation);
+      this.assertGeneration(generation);
+      const device: XopcDevice = { displayName: 'HarmonyOS', platform: 'harmonyos', publicKeyJwk: await this.crypto.publicKey() };
+      const p2pLink = invitation.p2pLink;
+      if (p2pLink && xopcLinkTransport.isNativeAvailable()) {
+        try {
+          device.p2pEndpointId = (await this.startP2p(p2pLink)).clientEndpointId;
+        } catch (error) {
+          if (origin === makeP2pRoute(p2pLink).url) throw error as Error;
+        }
+      }
+      journal = {
+        invitation, origin, requestId: this.crypto.uuid(), idempotencyKey: this.crypto.uuid(),
+        initialRefreshToken: await this.crypto.refreshToken(),
+        device
+      };
+      await this.store.write('pairing', JSON.stringify(journal));
+    }
+    this.assertGeneration(generation);
+    let result = await this.pairingRequest(journal, 'request');
+    while (result.request.status === 'pending') {
+      progress(result.request.confirmationCode);
+      await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 1500); });
+      this.assertGeneration(generation);
+      if (!this.foreground) continue;
+      if (Date.now() >= result.request.expiresAt) throw new Error('PAIRING_EXPIRED');
+      result = await this.pairingRequest(journal, 'status');
+    }
+    if (result.request.status !== 'approved' && result.request.status !== 'completed') {
+      await this.store.remove('pairing');
+      throw new Error('PAIRING_' + result.request.status.toUpperCase());
+    }
+    this.assertGeneration(generation);
+    result = await this.pairingRequest(journal, 'complete');
+    if (!result.request.deviceId || !result.routes || result.request.status !== 'completed') throw new Error('INVALID_PAIRING_RESPONSE');
+    const routes = result.routes.length > 0 ? validateRoutes(result.routes) : [];
+    const p2pLink = journal.invitation.p2pLink;
+    if (p2pLink && journal.device.p2pEndpointId) routes.unshift(makeP2pRoute(p2pLink));
+    if (routes.length === 0) throw new Error('NO_VERIFIED_ROUTE');
+    const profile: XopcProfile = {
+      gatewayId: invitation.gatewayId, name: result.gateway.name,
+      gatewayPublicKey: invitation.gatewayPublicKey, deviceId: result.request.deviceId,
+      routes, activeRouteId: routes.find((route): boolean => route.url === journal.origin)?.id ?? routes[0].id
+    };
+    this.assertGeneration(generation);
+    // Both writes are repeatable after a crash; don't rotate until the pairing journal is removed.
+    await this.store.write(gatewayCredentialKey(profile.gatewayId, 'refresh'), journal.initialRefreshToken);
+    await this.store.remove(gatewayCredentialKey(profile.gatewayId, 'refresh-attempt'));
+    await this.profiles.save(profile);
+    await this.store.remove('pairing');
+    this.assertGeneration(generation);
+    this.profile = profile; this.tokens = undefined; this.verifiedUntil.clear();
+    this.refreshTask = this.refresh();
+    try { await this.refreshTask; } finally { this.refreshTask = undefined; }
+    this.assertGeneration(generation);
+    return profile;
+  }
+
+  private async probeSingleOrigin(invitation: XopcInvitation, pairingId: string, body: XopcProbeBody, routeUrl: string): Promise<string> {
+    const origin = await this.resolvePairingOrigin(invitation, routeUrl);
+    const envelope = JSON.parse(await this.transport.request(origin, '/api/device-pairing/probe', 'POST', JSON.stringify(body))) as XopcSignedEnvelope;
+    const proof = JSON.parse(await this.crypto.verify(invitation.gatewayPublicKey, envelope)) as XopcProbeProof;
+    if (proof.gatewayId !== invitation.gatewayId || proof.pairingId !== pairingId || !Number.isFinite(proof.issuedAt)
+      || Math.abs(Date.now() - proof.issuedAt) > 300000) throw new Error('GATEWAY_IDENTITY_MISMATCH');
+    return routeUrl;
+  }
+
+  private async probe(invitation: XopcInvitation): Promise<string> {
+    const pairingId = invitation.pairingToken.slice(10).split('_')[0];
+    const body: XopcProbeBody = { pairingId };
+    const origins = invitation.origins.slice();
+    const isFatalProbeError = (error: Error): boolean =>
+      error.message === 'GATEWAY_IDENTITY_MISMATCH'
+      || (error instanceof XopcHttpError && error.status < 500 && ![404, 408, 425, 429].includes(error.status));
+
+    if (invitation.p2pLink && origins.length > 0) {
+      const p2pUrl = makeP2pRoute(invitation.p2pLink).url;
+      const firstHttps = origins[0];
+      try {
+        return await raceStaggered<string>(
+          (_isCancelled: () => boolean): Promise<string> => this.probeSingleOrigin(invitation, pairingId, body, p2pUrl),
+          (_isCancelled: () => boolean): Promise<string> => this.probeSingleOrigin(invitation, pairingId, body, firstHttps),
+          this.effectiveHappyEyeballsDelayMs(),
+          isFatalProbeError
+        );
+      } catch (error) {
+        const err = error as Error;
+        if (isFatalProbeError(err)) throw err;
+      }
+      for (let i = 1; i < origins.length; i++) {
+        try {
+          return await this.probeSingleOrigin(invitation, pairingId, body, origins[i]);
+        } catch (error) {
+          if (isFatalProbeError(error as Error)) throw error as Error;
+        }
+      }
+      throw new Error('NO_VERIFIED_ROUTE');
+    }
+
+    if (invitation.p2pLink) origins.unshift(makeP2pRoute(invitation.p2pLink).url);
+    for (const routeUrl of origins) {
+      try {
+        return await this.probeSingleOrigin(invitation, pairingId, body, routeUrl);
+      } catch (error) { if (isFatalProbeError(error as Error)) throw error as Error; }
+    }
+    throw new Error('NO_VERIFIED_ROUTE');
+  }
+
+  private loadOrCreateP2pKey(): Promise<string> {
+    if (this.p2pKeyTask) return this.p2pKeyTask;
+    const task = this.loadOrCreateP2pKeyInternal();
+    this.p2pKeyTask = task;
+    return task.finally((): void => {
+      if (this.p2pKeyTask === task) this.p2pKeyTask = undefined;
+    });
+  }
+
+  private async loadOrCreateP2pKeyInternal(): Promise<string> {
+    const keyName = 'xopc-link-key';
+    let key = await this.store.read(keyName);
+    if (!key || !/^[0-9a-f]{64}$/i.test(key)) {
+      key = xopcLinkTransport.generateSecretKeyHex();
+      await this.store.write(keyName, key);
+    }
+    return key.toLowerCase();
+  }
+
+  private async startP2p(link: XopcP2pLinkInvitation): Promise<XopcLinkStartResult> {
+    const key = await this.loadOrCreateP2pKey();
+    return xopcLinkTransport.start(key, [link.relayUrl], link.discoveryUrl);
+  }
+
+  private async resolveRoute(route: XopcRoute): Promise<string> {
+    const link = route.p2pLink;
+    if (!link) return route.url;
+    const started = await this.startP2p(link);
+    const proxy = xopcLinkTransport.peerProxy(link.endpointId, started.runtimeKey)
+      ?? await xopcLinkTransport.ensurePeerProxy(link, started.runtimeKey);
+    return proxy.localBaseUrl;
+  }
+
+  private async resolvePairingOrigin(invitation: XopcInvitation, origin: string): Promise<string> {
+    const link = invitation.p2pLink;
+    if (!link) return origin;
+    const route = makeP2pRoute(link);
+    return route.url === origin ? this.resolveRoute(route) : origin;
+  }
+
+  private bindRequestProof(token: string, profile: XopcProfile, origin: string): void {
+    registerRequestProof(token, profile.gatewayId, [origin], this.crypto, this.clockOffsetMs);
+  }
+
+  private async pairingRequest(journal: XopcPairingJournal, action: string): Promise<XopcPairingResponse> {
+    const body: XopcPairingBody = {
+      gatewayId: journal.invitation.gatewayId, requestId: journal.requestId,
+      pairingToken: journal.invitation.pairingToken, timestamp: Date.now(), nonce: await this.crypto.nonce()
+    };
+    if (action === 'request') body.device = journal.device;
+    if (action === 'complete') { body.idempotencyKey = journal.idempotencyKey; body.initialRefreshToken = journal.initialRefreshToken; }
+    body.signature = await this.crypto.sign(pairingProof(action, body));
+    const path = action === 'request' ? '/api/device-pairing/requests' : '/api/device-pairing/requests/' + journal.requestId + '/' + action;
+    const origin = await this.resolvePairingOrigin(journal.invitation, journal.origin);
+    const envelope = JSON.parse(await this.transport.request(origin, path, 'POST', JSON.stringify(body))) as XopcSignedEnvelope;
+    const result = JSON.parse(await this.crypto.verify(journal.invitation.gatewayPublicKey, envelope)) as XopcPairingResponse;
+    if (!result.gateway || !result.request || result.gateway.id !== journal.invitation.gatewayId
+      || result.nonce !== body.nonce || result.request.requestId !== journal.requestId
+      || typeof result.request.status !== 'string') throw new Error('GATEWAY_IDENTITY_MISMATCH');
+    return result;
+  }
+
+  async cancelPairing(): Promise<void> {
+    if (this.changing && !this.pairingTask) throw new Error('GATEWAY_OPERATION_BUSY');
+    this.generation++;
+    if (this.pairingTask) { try { await this.pairingTask; } catch (_) { /* Cancellation is expected. */ } }
+    const saved = await this.store.read('pairing');
+    if (saved) {
+      await this.pairingRequest(JSON.parse(saved) as XopcPairingJournal, 'cancel');
+      await this.store.remove('pairing');
+    }
+  }
+
+  async verifyRoute(profile: XopcProfile, origin: string): Promise<void> {
+    const cacheKey = profile.gatewayId + ':' + origin;
+    if ((this.verifiedUntil.get(cacheKey) ?? 0) > Date.now()) return;
+    const body: XopcNonceBody = { nonce: await this.crypto.nonce() };
+    const envelope = JSON.parse(await this.transport.request(origin, '/api/gateway-identity/challenge', 'POST', JSON.stringify(body))) as XopcSignedEnvelope;
+    const proof = JSON.parse(await this.crypto.verify(profile.gatewayPublicKey, envelope)) as XopcIdentityProof;
+    const serverTime = proof.serverTime ?? Date.now();
+    if (proof.purpose !== 'gateway-route-v1' || proof.gatewayId !== profile.gatewayId || proof.nonce !== body.nonce
+      || !(proof.expiresAt > serverTime) || proof.expiresAt > serverTime + 60000) throw new Error('GATEWAY_IDENTITY_MISMATCH');
+    this.clockOffsetMs = serverTime - Date.now();
+    this.verifiedUntil.set(cacheKey, Date.now() + 30000);
+  }
+
+  async accessToken(): Promise<string> {
+    if (this.changing) throw new Error('GATEWAY_OPERATION_BUSY');
+    if (this.tokens && this.tokens.accessTokenExpiresAt > Date.now() + this.clockOffsetMs + 30000) return this.tokens.accessToken;
+    if (this.refreshTask) return this.refreshTask;
+    this.refreshTask = this.refresh();
+    try { return await this.refreshTask; } finally { this.refreshTask = undefined; }
+  }
+
+  private isLoopbackConnectError(error: Error): boolean {
+    return error.message === 'NETWORK_UNREACHABLE';
+  }
+
+  private invalidateDeadP2pProxy(profile: XopcProfile, route: XopcRoute, origin: string): boolean {
+    if (!route.p2pLink) return false;
+    this.verifiedUntil.delete(profile.gatewayId + ':' + origin);
+    return xopcLinkTransport.invalidatePeerProxy(route.p2pLink.endpointId);
+  }
+
+  private findHappyEyeballsFallbackIndex(routes: XopcRoute[]): number {
+    if (routes.length < 2) return -1;
+    const primary = routes[0];
+    if (primary.kind !== 'p2p' && !primary.p2pLink) return -1;
+    return routes.findIndex((route: XopcRoute, index: number): boolean => index > 0 && route.kind !== 'p2p' && !route.p2pLink);
+  }
+
+  private activeP2pRoute(): XopcRoute | undefined {
+    const profile = this.profile;
+    if (!profile) return undefined;
+    const active = profile.routes.find((item: XopcRoute): boolean => item.id === profile.activeRouteId) ?? profile.routes[0];
+    return active?.p2pLink ? active : undefined;
+  }
+
+  async activeP2pPathSnapshot(): Promise<XopcLinkPathSnapshot | null> {
+    const route = this.activeP2pRoute();
+    if (!route?.p2pLink || !xopcLinkTransport.hasActiveRuntime()) return null;
+    try {
+      return await xopcLinkTransport.peerPath(route.p2pLink.endpointId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async reprobeP2pNetwork(): Promise<XopcLinkPathSnapshot | null> {
+    const profile = this.profile;
+    if (!profile) return null;
+    const route = this.activeP2pRoute() ?? profile.routes.find((item: XopcRoute): boolean => item.p2pLink !== undefined);
+    if (!route?.p2pLink) return null;
+    if (!xopcLinkTransport.hasActiveRuntime()) {
+      if (!xopcLinkTransport.isNativeAvailable()) return null;
+      try {
+        await this.resolveRoute(route);
+      } catch (_) {
+        return null;
+      }
+    }
+    try {
+      await xopcLinkTransport.notifyNetworkChanged();
+      return await xopcLinkTransport.peerPath(route.p2pLink.endpointId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  private async attemptRefreshRoute(
+    profile: XopcProfile,
+    route: XopcRoute,
+    attempt: XopcRefreshAttempt,
+    generation: number,
+    isCancelled: () => boolean = (): boolean => false
+  ): Promise<XopcRefreshCandidate> {
+    for (let proxyAttempt = 0; proxyAttempt < 2; proxyAttempt++) {
+      let origin = '';
+      try {
+        origin = await this.resolveRoute(route);
+        this.assertGeneration(generation);
+        if (isCancelled()) throw new Error('OPERATION_CANCELLED');
+        await this.verifyRoute(profile, origin);
+        this.assertGeneration(generation);
+        if (isCancelled()) throw new Error('OPERATION_CANCELLED');
+        const body: XopcRefreshBody = {
+          refreshToken: attempt.refreshToken, nextRefreshToken: attempt.nextRefreshToken, requestId: attempt.requestId,
+          timestamp: Date.now() + this.clockOffsetMs, nonce: await this.crypto.nonce(), signature: '', requestProofVersion: 1
+        };
+        body.signature = await this.crypto.sign('xopc-device-refresh-v2\n' + attempt.refreshToken.slice(8).split('_')[0] + '\n'
+          + body.timestamp + '\n' + body.nonce + '\n' + attempt.requestId + '\n' + attempt.nextRefreshToken + '\nrequest-proof:1');
+        this.assertGeneration(generation);
+        if (isCancelled()) throw new Error('OPERATION_CANCELLED');
+        const envelope = JSON.parse(await this.transport.request(origin, '/api/device-auth/refresh', 'POST', JSON.stringify(body))) as XopcSignedEnvelope;
+        const proof = JSON.parse(await this.crypto.verify(profile.gatewayPublicKey, envelope)) as XopcRefreshProof;
+        if (proof.purpose !== 'device-refresh-v3' || proof.gatewayId !== profile.gatewayId || proof.nonce !== body.nonce
+          || proof.requestId !== body.requestId || !(proof.expiresAt > Date.now() + this.clockOffsetMs) || proof.expiresAt > Date.now() + this.clockOffsetMs + 60000
+          || !proof.tokens || !proof.tokens.accessToken || proof.tokens.refreshToken !== attempt.nextRefreshToken
+          || !(proof.tokens.accessTokenExpiresAt > Date.now() + this.clockOffsetMs) || !(proof.tokens.refreshTokenExpiresAt > Date.now() + this.clockOffsetMs)
+          || proof.requestProofVersion !== 1) throw new Error('GATEWAY_IDENTITY_MISMATCH');
+        this.assertGeneration(generation);
+        if (isCancelled()) throw new Error('OPERATION_CANCELLED');
+        return { route, origin, tokens: proof.tokens };
+      } catch (error) {
+        this.assertGeneration(generation);
+        const err = error as Error;
+        if (error instanceof XopcHttpError && [401, 403].includes(error.status)) throw new Error('DEVICE_AUTH_DENIED');
+        if (proxyAttempt === 0 && origin && this.isLoopbackConnectError(err) && this.invalidateDeadP2pProxy(profile, route, origin)) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new Error('NO_VERIFIED_ROUTE');
+  }
+
+  private async refresh(): Promise<string> {
+    const profile = this.profile;
+    if (!profile) throw new Error('NOT_PAIRED');
+    return withRefreshLock(profile.gatewayId, (): Promise<string> => this.refreshExclusive());
+  }
+
+  private async refreshExclusive(): Promise<string> {
+    const profile = this.profile;
+    const generation = this.generation;
+    if (!profile) throw new Error('NOT_PAIRED');
+    const refreshKey = gatewayCredentialKey(profile.gatewayId, 'refresh');
+    const attemptKey = gatewayCredentialKey(profile.gatewayId, 'refresh-attempt');
+    const refreshToken = await this.store.read(refreshKey);
+    if (!refreshToken) throw new Error('DEVICE_CREDENTIALS_MISSING');
+    const saved = await this.store.read(attemptKey);
+    let attempt: XopcRefreshAttempt;
+    if (saved && (JSON.parse(saved) as XopcRefreshAttempt).refreshToken === refreshToken) {
+      attempt = JSON.parse(saved) as XopcRefreshAttempt;
+    } else {
+      attempt = { refreshToken, nextRefreshToken: await this.crypto.refreshToken(), requestId: this.crypto.uuid() };
+      await this.store.write(attemptKey, JSON.stringify(attempt));
+    }
+    const routes = this.orderRoutesForAutoSelection(profile);
+
+    const isFatalRefreshError = (error: Error): boolean =>
+      error.message === 'OPERATION_CANCELLED' || error.message === 'DEVICE_AUTH_DENIED';
+
+    let winner: XopcRefreshCandidate | undefined;
+    const fallbackIndex = this.findHappyEyeballsFallbackIndex(routes);
+    const remainingRoutes: XopcRoute[] = [];
+    if (fallbackIndex !== -1) {
+      const primaryRoute = routes[0];
+      const fallbackRoute = routes[fallbackIndex];
+      for (let i = 1; i < routes.length; i++) {
+        if (i !== fallbackIndex) remainingRoutes.push(routes[i]);
+      }
+      try {
+        winner = await raceStaggered<XopcRefreshCandidate>(
+          (isCancelled: () => boolean): Promise<XopcRefreshCandidate> =>
+            this.attemptRefreshRoute(profile, primaryRoute, attempt, generation, isCancelled),
+          (isCancelled: () => boolean): Promise<XopcRefreshCandidate> =>
+            this.attemptRefreshRoute(profile, fallbackRoute, attempt, generation, isCancelled),
+          this.effectiveHappyEyeballsDelayMs(),
+          isFatalRefreshError
+        );
+      } catch (error) {
+        this.assertGeneration(generation);
+        const err = error as Error;
+        if (isFatalRefreshError(err)) throw err;
+      }
+    } else {
+      for (let i = 0; i < routes.length; i++) remainingRoutes.push(routes[i]);
+    }
+
+    if (!winner) {
+      for (const route of remainingRoutes) {
+        try {
+          winner = await this.attemptRefreshRoute(profile, route, attempt, generation);
+          break;
+        } catch (error) {
+          this.assertGeneration(generation);
+          const err = error as Error;
+          if (isFatalRefreshError(err)) throw err;
+        }
+      }
+    }
+
+    if (!winner) throw new Error('NO_VERIFIED_ROUTE');
+    this.assertGeneration(generation);
+    await this.store.write(refreshKey, winner.tokens.refreshToken);
+    await this.store.remove(attemptKey);
+    this.assertGeneration(generation);
+    this.bindRequestProof(winner.tokens.accessToken, profile, winner.origin);
+    this.tokens = winner.tokens;
+    profile.activeRouteId = winner.route.id;
+    return this.tokens.accessToken;
+  }
+
+  private activeRouteUrl(): string {
+    const profile = this.profile;
+    if (!profile) throw new Error('NOT_PAIRED');
+    const route = profile.routes.find((item: XopcRoute): boolean => item.id === profile.activeRouteId) ?? profile.routes[0];
+    return route.url;
+  }
+
+  activeOrigin(): string {
+    const profile = this.profile;
+    if (!profile) throw new Error('NOT_PAIRED');
+    const route = profile.routes.find((item): boolean => item.id === profile.activeRouteId) ?? profile.routes[0];
+    if (!route.p2pLink) return route.url;
+    const proxy = xopcLinkTransport.peerProxy(route.p2pLink.endpointId);
+    if (!proxy) throw new Error('XOPC_LINK_NOT_STARTED');
+    return proxy.localBaseUrl;
+  }
+
+  async transferAuth(): Promise<XopcTransferAuth> {
+    const generation = this.generation;
+    const token = await this.accessToken();
+    this.assertGeneration(generation);
+    const profile = this.profile;
+    if (!profile) throw new Error('NOT_PAIRED');
+    const routes = profile.routes.slice().sort((left: XopcRoute, right: XopcRoute): number =>
+      (left.id === profile.activeRouteId ? -1 : 0) - (right.id === profile.activeRouteId ? -1 : 0));
+    let lastError: Error = new Error('NO_VERIFIED_ROUTE');
+    for (const route of routes) {
+      for (let proxyAttempt = 0; proxyAttempt < 2; proxyAttempt++) {
+        let origin = '';
+        try {
+          origin = await this.resolveRoute(route);
+          await this.verifyRoute(profile, origin);
+          this.assertGeneration(generation);
+          this.bindRequestProof(token, profile, origin);
+          profile.activeRouteId = route.id;
+          return { origin, token };
+        } catch (error) {
+          this.assertGeneration(generation);
+          const err = error as Error;
+          if (proxyAttempt === 0 && origin && this.isLoopbackConnectError(err) && this.invalidateDeadP2pProxy(profile, route, origin)) {
+            continue;
+          }
+          lastError = err;
+          if (error instanceof XopcHttpError && error.status < 500) throw lastError;
+          break;
+        }
+      }
+    }
+    throw lastError;
+  }
+
+  private async attemptRequestRoute(
+    profile: XopcProfile,
+    route: XopcRoute,
+    path: string,
+    method: string,
+    body: string,
+    initialToken: string,
+    idempotencyKey: string,
+    generation: number,
+    sendState: XopcSendState,
+    isCancelled: () => boolean = (): boolean => false,
+    extraHeaders?: Record<string, string>
+  ): Promise<XopcRequestCandidate> {
+    let token = initialToken;
+    for (let proxyAttempt = 0; proxyAttempt < 2; proxyAttempt++) {
+      let origin = '';
+      sendState.sent = false;
+      try {
+        origin = await this.resolveRoute(route);
+        this.assertGeneration(generation);
+        if (isCancelled()) throw new Error('OPERATION_CANCELLED');
+        await this.verifyRoute(profile, origin);
+        this.assertGeneration(generation);
+        if (isCancelled()) throw new Error('OPERATION_CANCELLED');
+        this.bindRequestProof(token, profile, origin);
+        let result: string;
+        sendState.sent = true;
+        try { result = await this.transport.request(origin, path, method, body, token, idempotencyKey, extraHeaders); }
+        catch (error) {
+          this.assertGeneration(generation);
+          if (!(error instanceof XopcHttpError) || error.status !== 401) throw error as Error;
+          this.tokens = undefined; token = await this.accessToken();
+          this.assertGeneration(generation);
+          if (isCancelled()) throw new Error('OPERATION_CANCELLED');
+          const retryOrigin = await this.resolveRoute(route);
+          await this.verifyRoute(profile, retryOrigin);
+          this.assertGeneration(generation);
+          if (isCancelled()) throw new Error('OPERATION_CANCELLED');
+          this.bindRequestProof(token, profile, retryOrigin);
+          origin = retryOrigin;
+          result = await this.transport.request(origin, path, method, body, token, idempotencyKey, extraHeaders);
+        }
+        this.assertGeneration(generation);
+        if (isCancelled()) throw new Error('OPERATION_CANCELLED');
+        return { route, origin, result };
+      } catch (error) {
+        this.assertGeneration(generation);
+        const err = error as Error;
+        if (origin && route.p2pLink && this.isLoopbackConnectError(err)) {
+          const invalidated = this.invalidateDeadP2pProxy(profile, route, origin);
+          if (proxyAttempt === 0 && invalidated && (!sendState.sent || method === 'GET')) {
+            continue;
+          }
+        }
+        throw err;
+      }
+    }
+    throw new Error('NO_VERIFIED_ROUTE');
+  }
+
+  async request(path: string, method: string = 'GET', body: string = '', idempotencyKey: string = '',
+    extraHeaders?: Record<string, string>): Promise<string> {
+    const response = await this.requestWithOrigin(path, method, body, idempotencyKey, extraHeaders);
+    return response.result;
+  }
+
+  async requestWithOrigin(path: string, method: string, body: string, idempotencyKey: string = '',
+    extraHeaders?: Record<string, string>, fallbackDelayMs?: number): Promise<XopcRequestCandidate> {
+    const generation = this.generation;
+    const token = await this.accessToken();
+    this.assertGeneration(generation);
+    const profile = this.profile;
+    if (!profile) throw new Error('NOT_PAIRED');
+    const routes = method === 'GET'
+      ? this.orderRoutesForAutoSelection(profile)
+      : profile.routes.slice().sort((left: XopcRoute, right: XopcRoute): number =>
+          (left.id === profile.activeRouteId ? -1 : 0) - (right.id === profile.activeRouteId ? -1 : 0));
+    let lastError: Error = new Error('NO_VERIFIED_ROUTE');
+    const remainingRoutes: XopcRoute[] = [];
+
+    if (method === 'GET') {
+      const fallbackIndex = this.findHappyEyeballsFallbackIndex(routes);
+      if (fallbackIndex !== -1) {
+        const primaryRoute = routes[0];
+        const fallbackRoute = routes[fallbackIndex];
+        for (let i = 1; i < routes.length; i++) {
+          if (i !== fallbackIndex) remainingRoutes.push(routes[i]);
+        }
+        const isFatalGetError = (error: Error): boolean =>
+          error.message === 'OPERATION_CANCELLED' || (error instanceof XopcHttpError && error.status < 500);
+        try {
+          const winner = await raceStaggered<XopcRequestCandidate>(
+            (isCancelled: () => boolean): Promise<XopcRequestCandidate> =>
+              this.attemptRequestRoute(profile, primaryRoute, path, method, body, token, idempotencyKey, generation, { sent: false }, isCancelled, extraHeaders),
+            (isCancelled: () => boolean): Promise<XopcRequestCandidate> =>
+              this.attemptRequestRoute(profile, fallbackRoute, path, method, body, token, idempotencyKey, generation, { sent: false }, isCancelled, extraHeaders),
+            fallbackDelayMs ?? this.effectiveHappyEyeballsDelayMs(),
+            isFatalGetError
+          );
+          this.assertGeneration(generation);
+          profile.activeRouteId = winner.route.id;
+          return winner;
+        } catch (error) {
+          this.assertGeneration(generation);
+          lastError = error as Error;
+          if (isFatalGetError(lastError)) throw lastError;
+        }
+      } else {
+        for (let i = 0; i < routes.length; i++) remainingRoutes.push(routes[i]);
+      }
+    } else {
+      for (let i = 0; i < routes.length; i++) remainingRoutes.push(routes[i]);
+    }
+
+    for (const route of remainingRoutes) {
+      const sendState: XopcSendState = { sent: false };
+      try {
+        const winner = await this.attemptRequestRoute(profile, route, path, method, body, token, idempotencyKey, generation, sendState, (): boolean => false, extraHeaders);
+        this.assertGeneration(generation);
+        profile.activeRouteId = winner.route.id;
+        return winner;
+      } catch (error) {
+        this.assertGeneration(generation);
+        lastError = error as Error;
+        // JSON upload chunks can repeat the same offset on another verified route.
+        const retryChunk = method === 'POST' && /^\/api\/files\/spaces\/[^/]+\/upload$/.test(path) &&
+          (lastError.message === 'NETWORK_TIMEOUT' || lastError.message === 'NETWORK_UNREACHABLE' ||
+          (error instanceof XopcHttpError && error.status >= 500));
+        if (!retryChunk && ((sendState.sent && method !== 'GET') ||
+          (error instanceof XopcHttpError && error.status < 500))) throw lastError;
+      }
+    }
+    throw lastError;
+  }
+
+  async disconnect(): Promise<void> {
+    this.generation++;
+    if (this.pairingTask) { try { await this.pairingTask; } catch (_) {} }
+    if (this.refreshTask) { try { await this.refreshTask; } catch (_) { /* In-flight auth is superseded. */ } }
+    if (this.p2pKeyTask) { try { await this.p2pKeyTask; } catch (_) {} }
+    this.tokens = undefined; this.profile = undefined; this.verifiedUntil.clear();
+    await xopcLinkTransport.close();
+    for (const profile of this.profiles.list()) {
+      await chatHistoryCache.remove(profile.gatewayId);
+      await chatModelCache.remove(profile.gatewayId);
+      await chatSessionCache.remove(profile.gatewayId);
+      await this.profiles.remove(profile.gatewayId);
+    }
+    await this.store.remove('profile'); await this.store.remove('refresh'); await this.store.remove('refresh-attempt');
+    await this.store.remove('pairing'); await this.store.remove('xopc-link-key'); await this.crypto.clearKey();
+  }
+}
+
+export const gatewaySession: XopcGatewaySession = new XopcGatewaySession();

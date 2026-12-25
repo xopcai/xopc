@@ -1,0 +1,34 @@
+# Development override for docker-compose.yml.
+# Usage: pnpm run docker:dev:up / pnpm run docker:dev:down
+# Keeps container state, loopback port, and environment isolated from both
+# host production (~/.xopc) and host local dev (~/.xopc-dev).
+services:
+  xopc-gateway:
+    env_file: !reset []
+    environment:
+      XOPC_ENV: dev
+      XOPC_PROFILE: dev
+      XOPC_DISABLE_DOTENV: "1"
+      XOPC_ALLOW_GATEWAY_FALLBACK: "0"
+      XOPC_SKIP_CHANNELS: "${XOPC_SKIP_CHANNELS:-1}"
+      XOPC_DISABLE_AUTOMATIONS: "1"
+      XOPC_DISABLE_EXTERNAL_PUSH: "1"
+      XOPC_DISABLE_AUTO_TUNNEL: "1"
+      XOPC_SKIP_BROWSER_NATIVE_HOST_INSTALL: "1"
+      XOPC_DISABLE_UPDATE_CHECK: "1"
+    volumes: !override
+      - "${XOPC_DEV_DOCKER_STATE_DIR:-${XOPC_DEV_STATE_DIR:-${HOME:-/tmp}/.xopc-dev}/docker}:/home/node/.xopc"
+      - "${XOPC_DEV_DOCKER_WORKSPACE_DIR:-${XOPC_DEV_STATE_DIR:-${HOME:-/tmp}/.xopc-dev}/docker/workspace}:/home/node/.xopc/workspace"
+    ports: !override
+      - "127.0.0.1:${XOPC_DEV_DOCKER_PORT:-18792}:18790"
+
+  xopc-cli:
+    env_file: !reset []
+    environment:
+      XOPC_ENV: dev
+      XOPC_PROFILE: dev
+      XOPC_DISABLE_DOTENV: "1"
+      XOPC_ALLOW_GATEWAY_FALLBACK: "0"
+    volumes: !override
+      - "${XOPC_DEV_DOCKER_STATE_DIR:-${XOPC_DEV_STATE_DIR:-${HOME:-/tmp}/.xopc-dev}/docker}:/home/node/.xopc"
+      - "${XOPC_DEV_DOCKER_WORKSPACE_DIR:-${XOPC_DEV_STATE_DIR:-${HOME:-/tmp}/.xopc-dev}/docker/workspace}:/home/node/.xopc/workspace"

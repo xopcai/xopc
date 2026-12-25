@@ -1,0 +1,390 @@
+name: Native iOS TestFlight
+
+on:
+  workflow_call:
+    inputs:
+      prepare_only:
+        type: boolean
+        required: true
+  push:
+    tags:
+      - "mobile-ios-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: App version (x.y.z); must match apps/mobile-ios/project.yml
+        required: false
+        default: ""
+        type: string
+      build_number:
+        description: Override for a same-version source fix when Apple requires a higher build number
+        type: string
+      upload:
+        description: Upload the signed IPA to TestFlight
+        required: true
+        default: true
+        type: boolean
+
+concurrency:
+  group: mobile-native-ios-testflight-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      build_number: ${{ steps.release.outputs.build_number }}
+      candidate: ${{ steps.candidate.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Resolve release version
+        id: release
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          PREPARE_ONLY: ${{ inputs.prepare_only }}
+        run: |
+          version_lines="$(sed -n 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*\([0-9][0-9.]*\)[[:space:]]*$/\1/p' apps/mobile-ios/project.yml)"
+          declared_version="$(printf '%s\n' "$version_lines" | sort -u)"
+          version_count="$(printf '%s\n' "$version_lines" | grep -c . || true)"
+          if [[ "$version_count" -ne 2 || ! "$declared_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected matching native iOS app and extension versions in apps/mobile-ios/project.yml" >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            version="${GITHUB_REF_NAME#mobile-ios-v}"
+          elif [[ -n "$INPUT_VERSION" ]]; then
+            version="$INPUT_VERSION"
+          else
+            version="$declared_version"
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Version must use x.y.z format" >&2
+            exit 1
+          fi
+          if [[ "$version" != "$declared_version" ]]; then
+            echo "Release version $version does not match project version $declared_version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          build_number="${INPUT_BUILD_NUMBER:-$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT}"
+          if [[ "$PREPARE_ONLY" == true ]]; then
+            # Keep the candidate workflow counter distinct from older standalone uploads.
+            build_number="$((1000 + GITHUB_RUN_NUMBER / 100)).$((GITHUB_RUN_NUMBER % 100)).$GITHUB_RUN_ATTEMPT"
+          fi
+          [[ "$build_number" =~ ^[1-9][0-9]{0,3}(\.(0|[1-9][0-9]?)){1,2}$ ]]
+          echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve verified iOS release candidate
+        id: candidate
+        if: github.event_name == 'push'
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG_PREFIX: mobile-ios-v
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-candidate.mjs
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.candidate == ''
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      IOS_VERSION: ${{ needs.prepare.outputs.version }}
+      IOS_BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install native iOS tools
+        run: brew install xcodegen swiftformat swiftlint
+      - name: Check formatting
+        working-directory: apps/mobile-ios
+        run: swiftformat XopcMobile XopcMobileTests XopcMobileUITests --lint
+      - name: Check Swift code
+        working-directory: apps/mobile-ios
+        run: swiftlint lint --strict --config .swiftlint.yml
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+          cache: pnpm
+      - name: Install Rust toolchain for iOS
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/xopc-link
+      - name: Generate local math resources and Xcode project
+        run: pnpm install --frozen-lockfile && pnpm run mobile:ios:generate
+      - name: Verify generated project is committed
+        run: git diff --exit-code -- apps/mobile-ios/XopcMobile.xcodeproj/project.pbxproj
+      - name: Run unit tests
+        working-directory: apps/mobile-ios
+        env:
+          # Match the simulator runtime installed on the macos-26 image.
+          DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+        run: |
+          # Wait for CoreSimulator to register devices before asking Xcode to run tests.
+          devices="$(xcrun simctl list devices available --json)"
+          simulator_id="$(jq -r '[.devices["com.apple.CoreSimulator.SimRuntime.iOS-26-5"][]? | select(.name == "iPhone 17 Pro")][0].udid // empty' <<< "$devices")"
+          if [[ -z "$simulator_id" ]]; then
+            xcrun simctl list runtimes
+            xcrun simctl list devices available
+            echo "::error::No available iPhone 17 Pro simulator for iOS 26.5."
+            exit 1
+          fi
+          xcrun simctl bootstatus "$simulator_id" -b
+          xcodebuild \
+            -skipPackagePluginValidation \
+            -project XopcMobile.xcodeproj \
+            -scheme XopcMobile \
+            -destination "platform=iOS Simulator,id=$simulator_id" \
+            -only-testing:XopcMobileTests \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+
+      - name: Install existing iOS distribution signing assets
+        id: signing
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_MAIN_BASE64 }}
+          SHARE_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_SHARE_BASE64 }}
+        run: |
+          for value in CERTIFICATE_BASE64 CERTIFICATE_PASSWORD PROFILE_BASE64 SHARE_PROFILE_BASE64 APPLE_TEAM_ID; do
+            if [[ -z "${!value}" ]]; then
+              echo "Missing GitHub secret value: $value" >&2
+              exit 1
+            fi
+          done
+
+          keychain_path="$RUNNER_TEMP/xopc-native-ios.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          certificate_path="$RUNNER_TEMP/xopc-distribution.p12"
+          printf '%s' "$CERTIFICATE_BASE64" | base64 -D > "$certificate_path"
+          security create-keychain -p "$keychain_password" "$keychain_path"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$keychain_password" "$keychain_path"
+          security import "$certificate_path" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain_path"
+          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain_path" || \
+            echo "Warning: key partition list update returned non-zero; continuing after certificate import"
+          security list-keychains -d user -s "$keychain_path"
+          security find-identity -v -p codesigning "$keychain_path" | grep -E 'Apple Distribution|iPhone Distribution'
+
+          profile_path="$RUNNER_TEMP/main.mobileprovision"
+          profile_plist="$RUNNER_TEMP/main-profile.plist"
+          printf '%s' "$PROFILE_BASE64" | base64 -D > "$profile_path"
+          security cms -D -i "$profile_path" > "$profile_plist"
+          profile_uuid="$(plutil -extract UUID raw -o - "$profile_plist")"
+          application_identifier="$(plutil -extract Entitlements.application-identifier raw -o - "$profile_plist")"
+          test "$application_identifier" = "$APPLE_TEAM_ID.ai.xopc.xopc"
+          profile_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$profile_dir"
+          cp "$profile_path" "$profile_dir/$profile_uuid.mobileprovision"
+          echo "profile_uuid=$profile_uuid" >> "$GITHUB_OUTPUT"
+
+          share_profile_path="$RUNNER_TEMP/share.mobileprovision"
+          share_profile_plist="$RUNNER_TEMP/share-profile.plist"
+          printf '%s' "$SHARE_PROFILE_BASE64" | base64 -D > "$share_profile_path"
+          security cms -D -i "$share_profile_path" > "$share_profile_plist"
+          share_profile_uuid="$(plutil -extract UUID raw -o - "$share_profile_plist")"
+          share_application_identifier="$(plutil -extract Entitlements.application-identifier raw -o - "$share_profile_plist")"
+          test "$share_application_identifier" = "$APPLE_TEAM_ID.ai.xopc.xopc.share"
+          python3 -c 'import plistlib, sys; p=plistlib.load(open(sys.argv[1], "rb")); assert "group.ai.xopc.xopc" in p["Entitlements"].get("com.apple.security.application-groups", []), "Share profile lacks the xopc App Group"' "$share_profile_plist"
+          cp "$share_profile_path" "$profile_dir/$share_profile_uuid.mobileprovision"
+          echo "share_profile_uuid=$share_profile_uuid" >> "$GITHUB_OUTPUT"
+
+      - name: Archive and export signed IPA
+        working-directory: apps/mobile-ios
+        env:
+          PROFILE_UUID: ${{ steps.signing.outputs.profile_uuid }}
+          SHARE_PROFILE_UUID: ${{ steps.signing.outputs.share_profile_uuid }}
+        run: |
+          archive_path="$RUNNER_TEMP/XopcMobile.xcarchive"
+          export_path="$RUNNER_TEMP/xopc-native-ios-export"
+          options_path="$RUNNER_TEMP/ExportOptions.plist"
+          xcodebuild \
+            -skipPackagePluginValidation \
+            -project XopcMobile.xcodeproj \
+            -scheme XopcMobile \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$archive_path" \
+            "MARKETING_VERSION=$IOS_VERSION" \
+            "CURRENT_PROJECT_VERSION=$IOS_BUILD_NUMBER" \
+            "XOPC_IOS_DEVELOPMENT_TEAM=$APPLE_TEAM_ID" \
+            XOPC_IOS_CODE_SIGN_STYLE=Manual \
+            "XOPC_MAIN_PROFILE_UUID=$PROFILE_UUID" \
+            "XOPC_SHARE_PROFILE_UUID=$SHARE_PROFILE_UUID" \
+            'XOPC_IOS_CODE_SIGN_IDENTITY=Apple Distribution' \
+            archive
+
+          python3 -c 'import os, plistlib, sys; plistlib.dump({"method": "app-store-connect", "signingStyle": "manual", "teamID": os.environ["APPLE_TEAM_ID"], "signingCertificate": "Apple Distribution", "provisioningProfiles": {"ai.xopc.xopc": os.environ["PROFILE_UUID"], "ai.xopc.xopc.share": os.environ["SHARE_PROFILE_UUID"]}, "stripSwiftSymbols": True, "manageAppVersionAndBuildNumber": False}, open(sys.argv[1], "wb"))' "$options_path"
+          xcodebuild \
+            -exportArchive \
+            -archivePath "$archive_path" \
+            -exportPath "$export_path" \
+            -exportOptionsPlist "$options_path"
+          ipa_path="$(find "$export_path" -maxdepth 1 -type f -name '*.ipa' -print -quit)"
+          test -n "$ipa_path"
+          mkdir -p dist
+          cp "$ipa_path" dist/xopc-ios.ipa
+
+      - name: Verify signed IPA
+        working-directory: apps/mobile-ios
+        run: |
+          ipa_path="dist/xopc-ios.ipa"
+          verify_path="$RUNNER_TEMP/xopc-native-ios-verify"
+          test -s "$ipa_path"
+          unzip -tq "$ipa_path"
+          mkdir -p "$verify_path"
+          ditto -x -k "$ipa_path" "$verify_path"
+          app_path="$(find "$verify_path/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          test -n "$app_path"
+          codesign --verify --deep --strict --verbose=2 "$app_path"
+          codesign -dv "$app_path" 2> "$RUNNER_TEMP/native-ios-codesign.txt"
+          grep -F "TeamIdentifier=$APPLE_TEAM_ID" "$RUNNER_TEMP/native-ios-codesign.txt"
+          info_path="$app_path/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info_path")" = "ai.xopc.xopc"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info_path")" = "$IOS_VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info_path")" = "$IOS_BUILD_NUMBER"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UISupportedInterfaceOrientations:0' "$info_path")" = "UIInterfaceOrientationPortrait"
+          for orientation in UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight; do
+            /usr/libexec/PlistBuddy -c 'Print :UISupportedInterfaceOrientations~ipad' "$info_path" | grep -F "$orientation"
+          done
+          python3 - "$app_path/PrivacyInfo.xcprivacy" <<'PY'
+          import plistlib
+          import sys
+
+          with open(sys.argv[1], "rb") as manifest_file:
+              manifest = plistlib.load(manifest_file)
+          if not isinstance(manifest, dict) or manifest.get("NSPrivacyTracking") is not False:
+              sys.exit("The bundled privacy manifest must declare NSPrivacyTracking as false.")
+          entries = manifest.get("NSPrivacyAccessedAPITypes")
+          if not isinstance(entries, list):
+              sys.exit("The bundled privacy manifest must contain an NSPrivacyAccessedAPITypes array.")
+
+          declarations = {}
+          for entry in entries:
+              if not isinstance(entry, dict):
+                  sys.exit("Each NSPrivacyAccessedAPITypes entry must be a dictionary.")
+              category = entry.get("NSPrivacyAccessedAPIType")
+              reasons = entry.get("NSPrivacyAccessedAPITypeReasons")
+              if not isinstance(category, str) or not category or category in declarations:
+                  sys.exit(f"Invalid or duplicate privacy API category: {category!r}")
+              if not isinstance(reasons, list) or not reasons or not all(isinstance(reason, str) and reason for reason in reasons):
+                  sys.exit(f"Invalid privacy API reasons for {category}.")
+              declarations[category] = reasons
+
+          for category, reason in {
+              "NSPrivacyAccessedAPICategoryUserDefaults": "CA92.1",
+              "NSPrivacyAccessedAPICategorySystemBootTime": "35F9.1",
+              "NSPrivacyAccessedAPICategoryFileTimestamp": "C617.1",
+          }.items():
+              if reason not in declarations.get(category, []):
+                  sys.exit(f"The bundled privacy manifest is missing {reason} for {category}.")
+          PY
+
+      - name: Record signed IPA identity and checksum
+        working-directory: apps/mobile-ios/dist
+        run: |
+          jq -n --arg sha "$GITHUB_SHA" --arg version "$IOS_VERSION" --arg buildNumber "$IOS_BUILD_NUMBER" \
+            '{sha:$sha, version:$version, buildNumber:$buildNumber}' > identity.json
+          shasum -a 256 xopc-ios.ipa identity.json > SHA256SUMS
+
+      - name: Seal the verified TestFlight candidate
+        if: inputs.prepare_only
+        env:
+          XOPC_RELEASE_FILE_KEY: ${{ secrets.IOS_RELEASE_ARTIFACT_KEY }}
+        run: |
+          dir="$RUNNER_TEMP/ios-candidate"
+          mkdir -p "$dir"
+          node scripts/encrypted-release-file.mjs encrypt apps/mobile-ios/dist/xopc-ios.ipa "$dir/xopc-ios.ipa.enc"
+          cp apps/mobile-ios/dist/identity.json "$dir/identity.json"
+          cd "$dir"
+          shasum -a 256 xopc-ios.ipa.enc identity.json > SHA256SUMS
+      - name: Upload sealed TestFlight candidate
+        if: inputs.prepare_only
+        uses: actions/upload-artifact@v7
+        with:
+          name: xopc-native-ios-${{ github.sha }}
+          path: ${{ runner.temp }}/ios-candidate/
+          overwrite: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload signed IPA artifact
+        if: ${{ !inputs.prepare_only }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: xopc-native-ios-${{ needs.prepare.outputs.version }}-${{ needs.prepare.outputs.build_number }}
+          path: |
+            apps/mobile-ios/dist/xopc-ios.ipa
+            apps/mobile-ios/dist/SHA256SUMS
+            apps/mobile-ios/dist/identity.json
+          overwrite: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
+  upload:
+    needs: [prepare, build]
+    if: >-
+      ${{ !cancelled() && !inputs.prepare_only && (github.event_name == 'push' || inputs.upload) &&
+          needs.prepare.result == 'success' &&
+          (needs.prepare.outputs.candidate != '' || needs.build.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.prepare.outputs.candidate != '' && format('xopc-native-ios-{0}', github.sha) || format('xopc-native-ios-{0}-{1}', needs.prepare.outputs.version, needs.prepare.outputs.build_number) }}
+          path: signed-ipa
+          github-token: ${{ needs.prepare.outputs.candidate != '' && github.token || '' }}
+          run-id: ${{ needs.prepare.outputs.candidate || github.run_id }}
+      - name: Check signed artifact checksum and identity
+        working-directory: signed-ipa
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          sha256sum --strict --check SHA256SUMS
+          jq -e --arg sha "$GITHUB_SHA" --arg version "$EXPECTED_VERSION" \
+            '.sha == $sha and .version == $version and (.buildNumber | test("^[1-9][0-9]{0,3}([.](0|[1-9][0-9]?)){1,2}$"))' identity.json
+          jq -r '"iOS " + .version + " build " + .buildNumber' identity.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open the previously verified TestFlight candidate
+        if: needs.prepare.outputs.candidate != ''
+        env:
+          XOPC_RELEASE_FILE_KEY: ${{ secrets.IOS_RELEASE_ARTIFACT_KEY }}
+        run: node scripts/encrypted-release-file.mjs decrypt signed-ipa/xopc-ios.ipa.enc signed-ipa/xopc-ios.ipa
+
+      - name: Upload IPA to TestFlight and record Apple receipt
+        env:
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_API_ISSUER: ${{ secrets.APP_STORE_CONNECT_API_ISSUER }}
+          APP_STORE_CONNECT_PRIVATE_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY_BASE64 }}
+        run: |
+          node scripts/upload-testflight.mjs signed-ipa/identity.json signed-ipa/xopc-ios.ipa > signed-ipa/apple.json
+          jq --slurpfile apple signed-ipa/apple.json \
+            '. + {state:"accepted", submittedAt:$apple[0].uploadedAt, apple:$apple[0]}' \
+            signed-ipa/identity.json > signed-ipa/result.json
+      - uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: ios-result-${{ github.sha }}
+          path: signed-ipa/result.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 30

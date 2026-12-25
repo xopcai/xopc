@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2023"],
+    "outDir": "./dist",
+    "rootDir": ".",
+    "strict": true,
+    "useUnknownInCatchVariables": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "declaration": true,
+    "sourceMap": true,
+    "resolveJsonModule": true,
+    "allowSyntheticDefaultImports": true,
+    "allowJs": true,
+    "paths": {
+      "@xopcai/xopc/extension-sdk": ["./src/extensions/sdk/index.ts"],
+      "@xopcai/xopc/extension-sdk/*": ["./src/extensions/sdk/*"],
+      "@xopcai/xopc/*": ["./src/*"],
+      "*": ["./node_modules/@types/*", "./node_modules/*"]
+    }
+  },
+  "include": [
+    "src/**/*",
+    "extensions/telegram/src/**/*",
+    "extensions/weixin/src/**/*",
+    "extensions/feishu/src/**/*",
+    "extensions/dingtalk/src/**/*",
+    "extensions/wecom/src/**/*",
+    "extensions/slack/src/**/*",
+    "extensions/discord/src/**/*"
+  ],
+  "exclude": ["node_modules", "dist", "**/__tests__/**/*"]
+}

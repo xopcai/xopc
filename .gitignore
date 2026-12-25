@@ -1,0 +1,156 @@
+# Dependencies
+node_modules/
+package-lock.json
+yarn.lock
+# Build output
+dist/
+packages/browser-ext/release/
+out/
+output/
+build/
+
+# Accidental tsc emit next to source (real output is under dist/)
+src/**/*.js
+src/**/*.js.map
+src/**/*.d.ts.map
+src/**/*.d.ts
+!src/cli/types/cli-table3.d.ts
+
+# Accidental tsc/tsup emit inside workspace extensions (sources live in extensions/*/src)
+extensions/**/src/**/*.js
+extensions/**/src/**/*.js.map
+extensions/**/src/**/*.d.ts
+extensions/**/src/**/*.d.ts.map
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Environment
+.env
+.env.local
+.env.*.local
+/fly.local.toml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# pnpm
+pnpm-store/
+.pnpm-store/
+
+# Test coverage
+coverage/
+
+# Misc
+*.pem
+.cache/
+.xopc-evals/
+/coder-eval-results/
+.agent-evals/
+
+# Memory (local notes, not for git)
+# Note: Only root-level memory/, not src/agent/prompt/memory/
+/memory/
+!src/agent/memory/
+!src/agent/prompt/memory/
+docs/.vitepress/cache/
+
+# Auto-generated dependency-cruiser artifacts (run `pnpm run depcheck:graph` etc.)
+docs/dependency-graph.mmd
+docs/dependency-archi.dot
+docs/dependency-violations.html
+
+# Docs-local
+.docs-local
+
+.pi
+.bundle-flow/
+
+# Worktrees
+.worktrees/
+.docs
+
+# Optional local frpc prefetch (scripts/download-frpc-binaries.mjs → ~/.xopc/bin)
+electron/resources/frpc/
+
+
+.agents
+.test
+
+# Local article drafts, publication records, and growth materials
+/docs/articles/
+diagnosis/
+
+# Local HarmonyOS screen and interaction reference for native mobile parity
+/docs/mobile-reference/
+
+# Generated local KaTeX resources (mobile:math:assets)
+/apps/mobile-ios/XopcMobile/Resources/Math/
+/apps/mobile-android/app/src/main/assets/math/
+/apps/mobile-harmony/entry/src/main/resources/rawfile/math/
+
+# Generated local chart resources (mobile:charts:assets)
+/apps/mobile-ios/XopcMobile/Resources/Charts/
+/apps/mobile-android/app/src/main/assets/charts/
+/apps/mobile-harmony/entry/src/main/resources/rawfile/charts/
+
+
+/reports
+
+# Local UX research and verification output
+/ux-audit-*-evidence/
+/assets/brand/loopi/native-validation/
+/assets/brand/loopi/desktop-pet-implementation.png
+/assets/brand/loopi/desktop-pet-preview-v5-screenshot.png
+/docs/design/chat-charts-matrix-results/
+/scripts/.flash-latency.*.mts
+
+# Historical run output. Keep the inputs used for offline Phone Use reproduction.
+/docs/design/technical/evidence/*
+!/docs/design/technical/evidence/README.md
+!/docs/design/technical/evidence/phone-real-app-v[12]-source-2026-10-24.tar.gz
+!/docs/design/technical/evidence/phone-real-app-v[12]-traces-2026-10-24.tar.gz
+/docs/design/technical/cloud-onboarding-live-*.json
+/docs/design/technical/conversational-setup*-evaluation-*.json
+/docs/design/technical/note-*-2026-10-1[56].json
+/docs/design/technical/personal-allocation-live-verification-*.json
+/docs/design/technical/personal-dialogue-style-baseline-*.json
+/docs/design/technical/personal-dialogue-style-p0-comparison-*.json
+/docs/design/technical/personal-performance-live-*-acceptance.json
+/docs/design/technical/personal-performance-live-*-reads.json
+/docs/design/technical/personal-performance-regression-*.json
+/docs/design/technical/personal-result-reading-live-*.json
+/docs/design/technical/personal-task-handoff-live-*.json
+/docs/design/technical/personal-task-revision-live-*.json
+
+# Local Phone Use benchmark workspaces
+/.phone-apps-baseline-*/
+
+# HarmonyOS native compiler intermediates
+apps/mobile-harmony/entry/.cxx/
+
+/apps/mobile-android/.kotlin/
+
+# Rust native xopc-link build artifacts
+/native/xopc-link/target/
+/native/xopc-link/dist-mobile/
+
+# Local HarmonyOS / runtime logs and personal AI tool shims
+/.hvigor/
+/.xopc/
+/.deveco-flow/
+/.claude/CLAUDE.md
+/.cursor/rules/deveco-flow.mdc
+/.windsurfrules
+/opencode.json

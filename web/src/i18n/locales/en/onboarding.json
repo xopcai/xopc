@@ -1,0 +1,14 @@
+{
+  "onboarding": {
+    "title": "Welcome to xopc",
+    "subtitle": "A personal agent that carries the busywork while keeping direction, judgment, and final decisions with you.",
+    "step1Title": "Choose an AI service",
+    "step1Subtitle": "The recommended model is set up automatically.",
+    "profileCallNameLabel": "Name",
+    "profileCallNamePlaceholder": "For example: Alex, Joyce, Mic",
+    "back": "Back",
+    "continue": "Continue",
+    "skipSetup": "Skip setup",
+    "providerRecommended": "Recommended"
+  }
+}

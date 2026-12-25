@@ -1,0 +1,1058 @@
+/* Syntax highlighting — light theme (hljs); dark overrides below match `html.dark` app theme */
+@import 'highlight.js/styles/github.css';
+
+/* Markdown body — tokens aligned with `web` @theme + design system */
+
+.markdown-render-boundary {
+  min-width: 0;
+  isolation: isolate;
+  contain: layout paint;
+  overflow-wrap: anywhere;
+}
+
+.markdown-body {
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  letter-spacing: -0.011em;
+  color: inherit;
+}
+
+/* Chat owns its reading scale; shared Markdown keeps the compact document default. */
+.assistant-markdown-content .markdown-body,
+.chat-user-message .markdown-body {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 {
+  margin-top: 1.35em;
+  margin-bottom: 0.45em;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.022em;
+  color: var(--color-fg);
+}
+
+.markdown-body h1 {
+  font-size: 1.5em;
+  border-bottom: 1px solid var(--color-edge);
+  padding-bottom: 0.3em;
+}
+
+.markdown-body h2 {
+  font-size: 1.3em;
+  border-bottom: 1px solid var(--color-edge);
+  padding-bottom: 0.3em;
+}
+
+.markdown-body h3 {
+  font-size: 1.1em;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  margin-bottom: 1em;
+  padding-left: 2em;
+}
+
+.markdown-body li {
+  margin-bottom: 0.35em;
+}
+
+.markdown-body code {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  background: color-mix(in srgb, var(--color-fg) 8%, transparent);
+  padding: 0.15em 0.4em;
+  border-radius: 0.4rem;
+  color: var(--color-fg-muted);
+}
+
+.markdown-body pre {
+  background: var(--color-surface-hover);
+  border-radius: var(--radius-xl);
+  padding: 1em;
+  overflow-x: auto;
+  margin-bottom: 1em;
+  border: 1px solid var(--color-edge);
+}
+
+/* Shared fenced blocks: toolbar and code body. */
+.markdown-code-block {
+  margin: 0 0 1em;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-xl);
+  /* `overflow: hidden` prevents `position: sticky` on the header from reaching the chat scrollport */
+  overflow: visible;
+  background: var(--color-surface-hover);
+}
+
+.markdown-code-block-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2.25rem;
+  padding: 0.35rem 0.65rem 0.35rem 0.85rem;
+  border-bottom: 1px solid var(--color-edge);
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  /* Darker than code pane (`surface-hover`) — opaque toolbar strip */
+  background: var(--color-surface-active);
+}
+
+.markdown-code-block-lang {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  color: var(--color-fg-muted);
+  text-transform: lowercase;
+  user-select: none;
+}
+
+.markdown-code-copy-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-fg-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease,
+    transform 0.12s ease;
+}
+
+.markdown-code-block:hover .markdown-code-copy-btn,
+.markdown-code-block:focus-within .markdown-code-copy-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.markdown-code-copy-btn:hover {
+  color: var(--color-fg);
+  background: var(--color-surface-panel);
+}
+
+.markdown-code-copy-btn:active {
+  transform: scale(0.97);
+}
+
+.markdown-code-copy-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.markdown-code-copy-inner {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.markdown-code-copy-btn svg {
+  width: 1rem;
+  height: 1rem;
+  pointer-events: none;
+}
+
+.markdown-body .markdown-code-block > pre {
+  margin: 0;
+  border: none;
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  background: var(--color-surface-hover);
+}
+
+/* Assistant code blocks use the same quiet neutral treatment as inline code. */
+html:not(.dark) .assistant-markdown-content .markdown-code-block,
+html:not(.dark) .assistant-markdown-content .markdown-body .markdown-code-block > pre {
+  background: color-mix(in srgb, var(--color-fg) 4%, var(--color-surface-panel));
+}
+
+html:not(.dark) .assistant-markdown-content .markdown-code-block-header {
+  background: color-mix(in srgb, var(--color-fg) 7%, var(--color-surface-panel));
+}
+
+html.dark .markdown-code-block {
+  border-color: var(--color-edge);
+  background: #0d1117;
+}
+
+html.dark .markdown-code-block-header {
+  /* Opaque, darker than `#0d1117` code pane */
+  background: #06080b;
+  border-bottom-color: var(--color-edge);
+}
+
+html.dark .markdown-code-block-lang {
+  color: var(--color-fg-muted);
+}
+
+html.dark .markdown-body .markdown-code-block > pre {
+  background: #0d1117;
+}
+
+html.dark .markdown-code-copy-btn {
+  color: var(--color-fg-subtle);
+  background: transparent;
+}
+
+html.dark .markdown-code-copy-btn:hover {
+  color: var(--color-fg);
+  background: #121820;
+}
+
+/**
+ * Chat scroll container (`.chat-messages`) uses top padding (`py-4` / `pt-5` in `chat-page.tsx`).
+ * Without offset, `position: sticky; top: 0` aligns to the content box below that padding, leaving a gap.
+ */
+.chat-messages .markdown-code-block-header {
+  top: -1rem;
+}
+
+.chat-messages.chat-messages--compact-welcome .markdown-code-block-header {
+  top: -1.25rem;
+}
+
+/* Side chat uses a floating corner pill + top fade instead of an opaque full-width header,
+ * so sticky code block headers would detach mid-viewport and collide with the corner pill. */
+.chat-messages[data-side-chat-scroll-viewport] .markdown-code-block-header {
+  position: static;
+}
+
+.markdown-body pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-size: 0.8125rem;
+}
+
+.markdown-body blockquote {
+  margin: 0 0 1em;
+  padding: 0.1em 0 0.1em 1em;
+  border-left: 2px solid var(--color-edge-strong);
+  color: var(--color-fg-muted);
+  background: transparent;
+  border-radius: 0;
+}
+
+.markdown-body a[href] {
+  color: var(--color-accent-fg);
+  text-decoration: none;
+}
+
+.markdown-body a[href]:hover {
+  text-decoration: underline;
+}
+
+.markdown-body a[href]:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+
+.markdown-body hr {
+  height: 1px;
+  background: var(--color-edge);
+  border: none;
+  margin: 1.5em 0;
+}
+
+.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 1em;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid var(--color-edge-subtle);
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+
+.markdown-body th {
+  background: var(--color-surface-hover);
+  font-weight: 600;
+  color: var(--color-fg);
+}
+
+.markdown-body tbody tr:hover td {
+  background: var(--color-surface-hover);
+}
+
+.markdown-body p {
+  margin: 0 0 0.75em;
+}
+
+.markdown-body.markdown-note {
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+
+.markdown-body.markdown-note p {
+  margin-bottom: 0.65em;
+}
+
+.markdown-body strong {
+  font-weight: 600;
+}
+
+.markdown-body em {
+  font-style: italic;
+}
+
+/* Compact — chat bubbles */
+.markdown-body.markdown-compact h1,
+.markdown-body.markdown-compact h2,
+.markdown-body.markdown-compact h3 {
+  margin-top: 1.25em;
+  margin-bottom: 0.4em;
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.markdown-body.markdown-compact p {
+  margin: 0 0 0.8em;
+}
+
+.markdown-body.markdown-compact > :first-child {
+  margin-top: 0;
+}
+
+/* Only the final rendered block is the end of the complete Markdown document. */
+.markdown-body.markdown-compact:not(.markdown-stream-block) > :last-child {
+  margin-bottom: 0;
+}
+
+
+.xopc-chat-markdown > .markdown-stream-block:last-child > :last-child {
+  margin-bottom: 0;
+}
+
+.xopc-chat-markdown > .markdown-stream-block {
+  margin-block: 0;
+}
+
+.xopc-chat-markdown > .markdown-stream-block:first-child > :first-child {
+  margin-top: 0;
+}
+
+.xopc-chat-markdown > .markdown-stream-block:last-child > :has(+ [data-xopc-watermark]) {
+  margin-bottom: 0;
+}
+
+.xopc-chat-markdown > .markdown-stream-block:last-child {
+  margin-bottom: 0;
+}
+
+.xopc-chat-markdown .markdown-code-block > pre {
+  max-height: 28rem;
+  overflow: auto;
+}
+
+.xopc-chat-markdown .markdown-table-block {
+  position: relative;
+  max-width: 100%;
+  margin: 0 0 1em;
+}
+
+.xopc-chat-markdown .markdown-table-scroll {
+  max-width: 100%;
+  margin-bottom: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-panel);
+  container-type: inline-size;
+}
+
+.xopc-chat-markdown .markdown-table-scroll:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.markdown-body.xopc-chat-markdown .markdown-table-scroll > table,
+.markdown-body.xopc-chat-markdown .markdown-table-preview-surface > table {
+  display: table;
+  width: 100%;
+  min-width: 100%;
+  max-width: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: auto;
+  overflow: visible;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  background: var(--color-surface-panel);
+}
+
+.markdown-body.xopc-chat-markdown th,
+.markdown-body.xopc-chat-markdown td {
+  border: 0;
+  border-bottom: 1px solid var(--color-edge-subtle);
+  padding-block: 0.55rem;
+  padding-inline: clamp(0.625rem, 2.2cqi, 0.875rem);
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  vertical-align: top;
+  min-width: 7.5rem;
+  max-width: 24rem;
+}
+
+.markdown-body.xopc-chat-markdown thead th {
+  background: var(--color-surface-grouped);
+  border-bottom: 1px solid var(--color-edge);
+  font-weight: 600;
+  color: var(--color-fg);
+  vertical-align: bottom;
+}
+
+.markdown-body.xopc-chat-markdown tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.markdown-body.xopc-chat-markdown tbody tr:hover td {
+  background: var(--color-surface-hover);
+}
+
+/* Column sizing tiers derived from table content analysis. */
+.markdown-body.xopc-chat-markdown :is(th, td)[data-col-kind="compact"] {
+  min-width: 5.5rem;
+  max-width: 14rem;
+}
+
+.markdown-body.xopc-chat-markdown th[data-col-kind="compact"] {
+  white-space: nowrap;
+}
+
+.markdown-body.xopc-chat-markdown :is(th, td)[data-col-kind="identifier"] {
+  min-width: 11rem;
+  max-width: 19rem;
+}
+
+.markdown-body.xopc-chat-markdown :is(th, td)[data-col-kind="prose"] {
+  min-width: 18rem;
+  max-width: 28rem;
+}
+
+.markdown-body.xopc-chat-markdown :is(th, td)[data-col-kind="default"] {
+  min-width: 8rem;
+  max-width: 20rem;
+}
+
+/* Two-column tables can let the second column absorb available reading width cleanly. */
+.markdown-body.xopc-chat-markdown table[data-table-cols="2"] :is(th, td):last-child {
+  max-width: none;
+}
+
+.markdown-body.xopc-chat-markdown :is(th, td)[data-markdown-align="left"] {
+  text-align: left;
+}
+
+.markdown-body.xopc-chat-markdown :is(th, td)[data-markdown-align="center"] {
+  text-align: center;
+}
+
+.markdown-body.xopc-chat-markdown :is(th, td)[data-markdown-align="right"] {
+  text-align: right;
+}
+
+.markdown-body.xopc-chat-markdown td[data-markdown-compact-number] {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Quieter inline code chips inside chat tables so dense technical columns stay scannable. */
+.markdown-body.xopc-chat-markdown :is(th, td) code {
+  font-size: 0.8125rem;
+  padding: 0.1em 0.35em;
+  border-radius: 0.3rem;
+  background: color-mix(in srgb, var(--color-fg) 6%, transparent);
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+/* Sticky first column when a multi-column table overflows horizontally on non-tiny viewports. */
+@container (min-width: 28rem) {
+  .xopc-chat-markdown .markdown-table-block[data-sticky-first-col="true"] .markdown-table-scroll :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: var(--color-surface-panel);
+  }
+
+  .xopc-chat-markdown .markdown-table-block[data-sticky-first-col="true"] .markdown-table-scroll thead th:first-child {
+    z-index: 3;
+    background: var(--color-surface-grouped);
+  }
+
+  .xopc-chat-markdown .markdown-table-block[data-sticky-first-col="true"] .markdown-table-scroll tbody tr:hover td:first-child {
+    background: var(--color-surface-hover);
+  }
+
+  .xopc-chat-markdown .markdown-table-block[data-sticky-first-col="true"][data-scroll-left="true"] .markdown-table-scroll :is(th, td):first-child {
+    border-right: 1px solid var(--color-edge);
+    box-shadow: 6px 0 12px -8px rgb(15 23 42 / 0.24);
+  }
+
+  html.dark .xopc-chat-markdown .markdown-table-block[data-sticky-first-col="true"][data-scroll-left="true"] .markdown-table-scroll :is(th, td):first-child {
+    box-shadow: 6px 0 14px -6px rgb(0 0 0 / 0.55);
+  }
+}
+
+/* Horizontal scroll edge fade hints. */
+.xopc-chat-markdown .markdown-table-fade {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 2rem;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease;
+  z-index: 4;
+}
+
+.xopc-chat-markdown .markdown-table-fade-left {
+  left: 1px;
+  border-radius: calc(var(--radius-lg) - 1px) 0 0 calc(var(--radius-lg) - 1px);
+  background: linear-gradient(to right, var(--color-surface-panel), transparent);
+}
+
+.xopc-chat-markdown .markdown-table-fade-right {
+  right: 1px;
+  border-radius: 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0;
+  background: linear-gradient(to left, var(--color-surface-panel), transparent);
+}
+
+.xopc-chat-markdown .markdown-table-block[data-scroll-left="true"]:not([data-sticky-first-col="true"]) .markdown-table-fade-left,
+.xopc-chat-markdown .markdown-table-block[data-scroll-right="true"] .markdown-table-fade-right {
+  opacity: 1;
+}
+
+/* Floating hover toolbar for table copy and wide preview actions. */
+.xopc-chat-markdown .markdown-table-actions {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.45rem;
+  z-index: 5;
+  display: flex;
+  gap: 0.2rem;
+  padding: 0.2rem;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-surface-overlay) 92%, transparent);
+  box-shadow: var(--shadow-surface);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-0.2rem);
+  transition: opacity 150ms ease, transform 150ms ease;
+  backdrop-filter: blur(8px);
+}
+
+.xopc-chat-markdown .markdown-table-block:hover .markdown-table-actions,
+.xopc-chat-markdown .markdown-table-block:focus-within .markdown-table-actions {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.markdown-table-action-button {
+  display: inline-flex;
+  width: 1.625rem;
+  height: 1.625rem;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-fg-muted);
+  cursor: pointer;
+  transition: color 150ms ease, background-color 150ms ease, transform 120ms ease;
+}
+
+.markdown-table-action-button:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-fg);
+}
+
+.markdown-table-action-button:active {
+  transform: scale(0.95);
+}
+
+.markdown-table-action-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* Full-width table preview modal surface with sticky header & first column. */
+.markdown-table-preview-body {
+  min-width: 100%;
+}
+
+.markdown-table-preview-surface {
+  width: 100%;
+  overflow: visible;
+}
+
+.markdown-body.xopc-chat-markdown .markdown-table-preview-surface > table {
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-lg);
+}
+
+.markdown-body.xopc-chat-markdown .markdown-table-preview-surface > table thead tr:first-child th:first-child {
+  border-top-left-radius: calc(var(--radius-lg) - 1px);
+}
+
+.markdown-body.xopc-chat-markdown .markdown-table-preview-surface > table thead tr:first-child th:last-child {
+  border-top-right-radius: calc(var(--radius-lg) - 1px);
+}
+
+.markdown-body.xopc-chat-markdown .markdown-table-preview-surface > table tbody tr:last-child td:first-child {
+  border-bottom-left-radius: calc(var(--radius-lg) - 1px);
+}
+
+.markdown-body.xopc-chat-markdown .markdown-table-preview-surface > table tbody tr:last-child td:last-child {
+  border-bottom-right-radius: calc(var(--radius-lg) - 1px);
+}
+
+.markdown-table-preview-body :is(th, td) {
+  padding-inline: 0.9rem;
+  padding-block: 0.65rem;
+}
+
+.markdown-table-preview-body :is(th, td)[data-col-kind="identifier"] {
+  min-width: 12rem;
+  max-width: 24rem;
+}
+
+.markdown-table-preview-body :is(th, td)[data-col-kind="prose"] {
+  min-width: 20rem;
+  max-width: 38rem;
+}
+
+.markdown-table-preview-body thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+.markdown-table-preview-surface[data-sticky-first-col="true"] :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--color-surface-panel);
+  border-right: 1px solid var(--color-edge-subtle);
+}
+
+.markdown-table-preview-surface[data-sticky-first-col="true"] thead th:first-child {
+  z-index: 4;
+  background: var(--color-surface-grouped);
+}
+
+.markdown-table-preview-surface[data-sticky-first-col="true"] tbody tr:hover td:first-child {
+  background: var(--color-surface-hover);
+}
+
+.xopc-chat-markdown .markdown-mermaid svg {
+  max-width: 100%;
+}
+
+.markdown-body.markdown-compact pre {
+  margin-bottom: 0.75em;
+}
+
+.markdown-body.markdown-compact .markdown-code-block {
+  margin-bottom: 0.75em;
+}
+
+.markdown-body.markdown-compact .markdown-code-block > pre {
+  margin-bottom: 0;
+}
+
+/* Mermaid diagram blocks */
+.markdown-mermaid {
+  margin: 0 0 1em;
+  padding: 1em;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-grouped);
+  overflow-x: auto;
+  text-align: center;
+}
+
+.markdown-mermaid svg {
+  max-width: 100%;
+  height: auto;
+  display: inline-block;
+}
+
+.markdown-mermaid-interactive {
+  position: relative;
+}
+
+.markdown-mermaid-interactive > svg {
+  cursor: zoom-in;
+}
+
+.markdown-mermaid-actions {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 1;
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-overlay);
+  box-shadow: var(--shadow-popover);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-0.25rem);
+  transition: opacity 150ms ease, transform 150ms ease;
+  backdrop-filter: blur(8px);
+}
+
+.markdown-mermaid-interactive:hover .markdown-mermaid-actions,
+.markdown-mermaid-interactive:focus-within .markdown-mermaid-actions {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.markdown-mermaid-action-button,
+.mermaid-preview-toolbar-button {
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-fg-muted);
+  transition: color 150ms ease, background-color 150ms ease, transform 150ms ease;
+}
+
+.markdown-mermaid-action-button:hover,
+.mermaid-preview-toolbar-button:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-fg);
+}
+
+.markdown-mermaid-action-button:active,
+.mermaid-preview-toolbar-button:active {
+  transform: scale(0.95);
+}
+
+.markdown-mermaid-action-button:focus-visible,
+.mermaid-preview-toolbar-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.markdown-mermaid-action-button:disabled,
+.mermaid-preview-toolbar-button:disabled {
+  cursor: wait;
+  opacity: 0.5;
+}
+
+.markdown-mermaid-action-button {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+@media (hover: none) {
+  .markdown-code-copy-btn {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .markdown-mermaid-actions,
+  .xopc-chat-markdown .markdown-table-actions {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 640px) {
+  .mermaid-preview-secondary-action {
+    display: none;
+  }
+}
+
+.markdown-mermaid-error {
+  display: flex;
+  min-height: 6rem;
+  align-items: center;
+  justify-content: center;
+}
+
+.markdown-mermaid-error-message {
+  color: var(--color-danger);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.markdown-body.markdown-compact .markdown-mermaid {
+  margin-bottom: 0.75em;
+}
+
+/* GitHub Dark hljs when app shell is dark (`html.dark`), scoped to markdown preview */
+html.dark .markdown-body pre code.hljs {
+  display: block;
+  overflow-x: auto;
+  padding: 1em;
+}
+
+html.dark .markdown-body code.hljs {
+  padding: 3px 5px;
+}
+
+html.dark .markdown-body .hljs {
+  color: #c9d1d9;
+  background: var(--color-surface-panel);
+}
+
+html.dark .markdown-body .hljs-doctag,
+html.dark .markdown-body .hljs-keyword,
+html.dark .markdown-body .hljs-meta .hljs-keyword,
+html.dark .markdown-body .hljs-template-tag,
+html.dark .markdown-body .hljs-template-variable,
+html.dark .markdown-body .hljs-type,
+html.dark .markdown-body .hljs-variable.language_ {
+  color: #ff7b72;
+}
+
+html.dark .markdown-body .hljs-title,
+html.dark .markdown-body .hljs-title.class_,
+html.dark .markdown-body .hljs-title.class_.inherited__,
+html.dark .markdown-body .hljs-title.function_ {
+  color: #d2a8ff;
+}
+
+html.dark .markdown-body .hljs-attr,
+html.dark .markdown-body .hljs-attribute,
+html.dark .markdown-body .hljs-literal,
+html.dark .markdown-body .hljs-meta,
+html.dark .markdown-body .hljs-number,
+html.dark .markdown-body .hljs-operator,
+html.dark .markdown-body .hljs-variable,
+html.dark .markdown-body .hljs-selector-attr,
+html.dark .markdown-body .hljs-selector-class,
+html.dark .markdown-body .hljs-selector-id {
+  color: #79c0ff;
+}
+
+html.dark .markdown-body .hljs-regexp,
+html.dark .markdown-body .hljs-string,
+html.dark .markdown-body .hljs-meta .hljs-string {
+  color: #a5d6ff;
+}
+
+html.dark .markdown-body .hljs-built_in,
+html.dark .markdown-body .hljs-symbol {
+  color: #ffa657;
+}
+
+html.dark .markdown-body .hljs-comment,
+html.dark .markdown-body .hljs-code,
+html.dark .markdown-body .hljs-formula {
+  color: #8b949e;
+}
+
+html.dark .markdown-body .hljs-name,
+html.dark .markdown-body .hljs-quote,
+html.dark .markdown-body .hljs-selector-tag,
+html.dark .markdown-body .hljs-selector-pseudo {
+  color: #7ee787;
+}
+
+html.dark .markdown-body .hljs-subst {
+  color: #c9d1d9;
+}
+
+html.dark .markdown-body .hljs-section {
+  color: #1f6feb;
+  font-weight: bold;
+}
+
+html.dark .markdown-body .hljs-bullet {
+  color: #f2cc60;
+}
+
+html.dark .markdown-body .hljs-emphasis {
+  color: #c9d1d9;
+  font-style: italic;
+}
+
+html.dark .markdown-body .hljs-strong {
+  color: #c9d1d9;
+  font-weight: bold;
+}
+
+html.dark .markdown-body .hljs-addition {
+  color: #aff5b4;
+  background-color: #033a16;
+}
+
+html.dark .markdown-body .hljs-deletion {
+  color: #ffdcd7;
+  background-color: #67060c;
+}
+
+
+/* Tailwind resets list markers; chat Markdown restores their semantic hierarchy. */
+.xopc-chat-markdown ul { list-style-type: disc; }
+.xopc-chat-markdown ol { list-style-type: decimal; }
+.xopc-chat-markdown ul ul { list-style-type: circle; }
+.xopc-chat-markdown ul ul ul { list-style-type: square; }
+.xopc-chat-markdown li > ul,
+.xopc-chat-markdown li > ol {
+  margin-top: 0.35em;
+  margin-bottom: 0;
+}
+.xopc-chat-markdown li.task-list-item { list-style-type: none; }
+.xopc-chat-markdown li.task-list-item > input[type="checkbox"] { margin-right: 0.4em; }
+
+/* The pre owns padding and scrolling in both themes; avoid a second highlight.js scrollport. */
+.markdown-body.xopc-chat-markdown .markdown-code-block > pre > code.hljs {
+  display: block;
+  padding: 0;
+  overflow: visible;
+  background: transparent;
+}
+
+.markdown-math { min-width: 0; max-width: 100%; color: inherit; }
+.markdown-math-display { position: relative; padding: 2rem 0 .75rem; }
+/* Hide formula scrollbars without clipping glyphs or disabling overflow navigation. */
+.markdown-math-display .katex-display { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; padding-block: .5em; margin: .25rem 0; }
+.markdown-math-display .katex-display::-webkit-scrollbar { display: none; }
+.markdown-math-source { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono, monospace); }
+.markdown-math-actions { position: absolute; top: 0; right: 0; display: flex; gap: .25rem; opacity: 0; pointer-events: none; transition: opacity 150ms ease; }
+.markdown-math-display:hover > .markdown-math-actions,
+.markdown-math-display:focus-within > .markdown-math-actions { opacity: 1; pointer-events: auto; }
+.markdown-math-actions button { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: .25rem; color: var(--color-fg-muted); cursor: pointer; }
+.markdown-math-actions button svg { pointer-events: none; }
+.markdown-math-actions button:hover { background: var(--color-surface-hover); }
+.markdown-math-actions button:focus-visible { outline: 2px solid var(--color-accent); }
+@media (hover: none) {
+  .markdown-math-actions { opacity: 1; pointer-events: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .markdown-math-actions, .markdown-code-copy-btn, .markdown-mermaid-actions, .xopc-chat-markdown .markdown-table-actions, .xopc-chat-markdown .markdown-table-fade { transition: none; }
+  .markdown-mermaid-actions, .xopc-chat-markdown .markdown-table-actions { transform: none; }
+}
+
+/* Chat media previews preserve the image and the surrounding reading rhythm. */
+.chat-image-thumbnail {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+}
+.chat-image-thumbnail[data-image-loading] {
+  width: min(320px, 100%);
+  min-height: min(180px, 30vh);
+  background: var(--color-surface-hover);
+}
+.chat-image-thumbnail .chat-reading-image {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(280px, 45vh);
+  object-fit: contain;
+  border-radius: inherit;
+  cursor: zoom-in;
+}
+.chat-reading-image:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+.xopc-chat-markdown p[data-chat-media] {
+  display: inline-flex;
+  max-width: 100%;
+  vertical-align: top;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin-block: 8px;
+  margin-inline-end: 8px;
+}
+.xopc-chat-markdown > .markdown-stream-block:has(> p[data-chat-media]) {
+  display: inline-block;
+  max-width: 100%;
+  margin-inline-end: 8px;
+  vertical-align: top;
+}
+.xopc-chat-markdown p[hidden] { display: none; }
+
+/* GitHub-style Callout blocks (> [!NOTE], > [!TIP], > [!IMPORTANT], > [!WARNING], > [!CAUTION]) */
+.markdown-body blockquote.md-callout {
+  margin: 0.75em 0 1em;
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--color-accent);
+  border-radius: 0.625rem;
+  background: var(--color-accent-soft);
+  color: var(--color-fg);
+}
+.markdown-body blockquote.md-callout .md-callout-badge {
+  margin-bottom: 0.25rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-accent-fg);
+}
+.markdown-body blockquote.md-callout.md-callout-warning,
+.markdown-body blockquote.md-callout.md-callout-caution {
+  border-left-color: var(--color-warning, #d97706);
+  background: color-mix(in srgb, var(--color-warning, #d97706) 10%, var(--color-surface-panel));
+}
+.markdown-body blockquote.md-callout.md-callout-warning .md-callout-badge,
+.markdown-body blockquote.md-callout.md-callout-caution .md-callout-badge {
+  color: var(--color-warning, #d97706);
+}
+.markdown-body blockquote.md-callout p:last-child {
+  margin-bottom: 0;
+}

@@ -1,0 +1,2231 @@
+/**
+ * xopc workstation — design tokens (see DESIGN.md & packages/design-tokens).
+ * Tailwind v4: semantic --color-* names map to bg-*, text-*, border-* utilities.
+ * Generated palette, radius, shadow, and system font tokens live in ./tokens.generated.css.
+ */
+
+@import "tailwindcss";
+@import "./tokens.generated.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant pointer-coarse (@media (pointer: coarse));
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+:root {
+  --xopc-mobile-nav-clearance: calc(76px + env(safe-area-inset-bottom, 0px));
+}
+
+.bg-accent:active:not(:disabled) {
+  background-color: var(--color-accent-active);
+}
+
+.chat-messages[data-chat-find-open] [data-chat-find-text] {
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+/* Prevent embedded iframes (local apps, extensions, previews) from swallowing
+ * outside clicks or pointer drags while the sidebar "More" menu is open. */
+html[data-nav-more-open="true"] iframe {
+  pointer-events: none;
+}
+
+/* Codex-style sidebar hover overlay: text uses full width at rest and softly
+ * fades underneath floating right-edge action icons on hover / focus / open. */
+.sidebar-hover-row:is(:hover, :focus-within, [data-actions-visible="true"]) .sidebar-hover-fade {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--sidebar-fade-start, 4.75rem)),
+    transparent calc(100% - var(--sidebar-fade-end, 3.25rem))
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--sidebar-fade-start, 4.75rem)),
+    transparent calc(100% - var(--sidebar-fade-end, 3.25rem))
+  );
+}
+
+.sidebar-hover-row:is(:hover, :focus-within, [data-actions-visible="true"]) .sidebar-hover-hide {
+  opacity: 0;
+}
+
+@media (hover: none) {
+  .sidebar-hover-row .sidebar-hover-fade {
+    -webkit-mask-image: linear-gradient(
+      to right,
+      #000 0,
+      #000 calc(100% - var(--sidebar-fade-start, 4.75rem)),
+      transparent calc(100% - var(--sidebar-fade-end, 3.25rem))
+    );
+    mask-image: linear-gradient(
+      to right,
+      #000 0,
+      #000 calc(100% - var(--sidebar-fade-start, 4.75rem)),
+      transparent calc(100% - var(--sidebar-fade-end, 3.25rem))
+    );
+  }
+
+  .sidebar-hover-row .sidebar-hover-hide {
+    opacity: 0;
+  }
+}
+
+/* Dark tokens are generated in ./tokens.generated.css. */
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    font-family: var(--font-sans);
+    background-color: var(--color-surface-base);
+    color: var(--color-fg);
+    color-scheme: light;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    font-size: 100%;
+  }
+
+  /* UI text scale — rem-based layout follows root (settings → appearance). */
+  html[data-font-scale="compact"] {
+    font-size: 87.5%;
+  }
+
+  html[data-font-scale="large"] {
+    font-size: 112.5%;
+  }
+
+  body {
+    margin: 0;
+    height: 100%;
+    min-height: 100%;
+    overflow: hidden;
+    background-color: var(--color-surface-base);
+    /* Slightly smaller UI body than 16px root — matches dense workstation + SF conventions */
+    font-size: 0.9375rem;
+    line-height: 1.47059;
+    letter-spacing: -0.006em;
+  }
+
+  #root {
+    display: flex;
+    min-height: 0;
+    height: 100%;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* Eliminate mobile 300ms double-tap delay and gray tap flash on interactive controls. */
+  a,
+  button,
+  label,
+  summary,
+  [role="button"],
+  input[type="button"],
+  input[type="reset"],
+  input[type="submit"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Pause offscreen or background-tab ambient loops to protect mobile battery and frame rate. */
+  [data-ambient-paused="true"],
+  [data-ambient-paused="true"] * {
+    animation-play-state: paused !important;
+  }
+
+  /* Full-bleed confirmation flash after an anchor scroll without introducing horizontal overflow. */
+  [data-xopc-section-highlight="true"] {
+    background-color: color-mix(in srgb, var(--color-accent) 10%, transparent);
+    box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--color-accent) 10%, transparent);
+    clip-path: inset(0 -100vmax);
+    animation: xopc-section-highlight 1.6s ease-out;
+  }
+
+  @keyframes xopc-section-highlight {
+    0% {
+      background-color: transparent;
+      box-shadow: 0 0 0 100vmax transparent;
+    }
+    18% {
+      background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
+      box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--color-accent) 12%, transparent);
+    }
+    100% {
+      background-color: transparent;
+      box-shadow: 0 0 0 100vmax transparent;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-xopc-section-highlight="true"] {
+      animation: none;
+    }
+  }
+
+  ::selection {
+    background: var(--color-accent-soft);
+    color: var(--color-accent-fg);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  /**
+   * Focus ring corner shape — not on plain text inputs.
+   * Applying border-radius on :focus-visible to inputs changes the box geometry and causes
+   * caret / IME rendering to flicker (often a thin dark line at the text origin) in WebKit/Blink.
+   */
+  :focus-visible:not(input):not(textarea) {
+    border-radius: var(--radius-sm);
+  }
+
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  /** Native `<input>` / `<textarea>` — strip global focus ring; pages use border/ring utilities. */
+  input:focus,
+  input:focus-visible,
+  textarea:focus,
+  textarea:focus-visible {
+    outline: none;
+    outline-offset: 0;
+    box-shadow: none;
+  }
+
+  /**
+   * Global `<input type="checkbox">` — custom control so checked state is a clear tick on a
+   * themed fill (avoids WebKit/Blink accent-color reading as a flat black/gray tile).
+   */
+  input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    display: inline-block;
+    vertical-align: middle;
+    flex-shrink: 0;
+    width: 1rem;
+    height: 1rem;
+    cursor: pointer;
+    border: 1px solid var(--color-edge);
+    border-radius: 0.25rem;
+    background-color: var(--color-surface-panel);
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 0.7rem 0.7rem;
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+
+  input[type="checkbox"]:hover:not(:disabled) {
+    border-color: var(--color-edge-strong);
+  }
+
+  input[type="checkbox"]:checked {
+    background-color: var(--color-checkbox-accent);
+    border-color: var(--color-checkbox-accent);
+    background-image: var(--checkbox-icon-tick);
+  }
+
+  input[type="checkbox"]:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  input[type="checkbox"]:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+}
+
+@layer components {
+  /**
+   * Explicit checkbox utility — inherits global checkbox styling (do not re-apply `border-*`
+   * here or it overrides `:checked` from the base layer).
+   */
+  .ui-checkbox {
+    @apply size-4 shrink-0 cursor-pointer rounded;
+  }
+
+  .ui-checkbox:disabled {
+    @apply cursor-not-allowed opacity-50;
+  }
+
+  /**
+   * Chat composer — selected skill token.
+   */
+  .chat-skill-pill {
+    @apply inline-flex max-w-full shrink-0 items-center rounded-full px-2.5 py-0.5 align-baseline text-[0.9375rem] font-medium leading-5;
+    background-color: var(--color-warning-soft);
+    color: var(--color-warning-fg);
+  }
+
+  /** Slash commands from palette (`/help`, `/new`, …) — composer + user bubble. */
+  .chat-command-pill {
+    @apply inline-flex max-w-full shrink-0 items-center rounded-full px-2.5 py-0.5 align-baseline text-[0.9375rem] font-medium leading-5;
+    background-color: color-mix(
+      in oklab,
+      var(--color-accent-soft) 88%,
+      transparent
+    );
+    color: var(--color-accent-fg);
+  }
+
+  html.dark .chat-command-pill {
+    background-color: color-mix(
+      in oklab,
+      var(--color-accent-soft) 55%,
+      transparent
+    );
+    color: var(--color-accent-fg);
+  }
+
+  .chat-context-ref-pill {
+    display: inline-flex;
+    max-width: min(14rem, 100%);
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.0625rem 0.4375rem;
+    border-radius: 0.35rem;
+    background: var(--color-accent-soft);
+    color: var(--color-accent-fg);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.25rem;
+    white-space: nowrap;
+    user-select: none;
+    cursor: default;
+    vertical-align: middle;
+  }
+
+  .chat-context-ref-pill-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chat-context-ref-pill::before {
+    content: '';
+    width: 0.875rem;
+    height: 0.875rem;
+    flex: none;
+    background: currentColor;
+    mask-repeat: no-repeat;
+    mask-position: center;
+    mask-size: contain;
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5zM14 2v6h6'/%3E%3C/svg%3E");
+  }
+
+  .chat-context-ref-pill[data-ref-kind='note']::before {
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4M2 6h4M2 10h4M2 14h4M2 18h4M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z'/%3E%3C/svg%3E");
+  }
+
+  .chat-context-ref-pill[data-ref-kind='file'][data-file-kind='directory']::before {
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z'/%3E%3C/svg%3E");
+  }
+
+  .chat-context-ref-pill[data-ref-kind='session']::before {
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2zM20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1'/%3E%3C/svg%3E");
+  }
+
+  .chat-context-ref-pill[data-ref-kind='browser_tab']::before {
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' x='2' y='4' width='20' height='16' rx='2'/%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M10 4v4M2 8h20M6 4v4'/%3E%3C/svg%3E");
+  }
+
+  .chat-context-ref-pill-message::before {
+    content: none;
+  }
+
+  .composer-input {
+    position: relative;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .composer-input-empty:before {
+    content: attr(data-placeholder);
+    color: var(--color-fg-disabled);
+    pointer-events: none;
+  }
+}
+
+/*
+ * Sidebar rail: width transition only at md+ (see SidebarColumn). Narrow viewports use
+ * transform on the fixed drawer — animating width here would reflow the main column every frame.
+ * translateZ(0) promotes a layer so width animation stutters less on some GPUs.
+ */
+.app-sidebar-push {
+  transform: translateZ(0);
+}
+
+@media (min-width: 768px) {
+  .app-sidebar-push {
+    transition: width 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .app-sidebar-content {
+    width: var(--sidebar-expanded-px, 16rem);
+    min-width: var(--sidebar-expanded-px, 16rem);
+    transition:
+      opacity 180ms cubic-bezier(0.25, 1, 0.5, 1),
+      transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .app-header-collapsed-actions {
+    transition:
+      width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 180ms cubic-bezier(0.25, 1, 0.5, 1);
+  }
+
+  .app-sidebar-push[data-collapsed="true"] .app-sidebar-content {
+    opacity: 0;
+    transform: translate3d(-0.375rem, 0, 0);
+  }
+
+  .app-sidebar-expanded-width {
+    width: var(--sidebar-expanded-px, 16rem);
+  }
+}
+
+.app-sidebar-push.sidebar-width-resizing {
+  transition: none !important;
+}
+
+.app-chrome-shell {
+  background-image: var(--app-chrome-sidebar-bg);
+  background-position: left top;
+  background-repeat: no-repeat;
+  background-size: 100vw 100vh;
+}
+
+.app-chrome-sidebar {
+  background-image: var(--app-chrome-sidebar-bg);
+  background-position: left top;
+  background-repeat: no-repeat;
+  background-size: 100vw 100vh;
+}
+
+/* Match the rail's themed background while keeping sticky content opaque over scrolling rows. */
+.app-sidebar-sticky-surface {
+  background-image: var(--app-chrome-sidebar-bg);
+  background-position: left top;
+  background-repeat: no-repeat;
+  background-size: 100vw 100vh;
+}
+
+/* The in-flow desktop rail can reuse the shell background. On mobile the sidebar
+ * becomes a fixed drawer above the page, so it must keep its own opaque chrome. */
+@media (min-width: 768px) {
+  .app-chrome-shell .app-chrome-sidebar {
+    background: transparent;
+  }
+}
+
+@utility bg-surface-panel-hover {
+  background-color: color-mix(in oklab, var(--color-surface-panel), var(--color-fg) 6%);
+}
+
+@utility workbench-content-width {
+  @apply mx-auto w-full min-w-0 max-w-7xl px-4;
+
+  @variant sm {
+    @apply px-6;
+  }
+
+  @variant lg {
+    @apply px-8;
+  }
+}
+
+.app-main-surface {
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
+  .app-main-surface {
+    border-top-left-radius: 0.75rem;
+  }
+}
+
+/* Match the 36px Electron overlay and shell titlebar; portals bypass shell layout. */
+.windows-preview-viewport {
+  --preview-titlebar-height: max(36px, env(titlebar-area-height, 36px));
+  top: var(--preview-titlebar-height);
+  height: calc(100dvh - var(--preview-titlebar-height));
+}
+
+.windows-titlebar {
+  background: transparent;
+  border-bottom-color: transparent;
+  padding-inline-start: max(0.5rem, env(titlebar-area-x, 0px));
+  padding-inline-end: max(
+    0.5rem,
+    calc(
+      100vw - env(titlebar-area-x, 0px) -
+        env(titlebar-area-width, calc(100vw - 138px))
+    )
+  );
+}
+
+/* Keep Radix trigger and portal descendants out of Electron's native drag hit testing. */
+.windows-titlebar-interactive,
+.windows-titlebar-interactive * {
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+}
+
+.sidebar-chrome-row {
+  container-type: inline-size;
+}
+
+@container (max-width: 320px) {
+  .sidebar-chrome-row-darwin .sidebar-chrome-secondary-actions {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-sidebar-push,
+  .app-header-collapsed-actions {
+    transition: none;
+  }
+}
+
+.xopc-memory-candidate {
+  animation: xopc-memory-candidate-enter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes xopc-memory-candidate-enter {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xopc-memory-candidate { animation: none; }
+}
+
+/* Settings full-page left rail: own `--settings-rail-px` (narrower min/max than app sidebar). */
+@media (min-width: 768px) {
+  .settings-page-rail {
+    transform: translateZ(0);
+    width: var(--settings-rail-px, 14.25rem);
+    transition: width 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+.settings-page-rail.settings-page-rail-resizing {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-page-rail {
+    transition: none;
+  }
+}
+
+/* Project files (right) rail: width from `--workspace-panel-px` (md+), matches sidebar drag pattern. */
+@media (min-width: 768px) {
+  .app-workspace-panel-expanded-width {
+    transform: translateZ(0);
+    width: var(--workspace-panel-px, 20rem);
+    max-width: var(--workspace-panel-px, 20rem);
+    transition: width 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
+
+.app-workspace-panel-expanded-width.workspace-panel-rail-resizing {
+  transition: none !important;
+}
+
+@media (min-width: 768px) {
+  .app-side-chat-expanded-width {
+    transform: translateZ(0);
+    width: var(--side-chat-panel-px, 32.5rem);
+    max-width: min(var(--side-chat-panel-px, 32.5rem), 58vw);
+    transition: width 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
+
+.app-side-chat-expanded-width.side-chat-panel-resizing {
+  transition: none !important;
+}
+
+@keyframes app-side-chat-panel-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(1rem, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.app-side-chat-panel-enter {
+  animation: app-side-chat-panel-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-workspace-panel-expanded-width,
+  .app-side-chat-expanded-width {
+    transition: none;
+  }
+
+  .app-side-chat-panel-enter {
+    animation: none;
+  }
+}
+
+/*
+ * Page-level enter animation — triggered when the top-level route segment changes
+ * (AppShell re-keys the Outlet wrapper on routeKey). Keeps the shell layout stable
+ * while the incoming page content fades + lifts in. Duration 200ms matches the
+ * design system size / displacement-motion spec (§8.2). translateZ(0) avoids sub-pixel jitter.
+ */
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px) translateZ(0);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) translateZ(0);
+  }
+}
+
+/* First-run onboarding: a continuous narrative surface, not a setup card. */
+.xopc-onboarding-dialog {
+  animation: xopc-onboarding-dialog-in 420ms cubic-bezier(.22, 1, .36, 1) backwards;
+}
+
+.xopc-onboarding-experience {
+  isolation: isolate;
+  background-image: var(--app-chrome-bg);
+  background-position: left top;
+  background-repeat: no-repeat;
+  background-size: 100vw 100vh;
+}
+
+.xopc-onboarding-mark {
+  animation: xopc-onboarding-mark-in 560ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-onboarding-mark-halo {
+  background: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--color-accent) 13%, transparent),
+    color-mix(in oklab, var(--color-loop-indigo) 4%, transparent) 46%,
+    transparent 72%
+  );
+  filter: blur(18px);
+  animation: xopc-onboarding-halo-settle 900ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-onboarding-mark-trace {
+  border: 1px solid color-mix(in oklab, var(--color-accent) 13%, transparent);
+  box-shadow: 0 0 56px color-mix(in oklab, var(--color-accent) 5%, transparent);
+  animation: xopc-onboarding-trace-in 720ms cubic-bezier(.22, 1, .36, 1) 80ms both;
+}
+
+.xopc-onboarding-mark-core {
+  animation: xopc-onboarding-logo-in 620ms cubic-bezier(.22, 1, .36, 1) 80ms both;
+}
+
+.xopc-loop-logo {
+  --xopc-loop-ai: var(--color-fg);
+  --xopc-loop-ai-highlight: color-mix(in oklab, var(--color-fg) 66%, var(--color-surface-panel));
+  --xopc-loop-ai-shadow: color-mix(in oklab, var(--color-fg) 78%, black);
+  --xopc-loop-human: var(--color-accent);
+  --xopc-loop-human-highlight: color-mix(in oklab, var(--color-accent) 68%, white);
+  --xopc-loop-human-shadow: color-mix(in oklab, var(--color-accent) 80%, black);
+}
+
+.xopc-loop-logo circle {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.xopc-loop-logo__ambient {
+  stroke: var(--xopc-loop-human);
+  stroke-width: 168;
+  opacity: 0;
+  filter: blur(30px);
+  animation: xopc-loop-ambient 8.4s cubic-bezier(.22, 1, .36, 1) infinite;
+}
+
+.xopc-loop-logo__origin {
+  stroke: url(#xopc-onboarding-human-glass);
+  stroke-width: 136;
+  opacity: 0;
+  animation: xopc-loop-origin 8.4s cubic-bezier(.22, 1, .36, 1) infinite;
+}
+
+.xopc-loop-logo__ai,
+.xopc-loop-logo__ai-glow {
+  stroke-width: 136;
+  animation: xopc-loop-ai-fill 8.4s cubic-bezier(.4, 0, .16, 1) infinite;
+}
+
+.xopc-loop-logo__ai-glow {
+  stroke: var(--xopc-loop-human-highlight);
+  stroke-width: 164;
+  opacity: 0;
+  filter: blur(19px);
+  animation-name: xopc-loop-ai-glow;
+}
+
+.xopc-loop-logo__human {
+  stroke-width: 136;
+  opacity: 1;
+  animation: xopc-loop-human-settle 8.4s cubic-bezier(.22, 1, .36, 1) infinite;
+}
+
+.xopc-loop-logo__liquid-front {
+  stroke: rgba(255, 255, 255, .9);
+  stroke-width: 34;
+  opacity: 0;
+  filter: drop-shadow(0 0 18px var(--xopc-loop-human-highlight));
+  animation: xopc-loop-liquid-front 8.4s cubic-bezier(.4, 0, .16, 1) infinite;
+}
+
+/* Compact streaming state: keep the brand mark legible while its liquid front circulates. */
+.xopc-loop-logo--stream .xopc-loop-logo__origin {
+  opacity: 0;
+  animation: none;
+}
+
+.xopc-loop-logo--stream .xopc-loop-logo__ai,
+.xopc-loop-logo--stream .xopc-loop-logo__human {
+  opacity: 1;
+  animation: none;
+}
+
+.xopc-loop-logo--stream .xopc-loop-logo__ambient {
+  filter: blur(18px);
+  animation: xopc-loop-stream-ambient 1.8s ease-in-out infinite;
+}
+
+.xopc-loop-logo--stream .xopc-loop-logo__ai-glow {
+  opacity: .16;
+  animation: none;
+}
+
+.xopc-loop-logo--stream .xopc-loop-logo__liquid-front {
+  opacity: .92;
+  animation: xopc-loop-stream-flow 1.45s linear infinite;
+}
+
+.xopc-onboarding-stage {
+  animation: xopc-onboarding-stage-in 220ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-onboarding-scroll {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.xopc-onboarding-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.xopc-onboarding-provider-options {
+  animation: xopc-onboarding-options-in 220ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-discovery-logo {
+  animation: xopc-onboarding-logo-in 520ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-discovery-logo-glow {
+  background: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--color-accent) 12%, transparent),
+    transparent 70%
+  );
+  filter: blur(12px);
+}
+
+.xopc-understanding-step[data-complete="true"] {
+  animation: xopc-understanding-complete 260ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-understanding-center[data-state="open"] {
+  animation: xopc-understanding-center-in 220ms cubic-bezier(.22, 1, .36, 1) backwards;
+}
+
+.xopc-reveal-scene {
+  animation: xopc-reveal-scene-in 460ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-understanding-hero-card,
+.xopc-understanding-review-card {
+  animation: xopc-understanding-card-settle 360ms 40ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-reveal-calibration {
+  animation: xopc-onboarding-options-in 360ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-source-convergence-core {
+  animation: xopc-onboarding-logo-in 520ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-source-convergence-core-glow {
+  background: radial-gradient(circle, color-mix(in oklab, var(--color-accent) 16%, transparent), transparent 70%);
+  filter: blur(10px);
+}
+
+.xopc-source-convergence-progress {
+  animation: xopc-source-convergence-progress 1.6s ease-in-out infinite;
+}
+
+@keyframes xopc-onboarding-dialog-in {
+  from { opacity: 0; transform: translateY(4px) scale(.992); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes xopc-onboarding-stage-in {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes xopc-onboarding-mark-in {
+  from { opacity: 0; transform: translateY(8px) scale(.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes xopc-onboarding-halo-settle {
+  from { opacity: 0; transform: scale(.72); }
+  to { opacity: .9; transform: scale(1); }
+}
+
+@keyframes xopc-onboarding-trace-in {
+  from { opacity: 0; transform: scale(.82); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes xopc-onboarding-logo-in {
+  from { opacity: 0; filter: blur(4px); transform: scale(.88); }
+  to { opacity: 1; filter: blur(0); transform: scale(1); }
+}
+
+@keyframes xopc-loop-origin {
+  0%, 48% { opacity: 1; }
+  58%, 82% { opacity: 0; }
+  94%, 100% { opacity: 1; }
+}
+
+@keyframes xopc-loop-ai-fill {
+  0%, 8% {
+    opacity: 0;
+    stroke-dasharray: 0 2073.451151;
+  }
+  14% { opacity: 1; }
+  52%, 84% {
+    opacity: 1;
+    stroke-dasharray: 1419.162121 654.289030;
+  }
+  94% {
+    opacity: 0;
+    stroke-dasharray: 1419.162121 654.289030;
+  }
+  100% {
+    opacity: 0;
+    stroke-dasharray: 0 2073.451151;
+  }
+}
+
+@keyframes xopc-loop-ai-glow {
+  0%, 8% {
+    opacity: 0;
+    stroke-dasharray: 0 2073.451151;
+  }
+  18%, 46% { opacity: .2; }
+  56%, 94% {
+    opacity: 0;
+    stroke-dasharray: 1419.162121 654.289030;
+  }
+  100% {
+    opacity: 0;
+    stroke-dasharray: 0 2073.451151;
+  }
+}
+
+@keyframes xopc-loop-human-settle {
+  0%, 48% { opacity: 0; }
+  58%, 84% { opacity: 1; }
+  94%, 100% { opacity: 0; }
+}
+
+@keyframes xopc-loop-liquid-front {
+  0%, 8% {
+    opacity: 0;
+    stroke-dashoffset: 0;
+  }
+  14%, 46% { opacity: .82; }
+  56%, 100% {
+    opacity: 0;
+    stroke-dashoffset: -1394;
+  }
+}
+
+@keyframes xopc-loop-ambient {
+  0% { opacity: .2; transform: scale(.92); transform-origin: center; }
+  52% { opacity: .08; }
+  62%, 84% { opacity: 0; transform: scale(1.04); transform-origin: center; }
+  96%, 100% { opacity: .2; transform: scale(.92); transform-origin: center; }
+}
+
+@keyframes xopc-loop-stream-flow {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -2073.451151; }
+}
+
+@keyframes xopc-loop-stream-ambient {
+  0%, 100% { opacity: .08; transform: scale(.94); transform-origin: center; }
+  50% { opacity: .2; transform: scale(1.04); transform-origin: center; }
+}
+
+@keyframes xopc-onboarding-options-in {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes xopc-understanding-complete {
+  from { opacity: 0.55; transform: translateX(-4px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes xopc-understanding-center-in {
+  from { opacity: 0; transform: scale(0.975); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes xopc-reveal-scene-in {
+  from { opacity: 0; transform: translate3d(18px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes xopc-understanding-card-settle {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes xopc-source-convergence-progress {
+  from { transform: translateX(-110%); }
+  50% { transform: translateX(80%); }
+  to { transform: translateX(250%); }
+}
+
+.xopc-focus-stage {
+  animation: xopc-focus-stage-in 320ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-apple-stage {
+  animation: xopc-apple-stage-in 280ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-apple-card {
+  animation: xopc-apple-card-in 340ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-check-pop {
+  animation: xopc-check-pop 220ms cubic-bezier(.34, 1.56, .64, 1) both;
+}
+
+.xopc-segmented-thumb {
+  transition: transform 300ms cubic-bezier(.22, 1, .36, 1);
+  will-change: transform;
+}
+
+.xopc-clue-card {
+  animation: xopc-clue-card-in 280ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-signal-chip {
+  animation: xopc-signal-chip-in 260ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-trait-chip {
+  animation: xopc-trait-chip-in 300ms cubic-bezier(.2, 1.18, .36, 1) both;
+}
+
+.xopc-thread-card {
+  animation: xopc-thread-card-in 340ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.xopc-convergence-ring {
+  animation: xopc-convergence-breathe 2.6s ease-in-out infinite;
+}
+
+.xopc-convergence-node {
+  animation: xopc-convergence-node-pulse 2.4s ease-in-out infinite;
+}
+
+.xopc-stream-path {
+  stroke-dasharray: 6 10;
+  animation: xopc-stream-dash 1.35s linear infinite;
+}
+
+@keyframes xopc-focus-stage-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes xopc-apple-stage-in {
+  from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.994); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes xopc-apple-card-in {
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes xopc-check-pop {
+  0% { opacity: 0.4; transform: scale(0.65); }
+  65% { opacity: 1; transform: scale(1.08); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes xopc-clue-card-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes xopc-signal-chip-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes xopc-trait-chip-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.92); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes xopc-thread-card-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes xopc-convergence-breathe {
+  0%, 100% { opacity: 0.35; transform: scale(0.94); }
+  50% { opacity: 0.78; transform: scale(1.06); }
+}
+
+@keyframes xopc-convergence-node-pulse {
+  0%, 100% { border-color: var(--color-edge); transform: translateY(0); }
+  50% {
+    border-color: color-mix(in oklab, var(--color-accent) 45%, var(--color-edge));
+    transform: translateY(-1px);
+  }
+}
+
+@keyframes xopc-stream-dash {
+  from { stroke-dashoffset: 32; }
+  to { stroke-dashoffset: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xopc-onboarding-dialog,
+  .xopc-onboarding-mark,
+  .xopc-onboarding-mark-halo,
+  .xopc-onboarding-mark-trace,
+  .xopc-onboarding-mark-core,
+  .xopc-loop-logo__ambient,
+  .xopc-loop-logo__origin,
+  .xopc-loop-logo__ai,
+  .xopc-loop-logo__ai-glow,
+  .xopc-loop-logo__human,
+  .xopc-loop-logo__liquid-front,
+  .xopc-onboarding-stage,
+  .xopc-onboarding-provider-options,
+  .xopc-focus-stage,
+  .xopc-apple-stage,
+  .xopc-apple-card,
+  .xopc-check-pop,
+  .xopc-clue-card,
+  .xopc-signal-chip,
+  .xopc-trait-chip,
+  .xopc-thread-card,
+  .xopc-convergence-ring,
+  .xopc-convergence-node,
+  .xopc-stream-path,
+  .xopc-discovery-logo,
+  .xopc-understanding-step,
+  .xopc-understanding-center,
+  .xopc-reveal-scene,
+  .xopc-understanding-hero-card,
+  .xopc-understanding-review-card,
+  .xopc-reveal-calibration,
+  .xopc-source-convergence-core-glow,
+  .xopc-source-convergence-progress {
+    animation: none;
+  }
+
+  .xopc-loop-logo__origin,
+  .xopc-loop-logo__ambient,
+  .xopc-loop-logo__ai-glow,
+  .xopc-loop-logo__liquid-front {
+    opacity: 0;
+  }
+
+  .xopc-source-convergence-progress {
+    width: 100%;
+    transform: none;
+  }
+
+  .xopc-segmented-thumb {
+    transition: none;
+  }
+
+  .xopc-loop-logo--stream .xopc-loop-logo__ambient,
+  .xopc-loop-logo--stream .xopc-loop-logo__liquid-front {
+    opacity: 0;
+    animation: none;
+  }
+}
+
+.page-enter {
+  animation: page-enter 200ms cubic-bezier(0.25, 0.1, 0.25, 1) backwards;
+}
+
+/* Full-screen settings: slightly longer, softer ease to reduce a “snap” vs main chrome. */
+.page-enter--gentle {
+  animation-duration: 280ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter {
+    animation: none;
+  }
+
+  .page-enter--gentle {
+    animation: none;
+  }
+}
+
+@keyframes settings-content-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes chat-session-enter {
+  from {
+    opacity: 0.72;
+    transform: translate3d(0, 3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes chat-skeleton-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+[data-chat-message-row] {
+  contain: layout style;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .settings-content-enter {
+    animation: settings-content-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .chat-session-enter {
+    animation: chat-session-enter 110ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  /* Brief 35ms grace keeps prefetched/warm switches flash-free without feeling blank on cold fetches. */
+  .chat-skeleton-enter {
+    animation: chat-skeleton-enter 120ms cubic-bezier(0.22, 1, 0.36, 1) 35ms both;
+  }
+}
+
+@keyframes settings-sheet-enter {
+  from {
+    opacity: 0.85;
+    transform: translateX(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .settings-sheet-enter {
+    animation: settings-sheet-enter 250ms ease-out backwards;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-sheet-enter {
+    animation: none;
+  }
+}
+
+/*
+ * Theme (light/dark): smooth cross-fade instead of an instant snap (View Transitions API).
+ * Browsers without support keep an immediate switch; `prefers-reduced-motion` disables animation.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0.26s;
+    animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1);
+  }
+}
+
+/* Color scheme overrides (emerald, clay, porcelain) are generated in ./tokens.generated.css. */
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-edge-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-fg-subtle);
+}
+
+.chat-timeline-scroll {
+  max-height: min(32rem, calc(100dvh - 10rem));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+
+.chat-timeline-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.task-detail-scroll {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-edge-strong) 38%, transparent)
+    transparent;
+}
+
+.task-detail-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.task-detail-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.task-detail-scroll::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: color-mix(
+    in srgb,
+    var(--color-edge-strong) 38%,
+    transparent
+  );
+}
+
+.task-detail-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--color-fg-subtle) 68%, transparent);
+}
+
+/**
+ * Chat message list: stable gutter + thin thumb.
+ * Without stable gutter, overflow-y:auto toggles the scrollbar width during streaming;
+ * the column narrows/widens, text reflows, height crosses the overflow threshold → scrollbar flicker.
+ */
+.chat-messages {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-edge-strong) 58%, transparent)
+    transparent;
+  overscroll-behavior-y: contain;
+  /* Inset from the end edge so right-aligned user bubbles sit clear of the scrollbar thumb
+   * (overlay scrollbars and thick WebKit thumbs can still read as covering content without this). */
+  padding-inline-end: 0.5rem;
+}
+
+/* Main chat and side chat own their full pane width with centered reading columns,
+ * so the viewport clears the compact end inset above and lets inner padding keep content clear symmetrically. */
+.chat-messages--wide-viewport {
+  padding-inline-end: 0;
+}
+
+/* Hide scrolling content at the lower corners without painting over the chat background. */
+.chat-messages--composer-fade {
+  --chat-composer-occlusion: calc(var(--chat-composer-bottom-space) + var(--chat-composer-bottom-radius));
+  mask-image: linear-gradient(to top, transparent var(--chat-composer-occlusion), black calc(var(--chat-composer-occlusion) + 0.75rem));
+}
+
+/* Keep the bottom fade off the scrollport itself so Chromium/Electron preserves GPU-composited scrolling. */
+.chat-composer-bottom-fade {
+  --chat-composer-occlusion: calc(var(--chat-composer-bottom-space) + var(--chat-composer-bottom-radius));
+  height: calc(var(--chat-composer-occlusion) + 1rem);
+  background-image: linear-gradient(
+    to top,
+    var(--chat-surface-bg, var(--color-surface-panel)) var(--chat-composer-occlusion),
+    transparent
+  );
+}
+
+[data-side-chat-shell] {
+  --chat-surface-bg: var(--color-surface-base);
+  --app-chat-header-height: 0px;
+}
+
+[data-side-chat-shell]:has(> [data-side-chat-toolbar]) {
+  --app-chat-header-height: 2.5rem;
+}
+
+[data-side-chat-scroll-viewport] {
+  padding-block-start: calc(var(--app-chat-header-height, 0px) + 1rem);
+  scroll-padding-block-start: 0px;
+}
+
+/* Soft top feathering beneath the workspace tab bar without an opaque secondary header. */
+.side-chat-top-fade {
+  height: 1.5rem;
+  background-image: linear-gradient(
+    to bottom,
+    var(--chat-surface-bg, var(--color-surface-base)) 0%,
+    color-mix(in srgb, var(--chat-surface-bg, var(--color-surface-base)) 72%, transparent) 45%,
+    transparent 100%
+  );
+}
+
+[data-app-chat-shell] {
+  position: relative;
+}
+
+[data-app-chat-shell]:has(> [data-app-header-overlay="controls"]) {
+  --app-chat-header-height: 3.5rem;
+}
+
+[data-app-chat-shell]:has(> [data-app-header-overlay="identity"]) {
+  --app-chat-header-height: 7.5rem;
+}
+
+@media (min-width: 40rem) {
+  [data-app-chat-shell]:has(> [data-app-header-overlay="identity"]) {
+    --app-chat-header-height: 9rem;
+  }
+}
+
+.app-header-gradient {
+  --app-header-gradient-color: color-mix(in srgb, var(--color-surface-panel) 70%, var(--color-surface-inset));
+  background-image: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--app-header-gradient-color) 96%, transparent),
+    color-mix(in srgb, var(--app-header-gradient-color) 66%, transparent) 42%,
+    transparent
+  );
+}
+
+[data-app-header-overlay] {
+  --app-header-gradient-color: var(--color-surface-panel);
+  height: var(--app-chat-header-height);
+}
+
+[data-app-header-overlay="controls"] {
+  isolation: isolate;
+  background-image: none;
+}
+
+/* Let open menus and dialogs receive input above the native drag region. */
+body:not(:has(dialog[open], [aria-modal="true"], :is([role="menu"], [role="dialog"], [role="alertdialog"])[data-state="open"]))
+  [data-app-header-draggable]:not([inert] *) {
+  -webkit-app-region: drag;
+  pointer-events: auto;
+}
+
+[data-app-header-draggable] :is(button, a, input, textarea, select, [contenteditable="true"], [role="button"]) {
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+}
+
+/* Keep the toolbar opaque and start the fade below its controls. */
+[data-app-header-overlay="controls"]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -0.75rem;
+  pointer-events: none;
+  mask-image: linear-gradient(to bottom, black var(--app-chat-header-height), transparent);
+}
+
+[data-app-chat-scroll] {
+  padding-block-start: calc(var(--app-chat-header-height, 0px) + 1rem);
+  scroll-padding-block-start: var(--app-chat-header-height, 0px);
+}
+
+/* Previews must occlude the workspace even when the theme uses translucent surfaces. */
+.file-preview-surface {
+  --file-preview-surface-bg: var(--color-surface-inset);
+  background-color: var(--color-surface-base);
+  background-image: linear-gradient(var(--color-surface-inset), var(--color-surface-inset));
+}
+
+/* Soft top feathering for minimal-overlay file previews inside RightWorkspace. */
+.file-preview-top-fade {
+  height: 1.5rem;
+  background-image: linear-gradient(
+    to bottom,
+    var(--file-preview-surface-bg, var(--color-surface-panel)) 0%,
+    color-mix(in srgb, var(--file-preview-surface-bg, var(--color-surface-panel)) 72%, transparent) 45%,
+    transparent 100%
+  );
+}
+
+/* Composite translucent theme panels over a solid base so history never shows through. */
+[data-app-header-overlay="controls"]::before,
+.chat-composer-surface {
+  background-color: var(--color-surface-base);
+  background-image: linear-gradient(var(--color-surface-panel), var(--color-surface-panel));
+}
+
+.personal-identity-label {
+  --personal-identity-fill: var(--color-surface-hover);
+  background-color: var(--color-surface-base);
+  background-image: linear-gradient(var(--personal-identity-fill), var(--personal-identity-fill));
+}
+
+[data-personal-tasks-trigger]:is(:hover, :focus-visible) .personal-identity-label {
+  --personal-identity-fill: var(--color-surface-active);
+}
+
+@keyframes xopc-chat-user-message-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .xopc-chat-user-message-enter {
+    animation: xopc-chat-user-message-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+.xopc-personal-thinking {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 84px;
+  height: 54px;
+  border-radius: 999px;
+  background: var(--color-surface-hover);
+}
+
+.xopc-personal-thinking-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.xopc-personal-thinking-dots i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-fg-subtle);
+  opacity: 0.65;
+}
+
+@keyframes xopc-personal-thinking-dot {
+  0%, 60%, 100% {
+    opacity: 0.45;
+    transform: translateY(0) scale(0.96);
+  }
+  30% {
+    opacity: 0.85;
+    transform: translateY(-2px) scale(1.04);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .xopc-personal-thinking-dots i {
+    animation: xopc-personal-thinking-dot 1.2s ease-in-out infinite;
+  }
+
+  .xopc-personal-thinking-dots i:nth-child(2) { animation-delay: 150ms; }
+  .xopc-personal-thinking-dots i:nth-child(3) { animation-delay: 300ms; }
+}
+
+/**
+ * Chat markdown bubbles: keep long lines / code / tables from widening the main column
+ * (avoids horizontal scrollbars on the message list while streaming).
+ */
+.markdown-content {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.markdown-content .markdown-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Preserve the text baseline when Markdown follows a skill/file/command pill. */
+.chat-user-message-segment .markdown-render-boundary {
+  contain: paint;
+}
+
+.markdown-content .markdown-body pre {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.markdown-content .markdown-code-block {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.markdown-content .markdown-mermaid {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.markdown-content .markdown-body pre code.hljs {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.markdown-content .markdown-body table {
+  max-width: 100%;
+  table-layout: fixed;
+}
+
+.markdown-content .markdown-body th,
+.markdown-content .markdown-body td {
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+html.dark .chat-messages {
+  scrollbar-color: color-mix(in srgb, var(--color-edge) 72%, transparent)
+    transparent;
+}
+
+.chat-messages::-webkit-scrollbar {
+  width: 10px;
+}
+
+.chat-messages::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.chat-messages::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  background-color: color-mix(
+    in srgb,
+    var(--color-edge-strong) 50%,
+    transparent
+  );
+}
+
+.chat-messages::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--color-fg-subtle) 38%, transparent);
+}
+
+html.dark .chat-messages::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--color-edge) 55%, transparent);
+}
+
+html.dark .chat-messages::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--color-fg-muted) 45%, transparent);
+}
+
+/**
+ * App shell left nav: keep overflow scroll but hide the scrollbar (wheel / trackpad / touch unchanged).
+ */
+.app-sidebar-nav-scroll {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.app-sidebar-nav-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/**
+ * Softly dissolve scrolling sidebar rows into the pinned footer without
+ * painting a solid fill over themed or gradient rail backgrounds.
+ */
+.app-sidebar-scroll-fade {
+  --sidebar-bottom-fade: 2.5rem;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - var(--sidebar-bottom-fade)),
+    rgb(0 0 0 / 0.72) calc(100% - var(--sidebar-bottom-fade) * 0.65),
+    rgb(0 0 0 / 0.28) calc(100% - var(--sidebar-bottom-fade) * 0.3),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - var(--sidebar-bottom-fade)),
+    rgb(0 0 0 / 0.72) calc(100% - var(--sidebar-bottom-fade) * 0.65),
+    rgb(0 0 0 / 0.28) calc(100% - var(--sidebar-bottom-fade) * 0.3),
+    transparent 100%
+  );
+}
+
+/* Mobile nav drawer: push-in from left (Radix Dialog sets data-state on overlay + content). */
+@keyframes xopc-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes xopc-drawer-in {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Dialog overlay and content animations */
+@keyframes xopc-dialog-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes xopc-dialog-overlay-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* Opacity only — do not animate `transform` here: it overrides Tailwind centering
+ * (`left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2`) and causes the modal to jump
+ * (e.g. drift to a corner) when the animation ends. */
+@keyframes xopc-dialog-content-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes xopc-dialog-content-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* Fullscreen dialog (e.g. chat attachment preview): never translate — `inset-0` + translate drifts off-screen */
+@keyframes xopc-dialog-fullscreen-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes xopc-dialog-fullscreen-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* Flex-centered pane: parent handles position; animation must not apply translate(-50%,-50%) */
+@keyframes xopc-dialog-pane-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes xopc-dialog-pane-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* Header context and composer menus share short, directional motion. */
+.xopc-session-context-popover,
+.xopc-composer-config-popover {
+  --xopc-composer-popover-x: 0px;
+  --xopc-composer-popover-y: 0px;
+  transform-origin: var(--radix-popover-content-transform-origin);
+  will-change: opacity, transform;
+}
+
+.xopc-session-context-popover[data-side="top"],
+.xopc-composer-config-popover[data-side="top"] {
+  --xopc-composer-popover-y: 4px;
+}
+
+.xopc-session-context-popover[data-side="bottom"],
+.xopc-composer-config-popover[data-side="bottom"] {
+  --xopc-composer-popover-y: -4px;
+}
+
+.xopc-session-context-popover[data-side="left"],
+.xopc-composer-config-popover[data-side="left"] {
+  --xopc-composer-popover-x: 4px;
+}
+
+.xopc-session-context-popover[data-side="right"],
+.xopc-composer-config-popover[data-side="right"] {
+  --xopc-composer-popover-x: -4px;
+}
+
+@keyframes xopc-composer-popover-in {
+  from {
+    opacity: 0;
+    transform: translate3d(
+      var(--xopc-composer-popover-x),
+      var(--xopc-composer-popover-y),
+      0
+    ) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes xopc-composer-popover-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(
+      var(--xopc-composer-popover-x),
+      var(--xopc-composer-popover-y),
+      0
+    ) scale(0.97);
+  }
+}
+
+.xopc-session-context-popover[data-state="open"],
+.xopc-composer-config-popover[data-state="open"] {
+  animation: xopc-composer-popover-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.xopc-session-context-popover[data-state="closed"],
+.xopc-composer-config-popover[data-state="closed"] {
+  animation: xopc-composer-popover-out 110ms ease-in both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xopc-session-context-popover,
+  .xopc-composer-config-popover {
+    animation: none !important;
+  }
+}
+
+/* Drawer (right-side panel) animations */
+@keyframes xopc-drawer-right-in {
+  from {
+    opacity: 0.92;
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes xopc-drawer-right-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0.92;
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+/* Animation classes for Radix Dialog */
+@keyframes task-detail-live-update {
+  from {
+    background-color: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  }
+}
+
+.task-detail-live-update {
+  animation: task-detail-live-update 1.2s ease-out;
+}
+
+@keyframes xopc-chat-message-jump-highlight {
+  0% {
+    background-color: color-mix(in srgb, var(--color-accent) 18%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 32%, transparent);
+  }
+  70% {
+    background-color: color-mix(in srgb, var(--color-accent) 10%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 18%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.xopc-chat-message-jump-highlight {
+  border-radius: var(--radius-xl);
+  animation: xopc-chat-message-jump-highlight 1.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.xopc-composer-reply-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease-out;
+}
+
+.xopc-composer-reply-reveal[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+@keyframes xopc-swipe-reply-pop {
+  0% {
+    scale: 1;
+  }
+  45% {
+    scale: 1.18;
+  }
+  100% {
+    scale: 1;
+  }
+}
+
+.xopc-swipe-reply-badge {
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  right: 0.25rem;
+  z-index: 1;
+  display: grid;
+  height: 2rem;
+  width: 2rem;
+  place-items: center;
+  border-radius: 9999px;
+  border: 1px solid var(--color-edge-subtle);
+  background-color: var(--color-surface-hover);
+  color: var(--color-fg-muted);
+  opacity: 0;
+  transform: translate3d(12px, -50%, 0) scale(0.55);
+  will-change: transform, opacity;
+  transition: background-color 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out;
+}
+
+.xopc-swipe-reply-badge[data-armed='true'] {
+  border-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent-fg);
+  animation: xopc-swipe-reply-pop 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xopc-chat-message-jump-highlight,
+  .xopc-swipe-reply-badge[data-armed='true'] {
+    animation: none;
+  }
+  .xopc-composer-reply-reveal {
+    transition: none;
+  }
+}
+
+.task-detail-modal-content {
+  left: 50%;
+  width: min(76rem, calc(100vw - 2rem));
+  transition:
+    left 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes task-detail-enter {
+  from {
+    opacity: 0.55;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (min-width: 768px) {
+  .task-detail-modal-content[data-workspace-panel-open="true"] {
+    left: calc(50% - var(--task-detail-workspace-offset, 0px));
+    width: min(
+      76rem,
+      calc(100vw - var(--task-detail-workspace-width, 0px) - 2rem)
+    );
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-detail-live-update {
+    animation: none;
+  }
+
+  .task-detail-modal-content {
+    transition: none;
+  }
+}
+
+/* Contain wheel/touch scrolling in dialogs, including responsive and nested
+ * scroll regions. `none` also suppresses boundary bounce over the page canvas. */
+[role="dialog"]:where([class*="overflow-auto"], [class*="overflow-y-auto"], [class*="overflow-scroll"], [class*="overflow-y-scroll"]),
+[role="dialog"] :where([class*="overflow-auto"], [class*="overflow-y-auto"], [class*="overflow-scroll"], [class*="overflow-y-scroll"]) {
+  overscroll-behavior: none;
+}
+
+/* Nested task content hands scrolling to the task viewport; its outer boundary
+ * still contains scrolling inside the dialog. */
+.task-detail-scroll :where(
+  textarea,
+  .markdown-body pre,
+  .markdown-body table,
+  .markdown-table-scroll,
+  [class*="overflow-auto"],
+  [class*="overflow-y-auto"],
+  [class*="overflow-x-auto"],
+  [class*="overflow-scroll"],
+  [class*="overflow-y-scroll"],
+  [class*="overflow-x-scroll"]
+) {
+  overscroll-behavior-y: auto;
+}
+
+/* Opening animations should release their opacity/transform after settling,
+ * rather than retain an animation stacking context while content scrolls. */
+.xopc-dialog-overlay {
+  overscroll-behavior: none;
+}
+
+.xopc-dialog-overlay[data-state="open"] {
+  animation: xopc-dialog-overlay-in 0.2s ease-out backwards;
+}
+.xopc-dialog-overlay[data-state="closed"] {
+  animation: xopc-dialog-overlay-out 0.15s ease-in both;
+}
+
+.xopc-dialog-content,
+.xopc-dialog-content-pane,
+.xopc-understanding-center,
+.xopc-drawer-right {
+  background-color: var(--color-surface-overlay);
+  isolation: isolate;
+}
+
+.xopc-dialog-content {
+  border-color: var(--color-edge);
+  box-shadow: var(--shadow-popover);
+}
+
+.xopc-dialog-content[data-state="open"] {
+  animation: xopc-dialog-content-in 0.25s cubic-bezier(0.32, 0.72, 0, 1) backwards;
+}
+.xopc-dialog-content[data-state="closed"] {
+  animation: xopc-dialog-content-out 0.2s ease-in both;
+}
+
+.task-detail-modal-content[data-state="open"] {
+  animation: task-detail-enter 180ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.task-detail-modal-backdrop {
+  animation: xopc-dialog-overlay-in 150ms ease-out backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-detail-modal-content[data-state="open"],
+  .task-detail-modal-backdrop {
+    animation: none;
+  }
+}
+
+.xopc-dialog-content-fullscreen[data-state="open"] {
+  animation: xopc-dialog-fullscreen-in 0.25s cubic-bezier(0.32, 0.72, 0, 1) backwards;
+}
+.xopc-dialog-content-fullscreen[data-state="closed"] {
+  animation: xopc-dialog-fullscreen-out 0.2s ease-in both;
+}
+
+.xopc-dialog-content-pane[data-state="open"] {
+  animation: xopc-dialog-pane-in 0.25s cubic-bezier(0.32, 0.72, 0, 1) backwards;
+}
+.xopc-dialog-content-pane[data-state="closed"] {
+  animation: xopc-dialog-pane-out 0.2s ease-in both;
+}
+
+.xopc-drawer-right[data-state="open"] {
+  animation: xopc-drawer-right-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.xopc-drawer-right[data-state="closed"] {
+  animation: xopc-drawer-right-out 0.24s cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.xopc-mobile-nav-overlay[data-state="open"] {
+  animation: xopc-overlay-in 0.2s ease-out backwards;
+}
+.xopc-mobile-nav-overlay[data-state="closed"] {
+  animation: xopc-dialog-overlay-out 0.15s ease-in both;
+}
+
+.xopc-mobile-nav-content[data-state="open"] {
+  animation: xopc-drawer-in 0.28s cubic-bezier(0.32, 0.72, 0, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Touch controls grow in layout, so their hit areas never overlap adjacent actions. */
+@media (pointer: coarse) {
+  .touch-target {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@keyframes xopc-clear-data-progress {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+
+.xopc-clear-data-progress {
+  animation: xopc-clear-data-progress 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xopc-clear-data-progress {
+    animation: none;
+    width: 100%;
+    opacity: 0.6;
+  }
+}
+
+/* Keep the native range's keyboard and pointer behavior over the discrete effort rail. */
+.xopc-thinking-effort-slider {
+  appearance: none;
+  background: transparent;
+}
+
+.xopc-thinking-effort-slider::-webkit-slider-runnable-track {
+  height: 24px;
+  background: transparent;
+}
+
+.xopc-thinking-effort-slider::-moz-range-track {
+  height: 24px;
+  background: transparent;
+}
+
+.xopc-thinking-effort-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 32px;
+  height: 32px;
+  margin-top: -4px;
+  border: 1px solid var(--color-edge);
+  border-radius: 50%;
+  background: var(--color-surface-panel);
+  box-shadow: 0 1px 3px var(--color-edge);
+}
+
+.xopc-thinking-effort-slider::-moz-range-thumb {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--color-edge);
+  border-radius: 50%;
+  background: var(--color-surface-panel);
+  box-shadow: 0 1px 3px var(--color-edge);
+}
+
+/* Activity motion is local to the working indicator and newly received actions. */
+.assistant-activity-busy {
+  animation: assistant-activity-breathe 1.4s ease-in-out infinite;
+}
+/* A quiet highlight travels through the status text without moving its glyphs. */
+@supports ((background-clip: text) or (-webkit-background-clip: text)) {
+  .assistant-activity-shimmer {
+    background-color: var(--color-fg-muted);
+    background-image: linear-gradient(100deg,
+      var(--color-fg-muted) 38%,
+      color-mix(in srgb, var(--color-fg) 65%, var(--color-fg-muted)) 50%,
+      var(--color-fg-muted) 62%);
+    background-size: 250% 100%;
+    background-position: 100% 0;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: assistant-activity-shimmer 2.2s ease-in-out infinite;
+  }
+}
+.assistant-activity-enter {
+  animation: assistant-activity-enter 180ms ease-out both;
+}
+.assistant-activity-disclosure {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition: grid-template-rows 200ms ease-out, visibility 200ms;
+}
+.assistant-activity-disclosure[data-chat-height-motion] {
+  display: block;
+  grid-template-rows: none;
+  transition: none;
+}
+.assistant-activity-disclosure[data-open='true'] {
+  grid-template-rows: 1fr;
+  visibility: visible;
+}
+.assistant-activity-disclosure[data-open='false'] .assistant-activity-busy {
+  animation: none;
+}
+@keyframes assistant-activity-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+@keyframes assistant-activity-shimmer {
+  0%, 12% { background-position: 100% 0; }
+  78%, 100% { background-position: 0% 0; }
+}
+@keyframes assistant-activity-enter {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .assistant-activity-busy, .assistant-activity-enter { animation: none; }
+  .assistant-activity-shimmer {
+    animation: none;
+    background: none;
+    color: var(--color-fg-muted);
+  }
+  .assistant-activity-disclosure { transition: none; }
+}
+
+.workspace-menu {
+  transform-origin: var(--radix-popper-transform-origin);
+}
+.workspace-menu[data-state="open"] {
+  animation: workspace-menu-in 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+@keyframes workspace-menu-in {
+  from { opacity: 0; transform: translateY(-3px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-menu[data-state="open"] { animation: none; }
+}
+
+/* Custom tab structures share the same sliding surface as PageTabs. */
+.sliding-tab-list > :not([data-sliding-indicator]) {
+  position: relative;
+  z-index: 1;
+}
+
+.sliding-tab-list[data-sliding-ready="true"] :is([data-sliding-active="true"], [role="tab"][aria-selected="true"], button[aria-pressed="true"], a[aria-current="page"]):not([data-tab-dragging="true"]) {
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+
+.sliding-tab-list[data-sliding-ready="true"] :is([data-sliding-active="true"], [role="tab"][aria-selected="true"], button[aria-pressed="true"], a[aria-current="page"]):not(:focus-visible):not([data-tab-dragging="true"]) {
+  box-shadow: none !important;
+}

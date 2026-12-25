@@ -1,0 +1,80 @@
+name: Test suite
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  shards:
+    name: Test shard (${{ matrix.shard }}/4)
+    # Pin a distro supported by the lockfile Playwright browser artifacts.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VITEST_MAX_WORKERS: '2'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build Node runtime for subprocess tests
+        run: pnpm run build:node
+      - name: Rebuild and verify native terminal runtime
+        run: |
+          npm_config_build_from_source=true pnpm rebuild node-pty
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const { spawn } = require('node-pty');
+          const child = spawn('/bin/sh', ['-c', 'printf XOPC_PTY_OK']);
+          let output = '';
+          const timer = setTimeout(() => {
+            child.kill();
+            throw new Error('Native terminal smoke exceeded 5 seconds');
+          }, 5000);
+          child.onData(data => { output += data; });
+          child.onExit(({ exitCode }) => {
+            clearTimeout(timer);
+            assert.equal(exitCode, 0);
+            assert.match(output, /XOPC_PTY_OK/);
+            console.log('Native terminal spawn/output/exit passed');
+          });
+          NODE
+      - name: Install audio test dependencies
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/xopc-ffmpeg"
+            npm pack @ffmpeg-installer/linux-x64@4.1.0 --pack-destination "$RUNNER_TEMP/xopc-ffmpeg" --silent
+            tar -xzf "$RUNNER_TEMP/xopc-ffmpeg/ffmpeg-installer-linux-x64-4.1.0.tgz" -C "$RUNNER_TEMP/xopc-ffmpeg" package/ffmpeg
+            chmod +x "$RUNNER_TEMP/xopc-ffmpeg/package/ffmpeg"
+            echo "$RUNNER_TEMP/xopc-ffmpeg/package" >> "$GITHUB_PATH"
+            export PATH="$RUNNER_TEMP/xopc-ffmpeg/package:$PATH"
+          fi
+          ffmpeg -version
+      - name: Install pinned browser test runtime
+        run: pnpm exec playwright-core install chromium
+      - name: Run tests
+        run: |
+          mkdir -p test-results
+          node -e 'console.log({node: process.version, cpu: require("node:os").availableParallelism(), workers: process.env.VITEST_MAX_WORKERS, memory: require("node:os").totalmem()})'
+          /usr/bin/time -v -o test-results/resources.txt \
+            pnpm run test:all --shard=${{ matrix.shard }}/4 \
+              --reporter=default --reporter=json --reporter=junit \
+              --outputFile.json=test-results/results.json \
+              --outputFile.junit=test-results/junit.xml
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-${{ github.sha }}-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: test-results/
+          retention-days: 7

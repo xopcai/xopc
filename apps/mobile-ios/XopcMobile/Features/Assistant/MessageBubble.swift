@@ -1,0 +1,1154 @@
+// swiftlint:disable file_length
+import AVFoundation
+import Combine
+import Observation
+import SwiftUI
+
+enum ChatAppearance {
+    static let messageWidthRatio: CGFloat = 0.84
+    static let timelineHorizontalPadding: CGFloat = 16
+    static let bubbleHorizontalPadding: CGFloat = 14
+    static let messageSpacing: CGFloat = 16
+    static let reactionTopClearance: CGFloat = 14
+    static let collapseLongMessagesKey = "app.collapseLongMessages"
+    static let defaultCollapseLongMessages = false
+
+    static func isPreviewEligible(messageID: String, latestMessageID: String?, collapseLongMessages: Bool) -> Bool {
+        collapseLongMessages && messageID != latestMessageID
+    }
+
+    static func maximumMessageWidth(in viewportWidth: CGFloat) -> CGFloat {
+        max(0, min(viewportWidth, 720) - timelineHorizontalPadding * 2) * messageWidthRatio
+    }
+}
+
+// swiftlint:disable:next type_body_length
+struct MessageBubble: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    let message: TimelineMessage
+    let configuration: GatewayConfiguration
+    let conversationID: String?
+    let assistantState: AssistantState?
+    let readAloud: ChatReadAloud
+    let canReadAloud: Bool
+    let previewEligible: Bool
+    let onReuseUserText: (String) -> Void
+    var maximumWidth: CGFloat?
+    var animateStreaming = false
+    var onReading: () -> Void = {}
+    var onEditScheduleProposal: ((ChatScheduleProposalPresentation) -> Void)?
+    var onAskInSideChat: ((String) -> Void)?
+    var onQuoteToMainChat: ((String) -> Void)?
+    var onReply: ((TimelineMessage) -> Void)?
+    var onJumpToMessage: ((String) -> Void)?
+    var isHighlighted = false
+    var canSwipeToReply = true
+    var canStopRun = false
+    var isStoppingRun = false
+    var onStopRun: (() -> Void)?
+    @Environment(\.locale) private var locale
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openURL) private var parentOpenURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .body) private var previewHeight: CGFloat = 184
+    @ScaledMetric(relativeTo: .body) private var userPreviewHeight: CGFloat = 104
+    @State private var copyHapticCount = 0
+    @ScaledMetric(relativeTo: .body) private var previewFadeHeight: CGFloat = 48
+    @ScaledMetric(relativeTo: .body) private var assistantTextSize = MobileTextStyle.body.size
+    @State private var isActionsPresented = false
+    @State private var isDetailPresented = false
+    @State private var isSelectingText = false
+    @State private var selectionSnapshotText = ""
+    @State private var selectionSnapshotParts: [MarkdownPart] = []
+    @State private var isSavingNote = false
+    @State private var isSaveFeedbackPresented = false
+    @State private var saveFeedback = ""
+    @State private var displayedAssistantText: String?
+    @State private var peakStreamingBubbleWidth: CGFloat = 0
+
+    var body: some View {
+        if !message.text.isEmpty || !message.references.isEmpty || !message.attachments.isEmpty
+            || !message.resultLinks.isEmpty || !message.unavailableOutputs.isEmpty
+            || !message.taskReceipts.isEmpty || !message.productResults.isEmpty
+            || !message.scheduleProposals.isEmpty || !message.a2uiSurfaces.isEmpty
+            || !message.chatPreviews.isEmpty || !message.mcpAppSurfaces.isEmpty
+            || message.replyTo != nil
+        {
+            messageContent
+        }
+    }
+
+    private var messageContent: some View {
+        VStack(alignment: message.role == "user" ? .trailing : .leading, spacing: 2) {
+            Group {
+                if hasUserImages {
+                    userImageBubbleBody
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let replyTo = message.replyTo {
+                            quotedMessageBlock(replyTo)
+                        }
+                        messageText
+                        references
+                        attachments
+                        auxiliaryMessageBlocks
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, isUserAudioBubble ? 4 : ChatAppearance.bubbleHorizontalPadding)
+                    .padding(.vertical, isUserAudioBubble ? 0 : message.role == "user" ? 11 : 13)
+                }
+            }
+            .frame(width: isUserSingleStandalonePhoto ? nil : bubbleWidth, alignment: .leading)
+            .frame(maxWidth: isUserSingleStandalonePhoto ? bubbleWidth : nil, alignment: .trailing)
+            .foregroundStyle(mobileTheme.foreground)
+            .background(isUserImageOnlyBubble ? Color.clear : (message.role == "user" ? mobileTheme.bubble : mobileTheme.assistantBubble))
+            .overlay {
+                RoundedRectangle(cornerRadius: mobileTheme.corner(message.role == "user" ? 18 : 20), style: .continuous)
+                    .fill(mobileTheme.action.opacity(isHighlighted ? (colorScheme == .dark ? 0.26 : 0.16) : 0))
+                    .allowsHitTesting(false)
+                    .animation(
+                        MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion),
+                        value: isHighlighted
+                    )
+            }
+            .clipShape(.rect(cornerRadius: mobileTheme.corner(message.role == "user" ? 18 : 20)))
+            .overlay(alignment: .topLeading) {
+                if let reaction = message.agentReaction, !message.isPending {
+                    ZStack(alignment: .topLeading) {
+                        Text(verbatim: reaction.emoji)
+                            .font(.subheadline)
+                            .frame(width: 26, height: 26)
+                            .background(mobileTheme.reaction, in: Circle())
+                            .offset(x: 4)
+                            .accessibilityLabel(Text(verbatim: "\(reaction.actorName) \(reaction.emoji)"))
+                        Circle().fill(mobileTheme.reaction).frame(width: 5, height: 5)
+                            .offset(x: 3, y: 23).accessibilityHidden(true)
+                        Circle().fill(mobileTheme.reaction).frame(width: 3, height: 3)
+                            .offset(y: 28).accessibilityHidden(true)
+                    }
+                    .frame(width: 30, height: 31, alignment: .topLeading)
+                    .offset(x: -16, y: -16)
+                    .allowsHitTesting(false)
+                }
+            }
+            .environment(\.chatTextSelectionEnabled, false)
+            .modifier(MessageContextMenu(enabled: hasMessageActions, onOpen: { isActionsPresented = true }) {
+                messageMenuActions
+            })
+        }
+        .padding(.top, showsReaction ? ChatAppearance.reactionTopClearance : 0)
+        // Keep accessibility bounds on the bubble before expanding its alignment frame.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat-message-\(message.role)-\(message.id)")
+        .sensoryFeedback(.success, trigger: copyHapticCount)
+        .frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
+        .swipeToReply(
+            enabled: canSwipeToReply && onReply != nil && message.canQuote && !isSelectingText && !isDetailPresented && !isActionsPresented
+        ) {
+            onReply?(message)
+        }
+        .onChange(of: isDetailPresented || isActionsPresented || isSelectingText) { _, presented in
+            if presented {
+                onReading()
+            }
+        }
+        .onChange(of: message.id) {
+            displayedAssistantText = nil
+            peakStreamingBubbleWidth = 0
+        }
+        .onChange(of: displayedAssistantText) { _, nextText in
+            guard message.role == "assistant" else { return }
+            let activelyStreaming = message.isPending || (nextText != nil && nextText != message.text)
+            if activelyStreaming, let width = measuredAssistantBubbleWidth(for: nextText ?? message.text) {
+                if width > peakStreamingBubbleWidth {
+                    peakStreamingBubbleWidth = width
+                }
+            } else if !activelyStreaming {
+                peakStreamingBubbleWidth = 0
+            }
+        }
+        .onChange(of: message.isPending) { _, pending in
+            if !pending, displayedAssistantText == nil || displayedAssistantText == message.text {
+                peakStreamingBubbleWidth = 0
+            }
+        }
+        .sheet(isPresented: $isSelectingText) {
+            ChatTextSelectionSheet(
+                sourceText: selectionSnapshotText,
+                markdownParts: selectionSnapshotParts,
+                onAskInSideChat: message.role == "assistant" ? onAskInSideChat : nil,
+                onCopied: { copyHapticCount += 1 },
+                onDismiss: { isSelectingText = false }
+            )
+        }
+        .sheet(isPresented: $isDetailPresented) {
+            MessageDetailView(
+                message: message,
+                configuration: configuration,
+                conversationID: conversationID,
+                assistantState: assistantState,
+                onAskInSideChat: message.role == "assistant" ? onAskInSideChat : nil
+            )
+            .environment(\.openURL, OpenURLAction { url in
+                if ChatMessageLink.resolve(url.absoluteString) != nil {
+                    isDetailPresented = false
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(250))
+                        parentOpenURL(url)
+                    }
+                    return .handled
+                }
+                parentOpenURL(url)
+                return .handled
+            })
+        }
+        .confirmationDialog("消息操作", isPresented: $isActionsPresented, titleVisibility: .visible) {
+            messageMenuActions
+            Button("取消", role: .cancel) {}
+        }
+        .alert(saveFeedback, isPresented: $isSaveFeedbackPresented) {
+            Button("好", role: .cancel) {}
+        }
+    }
+
+    private var bubbleWidth: CGFloat? {
+        guard let availableWidth = maximumWidth else { return nil }
+        if isUserAudioBubble {
+            return min(availableWidth, 132)
+        }
+        if hasUserImages {
+            let estimatedTextWidth = estimatedUserTextWidth()
+            return ChatImageLayout.userPhotoBubbleWidth(
+                maxBubbleWidth: availableWidth,
+                textWidth: estimatedTextWidth,
+                imageCount: imageAttachments.count,
+                imageOnly: isUserImageOnlyBubble
+            )
+        }
+        let maximumWidth = message.role == "user" ? min(availableWidth, 360) : availableWidth
+        if !message.attachments.isEmpty || !message.references.isEmpty || !message.taskReceipts.isEmpty
+            || !message.resultLinks.isEmpty || !message.productResults.isEmpty
+            || !message.scheduleProposals.isEmpty || !message.a2uiSurfaces.isEmpty
+            || !message.chatPreviews.isEmpty || !message.mcpAppSurfaces.isEmpty
+            || !message.unavailableOutputs.isEmpty || showsPreview
+        {
+            return maximumWidth
+        }
+        if message.role == "assistant" {
+            let activeText = (message.isPending || displayedAssistantText != nil)
+                ? (displayedAssistantText ?? message.text)
+                : message.text
+            let computed = measuredAssistantBubbleWidth(for: activeText) ?? maximumWidth
+            let activelyStreaming = message.isPending || (displayedAssistantText != nil && displayedAssistantText != message.text)
+            return activelyStreaming ? min(maximumWidth, max(computed, peakStreamingBubbleWidth)) : computed
+        }
+        return min(maximumWidth, max(44, estimatedUserTextWidth()))
+    }
+
+    private func estimatedUserTextWidth() -> CGFloat {
+        let longest = message.text.split(separator: "\n").map { line in
+            line.reduce(0.0) { $0 + ($1.isASCII ? 8.8 : 16) }
+        }.max() ?? 0
+        var computedWidth = ceil(longest) + 2 * ChatAppearance.bubbleHorizontalPadding + 2
+        if let replyTo = message.replyTo {
+            let quoteSummary = replyTo.preview.isEmpty ? (replyTo.mediaSummary ?? "") : replyTo.preview
+            let quoteUnits = quoteSummary.reduce(0.0) { $0 + ($1.isASCII ? 7.2 : 13.0) }
+            let quoteWidth = max(168, ceil(quoteUnits) + 2 * ChatAppearance.bubbleHorizontalPadding + 28)
+            computedWidth = max(computedWidth, quoteWidth)
+        }
+        return computedWidth
+    }
+
+    private func measuredAssistantBubbleWidth(for text: String) -> CGFloat? {
+        guard let availableWidth = maximumWidth else { return nil }
+        if text.range(of: #"[\r\n#`*_~\[\]<>|$\\]|^(?:[-+]\s|\d+[.)]\s)"#, options: .regularExpression) != nil {
+            return availableWidth
+        }
+        let width = (text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: assistantTextSize)]).width
+        return min(availableWidth, max(44, ceil(width) + 2 * ChatAppearance.bubbleHorizontalPadding + 2))
+    }
+
+    private var hasMessageActions: Bool {
+        (message.role == "assistant" && (!message.isPending || !message.text.isEmpty || (canStopRun && onStopRun != nil)))
+            || (message.role == "user" && (!message.text.isEmpty || (onReply != nil && message.canQuote)))
+    }
+
+    private func presentTextSelection() {
+        let snapshot = message.role == "assistant" ? (displayedAssistantText ?? message.text) : message.text
+        guard !snapshot.isEmpty else { return }
+        selectionSnapshotText = snapshot
+        selectionSnapshotParts = snapshot == message.text ? message.markdownParts : []
+        isSelectingText = true
+    }
+
+    @ViewBuilder
+    private var messageMenuActions: some View {
+        if message.role == "assistant" {
+            if canStopRun, let onStopRun {
+                Button(role: .destructive, action: onStopRun) {
+                    Label(
+                        AppLocalization.string(isStoppingRun ? "正在停止" : "停止回答", locale: locale),
+                        systemImage: "stop.circle"
+                    )
+                }
+                .disabled(isStoppingRun)
+                .accessibilityIdentifier("chat-stop-run-\(message.id)")
+            }
+            if message.isPending {
+                if !message.text.isEmpty {
+                    Button("复制", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = displayedAssistantText ?? message.text
+                        copyHapticCount += 1
+                    }
+                    .accessibilityIdentifier("chat-copy-\(message.id)")
+                    Button("选择文本", systemImage: "text.cursor") { presentTextSelection() }
+                        .accessibilityIdentifier("chat-select-text-\(message.id)")
+                }
+            } else {
+                if let onReply, message.canQuote {
+                    Button(AppLocalization.string("引用回复", locale: locale), systemImage: "arrowshape.turn.up.left") {
+                        onReply(message)
+                    }
+                    .accessibilityIdentifier("chat-reply-\(message.id)")
+                }
+                assistantMenuActions
+            }
+        }
+        if message.role == "user" {
+            if let onReply, message.canQuote {
+                Button(AppLocalization.string("引用回复", locale: locale), systemImage: "arrowshape.turn.up.left") {
+                    onReply(message)
+                }
+                .accessibilityIdentifier("chat-reply-\(message.id)")
+            }
+            if !message.text.isEmpty {
+                Button("复制", systemImage: "doc.plaintext") {
+                    UIPasteboard.general.string = message.text
+                    copyHapticCount += 1
+                }
+                .accessibilityIdentifier("chat-user-copy-\(message.id)")
+                Button("选择文本", systemImage: "text.cursor") { presentTextSelection() }
+                    .accessibilityIdentifier("chat-user-select-text-\(message.id)")
+                if message.attachments.isEmpty, message.references.isEmpty {
+                    Button("再次编辑", systemImage: "pencil") { onReuseUserText(message.text) }
+                        .accessibilityIdentifier("chat-user-reuse-\(message.id)")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func productResult(_ result: HistoryProductReference) -> some View {
+        let isTask = result.kind == "task"
+        let icon = switch result.kind {
+        case "task": "checkmark.circle"
+        case "session": "bubble.left"
+        case "project": "folder"
+        default: "note.text"
+        }
+        let kindLabel = switch result.kind {
+        case "task": AppLocalization.resolve("查看任务")
+        case "session": AppLocalization.resolve("对话")
+        case "project": AppLocalization.resolve("项目")
+        default: AppLocalization.resolve("笔记")
+        }
+        let status = [kindLabel, result.projectTitle, result.summary].compactMap(\.self).joined(separator: " · ")
+        if let url = result.url(taskView: isTask ? "detail" : nil) {
+            Link(destination: url) {
+                ChatResultCapsuleLabel(title: result.title, systemImage: icon, status: status)
+            }.buttonStyle(.plain)
+        }
+        if isTask, result.capabilities?.contains("continue_in_chat") == true, let url = result.url(taskView: "chat") {
+            Link("继续任务", destination: url)
+                .font(.subheadline)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44, alignment: .leading)
+        }
+    }
+
+    private func taskReceiptLabel(_ receipt: HistoryTaskReceipt) -> some View {
+        ChatResultCapsuleLabel(
+            title: receipt.title,
+            systemImage: "checklist",
+            status: receipt.operation == "completed" ? String(localized: "已完成")
+                : receipt.operation == "failed" ? String(localized: "失败")
+                : receipt.operation == "started" ? String(localized: "正在进行")
+                : String(localized: "查看任务"),
+            canOpen: receipt.canOpen
+        )
+        .accessibilityIdentifier("chat-task-receipt-\(receipt.id)")
+    }
+
+    private var showsReaction: Bool {
+        message.role == "user" && message.agentReaction != nil && !message.isPending
+    }
+
+    private var isUserAudioBubble: Bool {
+        message.role == "user" && message.text.isEmpty && message.replyTo == nil && message.attachments.contains(where: \.isAudio)
+    }
+
+    private var imageAttachments: [HistoryAttachment] {
+        message.attachments.filter(\.isImage)
+    }
+
+    private var nonImageAttachments: [HistoryAttachment] {
+        message.attachments.filter { !$0.isImage }
+    }
+
+    private var hasUserImages: Bool {
+        message.role == "user" && !imageAttachments.isEmpty
+    }
+
+    private var hasUserBodyBelowImages: Bool {
+        hasUserImages && (
+            !message.text.isEmpty || !message.references.isEmpty || !nonImageAttachments.isEmpty
+                || !message.a2uiSurfaces.isEmpty || !message.chatPreviews.isEmpty || !message.mcpAppSurfaces.isEmpty
+                || !message.taskReceipts.isEmpty || !message.productResults.isEmpty || !message.scheduleProposals.isEmpty
+                || !message.resultLinks.isEmpty || !message.unavailableOutputs.isEmpty
+        )
+    }
+
+    private var isUserImageOnlyBubble: Bool {
+        hasUserImages && message.replyTo == nil && !hasUserBodyBelowImages
+    }
+
+    private var isUserSingleStandalonePhoto: Bool {
+        isUserImageOnlyBubble && imageAttachments.count == 1
+    }
+
+    private func quotedAuthorLabel(for replyTo: MessageReplyTo) -> String {
+        let isChinese = locale.language.languageCode?.identifier == "zh"
+        if let trimmed = replyTo.authorName?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            return trimmed
+        }
+        return replyTo.role == "user" ? (isChinese ? "我" : "You") : (isChinese ? "助手" : "Assistant")
+    }
+
+    private func quotedPreviewText(for replyTo: MessageReplyTo) -> String {
+        let trimmed = replyTo.preview.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        if let media = replyTo.mediaSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !media.isEmpty {
+            return media
+        }
+        return AppLocalization.string(replyTo.unavailable == true ? "原消息不可用" : "原消息", locale: locale)
+    }
+
+    @ViewBuilder
+    private func quotedMessageBlock(_ replyTo: MessageReplyTo) -> some View {
+        let isUnavailable = replyTo.unavailable == true
+        let authorLabel = quotedAuthorLabel(for: replyTo)
+        let previewText = quotedPreviewText(for: replyTo)
+        let shape = RoundedRectangle(cornerRadius: mobileTheme.corner(10), style: .continuous)
+        let card = HStack(alignment: .top, spacing: 8) {
+            Capsule()
+                .fill(mobileTheme.action.opacity(isUnavailable ? 0.35 : 0.85))
+                .frame(width: 3)
+                .padding(.vertical, 2)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrowshape.turn.up.left.fill")
+                        .font(.caption2)
+                        .foregroundStyle(isUnavailable ? mobileTheme.secondary : mobileTheme.action)
+                        .accessibilityHidden(true)
+                    Text(authorLabel)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isUnavailable ? mobileTheme.secondary : mobileTheme.action)
+                        .lineLimit(1)
+                }
+                Text(previewText)
+                    .font(.caption)
+                    .foregroundStyle(mobileTheme.secondary)
+                    .italic(isUnavailable)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(mobileTheme.canvas.opacity(colorScheme == .dark ? 0.34 : 0.65), in: shape)
+
+        if !isUnavailable, let onJumpToMessage, !replyTo.messageId.isEmpty {
+            Button { onJumpToMessage(replyTo.messageId) } label: { card.contentShape(shape) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(authorLabel): \(previewText)")
+                .accessibilityHint(AppLocalization.string("跳转到被引用消息", locale: locale))
+                .accessibilityIdentifier("chat-reply-quote-\(message.id)")
+        } else {
+            card
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(authorLabel): \(previewText)")
+                .accessibilityIdentifier("chat-reply-quote-\(message.id)")
+        }
+    }
+
+    @ViewBuilder
+    private var assistantMenuActions: some View {
+        if !message.text.isEmpty {
+            Button("复制", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = message.text
+                copyHapticCount += 1
+            }
+            .accessibilityIdentifier("chat-copy-\(message.id)")
+            Button("选择文本", systemImage: "text.cursor") { presentTextSelection() }
+                .accessibilityIdentifier("chat-select-text-\(message.id)")
+            if let onQuoteToMainChat {
+                Button(
+                    locale.language.languageCode?.identifier == "zh" ? "引用到主对话" : "Quote to main chat",
+                    systemImage: "arrow.uturn.left"
+                ) {
+                    onQuoteToMainChat(message.text)
+                }
+                .accessibilityIdentifier("side-chat-quote-\(message.id)")
+            }
+            if let onAskInSideChat {
+                Button(
+                    locale.language.languageCode?.identifier == "zh" ? "侧边追问" : "Ask in side chat",
+                    systemImage: "bubble.left.and.bubble.right"
+                ) {
+                    onAskInSideChat(message.text)
+                }
+                .accessibilityIdentifier("chat-side-chat-\(message.id)")
+            }
+            Button("保存到笔记", systemImage: "bookmark") { Task { await saveAsNote() } }
+                .disabled(isSavingNote)
+                .accessibilityIdentifier("chat-save-note-\(message.id)")
+            if !message.attachments.contains(where: \.isAudio), !ChatSpeechText.chunks(from: message.text).isEmpty {
+                Button {
+                    readAloud.toggle(id: message.id, text: message.text, locale: locale,
+                                     gateway: GatewayClient(configuration: configuration), conversationID: conversationID)
+                } label: {
+                    Label {
+                        Text(readAloud.sourceID == message.id && readAloud.state == .playing
+                            ? LocalizedStringResource("暂停朗读")
+                            : readAloud.sourceID == message.id && readAloud.state == .paused
+                            ? LocalizedStringResource("继续朗读") : LocalizedStringResource("朗读"))
+                    } icon: {
+                        Image(systemName: readAloud.sourceID == message.id && readAloud.state == .playing ? "pause" : "speaker.wave.2")
+                    }
+                }
+                .disabled(!canReadAloud || readAloud.state == .loading)
+                .accessibilityIdentifier("chat-read-aloud-\(message.id)")
+            }
+            ShareLink(item: message.text) { Label("分享", systemImage: "square.and.arrow.up") }
+        }
+        Button("消息详情", systemImage: "info.circle") { isDetailPresented = true }
+        if !codeBlocks.isEmpty {
+            Button("复制代码", systemImage: "chevron.left.forwardslash.chevron.right") {
+                UIPasteboard.general.string = codeBlocks
+                copyHapticCount += 1
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var messageText: some View {
+        if !message.text.isEmpty {
+            if showsPreview {
+                Button {
+                    isDetailPresented = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        MarkdownBodyView(parts: Array(message.markdownParts.prefix(message.role == "user" ? 4 : 8)),
+                                         configuration: configuration, conversationID: conversationID,
+                                         markdown: message.markdownParts.isEmpty ? message.text : nil)
+                            .frame(height: message.role == "user" ? userPreviewHeight : previewHeight, alignment: .top)
+                            .clipped()
+                            .mask {
+                                VStack(spacing: 0) {
+                                    Color.black
+                                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                        .frame(height: previewFadeHeight)
+                                }
+                            }
+                            .allowsHitTesting(false)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-message-preview-\(message.id)")
+                .accessibilityHint("打开完整消息")
+                if message.role == "user" {
+                    Button("查看更多") { isDetailPresented = true }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(mobileTheme.action)
+                        .frame(minHeight: 44)
+                }
+            } else if message.role == "assistant" {
+                ConfirmedAnswerView(
+                    message: message,
+                    configuration: configuration,
+                    conversationID: conversationID,
+                    animate: animateStreaming,
+                    onDisplayedTextChange: { text in
+                        if displayedAssistantText != text {
+                            displayedAssistantText = text
+                        }
+                    }
+                )
+            } else if message.role == "user" {
+                MarkdownBodyView(
+                    parts: message.markdownParts,
+                    configuration: configuration,
+                    conversationID: conversationID,
+                    markdown: message.markdownParts.isEmpty ? message.text : nil
+                )
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("chat-user-text-\(message.id)")
+            }
+        }
+    }
+
+    private var showsPreview: Bool {
+        guard message.role == "assistant" || message.role == "user", previewEligible, !message.isPending else { return false }
+        let lineLimit = message.role == "user" ? 4 : 8
+        var lines = 0
+        for rawLine in message.text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty {
+                continue
+            }
+            let units = line.reduce(0.0) { $0 + ($1.isASCII ? 0.55 : 1) }
+            lines += max(1, Int(ceil(units / 15)))
+            if lines > lineLimit {
+                return true
+            }
+        }
+        return false
+    }
+
+    private var codeBlocks: String {
+        let blocks = message.markdownParts.isEmpty ? MarkdownBlock.parse(message.text) : message.markdownParts.map(\.block)
+        return blocks.compactMap { block in
+            if case let .code(code) = block {
+                return code
+            }
+            return nil
+        }.joined(separator: "\n\n")
+    }
+
+    @ViewBuilder
+    private var references: some View {
+        if !message.references.isEmpty {
+            VStack(spacing: 6) {
+                ForEach(message.references) { reference in
+                    Label(reference.title, systemImage: reference.kind.systemImage)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                        .background(.background, in: .rect(cornerRadius: mobileTheme.corner(10)))
+                        .accessibilityLabel(referenceAccessibilityLabel(reference))
+                }
+            }
+        }
+    }
+}
+
+private extension MessageBubble {
+    @ViewBuilder
+    var auxiliaryMessageBlocks: some View {
+        ForEach(message.a2uiSurfaces) { surface in
+            ChatA2uiPanel(surface: surface, configuration: configuration)
+        }
+        ForEach(message.chatPreviews, id: \.uniqueKey) { preview in
+            ChatPreviewPanel(preview: preview, configuration: configuration)
+        }
+        ForEach(message.mcpAppSurfaces) { app in
+            ChatMcpAppPanel(surface: app, configuration: configuration, conversationID: conversationID)
+        }
+        ForEach(message.taskReceipts) { receipt in
+            if let url = receipt.url {
+                Link(destination: url) { taskReceiptLabel(receipt) }
+            } else {
+                taskReceiptLabel(receipt)
+            }
+        }
+        ForEach(message.productResults, id: \.resultKey) { result in
+            productResult(result)
+        }
+        ForEach(message.scheduleProposals) { proposal in
+            ChatScheduleProposalCard(
+                proposal: proposal,
+                configuration: configuration,
+                assistantState: assistantState,
+                onEdit: { onEditScheduleProposal?(proposal) }
+            )
+        }
+        ForEach(message.resultLinks) { result in
+            Link(destination: result.url) { ChatResultCapsuleLabel(title: result.title, systemImage: "doc", canOpen: true) }
+                .buttonStyle(.plain)
+        }
+        ForEach(message.unavailableOutputs, id: \.self) { title in
+            ChatResultCapsuleLabel(title: title, systemImage: "exclamationmark.triangle", canOpen: false)
+        }
+    }
+
+    @ViewBuilder
+    var userImageBubbleBody: some View {
+        let inset = isUserImageOnlyBubble ? 0 : ChatImageLayout.userMediaInset
+        let outerWidth = bubbleWidth ?? ChatImageLayout.userPhotoMaxWidth
+        let mediaWidth = max(1, outerWidth - inset * 2)
+        let topCorner = mobileTheme.corner(isUserImageOnlyBubble ? 18 : (message.replyTo != nil ? 10 : 15))
+        let bottomCorner = mobileTheme.corner(isUserImageOnlyBubble ? 18 : (hasUserBodyBelowImages ? 10 : 15))
+        VStack(alignment: .leading, spacing: 0) {
+            if let replyTo = message.replyTo {
+                quotedMessageBlock(replyTo)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+            }
+            ChatPhotoGalleryView(
+                images: imageAttachments,
+                availableWidth: mediaWidth,
+                fillWidth: !isUserSingleStandalonePhoto,
+                topCornerRadius: topCorner,
+                bottomCornerRadius: bottomCorner,
+                configuration: configuration,
+                conversationID: conversationID
+            )
+            .padding(.horizontal, inset)
+            .padding(.top, message.replyTo != nil ? 0 : inset)
+            .padding(.bottom, hasUserBodyBelowImages ? 0 : inset)
+            if hasUserBodyBelowImages {
+                VStack(alignment: .leading, spacing: 8) {
+                    messageText
+                    references
+                    nonImageAttachmentList
+                    auxiliaryMessageBlocks
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, ChatAppearance.bubbleHorizontalPadding)
+                .padding(.top, 8)
+                .padding(.bottom, 11)
+            }
+        }
+    }
+
+    var nonImageAttachmentList: some View {
+        ForEach(nonImageAttachments) { attachment in
+            if attachment.isAudio, let conversationID,
+               attachment.uri != nil || attachment.managedFileID != nil || attachment.workspaceRelativePath != nil
+            {
+                ChatAudioAttachmentView(
+                    attachment: attachment,
+                    configuration: configuration,
+                    conversationID: conversationID, compact: message.role == "user"
+                )
+            } else {
+                ChatAttachmentPreview(
+                    attachment: attachment,
+                    configuration: configuration,
+                    conversationID: conversationID,
+                    capsule: message.role == "assistant"
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    var attachments: some View {
+        if !message.attachments.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                let images = imageAttachments
+                if images.count == 1, let attachment = images.first,
+                   let source = attachment.imageSource
+                {
+                    MarkdownImageView(alt: attachment.name ?? AppLocalization.string("图片", locale: locale), source: source,
+                                      configuration: configuration, conversationID: conversationID, gallery: images)
+                } else if !images.isEmpty {
+                    let collageWidth = max(1, (bubbleWidth ?? 288) - ChatAppearance.bubbleHorizontalPadding * 2)
+                    ChatPhotoGalleryView(
+                        images: images,
+                        availableWidth: collageWidth,
+                        fillWidth: true,
+                        topCornerRadius: mobileTheme.corner(12),
+                        bottomCornerRadius: mobileTheme.corner(12),
+                        configuration: configuration,
+                        conversationID: conversationID
+                    )
+                }
+                nonImageAttachmentList
+            }
+        }
+    }
+
+    func referenceAccessibilityLabel(_ reference: ContextReference) -> String {
+        let format = AppLocalization.string("引用%@：%@", locale: locale)
+        return String(
+            format: format,
+            locale: locale,
+            AppLocalization.resolve(reference.kind.title, locale: locale),
+            reference.title
+        )
+    }
+
+    @MainActor
+    func saveAsNote() async {
+        guard !isSavingNote else { return }
+        isSavingNote = true
+        defer { isSavingNote = false }
+        do {
+            _ = try await GatewayClient(configuration: configuration).saveMessageAsNote(message.text)
+            saveFeedback = String(localized: "已保存到笔记")
+        } catch {
+            saveFeedback = String(format: String(localized: "保存失败：%@"), error.localizedDescription)
+        }
+        isSaveFeedbackPresented = true
+    }
+}
+
+private struct MessageContextMenu<Items: View>: ViewModifier {
+    let enabled: Bool
+    let onOpen: () -> Void
+    @ViewBuilder let items: () -> Items
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .contentShape(.rect)
+                .contextMenu(menuItems: items)
+                .accessibilityHint("长按显示消息操作")
+                .accessibilityAction(named: Text("消息操作"), onOpen)
+        } else {
+            content
+        }
+    }
+}
+
+struct ChatAudioAttachmentView: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    let attachment: HistoryAttachment
+    let configuration: GatewayConfiguration
+    let conversationID: String?
+    var compact = false
+
+    @State private var playback = ChatAudioPlayback()
+    @State private var scrubFraction: Double?
+
+    private var effectiveDuration: Double {
+        if playback.duration > 0 {
+            return playback.duration
+        }
+        if let duration = attachment.duration, duration.isFinite, duration > 0 {
+            return min(duration, 86400 * 365)
+        }
+        return 0
+    }
+
+    private var progressFraction: Double {
+        if let scrubFraction {
+            return scrubFraction
+        }
+        guard playback.duration > 0 else { return 0 }
+        return min(1, max(0, playback.position / playback.duration))
+    }
+
+    private var displaySeconds: Int {
+        guard effectiveDuration > 0 else { return 0 }
+        if playback.isPlaying {
+            let remaining = max(0, effectiveDuration - progressFraction * effectiveDuration)
+            return max(1, Int(remaining.rounded(.up)))
+        }
+        return max(1, Int(effectiveDuration.rounded(.up)))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Button {
+                    MobileHaptics.light()
+                    playback.toggle(attachment: attachment, conversationID: conversationID, configuration: configuration)
+                } label: {
+                    Image(systemName: playback.isPlaying ? "pause.circle.fill" : "speaker.wave.2.fill")
+                        .font(.title3)
+                        .frame(minWidth: compact ? 32 : 44, minHeight: 48)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .disabled(playback.isLoading)
+                .accessibilityLabel(playback.isPlaying ? "暂停播放" : "播放音频")
+                .accessibilityIdentifier("chat-audio-\(attachment.id)")
+
+                ChatVoiceWaveformStrip(
+                    seed: "\(attachment.id):\(attachment.name ?? "")",
+                    barCount: compact ? 12 : 24,
+                    progress: progressFraction,
+                    canScrub: playback.duration > 0,
+                    activeColor: mobileTheme.action,
+                    inactiveColor: mobileTheme.secondary.opacity(0.45),
+                    onScrubChanged: { scrubFraction = $0 },
+                    onScrubEnded: { fraction in
+                        scrubFraction = nil
+                        if playback.duration > 0 {
+                            playback.seek(fraction * playback.duration)
+                        }
+                    }
+                )
+                .frame(maxWidth: .infinity)
+
+                if displaySeconds > 0 {
+                    Text("\(displaySeconds)″")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(mobileTheme.secondary)
+                }
+            }
+            .frame(width: compact ? 104 : nil)
+            .frame(maxWidth: compact ? nil : .infinity, minHeight: 48)
+
+            if playback.isLoading {
+                ProgressView("正在加载音频…").font(.caption)
+            }
+            if let error = playback.errorMessage {
+                Text(error).font(.caption).foregroundStyle(.red)
+                Button("重试") {
+                    playback.retry(attachment: attachment, conversationID: conversationID, configuration: configuration)
+                }
+                .frame(minHeight: 44)
+            }
+        }
+        .padding(.horizontal, 10)
+        .background(Color.secondary.opacity(compact ? 0 : 0.08), in: .rect(cornerRadius: mobileTheme.corner(12)))
+        .onDisappear { playback.stop() }
+    }
+}
+
+private struct ChatVoiceWaveformStrip: View {
+    let seed: String
+    var barCount = 24
+    let progress: Double
+    let canScrub: Bool
+    let activeColor: Color
+    let inactiveColor: Color
+    let onScrubChanged: (Double) -> Void
+    let onScrubEnded: (Double) -> Void
+
+    private var bars: [CGFloat] {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in seed.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return (0 ..< barCount).map { idx in
+            let sample = Double((hash >> (idx % 48)) & 0xFF) / 255.0
+            let wave = abs(sin(Double(idx) * 0.52 + sample * .pi))
+            return CGFloat(min(0.96, max(0.24, 0.24 + wave * 0.72)))
+        }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let heights = bars
+            let activeCutoff = Int((progress * Double(heights.count)).rounded(.down))
+            HStack(spacing: barCount <= 14 ? 2 : 2.5) {
+                ForEach(heights.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(progress > 0 && index <= activeCutoff ? activeColor : inactiveColor)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: max(4, proxy.size.height * 0.85 * heights[index]))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(.rect)
+            .gesture(
+                canScrub
+                    ? DragGesture(minimumDistance: 8)
+                    .onChanged { value in
+                        guard proxy.size.width > 0,
+                              abs(value.translation.width) >= abs(value.translation.height)
+                        else { return }
+                        let fraction = min(1, max(0, Double(value.location.x / proxy.size.width)))
+                        onScrubChanged(fraction)
+                    }
+                    .onEnded { value in
+                        guard proxy.size.width > 0,
+                              abs(value.translation.width) >= abs(value.translation.height)
+                        else { return }
+                        MobileHaptics.selection()
+                        let fraction = min(1, max(0, Double(value.location.x / proxy.size.width)))
+                        onScrubEnded(fraction)
+                    }
+                    : nil
+            )
+        }
+        .frame(height: 28)
+        .accessibilityIdentifier("chat-audio-progress")
+    }
+}
+
+@MainActor
+@Observable
+private final class ChatAudioPlayback {
+    private(set) var isLoading = false
+    private(set) var isPlaying = false
+    private(set) var errorMessage: String?
+    private(set) var duration = 0.0
+    private(set) var position = 0.0
+    @ObservationIgnored private var player: AVPlayer?
+    @ObservationIgnored private var playbackItem: GatewayPlaybackItem?
+    @ObservationIgnored private var fetchTask: Task<Void, Never>?
+    @ObservationIgnored private var updates: Any?
+    @ObservationIgnored private var events: AnyCancellable?
+    private var localURL: URL?
+    private var generation = 0
+    private var ownsAudioSession = false
+
+    func toggle(attachment: HistoryAttachment, conversationID: String?, configuration: GatewayConfiguration) {
+        if isPlaying {
+            player?.pause()
+            isPlaying = false
+        } else if let player {
+            if duration > 0, position >= duration {
+                seek(0)
+            }
+            GeneratedMusicPlayback.shared.yieldAudioSession()
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: attachment.type == "voice" ? .spokenAudio : .default)
+            try? AVAudioSession.sharedInstance().setActive(true)
+            ownsAudioSession = true
+            player.play()
+            isPlaying = true
+        } else {
+            retry(attachment: attachment, conversationID: conversationID, configuration: configuration)
+        }
+    }
+
+    func seek(_ seconds: Double) {
+        guard let player, duration > 0, seconds.isFinite else { return }
+        let target = min(max(seconds, 0), duration)
+        position = target
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+    }
+
+    func retry(attachment: HistoryAttachment, conversationID: String?, configuration: GatewayConfiguration) {
+        stop()
+        errorMessage = nil
+        isLoading = true
+        let current = generation
+        fetchTask = Task {
+            do {
+                let loader = ChatAttachmentLoader(configuration: configuration)
+                var url = try await loader.playbackURL(attachment, conversationID: conversationID)
+                if url == nil {
+                    url = try await loader.localAudioPlaybackURL(attachment, conversationID: conversationID)
+                }
+                guard let url else { throw ChatImageError.invalidResponse }
+                guard current == generation, !Task.isCancelled else {
+                    GatewayClient.cleanupTemporaryPlaybackURL(url)
+                    return
+                }
+                localURL = url.isFileURL ? url : nil
+                let source = GatewayPlaybackItem(url: url)
+                playbackItem = source
+                let player = AVPlayer(playerItem: source.item)
+                self.player = player
+                while source.item.status == .unknown {
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                guard source.item.status == .readyToPlay else {
+                    throw source.item.error ?? ChatImageError.invalidResponse
+                }
+                try Task.checkCancellation()
+                GeneratedMusicPlayback.shared.yieldAudioSession()
+                try AVAudioSession.sharedInstance().setCategory(.playback, mode: attachment.type == "voice" ? .spokenAudio : .default)
+                try AVAudioSession.sharedInstance().setActive(true)
+                ownsAudioSession = true
+                let seconds = source.item.duration.seconds
+                duration = seconds.isFinite ? max(0, seconds) : 0
+                observe(player, source.item)
+                isLoading = false
+                player.play()
+                isPlaying = true
+            } catch is CancellationError {
+            } catch {
+                guard current == generation else { return }
+                self.fail(error)
+            }
+        }
+    }
+
+    private func observe(_ player: AVPlayer, _ item: AVPlayerItem) {
+        updates = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.2, preferredTimescale: 600), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let itemDuration = item.duration.seconds
+                if itemDuration.isFinite, itemDuration > 0, itemDuration != self.duration {
+                    self.duration = itemDuration
+                }
+                if time.seconds.isFinite {
+                    self.position = max(0, time.seconds)
+                }
+            }
+        }
+        let center = NotificationCenter.default
+        let itemEvents = center.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+            .merge(with: center.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item))
+        let sessionEvents = center.publisher(for: AVAudioSession.interruptionNotification)
+            .merge(with: center.publisher(for: AVAudioSession.routeChangeNotification))
+        events = itemEvents
+            .merge(with: sessionEvents)
+            .receive(on: DispatchQueue.main).sink { [weak self] notification in
+                self?.handlePlaybackEvent(notification)
+            }
+    }
+
+    private func handlePlaybackEvent(_ notification: Notification) {
+        switch notification.name {
+        case AVPlayerItem.didPlayToEndTimeNotification:
+            isPlaying = false
+            position = duration
+        case AVPlayerItem.failedToPlayToEndTimeNotification:
+            fail(notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error ?? ChatImageError.invalidResponse)
+        case AVAudioSession.interruptionNotification:
+            if let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+               AVAudioSession.InterruptionType(rawValue: raw) == .began
+            {
+                player?.pause()
+                isPlaying = false
+            }
+        case AVAudioSession.routeChangeNotification:
+            if let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+               AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable
+            {
+                player?.pause()
+                isPlaying = false
+            }
+        default:
+            break
+        }
+    }
+
+    private func fail(_ error: any Error) {
+        stop()
+        errorMessage = error.localizedDescription
+    }
+
+    func stop() {
+        generation += 1
+        fetchTask?.cancel()
+        fetchTask = nil
+        events?.cancel()
+        events = nil
+        if let updates {
+            player?.removeTimeObserver(updates)
+        }
+        updates = nil
+        player?.pause()
+        player = nil
+        playbackItem = nil
+        GatewayClient.cleanupTemporaryPlaybackURL(localURL)
+        localURL = nil
+        isLoading = false
+        isPlaying = false
+        duration = 0
+        position = 0
+        if ownsAudioSession {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            ownsAudioSession = false
+        }
+    }
+}

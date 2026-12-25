@@ -1,0 +1,18 @@
+export {
+  cancelTaskRun,
+  commandTask,
+  createTask,
+  deleteTask,
+  ensureTaskConversation,
+  fetchTask,
+  handoffTask,
+  listTasks,
+  retryTask,
+  reviewTaskCriterion,
+  submitTaskFeedback,
+  updateTask,
+  updateTaskBoardPosition,
+  updateTaskDependencies,
+  type TaskDetail,
+  type TaskListItem,
+} from './task-api';

@@ -1,0 +1,527 @@
+package ai.xopc.mobile.ui.main
+
+import ai.xopc.mobile.R
+import ai.xopc.mobile.theme.LocalStatusColors
+import ai.xopc.mobile.theme.themedCorners
+import android.graphics.Bitmap
+import android.os.SystemClock
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+
+private const val LIVE_STATUS_MIN_DWELL_MS = 950L
+private const val LIVE_STATUS_CAROUSEL_MS = 3800L
+private const val LIVE_STATUS_ENTER_MS = 360
+private const val LIVE_STATUS_EXIT_MS = 240
+private val LIVE_STATUS_SOFT_EASING = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1.0f)
+
+@Composable
+internal fun LiveExecutionStatusBar(
+  isAssistantChat: Boolean,
+  progress: AssistantRunProgress,
+  connected: Boolean,
+  paused: Boolean,
+  assistantAvatar: Bitmap?,
+  assistantAppearance: String,
+  agentAvatar: Bitmap?,
+  agentAvatarReference: String,
+  agentId: String,
+  agentDisplayName: String,
+  stoppingRun: Boolean = false,
+  onStopRun: (() -> Unit)? = null,
+  modifier: Modifier = Modifier,
+) {
+  val motionAllowed = rememberMotionAllowed()
+  val terminalStatus = if (paused) "suspended" else progress.terminalStatus
+  val isActivelyRunning = terminalStatus == null
+  val animate = connected && isActivelyRunning && motionAllowed
+
+  val fallbackText = if (isAssistantChat) {
+    progress.assistantAmbientStatus?.let { stringResource(it.labelResId) }
+      ?: stringResource(R.string.agent_live_thinking)
+  } else {
+    stringResource(progress.agentStatusResId)
+  }
+
+  val candidateLines = when (terminalStatus) {
+    "error" -> listOf(stringResource(R.string.assistant_run_error))
+    "suspended" -> listOf(stringResource(R.string.assistant_stages_waiting))
+    "cancelled" -> listOf(stringResource(R.string.assistant_stages_interrupted))
+    else -> progress.liveDisplayLines(isAssistant = isAssistantChat, fallbackText = fallbackText)
+  }
+  val targetPrimary = candidateLines.firstOrNull().orEmpty().ifBlank { fallbackText.trimEnd('…', '.') }
+
+  var displayedText by remember { mutableStateOf(targetPrimary) }
+  var lastNonNullRunId by remember { mutableStateOf(progress.runId) }
+  var lastSwitchMs by remember { mutableLongStateOf(0L) }
+  var hasShownServerStatus by remember { mutableStateOf(progress.liveStatus != null) }
+  var detailsExpanded by remember { mutableStateOf(false) }
+  val canExpandDetails = progress.activeTools.isNotEmpty() || progress.stages.isNotEmpty()
+  val view = LocalView.current
+
+  LaunchedEffect(progress.runId, canExpandDetails) {
+    if (!canExpandDetails) {
+      detailsExpanded = false
+    }
+    val nextRunId = progress.runId ?: return@LaunchedEffect
+    val previousRunId = lastNonNullRunId
+    if (previousRunId != null && previousRunId != nextRunId) {
+      hasShownServerStatus = progress.liveStatus != null
+      lastSwitchMs = 0L
+      detailsExpanded = false
+    }
+    lastNonNullRunId = nextRunId
+  }
+
+  LaunchedEffect(targetPrimary, terminalStatus, progress.liveStatus?.seq) {
+    val trimmed = targetPrimary.trim()
+    val isServerStatus = progress.liveStatus != null
+    if (trimmed.isEmpty() || trimmed == displayedText) {
+      if (isServerStatus) hasShownServerStatus = true
+      return@LaunchedEffect
+    }
+    val promoteFromPlaceholder = isServerStatus && !hasShownServerStatus
+    val immediate = terminalStatus != null || lastSwitchMs == 0L || promoteFromPlaceholder
+    if (!immediate) {
+      val elapsed = System.currentTimeMillis() - lastSwitchMs
+      if (elapsed < LIVE_STATUS_MIN_DWELL_MS) {
+        delay(LIVE_STATUS_MIN_DWELL_MS - elapsed)
+      }
+    }
+    displayedText = trimmed
+    if (isServerStatus) {
+      hasShownServerStatus = true
+      lastSwitchMs = System.currentTimeMillis()
+    } else if (hasShownServerStatus) {
+      lastSwitchMs = System.currentTimeMillis()
+    }
+  }
+
+  LaunchedEffect(candidateLines, animate) {
+    if (!animate || candidateLines.size <= 1) return@LaunchedEffect
+    var index = 0
+    while (true) {
+      delay(LIVE_STATUS_CAROUSEL_MS)
+      val elapsed = System.currentTimeMillis() - lastSwitchMs
+      if (lastSwitchMs > 0L && elapsed < LIVE_STATUS_MIN_DWELL_MS) {
+        delay(LIVE_STATUS_MIN_DWELL_MS - elapsed)
+      }
+      index = (index + 1) % candidateLines.size
+      val next = candidateLines[index].trim()
+      if (next.isNotEmpty() && next != displayedText) {
+        displayedText = next
+        lastSwitchMs = System.currentTimeMillis()
+      }
+    }
+  }
+
+  val baseColor = if (terminalStatus == "error") {
+    MaterialTheme.colorScheme.error
+  } else {
+    MaterialTheme.colorScheme.onSurfaceVariant
+  }
+  val highlightColor = MaterialTheme.colorScheme.onSurface
+
+  val shimmerFraction: Float? = if (animate) {
+    val transition = rememberInfiniteTransition(label = "live-status-shimmer")
+    val fraction by transition.animateFloat(
+      initialValue = -0.6f,
+      targetValue = 1.6f,
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = 2400, easing = LinearEasing),
+        repeatMode = RepeatMode.Restart,
+      ),
+      label = "live-status-shimmer-x",
+    )
+    fraction
+  } else {
+    null
+  }
+
+  val chevronRotation by animateFloatAsState(
+    targetValue = if (detailsExpanded) 180f else 0f,
+    animationSpec = if (motionAllowed) XopcMotionTokens.composerSpring() else snap(),
+    label = "live-status-chevron",
+  )
+
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(vertical = 6.dp)
+      .testTag(if (isAssistantChat) "assistant-waiting" else "assistant-stages"),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 28.dp),
+    ) {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+          .weight(1f)
+          .heightIn(min = 28.dp)
+          .then(
+            if (canExpandDetails) {
+              Modifier.clickable {
+                XopcHaptics.selection(view)
+                detailsExpanded = !detailsExpanded
+              }
+            } else {
+              Modifier
+            },
+          )
+          .semantics(mergeDescendants = true) { contentDescription = displayedText },
+      ) {
+        if (isAssistantChat) {
+          AssistantAvatar(
+            avatar = assistantAvatar,
+            appearance = assistantAppearance,
+            extent = 22.dp,
+            active = connected,
+            working = isActivelyRunning,
+          )
+        } else {
+          AgentAvatar(
+            avatar = agentAvatar,
+            reference = agentAvatarReference,
+            agentId = agentId,
+            extent = 22.dp,
+            active = connected && (isActivelyRunning || terminalStatus == "suspended"),
+            fallbackName = agentDisplayName,
+            working = isActivelyRunning,
+            waiting = terminalStatus == "suspended",
+          )
+        }
+
+        Box(
+          contentAlignment = Alignment.CenterStart,
+          modifier = Modifier.weight(1f).heightIn(min = 22.dp).clipToBounds(),
+        ) {
+          AnimatedContent(
+            targetState = displayedText,
+            contentAlignment = Alignment.CenterStart,
+            transitionSpec = {
+              val transform = if (motionAllowed) {
+                (slideInVertically(animationSpec = tween(LIVE_STATUS_ENTER_MS, easing = LIVE_STATUS_SOFT_EASING)) { it / 4 } +
+                  fadeIn(tween(LIVE_STATUS_ENTER_MS - 20, delayMillis = 40, easing = LIVE_STATUS_SOFT_EASING))) togetherWith
+                  (slideOutVertically(animationSpec = tween(LIVE_STATUS_EXIT_MS, easing = LIVE_STATUS_SOFT_EASING)) { -it / 4 } +
+                    fadeOut(tween(LIVE_STATUS_EXIT_MS - 20, easing = LIVE_STATUS_SOFT_EASING)))
+              } else {
+                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+              }
+              transform.using(SizeTransform(clip = false) { _, _ -> snap() })
+            },
+            label = "live-execution-ticker",
+          ) { line ->
+            LiveStatusShimmerMarqueeText(
+              text = line,
+              shimmerFraction = shimmerFraction,
+              marqueeActive = animate,
+              baseColor = baseColor,
+              highlightColor = highlightColor,
+            )
+          }
+        }
+        if (canExpandDetails) {
+          Icon(
+            painter = painterResource(R.drawable.action_chevron_down),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            modifier = Modifier.size(16.dp).rotate(chevronRotation),
+          )
+        }
+      }
+      if (isActivelyRunning && onStopRun != null) {
+        val stopLabel = stringResource(if (stoppingRun) R.string.assistant_stopping else R.string.assistant_stop)
+        Surface(
+          onClick = { XopcHaptics.heavy(view); onStopRun() },
+          enabled = !stoppingRun,
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          modifier = Modifier
+            .semantics { contentDescription = stopLabel }
+            .testTag("assistant-live-stop"),
+        ) {
+          Text(
+            text = stopLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+          )
+        }
+      }
+    }
+
+    AnimatedVisibility(
+      visible = detailsExpanded && canExpandDetails,
+      enter = xopcExpandPanelEnter(motionAllowed, Alignment.Top),
+      exit = xopcExpandPanelExit(motionAllowed, Alignment.Top),
+      label = "live-execution-details",
+    ) {
+      val statusColors = LocalStatusColors.current
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(start = 32.dp)
+          .clip(themedCorners(12))
+          .background(MaterialTheme.colorScheme.surfaceContainerLow)
+          .padding(horizontal = 12.dp, vertical = 9.dp)
+          .testTag("assistant-live-details"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        progress.stages.takeLast(4).forEach { stage ->
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+            Text(
+              text = stage.text,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        progress.activeTools.takeLast(5).forEach { tool ->
+          val isRunning = tool.status == "running"
+          val isFailed = tool.status == "error"
+          val dotColor = when {
+            isFailed -> MaterialTheme.colorScheme.error
+            isRunning -> MaterialTheme.colorScheme.primary
+            else -> statusColors.success
+          }
+          val label = if (!tool.action.isNullOrBlank()) "${tool.toolName} · ${tool.action}" else tool.toolName
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(Modifier.size(6.dp).background(dotColor, CircleShape))
+            Text(
+              text = label,
+              style = MaterialTheme.typography.bodySmall,
+              color = if (isRunning) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun LiveStatusShimmerMarqueeText(
+  text: String,
+  shimmerFraction: Float?,
+  marqueeActive: Boolean,
+  baseColor: Color,
+  highlightColor: Color,
+) {
+  var widthPx by remember { mutableStateOf(240f) }
+  val shimmerBrush: Brush? = if (shimmerFraction != null) {
+    val span = maxOf(widthPx, 120f)
+    val band = maxOf(span * 0.42f, 96f)
+    val center = shimmerFraction * span
+    Brush.linearGradient(
+      colors = listOf(
+        baseColor,
+        highlightColor.copy(alpha = 0.68f),
+        baseColor,
+      ),
+      start = Offset(center - band * 0.5f, 0f),
+      end = Offset(center + band * 0.5f, band * 0.18f),
+    )
+  } else {
+    null
+  }
+
+  val baseStyle = MaterialTheme.typography.bodyMedium
+  val effectiveStyle = if (shimmerBrush != null) {
+    baseStyle.copy(brush = shimmerBrush)
+  } else {
+    baseStyle.copy(color = baseColor)
+  }
+
+  Text(
+    text = text,
+    style = effectiveStyle,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    modifier = Modifier
+      .fillMaxWidth()
+      .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+      .then(
+        if (marqueeActive) {
+          Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1400)
+        } else {
+          Modifier
+        },
+      ),
+  )
+}
+
+internal data class PacedAssistantText(val text: String, val streaming: Boolean)
+
+/** Pace live conversation-surface deltas and confirmed answer reveals smoothly at grapheme boundaries. */
+@Composable
+internal fun rememberPacedAssistantText(
+  messageId: String,
+  text: String,
+  streaming: Boolean,
+  reveal: Boolean,
+  conversationSurface: Boolean,
+): PacedAssistantText {
+  val motionAllowed = rememberMotionAllowed()
+  val pacer = remember(messageId) { AdaptiveStreamPacer() }
+  var displayed by remember(messageId) {
+    val liveConversation = streaming && conversationSurface
+    val opening = if (motionAllowed) {
+      AdaptiveStreamPacer.initialDisplayLength(text, isLiveConversation = liveConversation, revealAnswer = reveal)
+    } else text.length
+    pacer.reset(text.length)
+    mutableStateOf(if (opening >= text.length) text else text.substring(0, opening))
+  }
+  var engaged by remember(messageId) {
+    mutableStateOf(motionAllowed && ((streaming && conversationSurface) || reveal))
+  }
+  val latestText by rememberUpdatedState(text)
+  val latestStreaming by rememberUpdatedState(streaming)
+  val latestReveal by rememberUpdatedState(reveal)
+  val latestConversationSurface by rememberUpdatedState(conversationSurface)
+
+  LaunchedEffect(messageId, motionAllowed) {
+    if (!motionAllowed) {
+      pacer.reset(latestText.length)
+      displayed = latestText
+      engaged = false
+      return@LaunchedEffect
+    }
+    while (true) {
+      val target = latestText
+      val live = latestStreaming && latestConversationSurface
+      if (live || latestReveal) engaged = true
+
+      if (!engaged) {
+        if (displayed != target) {
+          pacer.reset(target.length)
+          displayed = target
+        }
+      } else if (!target.startsWith(displayed)) {
+        pacer.reset(target.length)
+        displayed = target
+      } else if (displayed.length < target.length) {
+        pacer.observe(target.length, SystemClock.uptimeMillis())
+        delay(AdaptiveStreamPacer.commitIntervalMs(target))
+        val updated = latestText
+        if (!updated.startsWith(displayed)) {
+          pacer.reset(updated.length)
+          displayed = updated
+        } else {
+          pacer.observe(updated.length, SystemClock.uptimeMillis())
+          val ended = !(latestStreaming && latestConversationSurface)
+          val next = pacer.nextLength(displayed.length, updated, SystemClock.uptimeMillis(), streamEnded = ended)
+          if (next != displayed.length) {
+            displayed = if (next >= updated.length) updated else updated.substring(0, next)
+          }
+        }
+        continue
+      } else if (!live && !latestReveal) {
+        engaged = false
+      }
+
+      val snapshotLen = target.length
+      val snapshotStreaming = latestStreaming
+      val snapshotReveal = latestReveal
+      snapshotFlow {
+        Triple(latestText.length, latestStreaming, latestReveal)
+      }.first { (len, nextStream, nextReveal) ->
+        len != snapshotLen || nextStream != snapshotStreaming || nextReveal != snapshotReveal || !latestText.startsWith(displayed)
+      }
+      pacer.observe(latestText.length, SystemClock.uptimeMillis())
+    }
+  }
+
+  val activeText = if (!motionAllowed || !text.startsWith(displayed)) text else displayed
+  val catchingUp = motionAllowed && activeText.length < text.length
+  return PacedAssistantText(
+    text = activeText,
+    streaming = (streaming && conversationSurface) || catchingUp || (reveal && activeText.length < text.length),
+  )
+}
+
+/** Reveal only newly confirmed answers; transport drafts never reach the Markdown surface. */
+@Composable
+internal fun rememberAnswerText(text: String, reveal: Boolean): String =
+  rememberPacedAssistantText(
+    messageId = "reveal",
+    text = text,
+    streaming = false,
+    reveal = reveal,
+    conversationSurface = false,
+  ).text

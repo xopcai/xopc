@@ -1,0 +1,1309 @@
+package ai.xopc.mobile.gateway
+
+import android.content.Context
+import java.lang.ref.WeakReference
+import java.net.ConnectException
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class GatewayRoute(val id: String, val kind: String, val url: String)
+data class GatewayProfile(
+  val gatewayId: String,
+  val name: String,
+  val gatewayPublicKey: String,
+  val deviceId: String,
+  val routes: List<GatewayRoute>,
+  val activeRouteId: String,
+  val p2pLink: P2pLinkInvitation? = null,
+  val pinnedRoute: Boolean = false,
+)
+data class GatewayProbe(val gatewayId: String, val status: String, val latencyMs: Long,
+  val routeUrl: String, val checkedAt: Long, val version: String? = null,
+  val p2pPath: XopcLinkPathSnapshot? = null)
+internal data class RoutedGatewayResponse(val origin: String, val body: String)
+
+data class VoiceGatewayAuth(val origin: String, val bearer: String)
+private data class GatewayCatalog(val profiles: List<GatewayProfile>, val activeGatewayId: String)
+
+private val HAPPY_EYEBALLS_EXECUTOR: ExecutorService = ThreadPoolExecutor(
+  8,
+  8,
+  30L,
+  TimeUnit.SECONDS,
+  LinkedBlockingQueue(),
+) { runnable ->
+  Thread(runnable, "xopc-happy-eyeballs").apply { isDaemon = true }
+}.apply { allowCoreThreadTimeOut(true) }
+
+// Uses its own lightweight monitor so network-change invalidation on the main thread
+// never contends with session-level locks held during disk/Keystore operations.
+internal class RouteEvaluationGate {
+  private var active: Any? = null
+
+  @Synchronized
+  fun begin(recovering: Boolean): Any? {
+    if (!recovering && active != null) return null
+    return Any().also { active = it }
+  }
+
+  @Synchronized
+  fun isCurrent(ticket: Any): Boolean = ticket === active
+
+  @Synchronized
+  fun finish(ticket: Any) {
+    if (isCurrent(ticket)) active = null
+  }
+
+  @Synchronized
+  fun invalidate() { active = null }
+}
+
+internal fun routeProbeDelayMs(normalMs: Long, recovering: Boolean): Long =
+  if (recovering) normalMs.coerceAtMost(350L) else normalMs
+
+internal fun shouldRaceP2pWithFallback(routes: List<GatewayRoute>): Boolean =
+  routes.size >= 2 && routes[0].kind == "p2p" && routes.drop(1).any { it.kind != "p2p" }
+
+internal fun orderedCandidateRoutes(profile: GatewayProfile): List<GatewayRoute> {
+  if (!profile.pinnedRoute) {
+    val p2p = profile.routes.firstOrNull { it.kind == "p2p" }
+    if (p2p != null) {
+      return listOf(p2p) + profile.routes.filterNot { it.id == p2p.id }
+    }
+  }
+  return profile.routes.sortedBy { if (it.id == profile.activeRouteId) 0 else 1 }
+}
+
+/**
+ * Staggered Happy Eyeballs route racing: when a P2P route is preferred and an HTTPS fallback
+ * route exists, start verifying P2P immediately and launch the first HTTPS fallback in parallel
+ * after [staggerMs] if P2P has not finished yet. Returns whichever succeeds first and cancels the
+ * slower in-flight probe.
+ */
+internal fun <T> raceRoutesStaggered(
+  routes: List<GatewayRoute>,
+  staggerMs: Long = GatewaySession.HAPPY_EYEBALLS_STAGGER_MS,
+  executor: ExecutorService = HAPPY_EYEBALLS_EXECUTOR,
+  isFatal: (Exception) -> Boolean = { false },
+  attempt: (GatewayRoute) -> T,
+): T {
+  require(routes.isNotEmpty()) { "NO_VERIFIED_ROUTE" }
+  if (!shouldRaceP2pWithFallback(routes)) {
+    var last: Exception = IllegalStateException("NO_VERIFIED_ROUTE")
+    for (route in routes) {
+      try {
+        return attempt(route)
+      } catch (error: Exception) {
+        if (isFatal(error)) throw error
+        last = error
+      }
+    }
+    throw last
+  }
+
+  val primary = routes[0]
+  val fallbackIndex = routes.indexOfFirst { it.kind != "p2p" }
+  val fallback = routes[fallbackIndex]
+  val remaining = routes.filterIndexed { index, _ -> index != 0 && index != fallbackIndex }
+
+  val completion = ExecutorCompletionService<Result<T>>(executor)
+  var primaryFuture: Future<Result<T>>? = null
+  var fallbackFuture: Future<Result<T>>? = null
+  var last: Exception = IllegalStateException("NO_VERIFIED_ROUTE")
+
+  fun runAttempt(route: GatewayRoute): Result<T> = try {
+    Result.success(attempt(route))
+  } catch (error: Exception) {
+    Result.failure(error)
+  }
+
+  try {
+    primaryFuture = completion.submit { runAttempt(primary) }
+    val early = completion.poll(staggerMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+    if (early != null) {
+      val result = early.get()
+      if (result.isSuccess) return result.getOrThrow()
+      val error = (result.exceptionOrNull() as? Exception)
+        ?: IllegalStateException("NO_VERIFIED_ROUTE", result.exceptionOrNull())
+      if (isFatal(error)) throw error
+      last = error
+      // Primary failed fast before staggerMs elapsed; try fallback immediately.
+      try {
+        return attempt(fallback)
+      } catch (fallbackError: Exception) {
+        if (isFatal(fallbackError)) throw fallbackError
+        last = fallbackError
+      }
+    } else {
+      // Primary is still pending after staggerMs; launch HTTPS fallback in parallel.
+      fallbackFuture = completion.submit { runAttempt(fallback) }
+      var pending = 2
+      while (pending > 0) {
+        val done = completion.take()
+        pending--
+        val result = done.get()
+        if (result.isSuccess) {
+          primaryFuture.cancel(true)
+          fallbackFuture.cancel(true)
+          return result.getOrThrow()
+        }
+        val error = (result.exceptionOrNull() as? Exception)
+          ?: IllegalStateException("NO_VERIFIED_ROUTE", result.exceptionOrNull())
+        if (isFatal(error)) {
+          primaryFuture.cancel(true)
+          fallbackFuture.cancel(true)
+          throw error
+        }
+        last = error
+      }
+    }
+
+    for (route in remaining) {
+      try {
+        return attempt(route)
+      } catch (error: Exception) {
+        if (isFatal(error)) throw error
+        last = error
+      }
+    }
+    throw last
+  } catch (interrupted: InterruptedException) {
+    Thread.currentThread().interrupt()
+    throw interrupted
+  } finally {
+    primaryFuture?.cancel(true)
+    fallbackFuture?.cancel(true)
+  }
+}
+
+/** One verified Gateway session shared by Assistant and Conversations. All calls are blocking: use an IO dispatcher. */
+class GatewaySession internal constructor(
+  private val context: Context,
+  private val http: GatewayHttp,
+  private val identity: DeviceIdentity,
+  private val store: AndroidSecureStore,
+  private val linkTransport: XopcLinkTransport,
+  private val happyEyeballsStaggerMs: Long = HAPPY_EYEBALLS_STAGGER_MS,
+  private val registerAsPrimary: Boolean = true,
+) {
+  init {
+    if (registerAsPrimary) {
+      primarySessionRef = WeakReference(this)
+    }
+  }
+
+  constructor(
+    context: Context,
+    http: GatewayHttp = GatewayTransport(),
+    identity: DeviceIdentity = DeviceIdentity(),
+    store: AndroidSecureStore = AndroidSecureStore(context),
+  ) : this(context, http, identity, store, XopcLinkTransport(context.applicationContext, store))
+
+  internal fun deviceCapabilityAllowed(profile: GatewayProfile, tool: String): Boolean =
+    store.read(capabilityKey(profile, tool)) == "allowed"
+
+  internal fun allowDeviceCapability(profile: GatewayProfile, tool: String) {
+    if (currentProfile() != profile) throw SecurityException()
+    store.write(capabilityKey(profile, tool), "allowed")
+  }
+
+  private fun capabilityKey(profile: GatewayProfile, tool: String) =
+    "device-capability." + DeviceRequestProof.digest("${profile.gatewayPublicKey}\n${profile.deviceId}\n$tool".toByteArray())
+
+  internal fun clarificationRecord(key: String): String? = store.read(clarificationScope(key))
+  internal fun writeClarificationRecord(key: String, value: String?) {
+    val scoped = clarificationScope(key)
+    if (value == null) store.remove(scoped) else store.write(scoped, value)
+  }
+  private fun clarificationScope(key: String): String {
+    val current = currentProfile() ?: error("NOT_PAIRED")
+    return clarificationRecordKey("${current.gatewayId}.${current.deviceId}", key)
+  }
+  private val verifiedRoutes = ConcurrentHashMap<String, Long>()
+  private val tokenLock = Any()
+  private val routeEvaluations = RouteEvaluationGate()
+  @Volatile private var clockOffsetMs: Long = 0
+  @Volatile private var networkEnvironment: NetworkEnvironment = NetworkEnvironment.OTHER
+  @Volatile private var lastProactiveEvaluationMs: Long = 0L
+
+  internal fun nowMs(): Long = (System.currentTimeMillis() + clockOffsetMs).coerceAtLeast(0L)
+
+  fun updateNetworkEnvironment(environment: NetworkEnvironment) {
+    routeEvaluations.invalidate()
+    networkEnvironment = environment
+  }
+
+  fun currentNetworkEnvironment(): NetworkEnvironment = networkEnvironment
+
+  internal fun effectiveHappyEyeballsStaggerMs(): Long =
+    if (happyEyeballsStaggerMs != HAPPY_EYEBALLS_STAGGER_MS) {
+      happyEyeballsStaggerMs
+    } else {
+      networkEnvironment.happyEyeballsStaggerMs
+    }
+
+  /**
+   * Make-before-break smart route evaluation on network switches or transport failures.
+   * Returns true if the active route switched to a newly verified better/healthy route.
+   */
+  fun evaluateBestRoute(
+    environment: NetworkEnvironment = networkEnvironment,
+    forceFailover: Boolean = false,
+    skipP2pReprobe: Boolean = false,
+  ): Boolean {
+    if (environment == NetworkEnvironment.OFFLINE) return false
+    val (current, ticket) = synchronized(this) {
+      val current = profile ?: return false
+      if (current.routes.size < 2) return false
+      if (!forceFailover) {
+        if (current.pinnedRoute) return false
+        val now = System.currentTimeMillis()
+        if (now - lastProactiveEvaluationMs < PROACTIVE_ROUTE_SWITCH_COOLDOWN_MS) return false
+      }
+      val ticket = routeEvaluations.begin(forceFailover) ?: return false
+      if (!forceFailover) lastProactiveEvaluationMs = System.currentTimeMillis()
+      current to ticket
+    }
+
+    try {
+      val previousRouteId = current.activeRouteId
+      val p2pRoute = current.routes.firstOrNull { it.kind == "p2p" }
+      val peer = current.p2pLink
+      if (!forceFailover && p2pRoute != null && peer != null) {
+        if (previousRouteId == p2pRoute.id) {
+          // Currently on P2P: verify health first without shaking a working tunnel.
+          val healthy = runCatching {
+            val bearer = token()
+            val origin = verifyRoute(current, p2pRoute, bearer)
+            withLoopbackHealing(current, origin) { http.request(origin, "/api/health", "GET", "", bearer) }
+            true
+          }.getOrDefault(false)
+          if (healthy) return false
+          if (!skipP2pReprobe) reprobeP2pNetwork()
+        } else {
+          // Currently on HTTPS fallback: probe P2P in background and upgrade if optimal.
+          if (!skipP2pReprobe) reprobeP2pNetwork()
+          val canUpgrade = runCatching {
+            val bearer = token()
+            val origin = verifyRoute(current, p2pRoute, bearer)
+            withLoopbackHealing(current, origin) { http.request(origin, "/api/health", "GET", "", bearer) }
+            val path = linkTransport.peerPath(peer)
+            val isDirect = path?.selectedKind in setOf(
+              XopcLinkPathKind.DIRECT_LAN,
+              XopcLinkPathKind.DIRECT_IPV6,
+              XopcLinkPathKind.DIRECT_IPV4,
+            )
+            environment == NetworkEnvironment.WIFI || isDirect
+          }.getOrDefault(false)
+          if (!canUpgrade) return false
+          return persistEvaluatedRoute(current, ticket, p2pRoute.id)
+        }
+      }
+
+      if (!synchronized(this) { profile === current && routeEvaluations.isCurrent(ticket) }) return false
+      val (winner, _) = runCatching {
+        probeStatusRoute(current, recovering = forceFailover)
+      }.getOrNull() ?: return false
+      return persistEvaluatedRoute(current, ticket, winner.id)
+    } finally {
+      synchronized(this) { routeEvaluations.finish(ticket) }
+    }
+  }
+
+  private fun persistEvaluatedRoute(current: GatewayProfile, ticket: Any, routeId: String): Boolean =
+    synchronized(this) {
+      if (profile !== current || !routeEvaluations.isCurrent(ticket) || current.activeRouteId == routeId) return false
+      val updated = current.copy(activeRouteId = routeId, pinnedRoute = false)
+      val catalog = readCatalog()
+      writeCatalog(catalog.copy(profiles = catalog.profiles.map {
+        if (it.gatewayId == current.gatewayId) updated else it
+      }))
+      store.write("profile", profileJson(updated).toString())
+      profile = updated
+      true
+    }
+
+  fun disconnect() {
+    verifiedRoutes.clear()
+    linkTransport.close()
+  }
+
+  /** Returns the live XOPC Link path snapshot for the active Gateway when using its P2P route. */
+  fun activeP2pPathSnapshot(): XopcLinkPathSnapshot? {
+    val active = synchronized(this) { profile } ?: return null
+    val peer = active.p2pLink ?: return null
+    val activeRoute = active.routes.firstOrNull { it.id == active.activeRouteId }
+    if (activeRoute?.kind != "p2p") return null
+    return linkTransport.peerPath(peer)
+  }
+
+  /** Forces an immediate P2P network re-probe followed by a 1.5s stabilization follow-up probe. */
+  fun reprobeP2pNetwork() {
+    linkTransport.reprobeNetwork()
+  }
+
+  fun voiceAuth(): VoiceGatewayAuth {
+    val (current, route) = synchronized(this) {
+      val active = profile ?: throw IllegalStateException("NOT_PAIRED")
+      val expected = scopedGatewayId.get()
+      check(expected == null || active.gatewayId == expected) { "GATEWAY_CHANGED" }
+      val selected = active.routes.firstOrNull { it.id == active.activeRouteId }
+        ?: throw IllegalStateException("NO_VERIFIED_ROUTE")
+      active to selected
+    }
+    val bearer = token()
+    return VoiceGatewayAuth(verifyRoute(current, route, bearer), bearer)
+  }
+
+  fun cancelVoiceCall(call: VoiceCallConnection, body: String) {
+    // A retired ticket must not hold the lock for authentication on a new route.
+    http.cancelVoiceCall(call.origin, call.bearer, body)
+  }
+
+  fun uploadNoteMedia(path: String, name: String, mimeType: String, bytes: ByteArray,
+    mutationId: String, durationSeconds: Int? = null): String {
+    val auth = voiceAuth()
+    return try {
+      withLoopbackHealing(profile, auth.origin) {
+        http.uploadMultipart(auth.origin, path, auth.bearer, name, mimeType, bytes,
+          mutationId, durationSeconds)
+      }
+    } catch (failure: GatewayHttpException) {
+      if (failure.status != 401) throw failure
+      synchronized(tokenLock) { if (accessToken == auth.bearer) accessToken = null }
+      val refreshed = voiceAuth()
+      withLoopbackHealing(profile, refreshed.origin) {
+        http.uploadMultipart(refreshed.origin, path, refreshed.bearer, name, mimeType, bytes,
+          mutationId, durationSeconds)
+      }
+    }
+  }
+  internal fun writeProductMedia(path: String, method: String, contentType: String,
+    parts: List<ByteArray>, headers: Map<String, String> = emptyMap()): String {
+    val expected = scopedGatewayId.get()
+    fun auth(): VoiceGatewayAuth {
+      check(expected == null || profile?.gatewayId == expected) { "GATEWAY_CHANGED" }
+      return voiceAuth()
+    }
+    val initial = auth()
+    return try {
+      withLoopbackHealing(profile, initial.origin) {
+        http.writeProductMedia(initial.origin, path, method, initial.bearer, contentType, parts, headers)
+      }
+    } catch (error: GatewayHttpException) {
+      if (error.status != 401) throw error
+      synchronized(tokenLock) {
+        if (accessToken == initial.bearer && (expected == null || profile?.gatewayId == expected)) accessToken = null
+      }
+      val refreshed = auth()
+      withLoopbackHealing(profile, refreshed.origin) {
+        http.writeProductMedia(refreshed.origin, path, method, refreshed.bearer, contentType, parts, headers)
+      }
+    }
+  }
+
+  fun transcribeAudio(bytes: ByteArray, language: String): String {
+    val auth = voiceAuth()
+    val raw = try {
+      withLoopbackHealing(profile, auth.origin) {
+        http.transcribeAudio(auth.origin, auth.bearer, bytes, language)
+      }
+    } catch (failure: GatewayHttpException) {
+      if (failure.status != 401) throw failure
+      synchronized(tokenLock) { if (accessToken == auth.bearer) accessToken = null }
+      val refreshed = voiceAuth()
+      withLoopbackHealing(profile, refreshed.origin) {
+        http.transcribeAudio(refreshed.origin, refreshed.bearer, bytes, language)
+      }
+    }
+    val result = JSONObject(raw)
+    require(result.optBoolean("ok") && result.optJSONObject("payload")?.optString("text")?.isNotBlank() == true) {
+      "EMPTY_TRANSCRIPTION"
+    }
+    return result.getJSONObject("payload").getString("text").trim()
+  }
+  @Volatile private var profile: GatewayProfile? = null
+  @Volatile private var accessToken: String? = null
+  @Volatile private var accessExpiresAt: Long = 0
+  private val scopedGatewayId = ThreadLocal<String?>()
+
+  fun request(path: String, method: String = "GET", body: String = "",
+    headers: Map<String, String> = emptyMap(), expectedGatewayId: String? = null): String =
+    requestWithOrigin(path, method, body, headers, expectedGatewayId).body
+
+  /**
+   * Races `xopc-link` (P2P) against an HTTPS fallback (`xopc-secure-link` / `tailscale` / `custom-https`)
+   * with a short Happy Eyeballs stagger so realtime reconnects pick the fastest reachable route without
+   * waiting for the primary route to time out.
+   */
+  internal fun raceHealthRoute(
+    expectedGatewayId: String? = null,
+    staggerMs: Long = 300L,
+  ): RoutedGatewayResponse {
+    val requiredGatewayId = expectedGatewayId ?: scopedGatewayId.get()
+    val (current, routes) = synchronized(this) {
+      val active = profile ?: throw IllegalStateException("NOT_PAIRED")
+      check(requiredGatewayId == null || active.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+      active to orderedCandidateRoutes(active)
+    }
+    if (!shouldRaceP2pWithFallback(routes)) {
+      return requestWithOrigin("/api/health", "GET", "", expectedGatewayId = requiredGatewayId)
+    }
+    var bearer = token()
+    val (winningRoute, response) = raceRoutesStaggered(
+      routes = routes,
+      staggerMs = staggerMs,
+    ) { route ->
+      var origin = verifyRoute(current, route, bearer)
+      val body = try {
+        withLoopbackHealing(current, origin) {
+          http.requestWithHeaders(origin, "/api/health", "GET", "", bearer, emptyMap())
+        }
+      } catch (error: GatewayHttpException) {
+        if (error.status != 401) throw error
+        bearer = synchronized(tokenLock) {
+          check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+          if (accessToken == bearer) accessToken = null
+          token()
+        }
+        origin = verifyRoute(current, route, bearer)
+        withLoopbackHealing(current, origin) {
+          http.requestWithHeaders(origin, "/api/health", "GET", "", bearer, emptyMap())
+        }
+      }
+      route to RoutedGatewayResponse(origin, body)
+    }
+    if (winningRoute.id != current.activeRouteId) synchronized(this) {
+      val active = profile
+      if (active === current) {
+        val updated = current.copy(activeRouteId = winningRoute.id)
+        val catalog = readCatalog()
+        writeCatalog(catalog.copy(profiles = catalog.profiles.map {
+          if (it.gatewayId == updated.gatewayId) updated else it
+        }))
+        store.write("profile", profileJson(updated).toString())
+        profile = updated
+      }
+    }
+    return response
+  }
+
+  /**
+   * Executes a request strictly on a previously verified `origin` so ticket issuance and WebSocket
+   * upgrade stay bound to the same winning route without racing against concurrent route updates.
+   */
+  internal fun requestOnOrigin(
+    origin: String,
+    path: String,
+    method: String,
+    body: String,
+    headers: Map<String, String> = emptyMap(),
+    expectedGatewayId: String? = null,
+  ): RoutedGatewayResponse {
+    val requiredGatewayId = expectedGatewayId ?: scopedGatewayId.get()
+    val current = synchronized(this) {
+      val active = profile ?: throw IllegalStateException("NOT_PAIRED")
+      check(requiredGatewayId == null || active.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+      active
+    }
+    var bearer = token()
+    val result = try {
+      withLoopbackHealing(current, origin) {
+        http.requestWithHeaders(origin, path, method, body, bearer, headers)
+      }
+    } catch (error: GatewayHttpException) {
+      if (error.status != 401) throw error
+      bearer = synchronized(tokenLock) {
+        check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+        if (accessToken == bearer) accessToken = null
+        token()
+      }
+      withLoopbackHealing(current, origin) {
+        http.requestWithHeaders(origin, path, method, body, bearer, headers)
+      }
+    }
+    return RoutedGatewayResponse(origin, result)
+  }
+
+  internal fun requestWithOrigin(path: String, method: String, body: String,
+    headers: Map<String, String> = emptyMap(), expectedGatewayId: String? = null): RoutedGatewayResponse {
+    val requiredGatewayId = expectedGatewayId ?: scopedGatewayId.get()
+    val (current, routes) = synchronized(this) {
+      val active = profile ?: throw IllegalStateException("NOT_PAIRED")
+      check(requiredGatewayId == null || active.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+      active to active.routes.sortedBy { if (it.id == active.activeRouteId) 0 else 1 }
+    }
+    var bearer = token()
+    var last: Exception = IllegalStateException("NO_VERIFIED_ROUTE")
+    for (route in routes) {
+      try {
+        var origin = verifyRoute(current, route, bearer)
+        val result = try {
+          withLoopbackHealing(current, origin) {
+            http.requestWithHeaders(origin, path, method, body, bearer, headers)
+          }
+        } catch (error: GatewayHttpException) {
+          if (error.status != 401) throw error
+          bearer = synchronized(tokenLock) {
+            check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+            if (accessToken == bearer) accessToken = null
+            token()
+          }
+          origin = verifyRoute(current, route, bearer)
+          withLoopbackHealing(current, origin) {
+            http.requestWithHeaders(origin, path, method, body, bearer, headers)
+          }
+        }
+        if (route.id != current.activeRouteId) synchronized(this) {
+          val active = profile
+          if (active === current) {
+            val updated = current.copy(activeRouteId = route.id)
+            val catalog = readCatalog()
+            writeCatalog(catalog.copy(profiles = catalog.profiles.map {
+              if (it.gatewayId == updated.gatewayId) updated else it }))
+            store.write("profile", profileJson(updated).toString())
+            profile = updated
+          }
+        }
+        return RoutedGatewayResponse(origin, result)
+      } catch (error: Exception) {
+        last = error
+        // Only JSON upload chunks have idempotent offset acknowledgements across routes.
+        val retryChunk = method == "POST" && path.matches(Regex("/api/files/spaces/[^/]+/upload")) &&
+          (error is java.io.IOException || error is GatewayHttpException && error.status >= 500)
+        if (!retryChunk && (method != "GET" || (error is GatewayHttpException && error.status < 500))) throw error
+      }
+    }
+    throw last
+  }
+
+  fun requestBytes(path: String): ByteArray = readMedia { origin, bearer -> http.requestBytes(origin, path, bearer) }
+
+  internal fun mediaPlaybackUrl(path: String, expectedGatewayId: String? = null): String {
+    val gatewayId = expectedGatewayId ?: scopedGatewayId.get() ?: synchronized(this) { checkNotNull(profile).gatewayId }
+    val body = JSONObject().put("path", path).toString()
+    val response = JSONObject(request("/api/media/playback-ticket", "POST", body, expectedGatewayId = gatewayId))
+    val playbackPath = response.getString("path")
+    val separator = if ('?' in path) '&' else '?'
+    val prefix = "$path${separator}playbackTicket="
+    require(playbackPath.startsWith(prefix) &&
+      playbackPath.removePrefix(prefix).matches(Regex("[A-Za-z0-9_-]{43}"))) { "INVALID_PLAYBACK_URL" }
+    val (current, route) = synchronized(this) {
+      val active = checkNotNull(profile)
+      check(active.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
+      active to active.routes.first { it.id == active.activeRouteId }
+    }
+    val origin = verifyRoute(current, route)
+    return origin.trimEnd('/') + playbackPath
+  }
+
+  fun downloadGeneratedMedia(path: String, destination: java.io.File, expectedGatewayId: String? = null) {
+    readMedia(expectedGatewayId) { origin, bearer -> http.downloadMedia(origin, path, bearer, destination) }
+  }
+
+  internal fun downloadNoteRecording(path: String, destination: java.io.File) =
+    readMedia { origin, bearer -> http.downloadMedia(origin, path, bearer, destination) }
+
+  private fun <T> readMedia(expectedGatewayId: String? = null, request: (String, String) -> T): T {
+    val requiredGatewayId = expectedGatewayId ?: scopedGatewayId.get()
+    val (current, routes) = synchronized(this) {
+      val active = profile ?: throw IllegalStateException("NOT_PAIRED")
+      check(requiredGatewayId == null || active.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+      active to active.routes.sortedBy { if (it.id == active.activeRouteId) 0 else 1 }
+    }
+    var access = token()
+    var last: Exception = IllegalStateException("NO_VERIFIED_ROUTE")
+    for (route in routes) {
+      try {
+        val origin = verifyRoute(current, route, access)
+        return try {
+          withLoopbackHealing(current, origin) { request(origin, access) }
+        } catch (error: GatewayHttpException) {
+          if (error.status != 401) throw error
+          access = synchronized(tokenLock) {
+            check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+            if (accessToken == access) accessToken = null
+            token()
+          }
+          val refreshedOrigin = verifyRoute(current, route, access)
+          withLoopbackHealing(current, refreshedOrigin) { request(refreshedOrigin, access) }
+        }
+      } catch (error: Exception) {
+        last = error
+        if (error is GatewayHttpException && error.status < 500) throw error
+      }
+    }
+    throw last
+  }
+
+  /** Generate a bounded speech segment without holding the session lock during playback generation. */
+  fun requestSpeech(text: String, language: String): ByteArray {
+    require(text.isNotBlank() && text.length <= 240) { "INVALID_SPEECH_TEXT" }
+    require(language == "zh-CN" || language == "en-US") { "INVALID_SPEECH_LANGUAGE" }
+    val (current, selected) = synchronized(this) {
+      val active = profile ?: throw IllegalStateException("NOT_PAIRED")
+      val route = active.routes.firstOrNull { it.id == active.activeRouteId }
+        ?: throw IllegalStateException("NO_VERIFIED_ROUTE")
+      active to route
+    }
+    val bearer = token()
+    val origin = verifyRoute(current, selected, bearer)
+    val body = JSONObject().put("text", text).put("language", language).toString()
+    return try {
+      withLoopbackHealing(current, origin) { http.postBytes(origin, "/api/voice/speech", body, bearer) }
+    } catch (error: GatewayHttpException) {
+      if (error.status != 401) throw error
+      val (refreshedProfile, refreshedRoute) = synchronized(this) {
+        val active = profile ?: throw IllegalStateException("NOT_PAIRED")
+        check(active.gatewayId == current.gatewayId) { "GATEWAY_CHANGED" }
+        val route = active.routes.firstOrNull { it.id == active.activeRouteId }
+          ?: throw IllegalStateException("NO_VERIFIED_ROUTE")
+        active to route
+      }
+      val refreshedBearer = synchronized(tokenLock) {
+        if (accessToken == bearer) accessToken = null
+        token()
+      }
+      val refreshedOrigin = verifyRoute(refreshedProfile, refreshedRoute, refreshedBearer)
+      withLoopbackHealing(refreshedProfile, refreshedOrigin) {
+        http.postBytes(refreshedOrigin, "/api/voice/speech", body, refreshedBearer)
+      }
+    }
+  }
+
+  fun token(): String = synchronized(tokenLock) {
+    val current = profile ?: throw IllegalStateException("NOT_PAIRED")
+    val now = System.currentTimeMillis() + clockOffsetMs
+    accessToken?.let { if (accessExpiresAt > now + 30_000) return@synchronized it }
+    // Refresh tokens rotate one-shot: isolated probe/activation sessions of the same Gateway must never
+    // present the same token concurrently, or the Gateway revokes the device.
+    synchronized(refreshLockFor(current.gatewayId)) { refreshAccessToken(current) }
+  }
+
+  private fun refreshAccessToken(current: GatewayProfile): String {
+    val refreshKey = "refresh.${current.gatewayId}"
+    val saved = store.read(refreshKey) ?: throw IllegalStateException("NOT_PAIRED")
+    val attemptKey = "refresh-attempt.${current.gatewayId}"
+    val attempt = store.read(attemptKey)?.let(::JSONObject) ?: JSONObject()
+      .put("refreshToken", saved).put("nextRefreshToken", identity.refreshToken())
+      .put("requestId", UUID.randomUUID().toString())
+      .also { store.write(attemptKey, it.toString()) }
+    require(attempt.getString("refreshToken") == saved) { "REFRESH_ATTEMPT_MISMATCH" }
+    val next = attempt.getString("nextRefreshToken")
+    val requestId = attempt.getString("requestId")
+    val credentialId = saved.removePrefix("xopc_rt_").substringBefore('_')
+    UUID.fromString(credentialId)
+    val sortedRoutes = orderedCandidateRoutes(current)
+    var last: Exception = IllegalStateException("NO_VERIFIED_ROUTE")
+    val raceP2p = shouldRaceP2pWithFallback(sortedRoutes)
+    val preVerified = if (raceP2p) {
+      try {
+        raceRoutesStaggered(
+          routes = sortedRoutes,
+          staggerMs = effectiveHappyEyeballsStaggerMs(),
+          attempt = { route -> route to verifyRoute(current, route) },
+        )
+      } catch (error: Exception) {
+        last = error
+        null
+      }
+    } else {
+      null
+    }
+    val refreshRoutes = when {
+      preVerified != null -> listOf(preVerified.first) + sortedRoutes.filterNot { it.id == preVerified.first.id }
+      raceP2p -> emptyList()
+      else -> sortedRoutes
+    }
+    for (route in refreshRoutes) {
+      try {
+        val origin = if (preVerified != null && preVerified.first.id == route.id) {
+          preVerified.second
+        } else {
+          verifyRoute(current, route)
+        }
+        val timestamp = System.currentTimeMillis() + clockOffsetMs
+        val nonce = identity.nonce()
+        val body = JSONObject().put("refreshToken", saved).put("nextRefreshToken", next)
+          .put("requestId", requestId).put("timestamp", timestamp).put("nonce", nonce)
+          .put("requestProofVersion", 1)
+          .put("signature", identity.sign(DeviceProof.refresh(credentialId, timestamp, nonce, requestId, next) + "\nrequest-proof:1"))
+        val raw = withLoopbackHealing(current, origin) {
+          http.request(origin, "/api/device-auth/refresh", "POST", body.toString())
+        }
+        val proof = verifiedJson(PairingProtocol.decodeBase64Url(current.gatewayPublicKey), raw)
+        val expiresAt = proof.getLong("expiresAt")
+        val tokens = proof.getJSONObject("tokens")
+        val checkedAt = System.currentTimeMillis() + clockOffsetMs
+        require(proof.getString("purpose") == "device-refresh-v3" && proof.getString("gatewayId") == current.gatewayId &&
+          proof.getString("nonce") == nonce && proof.getString("requestId") == requestId &&
+          expiresAt > checkedAt && expiresAt <= checkedAt + 60_000 &&
+          tokens.getString("refreshToken") == next && tokens.getLong("refreshTokenExpiresAt") > checkedAt &&
+          tokens.getLong("accessTokenExpiresAt") > checkedAt) { "GATEWAY_IDENTITY_MISMATCH" }
+        val access = tokens.getString("accessToken")
+        require(access.isNotBlank()) { "GATEWAY_IDENTITY_MISMATCH" }
+        store.write(refreshKey, next)
+        store.remove(attemptKey)
+        require(proof.getInt("requestProofVersion") == 1) { "GATEWAY_IDENTITY_MISMATCH" }
+        DeviceRequestProof.register(access, current.gatewayId,
+          current.routes.filterNot { it.kind == "p2p" } + route.copy(url = origin), identity, clockOffsetMs)
+        accessToken = access
+        accessExpiresAt = tokens.getLong("accessTokenExpiresAt")
+        return access
+      } catch (error: Exception) {
+        if (error is GatewayHttpException && error.status in setOf(401, 403)) throw IllegalStateException("DEVICE_AUTH_DENIED", error)
+        last = error
+      }
+    }
+    throw IllegalStateException("NO_VERIFIED_ROUTE", last)
+  }
+
+  @Synchronized
+  fun restore(onConfirmationCode: (String) -> Unit = {}): GatewayProfile? {
+    val catalog = readCatalog()
+    val restored = catalog.profiles.firstOrNull { it.gatewayId == catalog.activeGatewayId }
+    if (restored != null) {
+      val pin = store.read("identity.${restored.gatewayId}")
+      require(pin == restored.gatewayPublicKey) { "GATEWAY_IDENTITY_MISMATCH" }
+      profile = restored
+    }
+    val pending = store.read("pairing")
+    return if (pending != null) pair(JSONObject(pending).getString("link"), onConfirmationCode) else profile
+  }
+
+  fun currentProfile(): GatewayProfile? = profile
+
+  internal fun <T> withActiveGateway(gatewayId: String, request: () -> T): T {
+    synchronized(this) { check(profile?.gatewayId == gatewayId) { "GATEWAY_CHANGED" } }
+    val previous = scopedGatewayId.get()
+    scopedGatewayId.set(gatewayId)
+    return try {
+      request()
+    } finally {
+      if (previous == null) scopedGatewayId.remove() else scopedGatewayId.set(previous)
+    }
+  }
+
+  @Synchronized
+  fun savedProfiles(): List<GatewayProfile> = readCatalog().profiles
+
+  /** Checks the candidate without publishing it as the active Gateway. */
+  fun probeProfile(gatewayId: String): GatewayProbe {
+    // Concurrent probes of one Gateway (page re-open, retry taps) share a single in-flight probe.
+    val task = FutureTask<GatewayProbe> { probeProfileOnce(gatewayId) }
+    val existing = probeTasks.putIfAbsent(gatewayId, task)
+    if (existing != null) return awaitProbe(existing)
+    try {
+      task.run()
+      return awaitProbe(task)
+    } finally {
+      probeTasks.remove(gatewayId, task)
+    }
+  }
+
+  private fun awaitProbe(task: FutureTask<GatewayProbe>): GatewayProbe = try {
+    task.get()
+  } catch (error: ExecutionException) {
+    throw (error.cause as? Exception ?: error)
+  }
+
+  private fun probeProfileOnce(gatewayId: String): GatewayProbe {
+    val target = synchronized(this) {
+      readCatalog().profiles.firstOrNull { it.gatewayId == gatewayId }
+        ?: throw IllegalStateException("NOT_PAIRED")
+    }
+    require(store.read("identity.$gatewayId") == target.gatewayPublicKey) { "GATEWAY_IDENTITY_MISMATCH" }
+    val candidate = GatewaySession(
+      context, http, identity, store, linkTransport,
+      happyEyeballsStaggerMs = happyEyeballsStaggerMs,
+      registerAsPrimary = false,
+    ).also { it.profile = target }
+    return candidate.statusProbe()
+  }
+
+  fun activate(gatewayId: String): GatewayProfile {
+    val target = synchronized(this) {
+      val catalog = readCatalog()
+      val found = catalog.profiles.firstOrNull { it.gatewayId == gatewayId }
+        ?: throw IllegalStateException("NOT_PAIRED")
+      if (profile?.gatewayId == gatewayId) return@activate profile!!
+      found
+    }
+    require(store.read("identity.$gatewayId") == target.gatewayPublicKey) { "GATEWAY_IDENTITY_MISMATCH" }
+    val candidate = GatewaySession(
+      context, http, identity, store, linkTransport,
+      happyEyeballsStaggerMs = happyEyeballsStaggerMs,
+      registerAsPrimary = false,
+    ).also { it.profile = target }
+    candidate.statusProbe()
+    val verified = candidate.profile ?: throw IllegalStateException("NOT_PAIRED")
+    return synchronized(this) {
+      val catalog = readCatalog()
+      require(catalog.profiles.any { it.gatewayId == gatewayId }) { "NOT_PAIRED" }
+      writeCatalog(catalog.copy(profiles = catalog.profiles.map {
+        if (it.gatewayId == gatewayId) verified else it }, activeGatewayId = gatewayId))
+      store.write("profile", profileJson(verified).toString())
+      profile = verified
+      synchronized(tokenLock) {
+        accessToken = candidate.accessToken
+        accessExpiresAt = candidate.accessExpiresAt
+      }
+      verified
+    }
+  }
+
+  @Synchronized
+  fun renameProfile(gatewayId: String, name: String): GatewayProfile {
+    val normalized = name.trim().take(80)
+    require(normalized.isNotEmpty()) { "INVALID_GATEWAY_NAME" }
+    val catalog = readCatalog()
+    require(catalog.profiles.any { it.gatewayId == gatewayId }) { "NOT_PAIRED" }
+    val updated = catalog.profiles.map { if (it.gatewayId == gatewayId) it.copy(name = normalized) else it }
+    writeCatalog(catalog.copy(profiles = updated))
+    if (profile?.gatewayId == gatewayId) {
+      profile = updated.first { it.gatewayId == gatewayId }
+      store.write("profile", profileJson(profile!!).toString())
+    }
+    return updated.first { it.gatewayId == gatewayId }
+  }
+
+  fun removeProfile(gatewayId: String): GatewayProfile? {
+    val nextProfile = synchronized(this) {
+      val catalog = readCatalog()
+      require(catalog.profiles.any { it.gatewayId == gatewayId }) { "NOT_PAIRED" }
+      val remaining = catalog.profiles.filterNot { it.gatewayId == gatewayId }
+      val nextId = if (catalog.activeGatewayId == gatewayId) remaining.firstOrNull()?.gatewayId.orEmpty()
+        else catalog.activeGatewayId
+      writeCatalog(GatewayCatalog(remaining, nextId))
+      if (profile?.gatewayId == gatewayId) {
+        profile = remaining.firstOrNull { it.gatewayId == nextId }
+        synchronized(tokenLock) {
+          accessToken = null
+          accessExpiresAt = 0
+        }
+        if (profile == null) store.remove("profile") else store.write("profile", profileJson(profile!!).toString())
+      }
+      store.remove("refresh.$gatewayId")
+      store.remove("refresh-attempt.$gatewayId")
+      store.remove("main-chat.$gatewayId")
+      profile
+    }
+    if (nextProfile == null) disconnect()
+    return nextProfile
+  }
+
+  fun selectRoute(gatewayId: String, routeId: String): GatewayProbe {
+    val route = synchronized(this) {
+      val current = profile ?: throw IllegalStateException("NOT_PAIRED")
+      check(current.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
+      current.routes.firstOrNull { it.id == routeId }
+        ?: throw IllegalArgumentException("NO_VERIFIED_ROUTE")
+    }
+    val probe = statusProbe(listOf(route))
+    synchronized(this) {
+      val current = profile ?: throw IllegalStateException("NOT_PAIRED")
+      check(current.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
+      val selected = current.copy(activeRouteId = route.id, pinnedRoute = route.kind != "p2p")
+      val catalog = readCatalog()
+      writeCatalog(catalog.copy(profiles = catalog.profiles.map {
+        if (it.gatewayId == gatewayId) selected else it }))
+      store.write("profile", profileJson(selected).toString())
+      profile = selected
+    }
+    return probe
+  }
+
+  private fun statusProbe(allowedRoutes: List<GatewayRoute>? = null): GatewayProbe {
+    val current = profile ?: throw IllegalStateException("NOT_PAIRED")
+    val (winningRoute, result) = probeStatusRoute(current, allowedRoutes)
+    if (allowedRoutes == null) synchronized(this) {
+      check(profile === current) { "GATEWAY_CHANGED" }
+      if (winningRoute.id != current.activeRouteId) profile = current.copy(activeRouteId = winningRoute.id)
+    }
+    return result
+  }
+
+  private fun probeStatusRoute(
+    current: GatewayProfile,
+    allowedRoutes: List<GatewayRoute>? = null,
+    recovering: Boolean = false,
+  ): Pair<GatewayRoute, GatewayProbe> {
+    val started = System.currentTimeMillis()
+    val token = token()
+    val routes = allowedRoutes ?: orderedCandidateRoutes(current)
+    val probeRoute: (GatewayRoute) -> Pair<GatewayRoute, GatewayProbe> = { route ->
+      val origin = verifyRoute(current, route, token)
+      val raw = withLoopbackHealing(current, origin) {
+        http.request(origin, "/api/status", "GET", "", token)
+      }
+      val payload = JSONObject(raw)
+      val status = payload.getString("status")
+      require(status.isNotBlank()) { "INVALID_GATEWAY_STATUS" }
+      val version = (payload.opt("version") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+      val p2pPath = if (route.kind == "p2p") current.p2pLink?.let { linkTransport.peerPath(it) } else null
+      route to GatewayProbe(
+        current.gatewayId,
+        status,
+        System.currentTimeMillis() - started,
+        route.url,
+        System.currentTimeMillis(),
+        version,
+        p2pPath,
+      )
+    }
+    return if (allowedRoutes == null && shouldRaceP2pWithFallback(routes)) {
+      raceRoutesStaggered(
+        routes = routes,
+        staggerMs = routeProbeDelayMs(effectiveHappyEyeballsStaggerMs(), recovering),
+        attempt = probeRoute,
+      )
+    } else {
+      var last: Exception = IllegalStateException("NO_VERIFIED_ROUTE")
+      var matched: Pair<GatewayRoute, GatewayProbe>? = null
+      for (route in routes) {
+        try {
+          matched = probeRoute(route)
+          break
+        } catch (error: Exception) {
+          last = error
+        }
+      }
+      matched ?: throw last
+    }
+  }
+
+  fun activeVerifiedOrigin(): String {
+    val (current, route) = synchronized(this) {
+      val active = profile ?: throw IllegalStateException("NOT_PAIRED")
+      val selected = active.routes.firstOrNull { it.id == active.activeRouteId }
+        ?: throw IllegalStateException("NO_VERIFIED_ROUTE")
+      active to selected
+    }
+    return verifyRoute(current, route, token())
+  }
+
+  fun mainConversationId(): String? {
+    val gatewayId = profile?.gatewayId ?: return null
+    return store.read("main-chat.$gatewayId")?.takeIf { it.matches(Regex("[0-9a-fA-F-]{36}")) }
+  }
+
+  fun saveMainConversationId(conversationId: String) {
+    require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
+    val gatewayId = profile?.gatewayId ?: throw IllegalStateException("NOT_PAIRED")
+    store.write("main-chat.$gatewayId", conversationId)
+  }
+
+  fun clearMainConversationId(conversationId: String) {
+    val gatewayId = profile?.gatewayId ?: return
+    val key = "main-chat.$gatewayId"
+    if (store.read(key) == conversationId) store.remove(key)
+  }
+
+  @Synchronized
+  fun pair(link: String, onConfirmationCode: (String) -> Unit = {}): GatewayProfile {
+    val saved = store.read("pairing")?.let(::JSONObject)
+    val invitation = PairingProtocol.readInvitation(link, if (saved == null) System.currentTimeMillis() else 0)
+    val gatewayId = invitation.gatewayId.toString()
+    val pin = store.read("identity.$gatewayId")
+    require(pin == null || pin == encode(invitation.gatewayPublicKey)) { "GATEWAY_IDENTITY_MISMATCH" }
+    val current = readCatalog().profiles.firstOrNull { it.gatewayId == gatewayId }
+    require(current == null || current.gatewayPublicKey == encode(invitation.gatewayPublicKey)) {
+      "GATEWAY_IDENTITY_MISMATCH"
+    }
+    val journal = if (saved != null) {
+      require(saved.getString("link") == link.trim()) { "PAIRING_ALREADY_PENDING" }
+      saved
+    } else {
+      val endpoint = invitation.p2pLink?.let { peer ->
+        runCatching { linkTransport.endpointId(peer) }.getOrNull()
+      }
+      val origin = probe(invitation, endpoint != null)
+      JSONObject()
+        .put("link", link.trim()).put("origin", origin).put("p2pEndpointId", endpoint)
+        .put("requestId", UUID.randomUUID().toString())
+        .put("idempotencyKey", UUID.randomUUID().toString())
+        .put("initialRefreshToken", identity.refreshToken())
+        .also { store.write("pairing", it.toString()) }
+    }
+    var response = pairingRequest(invitation, journal, "request")
+    var request = response.getJSONObject("request")
+    while (request.getString("status") == "pending") {
+      onConfirmationCode(request.getString("confirmationCode"))
+      if (System.currentTimeMillis() >= request.getLong("expiresAt")) {
+        store.remove("pairing")
+        throw IllegalStateException("PAIRING_EXPIRED")
+      }
+      Thread.sleep(1_500)
+      response = pairingRequest(invitation, journal, "status")
+      request = response.getJSONObject("request")
+    }
+    if (request.getString("status") !in setOf("approved", "completed")) {
+      store.remove("pairing")
+      throw IllegalStateException("PAIRING_${request.getString("status").uppercase()}")
+    }
+    response = pairingRequest(invitation, journal, "complete")
+    request = response.getJSONObject("request")
+    require(request.getString("status") == "completed") { "INVALID_PAIRING_RESPONSE" }
+    val peer = invitation.p2pLink?.takeIf { journal.has("p2pEndpointId") }
+    val routes = parseRoutes(response.getJSONArray("routes")) +
+      listOfNotNull(peer?.let { GatewayRoute("p2p", "p2p", it.routeOrigin) })
+    val origin = journal.getString("origin")
+    require(routes.any { it.url == origin } && routes.map { it.id }.distinct().size == routes.size) { "INVALID_ROUTES" }
+    val result = GatewayProfile(
+      gatewayId, response.getJSONObject("gateway").getString("name"), encode(invitation.gatewayPublicKey),
+      request.getString("deviceId"), routes, routes.first { it.url == origin }.id, peer,
+    )
+    store.write("identity.$gatewayId", result.gatewayPublicKey)
+    store.write("refresh.$gatewayId", journal.getString("initialRefreshToken"))
+    val catalog = readCatalog()
+    writeCatalog(GatewayCatalog(listOf(result) + catalog.profiles.filterNot { it.gatewayId == gatewayId }, gatewayId))
+    store.write("profile", profileJson(result).toString())
+    store.remove("pairing")
+    profile = result
+    synchronized(tokenLock) {
+      accessToken = null
+      accessExpiresAt = 0
+    }
+    return result
+  }
+
+  @Synchronized
+  fun cancelPairing() {
+    val journal = store.read("pairing")?.let(::JSONObject) ?: return
+    val invitation = PairingProtocol.readInvitation(journal.getString("link"), 0)
+    pairingRequest(invitation, journal, "cancel")
+    store.remove("pairing")
+  }
+
+  private fun probe(invitation: PairingInvitation, useP2p: Boolean): String {
+    val peer = invitation.p2pLink?.takeIf { useP2p }
+    val candidateRoutes = listOfNotNull(peer?.let { GatewayRoute("p2p", "p2p", it.routeOrigin) }) +
+      invitation.origins.mapIndexed { idx, url -> GatewayRoute("https-$idx", "https", url) }
+    val isFatal: (Exception) -> Boolean = { error ->
+      error.message == "GATEWAY_IDENTITY_MISMATCH" ||
+        (error is GatewayHttpException && error.status < 500 && error.status !in setOf(404, 408, 425, 429))
+    }
+    return try {
+      raceRoutesStaggered(
+        routes = candidateRoutes,
+        staggerMs = effectiveHappyEyeballsStaggerMs(),
+        isFatal = isFatal,
+      ) { candidate ->
+        val origin = resolveOrigin(candidate.url, peer)
+        val raw = withLoopbackHealing(peer, origin) {
+          http.request(origin, "/api/device-pairing/probe", "POST", JSONObject().put("pairingId", invitation.pairingId.toString()).toString())
+        }
+        val proof = verifiedJson(invitation.gatewayPublicKey, raw)
+        require(proof.getString("gatewayId") == invitation.gatewayId.toString() &&
+          proof.getString("pairingId") == invitation.pairingId.toString() &&
+          kotlin.math.abs(System.currentTimeMillis() - proof.getLong("issuedAt")) <= 300_000) { "GATEWAY_IDENTITY_MISMATCH" }
+        candidate.url
+      }
+    } catch (error: Exception) {
+      if (isFatal(error)) throw error
+      throw IllegalStateException("NO_VERIFIED_ROUTE", error)
+    }
+  }
+
+  private fun pairingRequest(invitation: PairingInvitation, journal: JSONObject, action: String): JSONObject {
+    val requestId = journal.getString("requestId")
+    val body = PairingProofBody(
+      gatewayId = invitation.gatewayId.toString(), requestId = requestId, pairingToken = invitation.pairingToken,
+      timestamp = System.currentTimeMillis(), nonce = identity.nonce(),
+      device = if (action == "request") identity.publicKey() else null,
+      p2pEndpointId = journal.optString("p2pEndpointId").takeIf { it.isNotEmpty() },
+      idempotencyKey = if (action == "complete") journal.getString("idempotencyKey") else null,
+      initialRefreshToken = if (action == "complete") journal.getString("initialRefreshToken") else null,
+    )
+    val json = JSONObject()
+      .put("gatewayId", body.gatewayId).put("requestId", body.requestId).put("pairingToken", body.pairingToken)
+      .put("timestamp", body.timestamp).put("nonce", body.nonce)
+    body.device?.let { key -> json.put("device", JSONObject().put("displayName", body.displayName).put("platform", "android")
+      .put("p2pEndpointId", body.p2pEndpointId)
+      .put("publicKeyJwk", JSONObject().put("kty", key.kty).put("crv", key.crv).put("x", key.x).put("y", key.y))) }
+    body.idempotencyKey?.let { json.put("idempotencyKey", it) }
+    body.initialRefreshToken?.let { json.put("initialRefreshToken", it) }
+    json.put("signature", identity.sign(DeviceProof.pairing(action, body)))
+    val path = if (action == "request") "/api/device-pairing/requests" else "/api/device-pairing/requests/$requestId/$action"
+    val origin = resolveOrigin(journal.getString("origin"), invitation.p2pLink)
+    val rawResult = withLoopbackHealing(invitation.p2pLink, origin) {
+      http.request(origin, path, "POST", json.toString())
+    }
+    val result = verifiedJson(invitation.gatewayPublicKey, rawResult)
+    require(result.getJSONObject("gateway").getString("id") == body.gatewayId && result.getString("nonce") == body.nonce &&
+      result.getJSONObject("request").getString("requestId") == requestId) { "GATEWAY_IDENTITY_MISMATCH" }
+    return result
+  }
+
+  private fun verifiedJson(publicKey: ByteArray, raw: String): JSONObject {
+    val envelope = JSONObject(raw)
+    return JSONObject(PairingProtocol.verifyEnvelope(publicKey,
+      SignedEnvelope(envelope.getString("signedPayload"), envelope.getString("signature"))).toString(Charsets.UTF_8))
+  }
+
+  private fun resolveOrigin(route: String, peer: P2pLinkInvitation?): String =
+    if (peer?.routeOrigin == route) linkTransport.origin(peer) else PairingProtocol.secureOrigin(route)
+
+  private fun verifyRoute(current: GatewayProfile, route: GatewayRoute, bearer: String? = null): String {
+    val origin = resolveOrigin(route.url, current.p2pLink)
+    val cacheKey = "${current.gatewayId}:${current.gatewayPublicKey}:$origin"
+    val valid = (verifiedRoutes[cacheKey] ?: 0L) > System.currentTimeMillis()
+    if (!valid) verifyIdentity(current, origin, cacheKey)
+    if (bearer != null && route.kind == "p2p") {
+      DeviceRequestProof.register(bearer, current.gatewayId, listOf(route.copy(url = origin)), identity, clockOffsetMs)
+    }
+    return origin
+  }
+
+  private fun verifyIdentity(current: GatewayProfile, origin: String, cacheKey: String) {
+    val nonce = identity.nonce()
+    val body = JSONObject().put("nonce", nonce).toString()
+    val raw = withLoopbackHealing(current, origin) {
+      http.request(origin, "/api/gateway-identity/challenge", "POST", body)
+    }
+    val proof = verifiedJson(PairingProtocol.decodeBase64Url(current.gatewayPublicKey), raw)
+    val now = System.currentTimeMillis()
+    val serverTime = proof.optLong("serverTime", now)
+    val expiry = proof.getLong("expiresAt")
+    require(proof.getString("purpose") == "gateway-route-v1" && proof.getString("gatewayId") == current.gatewayId &&
+      proof.getString("nonce") == nonce && expiry > serverTime && expiry <= serverTime + 60_000) { "GATEWAY_IDENTITY_MISMATCH" }
+    clockOffsetMs = serverTime - now
+    verifiedRoutes[cacheKey] = now + 30_000
+  }
+
+  private fun isConnectException(error: Throwable): Boolean {
+    var cursor: Throwable? = error
+    while (cursor != null) {
+      if (cursor is ConnectException) return true
+      cursor = cursor.cause
+    }
+    return false
+  }
+
+  private inline fun <T> withLoopbackHealing(
+    current: GatewayProfile?,
+    origin: String,
+    block: () -> T,
+  ): T = withLoopbackHealing(
+    peer = current?.p2pLink,
+    origin = origin,
+    gatewayId = current?.gatewayId,
+    publicKey = current?.gatewayPublicKey,
+    block = block,
+  )
+
+  private inline fun <T> withLoopbackHealing(
+    peer: P2pLinkInvitation?,
+    origin: String,
+    gatewayId: String? = null,
+    publicKey: String? = null,
+    block: () -> T,
+  ): T = try {
+    block()
+  } catch (error: Exception) {
+    if (peer != null && isConnectException(error) && XopcLinkLoopback.guard(origin) != null) {
+      if (gatewayId != null && publicKey != null) {
+        verifiedRoutes.remove("$gatewayId:$publicKey:$origin")
+      }
+      linkTransport.invalidatePeerProxy(peer, origin)
+    }
+    throw error
+  }
+
+  private fun parseRoutes(value: JSONArray, peer: P2pLinkInvitation? = null): List<GatewayRoute> {
+    require(value.length() <= 8 + if (peer == null) 0 else 1) { "INVALID_ROUTES" }
+    val routes = (0 until value.length()).map { index ->
+      val route = value.getJSONObject(index)
+      val id = route.getString("id")
+      require(id.isNotBlank() && id.length <= 80) { "INVALID_ROUTES" }
+      val kind = route.getString("kind")
+      val url = route.getString("url")
+      if (kind == "p2p") {
+        require(id == "p2p" && peer?.routeOrigin == url) { "INVALID_ROUTES" }
+        GatewayRoute(id, kind, url)
+      } else {
+        require(kind in setOf("xopc-secure-link", "tailscale", "custom-https")) { "INVALID_ROUTES" }
+        GatewayRoute(id, kind, PairingProtocol.secureOrigin(url))
+      }
+    }
+    require(routes.map { it.id }.toSet().size == routes.size) { "INVALID_ROUTES" }
+    return routes
+  }
+
+  private fun profileJson(value: GatewayProfile): JSONObject = JSONObject()
+    .put("gatewayId", value.gatewayId).put("name", value.name).put("gatewayPublicKey", value.gatewayPublicKey)
+    .put("deviceId", value.deviceId).put("activeRouteId", value.activeRouteId)
+    .put("pinnedRoute", value.pinnedRoute)
+    .put("p2pLink", value.p2pLink?.let {
+      JSONObject().put("endpointId", it.endpointId).put("relayUrl", it.relayUrl).put("discoveryUrl", it.discoveryUrl)
+    })
+    .put("routes", JSONArray().also { array -> value.routes.forEach { route ->
+      array.put(JSONObject().put("id", route.id).put("kind", route.kind).put("url", route.url))
+    } })
+
+  private fun readCatalog(): GatewayCatalog {
+    val raw = store.read("gateway-catalog") ?: return GatewayCatalog(emptyList(), "")
+    val json = JSONObject(raw)
+    val items = json.getJSONArray("profiles")
+    require(items.length() <= 20) { "INVALID_PROFILE" }
+    val profiles = (0 until items.length()).map { parseProfile(items.getJSONObject(it)) }
+    require(profiles.map { it.gatewayId }.distinct().size == profiles.size) { "INVALID_PROFILE" }
+    val activeId = json.getString("activeGatewayId")
+    require(activeId.isEmpty() || profiles.any { it.gatewayId == activeId }) { "INVALID_PROFILE" }
+    return GatewayCatalog(profiles, activeId)
+  }
+
+  private fun writeCatalog(catalog: GatewayCatalog) {
+    store.write("gateway-catalog", JSONObject().put("activeGatewayId", catalog.activeGatewayId)
+      .put("profiles", JSONArray().also { rows -> catalog.profiles.forEach { rows.put(profileJson(it)) } }).toString())
+  }
+
+  private fun parseProfile(value: JSONObject): GatewayProfile {
+    val peer = value.optJSONObject("p2pLink")?.let {
+      P2pLinkInvitation(it.getString("endpointId"), it.getString("relayUrl"),
+        it.optString("discoveryUrl").takeIf(String::isNotEmpty))
+    }
+    val routes = parseRoutes(value.getJSONArray("routes"), peer)
+    val gatewayId = value.getString("gatewayId")
+    UUID.fromString(gatewayId)
+    val key = value.getString("gatewayPublicKey")
+    require(PairingProtocol.decodeBase64Url(key).size == 32) { "INVALID_GATEWAY_KEY" }
+    val activeRouteId = value.getString("activeRouteId")
+    require(routes.any { it.id == activeRouteId }) { "INVALID_ROUTES" }
+    val pinnedRoute = value.optBoolean("pinnedRoute", false)
+    return GatewayProfile(gatewayId, value.getString("name"), key, value.getString("deviceId"), routes, activeRouteId, peer, pinnedRoute)
+  }
+
+  private fun encode(bytes: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+
+  companion object {
+    internal const val HAPPY_EYEBALLS_STAGGER_MS = 1_800L
+    internal const val PROACTIVE_ROUTE_SWITCH_COOLDOWN_MS = 10_000L
+    @Volatile private var primarySessionRef: WeakReference<GatewaySession>? = null
+    private val refreshLocks = ConcurrentHashMap<String, Any>()
+    private val probeTasks = ConcurrentHashMap<String, FutureTask<GatewayProbe>>()
+
+    internal fun refreshLockFor(gatewayId: String): Any = refreshLocks.computeIfAbsent(gatewayId) { Any() }
+
+    internal fun activeP2pPathSnapshot(gatewayId: String): XopcLinkPathSnapshot? {
+      val session = primarySessionRef?.get() ?: return null
+      if (session.currentProfile()?.gatewayId != gatewayId) return null
+      return session.activeP2pPathSnapshot()
+    }
+
+    internal fun reprobeActiveP2pNetwork() {
+      primarySessionRef?.get()?.reprobeP2pNetwork()
+    }
+  }
+}

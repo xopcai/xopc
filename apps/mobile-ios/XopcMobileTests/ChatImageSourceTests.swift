@@ -1,0 +1,235 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import Testing
+@testable import XopcMobile
+
+struct ChatImageSourceTests {
+    private let configuration = GatewayConfiguration(
+        baseURL: URL(string: "http://127.0.0.1:18790")!,
+        token: "secret-token"
+    )
+
+    @Test func workspaceImagesRetainConversationScopeAndRejectTraversal() {
+        let source = ChatImageSource.resolve(ChatImageSource.workspaceURL("照片/橘猫 & 高清.jpg"), conversationID: "chat-1")
+        #expect(source == .workspace(path: "照片/橘猫 & 高清.jpg", conversationID: "chat-1"))
+        #expect(ChatImageSource.resolve("/xopc/workspace/file?path=cat.jpg", conversationID: "chat-1") == .workspace(path: "cat.jpg", conversationID: "chat-1"))
+        #expect(ChatImageSource.resolve("xopc://workspace/file?path=cat.jpg", conversationID: nil) == nil)
+        #expect(ChatImageSource.resolve("xopc://workspace/file?path=../cat.jpg", conversationID: "chat-1") == nil)
+    }
+
+    @Test func readingImagesCollapseOnlyTheMatchingGenericLink() {
+        let image = MarkdownBlock.image(alt: "Cat", source: "xopc://workspace/file?path=cat.jpg")
+        #expect(MarkdownBlock.redundantImageLink(.paragraph("[查看高清图片](/xopc/workspace/file?path=cat.jpg)"), followedBy: image))
+        #expect(!MarkdownBlock.redundantImageLink(.paragraph("[下载图片](xopc://workspace/file?path=cat.jpg)"), followedBy: image))
+        #expect(!MarkdownBlock.redundantImageLink(.paragraph("[查看大图](xopc://workspace/file?path=other.jpg)"), followedBy: image))
+        #expect(!MarkdownBlock.redundantImageLink(.paragraph("说明 [查看大图](xopc://workspace/file?path=cat.jpg)"), followedBy: image))
+    }
+
+    @Test func gatewayImagesUseAuthenticatedRoutes() throws {
+        let references = [
+            ("xopc-file:file%2Fone", "/api/files/file%2Fone/content"),
+            ("xopc-attachment://notes/note-1/attachment-2", "/api/notes/note-1/media/attachment-2")
+        ]
+        for (source, path) in references {
+            let request = ChatImageSource.resolve(source, conversationID: nil)?.request(configuration: configuration)
+            #expect(try URLComponents(url: #require(request?.url), resolvingAgainstBaseURL: false)?.percentEncodedPath == path)
+            #expect(request?.value(forHTTPHeaderField: "Authorization") == "Bearer secret-token")
+        }
+        let media = ChatImageSource.resolve("media://messages/image.png", conversationID: "chat-1")?
+            .request(configuration: configuration)
+        let query = try URLComponents(url: #require(media?.url), resolvingAgainstBaseURL: false)?.queryItems
+        #expect(media?.url?.path == "/api/media/read")
+        #expect(query?.first(where: { $0.name == "conversationId" })?.value == "chat-1")
+        #expect(query?.first(where: { $0.name == "uri" })?.value == "media://messages/image.png")
+
+        let jobId = String(repeating: "a", count: 64)
+        let generatedPath = "/api/image-generation/sessions/chat-1/jobs/\(jobId)/images/0"
+        let generated = ChatImageSource.resolve(generatedPath, conversationID: "chat-1")?.request(configuration: configuration)
+        #expect(generated?.url?.path == generatedPath)
+        #expect(generated?.value(forHTTPHeaderField: "Authorization") == "Bearer secret-token")
+        #expect(ChatImageSource.resolve("/api/image-generation/sessions/../jobs/\(jobId)/images/0", conversationID: "chat-1") == nil)
+        #expect(ChatImageSource.resolve("/api/image-generation/sessions/chat-1/jobs/not-a-job/images/0", conversationID: "chat-1") == nil)
+    }
+
+    @Test func versionedAttachmentsUseTheirImmutableContentRoute() {
+        let id = "11111111-1111-4111-8111-111111111111"
+        let source = ChatImageSource.resolve("xopc-file-version:report/\(id)", conversationID: nil)
+        #expect(source == .gateway(path: "/api/files/report/versions/\(id)/content", query: []))
+        #expect(ChatImageSource.resolve("xopc-file-version:report/latest", conversationID: nil) == nil)
+        #expect(ChatImageSource.resolve("xopc-file-version:folder%2Freport/\(id)", conversationID: nil) == nil)
+    }
+
+    @Test func externalImagesNeverReceiveGatewayCredentials() {
+        let request = ChatImageSource.resolve("https://example.com/image.png", conversationID: "chat-1")?
+            .request(configuration: configuration)
+        #expect(request?.url?.host == "example.com")
+        #expect(request?.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(ChatImageSource.resolve("https://user@example.com/image.png", conversationID: nil) == nil)
+        #expect(ChatImageSource.resolve("http://example.com/image.png", conversationID: nil) == nil)
+        #expect(ChatImageSource.resolve("file:///private/image.png", conversationID: nil) == nil)
+        #expect(ChatImageSource.resolve("media://messages/image.png", conversationID: nil) == nil)
+    }
+
+    @Test func embeddedImagesAreBoundedAndDoNotMakeRequests() {
+        let source = ChatImageSource.resolve("data:image/png;base64,aGVsbG8=", conversationID: nil)
+        guard case let .embedded(data)? = source else {
+            Issue.record("Expected embedded image bytes")
+            return
+        }
+        #expect(String(data: data, encoding: .utf8) == "hello")
+        #expect(source?.request(configuration: configuration)?.url == nil)
+        #expect(ChatImageSource.resolve("data:text/html;base64,aGVsbG8=", conversationID: nil) == nil)
+    }
+
+    @MainActor @Test func chatHistoryRestoresImageAndVoiceOnlyMessages() throws {
+        let data = Data(#"""
+        [
+          {"id":"photo","role":"user","content":"","media":[{"id":"image-1","type":"image","name":"trip.png","mimeType":"image/png","size":128,"uri":"media://inbound/trip.png"}]},
+          {"id":"voice","role":"user","content":"","media":[{"id":"audio-1","type":"audio","name":"voice.m4a","mimeType":"audio/mp4","size":256,"uri":"media://inbound/voice.m4a","duration":4.2}]}
+        ]
+        """#.utf8)
+        let wire = try JSONDecoder().decode([WireMessage].self, from: data)
+        let timeline = AssistantState.timeline(from: wire)
+
+        #expect(timeline.count == 2)
+        #expect(timeline[0].attachments.first?.isImage == true)
+        #expect(timeline[0].attachments.first?.uri == "media://inbound/trip.png")
+        #expect(timeline[1].attachments.first?.isAudio == true)
+        #expect(timeline[1].attachments.first?.duration == 4.2)
+    }
+
+    @Test func textualMessageContentDoesNotDiscardHistory() throws {
+        let data = Data(#"{"id":"legacy","role":"assistant","content":"Done","rawContent":"Done"}"#.utf8)
+        let message = try JSONDecoder().decode(WireMessage.self, from: data)
+        #expect(message.content.text == "Done")
+        #expect(message.details.isEmpty)
+    }
+
+    @Test func chatHistoryKeepsDocumentResolutionAndPreviewText() throws {
+        let data = Data(#"{"type":"file","name":"report.pdf","mimeType":"application/pdf","size":128,"workspaceRelativePath":"reports/report.pdf","extractedText":"Report summary"}"#.utf8)
+        let attachment = try JSONDecoder().decode(HistoryAttachment.self, from: data)
+        #expect(attachment.id == "reports/report.pdf")
+        #expect(attachment.workspaceRelativePath == "reports/report.pdf")
+        #expect(attachment.extractedText == "Report summary")
+        #expect(attachment.isImage == false)
+        #expect(attachment.isAudio == false)
+    }
+
+    @Test func chatHistoryResolvesFilesAddressedOnlyByFileID() throws {
+        let data = Data(#"{"type":"image","fileId":"managed-image","name":"report.png"}"#.utf8)
+        let attachment = try JSONDecoder().decode(HistoryAttachment.self, from: data)
+        #expect(attachment.id == "managed-image")
+        #expect(attachment.managedFileID == "managed-image")
+        #expect(attachment.imageSource == "xopc-file:managed-image")
+    }
+
+    @Test func chatAttachmentsMatchHarmonySizeLimits() throws {
+        func attachment(size: Int) -> MessageAttachment {
+            MessageAttachment(type: "file", name: "file.txt", mimeType: "text/plain", size: size, data: "")
+        }
+        #expect(throws: AttachmentImportError.self) {
+            try AttachmentPolicy.validateChat(size: 20 * 1024 * 1024 + 1, current: [])
+        }
+        try AttachmentPolicy.validateChat(size: 20 * 1024 * 1024, current: [])
+        #expect(throws: AttachmentImportError.self) {
+            try AttachmentPolicy.validateChat(size: 1, current: [attachment(size: 40 * 1024 * 1024)])
+        }
+        #expect(throws: AttachmentImportError.self) {
+            try AttachmentPolicy.validateChat(size: 1, current: Array(repeating: attachment(size: 1), count: 10))
+        }
+    }
+
+    @Test func imageUploadOptimizerDownscalesOversizedRasterImage() throws {
+        let width = 3000
+        let height = 2000
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            Issue.record("Could not create test bitmap context")
+            return
+        }
+        context.setFillColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1.0)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let cgImage = try #require(context.makeImage())
+        let rawPNG = NSMutableData()
+        let dest = try #require(CGImageDestinationCreateWithData(rawPNG, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        #expect(CGImageDestinationFinalize(dest))
+
+        let result = ImageUploadOptimizer.optimize(
+            data: rawPNG as Data,
+            name: "photo.png",
+            mimeType: "image/png",
+            targetBytes: 2 * 1024 * 1024,
+            maxDimension: 2048,
+            hardMaxBytes: 20 * 1024 * 1024,
+            skipBelowBytes: 0
+        )
+        #expect(result.optimized)
+        #expect(result.mimeType == "image/jpeg")
+        #expect(result.name == "photo.jpg")
+        #expect(result.data.count <= 2 * 1024 * 1024)
+
+        let source = try #require(CGImageSourceCreateWithData(result.data as CFData, nil))
+        let props = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        let outW = try #require((props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue)
+        let outH = try #require((props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue)
+        #expect(max(outW, outH) <= 2048)
+    }
+
+    @Test func imageUploadOptimizerSkipsGIFAndSmallImages() {
+        let gif = Data(repeating: 0x47, count: 3 * 1024 * 1024)
+        let gifResult = ImageUploadOptimizer.optimize(data: gif, name: "anim.gif", mimeType: "image/gif")
+        #expect(!gifResult.optimized)
+        #expect(gifResult.data == gif)
+
+        let small = Data(repeating: 0xFF, count: 64 * 1024)
+        let smallResult = ImageUploadOptimizer.optimize(data: small, name: "tiny.jpg", mimeType: "image/jpeg")
+        #expect(!smallResult.optimized)
+        #expect(smallResult.data == small)
+    }
+
+    @Test func photoLayoutFillsCaptionedWidthAndPartitionsCollageWithoutEmptySlots() {
+        let captioned = ChatImageLayout.singleImageSize(availableWidth: 274, naturalRatio: 9.0 / 20.0, fillWidth: true)
+        #expect(captioned.width == 274)
+        #expect(captioned.height == ChatImageLayout.singlePhotoMaxHeight)
+
+        let standalone = ChatImageLayout.singleImageSize(availableWidth: 310, naturalRatio: 9.0 / 20.0, fillWidth: false)
+        #expect(standalone.width >= 190 && standalone.width <= 210)
+        #expect(standalone.height == ChatImageLayout.singlePhotoMaxHeight)
+
+        let three = ChatImageLayout.collagePlan(imageCount: 3, availableWidth: 274)
+        if case let .asymmetricThree(totalHeight, leftWidth, rightWidth, rightTileHeight) = three {
+            #expect(leftWidth > rightWidth)
+            #expect(abs((leftWidth + rightWidth) - (274 - ChatImageLayout.collageGap)) < 0.01)
+            #expect(abs((rightTileHeight * 2 + ChatImageLayout.collageGap) - totalHeight) < 0.01)
+        } else {
+            Issue.record("Expected asymmetric 3-photo collage plan")
+        }
+
+        let expected: [Int: [Int]] = [
+            2: [2], 4: [2, 2], 5: [2, 3], 6: [3, 3],
+            7: [2, 3, 2], 8: [2, 3, 3], 9: [3, 3, 3], 12: [3, 3, 3]
+        ]
+        for (count, shape) in expected {
+            if case let .rows(rows) = ChatImageLayout.collagePlan(imageCount: count, availableWidth: 274) {
+                #expect(rows.map(\.count) == shape)
+            } else {
+                Issue.record("Expected row collage plan for \(count) images")
+            }
+        }
+        #expect(ChatImageLayout.overflowCount(for: 9) == 0)
+        #expect(ChatImageLayout.overflowCount(for: 12) == 3)
+        #expect(ChatImageLayout.userPhotoBubbleWidth(maxBubbleWidth: 320, textWidth: 90, imageCount: 1, imageOnly: false) == 236)
+        #expect(ChatImageLayout.userPhotoBubbleWidth(maxBubbleWidth: 320, textWidth: 360, imageCount: 1, imageOnly: false) == 288)
+        #expect(ChatImageLayout.userPhotoBubbleWidth(maxBubbleWidth: 320, textWidth: 90, imageCount: 3, imageOnly: false) == 264)
+    }
+}

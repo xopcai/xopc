@@ -1,0 +1,202 @@
+<mxfile host="localhost" agent="Codex">
+  <diagram id="xopc-system-architecture" name="xopc System Architecture">
+    <mxGraphModel dx="1897" dy="1140" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1700" pageHeight="1200" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" parent="1" style="text;html=1;strokeColor=none;fillColor=none;fontSize=24;fontStyle=1;align=left;verticalAlign=middle;" value="xopc System Architecture" vertex="1">
+          <mxGeometry height="40" width="500" x="40" y="20" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" parent="1" style="text;html=1;strokeColor=none;fillColor=none;fontSize=12;fontColor=#4b5563;align=left;verticalAlign=middle;" value="Runtime wiring verified from GatewayService, AgentService, Hono routes, ChannelManager, SessionStore, ExtensionLoader, and MCP modules." vertex="1">
+          <mxGeometry height="30" width="900" x="40" y="55" as="geometry" />
+        </mxCell>
+        <mxCell id="clientsGroup" parent="1" style="swimlane;html=1;rounded=0;whiteSpace=wrap;fillColor=#f8fafc;strokeColor=#94a3b8;fontStyle=1;startSize=28;" value="Clients and entry surfaces" vertex="1">
+          <mxGeometry height="720" width="260" x="40" y="100" as="geometry" />
+        </mxCell>
+        <mxCell id="webConsole" parent="clientsGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#2563eb;" value="Web console SPA&lt;br&gt;React/Vite, hash routes&lt;br&gt;REST + realtime WS" vertex="1">
+          <mxGeometry height="72" width="200" x="30" y="50" as="geometry" />
+        </mxCell>
+        <mxCell id="mobileApp" parent="clientsGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#2563eb;" value="Mobile app&lt;br&gt;Gateway REST/realtime client" vertex="1">
+          <mxGeometry height="58" width="200" x="30" y="140" as="geometry" />
+        </mxCell>
+        <mxCell id="cliTui" parent="clientsGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#0284c7;" value="CLI / TUI&lt;br&gt;xopc agent, tui, gateway" vertex="1">
+          <mxGeometry height="64" width="200" x="30" y="220" as="geometry" />
+        </mxCell>
+        <mxCell id="desktop" parent="clientsGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#0284c7;" value="Electron shell&lt;br&gt;embedded gateway subprocess" vertex="1">
+          <mxGeometry height="64" width="200" x="30" y="305" as="geometry" />
+        </mxCell>
+        <mxCell id="externalChannels" parent="clientsGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;" value="Messaging platforms&lt;br&gt;Telegram, Weixin, Feishu" vertex="1">
+          <mxGeometry height="64" width="200" x="30" y="395" as="geometry" />
+        </mxCell>
+        <mxCell id="mcpClients" parent="clientsGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;" value="External MCP clients&lt;br&gt;stdio MCP bridge" vertex="1">
+          <mxGeometry height="58" width="200" x="30" y="480" as="geometry" />
+        </mxCell>
+        <mxCell id="browserExt" parent="clientsGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fce7f3;strokeColor=#db2777;" value="Browser extension&lt;br&gt;WS bridge on localhost" vertex="1">
+          <mxGeometry height="58" width="200" x="30" y="560" as="geometry" />
+        </mxCell>
+        <mxCell id="remoteAccess" parent="clientsGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;" value="Remote access wrappers&lt;br&gt;Tailscale, FRP, SSH tunnel" vertex="1">
+          <mxGeometry height="58" width="200" x="30" y="640" as="geometry" />
+        </mxCell>
+        <mxCell id="gatewayGroup" parent="1" style="swimlane;html=1;rounded=0;whiteSpace=wrap;fillColor=#ffffff;strokeColor=#64748b;fontStyle=1;startSize=28;" value="Gateway process" vertex="1">
+          <mxGeometry height="720" width="720" x="340" y="100" as="geometry" />
+        </mxCell>
+        <mxCell id="hono" parent="gatewayGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#0284c7;" value="Hono + realtime&lt;br&gt;auth, CORS/CSRF, body limits, rate limits&lt;br&gt;static Web UI, REST, /api/realtime/v1/ws" vertex="1">
+          <mxGeometry height="78" width="640" x="40" y="50" as="geometry" />
+        </mxCell>
+        <mxCell id="gatewayService" parent="gatewayGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#7c3aed;fontStyle=1;" value="GatewayService&lt;br&gt;composition root and lifecycle&lt;br&gt;config hot reload, readiness, realtime broker" vertex="1">
+          <mxGeometry height="82" width="250" x="235" y="165" as="geometry" />
+        </mxCell>
+        <mxCell id="messageBus" parent="gatewayGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef9c3;strokeColor=#ca8a04;" value="MessageBus&lt;br&gt;inbound queue + outbound queue&lt;br&gt;in-process EventEmitter" vertex="1">
+          <mxGeometry height="78" width="210" x="40" y="300" as="geometry" />
+        </mxCell>
+        <mxCell id="agentService" parent="gatewayGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;fontStyle=1;" value="AgentService&lt;br&gt;turn dispatch, orchestration, prompts,&lt;br&gt;tools, skills, memory, progress, compaction" vertex="1">
+          <mxGeometry height="92" width="390" x="290" y="290" as="geometry" />
+        </mxCell>
+        <mxCell id="channelManager" parent="gatewayGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;" value="ChannelManager&lt;br&gt;plugin registry, lifecycle supervisor,&lt;br&gt;health, heartbeat, outbound sender/replay" vertex="1">
+          <mxGeometry height="86" width="280" x="40" y="430" as="geometry" />
+        </mxCell>
+        <mxCell id="extensionLoader" parent="gatewayGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fae8ff;strokeColor=#c026d3;" value="ExtensionLoader + Registry&lt;br&gt;activation plan, hooks, tools,&lt;br&gt;channel plugins, gateway methods, UI assets" vertex="1">
+          <mxGeometry height="86" width="310" x="370" y="430" as="geometry" />
+        </mxCell>
+        <mxCell id="gatewaySidecars" parent="gatewayGroup" style="rounded=1;fillColor=#f1f5f9;strokeColor=#64748b;whiteSpace=wrap;html=1;" value="Gateway services&lt;br&gt;automations, heartbeat, tasks,&lt;br&gt;notes, projects, marketplace" vertex="1">
+          <mxGeometry height="86" width="310" x="40" y="560" as="geometry" />
+        </mxCell>
+        <mxCell id="sessionIndex" parent="gatewayGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffedd5;strokeColor=#ea580c;" value="SessionIndex + SessionStore&lt;br&gt;session CRUD, transcript APIs,&lt;br&gt;compaction checkpoints and search" vertex="1">
+          <mxGeometry height="86" width="290" x="390" y="560" as="geometry" />
+        </mxCell>
+        <mxCell id="agentGroup" parent="1" style="swimlane;html=1;rounded=0;whiteSpace=wrap;fillColor=#f8fafc;strokeColor=#94a3b8;fontStyle=1;startSize=28;" value="Agent internals" vertex="1">
+          <mxGeometry height="430" width="520" x="1110" y="100" as="geometry" />
+        </mxCell>
+        <mxCell id="piAgent" parent="agentGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;fontStyle=1;" value="Embedded pi-agent session&lt;br&gt;AgentManager + session runner&lt;br&gt;runXopcEmbeddedTurn" vertex="1">
+          <mxGeometry height="80" width="210" x="35" y="55" as="geometry" />
+        </mxCell>
+        <mxCell id="modelManager" parent="agentGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#2563eb;" value="ModelManager&lt;br&gt;typed roles, overrides,&lt;br&gt;provider/model resolution" vertex="1">
+          <mxGeometry height="80" width="205" x="280" y="55" as="geometry" />
+        </mxCell>
+        <mxCell id="toolsRuntime" parent="agentGroup" style="rounded=1;fillColor=#fef9c3;strokeColor=#ca8a04;whiteSpace=wrap;html=1;" value="Built-in tools + extension tools&lt;br&gt;filesystem, shell, web, memory,&lt;br&gt;media, session, delegation tools" vertex="1">
+          <mxGeometry height="92" width="210" x="35" y="170" as="geometry" />
+        </mxCell>
+        <mxCell id="mcpOutbound" parent="agentGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;" value="Outbound MCP runtime&lt;br&gt;stdio/HTTP transports&lt;br&gt;materialized as agent tools" vertex="1">
+          <mxGeometry height="82" width="205" x="280" y="175" as="geometry" />
+        </mxCell>
+        <mxCell id="promptMemory" parent="agentGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#0284c7;" value="Prompt + context&lt;br&gt;agent profile Markdown, skills,&lt;br&gt;memory prefetch, workspace state" vertex="1">
+          <mxGeometry height="82" width="210" x="35" y="300" as="geometry" />
+        </mxCell>
+        <mxCell id="reliability" parent="agentGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fee2e2;strokeColor=#dc2626;" value="Turn reliability&lt;br&gt;loop guard, request limiter,&lt;br&gt;self-verify, retries, timeout/abort" vertex="1">
+          <mxGeometry height="82" width="205" x="280" y="300" as="geometry" />
+        </mxCell>
+        <mxCell id="stateGroup" parent="1" style="swimlane;html=1;rounded=0;whiteSpace=wrap;fillColor=#fff7ed;strokeColor=#fb923c;fontStyle=1;startSize=28;" value="Local state directory, usually ~/.xopc" vertex="1">
+          <mxGeometry height="250" width="720" x="340" y="860" as="geometry" />
+        </mxCell>
+        <mxCell id="sqlite" parent="stateGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffedd5;strokeColor=#ea580c;fontStyle=1;" value="xopc.db SQLite&lt;br&gt;sessions, transcript rows,&lt;br&gt;FTS, notes, memory records, checkpoints" vertex="1">
+          <mxGeometry height="90" width="210" x="40" y="55" as="geometry" />
+        </mxCell>
+        <mxCell id="config" parent="stateGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;" value="xopc.json + env&lt;br&gt;agents, providers, gateway,&lt;br&gt;channels, MCP, extensions" vertex="1">
+          <mxGeometry height="90" width="190" x="280" y="55" as="geometry" />
+        </mxCell>
+        <mxCell id="filesState" parent="stateGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;" value="Files and directories&lt;br&gt;agents/&lt;id&gt;/profile, skills,&lt;br&gt;workspace, media, logs, extensions" vertex="1">
+          <mxGeometry height="90" width="180" x="500" y="55" as="geometry" />
+        </mxCell>
+        <mxCell id="externalGroup" parent="1" style="swimlane;html=1;rounded=0;whiteSpace=wrap;fillColor=#f8fafc;strokeColor=#94a3b8;fontStyle=1;startSize=28;" value="External systems" vertex="1">
+          <mxGeometry height="260" width="520" x="1110" y="590" as="geometry" />
+        </mxCell>
+        <mxCell id="providers" parent="externalGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#2563eb;fontStyle=1;" value="LLM and model providers&lt;br&gt;@earendil-works/pi-ai&lt;br&gt;OpenAI, Anthropic, Gemini, Ollama, etc." vertex="1">
+          <mxGeometry height="88" width="210" x="40" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="mcpServers" parent="externalGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;" value="Configured MCP servers&lt;br&gt;stdio child processes or HTTP servers" vertex="1">
+          <mxGeometry height="72" width="195" x="285" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="platformApis" parent="externalGroup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;" value="Platform APIs&lt;br&gt;Telegram Bot API, Weixin, Feishu,&lt;br&gt;browser extension, remote tunnels" vertex="1">
+          <mxGeometry height="66" width="440" x="40" y="165" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" edge="1" parent="1" source="webConsole" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#2563eb;endArrow=block;endFill=1;" target="hono" value="HTTP REST + realtime WS">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" edge="1" parent="1" source="mobileApp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#2563eb;endArrow=block;endFill=1;" target="hono" value="HTTP REST + realtime WS">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" edge="1" parent="1" source="cliTui" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284c7;endArrow=block;endFill=1;" target="gatewayService" value="starts or calls">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" edge="1" parent="1" source="desktop" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284c7;endArrow=block;endFill=1;" target="gatewayService" value="subprocess">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" edge="1" parent="1" source="externalChannels" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#16a34a;endArrow=block;endFill=1;" target="channelManager" value="channel events">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" edge="1" parent="1" source="mcpClients" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#d97706;endArrow=block;endFill=1;" target="hono" value="Gateway REST/realtime bridge">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e7" edge="1" parent="1" source="browserExt" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#db2777;endArrow=block;endFill=1;" target="gatewayService" value="WS bridge">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" edge="1" parent="1" source="remoteAccess" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#64748b;endArrow=block;endFill=1;" target="hono" value="exposes HTTP">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e9" edge="1" parent="1" source="hono" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;endArrow=block;endFill=1;" target="gatewayService" value="routes call service">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e10" edge="1" parent="1" source="gatewayService" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#16a34a;endArrow=block;endFill=1;" target="agentService" value="webchat run">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e11" edge="1" parent="1" source="gatewayService" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#ca8a04;endArrow=block;endFill=1;" target="messageBus" value="owns">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e12" edge="1" parent="1" source="messageBus" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#ca8a04;endArrow=block;endFill=1;startArrow=block;startFill=1;" target="agentService" value="publishInbound / consumeOutbound">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e13" edge="1" parent="1" source="messageBus" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#16a34a;endArrow=block;endFill=1;" target="channelManager" value="send/replay">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e14" edge="1" parent="1" source="extensionLoader" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#c026d3;endArrow=block;endFill=1;" target="channelManager" value="registers plugins">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e15" edge="1" parent="1" source="extensionLoader" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#c026d3;endArrow=block;endFill=1;" target="agentService" value="hooks/tools/registry">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e16" edge="1" parent="1" source="gatewaySidecars" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#64748b;endArrow=block;endFill=1;" target="agentService" value="uses">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e17" edge="1" parent="1" source="agentService" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#ea580c;endArrow=block;endFill=1;" target="sessionIndex" value="session APIs">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e18" edge="1" parent="1" source="agentService" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#16a34a;endArrow=block;endFill=1;" target="piAgent" value="run turns">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e19" edge="1" parent="1" source="agentService" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#2563eb;endArrow=block;endFill=1;" target="modelManager" value="select model">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e20" edge="1" parent="1" source="piAgent" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#ca8a04;endArrow=block;endFill=1;" target="toolsRuntime" value="tool calls">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e21" edge="1" parent="1" source="toolsRuntime" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#d97706;endArrow=block;endFill=1;" target="mcpOutbound" value="MCP tools">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e22" edge="1" parent="1" source="promptMemory" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284c7;endArrow=block;endFill=1;" target="piAgent" value="prompt context">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e23" edge="1" parent="1" source="reliability" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#dc2626;endArrow=block;endFill=1;" target="piAgent" value="guards">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e24" edge="1" parent="1" source="sessionIndex" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#ea580c;endArrow=block;endFill=1;" target="sqlite" value="SQLite repositories">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e25" edge="1" parent="1" source="gatewayService" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#d97706;endArrow=block;endFill=1;" target="config" value="load/save config">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e26" edge="1" parent="1" source="agentService" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#64748b;endArrow=block;endFill=1;" target="filesState" value="profiles, skills, workspace, media">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e27" edge="1" parent="1" source="modelManager" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#2563eb;endArrow=block;endFill=1;" target="providers" value="model API calls">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e28" edge="1" parent="1" source="mcpOutbound" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#d97706;endArrow=block;endFill=1;" target="mcpServers" value="stdio/HTTP">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e29" edge="1" parent="1" source="channelManager" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#16a34a;endArrow=block;endFill=1;" target="platformApis" value="platform calls">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

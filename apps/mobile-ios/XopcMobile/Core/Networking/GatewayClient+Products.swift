@@ -1,0 +1,993 @@
+import CryptoKit
+import Foundation
+
+// swiftlint:disable file_length
+
+private struct SpeechRequest: Encodable {
+    let text: String
+    let language: String
+}
+
+private struct MessageNoteCapture: Encodable {
+    let text: String
+    let channel = "app"
+    let platform = "ios"
+}
+
+private struct MemoryDocEnvelope: Decodable { let doc: MemoryParsedDoc }
+private struct MemoryPatchEnvelope: Decodable { let receipt: MemoryReceipt; let doc: MemoryParsedDoc }
+private struct MemorySearchEnvelope: Decodable { let hits: [MemorySearchHit] }
+private struct MemoryRevisionsEnvelope: Decodable { let revisions: [MemoryRevision] }
+private struct MemorySettingsAboutEnvelope: Decodable { let settings: MobileUserSettings? }
+private struct MemoryCreateDocBody: Encodable {
+    let kind: String
+    let title: String
+    let summary: String?
+}
+
+private struct MemoryRawSaveBody: Encodable { let rawMarkdown: String }
+private struct MemoryQuickCorrectBody: Encodable { let instruction: String }
+private struct MemorySettingsPatchBody: Encodable {
+    let memoryEnabled: Bool?
+    let showMemoryReferences: Bool?
+    let sensitiveWritePolicy: String?
+}
+
+struct MemoryPatchRequest: Encodable {
+    let action: String
+    let section: String?
+    let content: String?
+    let entryKey: String?
+    let pinned: Bool?
+    let isHardRule: Bool?
+    let checked: Bool?
+    let recordHistory: Bool?
+
+    init(
+        action: String,
+        section: String? = nil,
+        content: String? = nil,
+        entryKey: String? = nil,
+        pinned: Bool? = nil,
+        isHardRule: Bool? = nil,
+        checked: Bool? = nil,
+        recordHistory: Bool? = nil
+    ) {
+        self.action = action
+        self.section = section
+        self.content = content
+        self.entryKey = entryKey
+        self.pinned = pinned
+        self.isHardRule = isHardRule
+        self.checked = checked
+        self.recordHistory = recordHistory
+    }
+}
+
+struct TaskExternalAction: Decodable, Identifiable {
+    let id: String
+    let targetSummary: String
+    let draftPreview: String
+    let status: String
+    let errorMessage: String?
+}
+
+private struct TaskExternalActionsResponse: Decodable { let items: [TaskExternalAction] }
+
+extension GatewayClient {
+    func taskExternalActions(taskID: String) async throws -> [TaskExternalAction] {
+        let result: TaskExternalActionsResponse = try await request(path: "/api/tasks/\(pathSegment(taskID))/external-actions")
+        return result.items
+    }
+
+    func decideTaskExternalAction(taskID: String, actionID: String, approve: Bool) async throws {
+        let path = try "/api/tasks/\(pathSegment(taskID))/external-actions/\(pathSegment(actionID))/decision"
+        let _: IgnoredResponse = try await request(path: path, method: "POST",
+                                                   body: encoder.encode(["decision": approve ? "approve" : "discard"]))
+    }
+}
+
+private struct UserMutationResult: Decodable {}
+private struct ShareExtension: Encodable { let extendTtlMs: Int64 }
+
+extension GatewayClient {
+    func fetchNotes(search: String = "", status: String = "", projectID: String? = nil,
+                    offset: Int = 0) async throws -> NotePage
+    {
+        var query = [
+            URLQueryItem(name: "limit", value: "100"),
+            URLQueryItem(name: "sortBy", value: "updatedAt"),
+            URLQueryItem(name: "sortOrder", value: "desc")
+        ]
+        if offset > 0 {
+            query.append(URLQueryItem(name: "offset", value: String(offset)))
+        }
+        if !search.isEmpty {
+            query.append(URLQueryItem(name: "search", value: search))
+        }
+        if !status.isEmpty {
+            query.append(URLQueryItem(name: "status", value: status))
+        }
+        if let projectID {
+            query.append(URLQueryItem(name: "projectId", value: projectID))
+        }
+        return try await request(path: "/api/notes", queryItems: query)
+    }
+
+    func fetchNote(id: String) async throws -> NoteDetail {
+        let response: NoteDetailEnvelope = try await request(path: "/api/notes/\(id)")
+        return response.note
+    }
+
+    func createNote(title: String, markdown: String, kind: String = "thought", projectID: String? = nil,
+                    idempotencyKey: UUID? = nil) async throws -> NoteDetail
+    {
+        let body = try encoder.encode(NoteMutation(title: title, markdown: markdown, kind: kind, platform: "ios", projectId: projectID))
+        let response: NoteDetailEnvelope = try await request(path: "/api/notes", method: "POST", body: body,
+                                                             idempotencyKey: idempotencyKey)
+        return response.note
+    }
+
+    func saveMessageAsNote(_ text: String) async throws -> NoteDetail {
+        let body = try encoder.encode(MessageNoteCapture(text: text))
+        let response: NoteDetailEnvelope = try await request(path: "/api/notes/quick-capture", method: "POST", body: body)
+        return response.note
+    }
+
+    func updateNote(_ note: NoteDetail, title: String, markdown: String) async throws -> NoteDetail {
+        let body = try encoder.encode(NoteUpdateMutation(
+            title: title,
+            markdown: markdown,
+            status: nil,
+            pinned: nil,
+            tags: nil,
+            expectedRevision: note.remoteVersion
+        ))
+        let response: NoteDetailEnvelope = try await request(path: "/api/notes/\(note.id)", method: "PATCH", body: body)
+        return response.note
+    }
+
+    func updateNoteState(_ note: NoteDetail, status: String? = nil, pinned: Bool? = nil, tags: [String]? = nil) async throws -> NoteDetail {
+        let body = try encoder.encode(NoteUpdateMutation(
+            title: nil,
+            markdown: nil,
+            status: status,
+            pinned: pinned,
+            tags: tags,
+            expectedRevision: note.remoteVersion
+        ))
+        let response: NoteDetailEnvelope = try await request(
+            path: "/api/notes/\(note.id)",
+            method: "PATCH",
+            body: body
+        )
+        return response.note
+    }
+
+    func updateNoteByID(_ noteID: String, status: String? = nil, pinned: Bool? = nil, tags: [String]? = nil) async throws -> NoteDetail {
+        let current = try await fetchNote(id: noteID)
+        return try await updateNoteState(current, status: status, pinned: pinned, tags: tags)
+    }
+
+    func previewNoteAiEdit(noteID: String, instruction: String, markdown: String, selectedText: String = "") async throws -> NoteAiEditResult {
+        let trimmedSelection = selectedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let context: NoteAiEditContext
+        if !trimmedSelection.isEmpty,
+           let firstRange = markdown.range(of: trimmedSelection),
+           markdown.range(of: trimmedSelection, options: .backwards) == firstRange
+        {
+            let start = markdown.distance(from: markdown.startIndex, to: firstRange.lowerBound)
+            let end = markdown.distance(from: markdown.startIndex, to: firstRange.upperBound)
+            context = NoteAiEditContext(type: "selection", range: NoteAiEditRange(start: start, end: end))
+        } else {
+            context = NoteAiEditContext(type: "note", range: NoteAiEditRange(start: 0, end: markdown.count))
+        }
+        let payload = NoteAiEditRequest(instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        markdown: markdown, context: context)
+        let body = try encoder.encode(payload)
+        return try await request(path: "/api/notes/\(noteID)/ai/edit", method: "POST", body: body)
+    }
+
+    func fetchNoteAttachment(noteID: String, attachmentID: String) async throws -> Data {
+        try await requestData(path: "/api/notes/\(noteID)/media/\(attachmentID)")
+    }
+
+    func synthesizeSpeech(text: String, language: String) async throws -> Data {
+        var request = try URLRequest(url: makeURL(path: "/api/voice/speech", queryItems: []))
+        request.httpMethod = "POST"
+        request.httpBody = try encoder.encode(SpeechRequest(text: text, language: language))
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !configuration.token.isEmpty {
+            request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+        }
+        let (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(request))
+        guard let http = response as? HTTPURLResponse else { throw GatewayClientError.invalidResponse }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let payload = try? decoder.decode(GatewayErrorPayload.self, from: data)
+            throw GatewayClientError.http(statusCode: http.statusCode, message: payload?.message)
+        }
+        guard !data.isEmpty else { throw GatewayClientError.invalidResponse }
+        return data
+    }
+
+    func uploadNoteAttachmentReturning(noteID: String, name: String, mimeType: String, data: Data,
+                                       duration: Double? = nil, idempotencyKey: UUID? = nil) async throws -> NoteAttachment?
+    {
+        let boundary = "xopc-\(UUID().uuidString.lowercased())"
+        let safeName = name.replacingOccurrences(of: "\"", with: "_")
+            .replacingOccurrences(of: "\r", with: "_")
+            .replacingOccurrences(of: "\n", with: "_")
+        var body = Data()
+        body.append("--\(boundary)\r\n")
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n")
+        body.append("Content-Type: \(mimeType)\r\n\r\n")
+        body.append(data)
+        body.append("\r\n")
+        if let duration, duration > 0 {
+            body.appendMultipart(name: "duration", value: String(Int(ceil(duration))), boundary: boundary)
+        }
+        body.append("--\(boundary)--\r\n")
+
+        var request = try URLRequest(url: makeURL(path: "/api/notes/\(noteID)/media", queryItems: []))
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        if let idempotencyKey {
+            request.setValue(idempotencyKey.uuidString, forHTTPHeaderField: "Idempotency-Key")
+        }
+        if !configuration.token.isEmpty {
+            request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+        }
+        let (responseData, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(request))
+        guard let http = response as? HTTPURLResponse else { throw GatewayClientError.invalidResponse }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let payload = try? decoder.decode(GatewayErrorPayload.self, from: responseData)
+            throw GatewayClientError.http(statusCode: http.statusCode, message: payload?.message)
+        }
+        return (try? decoder.decode(NoteAttachmentUploadEnvelope.self, from: responseData))?.attachment
+    }
+
+    func deleteNote(_ note: NoteDetail) async throws {
+        let body = try encoder.encode(RevisionMutation(expectedRevision: note.remoteVersion))
+        let _: DeleteEnvelope = try await request(path: "/api/notes/\(note.id)", method: "DELETE", body: body)
+    }
+
+    func deleteNoteByID(_ noteID: String) async throws {
+        let current = try await fetchNote(id: noteID)
+        try await deleteNote(current)
+    }
+
+    func openNoteConversation(id: String) async throws -> String {
+        let body = try encoder.encode(EmptyMutation())
+        let response: NoteConversationEnvelope = try await request(path: "/api/notes/\(id)/chat", method: "POST", body: body)
+        return response.conversationId
+    }
+
+    func fetchTasks(projectID: String? = nil, search: String = "", offset: Int = 0, limit: Int = 100) async throws -> TaskPage {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let projectID {
+            query.append(URLQueryItem(name: "projectId", value: projectID))
+        }
+        if !search.isEmpty {
+            query.append(URLQueryItem(name: "search", value: search))
+        }
+        if offset > 0 {
+            query.append(URLQueryItem(name: "offset", value: String(offset)))
+        }
+        return try await request(path: "/api/tasks", queryItems: query)
+    }
+
+    func fetchTask(id: String) async throws -> TaskDetailEnvelope {
+        try await request(path: "/api/tasks/\(id)")
+    }
+
+    func createTask(_ mutation: ProjectTaskMutation) async throws -> TaskRecord {
+        let body = try encoder.encode(mutation)
+        let result: ProjectTaskCreationEnvelope = try await request(path: "/api/tasks", method: "POST", body: body)
+        guard result.ok, let task = result.task else { throw GatewayClientError.server("任务创建未完成") }
+        return task
+    }
+
+    func commandTask(_ task: TaskRecord, command: String, phase: String? = nil,
+                     resolution: String = "done", agentID: String? = nil, resultID: String? = nil,
+                     waitID: String? = nil) async throws
+    {
+        let mutation = try TaskCommandMutation(
+            idempotencyKey: UUID().uuidString.lowercased(), expectedVersion: task.version,
+            command: .make(type: command, phase: phase, resolution: resolution,
+                           agentID: agentID ?? task.delegateAgentId, resultID: resultID, waitID: waitID)
+        )
+        let body = try encoder.encode(mutation)
+        let result: TaskCommandAcknowledgement = try await request(
+            path: "/api/tasks/\(task.id)/commands", method: "POST", body: body
+        )
+        guard result.ok else { throw GatewayClientError.server("任务更新未完成") }
+    }
+
+    func cancelTaskRun(runID: String, expectedVersion: Int, reason: String = "Cancelled from mobile") async throws {
+        let body = try encoder.encode(TaskRunCancelMutation(expectedVersion: expectedVersion, reason: reason))
+        let result: TaskCommandAcknowledgement = try await request(
+            path: "/api/task-runs/\(runID)/cancel", method: "POST", body: body
+        )
+        guard result.ok else { throw GatewayClientError.server("停止执行未完成") }
+    }
+
+    func reviewTaskCheck(_ task: TaskRecord, checkID: String, resultID: String, status: String) async throws {
+        guard let version = task.latestContractVersion, ["passed", "unverified"].contains(status) else {
+            throw GatewayClientError.invalidResponse
+        }
+        let mutation = TaskCheckMutation(expectedVersion: task.version, contractVersion: version, resultId: resultID, status: status)
+        let body = try encoder.encode(mutation)
+        let result: TaskCommandAcknowledgement = try await request(
+            path: "/api/tasks/\(task.id)/criteria/\(checkID)/review", method: "PUT", body: body
+        )
+        guard result.ok else { throw GatewayClientError.server("任务更新未完成") }
+    }
+
+    func fetchProjects() async throws -> ProjectPage {
+        try await request(path: "/api/projects", queryItems: [URLQueryItem(name: "limit", value: "100")])
+    }
+
+    func fetchProject(id: String) async throws -> ProjectRecord {
+        let response: ProjectDetailEnvelope = try await request(path: "/api/projects/\(id)")
+        return response.project
+    }
+
+    func fetchProjectSessions(id: String, sidebarFilter: SidebarSessionFilter = .all) async throws -> [ConversationSummary] {
+        var query: [URLQueryItem] = []
+        if sidebarFilter != .all {
+            query.append(URLQueryItem(name: "sidebarFilter", value: sidebarFilter.rawValue))
+        }
+        let response: ProjectSessionsEnvelope = try await request(path: "/api/projects/\(id)/sessions", queryItems: query)
+        return response.sessions
+    }
+
+    func fetchAutomations(projectID: String? = nil) async throws -> [AutomationRecord] {
+        let query = projectID.map { [URLQueryItem(name: "projectId", value: $0)] } ?? []
+        let response: AutomationPage = try await request(path: "/api/automations", queryItems: query)
+        return response.automations
+    }
+
+    func fetchAutomation(id: String) async throws -> AutomationRecord {
+        let response: AutomationDetailEnvelope = try await request(path: "/api/automations/\(id)")
+        return response.automation
+    }
+
+    func fetchAutomationRuns(id: String) async throws -> [AutomationRunRecord] {
+        let response: AutomationRunsEnvelope = try await request(
+            path: "/api/automation-runs",
+            queryItems: [
+                URLQueryItem(name: "automationId", value: id),
+                URLQueryItem(name: "limit", value: "20")
+            ]
+        )
+        return response.runs
+    }
+
+    func fetchAutomationRun(id: String) async throws -> AutomationRunRecord {
+        let response: AutomationRunDetailEnvelope = try await request(path: "/api/automation-runs/\(id)")
+        return response.run
+    }
+
+    func fetchAutomationRunEvents(id: String) async throws -> [AutomationRunEvent] {
+        let response: AutomationRunEventsEnvelope = try await request(path: "/api/automation-runs/\(id)/events")
+        return response.events
+    }
+
+    func cancelAutomationRun(id: String) async throws {
+        let response: AutomationCancelEnvelope = try await request(
+            path: "/api/automation-runs/\(id)/cancel", method: "POST", body: encoder.encode(EmptyMutation())
+        )
+        guard response.cancelled else { throw GatewayClientError.server("未能取消此次运行") }
+    }
+
+    func rerunAutomation(id: String) async throws -> AutomationRunRecord {
+        let response: AutomationRunDetailEnvelope = try await request(
+            path: "/api/automation-runs/\(id)/rerun", method: "POST", body: encoder.encode(EmptyMutation())
+        )
+        return response.run
+    }
+
+    func updateScheduledAutomation(_ automation: AutomationRecord, name: String, instruction: String,
+                                   cron: String, enabled: Bool) async throws -> AutomationRecord
+    {
+        let schedule = AutomationSchedule(
+            kind: "cron", everyMs: nil, anchorMs: nil, cronExpression: cron,
+            timeZone: automation.trigger.schedule?.timeZone, onceAt: nil
+        )
+        let action = AutomationAction(
+            kind: "agent", instruction: instruction, goal: nil,
+            agentId: automation.action.agentId, workingDirectory: automation.action.workingDirectory,
+            model: automation.action.model, timeoutSeconds: automation.action.timeoutSeconds
+        )
+        let mutation = ScheduledAutomationUpdateMutation(
+            expectedRevision: automation.updatedAtMs, name: name,
+            trigger: AutomationTrigger(kind: "schedule", schedule: schedule),
+            action: action, enabled: enabled
+        )
+        let body = try encoder.encode(mutation)
+        let response: AutomationDetailEnvelope = try await request(
+            path: "/api/automations/\(automation.id)", method: "PATCH", body: body
+        )
+        return response.automation
+    }
+
+    func setAutomation(_ automation: AutomationRecord, enabled: Bool) async throws -> AutomationRecord {
+        let action = enabled ? "resume" : "pause"
+        let body = try encoder.encode(RevisionMutation(expectedRevision: Int(automation.updatedAtMs)))
+        let response: AutomationDetailEnvelope = try await request(
+            path: "/api/automations/\(automation.id)/\(action)",
+            method: "POST",
+            body: body
+        )
+        return response.automation
+    }
+
+    func deleteAutomation(_ automation: AutomationRecord) async throws {
+        let body = try encoder.encode(RevisionMutation(expectedRevision: Int(automation.updatedAtMs)))
+        let response: AutomationDeleteEnvelope = try await request(
+            path: "/api/automations/\(automation.id)", method: "DELETE", body: body
+        )
+        guard response.removed else { throw GatewayClientError.invalidResponse }
+    }
+
+    func runAutomation(id: String) async throws -> String {
+        let body = try encoder.encode(EmptyMutation())
+        let response: AutomationRunEnvelope = try await request(path: "/api/automations/\(id)/run", method: "POST", body: body)
+        guard let id = response.run?.id else { throw GatewayClientError.invalidResponse }
+        return id
+    }
+
+    func fetchDefaultFileSpace() async throws -> FileSpace {
+        let response: FileSpaceEnvelope = try await request(path: "/api/files/default-space")
+        return response.space
+    }
+
+    func fetchFileSpaces() async throws -> [FileSpace] {
+        let response: FileSpacesPage = try await request(path: "/api/files/spaces")
+        return response.spaces
+    }
+
+    func fetchRecentFiles() async throws -> [FileResource] {
+        let response: FileResourcePage = try await request(
+            path: "/api/files/recent", queryItems: [URLQueryItem(name: "limit", value: "50")]
+        )
+        return response.items
+    }
+
+    func fetchFiles(spaceID: String, path: String = "") async throws -> [FileResource] {
+        let response: FileResourcePage = try await request(
+            path: "/api/files/spaces/\(spaceID)/children",
+            queryItems: path.isEmpty ? [] : [URLQueryItem(name: "path", value: path)]
+        )
+        return response.items
+    }
+
+    func searchFiles(query: String, spaceID: String? = nil) async throws -> [FileResource] {
+        var items = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: "100")]
+        if let spaceID, !spaceID.isEmpty {
+            items.append(URLQueryItem(name: "spaceId", value: spaceID))
+        }
+        let response: FileResourcePage = try await request(
+            path: "/api/files/search",
+            queryItems: items
+        )
+        return response.items
+    }
+
+    func fetchFile(id: String) async throws -> FileResource {
+        let response: FileResourceEnvelope = try await request(path: "/api/files/\(id)")
+        guard response.resource.id == id else { throw GatewayClientError.invalidResponse }
+        return response.resource
+    }
+
+    func fetchFileText(_ file: FileResource) async throws -> String {
+        let data = try await requestData(path: "/api/files/\(file.id)/content", expectedETag: file.revision)
+        guard let value = String(data: data, encoding: .utf8) else {
+            throw GatewayClientError.invalidPayload("文件不是 UTF-8 文本")
+        }
+        return value
+    }
+
+    func updateFileText(id: String, content: String, revision: String) async throws -> FileResource {
+        let body = try encoder.encode(FileContentMutation(content: content, revision: revision))
+        let response: FileResourceEnvelope = try await request(
+            path: "/api/files/\(id)/content",
+            method: "PUT",
+            body: body
+        )
+        return response.resource
+    }
+
+    private struct UploadProgress: Decodable {
+        let offset: Int
+        let resource: FileResource?
+    }
+
+    func uploadFile(spaceID: String, directory: String, name: String, mimeType _: String, data: Data) async throws -> FileResource {
+        guard data.count <= FileTransferLimit.uploadBytes, FileUploadName.isValid(name) else {
+            throw GatewayClientError.invalidResponse
+        }
+        let path = try "/api/files/spaces/\(pathSegment(spaceID))/upload"
+        let chunkSize = 256 * 1024
+        let uploadID = UUID().uuidString.lowercased()
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        var offset = 0
+        var failures = 0
+        var restarts = 0
+        while true {
+            try Task.checkCancellation()
+            let start = data.startIndex + offset
+            let chunk = data[start ..< min(start + chunkSize, data.endIndex)]
+            let body = try JSONSerialization.data(withJSONObject: [
+                "uploadId": uploadID, "name": name, "directory": directory, "sha256": digest,
+                "size": data.count, "offset": offset, "data": chunk.base64EncodedString()
+            ])
+            let reply: UploadProgress
+            do {
+                reply = try await request(path: path, method: "POST", body: body, timeout: 30)
+            } catch let error as GatewayClientError {
+                let transient: Bool = if case let .http(status, _) = error {
+                    status == 408 || status == 429 || status >= 500
+                } else {
+                    error.isConnectionInterruption
+                }
+                guard transient, failures < 10 else { throw error }
+                try await Task.sleep(for: .milliseconds(min(8000, 500 << failures)))
+                failures += 1
+                continue
+            }
+            if let file = reply.resource {
+                let expected = [directory, name].filter { !$0.isEmpty }.joined(separator: "/")
+                guard reply.offset == data.count, file.size == data.count, file.spaceId == spaceID,
+                      file.relativePath == expected, file.kind == "file" else { throw GatewayClientError.invalidResponse }
+                return file
+            }
+            if reply.offset < offset {
+                restarts += 1
+            }
+            guard reply.offset >= 0, reply.offset < data.count, reply.offset != offset, restarts <= 2,
+                  reply.offset % chunkSize == 0 else { throw GatewayClientError.invalidResponse }
+            failures = 0
+            offset = reply.offset
+        }
+    }
+
+    func downloadFile(_ file: FileResource) async throws -> URL {
+        var request = try URLRequest(url: makeURL(path: "/api/files/\(file.id)/content", queryItems: []))
+        if !configuration.token.isEmpty {
+            request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+        }
+        let (temporaryURL, response) = try await session.download(for: GatewayPairingService.shared.signedRequest(request))
+        guard let http = response as? HTTPURLResponse else { throw GatewayClientError.invalidResponse }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            throw GatewayClientError.http(statusCode: http.statusCode, message: nil)
+        }
+        let size = try temporaryURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= FileTransferLimit.downloadBytes else { throw FileTransferError.tooLargeForDownload }
+        let directory = FileManager.default.temporaryDirectory.appending(path: "xopc-file-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appending(path: URL(fileURLWithPath: file.name).lastPathComponent)
+        try FileManager.default.moveItem(at: temporaryURL, to: destination)
+        return destination
+    }
+
+    func fetchMemoryTree() async throws -> MemoryTreeResponse {
+        try await request(path: "/api/memory/tree")
+    }
+
+    func fetchMemoryDoc(docId: String) async throws -> MemoryParsedDoc {
+        let encoded = docId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? docId
+        let response: MemoryDocEnvelope = try await request(path: "/api/memory/docs/\(encoded)")
+        return response.doc
+    }
+
+    func createMemoryDoc(kind: String, title: String, summary: String? = nil) async throws -> MemoryParsedDoc {
+        let body = try encoder.encode(MemoryCreateDocBody(kind: kind, title: title, summary: summary))
+        let response: MemoryDocEnvelope = try await request(path: "/api/memory/docs", method: "POST", body: body)
+        return response.doc
+    }
+
+    func patchMemoryDoc(docId: String, patch: MemoryPatchRequest) async throws -> (receipt: MemoryReceipt, doc: MemoryParsedDoc) {
+        let encoded = docId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? docId
+        let body = try encoder.encode(patch)
+        let response: MemoryPatchEnvelope = try await request(path: "/api/memory/docs/\(encoded)/patch", method: "POST", body: body)
+        return (response.receipt, response.doc)
+    }
+
+    func saveMemoryDocRaw(docId: String, rawMarkdown: String) async throws -> MemoryParsedDoc {
+        let encoded = docId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? docId
+        let body = try encoder.encode(MemoryRawSaveBody(rawMarkdown: rawMarkdown))
+        let response: MemoryDocEnvelope = try await request(path: "/api/memory/docs/\(encoded)/raw", method: "PUT", body: body)
+        return response.doc
+    }
+
+    func deleteMemoryDoc(docId: String) async throws {
+        let encoded = docId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? docId
+        let _: UserMutationResult = try await request(path: "/api/memory/docs/\(encoded)", method: "DELETE")
+    }
+
+    func quickCorrectMemory(instruction: String) async throws -> MemoryQuickCorrectResponse {
+        let body = try encoder.encode(MemoryQuickCorrectBody(instruction: instruction))
+        return try await request(path: "/api/memory/quick-correct", method: "POST", body: body)
+    }
+
+    func searchMemory(query: String) async throws -> [MemorySearchHit] {
+        let response: MemorySearchEnvelope = try await request(
+            path: "/api/memory/search",
+            queryItems: [URLQueryItem(name: "q", value: query)]
+        )
+        return response.hits
+    }
+
+    func fetchMemoryRevisions(limit: Int = 40) async throws -> [MemoryRevision] {
+        let response: MemoryRevisionsEnvelope = try await request(
+            path: "/api/memory/revisions",
+            queryItems: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        return response.revisions
+    }
+
+    func revertMemoryRevision(revisionId: String) async throws {
+        let encoded = revisionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? revisionId
+        let _: UserMutationResult = try await request(path: "/api/memory/revisions/\(encoded)/revert", method: "POST")
+    }
+
+    func consolidateMemory() async throws -> MemoryConsolidationResult {
+        try await request(path: "/api/memory/consolidate", method: "POST")
+    }
+
+    func fetchMemorySettings() async throws -> MobileUserSettings {
+        let response: MemorySettingsAboutEnvelope = try await request(
+            path: "/api/user-model",
+            queryItems: [URLQueryItem(name: "view", value: "about")]
+        )
+        return response.settings ?? MobileUserSettings(memoryEnabled: true, showMemoryReferences: true, sensitiveWritePolicy: "confirm")
+    }
+
+    func updateMemorySettings(memoryEnabled: Bool? = nil, showMemoryReferences: Bool? = nil, sensitiveWritePolicy: String? = nil) async throws {
+        let body = try encoder.encode(MemorySettingsPatchBody(
+            memoryEnabled: memoryEnabled,
+            showMemoryReferences: showMemoryReferences,
+            sensitiveWritePolicy: sensitiveWritePolicy
+        ))
+        let _: UserMutationResult = try await request(path: "/api/user-model/settings", method: "PATCH", body: body)
+    }
+
+    func fetchShares() async throws -> [MobileShare] {
+        let result: MobileShareListEnvelope = try await request(path: "/api/shares")
+        return result.payload.shares
+    }
+
+    func revokeShare(id: String) async throws {
+        let _: UserMutationResult = try await request(path: "/api/shares/\(id)", method: "DELETE")
+    }
+
+    func extendShare(id: String, days: Int) async throws {
+        let body = try encoder.encode(ShareExtension(extendTtlMs: Int64(days) * 86_400_000))
+        let _: UserMutationResult = try await request(path: "/api/shares/\(id)", method: "PATCH", body: body)
+    }
+
+    // MARK: - Multi-Clip Note Recordings (/api/notes/:noteId/recordings)
+
+    func fetchNoteRecordings(noteID: String) async throws -> [NoteRecording] {
+        let noteSegment = try pathSegment(noteID)
+        let response: NoteRecordingsListResponse = try await request(path: "/api/notes/\(noteSegment)/recordings")
+        return response.recordings
+    }
+
+    func startNoteRecording(
+        noteID: String,
+        language: String? = nil,
+        recordedAt: Int64? = nil
+    ) async throws -> NoteRecording {
+        let noteSegment = try pathSegment(noteID)
+        let body = try encoder.encode(NoteRecordingCreateCommand(
+            source: "mobile",
+            language: language,
+            recordedAt: recordedAt
+        ))
+        return try await request(path: "/api/notes/\(noteSegment)/recordings", method: "POST", body: body)
+    }
+
+    func issueNoteRecordingStreamTicket(
+        noteID: String,
+        recordingID: String,
+        language: String? = nil
+    ) async throws -> NoteRecordingStreamTicket {
+        let noteSegment = try pathSegment(noteID)
+        let recordingSegment = try pathSegment(recordingID)
+        let body = try encoder.encode(NoteRecordingStreamTicketCommand(language: language))
+        return try await request(
+            path: "/api/notes/\(noteSegment)/recordings/\(recordingSegment)/stream-ticket",
+            method: "POST",
+            body: body
+        )
+    }
+
+    func makeNoteRecordingLiveWebSocketRequest(ticket: NoteRecordingStreamTicket) async throws -> URLRequest {
+        var components = URLComponents(url: configuration.baseURL, resolvingAgainstBaseURL: false)
+        components?.scheme = configuration.baseURL.scheme == "https" ? "wss" : "ws"
+        components?.path = ticket.wsPath.hasPrefix("/") ? ticket.wsPath : "/\(ticket.wsPath)"
+        components?.query = nil
+        guard let wsURL = components?.url else {
+            throw GatewayClientError.invalidResponse
+        }
+        var request = URLRequest(url: wsURL)
+        request.timeoutInterval = 15
+        request.setValue("\(ticket.protocolName), \(ticket.ticket)", forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        return try await GatewayPairingService.shared.signedSocketRequest(request, ticket: ticket.ticket)
+    }
+
+    func finishNoteRecording(
+        noteID: String,
+        recordingID: String,
+        audio: RecordedAudio?,
+        durationMs: Int64,
+        transcriptText: String? = nil,
+        language: String? = nil,
+        segments: [NoteRecordingSegment]? = nil
+    ) async throws -> NoteRecording {
+        let noteSegment = try pathSegment(noteID)
+        let recordingSegment = try pathSegment(recordingID)
+        let path = "/api/notes/\(noteSegment)/recordings/\(recordingSegment)/finish"
+        guard let audio, !audio.data.isEmpty else {
+            let body = try encoder.encode(NoteRecordingFinishJSONCommand(
+                durationMs: max(0, durationMs),
+                transcriptText: transcriptText,
+                language: language,
+                segments: segments
+            ))
+            return try await request(path: path, method: "POST", body: body, timeout: 120)
+        }
+
+        let boundary = "xopc-ios-rec-\(UUID().uuidString)"
+        var body = Data()
+        body.appendMultipart(name: "durationMs", value: String(max(0, durationMs)), boundary: boundary)
+        if let transcriptText, !transcriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body.appendMultipart(name: "transcriptText", value: transcriptText, boundary: boundary)
+        }
+        if let language, !language.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body.appendMultipart(name: "language", value: language, boundary: boundary)
+        }
+        if let segments, !segments.isEmpty,
+           let segmentsData = try? encoder.encode(segments),
+           let segmentsJSON = String(data: segmentsData, encoding: .utf8)
+        {
+            body.appendMultipart(name: "segmentsJson", value: segmentsJSON, boundary: boundary)
+        }
+        appendNoteRecordingFile(audio, boundary: boundary, body: &body)
+
+        var urlRequest = try URLRequest(url: makeURL(path: path, queryItems: []))
+        urlRequest.httpMethod = "POST"
+        urlRequest.httpBody = body
+        urlRequest.timeoutInterval = 120
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+        urlRequest.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        if !configuration.token.isEmpty {
+            urlRequest.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+        }
+        let (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(urlRequest))
+        guard let http = response as? HTTPURLResponse else { throw GatewayClientError.invalidResponse }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let payload = try? decoder.decode(GatewayErrorPayload.self, from: data)
+            throw GatewayClientError.http(statusCode: http.statusCode, message: payload?.message)
+        }
+        do { return try decoder.decode(NoteRecording.self, from: data) }
+        catch { throw GatewayClientError.invalidPayload(error.localizedDescription) }
+    }
+
+    private func appendNoteRecordingFile(_ audio: RecordedAudio, boundary: String, body: inout Data) {
+        let safeFileName = audio.fileName
+            .replacingOccurrences(of: "\"", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+            .replacingOccurrences(of: "\r", with: "")
+            .replacingOccurrences(of: "\n", with: "")
+        body.append("--\(boundary)\r\n")
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeFileName.isEmpty ? "recording.wav" : safeFileName)\"\r\n")
+        body.append("Content-Type: \(audio.mimeType)\r\n\r\n")
+        body.append(audio.data)
+        body.append("\r\n--\(boundary)--\r\n")
+    }
+
+    func fetchNoteRecordingAudio(noteID: String, recordingID: String) async throws -> Data {
+        let noteSegment = try pathSegment(noteID)
+        let recordingSegment = try pathSegment(recordingID)
+        var urlRequest = try URLRequest(url: makeURL(
+            path: "/api/notes/\(noteSegment)/recordings/\(recordingSegment)/audio",
+            queryItems: []
+        ))
+        urlRequest.httpMethod = "GET"
+        if !configuration.token.isEmpty {
+            urlRequest.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+        }
+        let (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(urlRequest))
+        guard let http = response as? HTTPURLResponse else { throw GatewayClientError.invalidResponse }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let payload = try? decoder.decode(GatewayErrorPayload.self, from: data)
+            throw GatewayClientError.http(statusCode: http.statusCode, message: payload?.message)
+        }
+        return data
+    }
+
+    func deleteNoteRecording(noteID: String, recordingID: String) async throws {
+        let noteSegment = try pathSegment(noteID)
+        let recordingSegment = try pathSegment(recordingID)
+        let _: DeleteEnvelope = try await request(
+            path: "/api/notes/\(noteSegment)/recordings/\(recordingSegment)",
+            method: "DELETE"
+        )
+    }
+}
+
+private extension Data {
+    mutating func append(_ string: String) {
+        append(Data(string.utf8))
+    }
+
+    mutating func appendMultipart(name: String, value: String, boundary: String) {
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n")
+        append("\(value)\r\n")
+    }
+}
+
+private struct NoteUpdateMutation: Encodable {
+    let title: String?
+    let markdown: String?
+    let status: String?
+    let pinned: Bool?
+    let tags: [String]?
+    let expectedRevision: Int?
+}
+
+private struct NoteAiEditRange: Encodable {
+    let start: Int
+    let end: Int
+}
+
+private struct NoteAiEditContext: Encodable {
+    let type: String
+    let range: NoteAiEditRange
+}
+
+private struct NoteAiEditRequest: Encodable {
+    let instruction: String
+    let markdown: String
+    let context: NoteAiEditContext
+}
+
+private struct RevisionMutation: Encodable {
+    let expectedRevision: Int?
+}
+
+private struct EmptyMutation: Encodable {}
+
+private struct FileContentMutation: Encodable {
+    let content: String
+    let revision: String
+}
+
+private struct DeleteEnvelope: Decodable {
+    let deleted: Bool?
+    let ok: Bool?
+}
+
+private struct AutomationDeleteEnvelope: Decodable {
+    let removed: Bool
+}
+
+private struct AutomationRunEnvelope: Decodable {
+    let run: AutomationRunIdentifier?
+    let queued: Bool?
+}
+
+private struct AutomationRunIdentifier: Decodable {
+    let id: String
+}
+
+private struct AutomationCancelEnvelope: Decodable {
+    let cancelled: Bool
+}
+
+private struct ScheduledAutomationUpdateMutation: Encodable {
+    let expectedRevision: Int64
+    let name: String
+    let trigger: AutomationTrigger
+    let action: AutomationAction
+    let enabled: Bool
+}
+
+struct TaskCommandMutation: Encodable {
+    let idempotencyKey: String
+    let expectedVersion: Int
+    let command: Command
+    let source = "mobile"
+
+    struct Command: Encodable {
+        let type: String
+        let executor: Executor?
+        let resolution: String?
+        let phase: String?
+        let resultId: String?
+        let waitId: String?
+        let wait: WaitInput?
+
+        static func make(type: String, phase: String?, resolution: String, agentID: String?,
+                         resultID: String? = nil, waitID: String? = nil) throws -> Command
+        {
+            guard ["move", "mark_ready", "start", "request_review", "close", "reopen", "signoff", "add_wait", "resolve_wait"].contains(type) else {
+                throw GatewayClientError.invalidResponse
+            }
+            if type == "signoff", resultID?.isEmpty != false {
+                throw GatewayClientError.invalidResponse
+            }
+            if type == "resolve_wait", waitID?.isEmpty != false {
+                throw GatewayClientError.invalidResponse
+            }
+            let target = phase ?? (type == "reopen" ? "backlog" : "")
+            if type == "move" || type == "reopen" {
+                guard (type == "move" ? ["backlog", "ready", "active", "review", "closed"] : ["backlog", "ready", "active", "review"]).contains(target) else {
+                    throw GatewayClientError.invalidResponse
+                }
+            }
+            let selectedAgent = agentID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if type == "start", selectedAgent.isEmpty {
+                throw GatewayClientError.invalidResponse
+            }
+            if type == "close", !["done", "cancelled", "duplicate", "wont_do"].contains(resolution) {
+                throw GatewayClientError.invalidResponse
+            }
+            return Command(type: type, executor: type == "start" ? .init(kind: "agent", agentId: selectedAgent) : nil,
+                           resolution: type == "close" ? resolution : nil,
+                           phase: type == "move" || type == "reopen" ? target : nil,
+                           resultId: type == "signoff" ? resultID : nil,
+                           waitId: type == "resolve_wait" ? waitID : nil,
+                           wait: type == "add_wait" ? .init(kind: "paused", reason: "Paused from mobile") : nil)
+        }
+    }
+
+    struct WaitInput: Encodable {
+        let kind: String
+        let reason: String
+        let condition: [String: String] = [:]
+    }
+
+    struct Executor: Encodable {
+        let kind: String
+        let agentId: String
+    }
+}
+
+private struct TaskRunCancelMutation: Encodable {
+    let expectedVersion: Int
+    let reason: String
+}
+
+private struct TaskCheckMutation: Encodable {
+    let expectedVersion: Int
+    let contractVersion: Int
+    let resultId: String
+    let status: String
+}
+
+private struct TaskCommandAcknowledgement: Decodable {
+    let ok: Bool
+}
+
+private struct NoteRecordingCreateCommand: Encodable {
+    let source: String
+    let language: String?
+    let recordedAt: Int64?
+}
+
+private struct NoteRecordingStreamTicketCommand: Encodable {
+    let language: String?
+}
+
+private struct NoteRecordingFinishJSONCommand: Encodable {
+    let durationMs: Int64
+    let transcriptText: String?
+    let language: String?
+    let segments: [NoteRecordingSegment]?
+}

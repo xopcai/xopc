@@ -1,0 +1,39 @@
+import { resolve, isAbsolute } from 'path';
+import { homedir } from 'os';
+import { resolveDefaultAgentId } from '../agent/agent-scope.js';
+import { resolveAgentWorkspaceDir } from '../config/paths.js';
+
+export function getWorkspacePath(customPath?: string): string {
+  if (customPath) {
+    return customPath.replace(/^~/, homedir());
+  }
+  return resolveAgentWorkspaceDir(resolveDefaultAgentId());
+}
+
+export function createPathResolver(extensionDir: string, workspaceDir: string) {
+  return (input: string): string => {
+    if (input.startsWith('~')) {
+      return input.replace(/^~/, homedir());
+    }
+    if (input.startsWith('.')) {
+      return resolve(extensionDir, input);
+    }
+    if (!isAbsolute(input)) {
+      return resolve(workspaceDir, input);
+    }
+    return input;
+  };
+}
+
+/**
+ * Resolve a path to absolute, supporting ~ home directory and cwd-relative paths.
+ */
+export function resolveToCwd(path: string, cwd: string): string {
+  if (path.startsWith('~')) {
+    return path.replace(/^~/, homedir());
+  }
+  if (isAbsolute(path)) {
+    return path;
+  }
+  return `${cwd}/${path}`;
+}

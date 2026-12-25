@@ -1,0 +1,415 @@
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import type {
+  StoreAppCatalogItem,
+  StoreAppCatalogResponse,
+  StoreAppDetail,
+} from '@xopcai/gateway-contract';
+
+import {
+  downloadAppStoreZipBuffer,
+  fetchStoreAppPackageDetail,
+  listAppPackages,
+  resolveExtensionsStoreBaseUrl,
+  resolveAppZipDownloadUrl,
+  type SkillsStorePackageListItem,
+  type StoreAppPackageMeta,
+} from '../agent/skills/marketplace/adapters/store/store-api-client.js';
+import type { Config } from '../config/schema.js';
+import { createLogger } from '../utils/logger.js';
+import {
+  packAppDirectoryToZip,
+  verifyAppDirectory,
+  type AppPackageManifest,
+} from './app-pack.js';
+import type { LocalApp } from './types.js';
+
+const log = createLogger('LocalApps:StoreCatalog');
+
+export interface StoreAppListParams {
+  q?: string;
+  category?: string;
+  sort?: 'downloads' | 'newest';
+  page?: number;
+  pageSize?: number;
+}
+
+export interface ResolvedStoreAppDownload {
+  packageName: string;
+  version: string;
+  sha256: string;
+  verified: boolean;
+  source: 'store' | 'local-catalog';
+  displayName: string;
+  description: string;
+  buffer: Buffer;
+}
+
+interface LocalCatalogEntry {
+  dir: string;
+  name: string;
+  manifest: AppPackageManifest;
+  permissions: string[];
+  collections: string[];
+  riskTier: StoreAppCatalogItem['riskTier'];
+  readme: string | null;
+}
+
+function resolveDefaultLocalCatalogDir(): string | null {
+  const envDir = process.env.XOPC_APP_STORE_LOCAL_DIR?.trim();
+  if (envDir) {
+    const resolved = resolve(envDir);
+    return existsSync(resolved) ? resolved : null;
+  }
+  // The CLI and Electron builds can bundle an explicitly supplied offline catalog.
+  const currentDir = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    resolve(currentDir, 'catalog/apps'),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate) && statSync(candidate).isDirectory()) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function readLocalCatalogEntries(): LocalCatalogEntry[] {
+  const dir = resolveDefaultLocalCatalogDir();
+  if (!dir) return [];
+  const entries: LocalCatalogEntry[] = [];
+  for (const item of readdirSync(dir, { withFileTypes: true })) {
+    if (!item.isDirectory() || item.name.startsWith('.')) continue;
+    const appDir = join(dir, item.name);
+    const verified = verifyAppDirectory(appDir);
+    if (!verified.ok || !verified.manifest) {
+      log.warn({ dir: appDir, errors: verified.errors }, 'Skipping invalid local official app catalog entry');
+      continue;
+    }
+    const readmePath = join(appDir, 'README.md');
+    entries.push({
+      dir: appDir,
+      name: verified.manifest.id,
+      manifest: verified.manifest,
+      permissions: verified.permissions,
+      collections: verified.collections,
+      riskTier: verified.riskTier,
+      readme: existsSync(readmePath) ? readFileSync(readmePath, 'utf8') : null,
+    });
+  }
+  return entries.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function compareSemver(a: string | undefined, b: string | undefined): number {
+  if (!a || !b) return 0;
+  const pa = a.split('-')[0]!.split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.split('-')[0]!.split('.').map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return a === b ? 0 : (a > b ? 1 : -1);
+}
+
+function attachInstalledState(
+  item: Omit<StoreAppCatalogItem, 'installedAppId' | 'installedVersion' | 'installedCustomized' | 'updateAvailable'>,
+  installedApps: readonly LocalApp[],
+): StoreAppCatalogItem {
+  const matches = installedApps.filter(
+    (app) => app.sourceKind === 'store' && app.storePackageName === item.name,
+  );
+  const managed = matches.find((app) => !app.customized) ?? matches[0];
+  if (!managed) {
+    return {
+      ...item,
+      updateAvailable: false,
+    };
+  }
+  const updateAvailable = !managed.customized
+    && Boolean(managed.storeVersion)
+    && compareSemver(item.latestVersion, managed.storeVersion) > 0;
+  return {
+    ...item,
+    installedAppId: managed.id,
+    installedVersion: managed.storeVersion,
+    installedCustomized: Boolean(managed.customized),
+    updateAvailable,
+  };
+}
+
+function readLocalIconDataUrl(appDir: string, iconRel: string | undefined): string | undefined {
+  if (!iconRel) return undefined;
+  const norm = iconRel.replace(/\\/g, '/').trim();
+  if (!norm || norm.startsWith('/') || norm.includes('..')) return undefined;
+  const fullPath = resolve(appDir, norm);
+  if (!existsSync(fullPath)) return undefined;
+  const ext = norm.toLowerCase().split('.').pop();
+  const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'svg' ? 'image/svg+xml' : null;
+  if (!mime) return undefined;
+  try {
+    const bytes = readFileSync(fullPath);
+    if (bytes.length === 0 || bytes.length > 128 * 1024) return undefined;
+    return `data:${mime};base64,${bytes.toString('base64')}`;
+  } catch {
+    return undefined;
+  }
+}
+
+function mapLocalCatalogEntryToItem(
+  entry: LocalCatalogEntry,
+  installedApps: readonly LocalApp[],
+): StoreAppCatalogItem {
+  const loc = entry.manifest.localizations;
+  const zh = loc?.['zh-CN'];
+  const en = loc?.en;
+  const iconUrl = readLocalIconDataUrl(entry.dir, entry.manifest.branding?.icon);
+  return attachInstalledState(
+    {
+      name: entry.name,
+      displayName: zh?.displayName ?? en?.displayName ?? entry.manifest.name,
+      description: zh?.description ?? en?.description ?? entry.manifest.description ?? '',
+      ...(loc ? { localizations: loc } : {}),
+      category: entry.manifest.categories?.[0],
+      categories: entry.manifest.categories ?? [],
+      tags: entry.manifest.tags ?? [],
+      latestVersion: entry.manifest.version,
+      downloads: 0,
+      verified: true,
+      author: 'xopcai',
+      ...(iconUrl ? { iconUrl } : {}),
+      source: 'local-catalog',
+      riskTier: entry.riskTier,
+      permissions: entry.permissions,
+      collections: entry.collections,
+      recommendedMobilePin: Boolean(entry.manifest.ui.recommendedMobilePin),
+    },
+    installedApps,
+  );
+}
+
+function mapStorePackageToItem(
+  raw: SkillsStorePackageListItem & {
+    publisher?: { verification?: 'community' | 'verified' };
+    appMeta?: StoreAppPackageMeta;
+  },
+  installedApps: readonly LocalApp[],
+): StoreAppCatalogItem {
+  const loc = raw.localizations;
+  const displayName = loc?.['zh-CN']?.displayName ?? loc?.en?.displayName ?? raw.name;
+  const description = loc?.['zh-CN']?.description ?? loc?.en?.description ?? raw.description ?? '';
+  const verified = raw.publisher?.verification === 'verified' || raw.author?.username === 'xopcai';
+  return attachInstalledState(
+    {
+      name: raw.name,
+      displayName,
+      description,
+      ...(loc ? { localizations: loc } : {}),
+      category: raw.category ?? raw.categories?.[0] ?? undefined,
+      categories: raw.categories ?? (raw.category ? [raw.category] : []),
+      tags: raw.tags ?? [],
+      latestVersion: raw.latestVersion ?? '1.0.0',
+      downloads: raw.downloads ?? 0,
+      verified,
+      author: raw.author?.username,
+      iconUrl: raw.branding?.iconUrl,
+      source: 'store',
+      riskTier: raw.appMeta?.riskTier ?? 'local-only',
+      permissions: raw.appMeta?.permissions ?? ['theme', 'storage'],
+      collections: raw.appMeta?.collections ?? [],
+      recommendedMobilePin: Boolean(raw.appMeta?.recommendedMobilePin),
+    },
+    installedApps,
+  );
+}
+
+function matchesFilter(item: StoreAppCatalogItem, params: StoreAppListParams): boolean {
+  if (params.category?.trim()) {
+    const cat = params.category.trim().toLowerCase();
+    const cats = [item.category, ...item.categories].filter(Boolean).map((c) => c!.toLowerCase());
+    if (!cats.includes(cat)) return false;
+  }
+  if (params.q?.trim()) {
+    const q = params.q.trim().toLowerCase();
+    const hay = [
+      item.name,
+      item.displayName,
+      item.description,
+      ...Object.values(item.localizations ?? {}).flatMap((l) => [l?.displayName ?? '', l?.description ?? '']),
+      ...item.categories,
+      ...item.tags,
+      ...item.collections,
+    ].join(' ').toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
+}
+
+export async function listStoreAppCatalog(
+  config: Config,
+  installedApps: readonly LocalApp[],
+  params: StoreAppListParams = {},
+): Promise<StoreAppCatalogResponse> {
+  const page = Math.max(1, Math.floor(params.page ?? 1));
+  const pageSize = Math.max(1, Math.min(100, Math.floor(params.pageSize ?? 50)));
+  const storeBase = resolveExtensionsStoreBaseUrl(config);
+  const localItems = readLocalCatalogEntries()
+    .map((entry) => mapLocalCatalogEntryToItem(entry, installedApps))
+    .filter((item) => matchesFilter(item, params));
+
+  let storeReachable = false;
+  let source: StoreAppCatalogResponse['source'] = 'local-catalog';
+  let matching = localItems;
+  if (!process.env.XOPC_APP_STORE_LOCAL_ONLY) {
+    try {
+      // Merge the catalogs before filtering and paginating so local packages appear exactly once.
+      // The full list also provides secondary categories when talking to older Store servers.
+      const options = { q: params.q, sort: params.sort, pageSize: 50 };
+      const remote = new Map<string, StoreAppCatalogItem>();
+      let remotePage = 1;
+      let lastPage: number;
+      do {
+        const response = await listAppPackages(storeBase, { ...options, page: remotePage });
+        for (const raw of response.items ?? []) {
+          const item = mapStorePackageToItem(raw, installedApps);
+          remote.set(item.name, item);
+        }
+        lastPage = response.meta?.totalPages ?? 1;
+        remotePage++;
+      } while (remotePage <= lastPage);
+
+      const listed = [...remote.values()].filter((item) => matchesFilter(item, { category: params.category }));
+      const localOnly = localItems.filter((item) => !remote.has(item.name));
+      matching = [...listed, ...localOnly];
+      storeReachable = true;
+      source = localOnly.length ? (listed.length ? 'mixed' : 'local-catalog') : 'store';
+    } catch (err) {
+      log.warn({ err, storeBase }, 'Failed to fetch type=app catalog from xopc-store; falling back to local catalog');
+    }
+  }
+
+  const start = (page - 1) * pageSize;
+  return {
+    items: matching.slice(start, start + pageSize),
+    source,
+    storeReachable,
+    meta: {
+      page,
+      pageSize,
+      total: matching.length,
+      totalPages: Math.max(1, Math.ceil(matching.length / pageSize)),
+    },
+  };
+}
+
+export async function getStoreAppCatalogDetail(
+  config: Config,
+  installedApps: readonly LocalApp[],
+  packageName: string,
+): Promise<StoreAppDetail | null> {
+  const cleanName = packageName.trim();
+  if (!cleanName) return null;
+  const storeBase = resolveExtensionsStoreBaseUrl(config);
+
+  if (!process.env.XOPC_APP_STORE_LOCAL_ONLY) {
+    try {
+      const pkg = await fetchStoreAppPackageDetail(storeBase, cleanName);
+      const baseItem = mapStorePackageToItem(
+        {
+          id: pkg.id,
+          name: pkg.name,
+          type: pkg.type,
+          description: pkg.description,
+          localizations: pkg.localizations as SkillsStorePackageListItem['localizations'],
+          downloads: pkg.downloads,
+          author: pkg.author,
+          latestVersion: pkg.latestVersion.version,
+          updatedAt: pkg.latestVersion.publishedAt,
+          category: pkg.category,
+          categories: pkg.categories,
+          tags: pkg.tags,
+          branding: pkg.branding,
+          publisher: pkg.publisher,
+          appMeta: pkg.appMeta,
+        } as SkillsStorePackageListItem & {
+          publisher?: { verification?: 'community' | 'verified' };
+          appMeta?: StoreAppPackageMeta;
+        },
+        installedApps,
+      );
+      return {
+        ...baseItem,
+        readme: pkg.readme,
+        changelog: pkg.latestVersion.changelog,
+        publishedAt: pkg.latestVersion.publishedAt,
+        ...(pkg.latestVersion.sha256 ? { sha256: pkg.latestVersion.sha256 } : {}),
+      };
+    } catch {
+      // Fall through to local catalog lookup.
+    }
+  }
+
+  const localEntry = readLocalCatalogEntries().find((entry) => entry.name === cleanName);
+  if (!localEntry) return null;
+  const baseItem = mapLocalCatalogEntryToItem(localEntry, installedApps);
+  return {
+    ...baseItem,
+    readme: localEntry.readme,
+    changelog: null,
+  };
+}
+
+export async function downloadOrPackStoreApp(
+  config: Config,
+  packageName: string,
+  version?: string,
+): Promise<ResolvedStoreAppDownload> {
+  const cleanName = packageName.trim();
+  if (!cleanName) throw new Error('Package name is required');
+  const storeBase = resolveExtensionsStoreBaseUrl(config);
+
+  if (!process.env.XOPC_APP_STORE_LOCAL_ONLY) {
+    try {
+      const resolved = await resolveAppZipDownloadUrl(storeBase, cleanName, version);
+      const buffer = await downloadAppStoreZipBuffer(storeBase, resolved.downloadUrl, resolved.sha256);
+      const loc = resolved.pkg.localizations;
+      const displayName = loc?.['zh-CN']?.displayName ?? loc?.en?.displayName ?? resolved.pkg.name;
+      const description = loc?.['zh-CN']?.description ?? loc?.en?.description ?? resolved.pkg.description ?? '';
+      return {
+        packageName: cleanName,
+        version: resolved.version,
+        sha256: resolved.sha256 ?? '',
+        verified: resolved.verified,
+        source: 'store',
+        displayName,
+        description,
+        buffer,
+      };
+    } catch (err) {
+      // Fall back to local official catalog only if the package exists locally.
+      const localEntry = readLocalCatalogEntries().find((entry) => entry.name === cleanName);
+      if (!localEntry || (version && localEntry.manifest.version !== version)) {
+        throw err;
+      }
+      log.warn({ err, packageName: cleanName }, 'Falling back to local official catalog package');
+    }
+  }
+
+  const localEntry = readLocalCatalogEntries().find((entry) => entry.name === cleanName);
+  if (!localEntry || (version && localEntry.manifest.version !== version)) {
+    throw new Error(`App package not found in store or local catalog: ${version ? `${cleanName}@${version}` : cleanName}`);
+  }
+  const packed = packAppDirectoryToZip(localEntry.dir);
+  const loc = packed.manifest.localizations;
+  return {
+    packageName: cleanName,
+    version: packed.manifest.version,
+    sha256: packed.sha256,
+    verified: true,
+    source: 'local-catalog',
+    displayName: loc?.['zh-CN']?.displayName ?? loc?.en?.displayName ?? packed.manifest.name,
+    description: loc?.['zh-CN']?.description ?? loc?.en?.description ?? packed.manifest.description ?? '',
+    buffer: packed.buffer,
+  };
+}

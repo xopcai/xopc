@@ -1,0 +1,38 @@
+{
+  "name": "@xopcai/browser-ext",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Chrome Extension bridge for xopc browser automation \u2014 connects to xopc via WebSocket, executes commands in real Chrome via CDP.",
+  "type": "module",
+  "scripts": {
+    "icons": "node scripts/render-icons.mjs",
+    "dev": "node scripts/render-icons.mjs && vite build --watch",
+    "build": "node scripts/render-icons.mjs && vite build && node scripts/validate-build.mjs",
+    "pack": "node ../../scripts/sync-browser-ext-version.mjs && pnpm run build && node scripts/pack-zip.mjs",
+    "pack:zip": "node scripts/pack-zip.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@xopcai/composer-core": "workspace:*",
+    "@xopcai/browser-control-contract": "workspace:*",
+    "@xopcai/endpoint-tools-client": "workspace:*",
+    "@xopcai/endpoint-tools-protocol": "workspace:*",
+    "@xopcai/gateway-contract": "workspace:*",
+    "@xopcai/realtime-client": "workspace:*",
+    "@xopcai/realtime-protocol": "workspace:*",
+    "markdown-it": "^14.2.0",
+    "react": "^19.2.5",
+    "react-dom": "^19.2.5",
+    "@xopcai/markdown-math": "workspace:*",
+    "katex": "0.19.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "@types/markdown-it": "^14.1.2",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "adm-zip": "^0.6.1",
+    "typescript": "^6.0.3",
+    "vite": "^6.4.3"
+  }
+}

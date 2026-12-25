@@ -1,0 +1,70 @@
+{
+  "id": "discord",
+  "name": "Discord",
+  "description": "Full-featured Discord Gateway, streaming, components, and server tools",
+  "version": "0.2.0",
+  "kind": "channel",
+  "main": "src/index.js",
+  "channels": [
+    "discord"
+  ],
+  "engines": {
+    "xopc": ">=0.0.465"
+  },
+  "contracts": {
+    "channels": [
+      "discord"
+    ],
+    "tools": [
+      "discord_list_guilds",
+      "discord_list_channels",
+      "discord_read_messages",
+      "discord_list_threads",
+      "discord_list_pins",
+      "discord_member_info",
+      "discord_send_message",
+      "discord_manage_message",
+      "discord_manage_thread"
+    ]
+  },
+  "channelContributions": {
+    "discord": {
+      "label": "Discord",
+      "description": "Full-featured Discord channel over Gateway v10",
+      "order": 70,
+      "configPath": "channels.discord",
+      "docsPath": "/channels/discord",
+      "capabilities": {
+        "login": true,
+        "pairing": true,
+        "threads": true
+      },
+      "configSchema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "enabled": { "type": "boolean", "default": false },
+          "dmPolicy": { "type": "string", "enum": ["pairing", "allowlist", "open", "disabled"], "default": "pairing" },
+          "allowFrom": { "type": "array", "items": { "type": "string" } },
+          "groupPolicy": { "type": "string", "enum": ["allowlist", "open", "disabled"], "default": "allowlist" },
+          "groupAllowFrom": { "type": "array", "items": { "type": "string" } },
+          "botToken": { "type": "string", "title": "Bot Token", "format": "password", "pattern": "^\\S+$", "x-hidden": true },
+          "credentialIdentity": { "type": "string", "pattern": "^\\d{17,20}:\\d{17,20}$", "x-hidden": true }
+        }
+      },
+      "uiHints": {
+        "botToken": { "sensitive": true },
+        "groupAllowFrom": { "label": "Allowed channel senders" }
+      },
+      "actions": {
+        "setup.manual": { "label": "Configure Discord", "result": "form" }
+      },
+      "i18n": {
+        "zh": {
+          "description": "全功能 Discord 渠道（支持 Gateway 断点续传、流式编辑、附件语音、交互审批与服务器工具）",
+          "actions": { "setup.manual": { "label": "配置 Discord" } }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "@xopcai/coder-evals",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=26.12.1"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --configLoader native",
+    "eval": "tsx apps/cli/src/main.ts",
+    "web": "tsx apps/web/src/server.ts",
+    "smoke": "vitest run --configLoader native tests/runner.test.ts tests/xopc-adapter.test.ts tests/sandbox.test.ts",
+    "check": "pnpm run typecheck && pnpm test"
+  },
+  "devDependencies": {
+    "@agent-evals/adapter-mock": "workspace:*",
+    "@agent-evals/adapter-xopc": "workspace:*",
+    "@agent-evals/graders": "workspace:*",
+    "@agent-evals/protocol": "workspace:*",
+    "@agent-evals/runner": "workspace:*",
+    "@agent-evals/sandbox": "workspace:*",
+    "@agent-evals/storage": "workspace:*",
+    "@types/node": "^26.6.5",
+    "tsx": "^4.22.3",
+    "typescript": "^6.0.3",
+    "vitest": "4.1.5",
+    "yaml": "^2.8.0"
+  }
+}

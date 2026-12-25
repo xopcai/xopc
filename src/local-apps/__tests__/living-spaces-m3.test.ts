@@ -1,0 +1,183 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import {
+  getSqliteDatabase,
+  openXopcDatabase,
+  resetXopcDatabaseSingletonForTest,
+} from '../../storage/sqlite/index.js';
+import { SpaceBlueprintService } from '../blueprint-service.js';
+import { SpacesLayoutStore } from '../layout-store.js';
+import { SpaceRecordsStore } from '../records-store.js';
+import type { LocalApp } from '../types.js';
+
+function seedApp(tempDir: string, id: string, extensionId: string, name: string): LocalApp {
+  const workspaceRoot = join(tempDir, extensionId);
+  mkdirSync(join(workspaceRoot, 'ui'), { recursive: true });
+  writeFileSync(
+    join(workspaceRoot, 'xopc.extension.json'),
+    JSON.stringify({
+      id: extensionId,
+      name,
+      version: '1.0.0',
+      ui: {
+        main: 'ui/index.html',
+        permissions: ['theme', 'storage'],
+        collections: [
+          {
+            name: 'itinerary',
+            title: '行程清单',
+            fields: [
+              { key: 'title', type: 'string', label: '项目', required: true },
+              { key: 'amount', type: 'number', label: '花费' },
+              { key: 'done', type: 'boolean', default: false },
+            ],
+          },
+          {
+            name: 'private_notes',
+            title: '私密备忘',
+            fields: [{ key: 'body', type: 'string', required: true }],
+          },
+        ],
+        feeds: [
+          {
+            id: 'flight-watch',
+            title: '机票盯盘',
+            sourceKind: 'web_watch',
+            targetCollection: 'itinerary',
+            defaultUrl: 'https://flights.example.com/tyo?secret_token=private123',
+            defaultMode: 'inbox',
+          },
+        ],
+        recipes: [
+          {
+            id: 'analyze-trip',
+            title: '预算统计',
+            kind: 'records_analysis',
+            targetCollection: 'itinerary',
+          },
+        ],
+      },
+    }),
+    'utf8',
+  );
+  writeFileSync(
+    join(workspaceRoot, 'ui', 'index.html'),
+    '<!doctype html><html><body><main><h1>Trip</h1></main><script type="module" src="./app.js"></script></body></html>',
+    'utf8',
+  );
+  writeFileSync(join(workspaceRoot, 'ui', 'styles.css'), 'body { margin: 0; }', 'utf8');
+  writeFileSync(join(workspaceRoot, 'ui', 'app.js'), 'console.log("ready");', 'utf8');
+
+  const db = getSqliteDatabase();
+  const now = Date.now();
+  const projectId = `proj-${id}`;
+  db.prepare(`
+    INSERT INTO projects (project_id, name, slug, status, workspace_root, created_at, updated_at)
+    VALUES (?, ?, ?, 'active', ?, ?, ?)
+  `).run(projectId, name, projectId, workspaceRoot, now, now);
+  db.prepare(`
+    INSERT INTO local_apps (
+      app_id, extension_id, project_id, name, idea, status, workspace_root, preview_token,
+      draft_version, active_version, created_at, updated_at, installed_at, installation_state, enabled
+    ) VALUES (?, ?, ?, ?, 'trip idea', 'installed', ?, ?, 1, 1, ?, ?, ?, 'installed', 1)
+  `).run(id, extensionId, projectId, name, workspaceRoot, `tok-${id}`, now, now, now);
+
+  return {
+    id,
+    extensionId,
+    projectId,
+    name,
+    idea: 'trip idea',
+    status: 'installed',
+    workspaceRoot,
+    draftVersion: 1,
+    activeVersion: 1,
+    installationState: 'installed',
+    enabled: true,
+    createdAt: now,
+    updatedAt: now,
+    installedAt: now,
+  };
+}
+
+describe('Living Spaces M3: sanitized blueprint Remix and lightweight shares', () => {
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), 'xopc-living-m3-'));
+    resetXopcDatabaseSingletonForTest();
+    openXopcDatabase({ path: join(tempDir, 'xopc.db') });
+  });
+
+  afterEach(() => {
+    resetXopcDatabaseSingletonForTest();
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('exports strictly sanitized blueprints (zero user records/secrets) and blocks unsafe imports', async () => {
+    const records = new SpaceRecordsStore();
+    const layout = new SpacesLayoutStore();
+    const apps: LocalApp[] = [];
+
+    const sourceApp = seedApp(tempDir, 'app-src', 'local-trip-src', '我的东京行程');
+    apps.push(sourceApp);
+
+    // Insert real sensitive user data.
+    records.upsert(
+      sourceApp.extensionId,
+      'itinerary',
+      { data: { title: '绝密机票确认号 PNR-998877', amount: 8888, done: true } },
+      'user',
+    );
+
+    const blueprints = new SpaceBlueprintService({
+      localApps: {
+        create: ({ name }) => {
+          const nextId = `app-imp-${apps.length + 1}`;
+          const nextExt = `local-imp-${apps.length + 1}`;
+          const created = seedApp(tempDir, nextId, nextExt, name);
+          apps.push(created);
+          return created;
+        },
+        install: async () => {},
+        records,
+        layout,
+      },
+    });
+
+    const exported = blueprints.exportBlueprint(sourceApp);
+    const serialized = JSON.stringify(exported);
+    expect(serialized).not.toContain('PNR-998877');
+    expect(serialized).not.toContain('8888');
+    expect(serialized).not.toContain('secret_token=private123');
+    expect(exported.feeds).toEqual([]);
+    expect(exported.recipes).toEqual([]);
+    expect(exported.sampleRecords.itinerary).toHaveLength(1);
+
+    // Reject malicious blueprint containing inline script.
+    await expect(
+      blueprints.importBlueprint({
+        blueprint: {
+          ...exported,
+          uiFiles: [{ path: 'ui/index.html', content: '<html><body><script>alert(1)</script></body></html>' }],
+        },
+        seedSampleRecords: true,
+        autoPinDesktop: false,
+      }),
+    ).rejects.toThrow(/Inline <script>/i);
+
+    // Valid import seeds synthetic sample records.
+    const imported = await blueprints.importBlueprint({
+      blueprint: exported,
+      name: '我的大阪 Remix',
+      seedSampleRecords: true,
+      autoPinDesktop: true,
+    });
+    expect(imported.seededSampleCount).toBe(2);
+    expect(imported.registeredFeedCount).toBe(0);
+    expect(imported.registeredRecipeCount).toBe(0);
+  });
+});
