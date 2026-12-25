@@ -204,8 +204,8 @@ function groupableRead(message: AgentMessage): boolean {
 
 /**
  * Collapse older `browser` and legacy `browser_use` tool results before sending messages to the LLM.
- * - For `browser`: drops base64 screenshots from any result older than the single most recent `browser` call,
- *   and folds verbose outputs older than the recent window while keeping short return values intact.
+ * - For `browser`: masks old screenshots and folds large successful text results in fixed strides,
+ *   preserving short return values and error text.
  * - For legacy `browser_use`: keeps the most recent `keepFull` DOM observations, `keepExtracts` (default 3) reads,
  *   retains brief page text from up to six earlier distinct pages, and drops stale base64 screenshots.
  */
