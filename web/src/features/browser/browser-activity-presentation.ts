@@ -62,10 +62,81 @@ export function resolveBrowserSourceLabel(driver: BrowserActivityDriver | undefi
   return browserSourceLabels[driver ?? 'unknown'][zh ? 0 : 1];
 }
 
+const TECHNICAL_SUBDOMAIN_PREFIXES = new Set([
+  'www',
+  'm',
+  'mobile',
+  'wap',
+  'h5',
+  'kyfw',
+  'passport',
+  'login',
+  'auth',
+  'accounts',
+  'account',
+  'sso',
+  'id',
+  'web',
+]);
+
+/** Normalize a URL or hostname into a concise display site by stripping noisy technical prefixes. */
+export function formatDisplayBrowserSite(raw: string | undefined): string | undefined {
+  if (!raw?.trim()) return undefined;
+  const trimmed = raw.trim();
+  let host = trimmed;
+  try {
+    const parsed = /^https?:\/\//i.test(trimmed) ? new URL(trimmed) : new URL(`https://${trimmed}`);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      host = parsed.hostname;
+    }
+  } catch {
+    // Keep trimmed raw value when URL parsing fails.
+  }
+  const labels = host.toLowerCase().split('.').filter(Boolean);
+  while (labels.length > 2 && TECHNICAL_SUBDOMAIN_PREFIXES.has(labels[0] ?? '')) {
+    labels.shift();
+  }
+  return labels.length > 0 ? labels.join('.') : host;
+}
+
 export function resolveBrowserSite(target: BrowserPreviewStatus | undefined, fallbackSite?: string): string | undefined {
   const parsed = target?.url ? URL.parse(target.url) : null;
   const host = parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.hostname : undefined;
-  return host || fallbackSite;
+  return formatDisplayBrowserSite(host || fallbackSite);
+}
+
+export type DeterministicBrowserCardPhase = 'starting' | 'working' | 'needs_user' | 'completed' | 'stopped';
+
+/**
+ * Cap card summary status to 5 deterministic phases (starting / working / needs_user /
+ * completed / stopped) so rapid internal script actions do not cause noisy card flicker.
+ */
+export function resolveDeterministicBrowserCardState(
+  target: BrowserPreviewStatus | undefined,
+  zh: boolean,
+): { phase: DeterministicBrowserCardPhase; label: string } {
+  if (!target) {
+    return { phase: 'starting', label: zh ? '正在启动浏览器' : 'Starting browser' };
+  }
+  if (target.stopped) {
+    return { phase: 'stopped', label: zh ? '已停止' : 'Stopped' };
+  }
+  if (target.status === 'ended') {
+    return { phase: 'completed', label: zh ? '已完成' : 'Completed' };
+  }
+  if (
+    target.status === 'needs_user'
+    || target.status === 'human'
+    || target.approvalPending
+    || target.takeoverPending
+  ) {
+    return { phase: 'needs_user', label: zh ? '需要你操作' : 'Action needed' };
+  }
+  const hasUrl = Boolean(target.url && target.url !== 'about:blank');
+  if (!hasUrl && !target.actionLabel) {
+    return { phase: 'starting', label: zh ? '正在启动浏览器' : 'Starting browser' };
+  }
+  return { phase: 'working', label: zh ? '正在操作网页' : 'Operating browser' };
 }
 
 export function resolveLiveBrowserTitle(target: BrowserPreviewStatus, zh: boolean): string {
