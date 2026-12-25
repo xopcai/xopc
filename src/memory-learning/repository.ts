@@ -96,12 +96,26 @@ export function enqueueConversationLearning(config: Config, conversationId: stri
       return undefined;
     }
     const count = { n: userRows.length };
-    const due = force || count.n >= config.userContext.userModel.extraction.reviewIntervalTurns
-      || now - (last.last_at ?? now) >= idleMs;
+    const isIdle = now - (last.last_at ?? now) >= idleMs;
+    const due = force || count.n >= config.userContext.userModel.extraction.reviewIntervalTurns || isIdle;
+
+    // Recency buffer: when an active conversation triggers on turn count (before going idle),
+    // hold back the latest in-flight assistant turn so half-finished discussions are distilled
+    // only after additional turns arrive or the conversation goes idle.
+    let targetThroughSeq = last.seq;
+    if (!force && !rebuild && !isIdle && count.n >= config.userContext.userModel.extraction.reviewIntervalTurns) {
+      const assistantSeqs = db.prepare(`SELECT seq FROM transcript_entries
+        WHERE transcript_id = ? AND seq > ? AND ${learningRoleSql('assistant')} ORDER BY seq DESC LIMIT 2`)
+        .all(id, cursor.processed_seq) as Array<{ seq: number }>;
+      if (assistantSeqs.length >= 2) {
+        targetThroughSeq = assistantSeqs[1].seq;
+      }
+    }
+
     const jobId = randomUUID();
     const inserted = db.prepare(`INSERT OR IGNORE INTO memory_learning_jobs(job_id, conversation_id, transcript_id,
       through_seq, start_seq, extractor_version, policy_hash, workspace_id, state, next_attempt_at, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`).run(jobId, conversationId, id, last.seq,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`).run(jobId, conversationId, id, targetThroughSeq,
         force ? 0 : null, rebuild?.version ?? (force ? `3:rebuild:${jobId}` : `3:${cursor.processed_seq}`),
         learningPolicyHash(config), workspaceId, due ? now : (last.last_at ?? now) + idleMs, now, now);
     db.prepare(`UPDATE memory_learning_cursors SET observed_seq = MAX(observed_seq, ?), updated_at = ?
@@ -112,7 +126,24 @@ export function enqueueConversationLearning(config: Config, conversationId: stri
 
 export function claimLearningJob(now = Date.now()): LearningJob | undefined {
   return runSqliteWriteTransaction(db => {
-    db.prepare("UPDATE memory_learning_jobs SET state = 'failed', error_code = 'lease_expired', updated_at = ? WHERE state = 'running' AND attempts >= 3 AND lease_until < ?").run(now, now);
+    const expiredPoison = db.prepare(`SELECT job_id, conversation_id, transcript_id, through_seq, start_seq
+      FROM memory_learning_jobs WHERE state = 'running' AND attempts >= 3 AND lease_until < ?`).all(now) as Array<{
+        job_id: string;
+        conversation_id: string;
+        transcript_id: string;
+        through_seq: number;
+        start_seq: number | null;
+      }>;
+    if (expiredPoison.length > 0) {
+      db.prepare("UPDATE memory_learning_jobs SET state = 'failed', error_code = 'lease_expired', lease_token = NULL, lease_until = NULL, updated_at = ? WHERE state = 'running' AND attempts >= 3 AND lease_until < ?").run(now, now);
+      // Bounded skip: advance incremental cursor past repeatedly-crashing poison batches so future turns are not wedged.
+      for (const poison of expiredPoison) {
+        if (poison.start_seq == null) {
+          db.prepare(`UPDATE memory_learning_cursors SET processed_seq = MAX(processed_seq, ?), updated_at = ?
+            WHERE conversation_id = ? AND transcript_id = ?`).run(poison.through_seq, now, poison.conversation_id, poison.transcript_id);
+        }
+      }
+    }
     const row = db.prepare(`SELECT * FROM memory_learning_jobs j WHERE
       ((state IN ('queued', 'retry_wait') AND next_attempt_at <= ?) OR (state = 'running' AND lease_until < ?))
       AND NOT EXISTS (SELECT 1 FROM memory_learning_jobs other WHERE other.conversation_id = j.conversation_id
@@ -160,10 +191,19 @@ export function finishLearningJob(job: LearningJob, apply: () => void, processed
 }
 
 export function failLearningJob(job: LearningJob, errorCode: string, canceled = false): void {
-  getSqliteDatabase().prepare(`UPDATE memory_learning_jobs SET state = ?, error_code = ?, lease_token = NULL,
-    lease_until = NULL, next_attempt_at = ?, updated_at = ? WHERE job_id = ? AND lease_token = ?`)
-    .run(canceled ? 'canceled' : job.attempts >= 3 ? 'failed' : 'retry_wait', errorCode,
-      Date.now() + 30_000 * 2 ** job.attempts, Date.now(), job.job_id, job.lease_token);
+  const now = Date.now();
+  const nextState = canceled ? 'canceled' : job.attempts >= 3 ? 'failed' : 'retry_wait';
+  runSqliteWriteTransaction(db => {
+    const res = db.prepare(`UPDATE memory_learning_jobs SET state = ?, error_code = ?, lease_token = NULL,
+      lease_until = NULL, next_attempt_at = ?, updated_at = ? WHERE job_id = ? AND lease_token = ?`)
+      .run(nextState, errorCode, now + 30_000 * 2 ** job.attempts, now, job.job_id, job.lease_token);
+    // Poison-batch bounded skip: after hitting max attempts on an incremental batch, advance the
+    // cursor past `through_seq` so a single unprocessable batch cannot permanently wedge future learning.
+    if (res.changes > 0 && nextState === 'failed' && job.start_seq == null) {
+      db.prepare(`UPDATE memory_learning_cursors SET processed_seq = MAX(processed_seq, ?), updated_at = ?
+        WHERE conversation_id = ? AND transcript_id = ?`).run(job.through_seq, now, job.conversation_id, job.transcript_id);
+    }
+  });
 }
 
 export function learningStatus(config?: Config): { jobs: unknown[]; coverage: unknown[] } {

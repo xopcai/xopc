@@ -72,7 +72,7 @@ async function runPersistentLearningJobInner(job: LearningJob, getConfig: () => 
 
   const maxChars = config.userContext.knowledgeMemory.learning?.maxBatchChars ?? 30_000;
   const maxMessages = config.userContext.userModel.extraction.maxHistoryMessages;
-  const turns: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+  const turns: Array<{ role: 'user' | 'assistant'; text: string; createdAt?: number }> = [];
   let chars = 0;
   let through = startSeq;
 
@@ -98,7 +98,7 @@ async function runPersistentLearningJobInner(job: LearningJob, getConfig: () => 
     if (text.length > maxChars || /<xopc_user_context>|<xopc_task_execution>|<user-context>/.test(text)) continue;
 
     chars += text.length;
-    turns.push({ role, text });
+    turns.push({ role, text, createdAt: row.created_at });
   }
 
   if (turns.length === 0) {

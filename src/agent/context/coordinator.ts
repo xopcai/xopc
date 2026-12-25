@@ -2,7 +2,12 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
 import type { Config } from '../../config/schema.js';
 import type { KnowledgeReadPolicy } from '../../knowledge-memory/index.js';
-import { getMemoryFileStore, type Tier1RecallItem } from '../../memory-store/index.js';
+import {
+  DEFAULT_SIDECAR_FIRST_REQUEST_WAIT_MS,
+  getMemoryFileStore,
+  MemorySidecarCache,
+  type Tier1RecallItem,
+} from '../../memory-store/index.js';
 import { deepenExecutionContext, type RecallQueryPlanner } from './deep-recall.js';
 import type { SessionStore } from '../../session/store.js';
 import { assembleTaskContext } from '../../tasks/task-context-assembler.js';
@@ -11,6 +16,7 @@ import { recordExecutionContext } from './audit.js';
 import { forgottenHistoryEntries, projectUnadmittedForgottenFields } from '../../memory-learning/forgotten-history.js';
 import { stripUserMessageForDisplay } from '@xopcai/gateway-contract';
 import { extractAgentUserPlainText } from '../memory/user-message-text.js';
+import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import {
   buildExecutionContext,
   fitExecutionContextToChars,
@@ -39,22 +45,27 @@ export interface ExecutionContextCoordinatorOptions {
   };
   getWorkspaceIdForSession: (conversationId: string) => string;
   getProjectIdForSession: (conversationId: string) => string | undefined;
+  /** Max time to wait for deep-recall before continuing Turn N and caching the result for Turn N+1. */
+  sidecarFirstRequestWaitMs?: number;
 }
 
 export class ExecutionContextCoordinator {
   private readonly queriesBySession = new Map<string, string[]>();
   private readonly currentBySession = new Map<string, ExecutionContext>();
+  private readonly sidecar = new MemorySidecarCache<ExecutionContext>();
 
   constructor(private readonly options: ExecutionContextCoordinatorOptions) {}
 
   forgetSession(conversationId: string): void {
     this.currentBySession.delete(conversationId);
     this.queriesBySession.delete(conversationId);
+    this.sidecar.invalidateConversation(conversationId);
   }
 
   clear(): void {
     this.currentBySession.clear();
     this.queriesBySession.clear();
+    this.sidecar.clear();
   }
 
   getCurrent(conversationId: string): ExecutionContext | undefined {
@@ -136,11 +147,53 @@ export class ExecutionContextCoordinator {
       knowledgePolicy: access.knowledgePolicy,
     });
     if (!disableDeepRecall && this.options.getSessionStore && this.options.planRecallQueries) {
-      context = await deepenExecutionContext({ config, context, request: {
+      const priorSidecar = this.sidecar.consumeVerifiedBundle(conversationId);
+      const firstRequestWaitMs = this.options.sidecarFirstRequestWaitMs ?? DEFAULT_SIDECAR_FIRST_REQUEST_WAIT_MS;
+      const recallRequest = {
         query, agentId, workspaceId, projectId, conversationId,
         maxAssertions: Math.min(config.userContext.contextPlanning.maxAssertions, task.allocation.maxResults),
         maxKnowledge, knowledgePolicy: access.knowledgePolicy,
-      }, recent, store: this.options.getSessionStore(), planQueries: (q, history, signal) => this.options.planRecallQueries!(conversationId)(q, history, signal) });
+      };
+      const baseSnapshot: ExecutionContext = {
+        ...context,
+        assertions: [...context.assertions],
+        knowledge: [...context.knowledge],
+      };
+      const raced = await this.sidecar.raceOrBackground({
+        conversationId,
+        query,
+        firstRequestWaitMs,
+        work: () => deepenExecutionContext({
+          config,
+          context: baseSnapshot,
+          request: recallRequest,
+          recent,
+          store: this.options.getSessionStore!(),
+          planQueries: (q, history, signal) => this.options.planRecallQueries!(conversationId)(q, history, signal),
+        }),
+        shouldCache: (result) => Boolean(result.recall && result.recall.evidence.length > 0),
+      });
+      if (raced.settled) {
+        context = raced.value;
+      }
+      if (!context.recall?.evidence.length && priorSidecar?.context.recall?.evidence.length) {
+        const liveAccess = resolveUserContextSessionAccess(config, conversationId);
+        if (liveAccess.crossSessionHistory) {
+          const blocked = forgottenHistoryEntries(recallRequest, query);
+          const safeEvidence = priorSidecar.context.recall.evidence.filter(
+            (ev) => !blocked.has(`${ev.conversationId}:*`) && !blocked.has(`${ev.conversationId}:${ev.entryId}`),
+          );
+          if (safeEvidence.length > 0) {
+            context = {
+              ...context,
+              recall: {
+                ...priorSidecar.context.recall,
+                evidence: safeEvidence,
+              },
+            };
+          }
+        }
+      }
     }
     this.currentBySession.set(conversationId, context);
 
