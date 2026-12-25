@@ -91,8 +91,10 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
     return () => { cancelled = true; };
   }, [api, identity, scope, tab.id, tab.initialUrl]);
 
+  const isManagedTabEarly = Boolean(managedState || tab.id.startsWith('managed-browser:'));
+
   useEffect(() => {
-    if (!active || !api?.availability) return;
+    if (!active || isManagedTabEarly || !api?.availability) return;
     let cancelled = false;
     const refresh = () => {
       if (document.hidden) return;
@@ -109,9 +111,16 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
       }).catch(() => {});
     };
     refresh();
-    const timer = window.setInterval(refresh, 5_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [active, api]);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('gateway-realtime-connected', refresh);
+    const timer = window.setInterval(refresh, 15_000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('gateway-realtime-connected', refresh);
+      window.clearInterval(timer);
+    };
+  }, [active, api, isManagedTabEarly]);
 
   useEffect(() => { if (!editing && state?.url) setAddress(state.url); }, [editing, state?.url]);
   useBrowserLayout(

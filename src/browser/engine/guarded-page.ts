@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, resolve } from 'node:path';
-import type { BrowserContext, FrameLocator, Locator, Page, Route } from 'playwright-core';
+import type { BrowserContext, FrameLocator, Locator, Page, Response, Route } from 'playwright-core';
 import { redactBrowserUrl, type ManagedBrowserTabSummary } from '@xopcai/browser-control-contract';
 
 import type { Config } from '../../config/schema.js';
@@ -25,6 +25,8 @@ import type { PlaywrightLiveHandle } from './playwright-live-handle.js';
 import type { BrowserRpcRequest, BrowserRpcResponse, LocatorStep, SerializedRegExp } from './sandbox-prelude.js';
 
 const MAX_NETWORK_LOG = 100;
+const MAX_BUFFERED_RESPONSE_REFS = 40;
+const MAX_NETWORK_BODY_BYTES = 256 * 1024;
 const MAX_SNAPSHOT_CHARS = 24_000;
 const MAX_EVAL_RESULT_CHARS = 32_000;
 const CONSEQUENTIAL_TEXT_RE = /\b(submit|confirm|send|publish|post|delete|remove|destroy|purchase|buy|pay|checkout|order|transfer|wire|place order|sign out|revoke|approve|reject|merge|deploy)\b|提交|确认|发送|发布|删除|移除|购买|支付|下单|结算|转账|撤销|批准|审批|合并|部署/i;
@@ -39,6 +41,12 @@ export interface GuardedNetworkEntry {
   bodyPreview?: string;
   failed?: boolean;
   timestamp: number;
+}
+
+interface InternalNetworkEntry extends GuardedNetworkEntry {
+  rawResponse?: Response;
+  rawContentType?: string;
+  bodyHydrated?: boolean;
 }
 
 export interface BrowserTakeoverRequest {
@@ -158,7 +166,8 @@ export class GuardedPageController {
   private readonly pages = new Map<string, Page>();
   private readonly pageIds = new WeakMap<Page, string>();
   private nextTabCounter = 1;
-  private readonly networkLog: GuardedNetworkEntry[] = [];
+  private readonly networkLog: InternalNetworkEntry[] = [];
+  private bufferedResponseRefs = 0;
   private routeInstalled = false;
   private closed = false;
   private activeOrigin: string | undefined;
@@ -494,10 +503,37 @@ export class GuardedPageController {
         const filtered = urlIncludes
           ? this.networkLog.filter((item) => item.url.includes(urlIncludes))
           : this.networkLog;
-        const sliced = filtered.slice(-limit).map((item) => (
-          includeBody ? item : { ...item, bodyPreview: undefined }
-        ));
-        return this.ok(sliced);
+        const sliced = filtered.slice(-limit);
+        if (includeBody && !this.protectedState.isActive(this.safePageUrl())) {
+          await Promise.all(sliced.map(async (item) => {
+            if (item.bodyHydrated || !item.rawResponse) return;
+            const res = item.rawResponse;
+            const rawCt = item.rawContentType ?? item.contentType ?? '';
+            item.rawResponse = undefined;
+            item.rawContentType = undefined;
+            item.bodyHydrated = true;
+            this.bufferedResponseRefs = Math.max(0, this.bufferedResponseRefs - 1);
+            try {
+              const body = await res.text();
+              if (body && body.length <= MAX_NETWORK_BODY_BYTES && !this.protectedState.isActive(this.safePageUrl())) {
+                item.bodyPreview = redactSensitiveNetworkPayload(body, rawCt);
+              }
+            } catch {
+              // Ignore unreadable or already-evicted response bodies.
+            }
+          }));
+        }
+        const out: GuardedNetworkEntry[] = sliced.map((item) => ({
+          url: item.url,
+          method: item.method,
+          ...(item.status !== undefined ? { status: item.status } : {}),
+          resourceType: item.resourceType,
+          ...(item.contentType ? { contentType: item.contentType } : {}),
+          ...(includeBody && item.bodyPreview !== undefined ? { bodyPreview: item.bodyPreview } : {}),
+          ...(item.failed !== undefined ? { failed: item.failed } : {}),
+          timestamp: item.timestamp,
+        }));
+        return this.ok(out);
       }
 
       case 'mouse.click': {
@@ -948,7 +984,27 @@ export class GuardedPageController {
   }
 
   private async guardLocatorInteraction(locator: Locator, label: string, ripple: boolean): Promise<void> {
-    const box = await locator.boundingBox().catch(() => null);
+    // Combine element metadata + viewport bounding box into a single browser evaluation
+    // instead of sequential `boundingBox()` + `evaluate()` CDP roundtrips.
+    const meta = await locator.evaluate((el: unknown) => {
+      const htmlEl = el as {
+        innerText?: string;
+        tagName?: string;
+        getAttribute?: (name: string) => string | null;
+        getBoundingClientRect?: () => { x: number; y: number; width: number; height: number };
+      };
+      const text = (htmlEl.innerText || htmlEl.getAttribute?.('aria-label') || htmlEl.getAttribute?.('value') || '').trim().slice(0, 120);
+      const tag = (htmlEl.tagName || '').toLowerCase();
+      const type = (htmlEl.getAttribute?.('type') || '').toLowerCase();
+      const role = (htmlEl.getAttribute?.('role') || '').toLowerCase();
+      const rect = htmlEl.getBoundingClientRect?.();
+      const box = rect && rect.width > 0 && rect.height > 0
+        ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+        : null;
+      return { text, tag, type, role, box };
+    }).catch(() => ({ text: '', tag: '', type: '', role: '', box: null as { x: number; y: number; width: number; height: number } | null }));
+
+    const box = meta.box;
     const vp = this.options.liveHandle.getViewport();
     if (box) {
       this.options.liveHandle.emitOverlay({
@@ -960,19 +1016,6 @@ export class GuardedPageController {
         ripple,
       });
     }
-
-    const meta = await locator.evaluate((el: unknown) => {
-      const htmlEl = el as {
-        innerText?: string;
-        tagName?: string;
-        getAttribute?: (name: string) => string | null;
-      };
-      const text = (htmlEl.innerText || htmlEl.getAttribute?.('aria-label') || htmlEl.getAttribute?.('value') || '').trim().slice(0, 120);
-      const tag = (htmlEl.tagName || '').toLowerCase();
-      const type = (htmlEl.getAttribute?.('type') || '').toLowerCase();
-      const role = (htmlEl.getAttribute?.('role') || '').toLowerCase();
-      return { text, tag, type, role };
-    }).catch(() => ({ text: '', tag: '', type: '', role: '' }));
 
     if (PAYMENT_TEXT_RE.test(meta.text)) {
       const reason = `Payment or purchase confirmation ("${meta.text}") requires manual user action.`;
@@ -1194,6 +1237,15 @@ export class GuardedPageController {
   }
 
   private async emitOverlayForLocator(locator: Locator, label: string, ripple: boolean): Promise<void> {
+    if (!this.options.liveHandle.hasActiveOverlayConsumer()) {
+      this.options.liveHandle.emitOverlay({
+        phase: 'acting',
+        label,
+        targetRect: null,
+        ripple,
+      });
+      return;
+    }
     const box = await locator.boundingBox().catch(() => null);
     if (!box) return;
     this.options.liveHandle.emitOverlay({
@@ -1256,9 +1308,14 @@ export class GuardedPageController {
       const req = res.request();
       const rawUrl = res.url();
       const method = req.method();
-      const contentType = res.headers()['content-type'] ?? '';
+      const headers = res.headers();
+      const contentType = headers['content-type'] ?? '';
       this.writeGuard.onHttpRequest(method, rawUrl);
-      const entry: GuardedNetworkEntry = {
+      const contentLength = Number(headers['content-length'] ?? '0');
+      const canLazyBuffer = !this.protectedState.isActive(this.safePageUrl())
+        && isBufferableNetworkResponse(rawUrl, contentType)
+        && (!Number.isFinite(contentLength) || contentLength <= MAX_NETWORK_BODY_BYTES);
+      const entry: InternalNetworkEntry = {
         url: redactBrowserUrl(rawUrl),
         method,
         status: res.status(),
@@ -1266,18 +1323,12 @@ export class GuardedPageController {
         ...(contentType ? { contentType: contentType.split(';')[0]?.trim() } : {}),
         failed: res.status() >= 400,
         timestamp: Date.now(),
+        ...(canLazyBuffer ? { rawResponse: res, rawContentType: contentType } : { bodyHydrated: true }),
       };
-      this.pushNetwork(entry);
-      // Buffer and deeply redact JSON/text response bodies when NOT in Protected State.
-      if (!this.protectedState.isActive(this.safePageUrl()) && isBufferableNetworkResponse(rawUrl, contentType)) {
-        void res.text().then((body) => {
-          if (body && body.length <= 256 * 1024 && !this.protectedState.isActive(this.safePageUrl())) {
-            entry.bodyPreview = redactSensitiveNetworkPayload(body, contentType);
-          }
-        }).catch(() => {
-          // Ignore unreadable or already-disposed response bodies.
-        });
+      if (canLazyBuffer) {
+        this.bufferedResponseRefs += 1;
       }
+      this.pushNetwork(entry);
     });
     page.on('requestfailed', (req) => {
       this.pushNetwork({
@@ -1294,10 +1345,28 @@ export class GuardedPageController {
     return id;
   }
 
-  private pushNetwork(entry: GuardedNetworkEntry): void {
+  private pushNetwork(entry: InternalNetworkEntry): void {
     this.networkLog.push(entry);
     if (this.networkLog.length > MAX_NETWORK_LOG) {
-      this.networkLog.splice(0, this.networkLog.length - MAX_NETWORK_LOG);
+      const evicted = this.networkLog.splice(0, this.networkLog.length - MAX_NETWORK_LOG);
+      for (const item of evicted) {
+        if (item.rawResponse) {
+          item.rawResponse = undefined;
+          item.rawContentType = undefined;
+          this.bufferedResponseRefs = Math.max(0, this.bufferedResponseRefs - 1);
+        }
+      }
+    }
+    if (this.bufferedResponseRefs > MAX_BUFFERED_RESPONSE_REFS) {
+      for (const item of this.networkLog) {
+        if (this.bufferedResponseRefs <= MAX_BUFFERED_RESPONSE_REFS) break;
+        if (item.rawResponse) {
+          item.rawResponse = undefined;
+          item.rawContentType = undefined;
+          item.bodyHydrated = true;
+          this.bufferedResponseRefs -= 1;
+        }
+      }
     }
   }
 

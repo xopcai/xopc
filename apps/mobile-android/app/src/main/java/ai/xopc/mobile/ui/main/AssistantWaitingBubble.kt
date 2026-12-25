@@ -8,6 +8,7 @@ import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
@@ -27,6 +28,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -201,6 +205,19 @@ internal fun LiveExecutionStatusBar(
     animationSpec = if (motionAllowed) XopcMotionTokens.composerSpring() else snap(),
     label = "live-status-chevron",
   )
+  val statusInteraction = remember { MutableInteractionSource() }
+  val statusPressed by statusInteraction.collectIsPressedAsState()
+  val statusHovered by statusInteraction.collectIsHoveredAsState()
+  val statusHighlightColor by animateColorAsState(
+    targetValue = when {
+      !canExpandDetails -> Color.Transparent
+      statusPressed -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+      statusHovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)
+      else -> Color.Transparent
+    },
+    animationSpec = tween(xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed)),
+    label = "live-status-highlight",
+  )
 
   Column(
     modifier = modifier
@@ -214,18 +231,22 @@ internal fun LiveExecutionStatusBar(
       verticalAlignment = Alignment.CenterVertically,
       modifier = Modifier
         .fillMaxWidth()
-        .heightIn(min = 28.dp),
+        .heightIn(min = 30.dp),
     ) {
       Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
           .weight(1f)
-          .heightIn(min = 28.dp)
-          .clip(themedCorners(10))
+          .heightIn(min = 30.dp)
+          .clip(CircleShape)
+          .background(statusHighlightColor)
           .then(
             if (canExpandDetails) {
-              Modifier.clickable {
+              Modifier.clickable(
+                interactionSource = statusInteraction,
+                indication = null,
+              ) {
                 XopcHaptics.selection(view)
                 detailsExpanded = !detailsExpanded
               }
@@ -233,6 +254,7 @@ internal fun LiveExecutionStatusBar(
               Modifier
             },
           )
+          .padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
           .semantics(mergeDescendants = true) { contentDescription = displayedText },
       ) {
         if (isAssistantChat) {
@@ -325,7 +347,7 @@ internal fun LiveExecutionStatusBar(
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(start = 32.dp)
+          .padding(start = 36.dp)
           .clip(themedCorners(12))
           .background(MaterialTheme.colorScheme.surfaceContainerLow)
           .padding(horizontal = 12.dp, vertical = 9.dp)

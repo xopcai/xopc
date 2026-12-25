@@ -44,6 +44,11 @@ beforeAll(async () => {
       </body></html>`);
       return;
     }
+    if (url === '/api/probe') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ fareCode: 'G101', accessToken: 'secret_tok_999' }));
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end('<!doctype html><html><head><title>Home</title></head><body><main>Hello</main></body></html>');
   });
@@ -391,4 +396,34 @@ describe('BrowserCodeEngine (QuickJS-WASM + Guarded Playwright)', () => {
       await crossDomainSess.cleanup();
     }
   }, 30_000);
+
+  it('lazily buffers and redacts JSON response bodies on demand in page.networkLog()', async () => {
+    const sess = await createTestSession();
+    try {
+      const r = await sess.engine.run(sess.controller, {
+        code: `
+          await page.goto(${JSON.stringify(`${baseUrl}/login`)});
+          await page.evaluate(async () => {
+            await fetch('/api/probe');
+          });
+          const withoutBody = await page.networkLog({ urlIncludes: '/api/probe', includeBody: false });
+          const withBody = await page.networkLog({ urlIncludes: '/api/probe', includeBody: true });
+          return { withoutBody, withBody };
+        `,
+      });
+      if (!r.ok) throw new Error(r.text);
+      const val = r.value as {
+        withoutBody: Array<{ url: string; bodyPreview?: string }>;
+        withBody: Array<{ url: string; bodyPreview?: string }>;
+      };
+      expect(val.withoutBody.length).toBeGreaterThan(0);
+      expect(val.withoutBody[0]?.bodyPreview).toBeUndefined();
+      expect(val.withBody.length).toBeGreaterThan(0);
+      expect(val.withBody[0]?.bodyPreview).toContain('G101');
+      expect(val.withBody[0]?.bodyPreview).not.toContain('secret_tok_999');
+      expect(val.withBody[0]?.bodyPreview).toContain('[REDACTED]');
+    } finally {
+      await sess.cleanup();
+    }
+  }, 20_000);
 });

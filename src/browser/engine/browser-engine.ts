@@ -40,6 +40,8 @@ export interface BrowserScriptOutcome {
   text: string;
   images: Array<{ data: string; mimeType: string }>;
   factsHeader: string;
+  url?: string;
+  title?: string;
   takeover?: BrowserTakeoverRequest;
   error?: { code: string; message: string };
   requestedClose?: boolean;
@@ -104,7 +106,7 @@ export class BrowserCodeEngine {
       });
 
       const { interrupt, requestedClose } = controller.endScriptExecution();
-      const factsHeader = await buildFactsHeader(controller, options.driverLabel);
+      const { header: factsHeader, url: finalUrl, title: finalTitle } = await buildFactsHeader(controller, options.driverLabel);
 
       const allImages = [...capturedImages, ...extractImages(result.output)];
 
@@ -114,6 +116,8 @@ export class BrowserCodeEngine {
           text: `${factsHeader}\n${interrupt.message}`,
           images: allImages,
           factsHeader,
+          url: finalUrl,
+          title: finalTitle,
           takeover: interrupt.takeover,
           error: { code: interrupt.code, message: interrupt.message },
           requestedClose,
@@ -129,6 +133,8 @@ export class BrowserCodeEngine {
           text,
           images: allImages,
           factsHeader,
+          url: finalUrl,
+          title: finalTitle,
           requestedClose,
         };
       }
@@ -151,12 +157,14 @@ export class BrowserCodeEngine {
         text,
         images: allImages,
         factsHeader,
+        url: finalUrl,
+        title: finalTitle,
         error: { code, message: errMsg },
         requestedClose,
       };
     } catch (err) {
       const { interrupt, requestedClose } = controller.endScriptExecution();
-      const factsHeader = await buildFactsHeader(controller, options.driverLabel);
+      const { header: factsHeader, url: finalUrl, title: finalTitle } = await buildFactsHeader(controller, options.driverLabel);
       const activeInterrupt = interrupt ?? (err instanceof GuardedBrowserInterrupt ? err : undefined);
       if (activeInterrupt) {
         return {
@@ -164,6 +172,8 @@ export class BrowserCodeEngine {
           text: `${factsHeader}\n${activeInterrupt.message}`,
           images: [],
           factsHeader,
+          url: finalUrl,
+          title: finalTitle,
           takeover: activeInterrupt.takeover,
           error: { code: activeInterrupt.code, message: activeInterrupt.message },
           requestedClose,
@@ -175,6 +185,8 @@ export class BrowserCodeEngine {
         text: `${factsHeader}\nError (SANDBOX_ERROR): ${message}`,
         images: [],
         factsHeader,
+        url: finalUrl,
+        title: finalTitle,
         error: { code: 'SANDBOX_ERROR', message },
         requestedClose,
       };
@@ -202,12 +214,20 @@ export class BrowserCodeEngine {
   }
 }
 
-async function buildFactsHeader(controller: GuardedPageController, driverLabel?: string): Promise<string> {
-  const url = redactBrowserUrl(controller.safePageUrl());
+async function buildFactsHeader(
+  controller: GuardedPageController,
+  driverLabel?: string,
+): Promise<{ header: string; url: string; title: string }> {
+  const rawUrl = controller.safePageUrl();
+  const url = redactBrowserUrl(rawUrl);
   const title = await controller.safePageTitle();
   const tabs = controller.getTabsSummary();
   const driverPart = driverLabel ? ` | Driver: ${driverLabel}` : '';
-  return `[Browser${driverPart} | Tabs: ${tabs.length} | URL: ${url}${title ? ` | Title: ${title}` : ''}]`;
+  return {
+    header: `[Browser${driverPart} | Tabs: ${tabs.length} | URL: ${url}${title ? ` | Title: ${title}` : ''}]`,
+    url: rawUrl,
+    title,
+  };
 }
 
 function extractImages(output: CodemodeOutputItem[]): Array<{ data: string; mimeType: string }> {

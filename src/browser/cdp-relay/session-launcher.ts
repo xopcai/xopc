@@ -13,6 +13,7 @@ import {
 
 import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
+import { resolveGatewayHttpProxySettings } from '../../infra/http-proxy-env.js';
 import { writeTextAtomic } from '../../infra/write-file-atomic.js';
 import { createLogger } from '../../utils/logger.js';
 import { resolveBrowserProfilePath, useBrowserProfile } from '../profile-storage.js';
@@ -77,6 +78,7 @@ export interface LaunchUnifiedSessionOptions {
   };
   chromeEndpointId?: string;
   desktopFillSecret?: string;
+  navigationOrigin?: string;
 }
 
 export function findDesktopManagedBrowserEndpoint(endpointTools?: EndpointToolRuntime): string | undefined {
@@ -200,6 +202,10 @@ export async function launchUnifiedPlaywrightSession(
       op: 'createSession',
       sessionId,
       conversationId,
+      policy: {
+        allowedPrivateHosts: config.security.allowedPrivateHosts,
+        ...(options.navigationOrigin ? { navigationOrigin: options.navigationOrigin } : {}),
+      },
     });
     let browser: Browser | undefined;
     try {
@@ -291,11 +297,19 @@ export async function launchUnifiedPlaywrightSession(
   const profilePath = resolveBrowserProfilePath(config);
   const storageStatePath = loadReadableStorageStatePath(profilePath);
   const releaseProfile = profilePath ? useBrowserProfile(profilePath) : undefined;
+  const proxySettings = resolveGatewayHttpProxySettings();
+  const proxyServer = proxySettings ? (proxySettings.httpsProxy || proxySettings.httpProxy) : undefined;
   let browser: Browser | undefined;
   let context: BrowserContext | undefined;
   try {
     browser = await chromium.launch({
       headless,
+      args: [
+        '--disable-background-timer-throttling',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
+      ],
+      ...(proxyServer ? { proxy: { server: proxyServer, ...(proxySettings?.noProxy ? { bypass: proxySettings.noProxy } : {}) } } : {}),
       ...(executablePath ? { executablePath } : {}),
     });
     context = await browser.newContext({

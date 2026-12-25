@@ -6,34 +6,67 @@ on:
     branches: [main, master]
     paths:
       - "apps/mobile-ios/**"
-      - "scripts/apps/mobile-native/**"
+      - "scripts/apps/mobile-native/native-ci-scope.mjs"
+      - "scripts/apps/mobile-native/native-ci-scope.test.mjs"
       - "native/xopc-link/**"
       - "package.json"
+      - "web/package.json"
+      - "patches/**"
       - "packages/markdown-math/**"
       - "packages/chart-spec/**"
       - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".pnpmfile.cjs"
       - ".github/workflows/mobile-ios-ci.yml"
   pull_request:
     branches: [main, master]
     paths:
       - "apps/mobile-ios/**"
-      - "scripts/apps/mobile-native/**"
+      - "scripts/apps/mobile-native/native-ci-scope.mjs"
+      - "scripts/apps/mobile-native/native-ci-scope.test.mjs"
       - "native/xopc-link/**"
       - "package.json"
+      - "web/package.json"
+      - "patches/**"
       - "packages/markdown-math/**"
       - "packages/chart-spec/**"
       - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".pnpmfile.cjs"
       - ".github/workflows/mobile-ios-ci.yml"
 
 permissions:
   contents: read
 
-concurrency:
-  group: mobile-ios-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 jobs:
+  scope:
+    name: Check iOS build inputs
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.scope.outputs.native }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Test native CI scope detection
+        run: node --test scripts/apps/mobile-native/native-ci-scope.test.mjs
+      - name: Compare iOS inputs
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          native="$(node scripts/apps/mobile-native/native-ci-scope.mjs ios "$BASE_SHA" "$GITHUB_SHA")"
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+
   quality:
+    needs: scope
+    # A manual run or unavailable comparison requests the native checks.
+    if: ${{ !cancelled() && needs.scope.outputs.native != 'false' }}
+    concurrency:
+      group: mobile-ios-ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -54,12 +87,14 @@ jobs:
       - name: Install Rust toolchain for iOS
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+          targets: ${{ github.event_name == 'workflow_dispatch' && 'aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios' || 'aarch64-apple-ios-sim' }}
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/xopc-link
       - name: Generate local math resources and Xcode project
+        env:
+          XOPC_IOS_SIMULATOR_ONLY: ${{ github.event_name == 'workflow_dispatch' && '0' || '1' }}
         run: pnpm install --frozen-lockfile && pnpm run mobile:ios:generate
       - name: Verify generated project is committed
         run: git diff --exit-code -- apps/mobile-ios/XopcMobile.xcodeproj/project.pbxproj
