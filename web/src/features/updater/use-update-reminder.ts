@@ -33,6 +33,7 @@ function readDismissed(): Dismissed {
 export type UpdateReminderView =
   | { kind: 'none' }
   | { kind: 'electron-ready'; version: string }
+  | { kind: 'electron-installing'; version: string }
   | { kind: 'electron-downloading'; percent: number }
   | { kind: 'electron-error'; message: string }
   | { kind: 'npm-restarting'; version: string }
@@ -151,6 +152,9 @@ export function useUpdateReminder() {
   }, []);
 
   const show: UpdateReminderView = useMemo(() => {
+    if (isElectron && electron?.state === 'installing') {
+      return { kind: 'electron-installing', version: electron.version ?? '' };
+    }
     if (isElectron && electron?.state === 'downloaded' && electron.version) {
       if (dismissed.electronReady === electron.version) {
         return { kind: 'none' };

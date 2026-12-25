@@ -289,6 +289,9 @@ export function useUpdateStatus(): UpdateStatus & {
 
   const electronQuitAndInstall = useCallback(() => {
     if (isElectronEnv) {
+      setElectron((prev) =>
+        prev?.state === 'downloaded' ? { state: 'installing', version: prev.version } : prev,
+      );
       void window.electronAPI?.updater?.quitAndInstall();
     }
   }, []);

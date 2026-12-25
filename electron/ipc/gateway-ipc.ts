@@ -23,6 +23,7 @@ import {
   getGatewayConnection,
   getGatewayCredential,
   isCliBundlePresent,
+  isEmbeddedGatewayRegistered,
   registerEmbeddedGatewayRuntime,
   registerGatewayConnection,
    resolveCliEntry,
@@ -588,7 +589,9 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
       unsubscribeDesktopPower?.();
       unsubscribeDesktopPower = null;
       await Promise.allSettled([
-        desktopPowerBridge.detach({ notifyDisconnect: true }),
+        // Only notify an external local Gateway; when quitting an owned embedded Gateway we are
+        // stopping that exact process in parallel so a DELETE request would only race/timeout.
+        desktopPowerBridge.detach({ notifyDisconnect: !isEmbeddedGatewayRegistered() }),
         desktopEndpointHost?.close(),
       ]);
     },

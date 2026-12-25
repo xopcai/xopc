@@ -27,6 +27,7 @@ export type UpdateStatus =
       total: number;
     }
   | { state: 'downloaded'; version: string }
+  | { state: 'installing'; version: string }
   | { state: 'error'; message: string };
 
 let currentStatus: UpdateStatus = { state: 'idle' };
@@ -36,6 +37,8 @@ let mainWindowRef: BrowserWindow | null = null;
 let lastCheckWasManual = false;
 let automaticUpdates = true;
 let initialized = false;
+let quitAndInstallInProgress = false;
+let prepareBeforeQuitAndInstallRef: (() => Promise<void>) | null = null;
 
 /**
  * True after `update-downloaded` until process exit. Further `checkForUpdates` calls are skipped to avoid
@@ -53,7 +56,13 @@ const DEFAULT_UPDATE_FEED_BASE = 'https://xopc.ai/api/download';
 /**
  * Initialize the auto-updater. Must be called after app.whenReady() and only in packaged builds.
  */
-export function initAutoUpdater(mainWindow: BrowserWindow, options: { automaticUpdates?: boolean } = {}): void {
+export function initAutoUpdater(
+  mainWindow: BrowserWindow,
+  options: {
+    automaticUpdates?: boolean;
+    prepareBeforeQuitAndInstall?: () => Promise<void>;
+  } = {},
+): void {
   if (!app.isPackaged) {
     log.info('Auto-updater disabled: app is not packaged');
     return;
@@ -61,7 +70,9 @@ export function initAutoUpdater(mainWindow: BrowserWindow, options: { automaticU
 
   mainWindowRef = mainWindow;
   initialized = true;
+  quitAndInstallInProgress = false;
   automaticUpdates = options.automaticUpdates ?? true;
+  prepareBeforeQuitAndInstallRef = options.prepareBeforeQuitAndInstall ?? null;
   if (process.platform === 'win32') {
     (autoUpdater as NsisUpdater).verifyUpdateCodeSignature = verifyWindowsUpdateSignature;
     try {
@@ -206,6 +217,7 @@ export function initAutoUpdater(mainWindow: BrowserWindow, options: { automaticU
   autoUpdater.on('error', (err: Error) => {
     updateDownloadedPendingInstall = false;
     pendingMacVersion = null;
+    quitAndInstallInProgress = false;
     log.error({ err }, `Auto-updater error: ${err.message}`);
     // Keep failures visible until a recheck, including duplicate native error events.
     setStatus({ state: 'error', message: err.message });
@@ -260,14 +272,44 @@ export function checkForUpdates(manual = false): void {
 }
 
 export function quitAndInstall(): void {
+  if (quitAndInstallInProgress) {
+    log.debug('quitAndInstall already in progress; ignoring duplicate call');
+    return;
+  }
   if (!updateDownloadedPendingInstall || currentStatus.state !== 'downloaded') {
     log.warn({ state: currentStatus.state }, 'quitAndInstall called but no update is ready to install');
     return;
   }
-  log.info('Quitting and installing update...');
+  quitAndInstallInProgress = true;
+  const targetVersion = currentStatus.version;
+  setStatus({ state: 'installing', version: targetVersion });
+  log.info({ version: targetVersion }, 'Quitting and installing update...');
   markNextGatewayStopAsRestart('update');
   bypassNextAppQuitConfirmation();
-  autoUpdater.quitAndInstall(false, true);
+
+  const finishInstall = () => {
+    autoUpdater.quitAndInstall(false, true);
+  };
+
+  const prepare = prepareBeforeQuitAndInstallRef;
+  if (!prepare) {
+    finishInstall();
+    return;
+  }
+
+  let prepared: Promise<void>;
+  try {
+    prepared = Promise.resolve(prepare());
+  } catch (err) {
+    prepared = Promise.reject(err);
+  }
+  void prepared
+    .catch((err) => {
+      log.warn({ err }, 'Pre-update quit cleanup failed; continuing quitAndInstall');
+    })
+    .finally(() => {
+      finishInstall();
+    });
 }
 
 export function stopAutoUpdater(): void {
@@ -278,6 +320,7 @@ export function stopAutoUpdater(): void {
     checkTimer = null;
   }
   mainWindowRef = null;
+  prepareBeforeQuitAndInstallRef = null;
 }
 
 function setStatus(status: UpdateStatus): void {

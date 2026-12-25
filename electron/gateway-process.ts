@@ -899,9 +899,19 @@ async function stopOwnedGatewayProcessAndWait(
     // Request in-band graceful shutdown first so Windows (which lacks SIGTERM) and Unix
     // both flush checkpoints and write restart sentinels before process termination.
     const gracefulRequested = await requestGracefulEmbeddedShutdown(mode, reason);
-    if (gracefulRequested && await waitForChildExit(child, Math.min(timeoutMs, 4500))) {
-      if (gatewayChild === child) gatewayChild = null;
-      embeddedGatewayLaunchSecret = undefined;
+    if (gracefulRequested) {
+      if (await waitForChildExit(child, Math.min(timeoutMs, 3_000))) {
+        if (gatewayChild === child) gatewayChild = null;
+        embeddedGatewayLaunchSecret = undefined;
+        return;
+      }
+      // Graceful shutdown was already initiated in-band; escalate directly to force kill
+      // instead of sending a redundant SIGTERM and waiting another full timeout cycle.
+      forceKillOwnedGatewayProcess(child);
+      if (!await waitForChildExit(child, Math.min(timeoutMs, 2_000))) {
+        if (!gatewayChild) gatewayChild = child;
+        throw new Error('Gateway process did not exit after forced shutdown');
+      }
       return;
     }
     signalOwnedGatewayProcess();
@@ -912,6 +922,31 @@ async function stopOwnedGatewayProcessAndWait(
     await gatewayStopPromise;
   } finally {
     gatewayStopPromise = undefined;
+  }
+}
+
+function forceKillOwnedGatewayProcess(child: ChildProcess): void {
+  if (gatewayChild === child) gatewayChild = null;
+  embeddedGatewayLaunchSecret = undefined;
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    if (process.platform === 'win32') {
+      try {
+        const killed = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+          windowsHide: true,
+          timeout: 5000,
+          encoding: 'utf8',
+          stdio: 'ignore',
+        });
+        if (killed.error || killed.status !== 0) throw killed.error ?? new Error(`taskkill exited ${killed.status}`);
+      } catch {
+        child.kill();
+      }
+    } else {
+      child.kill('SIGKILL');
+    }
+  } catch {
+    /* ignore */
   }
 }
 

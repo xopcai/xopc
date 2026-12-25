@@ -193,7 +193,7 @@ export function AboutDialog({
                     }}
                     disabled={
                       (isElectron &&
-                        ['checking', 'available', 'downloading', 'downloaded'].includes(electron?.state ?? '')) ||
+                        ['checking', 'available', 'downloading', 'downloaded', 'installing'].includes(electron?.state ?? '')) ||
                       (!isElectron && (npmCheckBusy || npmUpdateRunning))
                     }
                   >

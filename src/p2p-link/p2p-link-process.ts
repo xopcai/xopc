@@ -231,7 +231,7 @@ export async function spawnP2pLinkDaemon(
 
   const commandTimeoutMs = Math.max(50, opts.commandTimeoutMs ?? 5_000);
 
-  const sendCommand = (cmd: DaemonAdminCommand): Promise<DaemonEvent> => {
+  const sendCommand = (cmd: DaemonAdminCommand, timeoutMs = commandTimeoutMs): Promise<DaemonEvent> => {
     if (closed || !child.stdin?.writable) {
       return Promise.reject(new Error('xopc-link-daemon is not running'));
     }
@@ -240,7 +240,8 @@ export async function spawnP2pLinkDaemon(
       const timer = setTimeout(() => {
         pendingReplies.delete(id);
         reject(new Error(`xopc-link-daemon command timed out: ${cmd.cmd}`));
-      }, commandTimeoutMs);
+      }, timeoutMs);
+      timer.unref?.();
       pendingReplies.set(id, { resolve, reject, timer });
       try {
         child.stdin!.write(`${JSON.stringify({ id, ...cmd })}\n`);
@@ -255,16 +256,22 @@ export async function spawnP2pLinkDaemon(
   const stop = async (): Promise<void> => {
     if (closed) return;
     try {
-      await sendCommand({ cmd: 'shutdown' });
+      await sendCommand({ cmd: 'shutdown' }, Math.min(commandTimeoutMs, 500));
     } catch {
       /* fall through to signal termination */
+    }
+    try {
+      child.stdin?.end();
+    } catch {
+      /* ignore */
     }
     if (closed) return;
     await new Promise<void>((resolve) => {
       const killTimer = setTimeout(() => {
         if (!closed) child.kill('SIGKILL');
         resolve();
-      }, 3_000);
+      }, 1_000);
+      killTimer.unref?.();
       child.once('exit', () => {
         clearTimeout(killTimer);
         resolve();

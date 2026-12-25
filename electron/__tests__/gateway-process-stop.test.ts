@@ -215,6 +215,27 @@ describe('embedded gateway shutdown', () => {
     expect(mocks.spawnSync).not.toHaveBeenCalled();
   });
 
+  it('escalates directly to SIGKILL when in-band graceful shutdown times out on Unix', async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess(false);
+    spawnFakeGateway(child);
+    registerEmbeddedGatewayRuntime({
+      port: 18790,
+      authToken: 'test-token',
+      bind: 'loopback',
+      configPath: '/tmp/xopc-test/xopc.json',
+      workspacePath: '/tmp/xopc-test/workspace',
+    });
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const stopping = stopGatewayProcessAndWait(7000, 'restart', 'update');
+    await vi.advanceTimersByTimeAsync(3_000);
+    await stopping;
+
+    expect(child.killSignals).toEqual(['SIGKILL']);
+  });
+
   it('pauses health-check kills during system suspend and post-resume grace period', async () => {
     vi.useFakeTimers();
     const child = new FakeChildProcess(true);

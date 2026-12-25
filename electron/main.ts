@@ -14,6 +14,7 @@ import {
 } from 'electron';
 
 import {
+  hasPendingInstall,
   initAutoUpdater,
   stopAutoUpdater,
 } from './auto-updater.js';
@@ -425,7 +426,58 @@ if (gotTheLock) {
 /** True while `before-quit` has run so window `close` does not call `preventDefault` during a normal quit. */
 let appIsQuitting = false;
 let quitCleanupComplete = false;
-let quitCleanupPromise: Promise<void> | null = null;
+let quitCleanupPromise: Promise<boolean> | null = null;
+let quitHandledByUpdater = false;
+
+function closeWindowsForQuit(): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue;
+    try {
+      win.close();
+      if (!win.isDestroyed() && (process.platform !== 'darwin' || !win.isFullScreen())) {
+        win.hide();
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function runQuitCleanup(): Promise<boolean> {
+  if (quitCleanupComplete) return Promise.resolve(true);
+  if (!quitCleanupPromise) {
+    appIsQuitting = true;
+    closeWindowsForQuit();
+    quitCleanupPromise = finishQuitCleanup(
+      [
+        () => destroyTray(),
+        () => stopVoiceInputHotkey(),
+        () => screenshotManager?.dispose(),
+        () => stopScreenshotShortcut?.(),
+        () => globalShortcut.unregisterAll(),
+        () => stopAllPowerSaveBlockers(),
+        () => stopLidAwakeManager(),
+        () => stopAllTerminals(),
+        () => stopTunnelStatusPolling(),
+        () => stopAutoUpdater(),
+        () => stopGatewayProcessAndWait(),
+        () => gatewayCoordinator.closeEndpointHost(),
+        () => gatewayCoordinator.closeTransport(),
+      ],
+      (message) => appendElectronStartupLog(`quit cleanup failed: ${message}`),
+    ).then((clean) => {
+      quitCleanupComplete = true;
+      return clean;
+    });
+  }
+  return quitCleanupPromise;
+}
+
+async function prepareBeforeQuitAndInstall(): Promise<void> {
+  quitHandledByUpdater = true;
+  appIsQuitting = true;
+  await runQuitCleanup();
+}
 
 /** Dev / unpackaged: window icon (Linux/Windows). Packaged apps use the bundle icon from electron-builder. */
 const devWindowIcon = join(import.meta.dirname, '../../electron/resources/icon.png');
@@ -650,7 +702,9 @@ function createWindow(): void {
   if (!disableAutoUpdater) {
     void import('./update-preferences.js').then(async ({ automaticDesktopUpdatesEnabled }) => {
       const automaticUpdates = await automaticDesktopUpdatesEnabled();
-      if (!win.isDestroyed()) initAutoUpdater(win, { automaticUpdates });
+      if (!win.isDestroyed()) {
+        initAutoUpdater(win, { automaticUpdates, prepareBeforeQuitAndInstall });
+      }
     });
   }
 
@@ -916,33 +970,19 @@ app.on('before-quit', (event) => {
   }
 
   event.preventDefault();
-  if (!quitCleanupPromise) {
-    quitCleanupPromise = finishQuitCleanup(
-      [
-        () => destroyTray(),
-        () => stopVoiceInputHotkey(),
-        () => screenshotManager?.dispose(),
-        () => stopScreenshotShortcut?.(),
-        () => globalShortcut.unregisterAll(),
-        () => stopAllPowerSaveBlockers(),
-        () => stopLidAwakeManager(),
-        () => stopAllTerminals(),
-        () => stopTunnelStatusPolling(),
-        () => stopAutoUpdater(),
-        () => stopGatewayProcessAndWait(),
-        () => gatewayCoordinator.closeEndpointHost(),
-        () => gatewayCoordinator.closeTransport(),
-      ],
-      (message) => appendElectronStartupLog(`quit cleanup failed: ${message}`),
-    ).then((clean) => {
-      quitCleanupComplete = true;
-      if (clean) app.quit();
+  const shouldDriveExit = !quitCleanupPromise && !quitHandledByUpdater;
+  const cleanup = runQuitCleanup();
+  if (shouldDriveExit) {
+    void cleanup.then((clean) => {
+      if (quitHandledByUpdater) return;
+      if (clean || hasPendingInstall()) app.quit();
       else app.exit(0);
     });
   }
 });
 
 app.on('window-all-closed', () => {
+  if (appIsQuitting) return;
   if (process.platform !== 'darwin' && !shouldKeepAppInBackground()) app.quit();
 });
 

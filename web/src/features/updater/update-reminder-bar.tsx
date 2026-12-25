@@ -78,6 +78,23 @@ export function UpdateReminderBar({
     APP_CHROME_NO_DRAG_CLASS,
   );
 
+  if (show.kind === 'electron-installing') {
+    return (
+      <div
+        className={cn(
+          'relative flex min-h-10 w-full min-w-0 items-center justify-center border-b border-accent/20 bg-accent/10 px-10 py-2 text-sm sm:px-12',
+          APP_CHROME_DRAG_CLASS,
+          compact && 'text-xs',
+        )}
+      >
+        <div className="flex max-w-[min(100%,48rem)] items-center justify-center gap-2 text-center" role="status">
+          <Loader2 className="size-4 shrink-0 animate-spin text-accent" aria-hidden />
+          <span className="min-w-0">{t.restartingToUpdate}</span>
+        </div>
+      </div>
+    );
+  }
+
   if (show.kind === 'electron-ready') {
     return (
       <div

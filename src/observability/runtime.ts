@@ -280,8 +280,9 @@ export function traceTools<T extends { name: string; execute: (...args: any[]) =
     return { ...tool, execute };
   });
 }
-export async function flushTracing(): Promise<void> {
-  const timer = new Promise<void>(resolve => { const t = setTimeout(resolve, 3000); t.unref(); });
+export async function flushTracing(timeoutMs = 3000): Promise<void> {
+  if (pendingLocal.size === 0 && !store && !target) return;
+  const timer = new Promise<void>(resolve => { const t = setTimeout(resolve, timeoutMs); t.unref(); });
   await Promise.race([(async () => { await Promise.allSettled([...pendingLocal]); await Promise.allSettled([store?.flush(), target?.flush()]); })(), timer]);
 }
 export async function testLangfuse(): Promise<boolean> {

@@ -225,6 +225,7 @@ export function UpdatesSettingsPanel() {
   const electronChecking = isElectron && electron?.state === 'checking';
   const electronDownloading = isElectron && electron?.state === 'downloading';
   const electronReady = isElectron && electron?.state === 'downloaded';
+  const electronInstalling = isElectron && electron?.state === 'installing';
   const electronError = isElectron && electron?.state === 'error';
   const electronUpToDate = isElectron && electron?.state === 'not-available';
   const npmAvailable = !isElectron && Boolean(npm?.updateAvailable && npm.latestVersion);
@@ -245,10 +246,19 @@ export function UpdatesSettingsPanel() {
           title={zh ? '当前版本与检查' : 'Current version & check'}
           trailing={
             <div className="flex flex-wrap items-center gap-2">
-              {electronReady ? (
-                <Button type="button" variant="primary" onClick={electronQuitAndInstall}>
-                  <Download className="mr-1.5 size-3.5" aria-hidden />
-                  {tp.restartToUpdate}
+              {electronReady || electronInstalling ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={electronInstalling}
+                  onClick={electronQuitAndInstall}
+                >
+                  {electronInstalling ? (
+                    <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden />
+                  ) : (
+                    <Download className="mr-1.5 size-3.5" aria-hidden />
+                  )}
+                  {electronInstalling ? tp.restartingToUpdate : tp.restartToUpdate}
                 </Button>
               ) : npmAvailable ? (
                 <Button type="button" variant="primary" disabled={npmUpdateRunning} onClick={() => void handleNpmUpgrade()}>
@@ -263,7 +273,7 @@ export function UpdatesSettingsPanel() {
               <Button
                 type="button"
                 variant="secondary"
-                disabled={checking || electronChecking || electronDownloading || npmUpdateRunning}
+                disabled={checking || electronChecking || electronDownloading || electronInstalling || npmUpdateRunning}
                 onClick={() => void handleCheckUpdates()}
               >
                 {checking || electronChecking ? (

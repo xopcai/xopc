@@ -489,7 +489,9 @@ export class LidAwakeManager {
       this.releasePowerBlocker();
 
       if (this.platform === 'darwin') {
-        await this.deactivateMacosQuietly();
+        if (this.state.active || this.state.preferred || this.state.helperInstalled) {
+          await this.deactivateMacosQuietly();
+        }
       } else if (this.platform === 'win32') {
         await this.stopWindowsGuard();
       }

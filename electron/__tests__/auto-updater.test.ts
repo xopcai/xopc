@@ -160,4 +160,52 @@ describe('Electron auto updater', () => {
     expect(mocks.updater.checkForUpdates).not.toHaveBeenCalled();
   });
 
+  it('runs pre-quit cleanup before calling quitAndInstall, transitions to installing, and ignores duplicate clicks', async () => {
+    updater.stopAutoUpdater();
+    let resolveCleanup!: () => void;
+    const prepareBeforeQuitAndInstall = vi.fn(
+      () => new Promise<void>((resolve) => { resolveCleanup = resolve; }),
+    );
+    updater.initAutoUpdater(
+      { isDestroyed: () => false, webContents: { send: vi.fn() } } as never,
+      { prepareBeforeQuitAndInstall },
+    );
+
+    mocks.handlers.get('update-downloaded')?.({ version: '0.0.600' });
+    mocks.nativeHandlers.get('update-downloaded')?.();
+
+    updater.quitAndInstall();
+    updater.quitAndInstall();
+
+    expect(updater.getUpdateStatus()).toEqual({ state: 'installing', version: '0.0.600' });
+    expect(mocks.bypassQuitConfirmation).toHaveBeenCalledOnce();
+    expect(prepareBeforeQuitAndInstall).toHaveBeenCalledOnce();
+    expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled();
+
+    resolveCleanup();
+    await vi.waitFor(() => {
+      expect(mocks.updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+    });
+  });
+
+  it('still invokes quitAndInstall even if pre-quit cleanup rejects', async () => {
+    updater.stopAutoUpdater();
+    const prepareBeforeQuitAndInstall = vi.fn(async () => {
+      throw new Error('cleanup timeout');
+    });
+    updater.initAutoUpdater(
+      { isDestroyed: () => false, webContents: { send: vi.fn() } } as never,
+      { prepareBeforeQuitAndInstall },
+    );
+
+    mocks.handlers.get('update-downloaded')?.({ version: '0.0.601' });
+    mocks.nativeHandlers.get('update-downloaded')?.();
+
+    updater.quitAndInstall();
+
+    await vi.waitFor(() => {
+      expect(mocks.updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+    });
+  });
+
 });
