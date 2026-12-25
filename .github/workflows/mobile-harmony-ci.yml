@@ -148,11 +148,11 @@ jobs:
     needs: host-checks
     # Vendor download credentials must never be exposed to pull-request code.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.batch_candidate == ''
-    runs-on: macos-15
+    runs-on: ${{ vars.HARMONY_LINUX_TOOLS_SHA256 != '' && 'ubuntu-latest' || 'macos-15' }}
     environment: harmony-testing
     timeout-minutes: 45
     env:
-      HARMONY_TOOLS_SHA256: d53802c52d3d0a6a0836333c9e8f2bb73d9f6753d1658185539e2659c46df1ad
+      HARMONY_TOOLS_SHA256: ${{ vars.HARMONY_LINUX_TOOLS_SHA256 || 'd53802c52d3d0a6a0836333c9e8f2bb73d9f6753d1658185539e2659c46df1ad' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -177,15 +177,25 @@ jobs:
         with:
           path: ${{ runner.temp }}/harmony-tools.zip.enc
           key: harmony-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.HARMONY_TOOLS_SHA256 }}-${{ steps.sdk-cache.outputs.fingerprint }}
-      - name: Restore and verify Huawei command-line tools 26.0.0.821 (macOS ARM64)
+      - name: Restore and verify Huawei command-line tools 26.0.0.821
         env:
           HARMONY_TOOLS_URL: ${{ secrets.HARMONY_TOOLS_URL }}
+          HARMONY_LINUX_TOOLS_URL: ${{ secrets.HARMONY_LINUX_TOOLS_URL }}
           HARMONY_TOOLS_DIR: ${{ runner.temp }}/command-line-tools
           HARMONY_TOOLS_CACHE_KEY: ${{ steps.sdk-cache.outputs.fingerprint != '' && secrets.HARMONY_TOOLS_CACHE_KEY || '' }}
         shell: bash
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            test "$(uname -m)" = x86_64
+            HARMONY_TOOLS_URL="$HARMONY_LINUX_TOOLS_URL"
+          else
+            test "$(uname -m)" = arm64
+          fi
+          if [[ ! "$HARMONY_TOOLS_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo '::error::Expected a SHA-256 digest for the Huawei tools archive.'
+            exit 1
+          fi
           archive="$RUNNER_TEMP/harmony-tools.zip"
           checksum="$HARMONY_TOOLS_SHA256  $archive"
           trap 'rm -f "$archive"' EXIT
@@ -199,7 +209,7 @@ jobs:
           fi
           if [[ "$verified_cache" == false ]]; then
             if [ -z "$HARMONY_TOOLS_URL" ]; then
-              echo '::error::Set the HARMONY_TOOLS_URL repository secret to the official Huawei download URL.'
+              echo '::error::Set the official Huawei download URL for this runner in HARMONY_LINUX_TOOLS_URL (Linux) or HARMONY_TOOLS_URL (macOS).'
               exit 1
             fi
             curl --fail --location --retry 3 --connect-timeout 30 --max-time 1800 --silent --show-error \
