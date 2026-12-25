@@ -67,7 +67,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
@@ -105,6 +108,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -2212,11 +2218,24 @@ private class MainContentScope(
     musicPlayerOpen = true
   }
   var messageSearchOpen by remember(gatewayId, conversationId, activeTab, topRoute?.routeKey) { mutableStateOf(false) }
-  val imeVisible = WindowInsets.isImeVisible
+  val mainDensity = LocalDensity.current
+  val imeInsets = WindowInsets.ime
+  val imeTargetInsets = WindowInsets.imeAnimationTarget
+  val navBarInsets = WindowInsets.navigationBars
+  val imeVisibleRaw = WindowInsets.isImeVisible
+  val latestImeVisible by rememberUpdatedState(imeVisibleRaw)
+  val imeVisible by remember(mainDensity, imeInsets) {
+    derivedStateOf { shouldTreatImeAsOccupying(latestImeVisible, imeInsets.getBottom(mainDensity)) }
+  }
+  var rootTabDockHeightPx by remember { mutableIntStateOf(0) }
   var voiceExpanded by remember(voiceCall) { mutableStateOf(true) }
   val fullScreenOverlayActive = musicPlayerOpen || (voiceCall.phase != "idle" && voiceExpanded)
   val dockSearch = rememberTabDockSearch(gatewayScope, activeTab, topRoute, fullScreenOverlayActive)
   val showDockSearch = dockSearch.isVisible(isPaired && navState.isAtRoot, imeVisible, fullScreenOverlayActive)
+  val rootTabBarEligible = isPaired && !dockSearch.anyOpen && navState.showBottomTabBar(
+    imeVisible = false,
+    fullScreenOverlayActive = fullScreenOverlayActive,
+  )
   val showBottomTabBar = isPaired && !dockSearch.anyOpen && navState.showBottomTabBar(
     imeVisible = imeVisible,
     fullScreenOverlayActive = fullScreenOverlayActive,
@@ -2759,15 +2778,47 @@ private class MainContentScope(
             )
           }
           if (showBottomTabBar) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { size ->
+                  if (size.height > 0) rootTabDockHeightPx = size.height
+                },
+            ) {
+              Spacer(
+                Modifier
+                  .fillMaxWidth()
+                  .height(if (rootChatComposer) ROOT_DOCK_TAB_SPACING else FLOATING_TAB_BAR_COMPOSER_GAP),
+              )
+              floatingTabBarSlot()
+            }
+          } else {
+            val keyboardSpacingPx = with(mainDensity) {
+              if (rootChatComposer && imeVisible) ROOT_DOCK_KEYBOARD_SPACING.roundToPx() else 0
+            }
             Spacer(
               Modifier
                 .fillMaxWidth()
-                .height(if (rootChatComposer) ROOT_DOCK_TAB_SPACING else FLOATING_TAB_BAR_COMPOSER_GAP),
+                .layout { measurable, constraints ->
+                  val imeBottomPx = imeInsets.getBottom(this)
+                  val imeAnimating = imeTargetInsets.getBottom(this) != imeBottomPx
+                  val targetHeight = computeRootDockImeSpacerHeightPx(
+                    imeBottomPx = imeBottomPx,
+                    navBarBottomPx = navBarInsets.getBottom(this),
+                    tabDockHeightPx = rootTabDockHeightPx,
+                    keyboardSpacingPx = keyboardSpacingPx,
+                    imeAnimating = imeAnimating,
+                    bridgeTabDock = rootTabBarEligible,
+                  ).coerceIn(constraints.minHeight, constraints.maxHeight)
+                  val placeable = measurable.measure(
+                    constraints.copy(minHeight = targetHeight, maxHeight = targetHeight),
+                  )
+                  layout(placeable.width, placeable.height) {
+                    placeable.place(0, 0)
+                  }
+                }
+                .testTag("bottom-content-mask"),
             )
-            floatingTabBarSlot()
-          } else {
-            Spacer(Modifier.fillMaxWidth().navigationBarsPadding()
-              .height(if (rootChatComposer && imeVisible) ROOT_DOCK_KEYBOARD_SPACING else 0.dp).testTag("bottom-content-mask"))
           }
       } else if (showBottomTabBar || showDockSearch) {
         MainTabBottomDock(

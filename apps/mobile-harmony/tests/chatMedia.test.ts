@@ -13,6 +13,7 @@ vi.mock('../entry/src/main/ets/service/transport.ets', () => ({ XopcHttpError: c
 vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySession: { transferAuth: mocks.transferAuth, request: mocks.gateway,
   connectionRevision: () => 1, assertConnection: mocks.assertConnection, currentProfile: () => ({ gatewayId: 'gateway-1' }) } }));
 import { readChatMedia, saveChatMedia, clearChatMediaCache, seedChatMediaCache, openChatMedia } from '../entry/src/main/ets/service/chatMedia.ets';
+import { getCachedChatImageMetrics, rememberChatImageMetrics } from '../entry/src/main/ets/common/chatImageViewport.ets';
 const file = { id: 'f', name: 'f.png', type: 'image', mimeType: 'image/png', size: 5, uri: 'xopc-file:f' };
 describe('authenticated chat media transport', () => {
   beforeEach(() => { clearChatMediaCache(); vi.resetAllMocks(); mocks.transferAuth.mockResolvedValue({ origin: 'https://gateway.test', token: 'fixture-token' });
@@ -35,7 +36,10 @@ describe('authenticated chat media transport', () => {
   it('does not cache failed requests and clears retained bytes explicitly', async () => {
     mocks.request.mockRejectedValueOnce(new Error('OFFLINE'));
     await expect(readChatMedia(file, 'c')).rejects.toThrow('OFFLINE');
+    rememberChatImageMetrics('c:xopc-file:f::image/png', 640, 320);
+    expect(getCachedChatImageMetrics('c:xopc-file:f::image/png')).toEqual({ width: 640, ratio: 2 });
     await readChatMedia(file, 'c'); clearChatMediaCache(); await readChatMedia(file, 'c');
+    expect(getCachedChatImageMetrics('c:xopc-file:f::image/png')).toBeUndefined();
     expect(mocks.request).toHaveBeenCalledTimes(3);
   });
   it('seeds a sent voice recording and reuses it for the persisted history media', async () => {

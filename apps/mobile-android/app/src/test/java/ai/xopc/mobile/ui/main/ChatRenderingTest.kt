@@ -283,20 +283,21 @@ class ChatRenderingTest {
     assertEquals(listOf("先给你看结论。"), chatPresentationMessages(emptyList(), live).map { it.text })
   }
 
-  @Test fun liveActivitySeparatesAssistantAmbientStatusAndAgentProgress() {
+  @Test fun liveActivityTracksToolLifecycleCountsAndGroupedSteps() {
     var progress = AssistantRunProgress("r")
-    assertNull(progress.assistantAmbientStatus)
-    assertEquals(R.string.agent_live_thinking, progress.agentStatusResId)
+    assertNull(progress.runningTool)
+    assertEquals(0, progress.completedToolCount)
 
     progress = progress.apply(
       ai.xopc.mobile.gateway.RunStreamEvent(
         runId = "r", conversationId = "c", type = "tool_start",
         messageId = null, delta = null, offset = null,
-        toolCallId = "t1", toolName = "web_search", toolCategory = "web", toolAction = "search",
+        toolCallId = "t1", toolName = "web_search", toolLabel = "联网检索", toolAmbientLabel = "联网查资料", toolTarget = "xopc",
       )
     )
-    assertEquals(AssistantAmbientStatus("🔍", R.string.assistant_ambient_search), progress.assistantAmbientStatus)
-    assertEquals(R.string.agent_live_search, progress.agentStatusResId)
+    assertEquals("t1", progress.runningTool?.id)
+    assertEquals(listOf("联网检索"), progress.executionDrawerRows(isAssistant = false).map { it.title })
+    assertEquals(listOf("联网查资料"), progress.executionDrawerRows(isAssistant = true).map { it.title })
 
     progress = progress.apply(
       ai.xopc.mobile.gateway.RunStreamEvent(
@@ -305,35 +306,25 @@ class ChatRenderingTest {
         status = "success", toolCallId = "t1", toolName = "web_search",
       )
     )
-    assertNull(progress.assistantAmbientStatus)
+    assertNull(progress.runningTool)
     assertEquals(1, progress.completedToolCount)
-    assertEquals(R.string.agent_live_thinking, progress.agentStatusResId)
 
     progress = progress.apply(
       ai.xopc.mobile.gateway.RunStreamEvent(
         runId = "r", conversationId = "c", type = "tool_start",
         messageId = null, delta = null, offset = null,
-        toolCallId = "t2", toolName = "tool_search",
+        toolCallId = "t2", toolName = "tool_search", toolInternal = true,
       )
     )
-    assertNull(progress.assistantAmbientStatus)
-    assertEquals(R.string.agent_live_preparing_tools, progress.agentStatusResId)
-
     progress = progress.apply(
       ai.xopc.mobile.gateway.RunStreamEvent(
         runId = "r", conversationId = "c", type = "tool_end",
         messageId = null, delta = null, offset = null,
-        status = "success", toolCallId = "t2", toolName = "tool_search",
+        status = "success", toolCallId = "t2", toolName = "tool_search", toolInternal = true,
       )
     )
-    progress = progress.apply(
-      ai.xopc.mobile.gateway.RunStreamEvent(
-        runId = "r", conversationId = "c", type = "assistant_delta",
-        messageId = "m1", delta = "结果如下", offset = 0,
-      )
-    )
-    assertEquals(R.string.agent_live_responding, progress.agentStatusResId)
     assertEquals(2, progress.completedToolCount)
+    assertEquals(1, progress.executionDrawerRows(isAssistant = false).size)
   }
 
   @Test fun adaptiveStreamPacerSmoothsSingleCharBurstAndRespectsGraphemeBoundaries() {

@@ -423,11 +423,11 @@ internal fun SpaceContainerScreen(
           LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(listOf("加一个筛选", "优化手机排版", "加每日提醒")) { chip ->
               Surface(
-                shape = CircleShape,
-                color = scheme.surfaceContainer,
-                modifier = Modifier.clickable {
+                onClick = {
                   refineText = if (refineText.isBlank()) chip else "$refineText $chip"
                 },
+                shape = CircleShape,
+                color = scheme.surfaceContainer,
               ) {
                 Text(chip, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
               }

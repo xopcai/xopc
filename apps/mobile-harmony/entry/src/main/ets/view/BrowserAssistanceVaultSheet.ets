@@ -344,6 +344,7 @@ export struct BrowserAssistanceVaultSheet {
 
             Button('+ 使用其他账号登录', { type: ButtonType.Normal })
               .height(34)
+              .borderRadius(this.colors.corner(8))
               .backgroundColor(Color.Transparent)
               .fontColor(this.colors.accent)
               .fontSize(13)
@@ -497,6 +498,7 @@ export struct BrowserAssistanceVaultSheet {
         Blank().layoutWeight(1)
         Button(this.live.assistanceVaultMode === 'extension' ? '查看电脑 Chrome 画面' : '改去浏览器手动操作', { type: ButtonType.Normal })
           .height(34)
+          .borderRadius(this.colors.corner(8))
           .backgroundColor(Color.Transparent)
           .fontColor(this.colors.secondary)
           .fontSize(12)

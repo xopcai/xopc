@@ -1,148 +1,57 @@
 import Foundation
 
-struct AssistantAmbientStatus: Equatable, Sendable {
-    let emoji: String
-    let labelKey: String
-}
-
-struct LiveToolActivity: Equatable, Identifiable, Sendable {
+struct LiveTimelineEntry: Equatable, Identifiable, Sendable {
     let id: String
-    let toolName: String
-    let category: String?
-    let action: String?
+    let kind: String // "milestone" | "tool"
+    var label: String?
+    var ambientLabel: String?
+    var target: String?
+    var detail: String?
+    var durationMs: Int?
+    var isInternal: Bool = false
     var status: String
 }
 
-enum AssistantLiveActivityClassifier {
-    static func normalizedToolID(_ name: String) -> String {
-        let lower = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: "-", with: "_")
-        let afterDoubleUnderscore = lower.components(separatedBy: "__").last ?? lower
-        return afterDoubleUnderscore.components(separatedBy: ".").last ?? afterDoubleUnderscore
-    }
+struct LiveStepRow: Equatable, Identifiable, Sendable {
+    let id: String
+    let kind: String // "milestone" | "tool"
+    let title: String
+    let target: String?
+    let count: Int
+    let meta: String?
+    let status: String
+}
 
-    private static func isInternalDiscoveryTool(_ id: String) -> Bool {
-        ["tool_search", "tool_manual", "skill_view"].contains(id)
-    }
+private let milestoneLiveStatusSources: Set<String> = ["thinking", "plan", "narrator", "retry"]
 
-    /// Muse Layer-1 calm, non-technical ambient cue for Assistant (Ada) chat while a tool is actively running.
-    static func assistantAmbientStatus(for tool: LiveToolActivity?) -> AssistantAmbientStatus? {
-        guard let tool else { return nil }
-        let id = normalizedToolID(tool.toolName)
-        if isInternalDiscoveryTool(id) {
-            return nil
-        }
-        if let ambient = ambientStatus(forToolID: id) {
-            return ambient
-        }
-        let category = tool.category?.lowercased() ?? ""
-        let action = tool.action?.lowercased() ?? ""
-        if category == "memory" || id.contains("memory") || id.contains("recall") {
-            return .init(emoji: "💭", labelKey: "正在回忆相关背景…")
-        }
-        if (category == "web" && action == "search") || id.contains("web_search") || id == "search_web" {
-            return .init(emoji: "🔍", labelKey: "正在查资料…")
-        }
-        if category == "web" || category == "navigation" || ["web_fetch", "web_extract", "open_url"].contains(id) {
-            return .init(emoji: "🌐", labelKey: "正在看网页…")
-        }
-        if (category == "file" && (action == "read" || action == "list")) || category == "code"
-            || ["read_file", "read_media", "list_dir", "grep", "find", "glob"].contains(id) || id.contains("search")
-        {
-            return .init(emoji: "📄", labelKey: "正在查看资料…")
-        }
-        if category == "file" || ["write_file", "edit_file", "apply_patch"].contains(id) {
-            return .init(emoji: "✏️", labelKey: "正在整理内容…")
-        }
-        if category == "command" || ["exec_command", "run_command", "bash", "shell"].contains(id) {
-            return .init(emoji: "⚙️", labelKey: "正在处理中…")
-        }
+private func trimmedNonEmpty(_ value: String?) -> String? {
+    guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
         return nil
     }
+    return trimmed
+}
 
-    private static func ambientStatus(forToolID id: String) -> AssistantAmbientStatus? {
-        switch id {
-        case "browser", "browser_use": .init(emoji: "🌐", labelKey: "正在浏览网页…")
-        case "image_generate", "image_generation": .init(emoji: "🎨", labelKey: "正在绘制图片…")
-        case "music_generation": .init(emoji: "🎵", labelKey: "正在创作音乐…")
-        case "video_draft", "video_generation": .init(emoji: "🎬", labelKey: "正在制作视频…")
-        case "delegate_task": .init(emoji: "📋", labelKey: "正在安排任务…")
-        default: nil
-        }
+private func stripZhOngoingPrefix(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.hasPrefix("正在") {
+        let stripped = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !stripped.isEmpty { return stripped }
     }
+    return trimmed
+}
 
-    /// Muse Layer-2 compact live status verb for ordinary (work) agents.
-    static func agentStatusKey(phase: String, runningTool: LiveToolActivity?) -> String {
-        if let tool = runningTool {
-            let id = normalizedToolID(tool.toolName)
-            if isInternalDiscoveryTool(id) {
-                return "正在准备工具…"
-            }
-            if let status = agentStatus(forToolID: id) {
-                return status
-            }
-            return categorizedAgentStatus(tool, id: id)
-        }
-        switch phase {
-        case "responding": return "正在整理回复…"
-        case "retrying": return "正在重试模型…"
-        default: return "正在思考…"
-        }
+private func formatStepDurationMs(_ durationMs: Int?) -> String? {
+    guard let durationMs, durationMs >= 100 else { return nil }
+    if durationMs < 1000 {
+        return "\(durationMs)ms"
     }
-
-    private static func agentStatus(forToolID id: String) -> String? {
-        switch id {
-        case "browser", "browser_use": "正在浏览网页…"
-        case "image_generate", "image_generation": "正在生成图片…"
-        case "music_generation": "正在生成音乐…"
-        case "video_draft", "video_generation": "正在生成视频…"
-        case "delegate_task": "正在委派任务…"
-        default: nil
-        }
-    }
-
-    private static func categorizedAgentStatus(_ tool: LiveToolActivity, id: String) -> String {
-        let category = tool.category?.lowercased() ?? ""
-        let action = tool.action?.lowercased() ?? ""
-        if category == "memory" || id.contains("memory") || id.contains("recall") {
-            return "正在检索记忆…"
-        }
-        if (category == "web" && action == "search") || id.contains("web_search") || id == "search_web" {
-            return "正在搜索资料…"
-        }
-        if category == "web" || category == "navigation" || ["web_fetch", "web_extract", "open_url"].contains(id) {
-            return "正在查看网页…"
-        }
-        if category == "code" {
-            return "正在搜索代码…"
-        }
-        if (category == "file" && (action == "read" || action == "list"))
-            || ["read_file", "read_media", "list_dir"].contains(id)
-        {
-            return "正在读取文件…"
-        }
-        if category == "file" || ["write_file", "edit_file", "apply_patch"].contains(id) {
-            return "正在修改文件…"
-        }
-        if category == "command" || ["exec_command", "run_command", "bash", "shell"].contains(id) {
-            return "正在运行命令…"
-        }
-        if category == "planning" || id == "update_plan" {
-            return "正在更新计划…"
-        }
-        if id.contains("search") {
-            return "正在搜索资料…"
-        }
-        return "正在使用工具…"
-    }
+    return String(format: "%.1fs", Double(durationMs) / 1000.0)
 }
 
 struct AssistantRunProgress: Equatable {
     var runID: String?
     var stages: [ExecutionActivityItem] = []
-    var activeTools: [LiveToolActivity] = []
-    var phase: String = "thinking"
+    var timeline: [LiveTimelineEntry] = []
     var liveStatus: RunLiveExecutionStatus?
     var textSurface: String?
     var status: String?
@@ -151,20 +60,12 @@ struct AssistantRunProgress: Equatable {
         status.flatMap { ["error", "cancelled", "suspended"].contains($0) ? $0 : nil }
     }
 
-    var runningTool: LiveToolActivity? {
-        activeTools.last { $0.status == "running" }
+    var runningTool: LiveTimelineEntry? {
+        timeline.last { $0.kind == "tool" && $0.status == "running" }
     }
 
     var completedToolCount: Int {
-        activeTools.filter { $0.status != "running" }.count
-    }
-
-    var assistantAmbientStatus: AssistantAmbientStatus? {
-        AssistantLiveActivityClassifier.assistantAmbientStatus(for: runningTool)
-    }
-
-    var agentStatusKey: String {
-        AssistantLiveActivityClassifier.agentStatusKey(phase: phase, runningTool: runningTool)
+        timeline.filter { $0.kind == "tool" && $0.status != "running" }.count
     }
 
     /// Resolves ordered human-readable marquee lines for the current active run.
@@ -186,12 +87,7 @@ struct AssistantRunProgress: Equatable {
             }
         }
         if candidates.isEmpty {
-            let fallbackKey: String = if isAssistant {
-                assistantAmbientStatus?.labelKey ?? "正在思考…"
-            } else {
-                agentStatusKey
-            }
-            let resolved = AppLocalization.string(fallbackKey, locale: locale)
+            let resolved = AppLocalization.string("正在思考…", locale: locale)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "….").union(.whitespacesAndNewlines))
             if !resolved.isEmpty {
                 candidates.append(resolved)
@@ -204,6 +100,97 @@ struct AssistantRunProgress: Equatable {
         }
     }
 
+    /// Builds a unified chronological timeline combining thinking/plan/narrator milestones and tool steps.
+    func executionDrawerRows(isAssistant: Bool, maxRows: Int = 8) -> [LiveStepRow] {
+        struct MutableGroup {
+            let id: String
+            let kind: String
+            let rawTitle: String
+            let target: String?
+            var count: Int
+            var hasRunning: Bool
+            var lastStatus: String
+            var lastDetail: String?
+            var totalDurationMs: Int
+            var hasDuration: Bool
+        }
+        var groups: [MutableGroup] = []
+        for entry in timeline {
+            if entry.isInternal { continue }
+            let resolvedTitle = isAssistant
+                ? (trimmedNonEmpty(entry.ambientLabel) ?? trimmedNonEmpty(entry.label))
+                : trimmedNonEmpty(entry.label)
+            guard let rawTitle = resolvedTitle else {
+                continue
+            }
+            let target = (isAssistant || entry.kind != "tool") ? nil : trimmedNonEmpty(entry.target)
+            let normalizedTitle = entry.kind == "milestone" ? stripZhOngoingPrefix(rawTitle) : rawTitle
+            if let lastIndex = groups.indices.last {
+                let prev = groups[lastIndex]
+                let prevNormalized = prev.kind == "milestone" ? stripZhOngoingPrefix(prev.rawTitle) : prev.rawTitle
+                if prev.kind == entry.kind && prevNormalized == normalizedTitle && prev.target == target {
+                    if entry.kind == "tool" { groups[lastIndex].count += 1 }
+                    if entry.status == "running" { groups[lastIndex].hasRunning = true }
+                    groups[lastIndex].lastStatus = entry.status
+                    if let detail = entry.detail { groups[lastIndex].lastDetail = detail }
+                    if let durationMs = entry.durationMs {
+                        groups[lastIndex].totalDurationMs += durationMs
+                        groups[lastIndex].hasDuration = true
+                    }
+                    continue
+                }
+            }
+            groups.append(MutableGroup(
+                id: entry.id,
+                kind: entry.kind,
+                rawTitle: rawTitle,
+                target: target,
+                count: 1,
+                hasRunning: entry.status == "running",
+                lastStatus: entry.status,
+                lastDetail: entry.detail,
+                totalDurationMs: entry.durationMs ?? 0,
+                hasDuration: entry.durationMs != nil
+            ))
+        }
+        return groups.suffix(maxRows).map { group in
+            let status: String = if group.hasRunning {
+                "running"
+            } else if group.lastStatus == "error" {
+                "error"
+            } else {
+                "done"
+            }
+            let title = if group.kind == "milestone" && status != "running" {
+                stripZhOngoingPrefix(group.rawTitle)
+            } else {
+                group.rawTitle
+            }
+            let meta: String?
+            if isAssistant || group.kind != "tool" || status == "running" {
+                meta = nil
+            } else {
+                var parts: [String] = []
+                if status == "error", let detail = trimmedNonEmpty(group.lastDetail) {
+                    parts.append(detail)
+                }
+                if group.hasDuration, let formatted = formatStepDurationMs(group.totalDurationMs) {
+                    parts.append(formatted)
+                }
+                meta = parts.isEmpty ? nil : parts.joined(separator: " · ")
+            }
+            return LiveStepRow(
+                id: group.id,
+                kind: group.kind,
+                title: title,
+                target: group.target,
+                count: group.count,
+                meta: meta,
+                status: status
+            )
+        }
+    }
+
     mutating func begin(_ id: String) {
         if runID != id {
             self = Self(runID: id)
@@ -213,24 +200,24 @@ struct AssistantRunProgress: Equatable {
     mutating func apply(_ event: RunStreamEvent) {
         updatePresentation(from: event)
         switch event.name {
-        case "run_start", "thinking_delta":
-            if runningTool == nil {
-                phase = "thinking"
-            }
         case "tool_start":
             startTool(event)
+        case "progress":
+            if event.stage == "tool_update" {
+                updateTool(event)
+            }
         case "tool_end":
             finishTool(event)
-        case "progress":
-            if event.stage == "model_retry" || event.stage == "model_fallback" {
-                phase = "retrying"
-            }
-        case "assistant_delta" where event.delta?.isEmpty == false && runningTool == nil:
-            phase = "responding"
         case "run_end", "error":
-            finishRunningTools(event)
+            finishRunningEntries(event)
         default:
             break
+        }
+    }
+
+    private mutating func closeRunningMilestones() {
+        for index in timeline.indices where timeline[index].kind == "milestone" && timeline[index].status == "running" {
+            timeline[index].status = "done"
         }
     }
 
@@ -240,45 +227,92 @@ struct AssistantRunProgress: Equatable {
         }
         if let incomingStatus = event.liveStatus, liveStatus == nil || incomingStatus.seq >= (liveStatus?.seq ?? 0) {
             liveStatus = incomingStatus
+            if let source = incomingStatus.source,
+               milestoneLiveStatusSources.contains(source),
+               let label = trimmedNonEmpty(incomingStatus.text)
+            {
+                let ambient = trimmedNonEmpty(incomingStatus.ambientText)
+                closeRunningMilestones()
+                if let lastIndex = timeline.indices.last,
+                   timeline[lastIndex].kind == "milestone",
+                   timeline[lastIndex].label == label,
+                   timeline[lastIndex].ambientLabel == ambient
+                {
+                    timeline[lastIndex].status = "running"
+                } else {
+                    timeline.append(.init(
+                        id: "ms:\(incomingStatus.seq)",
+                        kind: "milestone",
+                        label: label,
+                        ambientLabel: ambient,
+                        status: "running"
+                    ))
+                    if timeline.count > 120 {
+                        timeline.removeFirst(timeline.count - 120)
+                    }
+                }
+            }
         }
     }
 
     private mutating func startTool(_ event: RunStreamEvent) {
-        let callID = event.toolCallId ?? (event.toolName != nil ? "event:\(event.sequence)" : nil)
-        if let callID, let toolName = event.toolName, !toolName.isEmpty {
-            if let index = activeTools.firstIndex(where: { $0.id == callID }) {
-                activeTools[index].status = "running"
-            } else {
-                activeTools.append(.init(
-                    id: callID,
-                    toolName: toolName,
-                    category: event.toolActivity?.category,
-                    action: event.toolActivity?.action,
-                    status: "running"
-                ))
-                if activeTools.count > 100 {
-                    activeTools.removeFirst(activeTools.count - 100)
-                }
+        guard let callID = event.toolCallId else { return }
+        closeRunningMilestones()
+        let activity = event.toolActivity
+        if let index = timeline.firstIndex(where: { $0.kind == "tool" && $0.id == callID }) {
+            if let label = activity?.label { timeline[index].label = label }
+            if let ambientLabel = activity?.ambientLabel { timeline[index].ambientLabel = ambientLabel }
+            if let target = activity?.target { timeline[index].target = target }
+            if activity?.isInternal == true { timeline[index].isInternal = true }
+            timeline[index].status = "running"
+        } else {
+            timeline.append(.init(
+                id: callID,
+                kind: "tool",
+                label: activity?.label,
+                ambientLabel: activity?.ambientLabel,
+                target: activity?.target,
+                isInternal: activity?.isInternal == true,
+                status: "running"
+            ))
+            if timeline.count > 120 {
+                timeline.removeFirst(timeline.count - 120)
             }
-            phase = "tool"
         }
+    }
+
+    private mutating func updateTool(_ event: RunStreamEvent) {
+        guard let callID = event.toolCallId,
+              let index = timeline.firstIndex(where: { $0.kind == "tool" && $0.id == callID }),
+              let activity = event.toolActivity
+        else { return }
+        if let label = activity.label { timeline[index].label = label }
+        if let ambientLabel = activity.ambientLabel { timeline[index].ambientLabel = ambientLabel }
+        if let target = activity.target { timeline[index].target = target }
+        if activity.isInternal == true { timeline[index].isInternal = true }
     }
 
     private mutating func finishTool(_ event: RunStreamEvent) {
         let nextStatus = event.status == "error" ? "error" : "done"
-        if let callID = event.toolCallId,
-           let index = activeTools.firstIndex(where: { $0.id == callID })
-        {
-            activeTools[index].status = nextStatus
-        } else if let index = activeTools.lastIndex(where: { $0.status == "running" }) {
-            activeTools[index].status = nextStatus
+        let activity = event.toolActivity
+        let index: Int? = if let callID = event.toolCallId {
+            timeline.firstIndex(where: { $0.kind == "tool" && $0.id == callID })
+        } else {
+            timeline.lastIndex(where: { $0.kind == "tool" && $0.status == "running" })
         }
-        phase = runningTool != nil ? "tool" : "thinking"
+        guard let index else { return }
+        if let label = activity?.label { timeline[index].label = label }
+        if let ambientLabel = activity?.ambientLabel { timeline[index].ambientLabel = ambientLabel }
+        if let target = activity?.target { timeline[index].target = target }
+        if let detail = activity?.detail { timeline[index].detail = detail }
+        if let durationMs = activity?.durationMs { timeline[index].durationMs = durationMs }
+        if activity?.isInternal == true { timeline[index].isInternal = true }
+        timeline[index].status = nextStatus
     }
 
-    private mutating func finishRunningTools(_ event: RunStreamEvent) {
-        for index in activeTools.indices where activeTools[index].status == "running" {
-            activeTools[index].status = event.name == "error" ? "error" : "done"
+    private mutating func finishRunningEntries(_ event: RunStreamEvent) {
+        for index in timeline.indices where timeline[index].status == "running" {
+            timeline[index].status = event.name == "error" ? "error" : "done"
         }
     }
 
@@ -286,6 +320,14 @@ struct AssistantRunProgress: Equatable {
         let title = String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(160))
         guard !title.isEmpty, !stages.contains(where: { $0.id == id }) else { return }
         stages.append(.init(id: id, title: title, status: "done"))
+        let entryID = "narration:\(id)"
+        if !timeline.contains(where: { $0.id == entryID }) {
+            closeRunningMilestones()
+            timeline.append(.init(id: entryID, kind: "milestone", label: title, status: "done"))
+            if timeline.count > 120 {
+                timeline.removeFirst(timeline.count - 120)
+            }
+        }
     }
 
     mutating func restore(_ messages: [WireMessage]) {
@@ -309,42 +351,5 @@ struct AssistantRunProgress: Equatable {
             return []
         }
         return stages
-    }
-}
-
-extension AssistantState {
-    static func activity(_ event: RunStreamEvent, label: String?, items: [ExecutionActivityItem])
-        -> (label: String?, items: [ExecutionActivityItem])
-    {
-        var label = label
-        var items = items
-        func append(id: String, title: String) {
-            guard !items.contains(where: { $0.id == id }) else { return }
-            items.append(.init(id: id, title: title, status: "running"))
-        }
-        switch event.name {
-        case "thinking_delta":
-            label = AppLocalization.resolve("正在思考")
-            append(id: "thinking", title: AppLocalization.resolve("分析问题"))
-        case "tool_start":
-            let title = event.toolName.map { AppLocalization.resolve("正在使用 \($0)") }
-                ?? AppLocalization.resolve("正在使用工具")
-            label = title
-            append(id: "event:\(event.sequence)", title: title)
-        case "tool_end":
-            if let index = items.lastIndex(where: { $0.status == "running" }) {
-                items[index].status = event.status == "error" ? "error" : "done"
-            }
-            label = AppLocalization.resolve(event.status == "error" ? "工具执行失败" : "继续处理")
-        case "progress":
-            label = event.stage ?? event.errorMessage ?? AppLocalization.resolve("正在处理")
-        case "assistant_delta":
-            label = AppLocalization.resolve("正在回答")
-        case "run_end":
-            label = nil
-        default:
-            break
-        }
-        return (label, items)
     }
 }

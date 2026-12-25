@@ -22,10 +22,54 @@ struct MarkdownImageView: View {
         cache.countLimit = 64
         return cache
     }()
+    @MainActor private static let aspectRatios: NSCache<AspectRatioCacheKey, NSNumber> = {
+        let cache = NSCache<AspectRatioCacheKey, NSNumber>()
+        cache.countLimit = 512
+        return cache
+    }()
 
     @MainActor
     static func clearThumbnailCache() {
         thumbnails.removeAllObjects()
+        aspectRatios.removeAllObjects()
+    }
+
+    @MainActor
+    static func cachedThumbnail(
+        source: String,
+        configuration: GatewayConfiguration,
+        conversationID: String?,
+        maxPixel: Int
+    ) -> UIImage? {
+        let identity = RequestIdentity(source: source, configuration: configuration, conversationID: conversationID, maxPixel: maxPixel)
+        return thumbnails.object(forKey: ThumbnailCacheKey(identity))
+    }
+
+    @MainActor
+    static func cachedAspectRatio(
+        source: String,
+        configuration: GatewayConfiguration,
+        conversationID: String?
+    ) -> CGFloat? {
+        let identity = AspectRatioIdentity(source: source, configuration: configuration, conversationID: conversationID)
+        guard let value = aspectRatios.object(forKey: AspectRatioCacheKey(identity))?.doubleValue,
+              value.isFinite, value > 0
+        else { return nil }
+        return CGFloat(value)
+    }
+
+    @MainActor
+    private static func recordAspectRatio(
+        _ image: UIImage,
+        source: String,
+        configuration: GatewayConfiguration,
+        conversationID: String?
+    ) {
+        guard image.size.width > 0, image.size.height > 0 else { return }
+        let ratio = image.size.width / image.size.height
+        guard ratio.isFinite, ratio > 0 else { return }
+        let identity = AspectRatioIdentity(source: source, configuration: configuration, conversationID: conversationID)
+        aspectRatios.setObject(NSNumber(value: Double(ratio)), forKey: AspectRatioCacheKey(identity))
     }
 
     private var safeTileSize: CGFloat? {
@@ -41,17 +85,36 @@ struct MarkdownImageView: View {
         return RequestIdentity(source: source, configuration: configuration, conversationID: conversationID, maxPixel: maxPixel)
     }
 
+    private var cachedImage: UIImage? {
+        Self.cachedThumbnail(
+            source: source,
+            configuration: configuration,
+            conversationID: conversationID,
+            maxPixel: requestIdentity.maxPixel
+        )
+    }
+
+    private var placeholderHeight: CGFloat {
+        if let safeTileSize { return safeTileSize }
+        if compact { return 108 }
+        if let ratio = Self.cachedAspectRatio(source: source, configuration: configuration, conversationID: conversationID) {
+            return min(280, max(120, 320 / ratio))
+        }
+        return 180
+    }
+
     var body: some View {
+        let displayedImage = image ?? cachedImage
         Group {
-            if let image {
+            if let displayedImage {
                 Button {
                     showsPreview = true
                 } label: {
-                    Image(uiImage: image)
+                    Image(uiImage: displayedImage)
                         .resizable()
                         .aspectRatio(contentMode: safeTileSize == nil ? .fit : .fill)
                         .frame(width: safeTileSize ?? (compact ? 108 : nil), height: safeTileSize ?? (compact ? 108 : nil))
-                        .frame(maxWidth: safeTileSize ?? (compact ? 108 : min(320, image.size.width)), maxHeight: safeTileSize ?? (compact ? 108 : min(280, image.size.height)))
+                        .frame(maxWidth: safeTileSize ?? (compact ? 108 : min(320, displayedImage.size.width)), maxHeight: safeTileSize ?? (compact ? 108 : min(280, displayedImage.size.height)))
                         .clipShape(.rect(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
@@ -61,7 +124,7 @@ struct MarkdownImageView: View {
                 RoundedRectangle(cornerRadius: 10)
                     .fill(.quaternary)
                     .frame(maxWidth: safeTileSize ?? (compact ? 108 : 320))
-                    .frame(height: safeTileSize ?? (compact ? 108 : 180))
+                    .frame(height: placeholderHeight)
                     .accessibilityLabel("正在加载图片…")
             } else if failed {
                 HStack {
@@ -70,7 +133,7 @@ struct MarkdownImageView: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .frame(width: safeTileSize ?? (compact ? 108 : nil), height: safeTileSize ?? (compact ? 108 : 180))
+                .frame(width: safeTileSize ?? (compact ? 108 : nil), height: placeholderHeight)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -113,6 +176,7 @@ struct MarkdownImageView: View {
         let identity = RequestIdentity(source: source, configuration: configuration, conversationID: conversationID, maxPixel: maxPixel)
         let cacheKey = ThumbnailCacheKey(identity)
         if let cached = thumbnails.object(forKey: cacheKey) {
+            recordAspectRatio(cached, source: source, configuration: configuration, conversationID: conversationID)
             return cached
         }
         do {
@@ -124,6 +188,7 @@ struct MarkdownImageView: View {
             try Task.checkCancellation()
             let rendered = UIImage(cgImage: thumbnail)
             thumbnails.setObject(rendered, forKey: cacheKey, cost: thumbnail.bytesPerRow * thumbnail.height)
+            recordAspectRatio(rendered, source: source, configuration: configuration, conversationID: conversationID)
             return rendered
         } catch {
             return nil
@@ -132,6 +197,12 @@ struct MarkdownImageView: View {
 
     @MainActor
     private func load() async {
+        if let cached = cachedImage {
+            image = cached
+            failed = false
+            isLoading = false
+            return
+        }
         image = nil
         failed = false
         isLoading = true
@@ -251,10 +322,24 @@ private struct ChatPhotoSingleTile: View {
     @State private var showsPreview = false
     @State private var retryCount = 0
 
-    private var renderedSize: CGSize {
-        let ratio = image.flatMap { img -> CGFloat? in
-            guard img.size.height > 0 else { return nil }
-            return img.size.width / img.size.height
+    private var cachedImage: UIImage? {
+        MarkdownImageView.cachedThumbnail(
+            source: source,
+            configuration: configuration,
+            conversationID: conversationID,
+            maxPixel: maxPixel
+        )
+    }
+
+    private func renderedSize(for displayedImage: UIImage?) -> CGSize {
+        let ratio: CGFloat? = if let img = displayedImage, img.size.height > 0 {
+            img.size.width / img.size.height
+        } else {
+            MarkdownImageView.cachedAspectRatio(
+                source: source,
+                configuration: configuration,
+                conversationID: conversationID
+            )
         }
         return ChatImageLayout.singleImageSize(availableWidth: availableWidth, naturalRatio: ratio, fillWidth: fillWidth)
     }
@@ -265,11 +350,12 @@ private struct ChatPhotoSingleTile: View {
     }
 
     var body: some View {
-        let size = renderedSize
+        let displayedImage = image ?? cachedImage
+        let size = renderedSize(for: displayedImage)
         Group {
-            if let image {
+            if let displayedImage {
                 Button { showsPreview = true } label: {
-                    Image(uiImage: image)
+                    Image(uiImage: displayedImage)
                         .resizable()
                         .scaledToFill()
                         .frame(width: size.width, height: size.height)
@@ -301,6 +387,13 @@ private struct ChatPhotoSingleTile: View {
             }
         }
         .task(id: "\(source)|\(conversationID ?? "")|\(maxPixel)|\(retryCount)") {
+            if let cached = cachedImage {
+                image = cached
+                failed = false
+                isLoading = false
+                return
+            }
+            image = nil
             isLoading = true
             failed = false
             let loaded = await MarkdownImageView.loadThumbnail(
@@ -337,6 +430,27 @@ private struct RequestIdentity: Hashable {
     let configuration: GatewayConfiguration
     let conversationID: String?
     let maxPixel: Int
+}
+
+private struct AspectRatioIdentity: Hashable {
+    let source: String
+    let configuration: GatewayConfiguration
+    let conversationID: String?
+}
+
+private final class AspectRatioCacheKey: NSObject {
+    let identity: AspectRatioIdentity
+    init(_ identity: AspectRatioIdentity) {
+        self.identity = identity
+    }
+
+    override var hash: Int {
+        identity.hashValue
+    }
+
+    override func isEqual(_ object: Any?) -> Bool {
+        (object as? AspectRatioCacheKey)?.identity == identity
+    }
 }
 
 private final class ThumbnailCacheKey: NSObject {

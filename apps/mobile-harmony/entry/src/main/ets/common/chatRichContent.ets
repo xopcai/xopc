@@ -38,7 +38,7 @@ export function chatIsAnswerBlock(block: XopcChatBlock, live: boolean = false): 
 
 export function chatCompletedStepCount(row: XopcChatRow): number {
   const fromCalls = (row.toolCalls || []).length;
-  const fromLive = (row.activityTools || []).filter((item): boolean => item.status !== 'running').length;
+  const fromLive = (row.activityTools || []).filter((item): boolean => item.kind === 'tool' && item.status !== 'running').length;
   return Math.max(fromCalls, fromLive);
 }
 

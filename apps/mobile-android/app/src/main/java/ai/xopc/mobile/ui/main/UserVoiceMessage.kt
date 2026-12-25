@@ -4,6 +4,7 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ConversationMedia
 import ai.xopc.mobile.gateway.XopcLinkLoopback
 import ai.xopc.mobile.theme.LocalChatColors
+import ai.xopc.mobile.theme.themedCorners
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -40,6 +41,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
@@ -235,7 +237,9 @@ internal fun UserVoiceMessage(media: ConversationMedia,
     ceil(duration).toInt().coerceAtLeast(1)
   }
   Column(modifier) {
-    Row(modifier = Modifier.fillMaxWidth().height(48.dp).testTag("message-audio-${media.id}")
+    Row(modifier = Modifier.fillMaxWidth().height(48.dp)
+      .clip(themedCorners(12))
+      .testTag("message-audio-${media.id}")
       .combinedClickable(onLongClick = onLongPress,
         onClickLabel = stringResource(if (playing) R.string.message_audio_pause else R.string.message_audio_play), onClick = {
         if (busy || load == null && loadPlaybackUrl == null) return@combinedClickable

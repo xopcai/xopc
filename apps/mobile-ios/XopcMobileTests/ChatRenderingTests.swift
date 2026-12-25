@@ -260,7 +260,7 @@ struct ChatRenderingTests {
                           status: nil, errorMessage: nil, toolName: nil, stage: nil, presentation: "narration"), runID: "r")
         state.apply(delta("Reading files", offset: 0), runID: "r")
         #expect(state.messages.isEmpty)
-        #expect(state.executionActivity.last?.title == "Reading files")
+        #expect(state.runProgress.stages.last?.title == "Reading files")
     }
 
     @MainActor @Test func buffersReceivedOffsetsAndFlushesAtTermination() {
@@ -378,37 +378,66 @@ extension ChatRenderingTests {
         #expect(state.messages.first?.revealAnswer == false)
     }
 
-    @Test func liveActivityClassifiesAdaAmbientStatusAndAgentStagesSeparately() {
+    @Test func liveActivityBuildsUnifiedTimelineWithMilestonesAndGroupedToolSteps() {
         var progress = AssistantRunProgress(runID: "r")
-        #expect(progress.assistantAmbientStatus == nil)
-        #expect(progress.agentStatusKey == "正在思考…")
+        #expect(progress.runningTool == nil)
 
-        progress.apply(.init(name: "tool_start", sequence: 1, messageId: nil, delta: nil, offset: nil,
-                             status: nil, errorMessage: nil, toolName: "web_search", stage: nil,
-                             toolCallId: "t1", toolActivity: .init(id: "web_search", category: "web", action: "search", status: "running")))
-        #expect(progress.assistantAmbientStatus == .init(emoji: "🔍", labelKey: "正在查资料…"))
-        #expect(progress.agentStatusKey == "正在搜索资料…")
-
-        progress.apply(.init(name: "tool_end", sequence: 2, messageId: nil, delta: nil, offset: nil,
-                             status: "success", errorMessage: nil, toolName: "web_search", stage: nil,
-                             toolCallId: "t1"))
-        #expect(progress.assistantAmbientStatus == nil)
-        #expect(progress.completedToolCount == 1)
-        #expect(progress.agentStatusKey == "正在思考…")
-
+        // Opener status is not recorded as a drawer milestone
+        progress.apply(.init(name: "run_start", sequence: 1, messageId: nil, delta: nil, offset: nil,
+                             status: nil, errorMessage: nil, toolName: nil, stage: nil,
+                             liveStatus: .init(seq: 1, phase: "analyzing", source: "opener", text: "正在分析代码与架构", ambientText: "正在分析代码架构")))
+        // Thinking heading becomes a milestone
+        progress.apply(.init(name: "progress", sequence: 2, messageId: nil, delta: nil, offset: nil,
+                             status: nil, errorMessage: nil, toolName: nil, stage: "thinking",
+                             liveStatus: .init(seq: 2, phase: "thinking", source: "thinking", text: "正在梳理移动端现状", ambientText: "正在梳理思路")))
+        // Internal discovery tool is hidden
         progress.apply(.init(name: "tool_start", sequence: 3, messageId: nil, delta: nil, offset: nil,
                              status: nil, errorMessage: nil, toolName: "tool_search", stage: nil,
-                             toolCallId: "t2"))
-        #expect(progress.assistantAmbientStatus == nil)
-        #expect(progress.agentStatusKey == "正在准备工具…")
-
+                             toolCallId: "d1", toolActivity: .init(isInternal: true)))
         progress.apply(.init(name: "tool_end", sequence: 4, messageId: nil, delta: nil, offset: nil,
                              status: "success", errorMessage: nil, toolName: "tool_search", stage: nil,
-                             toolCallId: "t2"))
-        progress.apply(.init(name: "assistant_delta", sequence: 5, messageId: "m1", delta: "结果如下", offset: 0,
-                             status: nil, errorMessage: nil, toolName: nil, stage: nil))
-        #expect(progress.agentStatusKey == "正在整理回复…")
-        #expect(progress.completedToolCount == 2)
+                             toolCallId: "d1", toolActivity: .init(isInternal: true)))
+        progress.apply(.init(name: "tool_start", sequence: 5, messageId: nil, delta: nil, offset: nil,
+                             status: nil, errorMessage: nil, toolName: "exec_command", stage: nil,
+                             toolCallId: "c1", toolActivity: .init(label: "检索代码库实现", ambientLabel: "查找相关内容")))
+        progress.apply(.init(name: "tool_end", sequence: 6, messageId: nil, delta: nil, offset: nil,
+                             status: "error", errorMessage: nil, toolName: "exec_command", stage: nil,
+                             toolCallId: "c1", toolActivity: .init(detail: "退出码 1", durationMs: 300)))
+        progress.apply(.init(name: "tool_start", sequence: 7, messageId: nil, delta: nil, offset: nil,
+                             status: nil, errorMessage: nil, toolName: "exec_command", stage: nil,
+                             toolCallId: "c2", toolActivity: .init(label: "检索代码库实现", ambientLabel: "查找相关内容")))
+        progress.apply(.init(name: "tool_end", sequence: 8, messageId: nil, delta: nil, offset: nil,
+                             status: "success", errorMessage: nil, toolName: "exec_command", stage: nil,
+                             toolCallId: "c2", toolActivity: .init(durationMs: 900)))
+        progress.apply(.init(name: "tool_start", sequence: 9, messageId: nil, delta: nil, offset: nil,
+                             status: nil, errorMessage: nil, toolName: "exec_command", stage: nil,
+                             toolCallId: "c3", toolActivity: .init(label: "运行自动化测试")))
+        progress.apply(.init(name: "progress", sequence: 10, messageId: nil, delta: nil, offset: nil,
+                             status: nil, errorMessage: nil, toolName: "exec_command", stage: "tool_update",
+                             toolCallId: "c3", toolActivity: .init(label: "运行自动化测试", target: "pnpm test")))
+        progress.apply(.init(name: "tool_end", sequence: 11, messageId: nil, delta: nil, offset: nil,
+                             status: "error", errorMessage: nil, toolName: "exec_command", stage: nil,
+                             toolCallId: "c3", toolActivity: .init(detail: "已超时", durationMs: 1500)))
+        // Narrator milestone remains active at the tail
+        progress.apply(.init(name: "progress", sequence: 12, messageId: nil, delta: nil, offset: nil,
+                             status: nil, errorMessage: nil, toolName: nil, stage: "narrator",
+                             liveStatus: .init(seq: 3, phase: "verifying", source: "narrator", text: "正在核对关键细节", ambientText: "正在核对细节")))
+
+        #expect(progress.completedToolCount == 4)
+        let workRows = progress.executionDrawerRows(isAssistant: false)
+        #expect(workRows == [
+            LiveStepRow(id: "ms:2", kind: "milestone", title: "梳理移动端现状", target: nil, count: 1, meta: nil, status: "done"),
+            LiveStepRow(id: "c1", kind: "tool", title: "检索代码库实现", target: nil, count: 2, meta: "1.2s", status: "done"),
+            LiveStepRow(id: "c3", kind: "tool", title: "运行自动化测试", target: "pnpm test", count: 1, meta: "已超时 · 1.5s", status: "error"),
+            LiveStepRow(id: "ms:3", kind: "milestone", title: "正在核对关键细节", target: nil, count: 1, meta: nil, status: "running")
+        ])
+        let adaRows = progress.executionDrawerRows(isAssistant: true)
+        #expect(adaRows == [
+            LiveStepRow(id: "ms:2", kind: "milestone", title: "梳理思路", target: nil, count: 1, meta: nil, status: "done"),
+            LiveStepRow(id: "c1", kind: "tool", title: "查找相关内容", target: nil, count: 2, meta: nil, status: "done"),
+            LiveStepRow(id: "c3", kind: "tool", title: "运行自动化测试", target: nil, count: 1, meta: nil, status: "error"),
+            LiveStepRow(id: "ms:3", kind: "milestone", title: "正在核对细节", target: nil, count: 1, meta: nil, status: "running")
+        ])
     }
 
     @Test func historyAggregatesCompletedToolStepCountsPerTurn() throws {

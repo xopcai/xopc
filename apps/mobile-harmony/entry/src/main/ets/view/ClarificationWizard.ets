@@ -294,7 +294,7 @@ export struct XopcClarificationWizard {
                     .fontSize(12).fontColor(p.secondaryText).maxLines(1).layoutWeight(1)
                   Button({ type: ButtonType.Normal }) {
                     Text($r('app.string.clarify_clear')).fontSize(12).fontColor(p.tertiaryText)
-                  }.height(26).padding({ left: 6, right: 6 }).backgroundColor(Color.Transparent).enabled(!this.locked())
+                  }.height(26).padding({ left: 6, right: 6 }).borderRadius(this.colors.corner(8)).backgroundColor(Color.Transparent).enabled(!this.locked())
                     .onClick((): void => { this.update('', this.answer()?.text ?? ''); })
                 }.width('100%')
               }
