@@ -32,17 +32,44 @@ export struct XopcVoiceCallView {
 
   aboutToAppear(): void {
     this.timer = setInterval((): void => { this.now = Date.now(); }, 1000);
-    if (!this.layout.reduceMotion) {
+    this.syncPulseTimer();
+  }
+  aboutToDisappear(): void {
+    clearInterval(this.timer); this.timer = -1;
+    this.stopPulseTimer();
+  }
+
+  @Monitor('layout.reduceMotion', 'layout.foreground', 'call.phase', 'call.expanded', 'call.muted')
+  onPulseEligibilityChange(): void {
+    this.syncPulseTimer();
+  }
+
+  private shouldPulseOrb(): boolean {
+    return !this.layout.reduceMotion && this.layout.foreground
+      && this.call.phase !== 'idle' && this.call.phase !== 'paused'
+      && this.call.expanded && !this.call.muted;
+  }
+
+  private syncPulseTimer(): void {
+    if (!this.shouldPulseOrb()) {
+      this.stopPulseTimer();
+      this.orbPulse = false;
+      return;
+    }
+    if (this.pulseTimer === -1) {
       this.pulseTimer = setInterval((): void => {
-        if (this.call.expanded && this.call.phase !== 'paused' && !this.call.muted) {
+        if (this.shouldPulseOrb()) {
           this.orbPulse = !this.orbPulse;
         }
       }, 1100);
     }
   }
-  aboutToDisappear(): void {
-    clearInterval(this.timer); this.timer = -1;
-    clearInterval(this.pulseTimer); this.pulseTimer = -1;
+
+  private stopPulseTimer(): void {
+    if (this.pulseTimer !== -1) {
+      clearInterval(this.pulseTimer);
+      this.pulseTimer = -1;
+    }
   }
 
   private isOrbEnergetic(): boolean {

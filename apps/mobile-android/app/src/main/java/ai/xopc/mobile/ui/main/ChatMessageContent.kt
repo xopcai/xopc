@@ -298,6 +298,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       if (isUser) Alignment.End else Alignment.Start,
       verticalArrangement = Arrangement.spacedBy(2.dp)) {
     var pressPosition by remember(message.id) { mutableStateOf(Offset.Zero) }
+    var menuAnchorFromQuickRow by remember(message.id) { mutableStateOf(false) }
     var bubbleCoordinates by remember(message.id) { mutableStateOf<LayoutCoordinates?>(null) }
     val widthModifier = if (userSingleStandalonePhoto) Modifier.widthIn(max = bubbleWidth) else Modifier.width(bubbleWidth)
     val containerBackground = if (userImageOnly) {
@@ -313,7 +314,12 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       .clip(themedCorners(if (isUser) 18 else 20))
       .background(containerBackground)
       .then(if (actionsEnabled && !selectingText) Modifier.combinedClickable(
-        onClick = { if (showPreview) onViewMore() }, onLongClick = onMore, hapticFeedbackEnabled = true,
+        onClick = { if (showPreview) onViewMore() },
+        onLongClick = {
+          menuAnchorFromQuickRow = false
+          onMore()
+        },
+        hapticFeedbackEnabled = true,
         onLongClickLabel = stringResource(R.string.assistant_message_more))
         .then(if (isUser) Modifier.testTag("message-more-${message.id}") else Modifier)
         else Modifier)
@@ -490,9 +496,12 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       }
     }
 
-    if (menuContent != null) {
+    if (menuContent != null && !menuAnchorFromQuickRow) {
       Box(Modifier.absoluteOffset { IntOffset(pressPosition.x.roundToInt(), pressPosition.y.roundToInt()) }) {
-        DropdownMenu(expanded = true, onDismissRequest = onDismissMenu,
+        DropdownMenu(expanded = true, onDismissRequest = {
+          menuAnchorFromQuickRow = false
+          onDismissMenu()
+        },
           modifier = Modifier.widthIn(min = 216.dp, max = 280.dp).heightIn(max = 480.dp),
           shape = themedCorners(18), containerColor = MaterialTheme.colorScheme.surfaceContainer,
           content = menuContent)
@@ -513,11 +522,19 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     }
     }
 
-    if (!isUser && !streaming && actionsEnabled && !selectingText && displayText.isNotBlank()) {
+    if (!isUser && !streaming && !activeStreaming && message.answerConfirmed && actionsEnabled && !selectingText && message.text.isNotBlank()) {
       AssistantQuickActionRow(
         messageId = message.id,
-        onCopy = { onCopy(displayText) },
-        onMore = onMore,
+        onCopy = { onCopy(message.text) },
+        onMore = {
+          menuAnchorFromQuickRow = true
+          onMore()
+        },
+        menuContent = if (menuAnchorFromQuickRow) menuContent else null,
+        onDismissMenu = {
+          menuAnchorFromQuickRow = false
+          onDismissMenu()
+        },
       )
     }
 
@@ -530,6 +547,8 @@ private fun AssistantQuickActionRow(
   messageId: String,
   onCopy: () -> Unit,
   onMore: () -> Unit,
+  menuContent: (@Composable ColumnScope.() -> Unit)? = null,
+  onDismissMenu: () -> Unit = {},
 ) {
   var copied by remember(messageId) { mutableStateOf(false) }
   var copyResetJob by remember(messageId) { mutableStateOf<Job?>(null) }
@@ -561,19 +580,31 @@ private fun AssistantQuickActionRow(
         modifier = Modifier.size(16.dp),
       )
     }
-    IconButton(
-      onClick = {
-        XopcHaptics.click(view)
-        onMore()
-      },
-      modifier = Modifier.size(40.dp).testTag("message-quick-more-$messageId"),
-    ) {
-      Icon(
-        painter = painterResource(R.drawable.action_more_horizontal),
-        contentDescription = stringResource(R.string.assistant_message_more),
-        tint = iconTint,
-        modifier = Modifier.size(16.dp),
-      )
+    Box {
+      IconButton(
+        onClick = {
+          XopcHaptics.click(view)
+          onMore()
+        },
+        modifier = Modifier.size(40.dp).testTag("message-quick-more-$messageId"),
+      ) {
+        Icon(
+          painter = painterResource(R.drawable.action_more_horizontal),
+          contentDescription = stringResource(R.string.assistant_message_more),
+          tint = iconTint,
+          modifier = Modifier.size(16.dp),
+        )
+      }
+      if (menuContent != null) {
+        DropdownMenu(
+          expanded = true,
+          onDismissRequest = onDismissMenu,
+          modifier = Modifier.widthIn(min = 216.dp, max = 280.dp).heightIn(max = 480.dp),
+          shape = themedCorners(18),
+          containerColor = MaterialTheme.colorScheme.surfaceContainer,
+          content = menuContent,
+        )
+      }
     }
   }
 }

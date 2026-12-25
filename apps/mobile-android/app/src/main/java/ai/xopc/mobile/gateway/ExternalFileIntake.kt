@@ -15,7 +15,7 @@ import org.json.JSONObject
 
 data class ExternalFileBatch(val id: String, val createdAt: Long, val files: List<ChatAttachment>,
   val errors: List<String>, val targetGateway: String? = null, val targetDevice: String? = null,
-  val targetConversation: String? = null, val state: String = STATE_READY)
+  val targetConversation: String? = null, val state: String = ExternalFileIntake.STATE_READY)
 
 /** Capture transient URI grants immediately; keep bytes encrypted in the attachment store. */
 class ExternalFileIntake private constructor(context: Context) {

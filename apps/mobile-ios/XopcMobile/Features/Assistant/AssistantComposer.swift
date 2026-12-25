@@ -490,7 +490,7 @@ struct AssistantComposer: View {
         }
         .buttonStyle(.plain)
         .disabled(isStopping)
-        .accessibilityLabel(AppLocalization.string("停止生成", locale: locale))
+        .accessibilityLabel(AppLocalization.string(isStopping ? "正在停止" : "停止生成", locale: locale))
         .accessibilityIdentifier(isActive ? "assistant-chat-stop" : "inactive-assistant-chat-stop")
     }
 

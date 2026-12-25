@@ -109,6 +109,7 @@ struct LiveExecutionStatusBar: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(displayedText.isEmpty ? targetPrimaryLine : displayedText)
+                .accessibilityValue(canExpandDetails ? AppLocalization.string(detailsExpanded ? "已展开" : "已折叠", locale: locale) : "")
                 .accessibilityAddTraits(canExpandDetails ? .isButton : [])
                 .accessibilityAction {
                     guard canExpandDetails else { return }

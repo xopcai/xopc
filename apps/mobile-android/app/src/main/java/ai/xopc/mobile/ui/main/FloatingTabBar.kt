@@ -157,13 +157,17 @@ internal fun FloatingTabBar(
     contentAlignment = Alignment.Center,
   ) {
     val motionAllowed = rememberMotionAllowed()
-    val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
+    val rawSelectedIndex = tabs.indexOf(selectedTab)
+    val hasSelectedTab = rawSelectedIndex >= 0
+    val selectedIndex = rawSelectedIndex.coerceAtLeast(0)
     val tabCount = tabs.size.coerceAtLeast(1)
     val animatedTabIndex = remember { Animatable(selectedIndex.toFloat()) }
     var lastTargetIndex by remember { mutableStateOf(selectedIndex) }
     var spanDistance by remember { mutableStateOf(0f) }
-    LaunchedEffect(selectedIndex, motionAllowed) {
-      if (!motionAllowed) {
+    LaunchedEffect(rawSelectedIndex, motionAllowed) {
+      if (!hasSelectedTab) {
+        spanDistance = 0f
+      } else if (!motionAllowed) {
         spanDistance = 0f
         lastTargetIndex = selectedIndex
         animatedTabIndex.snapTo(selectedIndex.toFloat())
@@ -186,6 +190,7 @@ internal fun FloatingTabBar(
         .testTag("floating-tab-bar")
         .padding(horizontal = 4.dp)
         .drawBehind {
+          if (!hasSelectedTab) return@drawBehind
           val gapPx = 2.dp.toPx()
           val totalGaps = (tabCount - 1).coerceAtLeast(0) * gapPx
           val slotWidth = ((size.width - totalGaps) / tabCount).coerceAtLeast(0f)

@@ -1052,6 +1052,450 @@ internal fun MainContent(
   navState: MobileTabNavState = rememberMobileTabNavState(selectedTab?.toNavSnapshot() ?: MobileNavSnapshot()),
   modifier: Modifier = Modifier,
 ) {
+  MainContentScope(
+    selectedTab = selectedTab,
+    onSelectTab = onSelectTab,
+    connection = connection,
+    onRememberChatTab = onRememberChatTab,
+    mobilePush = mobilePush,
+    onPair = onPair,
+    onCancelPairing = onCancelPairing,
+    onScanPairing = onScanPairing,
+    pairingScanning = pairingScanning,
+    pairingScanError = pairingScanError,
+    onConversationSearchChange = onConversationSearchChange,
+    onConversationScope = onConversationScope,
+    onRefreshConversations = onRefreshConversations,
+    onRefreshRecentConversations = onRefreshRecentConversations,
+    sidebarDisplayActions = sidebarDisplayActions,
+    onRefreshAssistantUnread = onRefreshAssistantUnread,
+    onUpdateUnreadViewingContext = onUpdateUnreadViewingContext,
+    onMarkConversationRead = onMarkConversationRead,
+    onMarkAllConversationsRead = onMarkAllConversationsRead,
+    onClearConversationsUnread = onClearConversationsUnread,
+    onClearAssistantUnread = onClearAssistantUnread,
+    onLoadMoreRecentConversations = onLoadMoreRecentConversations,
+    onLoadCapabilities = onLoadCapabilities,
+    onCapabilitySetupChat = onCapabilitySetupChat,
+    onCapabilityPanel = onCapabilityPanel,
+    onSetDeviceCapability = onSetDeviceCapability,
+    onLoadCapabilityDevices = onLoadCapabilityDevices,
+    onUseConnectedComputer = onUseConnectedComputer,
+    onShareDeviceConnectionFile = onShareDeviceConnectionFile,
+    onReselectConnectedComputer = onReselectConnectedComputer,
+    onCreateAgentConversation = onCreateAgentConversation,
+    onLoadMoreConversations = onLoadMoreConversations,
+    onLoadOlderHistory = onLoadOlderHistory,
+    onSelectConversation = onSelectConversation,
+    onRestoreConversation = onRestoreConversation,
+    onSelectProjectConversation = onSelectProjectConversation,
+    onRetryConversation = onRetryConversation,
+    onRetryChatNetwork = onRetryChatNetwork,
+    onSelectTaskChildConversation = onSelectTaskChildConversation,
+    onCreateConversation = onCreateConversation,
+    onCreateOrdinaryDraft = onCreateOrdinaryDraft,
+    onCreateInChatDraft = onCreateInChatDraft,
+    onCreateProjectConversation = onCreateProjectConversation,
+    onDiscardDraft = onDiscardDraft,
+    onBeginRename = onBeginRename,
+    onRenameDraftChange = onRenameDraftChange,
+    onSaveRename = onSaveRename,
+    onCancelRename = onCancelRename,
+    onTogglePin = onTogglePin,
+    onToggleArchive = onToggleArchive,
+    onBatchConversations = onBatchConversations,
+    onBeginConversationShare = onBeginConversationShare,
+    onConfirmConversationShare = onConfirmConversationShare,
+    onDismissConversationShare = onDismissConversationShare,
+    onRevokeConversationShare = onRevokeConversationShare,
+    onScheduleDelete = onScheduleDelete,
+    onUndoDelete = onUndoDelete,
+    onDismissComposerErrors = onDismissComposerErrors,
+    onDraftChange = onDraftChange,
+    onObserveSuggestion = onObserveSuggestion,
+    onSendSuggestion = onSendSuggestion,
+    onLoadComposerPalette = onLoadComposerPalette,
+    onPickDraftAttachment = onPickDraftAttachment,
+    onRemoveDraftAttachment = onRemoveDraftAttachment,
+    onPreviewDraftImage = onPreviewDraftImage,
+    onPreviewDraftFile = onPreviewDraftFile,
+    onRemoveDraftRef = onRemoveDraftRef,
+    onLoadReferences = onLoadReferences,
+    onAddDraftRef = onAddDraftRef,
+    onSetDraftReplyTo = onSetDraftReplyTo,
+    onSendMessage = onSendMessage,
+    onRetryPendingInput = onRetryPendingInput,
+    onRetryQueuedInput = onRetryQueuedInput,
+    onStopRun = onStopRun,
+    onReloadModels = onReloadModels,
+    onSelectModel = onSelectModel,
+    onSelectThinking = onSelectThinking,
+    onSelectServiceTier = onSelectServiceTier,
+    approvalPolicyActions = approvalPolicyActions,
+    onReloadAgents = onReloadAgents,
+    onSwitchAgent = onSwitchAgent,
+    onSwitchAgentInProject = onSwitchAgentInProject,
+    onHandoffAgent = onHandoffAgent,
+    onClearHandoffError = onClearHandoffError,
+    onReloadContext = onReloadContext,
+    onLoadContextPanel = onLoadContextPanel,
+    onSetContextDirectory = onSetContextDirectory,
+    onAddContextFile = onAddContextFile,
+    onCreateContextConversation = onCreateContextConversation,
+    onRefreshClarification = onRefreshClarification,
+    onRespondToClarification = onRespondToClarification,
+    onRefreshChatSchedule = onRefreshChatSchedule,
+    onCreateChatSchedule = onCreateChatSchedule,
+    onUpdateChatSchedule = onUpdateChatSchedule,
+    onDeleteChatSchedule = onDeleteChatSchedule,
+    onActivateChatScheduleDraft = onActivateChatScheduleDraft,
+    onCancelChatScheduleDraft = onCancelChatScheduleDraft,
+    onTriggerChatScheduleNow = onTriggerChatScheduleNow,
+    onRefreshConnectionWait = onRefreshConnectionWait,
+    onConnectionWaitAction = onConnectionWaitAction,
+    onLoadAutomations = onLoadAutomations,
+    onOpenAutomation = onOpenAutomation,
+    onOpenAutomationRun = onOpenAutomationRun,
+    onAutomationAction = onAutomationAction,
+    assistantOverviewAccess = assistantOverviewAccess,
+    onRequestAutomationConfiguration = onRequestAutomationConfiguration,
+    onShowAutomationConfiguration = onShowAutomationConfiguration,
+    onUpdateAutomation = onUpdateAutomation,
+    onDeleteAutomation = onDeleteAutomation,
+    onAutomationRunAction = onAutomationRunAction,
+    onRefreshProgressTasks = onRefreshProgressTasks,
+    onLoadMoreProgressTasks = onLoadMoreProgressTasks,
+    onOpenProgressTask = onOpenProgressTask,
+    onProgressTaskCommand = onProgressTaskCommand,
+    onStartProgressTask = onStartProgressTask,
+    onCreateTaskWithChat = onCreateTaskWithChat,
+    onLoadProgressProjects = onLoadProgressProjects,
+    onOpenProgressProject = onOpenProgressProject,
+    onWriteProgressProject = onWriteProgressProject,
+    onCreateProjectNote = onCreateProjectNote,
+    onCreateProgressTask = onCreateProgressTask,
+    onResolveTaskConversation = onResolveTaskConversation,
+    onRestoreTaskConversation = onRestoreTaskConversation,
+    onSaveProgressTask = onSaveProgressTask,
+    onProgressTaskSearchChange = onProgressTaskSearchChange,
+    onSubmitProgressTaskSearch = onSubmitProgressTaskSearch,
+    onSaveMessageAsNote = onSaveMessageAsNote,
+    onReuseMessage = onReuseMessage,
+    onRegenerateMessage = onRegenerateMessage,
+    generatedMediaAccess = generatedMediaAccess,
+    modelSettingsAccess = modelSettingsAccess,
+    browserPreviewAccess = browserPreviewAccess,
+    spaceLibraryAccess = spaceLibraryAccess,
+    spacesAccess = spacesAccess,
+    cacheManager = cacheManager,
+    onUseLibraryFile = onUseLibraryFile,
+    onLoadMessageMedia = onLoadMessageMedia,
+    messageMediaStreaming = messageMediaStreaming,
+    onSpeechChunk = onSpeechChunk,
+    onTranscribeAudio = onTranscribeAudio,
+    onCreateVoiceCall = onCreateVoiceCall,
+    onCancelVoiceCall = onCancelVoiceCall,
+    onVoiceClarification = onVoiceClarification,
+    onPendingVoiceApproval = onPendingVoiceApproval,
+    onRespondVoiceApproval = onRespondVoiceApproval,
+    onSendVoiceRecording = onSendVoiceRecording,
+    onCopyMessageText = onCopyMessageText,
+    onLoadNotes = onLoadNotes,
+    onNoteFileSpaces = onNoteFileSpaces,
+    onNoteFiles = onNoteFiles,
+    onNoteFileContent = onNoteFileContent,
+    onUploadSpaceFile = onUploadSpaceFile,
+    noteRecordings = noteRecordings,
+    onLoadMoreNotes = onLoadMoreNotes,
+    onOpenNote = onOpenNote,
+    onNewNote = onNewNote,
+    onNoteDraftChange = onNoteDraftChange,
+    onSaveNoteDraft = onSaveNoteDraft,
+    onCreatedNoteHandled = onCreatedNoteHandled,
+    onOpenNoteDraft = onOpenNoteDraft,
+    onEditNote = onEditNote,
+    onResolveNoteConflict = onResolveNoteConflict,
+    onNoteMetadataChange = onNoteMetadataChange,
+    onLoadNoteHistory = onLoadNoteHistory,
+    onLoadNoteSnapshot = onLoadNoteSnapshot,
+    onRestoreNoteSnapshot = onRestoreNoteSnapshot,
+    onNoteRestorationHandled = onNoteRestorationHandled,
+    onDeleteNote = onDeleteNote,
+    onNoteDeletionHandled = onNoteDeletionHandled,
+    onShareNote = onShareNote,
+    onDismissNoteShare = onDismissNoteShare,
+    onNoteAiPreview = onNoteAiPreview,
+    onApplyNoteAi = onApplyNoteAi,
+    onContinueNoteChat = onContinueNoteChat,
+    onAttachNoteFile = onAttachNoteFile,
+    onAttachNoteVoice = onAttachNoteVoice,
+    onLoadNoteAttachment = onLoadNoteAttachment,
+    onToggleNoteTask = onToggleNoteTask,
+    onNoteInsertBlockChange = onNoteInsertBlockChange,
+    onLoadShares = onLoadShares,
+    onCloseShares = onCloseShares,
+    onRevokeShare = onRevokeShare,
+    onExtendShare = onExtendShare,
+    memoryRepository = memoryRepository,
+    onLoadAssistant = onLoadAssistant,
+    onOpenAssistant = onOpenAssistant,
+    onLoadAssistantVoiceChoices = onLoadAssistantVoiceChoices,
+    onUpdateAssistantProfile = onUpdateAssistantProfile,
+    onLoadAssistantModel = onLoadAssistantModel,
+    onSaveAssistantModel = onSaveAssistantModel,
+    onLoadProactivity = onLoadProactivity,
+    onSaveProactivity = onSaveProactivity,
+    onUploadAssistantAvatar = onUploadAssistantAvatar,
+    onOpenGatewayProfiles = onOpenGatewayProfiles,
+    onProbeGateway = onProbeGateway,
+    onActivateGateway = onActivateGateway,
+    onSelectGatewayRoute = onSelectGatewayRoute,
+    onRenameGateway = onRenameGateway,
+    onRemoveGateway = onRemoveGateway,
+    appearanceMode = appearanceMode,
+    onAppearanceModeChange = onAppearanceModeChange,
+    colorScheme = colorScheme,
+    onColorSchemeChange = onColorSchemeChange,
+    language = language,
+    onLanguageChange = onLanguageChange,
+    onRespondToSecretRequest = onRespondToSecretRequest,
+    onClearSecretRequestError = onClearSecretRequestError,
+    appUpdateState = appUpdateState,
+    appUpdateActions = appUpdateActions,
+    navState = navState,
+    modifier = modifier,
+  ).Content()
+}
+
+private class MainContentScope(
+  val selectedTab: HomeTab?,
+  val onSelectTab: (HomeTab) -> Unit = {},
+  val connection: ConnectionUiState,
+  val onRememberChatTab: (MobileTab) -> Unit = {},
+  val mobilePush: ai.xopc.mobile.gateway.MobilePushClient?,
+  val onPair: (String) -> Unit = {},
+  val onCancelPairing: () -> Unit = {},
+  val onScanPairing: () -> Unit = {},
+  val pairingScanning: Boolean,
+  val pairingScanError: Boolean,
+  val onConversationSearchChange: (String) -> Unit = {},
+  val onConversationScope: (ConversationHistoryScope?) -> Unit = {},
+  val onRefreshConversations: () -> Unit = {},
+  val onRefreshRecentConversations: () -> Unit = {},
+  val sidebarDisplayActions: SidebarDisplayActions,
+  val onRefreshAssistantUnread: suspend (String, String?, String?) -> Unit = { _, _, _ -> },
+  val onUpdateUnreadViewingContext: (String?, String?, String?, String?) -> Unit = { _, _, _, _ -> },
+  val onMarkConversationRead: (String, String?, Long?) -> Unit = { _, _, _ -> },
+  val onMarkAllConversationsRead: () -> Unit = {},
+  val onClearConversationsUnread: (((Boolean) -> Unit)) -> Unit = { cb -> onMarkAllConversationsRead(); cb(true) },
+  val onClearAssistantUnread: (((Boolean) -> Unit)) -> Unit = { cb -> cb(true) },
+  val onLoadMoreRecentConversations: () -> Unit = {},
+  val onLoadCapabilities: suspend (String) -> CapabilityPage = { CapabilityPage(emptyList()) },
+  val onCapabilitySetupChat: (String, Boolean) -> Unit = { _, _ -> },
+  val onCapabilityPanel: suspend (String, String, JSONObject?) -> JSONObject = { _, _, _ -> JSONObject() },
+  val onSetDeviceCapability: suspend (String, Boolean, String) -> Unit = { _, _, _ -> },
+  val onLoadCapabilityDevices: suspend () -> ai.xopc.mobile.gateway.DeviceConnections = { ai.xopc.mobile.gateway.DeviceConnections(null, emptyList()) },
+  val onUseConnectedComputer: suspend (String) -> Unit = {},
+  val onShareDeviceConnectionFile: suspend (Uri) -> Unit = {},
+  val onReselectConnectedComputer: () -> Unit = {},
+  val onCreateAgentConversation: (String) -> Unit = {},
+  val onLoadMoreConversations: () -> Unit = {},
+  val onLoadOlderHistory: () -> Unit = {},
+  val onSelectConversation: (String) -> Unit = {},
+  val onRestoreConversation: (String) -> Unit = onSelectConversation,
+  val onSelectProjectConversation: (String, String) -> Unit = { id, _ -> onRestoreConversation(id) },
+  val onRetryConversation: (String) -> Unit = onSelectConversation,
+  val onRetryChatNetwork: () -> Unit = {},
+  val onSelectTaskChildConversation: (String, String) -> Unit = { _, _ -> },
+  val onCreateConversation: () -> Unit = {},
+  val onCreateOrdinaryDraft: suspend () -> String = { error("UNAVAILABLE") },
+  val onCreateInChatDraft: (suspend () -> String)? = null,
+  val onCreateProjectConversation: suspend (String) -> String = { error("UNAVAILABLE") },
+  val onDiscardDraft: (String) -> Unit = {},
+  val onBeginRename: (String) -> Unit = {},
+  val onRenameDraftChange: (String) -> Unit = {},
+  val onSaveRename: () -> Unit = {},
+  val onCancelRename: () -> Unit = {},
+  val onTogglePin: (String) -> Unit = {},
+  val onToggleArchive: (String) -> Unit = {},
+  val onBatchConversations: (List<String>, String) -> Unit = { _, _ -> },
+  val onBeginConversationShare: (String) -> Unit = {},
+  val onConfirmConversationShare: (Long, List<String>) -> Unit = { _, _ -> },
+  val onDismissConversationShare: () -> Unit = {},
+  val onRevokeConversationShare: () -> Unit = {},
+  val onScheduleDelete: (String) -> Unit = {},
+  val onUndoDelete: () -> Unit = {},
+  val onDismissComposerErrors: (String?, String?) -> Unit = { _, _ -> },
+  val onDraftChange: (String) -> Unit = {},
+  val onObserveSuggestion: (String?) -> Unit = {},
+  val onSendSuggestion: (String) -> Boolean = { false },
+  val onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem> = { emptyList() },
+  val onPickDraftAttachment: (String, String, Int) -> Unit = { _, _, _ -> },
+  val onRemoveDraftAttachment: (String) -> Unit = {},
+  val onPreviewDraftImage: suspend (String, ChatAttachment) -> Bitmap? = { _, _ -> null },
+  val onPreviewDraftFile: suspend (String, ChatAttachment) -> ByteArray? = { _, _ -> null },
+  val onRemoveDraftRef: (String, String) -> Unit = { _, _ -> },
+  val onLoadReferences: (String, String) -> Unit = { _, _ -> },
+  val onAddDraftRef: (ReferencePickerItem) -> Boolean = { false },
+  val onSetDraftReplyTo: (ai.xopc.mobile.gateway.MessageReplyTo?) -> Unit = {},
+  val onSendMessage: (String) -> Unit = {},
+  val onRetryPendingInput: () -> Unit = {},
+  val onRetryQueuedInput: (String) -> Unit = { onRetryPendingInput() },
+  val onStopRun: () -> Unit = {},
+  val onReloadModels: () -> Unit = {},
+  val onSelectModel: (String) -> Unit = {},
+  val onSelectThinking: (String) -> Unit = {},
+  val onSelectServiceTier: (String) -> Unit = {},
+  val approvalPolicyActions: ApprovalPolicyActions,
+  val onReloadAgents: () -> Unit = {},
+  val onSwitchAgent: (String, Boolean) -> Unit = { _, _ -> },
+  val onSwitchAgentInProject: (String, String, Boolean) -> Unit = { _, _, _ -> },
+  val onHandoffAgent: (String) -> Unit = {},
+  val onClearHandoffError: () -> Unit = {},
+  val onReloadContext: () -> Unit = {},
+  val onLoadContextPanel: (String, String, String) -> Unit = { _, _, _ -> },
+  val onSetContextDirectory: () -> Unit = {},
+  val onAddContextFile: (ManagedFile) -> Unit = {},
+  val onCreateContextConversation: (String?, String?) -> Unit = { _, _ -> },
+  val onRefreshClarification: () -> Unit = {},
+  val onRespondToClarification: (ClarificationCommand) -> Unit = {},
+  val onRefreshChatSchedule: (String?) -> Unit = {},
+  val onCreateChatSchedule: suspend (String, ChatScheduleMutationInput) -> ChatScheduleState = { _, _ -> error("UNAVAILABLE") },
+  val onUpdateChatSchedule: suspend (String, String, ChatScheduleMutationInput) -> ChatScheduleState = { _, _, _ -> error("UNAVAILABLE") },
+  val onDeleteChatSchedule: suspend (String, String) -> ChatScheduleState = { _, _ -> error("UNAVAILABLE") },
+  val onActivateChatScheduleDraft: suspend (String, String) -> ChatScheduleState = { _, _ -> error("UNAVAILABLE") },
+  val onCancelChatScheduleDraft: suspend (String, String) -> ChatScheduleState = { _, _ -> error("UNAVAILABLE") },
+  val onTriggerChatScheduleNow: suspend (String, String) -> ChatScheduleTriggerResult = { _, _ -> error("UNAVAILABLE") },
+  val onRefreshConnectionWait: () -> Unit = {},
+  val onConnectionWaitAction: suspend (ai.xopc.mobile.gateway.ConnectionWaitSnapshot, String, String?, String?) -> String? = { _, _, _, _ -> null },
+  val onLoadAutomations: () -> Unit = {},
+  val onOpenAutomation: (String) -> Unit = {},
+  val onOpenAutomationRun: (String) -> Unit = {},
+  val onAutomationAction: (String, String) -> Unit = { _, _ -> },
+  val assistantOverviewAccess: ai.xopc.mobile.gateway.AssistantOverviewAccess?,
+  val onRequestAutomationConfiguration: suspend (String?, String?) -> String = { _, _ -> error("UNAVAILABLE") },
+  val onShowAutomationConfiguration: (String, String) -> Unit = { _, _ -> },
+  val onUpdateAutomation: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
+  val onDeleteAutomation: (String, String) -> Unit = { _, _ -> },
+  val onAutomationRunAction: (String, String) -> Unit = { _, _ -> },
+  val onRefreshProgressTasks: () -> Unit = {},
+  val onLoadMoreProgressTasks: () -> Unit = {},
+  val onOpenProgressTask: (String) -> Unit = {},
+  val onProgressTaskCommand: (String) -> Unit = {},
+  val onStartProgressTask: (String) -> Unit = {},
+  val onCreateTaskWithChat: () -> Unit = {},
+  val onLoadProgressProjects: () -> Unit = {},
+  val onOpenProgressProject: (String) -> Unit = {},
+  val onWriteProgressProject: suspend (ai.xopc.mobile.gateway.ProjectMutation) -> ai.xopc.mobile.gateway.ProgressProject = { error("UNAVAILABLE") },
+  val onCreateProjectNote: (String) -> Unit = {},
+  val onCreateProgressTask: (ProgressTaskEdit) -> Unit = {},
+  val onResolveTaskConversation: suspend (String) -> String = { error("UNAVAILABLE") },
+  val onRestoreTaskConversation: (String, String) -> Unit = { _, _ -> },
+  val onSaveProgressTask: (String, Int, ProgressTaskEdit) -> Unit = { _, _, _ -> },
+  val onProgressTaskSearchChange: (String) -> Unit = {},
+  val onSubmitProgressTaskSearch: () -> Unit = {},
+  val onSaveMessageAsNote: (String) -> Unit = {},
+  val onReuseMessage: (String) -> Boolean = { false },
+  val onRegenerateMessage: (String) -> Boolean = { false },
+  val generatedMediaAccess: GeneratedMediaAccess?,
+  val modelSettingsAccess: ai.xopc.mobile.gateway.ModelSettingsAccess?,
+  val browserPreviewAccess: ai.xopc.mobile.gateway.BrowserPreviewAccess?,
+  val spaceLibraryAccess: ai.xopc.mobile.gateway.SpaceLibraryAccess?,
+  val spacesAccess: ai.xopc.mobile.gateway.SpacesAccess?,
+  val cacheManager: ai.xopc.mobile.gateway.MobileCacheManager?,
+  val onUseLibraryFile: suspend (String, ai.xopc.mobile.gateway.LibraryVersion, ai.xopc.mobile.gateway.LibraryOrigin?) -> Unit =
+    { _, _, _ -> error("LIBRARY_UNAVAILABLE") },
+  val onLoadMessageMedia: suspend (String, ConversationMedia) -> ByteArray = { _, _ ->
+    throw IllegalStateException("MEDIA_UNAVAILABLE")
+  },
+  val messageMediaStreaming: MessageMediaStreaming?,
+  val onSpeechChunk: suspend (String, String) -> ByteArray = { _, _ ->
+    throw IllegalStateException("SPEECH_UNAVAILABLE")
+  },
+  val onTranscribeAudio: suspend (ByteArray, String) -> String = { _, _ ->
+    throw IllegalStateException("TRANSCRIPTION_UNAVAILABLE")
+  },
+  val onCreateVoiceCall: suspend (String, String, String, Boolean) -> VoiceCallConnection = { _, _, _, _ ->
+    throw IllegalStateException("VOICE_UNAVAILABLE")
+  },
+  val onCancelVoiceCall: suspend (VoiceCallConnection) -> Unit = {},
+  val onVoiceClarification: suspend (String, Int, String, String) -> Unit = { _, _, _, _ -> },
+  val onPendingVoiceApproval: suspend (String) -> VoiceApproval? = { null },
+  val onRespondVoiceApproval: suspend (VoiceApproval, Boolean) -> Unit = { _, _ -> },
+  val onSendVoiceRecording: suspend (ByteArray, Int) -> Unit = { _, _ ->
+    throw IllegalStateException("VOICE_UNAVAILABLE")
+  },
+  val onCopyMessageText: (String) -> Unit = {},
+  val onLoadNotes: (String, String) -> Unit = { _, _ -> },
+  val onNoteFileSpaces: suspend () -> List<ManagedFileSpace> = { emptyList() },
+  val onNoteFiles: suspend (String?, String, String) -> List<ManagedFile> = { _, _, _ -> emptyList() },
+  val onNoteFileContent: suspend (String) -> ByteArray = { byteArrayOf() },
+  val onUploadSpaceFile: (suspend (String, String, String, Uri, String?) -> ManagedFile)? = null,
+  val noteRecordings: ai.xopc.mobile.gateway.NoteRecordingsGateway?,
+  val onLoadMoreNotes: () -> Unit = {},
+  val onOpenNote: (String) -> Unit = {},
+  val onNewNote: () -> Unit = {},
+  val onNoteDraftChange: (String, String) -> Unit = { _, _ -> },
+  val onSaveNoteDraft: () -> Unit = {},
+  val onCreatedNoteHandled: (String) -> Unit = {},
+  val onOpenNoteDraft: (String) -> Unit = {},
+  val onEditNote: () -> Unit = {},
+  val onResolveNoteConflict: (Boolean) -> Unit = {},
+  val onNoteMetadataChange: (NoteMetadataPatch) -> Unit = {},
+  val onLoadNoteHistory: () -> Unit = {},
+  val onLoadNoteSnapshot: (Long) -> Unit = {},
+  val onRestoreNoteSnapshot: () -> Unit = {},
+  val onNoteRestorationHandled: (String) -> Unit = {},
+  val onDeleteNote: () -> Unit = {},
+  val onNoteDeletionHandled: (String) -> Unit = {},
+  val onShareNote: () -> Unit = {},
+  val onDismissNoteShare: () -> Unit = {},
+  val onNoteAiPreview: suspend (String) -> NoteAiPreview = { throw IllegalStateException("AI_UNAVAILABLE") },
+  val onApplyNoteAi: (NoteAiPreview) -> Unit = {},
+  val onContinueNoteChat: suspend (String, String?) -> String = { _, _ -> throw IllegalStateException("CHAT_UNAVAILABLE") },
+  val onAttachNoteFile: suspend (Uri) -> Unit = { throw IllegalStateException("MEDIA_UNAVAILABLE") },
+  val onAttachNoteVoice: suspend (ByteArray, Int) -> Unit = { _, _ ->
+    throw IllegalStateException("MEDIA_UNAVAILABLE")
+  },
+  val onLoadNoteAttachment: suspend (String, String) -> ByteArray = { _, _ -> byteArrayOf() },
+  val onToggleNoteTask: (Int, Boolean) -> Unit = { _, _ -> },
+  val onNoteInsertBlockChange: (Int) -> Unit = {},
+  val onLoadShares: () -> Unit = {},
+  val onCloseShares: () -> Unit = {},
+  val onRevokeShare: (String) -> Unit = {},
+  val onExtendShare: (String, Int) -> Unit = { _, _ -> },
+  val memoryRepository: MemoryRepository?,
+  val onLoadAssistant: () -> Unit = {},
+  val onOpenAssistant: () -> Unit = {},
+  val onLoadAssistantVoiceChoices: () -> Unit = {},
+  val onUpdateAssistantProfile: (String, String, String?, Boolean, String) -> Unit = { _, _, _, _, _ -> },
+  val onLoadAssistantModel: LoadAssistantModel?,
+  val onSaveAssistantModel: SaveAssistantModel?,
+  val onLoadProactivity: suspend () -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
+  val onSaveProactivity: suspend (ai.xopc.mobile.gateway.ProactivitySettings) -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
+  val onUploadAssistantAvatar: suspend (ByteArray) -> Unit = {},
+  val onOpenGatewayProfiles: () -> Unit = {},
+  val onProbeGateway: (String) -> Unit = {},
+  val onActivateGateway: (String) -> Unit = {},
+  val onSelectGatewayRoute: (String, String) -> Unit = { _, _ -> },
+  val onRenameGateway: (String, String) -> Unit = { _, _ -> },
+  val onRemoveGateway: (String) -> Unit = {},
+  val appearanceMode: String,
+  val onAppearanceModeChange: (String) -> Unit = {},
+  val colorScheme: String,
+  val onColorSchemeChange: (String) -> Unit = {},
+  val language: String,
+  val onLanguageChange: (String) -> Unit = {},
+  val onRespondToSecretRequest: suspend (String, SecretSubmission) -> Boolean = { _, _ -> false },
+  val onClearSecretRequestError: () -> Unit = {},
+  val appUpdateState: ai.xopc.mobile.gateway.AppUpdateUiState,
+  val appUpdateActions: AppUpdateActions,
+  val navState: MobileTabNavState,
+  val modifier: Modifier,
+) {
+  @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+  @Composable
+  fun Content() {
   val gatewayId = connection.profile?.gatewayId
   val gatewayScope = connection.profile?.let { it.gatewayId to it.deviceId }
   val isPaired = gatewayId != null
@@ -1352,100 +1796,18 @@ internal fun MainContent(
       .toSet()
     navState.setPinnedSpaceIds(pinnedIds)
   }
-  val latestAppearance by rememberUpdatedState(appearanceMode)
-  val latestColorScheme by rememberUpdatedState(colorScheme)
-  val latestLanguage by rememberUpdatedState(language)
-  val latestVisibleTabs by rememberUpdatedState(resolvedSpaceLayout.visibleBottomTabs)
-  DisposableEffect(navState, onAppearanceModeChange, onColorSchemeChange) {
-    fun wireTab(tab: MobileTab): String = when (tab) {
-      MobileTab.Ada -> "ada"
-      MobileTab.Conversations -> "conversations"
-      MobileTab.Notes -> "notes"
-      MobileTab.Library -> "library"
-      MobileTab.More -> "more"
-      is MobileTab.PinnedSpace -> "space:${tab.spaceId}"
-    }
-    ai.xopc.mobile.gateway.MobileAppToolBridge.register(object : ai.xopc.mobile.gateway.MobileAppToolBridge.Hooks {
-      override fun readUIState(): ai.xopc.mobile.gateway.MobileAppUIStateSnapshot =
-        ai.xopc.mobile.gateway.MobileAppUIStateSnapshot(
-          activeTab = wireTab(navState.selectedTab),
-          visibleTabs = latestVisibleTabs.map(::wireTab),
-          appearance = latestAppearance,
-          colorPreset = latestColorScheme,
-          language = latestLanguage,
-        )
-
-      override fun openUI(target: String, tab: String?, spaceId: String?): Boolean {
-        navState.setSidebarOpen(false)
-        return when (target) {
-          "bottom_tab_editor" -> {
-            tabEditorRequest = BottomTabEditorRequest()
-            true
-          }
-          "spaces_hub" -> {
-            navState.openSidebarTool(MobileRoute.SpacesHub)
-            true
-          }
-          "settings" -> {
-            navState.openSidebarTool(MobileRoute.Settings())
-            true
-          }
-          "search" -> {
-            navState.openSidebarTool(MobileRoute.ConversationSearch())
-            true
-          }
-          "space" -> {
-            val id = spaceId?.trim().orEmpty()
-            if (id.isEmpty()) false else {
-              val pinnedTab = MobileTab.PinnedSpace(id)
-              if (latestVisibleTabs.contains(pinnedTab)) {
-                navState.selectTab(pinnedTab)
-              } else {
-                navState.push(MobileRoute.SpaceDetail(id))
-              }
-              true
-            }
-          }
-          "tab" -> {
-            val nextTab = when (tab) {
-              "ada" -> MobileTab.Ada
-              "conversations" -> MobileTab.Conversations
-              "notes" -> MobileTab.Notes
-              "library" -> MobileTab.Library
-              "more" -> MobileTab.More
-              else -> null
-            } ?: return false
-            navState.selectTab(nextTab)
-            true
-          }
-          else -> false
-        }
-      }
-
-      override fun setAppearance(appearance: String?, colorPreset: String?): Pair<String, String> {
-        val nextAppearance = appearance ?: latestAppearance
-        val nextPreset = colorPreset ?: latestColorScheme
-        if (appearance != null) onAppearanceModeChange(appearance)
-        if (colorPreset != null) onColorSchemeChange(colorPreset)
-        return nextAppearance to nextPreset
-      }
-
-      override fun startQrScan(invocationId: String, onComplete: (Result<String>) -> Unit): Boolean {
-        if (pendingToolQrScan != null) return false
-        pendingToolQrScan = invocationId to onComplete
-        return true
-      }
-
-      override fun cancelScan(invocationId: String) {
-        if (pendingToolQrScan?.first == invocationId) {
-          pendingToolQrScan = null
-        }
-      }
-    })
-    onDispose {
-      ai.xopc.mobile.gateway.MobileAppToolBridge.register(null)
-    }
-  }
+  MainToolBridgeEffect(
+    navState = navState,
+    appearanceMode = appearanceMode,
+    colorScheme = colorScheme,
+    language = language,
+    visibleTabs = resolvedSpaceLayout.visibleBottomTabs,
+    onAppearanceModeChange = onAppearanceModeChange,
+    onColorSchemeChange = onColorSchemeChange,
+    onOpenTabEditor = { tabEditorRequest = BottomTabEditorRequest() },
+    getPendingQrScan = { pendingToolQrScan },
+    setPendingQrScan = { pendingToolQrScan = it },
+  )
   val latestGatewayScope by rememberUpdatedState(gatewayScope)
   val latestGateway by rememberUpdatedState(gatewayId)
   val latestConversation by rememberUpdatedState(conversationId)
@@ -1657,74 +2019,17 @@ internal fun MainContent(
   }
 
   var linkedMcp by remember(gatewayId, conversationId) { mutableStateOf<ConversationTarget?>(null) }
-  var previousGatewayId by remember { mutableStateOf(gatewayId) }
-  LaunchedEffect(gatewayId, connection.gatewayChange) {
-    val restored = connection.rememberedLastConversation
-    val initialTab = if (connection.startupChatTab == LastChatTab.Ada) MobileTab.Ada else MobileTab.Conversations
-    if (connection.gatewayChange == GatewayChange.Switch && previousGatewayId != gatewayId) {
-      val cid = connection.selectedConversationId
-      if (initialTab == MobileTab.Ada) {
-        navState.resetForGatewaySwitch(
-          initialConversationId = restored?.id,
-          initialAgentId = restored?.agentId ?: connection.defaultAgentId,
-          initialTab = MobileTab.Ada,
-          initialTitle = restored?.title,
-        )
-      } else if (cid != null && cid != assistantConversationId &&
-        (connection.localChatDraft || restored?.id == cid)) {
-        navState.resetForGatewaySwitch(
-          initialConversationId = cid,
-          initialAgentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
-          initialTab = MobileTab.Conversations,
-          initialTitle = restored?.takeIf { it.id == cid }?.title,
-        )
-      } else {
-        navState.resetForGatewaySwitch()
-      }
-      sidebar.open = false
-    } else if (topRoute is MobileRoute.Settings && topRoute.section == "add" &&
-      connection.gatewayChange == GatewayChange.Pair) {
-      navState.pop()
-    } else if (previousGatewayId != null && previousGatewayId != gatewayId &&
-      !(topRoute is MobileRoute.Settings && (topRoute.section == "gateways" || topRoute.section == "add"))) {
-      val cid = connection.selectedConversationId
-      if (initialTab == MobileTab.Ada) {
-        navState.resetForGatewaySwitch(
-          initialConversationId = restored?.id,
-          initialAgentId = restored?.agentId ?: connection.defaultAgentId,
-          initialTab = MobileTab.Ada,
-          initialTitle = restored?.title,
-        )
-      } else if (cid != null && cid != assistantConversationId &&
-        (connection.localChatDraft || restored?.id == cid)) {
-        navState.resetForGatewaySwitch(
-          initialConversationId = cid,
-          initialAgentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
-          initialTab = MobileTab.Conversations,
-          initialTitle = restored?.takeIf { it.id == cid }?.title,
-        )
-      } else {
-        navState.resetForGatewaySwitch()
-      }
-      sidebar.open = false
-    } else if (previousGatewayId == null && gatewayId != null) {
-      if (initialTab == MobileTab.Ada && rawTopRoute == null && activeTab == MobileTab.Conversations) {
-        navState.resetForGatewaySwitch(
-          initialConversationId = restored?.id,
-          initialAgentId = restored?.agentId ?: connection.defaultAgentId,
-          initialTab = MobileTab.Ada,
-          initialTitle = restored?.title,
-        )
-      } else if (preboundStartupDraftRoute != null) {
-        navState.openOrdinaryChat(
-          conversationId = preboundStartupDraftRoute.conversationId,
-          agentId = preboundStartupDraftRoute.agentId,
-          title = preboundStartupDraftRoute.title,
-        )
-      }
-    }
-    previousGatewayId = gatewayId
-  }
+  MainGatewayChangeEffect(
+    gatewayId = gatewayId,
+    connection = connection,
+    assistantConversationId = assistantConversationId,
+    topRoute = topRoute,
+    rawTopRoute = rawTopRoute,
+    activeTab = activeTab,
+    preboundStartupDraftRoute = preboundStartupDraftRoute,
+    navState = navState,
+    onCloseSidebar = { sidebar.open = false },
+  )
 
   fun onRoutePopped(removed: MobileRoute) {
     tabStateHolder.removeState("${gatewayId}:${activeTab.key}:${removed.routeKey}")
@@ -2048,13 +2353,14 @@ internal fun MainContent(
         (topRoute.section == "add" && (connection.pairing || pairingScanning))))
   var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
   var predictiveBackFromRight by remember { mutableStateOf(false) }
-  LaunchedEffect(canPredictivePop, topRoute?.routeKey, activeTab) {
-    if (!canPredictivePop) {
-      predictiveBackProgress = 0f
-    }
-  }
-  BackHandler(enabled = canHandleBack && !canPredictivePop) {
-    if (hasTransientUi) {
+  MainBackHandlerEffect(
+    enabled = canHandleBack && !canPredictivePop,
+    hasTransientUi = hasTransientUi,
+    sidebarOpen = sidebar.open,
+    topRoute = topRoute,
+    gatewayBusy = connection.gatewayBusy,
+    pairingBusy = connection.pairing || pairingScanning,
+    onDismissTransientUi = {
       when {
         linkedMcp != null -> linkedMcp = null
         musicPlayerOpen -> musicPlayerOpen = false
@@ -2075,74 +2381,52 @@ internal fun MainContent(
           }
         }
       }
-      return@BackHandler
-    }
-    if (sidebar.open) {
-      setSidebarOpen(false)
-      return@BackHandler
-    }
-    if (topRoute is MobileRoute.Settings) {
-      if (topRoute.section == "gateways" && connection.gatewayBusy) return@BackHandler
-      if (topRoute.section == "add" && (connection.pairing || pairingScanning)) return@BackHandler
-    }
-    when (val action = navState.handleBack(hasTransientUi = false)) {
-      BackAction.ClosedSidebar -> setSidebarOpen(false)
-      is BackAction.PoppedRoute -> onRoutePopped(action.route)
-      BackAction.DismissTransientUi, BackAction.SystemBack -> Unit
-    }
-  }
-  PredictiveBackHandler(enabled = canPredictivePop) { progress ->
-    try {
-      progress.collect { event ->
-        predictiveBackFromRight = event.swipeEdge == androidx.activity.BackEventCompat.EDGE_RIGHT
-        predictiveBackProgress = event.progress.coerceIn(0f, 1f)
-      }
+    },
+    onCloseSidebar = { setSidebarOpen(false) },
+    onPopRoute = {
       when (val action = navState.handleBack(hasTransientUi = false)) {
         BackAction.ClosedSidebar -> setSidebarOpen(false)
         is BackAction.PoppedRoute -> onRoutePopped(action.route)
         BackAction.DismissTransientUi, BackAction.SystemBack -> Unit
       }
-    } catch (_: kotlinx.coroutines.CancellationException) {
-      // Cancelled back gesture settles cleanly in finally.
-    } finally {
-      predictiveBackProgress = 0f
-    }
-  }
-
-  val pendingShortcut by ai.xopc.mobile.XopcShortcutInbox.target.collectAsStateWithLifecycle()
-  LaunchedEffect(pendingShortcut, isPaired) {
-    if (!isPaired || pendingShortcut == null) return@LaunchedEffect
-    val target = ai.xopc.mobile.XopcShortcutInbox.consume() ?: return@LaunchedEffect
-    setSidebarOpen(false)
-    dockSearch.close()
-    assistantActionsOpen = false
-    musicPlayerOpen = false
-    linkedMcp = null
-    when (target) {
-      ai.xopc.mobile.XopcShortcutInbox.TARGET_ASK -> {
-        navState.selectTab(MobileTab.Ada)
-        navState.popToRoot(MobileTab.Ada)
+    },
+  )
+  MainPredictiveBackEffect(
+    enabled = canPredictivePop,
+    routeKey = topRoute?.routeKey,
+    activeTab = activeTab,
+    onProgress = { fromRight, progress ->
+      predictiveBackFromRight = fromRight
+      predictiveBackProgress = progress
+    },
+    onCommit = {
+      when (val action = navState.handleBack(hasTransientUi = false)) {
+        BackAction.ClosedSidebar -> setSidebarOpen(false)
+        is BackAction.PoppedRoute -> onRoutePopped(action.route)
+        BackAction.DismissTransientUi, BackAction.SystemBack -> Unit
       }
-      ai.xopc.mobile.XopcShortcutInbox.TARGET_NEW_CHAT -> {
-        navState.selectTab(MobileTab.Conversations)
-        navState.popToRoot(MobileTab.Conversations)
-      }
-    }
-  }
+    },
+  )
+  MainShortcutEffect(
+    isPaired = isPaired,
+    navState = navState,
+    onDismissOverlays = {
+      setSidebarOpen(false)
+      dockSearch.close()
+      assistantActionsOpen = false
+      musicPlayerOpen = false
+      linkedMcp = null
+    },
+    onOpenNewChat = { openNewOrdinaryDraft() },
+  )
   val unreadSwipeController = rememberUnreadSwipeClearController()
-  LaunchedEffect(showBottomTabBar, sidebar.open) {
-    if (!showBottomTabBar || sidebar.open) {
-      unreadSwipeController.cancelAndReset()
-    }
-  }
-  LaunchedEffect(showBottomChrome) {
-    if (!showBottomChrome) {
-      unreadSwipeController.cancelAndReset()
-    }
-  }
-  LaunchedEffect(gatewayId) {
-    unreadSwipeController.cancelAndReset()
-  }
+  MainUnreadSwipeCleanupEffect(
+    controller = unreadSwipeController,
+    showBottomTabBar = showBottomTabBar,
+    sidebarOpen = sidebar.open,
+    showBottomChrome = showBottomChrome,
+    gatewayId = gatewayId,
+  )
   DisposableEffect(lifecycleOwner, unreadSwipeController) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
@@ -3481,39 +3765,24 @@ internal fun MainContent(
     assistantName = connection.me.agent?.displayName,
   )
   }
-  tabEditorRequest?.let { editorReq ->
-    BottomTabEditorSheet(
-      spaces = spaces,
-      layout = spacesLayout,
-      assistantName = connection.me.agent?.displayName,
-      assistantAvatar = connection.me.agentAvatar,
-      assistantAppearance = connection.me.agent?.appearance ?: "loopi",
-      request = editorReq,
-      onDismiss = { tabEditorRequest = null },
-      onApplyLayout = applySpacesLayout,
-    )
-  }
-  pendingToolQrScan?.let { (_, callback) ->
-    PairingQrScannerDialog(
-      onDetected = { code ->
-        pendingToolQrScan = null
-        callback(Result.success(code))
-      },
-      onClose = {
-        pendingToolQrScan = null
-        callback(Result.failure(java.util.concurrent.CancellationException("Cancelled by user")))
-      },
-      onError = {
-        pendingToolQrScan = null
-        callback(Result.failure(IllegalStateException("Camera unavailable for QR scanning")))
-      },
-    )
-  }
-  if (connection.renameDraftId != null) {
-    RenameConversationDialog(connection, onRenameDraftChange, onSaveRename, onCancelRename)
-  }
-  if (isPaired) ConversationShareSheet(connection, onBeginConversationShare,
-    onConfirmConversationShare, onRevokeConversationShare, onDismissConversationShare)
+  MainSimpleModals(
+    isPaired = isPaired,
+    connection = connection,
+    spaces = spaces,
+    spacesLayout = spacesLayout,
+    tabEditorRequest = tabEditorRequest,
+    onDismissTabEditor = { tabEditorRequest = null },
+    onApplySpacesLayout = applySpacesLayout,
+    pendingToolQrScan = pendingToolQrScan,
+    onClearPendingToolQrScan = { pendingToolQrScan = null },
+    onRenameDraftChange = onRenameDraftChange,
+    onSaveRename = onSaveRename,
+    onCancelRename = onCancelRename,
+    onBeginConversationShare = onBeginConversationShare,
+    onConfirmConversationShare = onConfirmConversationShare,
+    onRevokeConversationShare = onRevokeConversationShare,
+    onDismissConversationShare = onDismissConversationShare,
+  )
   scheduleSheetRequest?.let { req ->
     ChatScheduleSheet(
       request = req,
@@ -3560,8 +3829,372 @@ internal fun MainContent(
     activeVoiceConversationId, voicePermissionDenied,
   )
 }
+}
 
 
 internal fun ConnectionUiState.matchesComposer(gatewayId: String?, conversationId: String?): Boolean =
   profile?.gatewayId == gatewayId && selectedConversationId == conversationId
+
+@Composable
+private fun MainToolBridgeEffect(
+  navState: MobileTabNavState,
+  appearanceMode: String,
+  colorScheme: String,
+  language: String,
+  visibleTabs: List<MobileTab>,
+  onAppearanceModeChange: (String) -> Unit,
+  onColorSchemeChange: (String) -> Unit,
+  onOpenTabEditor: () -> Unit,
+  getPendingQrScan: () -> Pair<String, (Result<String>) -> Unit>?,
+  setPendingQrScan: (Pair<String, (Result<String>) -> Unit>?) -> Unit,
+) {
+  val latestAppearance by rememberUpdatedState(appearanceMode)
+  val latestColorScheme by rememberUpdatedState(colorScheme)
+  val latestLanguage by rememberUpdatedState(language)
+  val latestVisibleTabs by rememberUpdatedState(visibleTabs)
+  DisposableEffect(navState, onAppearanceModeChange, onColorSchemeChange) {
+    fun wireTab(tab: MobileTab): String = when (tab) {
+      MobileTab.Ada -> "ada"
+      MobileTab.Conversations -> "conversations"
+      MobileTab.Notes -> "notes"
+      MobileTab.Library -> "library"
+      MobileTab.More -> "more"
+      is MobileTab.PinnedSpace -> "space:${tab.spaceId}"
+    }
+    ai.xopc.mobile.gateway.MobileAppToolBridge.register(object : ai.xopc.mobile.gateway.MobileAppToolBridge.Hooks {
+      override fun readUIState(): ai.xopc.mobile.gateway.MobileAppUIStateSnapshot =
+        ai.xopc.mobile.gateway.MobileAppUIStateSnapshot(
+          activeTab = wireTab(navState.selectedTab),
+          visibleTabs = latestVisibleTabs.map(::wireTab),
+          appearance = latestAppearance,
+          colorPreset = latestColorScheme,
+          language = latestLanguage,
+        )
+
+      override fun openUI(target: String, tab: String?, spaceId: String?): Boolean {
+        navState.setSidebarOpen(false)
+        return when (target) {
+          "bottom_tab_editor" -> {
+            onOpenTabEditor()
+            true
+          }
+          "spaces_hub" -> {
+            navState.openSidebarTool(MobileRoute.SpacesHub)
+            true
+          }
+          "settings" -> {
+            navState.openSidebarTool(MobileRoute.Settings())
+            true
+          }
+          "search" -> {
+            navState.openSidebarTool(MobileRoute.ConversationSearch())
+            true
+          }
+          "space" -> {
+            val id = spaceId?.trim().orEmpty()
+            if (id.isEmpty()) false else {
+              val pinnedTab = MobileTab.PinnedSpace(id)
+              if (latestVisibleTabs.contains(pinnedTab)) {
+                navState.selectTab(pinnedTab)
+              } else {
+                navState.push(MobileRoute.SpaceDetail(id))
+              }
+              true
+            }
+          }
+          "tab" -> {
+            val nextTab = when (tab) {
+              "ada" -> MobileTab.Ada
+              "conversations" -> MobileTab.Conversations
+              "notes" -> MobileTab.Notes
+              "library" -> MobileTab.Library
+              "more" -> MobileTab.More
+              else -> null
+            } ?: return false
+            navState.selectTab(nextTab)
+            true
+          }
+          else -> false
+        }
+      }
+
+      override fun setAppearance(appearance: String?, colorPreset: String?): Pair<String, String> {
+        val nextAppearance = appearance ?: latestAppearance
+        val nextPreset = colorPreset ?: latestColorScheme
+        if (appearance != null) onAppearanceModeChange(appearance)
+        if (colorPreset != null) onColorSchemeChange(colorPreset)
+        return nextAppearance to nextPreset
+      }
+
+      override fun startQrScan(invocationId: String, onComplete: (Result<String>) -> Unit): Boolean {
+        if (getPendingQrScan() != null) return false
+        setPendingQrScan(invocationId to onComplete)
+        return true
+      }
+
+      override fun cancelScan(invocationId: String) {
+        if (getPendingQrScan()?.first == invocationId) {
+          setPendingQrScan(null)
+        }
+      }
+    })
+    onDispose {
+      ai.xopc.mobile.gateway.MobileAppToolBridge.register(null)
+    }
+  }
+}
+
+@Composable
+private fun MainGatewayChangeEffect(
+  gatewayId: String?,
+  connection: ConnectionUiState,
+  assistantConversationId: String?,
+  topRoute: MobileRoute?,
+  rawTopRoute: MobileRoute?,
+  activeTab: MobileTab,
+  preboundStartupDraftRoute: MobileRoute.SessionChat?,
+  navState: MobileTabNavState,
+  onCloseSidebar: () -> Unit,
+) {
+  var previousGatewayId by remember { mutableStateOf(gatewayId) }
+  LaunchedEffect(gatewayId, connection.gatewayChange) {
+    val restored = connection.rememberedLastConversation
+    val initialTab = if (connection.startupChatTab == LastChatTab.Ada) MobileTab.Ada else MobileTab.Conversations
+    if (connection.gatewayChange == GatewayChange.Switch && previousGatewayId != gatewayId) {
+      val cid = connection.selectedConversationId
+      if (initialTab == MobileTab.Ada) {
+        navState.resetForGatewaySwitch(
+          initialConversationId = restored?.id,
+          initialAgentId = restored?.agentId ?: connection.defaultAgentId,
+          initialTab = MobileTab.Ada,
+          initialTitle = restored?.title,
+        )
+      } else if (cid != null && cid != assistantConversationId &&
+        (connection.localChatDraft || restored?.id == cid)) {
+        navState.resetForGatewaySwitch(
+          initialConversationId = cid,
+          initialAgentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
+          initialTab = MobileTab.Conversations,
+          initialTitle = restored?.takeIf { it.id == cid }?.title,
+        )
+      } else {
+        navState.resetForGatewaySwitch()
+      }
+      onCloseSidebar()
+    } else if (topRoute is MobileRoute.Settings && topRoute.section == "add" &&
+      connection.gatewayChange == GatewayChange.Pair) {
+      navState.pop()
+    } else if (previousGatewayId != null && previousGatewayId != gatewayId &&
+      !(topRoute is MobileRoute.Settings && (topRoute.section == "gateways" || topRoute.section == "add"))) {
+      val cid = connection.selectedConversationId
+      if (initialTab == MobileTab.Ada) {
+        navState.resetForGatewaySwitch(
+          initialConversationId = restored?.id,
+          initialAgentId = restored?.agentId ?: connection.defaultAgentId,
+          initialTab = MobileTab.Ada,
+          initialTitle = restored?.title,
+        )
+      } else if (cid != null && cid != assistantConversationId &&
+        (connection.localChatDraft || restored?.id == cid)) {
+        navState.resetForGatewaySwitch(
+          initialConversationId = cid,
+          initialAgentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
+          initialTab = MobileTab.Conversations,
+          initialTitle = restored?.takeIf { it.id == cid }?.title,
+        )
+      } else {
+        navState.resetForGatewaySwitch()
+      }
+      onCloseSidebar()
+    } else if (previousGatewayId == null && gatewayId != null) {
+      if (initialTab == MobileTab.Ada && rawTopRoute == null && activeTab == MobileTab.Conversations) {
+        navState.resetForGatewaySwitch(
+          initialConversationId = restored?.id,
+          initialAgentId = restored?.agentId ?: connection.defaultAgentId,
+          initialTab = MobileTab.Ada,
+          initialTitle = restored?.title,
+        )
+      } else if (preboundStartupDraftRoute != null) {
+        navState.openOrdinaryChat(
+          conversationId = preboundStartupDraftRoute.conversationId,
+          agentId = preboundStartupDraftRoute.agentId,
+          title = preboundStartupDraftRoute.title,
+        )
+      }
+    }
+    previousGatewayId = gatewayId
+  }
+}
+
+@Composable
+private fun MainBackHandlerEffect(
+  enabled: Boolean,
+  hasTransientUi: Boolean,
+  sidebarOpen: Boolean,
+  topRoute: MobileRoute?,
+  gatewayBusy: Boolean,
+  pairingBusy: Boolean,
+  onDismissTransientUi: () -> Unit,
+  onCloseSidebar: () -> Unit,
+  onPopRoute: () -> Unit,
+) {
+  BackHandler(enabled = enabled) {
+    if (hasTransientUi) {
+      onDismissTransientUi()
+      return@BackHandler
+    }
+    if (sidebarOpen) {
+      onCloseSidebar()
+      return@BackHandler
+    }
+    if (topRoute is MobileRoute.Settings) {
+      if (topRoute.section == "gateways" && gatewayBusy) return@BackHandler
+      if (topRoute.section == "add" && pairingBusy) return@BackHandler
+    }
+    onPopRoute()
+  }
+}
+
+@Composable
+private fun MainSimpleModals(
+  isPaired: Boolean,
+  connection: ConnectionUiState,
+  spaces: List<ai.xopc.mobile.gateway.SpaceSummary>,
+  spacesLayout: ai.xopc.mobile.gateway.SpacesLayout,
+  tabEditorRequest: BottomTabEditorRequest?,
+  onDismissTabEditor: () -> Unit,
+  onApplySpacesLayout: suspend (ai.xopc.mobile.gateway.SpacesLayout) -> Unit,
+  pendingToolQrScan: Pair<String, (Result<String>) -> Unit>?,
+  onClearPendingToolQrScan: () -> Unit,
+  onRenameDraftChange: (String) -> Unit,
+  onSaveRename: () -> Unit,
+  onCancelRename: () -> Unit,
+  onBeginConversationShare: (String) -> Unit,
+  onConfirmConversationShare: (Long, List<String>) -> Unit,
+  onRevokeConversationShare: () -> Unit,
+  onDismissConversationShare: () -> Unit,
+) {
+  tabEditorRequest?.let { editorReq ->
+    BottomTabEditorSheet(
+      spaces = spaces,
+      layout = spacesLayout,
+      assistantName = connection.me.agent?.displayName,
+      assistantAvatar = connection.me.agentAvatar,
+      assistantAppearance = connection.me.agent?.appearance ?: "loopi",
+      request = editorReq,
+      onDismiss = onDismissTabEditor,
+      onApplyLayout = onApplySpacesLayout,
+    )
+  }
+  pendingToolQrScan?.let { (_, callback) ->
+    PairingQrScannerDialog(
+      onDetected = { code ->
+        onClearPendingToolQrScan()
+        callback(Result.success(code))
+      },
+      onClose = {
+        onClearPendingToolQrScan()
+        callback(Result.failure(java.util.concurrent.CancellationException("Cancelled by user")))
+      },
+      onError = {
+        onClearPendingToolQrScan()
+        callback(Result.failure(IllegalStateException("Camera unavailable for QR scanning")))
+      },
+    )
+  }
+  if (connection.renameDraftId != null) {
+    RenameConversationDialog(connection, onRenameDraftChange, onSaveRename, onCancelRename)
+  }
+  if (isPaired) {
+    ConversationShareSheet(
+      connection,
+      onBeginConversationShare,
+      onConfirmConversationShare,
+      onRevokeConversationShare,
+      onDismissConversationShare,
+    )
+  }
+}
+
+@Composable
+private fun MainPredictiveBackEffect(
+  enabled: Boolean,
+  routeKey: String?,
+  activeTab: MobileTab,
+  onProgress: (fromRight: Boolean, progress: Float) -> Unit,
+  onCommit: () -> Unit,
+) {
+  LaunchedEffect(enabled, routeKey, activeTab) {
+    if (!enabled) {
+      onProgress(false, 0f)
+    }
+  }
+  PredictiveBackHandler(enabled = enabled) { progress ->
+    try {
+      progress.collect { event ->
+        onProgress(
+          event.swipeEdge == androidx.activity.BackEventCompat.EDGE_RIGHT,
+          event.progress.coerceIn(0f, 1f),
+        )
+      }
+      onCommit()
+    } catch (_: kotlinx.coroutines.CancellationException) {
+      // Cancelled back gesture settles cleanly in finally.
+    } finally {
+      onProgress(false, 0f)
+    }
+  }
+}
+
+@Composable
+private fun MainShortcutEffect(
+  isPaired: Boolean,
+  navState: MobileTabNavState,
+  onDismissOverlays: () -> Unit,
+  onOpenNewChat: () -> Unit,
+) {
+  val pendingShortcut by ai.xopc.mobile.XopcShortcutInbox.target.collectAsStateWithLifecycle()
+  LaunchedEffect(pendingShortcut, isPaired) {
+    if (!isPaired || pendingShortcut == null) return@LaunchedEffect
+    val target = ai.xopc.mobile.XopcShortcutInbox.consume() ?: return@LaunchedEffect
+    onDismissOverlays()
+    when (target) {
+      ai.xopc.mobile.XopcShortcutInbox.TARGET_ASK -> {
+        if (navState.selectedTab != MobileTab.Ada) {
+          navState.selectTab(MobileTab.Ada)
+        }
+        navState.popToRoot(MobileTab.Ada)
+      }
+      ai.xopc.mobile.XopcShortcutInbox.TARGET_NEW_CHAT -> {
+        if (navState.selectedTab != MobileTab.Conversations) {
+          navState.selectTab(MobileTab.Conversations)
+        }
+        onOpenNewChat()
+      }
+    }
+  }
+}
+
+@Composable
+private fun MainUnreadSwipeCleanupEffect(
+  controller: UnreadSwipeClearController,
+  showBottomTabBar: Boolean,
+  sidebarOpen: Boolean,
+  showBottomChrome: Boolean,
+  gatewayId: String?,
+) {
+  LaunchedEffect(showBottomTabBar, sidebarOpen) {
+    if (!showBottomTabBar || sidebarOpen) {
+      controller.cancelAndReset()
+    }
+  }
+  LaunchedEffect(showBottomChrome) {
+    if (!showBottomChrome) {
+      controller.cancelAndReset()
+    }
+  }
+  LaunchedEffect(gatewayId) {
+    controller.cancelAndReset()
+  }
+}
 

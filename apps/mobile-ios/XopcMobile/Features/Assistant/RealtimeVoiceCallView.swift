@@ -236,8 +236,10 @@ struct RealtimeVoiceCallView: View {
         }
         return AppLocalization.string(key, locale: locale)
     }
+}
 
-    private func control(
+private extension RealtimeVoiceCallView {
+    func control(
         _ title: LocalizedStringResource,
         image: String,
         active: Bool,
@@ -264,9 +266,7 @@ struct RealtimeVoiceCallView: View {
         .accessibilityLabel(Text(title))
         .accessibilityAddTraits(active && !destructive ? .isSelected : [])
     }
-}
 
-private extension RealtimeVoiceCallView {
     private func clarificationCard(_ clarification: ClarificationRequest) -> some View {
         ClarificationCard(clarification: clarification, isSubmitting: call.respondingToIntervention,
                           errorMessage: call.errorCode, onRespond: { action, submission in
@@ -341,7 +341,6 @@ struct RealtimeVoiceMiniBar: View {
 }
 
 private struct RealtimeVoiceOrbView: View {
-    @Environment(\.mobileTheme) private var mobileTheme
     let tint: Color
     let muted: Bool
     let activePulse: Bool
@@ -349,7 +348,7 @@ private struct RealtimeVoiceOrbView: View {
 
     var body: some View {
         TimelineView(.animation(paused: !activePulse)) { timeline in
-            let period = energetic ? 1.05 : 1.7
+            let period = 1.5
             let angle = (timeline.date.timeIntervalSinceReferenceDate / period) * (.pi * 2)
             let wave = activePulse ? CGFloat((sin(angle) + 1) * 0.5) : 0
             let outerScale: CGFloat = activePulse ? (0.96 + wave * (energetic ? 0.22 : 0.12)) : 1.0
@@ -365,7 +364,7 @@ private struct RealtimeVoiceOrbView: View {
                     .frame(width: 184, height: 184)
                     .scaleEffect(middleScale)
                 Circle()
-                    .fill(mobileTheme.accentSoft)
+                    .fill(tint.opacity(0.16))
                     .frame(width: 156, height: 156)
                 Image(systemName: muted ? "mic.slash" : "waveform")
                     .font(.system(size: 56, weight: .light))

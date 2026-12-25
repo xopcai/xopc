@@ -71,32 +71,26 @@ enum MobileHaptics {
 
     static func light() {
         lightGenerator.impactOccurred()
-        lightGenerator.prepare()
     }
 
     static func medium() {
         mediumGenerator.impactOccurred()
-        mediumGenerator.prepare()
     }
 
     static func rigid(intensity: CGFloat = 0.8) {
         rigidGenerator.impactOccurred(intensity: intensity)
-        rigidGenerator.prepare()
     }
 
     static func selection() {
         selectionGenerator.selectionChanged()
-        selectionGenerator.prepare()
     }
 
     static func success() {
         notificationGenerator.notificationOccurred(.success)
-        notificationGenerator.prepare()
     }
 
     static func warning() {
         notificationGenerator.notificationOccurred(.warning)
-        notificationGenerator.prepare()
     }
 }
 

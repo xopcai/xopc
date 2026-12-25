@@ -1004,12 +1004,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         )
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
           val effectiveTimelineHeaderClearance = if (topBannerActive) 0.dp else timelineHeaderClearance
-          if (!timelineRevealed) {
-            XopcChatTimelineSkeleton(
-              topClearance = effectiveTimelineHeaderClearance,
-              modifier = Modifier.fillMaxSize(),
-            )
-          }
           val replyAgentId = connection.selectedAgentId.ifBlank { selected?.agentId.orEmpty().ifBlank { connection.defaultAgentId } }
           val activeReplyAssistantName = connection.me.agent?.takeIf { isAssistantChat }?.displayName
             ?: connection.agents.firstOrNull { it.id == replyAgentId }?.let { agentDisplayName(it) }
@@ -1477,7 +1471,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         item(key = "assistant-latest") { Spacer(Modifier.height(1.dp)) }
       }
           if (timelineAlpha < 1f) {
-            Box(modifier = Modifier.fillMaxSize().padding(top = headerClearance).graphicsLayer { alpha = 1f - timelineAlpha }) {
+            Box(modifier = Modifier.fillMaxSize().padding(top = effectiveTimelineHeaderClearance).graphicsLayer { alpha = 1f - timelineAlpha }) {
               AssistantHistorySkeleton()
             }
           }

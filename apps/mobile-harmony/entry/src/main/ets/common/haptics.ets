@@ -31,6 +31,16 @@ function fallbackDurationMs(kind: XopcHapticKind): number {
   }
 }
 
+function runTimedFallback(duration: number, usage: vibrator.VibrateAttribute): void {
+  try {
+    vibrator.startVibration({ type: 'time', duration }, usage).catch((): void => {
+      // Ignore haptic failure on unsupported hardware or emulators.
+    });
+  } catch (_err) {
+    // Ignore synchronous vibrator errors in unit tests or emulators.
+  }
+}
+
 /** Triggers a platform-safe haptic feedback pulse with timed fallback for older/emulated devices. */
 export function xopcHaptic(kind: XopcHapticKind): void {
   const usage: vibrator.VibrateAttribute = { id: 0, usage: 'touch' };
@@ -39,14 +49,12 @@ export function xopcHaptic(kind: XopcHapticKind): void {
   try {
     if (vibrator.isSupportEffectSync(effectId)) {
       vibrator.startVibration({ type: 'preset', effectId, count: 1 }, usage).catch((): void => {
-        // Ignore haptic failure on unsupported hardware or emulators.
+        runTimedFallback(duration, usage);
       });
       return;
     }
-    vibrator.startVibration({ type: 'time', duration }, usage).catch((): void => {
-      // Ignore haptic failure on unsupported hardware or emulators.
-    });
+    runTimedFallback(duration, usage);
   } catch (_err) {
-    // Ignore synchronous vibrator errors in unit tests or emulators.
+    runTimedFallback(duration, usage);
   }
 }

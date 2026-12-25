@@ -24,8 +24,7 @@ struct HoldToSpeakBar: View {
                 HoldToSpeakFeedbackRibbon(
                     destination: destination,
                     samples: recorder.powerSamples,
-                    formattedDuration: formattedDuration,
-                    hint: hint
+                    formattedDuration: formattedDuration
                 )
                 .transition(
                     reduceMotion
@@ -82,12 +81,12 @@ struct HoldToSpeakBar: View {
             } else {
                 Image(systemName: held ? "waveform" : "mic.fill")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(destination == .cancel ? mobileTheme.danger : (held ? mobileTheme.action : mobileTheme.secondary))
+                    .foregroundStyle(held && destination == .cancel ? mobileTheme.danger : (held ? mobileTheme.action : mobileTheme.secondary))
                     .symbolEffect(.variableColor.iterative, isActive: held && !reduceMotion)
             }
             Text(hint)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(destination == .cancel ? mobileTheme.danger : Color.primary)
+                .foregroundStyle(held && destination == .cancel ? mobileTheme.danger : Color.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
         }
@@ -102,9 +101,11 @@ struct HoldToSpeakBar: View {
         .contentShape(.rect)
         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { drag in
+                guard !converting else { return }
                 if !held {
                     begin()
                 }
+                guard held else { return }
                 let resolved = VoiceReleaseAction.resolve(drag.translation, current: destination)
                 if resolved != destination {
                     destination = resolved
@@ -112,6 +113,8 @@ struct HoldToSpeakBar: View {
                 }
             }
             .onEnded { drag in finish(VoiceReleaseAction.resolve(drag.translation, current: destination)) })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(hint))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction {
             if held {
@@ -235,7 +238,6 @@ private struct HoldToSpeakFeedbackRibbon: View {
     let destination: VoiceReleaseAction
     let samples: [Float]
     let formattedDuration: String
-    let hint: LocalizedStringKey
 
     private static let waveformCount = 18
 
@@ -272,8 +274,7 @@ private struct HoldToSpeakFeedbackRibbon: View {
             destination == .cancel ? mobileTheme.dangerSoft.opacity(0.65) : mobileTheme.input,
             in: RoundedRectangle(cornerRadius: mobileTheme.corner(14), style: .continuous)
         )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(hint))
+        .accessibilityHidden(true)
     }
 
     private func zoneBadge(

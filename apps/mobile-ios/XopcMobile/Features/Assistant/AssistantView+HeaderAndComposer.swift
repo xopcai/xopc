@@ -372,7 +372,7 @@ extension AssistantView {
             focusAllowed: isActive && !sidebarOpen && !startingVoice && !state.isLoadingHistory && state.clarification?.kind != "approval",
             connectionReady: (canSendOnChatConnection && queuedHere.isEmpty) ||
                 (queueConversation != nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")),
-            isRunActive: state.isRunActive,
+            isRunActive: state.runID != nil && state.clarification == nil && state.activePendingSecretRequest == nil,
             isStopping: state.isStopping,
             importingPhotos: importingChatPhotos,
             assistantName: isAssistantConversation ? assistantRecord?.displayName : nil,

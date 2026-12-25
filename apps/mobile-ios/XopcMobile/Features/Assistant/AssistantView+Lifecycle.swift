@@ -572,6 +572,7 @@ extension AssistantView {
                     options.hydrate(for: conversation, scope: ComposerDraftStore.accountScope(configuration))
                 }
                 restoreComposerDraft()
+                applyPendingDraftHandoffIfNeeded()
                 isActionPanelExpanded = false
                 starterDeck.resetPresentationState()
             }
@@ -620,7 +621,7 @@ extension AssistantView {
     }
 
     func applyPendingDraftHandoffIfNeeded() {
-        guard isActive, let handoff = pendingDraftHandoff else { return }
+        guard isActive, conversation != nil, let handoff = pendingDraftHandoff else { return }
         draft = handoff.text
         voiceMode = false
         isActionPanelExpanded = false
