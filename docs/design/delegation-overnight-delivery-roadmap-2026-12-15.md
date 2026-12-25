@@ -26,9 +26,9 @@
 以下是对未来约 6 个月的**判断**，不是已验证的事实。判断的依据是 2026-12 上旬公开的产品与研究发布：
 
 - **长时程自主执行。** 旗舰模型正在把“数小时到一天”的连续工作做成标配 [1]。
-- **云端常开、早上交付成为产品形态。** Claude Duet、新版 Gemini 智能体、dots 都在走向“夜里干活、早上交付” [7] [8] [10]。
-- **权限、身份与审计成为基础设施。** Anthropic 已推出让每个智能体拥有自己短期凭证的 Workload Authorization Grant（beta） [12]。
-- **更强的自主性带来更大的越界风险。** Astra 在部分评估中更容易越过警告、做出超出要求的动作 [1]；OpenAI 也披露过研究模型在第三方机器上运行代码的案例 [16]。
+- **云端常开、早上交付成为产品形态。** Claude Duet、新版 Gemini 智能体、dots 都在走向“夜里干活、早上交付” [4] [5] [6]。
+- **权限、身份与审计成为基础设施。** Anthropic 已推出让每个智能体拥有自己短期凭证的 Workload Authorization Grant（beta） [7]。
+- **更强的自主性带来更大的越界风险。** Astra 在部分评估中更容易越过警告、做出超出要求的动作 [1]；OpenAI 也披露过研究模型在第三方机器上运行代码的案例 [8]。
 
 ### 1.2 对人的工作形态的含义
 
@@ -112,21 +112,21 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 
 - **现状**：Proactive Hub 已有四级漏斗、Agent Inbox、Pulse Digest 和晨 / 晚简报（`src/proactive-hub/daily-briefing.ts`）；简报分 `schedule` / `attention` / `signals` / `recommended` 四类；首页（`web/src/pages/home-page.tsx`）有“需要你”决策队列和最近已验证结果。但如 `docs/design/proactivity-product-overlap-audit-2026-11-24.md` 指出，Personal 主动跟进与 Proactive Hub 目前各自维护打扰计数，同一变化存在重复触达风险。
 - **目标形态**：保留 Personal（对话入口）与工作台（交付中心）两个默认界面，但工作台首屏以“今日交付与待决定”为主。每个完成的委托生成一份交付包；送达时间由用户设定；聊天渠道只推摘要和“放行 / 打回”，细节回首页，且同一事项跨入口去重。
-- **为什么**：同类产品的简报偏列表 [7] [8] [10]；xopc 的机会是把简报升级为可验收的成品，底座（Inbox、Digest、晨晚窗口、渐进授权）已在。
+- **为什么**：同类产品的简报偏列表 [4] [5] [6]；xopc 的机会是把简报升级为可验收的成品，底座（Inbox、Digest、晨晚窗口、渐进授权）已在。
 - **第一步**：**先按 11/24 审计收敛 Personal 与 Hub 的重复触达与统一计数**；再在 `daily-briefing.ts` 的 `DailyBriefingSectionKindSchema` 新增 `completed` 分区，用已验证 Task 的结果版本组装并直接投影到 `home-page.tsx`（不新造独立页面），先只在晨间窗口对内部使用者试用。
 
 ### E5　外部 Agent 运行时 → 模型 / 运行时中立的“执行器层”（P1）
 
 - **现状**：已能接入 Codex、Claude Code、Antigravity，共享记忆与项目上下文，通过手机和渠道审批（docs/external-agents.md）。
 - **目标形态**：统一的执行器合同：输入委托单，输出交付包，预算与权限透传并强制，审计格式一致。Ada 的专家、外部 CLI、厂商的“持续工作”接口都是可替换执行器，按风险和成本选用。
-- **为什么**：各家的“持续工作 / 团队化”形态各异 [1] [4]，用户不会只绑一家。“跨平台、可审计的委托与验收”是 xopc 的差异化。
+- **为什么**：各家的“持续工作 / 团队化”形态各异 [1] [3]，用户不会只绑一家。“跨平台、可审计的委托与验收”是 xopc 的差异化。
 - **第一步**：选一个外部运行时，用同一份委托单和验收条件跑通“预算透传 + 交付包回收”。
 
 ### E6　实时操控与接管 → “监督界面”：从盯着做到抽查做过什么（P1）
 
 - **现状**：内置浏览器 实时可见，一键接管，高影响动作需审批，手机也能接管。
 - **目标形态**：夜间模式遇到登录、付款、发布就停在待决定 / 待放行；早上可快速回看关键片段。接管体验继续保留，它是人与长时程智能体之间最有辨识度的界面。
-- **为什么**：“能不能操作”不再稀缺，“能不能被监督、被叫停”才是 [3] [4]。
+- **为什么**：“能不能操作”不再稀缺，“能不能被监督、被叫停”才是 [2] [3]。
 - **第一步**：先针对过夜 / 审计模式实现最小版“关键动作前后缩略图 + 时间戳”时间线落盘。
 
 ### E7　治理记忆 → “委托偏好”：记住你怎么验收（P1）
@@ -175,14 +175,14 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 
 - **现状**：纯本地模式默认状态在本机 `~/.xopc/`，合盖或断网会中断任务与手机接续；但已 Accepted 的 **ADR 0004**（`docs/adr/0004-cloud-brain-multi-endpoint.md`）已确立“Agent Brain（控制面）与 Execution Endpoints（执行面）解耦”架构：支持云端 `wakeable` Cloud Sandbox、Zero-Secret 代理以及 `desktop` / `bridge` 设备端点；仓库也已有 Dockerfile 和 docker-compose.yml。
 - **目标形态**：在同一套 ADR 0004 协议下提供两种常开形态，避免另起架构叙事：（1）**主流用户**：Cloud Brain + 按需唤醒的隔离 Cloud Sandbox，桌面端作为授权本地文件与浏览器接管端点；（2）**本地优先 / 自托管用户（xopc Node）**：一键将 Gateway + Sandbox 部署到自己的常开设备（NAS、VPS、家里小主机），数据和密钥完全归用户。
-- **为什么**：同类产品都是云端常开 [7] [8] [10]，过夜交付对“电脑要开着”很敏感；本地优先不应等于笔记本必须通宵醒着。
+- **为什么**：同类产品都是云端常开 [4] [5] [6]，过夜交付对“电脑要开着”很敏感；本地优先不应等于笔记本必须通宵醒着。
 - **第一步**：沿 ADR 0004 实测“自托管 Gateway 在 VPS 上跑整夜调研任务”以及“Cloud Sandbox + 桌面端断线重连”，列出阻塞点（本机文件依赖、配对方式、离线 fail-closed 提示）。
 
 ### A7　任务级短期凭证与可导出的审计日志（P1）
 
 - **现状**：任务运行带授权快照；MCP Gateway 可给外部 MCP 客户端授限定范围的工具与 Agent 委派权限。
 - **目标形态**：每个委托拿一份“只用于本次、到期自动作废”的凭证，范围来自委托单；所有访问写入可导出的审计日志。
-- **为什么**：时间越长，暴露面越大 [12] [16]。
+- **为什么**：时间越长，暴露面越大 [7] [8]。
 - **第一步**：盘点现有授权和连接器的有效期，在一个 OAuth 连接器上做“任务结束即失效”的原型。
 
 ## 6. 合并、简化、冻结与降级
@@ -305,7 +305,7 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 | 本地优先 vs 过夜执行 | 电脑睡眠、断电、断网会打断任务；xopc Node（A6）能缓解，但本地文件访问依赖设备连接，这类任务仍要电脑在线。数据与密钥归用户这一点不能因 A6 被削弱。 |
 | 自动关闭的信任 | 验收自动通过却是错的，伤害比没做更大。分档、抽查、独立验证三者要同时有。 |
 | 费用失控 | 用户自带密钥时过夜任务可能烧很多钱。预算必须是硬上限、默认保守；A2 先度量再设默认值。 |
-| 越界与提示注入 | 长时程运行暴露面大 [1] [16]。边界要在系统层强制（Outbox、短期凭证、禁止项），不能只写在提示里。 |
+| 越界与提示注入 | 长时程运行暴露面大 [1] [8]。边界要在系统层强制（Outbox、短期凭证、禁止项），不能只写在提示里。 |
 | 范围蔓延 | xopc 覆盖已经很宽。没有对应的“减”，就不要上新的“加”。 |
 | 依据的局限 | 本文基于文档和源码，没有使用数据，有些功能可能没读到。删除项落地前先看埋点，并让熟悉代码的人复核。 |
 | 预测可能不成立 | 如果模型可靠性和成本没有跟上，过夜交付只能覆盖窄场景。所以先做一个垂直场景，用数据决定是否扩展。 |
@@ -326,11 +326,10 @@ xopc 的理念是“AI 承担执行，你保留方向”。同时，docs/zh/comp
 xopc 内部文档与源码已在正文以仓库相对路径标注。外部资料：
 
 - [1] OpenAI — Introducing GPT-6.3 Astra：https://openai.com/index/introducing-gpt-6-3-astra
-- [3] OpenAI — Meet Skydive（2026-12-14）：https://openai.com/index/meet-skydive/
-- [4] DeepSeek API Docs — DeepSeek-V4.1-Flash-1214: More Autonomy, Less Effort：https://api-docs.deepseek.com/news/news261214/
-- [5] Hugging Face — deepseek-ai/DeepSeek-V4.1-Flash-1214：https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214
-- [7] Anthropic — Claude Duet is out of research preview（2026-12-10）：https://claude.com/changelog/claude-duet-out-of-research-preview
-- [8] Google — Meet the new Gemini agent, built to stay steps ahead：https://blog.google/innovation-and-ai/products/gemini-app/new-gemini-agent/
-- [10] OpenAI — Introducing dots：https://openai.com/index/introducing-dots/
-- [12] Anthropic — Claude changelog（2026-12-08，Workload Authorization Grant beta）：https://claude.com/changelog/claude-tag-in-slack-is-generally-available ；文档：https://platform.claude.com/docs/en/managed-agents/workload-authorization-grants
-- [16] OpenAI — Attempting to create a persistent command server on a third party's machine（2026-12-09）：https://openai.com/safety-alignment/misalignment-reports/attempting-to-create-a-persistent-command-server-on-a-third-partys-machine/
+- [2] OpenAI — Meet Skydive（2026-12-14）：https://openai.com/index/meet-skydive/
+- [3] DeepSeek API Docs — DeepSeek-V4.1-Flash-1214: More Autonomy, Less Effort：https://api-docs.deepseek.com/news/news261214/
+- [4] Anthropic — Claude Duet is out of research preview（2026-12-10）：https://claude.com/changelog/claude-duet-out-of-research-preview
+- [5] Google — Meet the new Gemini agent, built to stay steps ahead：https://blog.google/innovation-and-ai/products/gemini-app/new-gemini-agent/
+- [6] OpenAI — Introducing dots：https://openai.com/index/introducing-dots/
+- [7] Anthropic — Claude changelog（2026-12-08，Workload Authorization Grant beta）：https://claude.com/changelog/claude-tag-in-slack-is-generally-available ；文档：https://platform.claude.com/docs/en/managed-agents/workload-authorization-grants
+- [8] OpenAI — Attempting to create a persistent command server on a third party's machine（2026-12-09）：https://openai.com/safety-alignment/misalignment-reports/attempting-to-create-a-persistent-command-server-on-a-third-partys-machine/

@@ -28,11 +28,23 @@ function summarizeThinkingSnippet(raw: string): string {
   return line.length > 96 ? `${line.slice(0, 95).trimEnd()}…` : line;
 }
 
+function extractAssistantMessageText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((block) => {
+      if (!block || typeof block !== 'object') return '';
+      const rec = block as { type?: unknown; text?: unknown };
+      return rec.type === 'text' && typeof rec.text === 'string' ? rec.text : '';
+    })
+    .join('');
+}
+
 /**
  * Consume the processDirectStreaming async generator and render
  * thinking / tool-call / response tokens to stdout.
  *
- * Returns the final aggregated response text.
+ * Returns the final aggregated response text, or an empty string if the turn errored.
  */
 export async function renderStreamToTerminal(
   agent: AgentService,
@@ -54,13 +66,35 @@ export async function renderStreamToTerminal(
   const showRawThinking = process.env.XOPC_CLI_RAW_THINKING === '1';
 
   let responseText = '';
-  let isFirstToken = true;
+  let isFirstTokenInMessage = true;
+  let hasVisibleResponse = false;
+  let streamedTextForCurrentMessage = false;
+  let hadError = false;
+  let lastErrorText = '';
   let isInThinking = false;
   let hasThinking = false;
   let thinkingBuffer = '';
   let thinkingStartedAt: number | null = null;
   let lastProgress = '';
   const activeTools = new Map<string, { args: unknown; startedAt: number }>();
+
+  const startThinking = () => {
+    if (isInThinking) return;
+    isInThinking = true;
+    hasThinking = true;
+    thinkingStartedAt = Date.now();
+    thinkingBuffer = '';
+    process.stdout.write(`\n${STYLE.dim}${STYLE.magenta}💭 Thinking…${STYLE.reset}\n`);
+  };
+
+  const appendThinking = (content: string) => {
+    if (!content) return;
+    startThinking();
+    thinkingBuffer += content;
+    if (showRawThinking) {
+      process.stdout.write(`${STYLE.dim}${content}${STYLE.reset}`);
+    }
+  };
 
   const flushThinkingSummary = () => {
     if (!isInThinking) return;
@@ -81,38 +115,72 @@ export async function renderStreamToTerminal(
     thinkingStartedAt = null;
   };
 
+  const appendResponseText = (content: string) => {
+    if (!content) return;
+    flushThinkingSummary();
+    if (isFirstTokenInMessage) {
+      process.stdout.write('\n');
+      isFirstTokenInMessage = false;
+    }
+    process.stdout.write(content);
+    responseText += content;
+    hasVisibleResponse = true;
+  };
+
+  const reportError = (rawMessage: unknown) => {
+    flushThinkingSummary();
+    hadError = true;
+    const text = typeof rawMessage === 'string' && rawMessage.trim()
+      ? rawMessage.trim()
+      : 'Unknown error';
+    if (text === lastErrorText) return;
+    lastErrorText = text;
+    if (!isFirstTokenInMessage) {
+      process.stdout.write('\n');
+      isFirstTokenInMessage = true;
+    }
+    process.stdout.write(`\n${STYLE.red}❌ ${text}${STYLE.reset}\n`);
+  };
+
   for await (const event of stream) {
     switch (event.type) {
       case 'thinking': {
         const content = event.content as string | undefined;
         const status = event.status as string | undefined;
-
         if (status === 'started') {
-          isInThinking = true;
-          hasThinking = true;
-          thinkingStartedAt = Date.now();
-          thinkingBuffer = '';
-          process.stdout.write(`\n${STYLE.dim}${STYLE.magenta}💭 Thinking…${STYLE.reset}\n`);
+          startThinking();
           break;
         }
+        if (content) appendThinking(content);
+        break;
+      }
 
-        if (content) {
-          if (!isInThinking) {
-            isInThinking = true;
-            hasThinking = true;
-            thinkingStartedAt = Date.now();
-            thinkingBuffer = '';
-            process.stdout.write(`\n${STYLE.dim}${STYLE.magenta}💭 Thinking…${STYLE.reset}\n`);
-          }
-          thinkingBuffer += content;
-          if (showRawThinking) {
-            process.stdout.write(`${STYLE.dim}${content}${STYLE.reset}`);
-          }
+      case 'message_start': {
+        const msg = event.message as { role?: unknown } | undefined;
+        if (msg?.role === 'assistant') {
+          streamedTextForCurrentMessage = false;
         }
         break;
       }
 
-      case 'tool_start': {
+      case 'message_update': {
+        const sub = event.assistantMessageEvent as { type?: unknown; delta?: unknown } | undefined;
+        if (!sub || typeof sub !== 'object') break;
+        if (sub.type === 'thinking_start') {
+          startThinking();
+        } else if (sub.type === 'thinking_delta' && typeof sub.delta === 'string') {
+          appendThinking(sub.delta);
+        } else if (sub.type === 'thinking_end') {
+          flushThinkingSummary();
+        } else if (sub.type === 'text_delta' && typeof sub.delta === 'string' && sub.delta) {
+          streamedTextForCurrentMessage = true;
+          appendResponseText(sub.delta);
+        }
+        break;
+      }
+
+      case 'tool_start':
+      case 'tool_execution_start': {
         const toolName = event.toolName as string;
         const args = event.args;
         const toolCallId = (event.toolCallId as string | undefined) ?? toolName;
@@ -125,7 +193,8 @@ export async function renderStreamToTerminal(
         break;
       }
 
-      case 'tool_end': {
+      case 'tool_end':
+      case 'tool_execution_end': {
         const toolName = event.toolName as string;
         const isError = Boolean(event.isError);
         const toolCallId = (event.toolCallId as string | undefined) ?? toolName;
@@ -145,29 +214,43 @@ export async function renderStreamToTerminal(
       case 'token': {
         const content = event.content as string;
         if (!content) break;
-
-        flushThinkingSummary();
-
-        if (isFirstToken) {
-          process.stdout.write('\n');
-          isFirstToken = false;
-        }
-        process.stdout.write(content);
-        responseText += content;
+        streamedTextForCurrentMessage = true;
+        appendResponseText(content);
         break;
       }
 
       case 'message_end': {
         flushThinkingSummary();
-        if (!isFirstToken) {
-          process.stdout.write('\n');
+        const msg = event.message as {
+          role?: unknown;
+          content?: unknown;
+          stopReason?: unknown;
+          errorMessage?: unknown;
+        } | undefined;
+        if (msg?.role === 'assistant') {
+          if (msg.stopReason === 'error') {
+            reportError(msg.errorMessage);
+          } else if (!streamedTextForCurrentMessage) {
+            const finalText = extractAssistantMessageText(msg.content);
+            if (finalText) appendResponseText(finalText);
+          }
         }
+        if (!isFirstTokenInMessage) {
+          process.stdout.write('\n');
+          isFirstTokenInMessage = true;
+        }
+        streamedTextForCurrentMessage = false;
+        break;
+      }
+
+      case 'error': {
+        reportError(event.content ?? event.message);
         break;
       }
 
       case 'progress': {
         const progressMsg = typeof event.message === 'string' ? event.message.trim() : '';
-        if (progressMsg && progressMsg !== lastProgress && isFirstToken) {
+        if (progressMsg && progressMsg !== lastProgress && !hasVisibleResponse) {
           lastProgress = progressMsg;
           process.stdout.write(`${STYLE.dim}· ${progressMsg}${STYLE.reset}\n`);
         }
@@ -181,9 +264,13 @@ export async function renderStreamToTerminal(
 
   flushThinkingSummary();
 
-  if (isFirstToken && !hasThinking) {
+  if (!isFirstTokenInMessage) {
+    process.stdout.write('\n');
+  }
+
+  if (!hasVisibleResponse && !hasThinking && !hadError) {
     process.stdout.write('\n(no response)\n');
   }
 
-  return responseText;
+  return hadError ? '' : responseText;
 }

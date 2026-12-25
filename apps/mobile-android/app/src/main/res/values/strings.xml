@@ -1433,7 +1433,7 @@
     <string name="side_chat_saved_desc">This side chat is now saved as an independent conversation. Your main task stays unchanged.</string>
     <string name="side_chat_open_saved">Open chat</string>
     <string name="side_chat_manage_all">All temporary chats</string>
-    <string name="side_chat_group_current">Current conversation</string>
+    <string name="side_chat_group_current">Current chat</string>
     <string name="side_chat_group_other">Other chats</string>
     <string name="side_chat_quota_reached_hint">You already have 100 temporary side chats. Delete one to create a new one.</string>
     <string name="side_chat_clear_idle">Clear all idle side chats</string>
