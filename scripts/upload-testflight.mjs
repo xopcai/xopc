@@ -72,7 +72,7 @@ export async function uploadTestFlight(ipa, identity, { env = process.env, fetch
   }
   const buildUploadId = upload.id;
   const uploadPath = `buildUploads/${buildUploadId}`;
-  if (upload.attributes.state === 'AWAITING_UPLOAD') {
+  if (upload.attributes.state?.state === 'AWAITING_UPLOAD') {
     const sha256 = createHash('sha256').update(ipa).digest('hex');
     const attributes = { assetType: 'ASSET', fileName: `xopc-ios-${sha256}.ipa`, fileSize: ipa.length, uti: 'com.apple.ipa' };
     const { data: files } = await request(`${uploadPath}/buildUploadFiles`);
@@ -105,7 +105,8 @@ export async function uploadTestFlight(ipa, identity, { env = process.env, fetch
   }
 
   for (let check = 0; check <= 12; check += 1) {
-    const { state, uploadedDate } = upload.attributes;
+    const { state: detail, uploadedDate } = upload.attributes;
+    const state = detail?.state;
     if (state === 'PROCESSING' || state === 'COMPLETE') {
       return { buildUploadId, uploadState: state, uploadedAt: uploadedDate ?? null };
     }

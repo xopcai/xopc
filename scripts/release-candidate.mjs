@@ -34,7 +34,7 @@ export function loadCandidateRun(repository, runId, sha, options) {
   return run;
 }
 
-function resolveTagCandidate({ tag, version, sha, repository, output, event, tagPrefix = 'v' }) {
+function resolveTagCandidate({ tag, version, sha, repository, output, event, tagPrefix = 'v', recoverTag = false }) {
   let runId = '';
   if (tag) {
     if (tag !== `${tagPrefix}${version}`) throw new Error(`Release tag ${tag} does not match package version ${version}`);
@@ -42,12 +42,17 @@ function resolveTagCandidate({ tag, version, sha, repository, output, event, tag
     const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
     git('fetch', '--depth=1', '--no-tags', 'origin', `${ref}:${ref}`);
     runId = readCandidateMarker(git('for-each-ref', '--format=%(contents)', ref));
-    if ((runId || event === 'push') && git('rev-parse', `${ref}^{commit}`) !== sha) {
+    const tagSha = git('rev-parse', `${ref}^{commit}`);
+    if (recoverTag) {
+      if (!runId || event !== 'workflow_dispatch') throw new Error('Recovery requires a tagged release candidate');
+      sha = tagSha;
+    }
+    if ((runId || event === 'push') && tagSha !== sha) {
       throw new Error(`Tag ${tag} does not point to ${sha}`);
     }
     if (runId) loadCandidateRun(repository, runId, sha);
   }
-  appendFileSync(output, `run_id=${runId}\n`);
+  appendFileSync(output, `run_id=${runId}\nsource_sha=${sha}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -59,5 +64,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     output: process.env.GITHUB_OUTPUT,
     event: process.env.GITHUB_EVENT_NAME,
     tagPrefix: process.env.RELEASE_TAG_PREFIX,
+    recoverTag: process.env.RECOVER_RELEASE_TAG === 'true',
   });
 }
