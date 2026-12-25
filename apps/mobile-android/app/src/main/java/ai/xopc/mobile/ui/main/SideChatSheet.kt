@@ -1,17 +1,27 @@
 package ai.xopc.mobile.ui.main
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -25,10 +35,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -38,25 +50,34 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -68,8 +89,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.ConversationAgent
+import ai.xopc.mobile.gateway.ChatAttachmentStore
+import ai.xopc.mobile.gateway.ClarificationCommand
+import ai.xopc.mobile.gateway.ConversationMedia
+import ai.xopc.mobile.gateway.ConversationMessage
+import ai.xopc.mobile.gateway.ConversationTarget
+import ai.xopc.mobile.gateway.SideChatDraftAttachment
 import ai.xopc.mobile.gateway.SideChatEndedReason
-import ai.xopc.mobile.gateway.SideChatMessageRow
 import ai.xopc.mobile.gateway.SideChatPresentation
 import ai.xopc.mobile.gateway.SideChatView
 import ai.xopc.mobile.theme.LocalAttentionColors
@@ -109,11 +136,19 @@ internal fun SideChatModalSheet(
   sideChatId: String,
   parentConversationId: String,
   isZh: Boolean,
+  agents: List<ConversationAgent> = emptyList(),
+  agentAvatars: Map<String, Bitmap> = emptyMap(),
+  connected: Boolean = true,
+  onLoadMedia: suspend (String, ConversationMedia) -> ByteArray = { _, _ -> byteArrayOf() },
+  onCopyText: ((String) -> Unit)? = null,
   onCollapse: () -> Unit,
   onOpenSideChat: (String) -> Unit,
   onDraftChange: (String) -> Unit,
+  onAddAttachments: (List<Uri>) -> Unit = {},
+  onRemoveAttachment: (String) -> Unit = {},
   onSend: () -> Unit,
   onAbort: () -> Unit,
+  onAnswerClarification: (String, ClarificationCommand) -> Unit = { _, _ -> },
   onExtend: () -> Unit,
   onUpdateThinking: (String) -> Unit,
   onPromote: () -> Unit,
@@ -126,17 +161,58 @@ internal fun SideChatModalSheet(
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val item = state.items.firstOrNull { it.id == sideChatId }
   val siblings = state.itemsForParent(parentConversationId)
-  val rows = state.rowsFor(sideChatId)
+  val rows = remember(state.rowsById[sideChatId], state.liveMessagesById[sideChatId]) {
+    state.rowsFor(sideChatId)
+  }
+  val liveMessageIds = remember(state.liveMessagesById[sideChatId]) {
+    state.liveMessageIdsFor(sideChatId)
+  }
+  val runProgress = state.runProgressFor(sideChatId)
   val draft = state.draftsById[sideChatId].orEmpty()
-  var selectingTextSnapshot by remember { mutableStateOf<String?>(null) }
+  val draftAttachments = state.draftAttachmentsFor(sideChatId)
   val endedReason = state.endedById[sideChatId]
+  val isRunning = item?.isRunning == true
+  val stopping = sideChatId in state.stoppingIds
   val listState = rememberLazyListState()
   val clipboard = LocalClipboardManager.current
+  val context = LocalContext.current
+  val uriHandler = LocalUriHandler.current
+  val focusManager = LocalFocusManager.current
+  val keyboardController = LocalSoftwareKeyboardController.current
+  val copyText: (String) -> Unit = onCopyText ?: { text -> clipboard.setText(AnnotatedString(text)) }
 
+  var selectingTextSnapshot by remember { mutableStateOf<String?>(null) }
+  var messageActionsId by remember(sideChatId) { mutableStateOf<String?>(null) }
+  var previewRequest by remember(sideChatId) { mutableStateOf<MessagePreviewRequest?>(null) }
   var settingsOpen by remember { mutableStateOf(false) }
   var switcherOpen by remember { mutableStateOf(false) }
   var selectionExpanded by remember { mutableStateOf(false) }
+  var followBottom by remember(sideChatId) { mutableStateOf(true) }
   var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+  val photoPicker = rememberLauncherForActivityResult(
+    ActivityResultContracts.PickMultipleVisualMedia(ChatAttachmentStore.MAX_ATTACHMENTS),
+  ) { uris ->
+    if (uris.isNotEmpty()) onAddAttachments(uris)
+  }
+  val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    if (uri != null) onAddAttachments(listOf(uri))
+  }
+
+  val scrollDirection = remember {
+    object : NestedScrollConnection {
+      override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: NestedScrollSource): androidx.compose.ui.geometry.Offset {
+        if (source == NestedScrollSource.UserInput) {
+          if (available.y > 0f) {
+            followBottom = false
+          }
+          focusManager.clearFocus()
+          keyboardController?.hide()
+        }
+        return androidx.compose.ui.geometry.Offset.Zero
+      }
+    }
+  }
 
   LaunchedEffect(Unit) {
     while (true) {
@@ -144,15 +220,34 @@ internal fun SideChatModalSheet(
       nowMs = System.currentTimeMillis()
     }
   }
-  LaunchedEffect(rows.size) {
-    if (rows.isNotEmpty()) listState.animateScrollToItem(rows.lastIndex)
+  val showLiveStatus = endedReason == null && (isRunning || runProgress.terminalStatus != null)
+  val tailSignature = rows.lastOrNull()?.let { "${it.renderId}:${it.text.length}" }.orEmpty()
+  LaunchedEffect(rows.size, tailSignature, showLiveStatus, followBottom) {
+    if (!followBottom) return@LaunchedEffect
+    val totalItems = rows.size + (if (showLiveStatus) 1 else 0)
+    if (totalItems > 0) {
+      listState.scrollToItem(totalItems - 1)
+    }
   }
+  LaunchedEffect(listState.isScrollInProgress) {
+    if (!listState.isScrollInProgress && !listState.canScrollForward) {
+      followBottom = true
+    }
+  }
+
+  val activeAgentId = item?.config?.agentId.orEmpty().ifBlank { "main" }
+  val activeAgent = agents.firstOrNull { it.id == activeAgentId }
+  val activeAgentName = activeAgent?.let { agentDisplayName(it) } ?: activeAgentId
+  val clarificationRequest = remember(item?.clarification, sideChatId, state.clockOffsetMs) {
+    item?.clarification?.toClarificationRequest(sideChatId, state.clockOffsetMs)
+  }
+  val scheme = MaterialTheme.colorScheme
 
   XopcBottomSheet(
     preset = XopcSheetPreset.Immersive,
     onDismissRequest = onCollapse,
     sheetState = sheetState,
-    containerColor = MaterialTheme.colorScheme.background,
+    containerColor = scheme.background,
     modifier = Modifier.testTag("side-chat-sheet"),
     dragHandle = { BottomSheetDefaults.DragHandle() },
   ) {
@@ -172,7 +267,7 @@ internal fun SideChatModalSheet(
       ) {
         IconButton(
           onClick = onCollapse,
-          modifier = Modifier.size(40.dp).background(MaterialTheme.colorScheme.surface, CircleShape)
+          modifier = Modifier.size(40.dp).background(floatingPillSurfaceColor(scheme), CircleShape)
             .testTag("side-chat-collapse"),
         ) {
           Icon(painterResource(R.drawable.action_chevron_down), contentDescription = stringResource(R.string.side_chat_collapse))
@@ -195,12 +290,20 @@ internal fun SideChatModalSheet(
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface) {
+            Surface(shape = CircleShape, color = floatingPillSurfaceColor(scheme)) {
               Text(
                 text = stringResource(R.string.side_chat_temp_badge),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = scheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              )
+            }
+            if (siblings.size > 1) {
+              Icon(
+                painterResource(R.drawable.action_chevron_down),
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(12.dp),
               )
             }
           }
@@ -219,44 +322,49 @@ internal fun SideChatModalSheet(
 
         IconButton(
           onClick = { settingsOpen = true },
-          modifier = Modifier.size(40.dp).background(MaterialTheme.colorScheme.surface, CircleShape)
+          modifier = Modifier.size(40.dp).background(floatingPillSurfaceColor(scheme), CircleShape)
             .testTag("side-chat-settings-button"),
         ) {
           Icon(painterResource(R.drawable.action_settings), contentDescription = stringResource(R.string.side_chat_settings_title))
         }
       }
 
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+      HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
 
       val selection = item?.selections?.firstOrNull()?.summaryText.orEmpty()
       if (selection.isNotEmpty()) {
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(floatingPillSurfaceColor(scheme))
             .clickable { selectionExpanded = !selectionExpanded }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           Text(
             text = selection,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = scheme.onSurfaceVariant,
             maxLines = if (selectionExpanded) 8 else 1,
             overflow = TextOverflow.Ellipsis,
           )
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
       }
 
-      // Messages
+      // Message timeline aligned with main chat (ChatMessageCard + LiveExecutionStatusBar)
       LazyColumn(
         state = listState,
-        modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth()
+          .nestedScroll(scrollDirection)
+          .testTag("side-chat-message-list"),
+        contentPadding = PaddingValues(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
-        if (rows.isEmpty() && endedReason == null) {
-          item {
+        if (rows.isEmpty() && !showLiveStatus && endedReason == null) {
+          item(key = "side-chat-empty") {
             Column(
               modifier = Modifier.fillMaxWidth().padding(top = 64.dp, start = 24.dp, end = 24.dp),
               horizontalAlignment = Alignment.CenterHorizontally,
@@ -265,44 +373,116 @@ internal fun SideChatModalSheet(
               Icon(
                 painterResource(R.drawable.chat_dock_conversations),
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
                 modifier = Modifier.size(32.dp),
               )
               Text(stringResource(R.string.side_chat_title), style = MaterialTheme.typography.titleMedium)
               Text(
                 stringResource(R.string.side_chat_empty_desc),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = scheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
               )
               Text(
                 stringResource(R.string.side_chat_temp_desc),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                color = scheme.onSurfaceVariant.copy(alpha = 0.8f),
                 textAlign = TextAlign.Center,
               )
             }
           }
         } else {
-          item { Spacer(Modifier.height(4.dp)) }
-          items(rows, key = { it.id }) { row ->
-            SideChatRowBubble(
-              row = row,
-              isRunning = item?.isRunning == true,
-              stopping = sideChatId in state.stoppingIds,
-              isZh = isZh,
-              onCopy = { clipboard.setText(AnnotatedString(row.text)) },
-              onSelectText = {
-                if (row.text.isNotBlank()) selectingTextSnapshot = row.text
+          items(rows, key = { it.renderId }, contentType = { it.role }) { row ->
+            val isLive = row.sourceIds.any(liveMessageIds::contains)
+            val isStreamingRow = isRunning && isLive && row.role == "assistant"
+            val codeText = remember(row.text) {
+              if (row.role == "assistant") extractMarkdownCodeBlocks(row.text) else ""
+            }
+            ChatMessageCard(
+              message = row,
+              onReading = {
+                if (isRunning) followBottom = false
               },
-              onQuote = {
-                onQuoteToMainChat(row.text)
-                onCollapse()
+              streaming = followBottom && isStreamingRow,
+              revealAnswer = row.answerConfirmed && !row.conversationSurface && isLive,
+              actionsEnabled = row.text.isNotBlank() || (isRunning && row.role == "assistant"),
+              onMore = { messageActionsId = row.renderId },
+              onDismissMenu = { messageActionsId = null },
+              menuContent = messageActionsId?.takeIf { it == row.renderId }?.let {
+                {
+                  if (isRunning && row.role == "assistant") {
+                    MessageMenuItem(
+                      if (stopping) R.string.assistant_stopping else R.string.assistant_stop,
+                      R.drawable.action_close,
+                      "stop-run",
+                      enabled = !stopping,
+                    ) {
+                      messageActionsId = null
+                      onAbort()
+                    }
+                  }
+                  if (row.text.isNotBlank()) {
+                    MessageMenuItem(R.string.assistant_copy, R.drawable.message_copy, "copy") {
+                      messageActionsId = null
+                      copyText(row.text)
+                    }
+                    MessageMenuItem(R.string.assistant_select_text, R.drawable.message_select_text, "select-text") {
+                      messageActionsId = null
+                      selectingTextSnapshot = row.text
+                    }
+                    if (row.role == "assistant") {
+                      MessageMenuItem(R.string.side_chat_quote_to_main, R.drawable.message_reply, "quote") {
+                        messageActionsId = null
+                        onQuoteToMainChat(row.text)
+                        onCollapse()
+                      }
+                      MessageMenuItem(R.string.conversations_share, R.drawable.message_share, "share") {
+                        messageActionsId = null
+                        shareMessageText(context, row.text)
+                      }
+                      if (codeText.isNotEmpty()) {
+                        MessageMenuItem(R.string.assistant_copy_code, R.drawable.message_copy, "copy-code") {
+                          messageActionsId = null
+                          copyText(codeText)
+                        }
+                      }
+                    }
+                  }
+                }
               },
-              onAbort = onAbort,
+              onOpenTarget = { target ->
+                if (target.kind == "session") {
+                  onCollapse()
+                  onOpenPromotedChat(target.id)
+                }
+              },
+              onOpenPreview = { media, gallery ->
+                previewRequest = MessagePreviewRequest(sideChatId, media, gallery)
+              },
+              onOpenLink = { url -> runCatching { uriHandler.openUri(url) } },
+              onCopy = copyText,
+              loadMedia = { media -> onLoadMedia(sideChatId, media) },
             )
           }
-          item { Spacer(Modifier.height(8.dp)) }
+          if (showLiveStatus) {
+            item(key = "side-chat-live-status") {
+              LiveExecutionStatusBar(
+                isAssistantChat = false,
+                progress = runProgress,
+                connected = connected,
+                paused = clarificationRequest != null,
+                assistantAvatar = null,
+                assistantAppearance = "loopi",
+                agentAvatar = agentAvatars[activeAgentId],
+                agentAvatarReference = activeAgent?.avatar.orEmpty(),
+                agentId = activeAgentId,
+                agentDisplayName = activeAgentName,
+                stoppingRun = stopping,
+                onStopRun = if (isRunning) onAbort else null,
+                modifier = Modifier.testTag("side-chat-stop-bar"),
+              )
+            }
+          }
         }
       }
 
@@ -311,8 +491,8 @@ internal fun SideChatModalSheet(
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .background(floatingPillSurfaceColor(scheme))
+            .padding(horizontal = 16.dp, vertical = 8.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(
@@ -321,7 +501,7 @@ internal fun SideChatModalSheet(
               isZh,
             ),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = scheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
           )
           TextButton(onClick = onExtend) {
@@ -330,68 +510,44 @@ internal fun SideChatModalSheet(
         }
       }
 
+      // Inline Clarification / Approval card aligned with main chat
+      if (clarificationRequest != null && endedReason == null) {
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+          ClarificationCard(
+            request = clarificationRequest,
+            submitting = sideChatId in state.clarifySubmittingIds,
+            error = state.clarifyErrorById[sideChatId],
+            onCommand = { cmd -> onAnswerClarification(clarificationRequest.id, cmd) },
+          )
+        }
+      }
+
       val err = state.errorById[sideChatId]
       if (!err.isNullOrBlank()) {
         Text(
           text = err,
           style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.error,
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+          color = scheme.error,
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         )
-      }
-
-      if (item?.isRunning == true && endedReason == null) {
-        val stopping = sideChatId in state.stoppingIds
-        val stopLabel = if (stopping) {
-          if (isZh) "正在停止" else "Stopping"
-        } else {
-          if (isZh) "停止" else "Stop"
-        }
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          BrandLoadingIndicator(extent = 14.dp)
-          Text(
-            text = if (isZh) "正在回复…" else "Replying…",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-          )
-          Surface(
-            onClick = onAbort,
-            enabled = !stopping,
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier
-              .semantics { contentDescription = stopLabel }
-              .testTag("side-chat-stop"),
-          ) {
-            Text(
-              text = stopLabel,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            )
-          }
-        }
       }
 
       // Bottom bar: Promoted / Ended / Composer
       when {
         endedReason == SideChatEndedReason.PROMOTED && state.promotedById[sideChatId] != null -> {
           Column(
-            modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(16.dp),
+            modifier = Modifier.fillMaxWidth().background(scheme.surface).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Text(stringResource(R.string.side_chat_saved_title), style = MaterialTheme.typography.titleSmall)
             Text(
               stringResource(R.string.side_chat_saved_desc),
               style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              color = scheme.onSurfaceVariant,
             )
             Button(
               onClick = {
@@ -407,7 +563,7 @@ internal fun SideChatModalSheet(
         }
         endedReason != null -> {
           Column(
-            modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(16.dp),
+            modifier = Modifier.fillMaxWidth().background(scheme.surface).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Text(
@@ -417,29 +573,51 @@ internal fun SideChatModalSheet(
             Text(
               stringResource(R.string.side_chat_expired_desc),
               style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              color = scheme.onSurfaceVariant,
             )
             Button(onClick = onRecreate, modifier = Modifier.fillMaxWidth()) {
-              Text(stringResource(if (draft.isNotBlank()) R.string.side_chat_new_with_draft else R.string.side_chat_new))
+              Text(stringResource(if (draft.isNotBlank() || draftAttachments.isNotEmpty()) R.string.side_chat_new_with_draft else R.string.side_chat_new))
             }
           }
         }
         else -> {
           SideChatComposerBar(
             draft = draft,
+            draftAttachments = draftAttachments,
+            sending = sideChatId in state.sendingIds,
             isZh = isZh,
             onDraftChange = onDraftChange,
-            onSend = onSend,
+            onPickPhotos = {
+              focusManager.clearFocus()
+              keyboardController?.hide()
+              photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onPickFiles = {
+              focusManager.clearFocus()
+              keyboardController?.hide()
+              documentPicker.launch(arrayOf("*/*"))
+            },
+            onRemoveAttachment = onRemoveAttachment,
+            onSend = {
+              followBottom = true
+              onSend()
+            },
           )
         }
       }
     }
   }
 
+  previewRequest?.let { req ->
+    MobilePreviewSheet(onClose = { previewRequest = null }, heightFraction = 0.95f) {
+      MessageMediaPreview(req, onLoadMedia, null) { previewRequest = null }
+    }
+  }
+
   selectingTextSnapshot?.let { snapshot ->
     ChatTextSelectionSheet(
       sourceText = snapshot,
-      onCopy = { selected -> clipboard.setText(AnnotatedString(selected)) },
+      onCopy = copyText,
       onDismiss = { selectingTextSnapshot = null },
     )
   }
@@ -475,13 +653,20 @@ internal fun SideChatModalSheet(
 @Composable
 private fun SideChatComposerBar(
   draft: String,
+  draftAttachments: List<SideChatDraftAttachment>,
+  sending: Boolean,
   isZh: Boolean,
   onDraftChange: (String) -> Unit,
+  onPickPhotos: () -> Unit,
+  onPickFiles: () -> Unit,
+  onRemoveAttachment: (String) -> Unit,
   onSend: () -> Unit,
 ) {
   var composerFocused by remember { mutableStateOf(false) }
-  val hasText = draft.isNotBlank()
-  val expanded = (composerFocused && WindowInsets.isImeVisible) || draft.isNotEmpty()
+  var attachMenuOpen by remember { mutableStateOf(false) }
+  val hasPayload = draft.isNotBlank() || draftAttachments.isNotEmpty()
+  val expanded = (composerFocused && WindowInsets.isImeVisible) || draft.isNotEmpty() || draftAttachments.isNotEmpty()
+  val canAttach = draftAttachments.size < ChatAttachmentStore.MAX_ATTACHMENTS && !sending
   val composerScheme = MaterialTheme.colorScheme
 
   Column(
@@ -494,6 +679,13 @@ private fun SideChatComposerBar(
         bottom = ROOT_DOCK_KEYBOARD_SPACING,
       ),
   ) {
+    if (draftAttachments.isNotEmpty()) {
+      SideChatDraftAttachmentStrip(
+        items = draftAttachments,
+        canRemove = !sending,
+        onRemove = onRemoveAttachment,
+      )
+    }
     Surface(
       shape = themedCorners(XopcDesignTokens.RadiusComposer),
       color = floatingPillSurfaceColor(composerScheme),
@@ -507,6 +699,15 @@ private fun SideChatComposerBar(
             .padding(horizontal = 4.dp),
           verticalAlignment = if (!expanded) Alignment.CenterVertically else Alignment.Bottom,
         ) {
+          if (!expanded) {
+            SideChatAttachAction(
+              enabled = canAttach,
+              menuOpen = attachMenuOpen,
+              onMenuOpenChange = { attachMenuOpen = it },
+              onPickPhotos = onPickPhotos,
+              onPickFiles = onPickFiles,
+            )
+          }
           BasicTextField(
             value = draft,
             onValueChange = onDraftChange,
@@ -514,13 +715,18 @@ private fun SideChatComposerBar(
               .weight(1f)
               .heightIn(min = 48.dp)
               .onFocusChanged { composerFocused = it.isFocused }
-              .padding(horizontal = 12.dp, vertical = 10.dp)
+              .padding(
+                start = if (expanded) 12.dp else 4.dp,
+                end = if (expanded) 12.dp else 4.dp,
+                top = 10.dp,
+                bottom = 10.dp,
+              )
               .testTag("side-chat-composer-input"),
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = composerScheme.onSurface),
             cursorBrush = SolidColor(composerScheme.primary),
             maxLines = 5,
             decorationBox = { innerTextField ->
-              Box {
+              Box(contentAlignment = Alignment.CenterStart) {
                 if (draft.isEmpty()) {
                   Text(
                     text = stringResource(R.string.side_chat_input_placeholder),
@@ -534,6 +740,13 @@ private fun SideChatComposerBar(
               }
             },
           )
+          if (!expanded) {
+            SideChatComposerButtons(
+              hasPayload = hasPayload,
+              isZh = isZh,
+              onSend = onSend,
+            )
+          }
         }
         if (expanded) {
           Row(
@@ -544,8 +757,16 @@ private fun SideChatComposerBar(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
           ) {
+            SideChatAttachAction(
+              enabled = canAttach,
+              menuOpen = attachMenuOpen,
+              onMenuOpenChange = { attachMenuOpen = it },
+              onPickPhotos = onPickPhotos,
+              onPickFiles = onPickFiles,
+            )
+            Spacer(Modifier.weight(1f))
             SideChatComposerButtons(
-              hasText = hasText,
+              hasPayload = hasPayload,
               isZh = isZh,
               onSend = onSend,
             )
@@ -557,143 +778,161 @@ private fun SideChatComposerBar(
 }
 
 @Composable
-private fun SideChatComposerButtons(
-  hasText: Boolean,
-  isZh: Boolean,
-  onSend: () -> Unit,
+private fun SideChatDraftAttachmentStrip(
+  items: List<SideChatDraftAttachment>,
+  canRemove: Boolean,
+  onRemove: (String) -> Unit,
 ) {
-  if (hasText) {
-    val sendLabel = if (isZh) "发送" else "Send"
-    IconButton(
-      onClick = onSend,
-      modifier = Modifier
-        .size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
-        .semantics { contentDescription = sendLabel }
-        .testTag("side-chat-send"),
-    ) {
-      Box(
-        Modifier
-          .size(COMPOSER_ACTION_CIRCLE_SIZE)
-          .background(LocalChatColors.current.action, CircleShape),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          painterResource(R.drawable.action_arrow_up),
-          contentDescription = null,
-          modifier = Modifier.size(16.dp),
-          tint = LocalChatColors.current.onAction,
-        )
+  val removeLabel = stringResource(R.string.assistant_attachment_remove)
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .horizontalScroll(rememberScrollState())
+      .padding(bottom = 8.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    items.forEach { item ->
+      if (item.type == "image") {
+        val bitmap = remember(item.id) {
+          runCatching { BitmapFactory.decodeByteArray(item.bytes, 0, item.bytes.size) }.getOrNull()
+        }
+        Box(
+          modifier = Modifier
+            .size(72.dp)
+            .clip(themedCorners(12))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        ) {
+          if (bitmap != null) {
+            Image(
+              bitmap = bitmap.asImageBitmap(),
+              contentDescription = item.name,
+              modifier = Modifier.fillMaxSize(),
+              contentScale = ContentScale.Crop,
+            )
+          } else {
+            Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) {
+              Text(item.name, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+          }
+          TextButton(
+            onClick = { onRemove(item.id) },
+            enabled = canRemove,
+            modifier = Modifier
+              .align(Alignment.TopEnd)
+              .size(28.dp)
+              .background(Color.Black.copy(alpha = 0.7f), CircleShape)
+              .semantics { contentDescription = "$removeLabel: ${item.name}" },
+            contentPadding = PaddingValues(0.dp),
+          ) {
+            ActionIcon(R.drawable.action_close, size = 12.dp, color = Color.White)
+          }
+        }
+      } else {
+        Row(
+          modifier = Modifier
+            .heightIn(min = 38.dp)
+            .clip(themedCorners(12))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(start = 10.dp, end = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            item.name,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.widthIn(max = 148.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          IconButton(
+            onClick = { onRemove(item.id) },
+            enabled = canRemove,
+            modifier = Modifier
+              .size(32.dp)
+              .semantics { contentDescription = "$removeLabel: ${item.name}" },
+          ) {
+            ActionIcon(R.drawable.action_close, size = 14.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
       }
     }
   }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SideChatRowBubble(
-  row: SideChatMessageRow,
-  isRunning: Boolean,
-  stopping: Boolean,
-  isZh: Boolean,
-  onCopy: () -> Unit,
-  onSelectText: () -> Unit,
-  onQuote: () -> Unit,
-  onAbort: () -> Unit,
+private fun SideChatAttachAction(
+  enabled: Boolean,
+  menuOpen: Boolean,
+  onMenuOpenChange: (Boolean) -> Unit,
+  onPickPhotos: () -> Unit,
+  onPickFiles: () -> Unit,
 ) {
-  if (row.role == "user") {
-    var menuOpen by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-      Box {
-        Surface(
-          shape = themedCorners(16),
-          color = MaterialTheme.colorScheme.surfaceContainerHighest,
-          modifier = Modifier
-            .widthIn(max = 300.dp)
-            .combinedClickable(onClick = {}, onLongClick = { if (row.text.isNotBlank()) menuOpen = true }),
-        ) {
-          Text(
-            text = row.text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-          )
-        }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.assistant_copy)) },
-            onClick = {
-              menuOpen = false
-              onCopy()
-            },
-          )
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.assistant_select_text)) },
-            onClick = {
-              menuOpen = false
-              onSelectText()
-            },
-          )
-        }
-      }
+  val label = stringResource(R.string.composer_add_actions)
+  Box {
+    IconButton(
+      onClick = { onMenuOpenChange(true) },
+      enabled = enabled,
+      modifier = Modifier
+        .size(COMPOSER_ACTION_TOUCH_HEIGHT)
+        .semantics { contentDescription = label }
+        .testTag("side-chat-attach"),
+    ) {
+      Icon(
+        painterResource(R.drawable.action_add),
+        contentDescription = null,
+        modifier = Modifier.size(22.dp),
+        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
+      )
     }
-  } else {
-    var menuOpen by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth()) {
-      Surface(
-        shape = themedCorners(16),
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier
-          .fillMaxWidth()
-          .combinedClickable(onClick = {}, onLongClick = { menuOpen = true }),
-      ) {
-        Text(
-          text = row.text,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-        )
-      }
-      DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-        DropdownMenuItem(
-          text = { Text(stringResource(R.string.assistant_copy)) },
-          onClick = {
-            menuOpen = false
-            onCopy()
-          },
-        )
-        if (row.text.isNotBlank()) {
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.assistant_select_text)) },
-            onClick = {
-              menuOpen = false
-              onSelectText()
-            },
-          )
-        }
-        DropdownMenuItem(
-          text = { Text(stringResource(R.string.side_chat_quote_to_main)) },
-          onClick = {
-            menuOpen = false
-            onQuote()
-          },
-        )
-        if (isRunning) {
-          DropdownMenuItem(
-            text = {
-              Text(
-                if (stopping) (if (isZh) "正在停止" else "Stopping")
-                else (if (isZh) "停止回答" else "Stop"),
-                color = MaterialTheme.colorScheme.error,
-              )
-            },
-            enabled = !stopping,
-            onClick = {
-              menuOpen = false
-              onAbort()
-            },
-          )
-        }
-      }
+    DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenuOpenChange(false) }) {
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.assistant_action_photos)) },
+        leadingIcon = { Icon(painterResource(R.drawable.action_photo), contentDescription = null, modifier = Modifier.size(20.dp)) },
+        onClick = {
+          onMenuOpenChange(false)
+          onPickPhotos()
+        },
+      )
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.assistant_action_local_files)) },
+        leadingIcon = { Icon(painterResource(R.drawable.action_folder), contentDescription = null, modifier = Modifier.size(20.dp)) },
+        onClick = {
+          onMenuOpenChange(false)
+          onPickFiles()
+        },
+      )
+    }
+  }
+}
+
+@Composable
+private fun SideChatComposerButtons(
+  hasPayload: Boolean,
+  isZh: Boolean,
+  onSend: () -> Unit,
+) {
+  val sendLabel = if (isZh) "发送" else "Send"
+  val circleColor = if (hasPayload) LocalChatColors.current.action else LocalChatColors.current.action.copy(alpha = 0.32f)
+  IconButton(
+    onClick = onSend,
+    enabled = hasPayload,
+    modifier = Modifier
+      .size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
+      .semantics { contentDescription = sendLabel }
+      .testTag("side-chat-send"),
+  ) {
+    Box(
+      Modifier
+        .size(COMPOSER_ACTION_CIRCLE_SIZE)
+        .background(circleColor, CircleShape),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        painterResource(R.drawable.action_arrow_up),
+        contentDescription = null,
+        modifier = Modifier.size(16.dp),
+        tint = LocalChatColors.current.onAction,
+      )
     }
   }
 }
@@ -1123,6 +1362,11 @@ internal fun SideChatOverlays(
   sideChatState: SideChatUiState,
   gatewayId: String?,
   parentConversationId: String?,
+  agents: List<ConversationAgent> = emptyList(),
+  agentAvatars: Map<String, Bitmap> = emptyMap(),
+  connected: Boolean = true,
+  onLoadMedia: suspend (String, ConversationMedia) -> ByteArray = { _, _ -> byteArrayOf() },
+  onCopyText: ((String) -> Unit)? = null,
   onQuoteToMainChat: (String) -> Unit,
   onOpenConversation: (String) -> Unit,
 ) {
@@ -1138,11 +1382,19 @@ internal fun SideChatOverlays(
       sideChatId = activeSideChatId,
       parentConversationId = parentConversationId.orEmpty(),
       isZh = isZhLocale,
+      agents = agents,
+      agentAvatars = agentAvatars,
+      connected = connected,
+      onLoadMedia = onLoadMedia,
+      onCopyText = onCopyText,
       onCollapse = { sideChats.collapseSheet() },
       onOpenSideChat = { id -> sideChats.openSheet(id) },
       onDraftChange = { text -> sideChats.setDraft(activeSideChatId, text) },
+      onAddAttachments = { uris -> sideChats.addDraftAttachments(activeSideChatId, uris) },
+      onRemoveAttachment = { attId -> sideChats.removeDraftAttachment(activeSideChatId, attId) },
       onSend = { sideChats.sendMessage(activeSideChatId) },
       onAbort = { sideChats.abort(activeSideChatId) },
+      onAnswerClarification = { reqId, cmd -> sideChats.answerClarification(activeSideChatId, reqId, cmd) },
       onExtend = { sideChats.extend(activeSideChatId) },
       onUpdateThinking = { level -> sideChats.updateConfig(activeSideChatId, thinkingLevel = level) },
       onPromote = {

@@ -38,6 +38,7 @@ struct MessageBubble: View {
     var onReading: () -> Void = {}
     var onEditScheduleProposal: ((ChatScheduleProposalPresentation) -> Void)?
     var onAskInSideChat: ((String) -> Void)?
+    var onQuoteToMainChat: ((String) -> Void)?
     var onReply: ((TimelineMessage) -> Void)?
     var onJumpToMessage: ((String) -> Void)?
     var isHighlighted = false
@@ -495,6 +496,15 @@ struct MessageBubble: View {
             .accessibilityIdentifier("chat-copy-\(message.id)")
             Button("选择文本", systemImage: "text.cursor") { presentTextSelection() }
                 .accessibilityIdentifier("chat-select-text-\(message.id)")
+            if let onQuoteToMainChat {
+                Button(
+                    locale.language.languageCode?.identifier == "zh" ? "引用到主对话" : "Quote to main chat",
+                    systemImage: "arrow.uturn.left"
+                ) {
+                    onQuoteToMainChat(message.text)
+                }
+                .accessibilityIdentifier("side-chat-quote-\(message.id)")
+            }
             if let onAskInSideChat {
                 Button(
                     locale.language.languageCode?.identifier == "zh" ? "侧边追问" : "Ask in side chat",

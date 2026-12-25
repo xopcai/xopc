@@ -1,6 +1,15 @@
 import { common } from '@kit.AbilityKit';
+import { agentDisplayName } from '../common/agentPresentation';
 import { MAX_ATTACHMENTS } from '../common/attachments';
-import { chatAnswerText } from '../common/chatRichContent';
+import {
+  CHAT_MESSAGE_MAX_WIDTH,
+  chatPlainAssistantBubbleText,
+  chatTextBubbleWidth,
+  chatUserPhotoBubbleWidth,
+} from '../common/chatBubbleLayout';
+import { extractMarkdownCodeBlocks } from '../common/chatDisplay';
+import { chatStageStatus } from '../common/chatLiveActivity';
+import { chatAnswerStarted, chatAnswerText, chatDeliveries } from '../common/chatRichContent';
 import {
   COMPOSER_ADD_ACTION_SIZE_VP,
   COMPOSER_INPUT_MAX,
@@ -16,8 +25,8 @@ import {
 } from '../common/composerLayout';
 import { XOPC_RADIUS_COMPOSER } from '../common/designTokens';
 import { xopcSheetOptions, xopcToast } from '../common/dialogActions';
+import { filePreviewKind } from '../common/filePreview';
 import { xopcClickEffect } from '../common/motionTokens';
-import { userErrorMessage } from '../common/userError';
 import {
   formatSideChatRemaining,
   isSideChatExpiringSoon,
@@ -28,7 +37,15 @@ import {
   toClarificationModel,
 } from '../common/sideChatState';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { XopcChatAgent, XopcChatAttachment, XopcChatModel, XopcChatRow } from '../model/chat';
+import { userErrorMessage } from '../common/userError';
+import {
+  XopcChatAgent,
+  XopcChatAttachment,
+  XopcChatBlock,
+  XopcChatModel,
+  XopcChatRow,
+  XopcHistoryMedia,
+} from '../model/chat';
 import { XopcClarificationCommand } from '../model/clarification';
 import { XopcSideChatView } from '../model/sideChat';
 import { pickChatAttachment } from '../service/chatAttachmentPicker';
@@ -39,6 +56,7 @@ import { appSettings } from '../service/settings';
 import { sideChatStore, XopcSideChatStore } from '../viewmodel/sideChatStore';
 import { XopcChatMessageContent } from './ChatMessageContent';
 import { XopcChatTextSelectionSheet } from './ChatSelectableText';
+import { XopcChatStepsView } from './ChatStepsView';
 import { XopcClarificationCard } from './ClarificationCard';
 import { XopcSideChatSettingsSheet } from './SideChatSettingsSheet';
 
@@ -64,8 +82,10 @@ export struct XopcSideChatSheet {
   @Local nowMs: number = Date.now();
   @Local recreating: boolean = false;
   @Local composerFocused: boolean = false;
+  @Local followBottom: boolean = true;
   private scroller: Scroller = new Scroller();
   private tickTimer: number = -1;
+  private scrollTimer: number = -1;
 
   aboutToAppear(): void {
     this.tickTimer = setInterval((): void => { this.nowMs = Date.now(); }, 30000);
@@ -75,6 +95,10 @@ export struct XopcSideChatSheet {
     if (this.tickTimer !== -1) {
       clearInterval(this.tickTimer);
       this.tickTimer = -1;
+    }
+    if (this.scrollTimer !== -1) {
+      clearTimeout(this.scrollTimer);
+      this.scrollTimer = -1;
     }
   }
 
@@ -139,8 +163,107 @@ export struct XopcSideChatSheet {
     return this.composerFocused || composerExpanded(this.draftText, this.draftAttachments.length, 0, false);
   }
 
+  @Computed get hasLiveRow(): boolean {
+    return this.rows.some((row: XopcChatRow): boolean => row.role === 'assistant' && row.live === true);
+  }
+
+  @Computed get scrollTailSignature(): string {
+    const last = this.rows.length > 0 ? this.rows[this.rows.length - 1] : undefined;
+    const textLen = last ? (last.role === 'assistant' ? chatAnswerText(last).length : last.text.length) : 0;
+    return this.sideChatId + ':' + this.rows.length.toString() + ':' + (last?.id || '') + ':' + textLen.toString()
+      + ':' + (this.isRunning ? '1' : '0');
+  }
+
+  @Monitor('scrollTailSignature')
+  onTailChanged(): void {
+    if (!this.followBottom) return;
+    if (this.scrollTimer !== -1) clearTimeout(this.scrollTimer);
+    this.scrollTimer = setTimeout((): void => {
+      this.scrollTimer = -1;
+      if (this.followBottom) {
+        this.scroller.scrollEdge(Edge.Bottom);
+      }
+    }, 32);
+  }
+
+  @Monitor('sideChatId')
+  onSideChatSwitched(): void {
+    this.followBottom = true;
+  }
+
+  private activeAgent(): XopcChatAgent | undefined {
+    const id = this.item?.config?.agentId || 'main';
+    return this.agents.find((entry: XopcChatAgent): boolean => entry.id === id);
+  }
+
+  private activeAgentId(): string {
+    return this.activeAgent()?.id || this.item?.config?.agentId || 'main';
+  }
+
+  private activeAgentAppearance(): string {
+    const agent = this.activeAgent();
+    if (agent?.avatar?.startsWith('xopc:loopi:')) return agent.avatar.endsWith(':care') ? 'loopi-care' : 'loopi';
+    return 'configured';
+  }
+
+  private activeAgentFallbackLabel(): string {
+    const agent = this.activeAgent();
+    if (!agent) return this.activeAgentId();
+    const label = agentDisplayName(agent);
+    if (typeof label === 'string') return label;
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? this.activeAgentId();
+  }
+
+  private userImageCount(row: XopcChatRow): number {
+    return (row.media || []).filter((file: XopcHistoryMedia): boolean =>
+      filePreviewKind(file.name, file.mimeType) === 'image').length;
+  }
+
+  private userHasImages(row: XopcChatRow): boolean {
+    return this.userImageCount(row) > 0;
+  }
+
+  private userImageOnly(row: XopcChatRow): boolean {
+    const media = row.media || [];
+    const imageCount = this.userImageCount(row);
+    return imageCount > 0 && imageCount === media.length && !row.text && !row.replyTo && !(row.refs?.length || 0);
+  }
+
+  private userBubbleWidth(row: XopcChatRow): string {
+    const imageCount = this.userImageCount(row);
+    if (imageCount > 0) return chatUserPhotoBubbleWidth(row.text, imageCount, this.userImageOnly(row));
+    const payloadCount = (row.media?.length || 0) + (row.refs?.length || 0);
+    if (payloadCount > 1) return chatTextBubbleWidth(row.text, 264);
+    if (payloadCount === 1) return chatTextBubbleWidth(row.text, 220);
+    return chatTextBubbleWidth(row.text, 44);
+  }
+
+  private assistantBubbleWidth(row: XopcChatRow): string {
+    const text = chatPlainAssistantBubbleText(row);
+    if (!text) return '100%';
+    const context = this.getUIContext();
+    const measured = context.getMeasureUtils().measureText({ textContent: text, fontSize: 16 });
+    return Math.max(44, Math.ceil(context.px2vp(measured)) + 30) + 'vp';
+  }
+
+  private hasAssistantCardContent(row: XopcChatRow): boolean {
+    return chatAnswerStarted(row)
+      || (row.media || []).length > 0
+      || (row.refs || []).length > 0
+      || (!row.live && (chatDeliveries(row).length > 0 || (row.outcome?.deliverables || []).length > 0))
+      || row.outcome?.status === 'failed'
+      || (row.blocks || []).some((block: XopcChatBlock): boolean => block.kind === 'review');
+  }
+
+  private dismissKeyboard(): void {
+    try {
+      this.getUIContext().getFocusController().clearFocus();
+    } catch (_) {}
+  }
+
   private async handleSend(): Promise<void> {
-    if (!this.sideChatId) return;
+    if (!this.sideChatId || !this.hasPayload) return;
+    this.followBottom = true;
     const sent = await this.store.sendMessage(this.sideChatId);
     if (sent) {
       setTimeout((): void => { this.scroller.scrollEdge(Edge.Bottom); }, 60);
@@ -149,6 +272,7 @@ export struct XopcSideChatSheet {
 
   private async handleAttach(kind: 'photos' | 'document'): Promise<void> {
     if (!this.sideChatId || this.draftAttachments.length >= MAX_ATTACHMENTS) return;
+    this.dismissKeyboard();
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
     if (!context) return;
     try {
@@ -197,8 +321,30 @@ export struct XopcSideChatSheet {
   }
 
   @Builder
+  private userRowMenu(row: XopcChatRow) {
+    Menu() {
+      if (row.text) {
+        MenuItem({ content: $r('app.string.chat_copy') }).onClick((): void => {
+          void copyChatMessage(row.text).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
+        })
+        MenuItem({ content: $r('app.string.chat_select_text') }).onClick((): void => {
+          this.textSelectionSource = row.text;
+          this.textSelectionOpen = true;
+        })
+      }
+    }
+  }
+
+  @Builder
   private assistantRowMenu(row: XopcChatRow) {
     Menu() {
+      if (this.isRunning && row.live) {
+        MenuItem({ content: $r('app.string.stop') })
+          .enabled(!this.store.isStopping(this.sideChatId))
+          .onClick((): void => {
+            void this.store.abortRun(this.sideChatId);
+          })
+      }
       MenuItem({ content: $r('app.string.chat_copy') }).onClick((): void => {
         const text = chatAnswerText(row);
         if (text) void copyChatMessage(text).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
@@ -227,12 +373,11 @@ export struct XopcSideChatSheet {
           });
         }
       })
-      if (this.isRunning) {
-        MenuItem({ content: $r('app.string.stop') })
-          .enabled(!this.store.isStopping(this.sideChatId))
-          .onClick((): void => {
-            void this.store.abortRun(this.sideChatId);
-          })
+      if (extractMarkdownCodeBlocks(chatAnswerText(row))) {
+        MenuItem({ content: $r('app.string.chat_copy_code') }).onClick((): void => {
+          const code = extractMarkdownCodeBlocks(chatAnswerText(row));
+          if (code) void copyChatMessage(code).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
+        })
       }
     }
   }
@@ -256,15 +401,15 @@ export struct XopcSideChatSheet {
   @Builder
   private composerRightActions() {
     Row({ space: 4 }) {
-      if (this.hasPayload) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.arrow_up')).fontSize(22).fontColor([this.colors.chat.onAction])
-        }.id('side-chat-send').width(COMPOSER_TOOL_SIZE).height(COMPOSER_TOOL_SIZE).padding(0)
-          .backgroundColor(this.colors.chat.action)
-          .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-          .accessibilityText($r('app.string.send'))
-          .onClick((): void => { void this.handleSend(); })
-      }
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.arrow_up')).fontSize(22).fontColor([this.colors.chat.onAction])
+      }.id('side-chat-send').width(COMPOSER_TOOL_SIZE).height(COMPOSER_TOOL_SIZE).padding(0)
+        .backgroundColor(this.colors.chat.action)
+        .opacity(this.hasPayload ? 1 : 0.32)
+        .enabled(this.hasPayload)
+        .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+        .accessibilityText($r('app.string.send'))
+        .onClick((): void => { void this.handleSend(); })
     }
   }
 
@@ -342,16 +487,16 @@ export struct XopcSideChatSheet {
             Text(this.selectionSummary)
               .fontSize(12).fontColor(this.colors.secondary).layoutWeight(1)
               .maxLines(this.selectionExpanded ? 8 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          }.width('100%').padding({ left: 14, right: 14, top: 8, bottom: 8 }).alignItems(VerticalAlign.Top)
+          }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 8 }).alignItems(VerticalAlign.Top)
             .backgroundColor(this.colors.panel)
             .onClick((): void => { this.selectionExpanded = !this.selectionExpanded; })
           Column().width('100%').height(0.5).backgroundColor(this.colors.border)
         }.width('100%')
       }
 
-      // Message Stream
+      // Message Stream aligned with main chat (XopcChatMessageContent + XopcChatStepsView)
       Scroll(this.scroller) {
-        if (this.rows.length === 0 && !this.endedReason) {
+        if (this.rows.length === 0 && !this.isRunning && !this.endedReason) {
           Column({ space: 8 }) {
             SymbolGlyph($r('sys.symbol.ellipsis_bubble')).fontSize(32).fontColor([this.colors.tertiary])
             Text($r('app.string.side_chat_title')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
@@ -360,40 +505,114 @@ export struct XopcSideChatSheet {
               .constraintSize({ maxWidth: 280 }).lineHeight(18)
           }.width('100%').padding({ top: 72, left: 24, right: 24 }).alignItems(HorizontalAlign.Center)
         } else {
-          Column({ space: 12 }) {
+          Column({ space: 16 }) {
             ForEach(this.rows, (row: XopcChatRow) => {
               if (row.role === 'user') {
                 Row() {
-                  Blank().layoutWeight(1)
-                  Text(row.text)
-                    .fontSize(15).lineHeight(22).fontColor(this.colors.foreground)
-                    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-                    .backgroundColor(this.colors.chat.bubble).borderRadius(16)
-                    .constraintSize({ maxWidth: '84%' })
-                }.width('100%')
+                  Column() {
+                    XopcChatMessageContent({
+                      row,
+                      conversationId: this.sideChatId,
+                      reasoning: 'on',
+                      connection: 'connected',
+                      showWaiting: false,
+                      showFailure: false,
+                      textSelectable: false,
+                    })
+                  }.id('side-chat-user-bubble-' + row.id)
+                    .width(this.userBubbleWidth(row))
+                    .constraintSize({ minWidth: 44, maxWidth: CHAT_MESSAGE_MAX_WIDTH })
+                    .padding(this.userHasImages(row) ? 0 : { left: 14, right: 14, top: 11, bottom: 11 })
+                    .alignItems(HorizontalAlign.Start)
+                    .backgroundColor(this.userImageOnly(row) ? Color.Transparent : this.colors.chat.bubble)
+                    .borderRadius(this.colors.corner(18))
+                    .bindContextMenu(row.text ? this.userRowMenu(row) : undefined, ResponseType.LongPress)
+                }.width('100%').justifyContent(FlexAlign.End)
               } else if (row.role === 'assistant') {
-                Column() {
-                  XopcChatMessageContent({
-                    row,
-                    conversationId: this.sideChatId,
-                    reasoning: 'on',
-                    connection: 'connected',
-                    showWaiting: true,
-                    showFailure: true,
-                    textSelectable: false,
-                  })
-                }.width('100%').padding({ left: 12, right: 12, top: 10, bottom: 10 })
-                  .backgroundColor(this.colors.assistantBubble).borderRadius(16)
-                  .bindContextMenu(this.assistantRowMenu(row), ResponseType.LongPress)
+                Column({ space: 2 }) {
+                  if (this.hasAssistantCardContent(row)) {
+                    Column() {
+                      Column() {
+                        XopcChatMessageContent({
+                          row,
+                          conversationId: this.sideChatId,
+                          reasoning: 'on',
+                          connection: 'connected',
+                          showWaiting: false,
+                          showFailure: true,
+                          textSelectable: false,
+                          animateStreaming: row.live === true && this.followBottom && !this.layout.reduceMotion,
+                          onReading: (): void => {
+                            if (this.isRunning) this.followBottom = false;
+                          },
+                        })
+                      }.id('side-chat-assistant-card-' + row.id)
+                        .width(this.assistantBubbleWidth(row))
+                        .constraintSize({ maxWidth: '100%' })
+                        .alignItems(HorizontalAlign.Start)
+                        .padding({ left: 14, right: 14, top: 13, bottom: 13 })
+                        .backgroundColor(this.colors.assistantBubble)
+                        .borderRadius(this.colors.corner(20))
+                        .bindContextMenu(this.assistantRowMenu(row), ResponseType.LongPress)
+                    }.width('92%').constraintSize({ maxWidth: 640 }).alignItems(HorizontalAlign.Start)
+                  }
+                  if (!this.endedReason && (row.live === true || !!chatStageStatus(row))) {
+                    XopcChatStepsView({
+                      row,
+                      staged: true,
+                      paused: row.live === true && !!this.item?.clarification,
+                      animateDots: !this.layout.reduceMotion,
+                      agentId: this.activeAgentId(),
+                      agentAppearance: this.activeAgentAppearance(),
+                      agentAvatarReference: this.activeAgent()?.avatar ?? '',
+                      agentFallbackLabel: this.activeAgentFallbackLabel(),
+                      agentRevision: 0,
+                      canStop: this.isRunning && row.live === true,
+                      stopping: this.store.isStopping(this.sideChatId),
+                      onStop: (): void => { void this.store.abortRun(this.sideChatId); },
+                    })
+                  }
+                }.width('100%').alignItems(HorizontalAlign.Start)
               }
             }, (row: XopcChatRow): string => row.id)
+            if (this.isRunning && !this.hasLiveRow && !this.endedReason) {
+              XopcChatStepsView({
+                row: { id: 'side-live:' + this.sideChatId, role: 'assistant', text: '', live: true },
+                staged: true,
+                paused: !!this.item?.clarification,
+                animateDots: !this.layout.reduceMotion,
+                agentId: this.activeAgentId(),
+                agentAppearance: this.activeAgentAppearance(),
+                agentAvatarReference: this.activeAgent()?.avatar ?? '',
+                agentFallbackLabel: this.activeAgentFallbackLabel(),
+                agentRevision: 0,
+                canStop: true,
+                stopping: this.store.isStopping(this.sideChatId),
+                onStop: (): void => { void this.store.abortRun(this.sideChatId); },
+              })
+            }
             if (this.store.readingTruncated(this.sideChatId) && !!this.endedReason) {
               Text($r('app.string.side_chat_partial_reading'))
                 .fontSize(12).fontColor(this.colors.tertiary).width('100%').textAlign(TextAlign.Center)
             }
-          }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 16 })
+          }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 16 })
         }
       }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
+        .onWillScroll((_xOffset: number, yOffset: number, _state: ScrollState, source: ScrollSource): void => {
+          if (source === ScrollSource.DRAG && yOffset < 0) {
+            this.followBottom = false;
+          }
+        })
+        .onScrollEdge((side: Edge): void => {
+          if (side === Edge.Bottom) {
+            this.followBottom = true;
+          }
+        })
+        .onTouch((event: TouchEvent): void => {
+          if (event.type === TouchType.Down && this.composerFocused) {
+            this.dismissKeyboard();
+          }
+        })
 
       // Expiring soon warning (final 5 min only)
       if (this.showExpiringWarning && this.item) {
@@ -412,7 +631,7 @@ export struct XopcSideChatSheet {
                 }
               });
             })
-        }.width('100%').padding({ left: 14, right: 14, top: 8, bottom: 8 })
+        }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 8 })
           .backgroundColor(this.colors.panel)
       }
 
@@ -432,34 +651,7 @@ export struct XopcSideChatSheet {
       if (this.store.errorFor(this.sideChatId)) {
         Text(this.store.errorFor(this.sideChatId))
           .fontSize(12).fontColor(this.colors.danger).width('100%')
-          .padding({ left: 14, right: 14, top: 6, bottom: 6 })
-      }
-
-      if (this.isRunning && !this.endedReason) {
-        Row({ space: 8 }) {
-          LoadingProgress().width(14).height(14).color(this.colors.secondary)
-          Text(this.isZh ? '正在回复…' : 'Replying…')
-            .fontSize(12)
-            .fontColor(this.colors.secondary)
-            .layoutWeight(1)
-          Button({ type: ButtonType.Capsule }) {
-            if (this.store.isStopping(this.sideChatId)) {
-              LoadingProgress().width(14).height(14).color(this.colors.secondary)
-            } else {
-              Text($r('app.string.stop'))
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.colors.secondary)
-            }
-          }
-          .id('side-chat-stop')
-          .height(26)
-          .padding({ left: 10, right: 10 })
-          .backgroundColor(this.colors.panel)
-          .enabled(!this.store.isStopping(this.sideChatId))
-          .accessibilityText($r('app.string.stop'))
-          .onClick((): void => { void this.store.abortRun(this.sideChatId); })
-        }.width('100%').padding({ left: 14, right: 14, top: 6, bottom: 6 }).alignItems(VerticalAlign.Center)
+          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
       }
 
       // Bottom Area: Promoted Card / Ended Card / Compact Composer

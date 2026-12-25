@@ -1,12 +1,16 @@
+// swiftlint:disable file_length
 import SwiftUI
 import UIKit
 
+// swiftlint:disable:next type_body_length
 struct SideChatSheetView: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: SideChatStore
     let configuration: GatewayConfiguration
+    var agents: [AgentSummary] = []
+    var readAloud: ChatReadAloud = .init()
     let sideChatID: String
     let parentConversationID: String
     let onCollapse: () -> Void
@@ -15,7 +19,12 @@ struct SideChatSheetView: View {
 
     @State private var showingSettings = false
     @State private var selectionExpanded = false
-    @State private var selectingTextSnapshot: String?
+    @State private var showingPhotoPicker = false
+    @State private var showingFilePicker = false
+    @State private var showingCameraPicker = false
+    @State private var importingPhotos = false
+    @State private var attachmentError: String?
+    @State private var followBottom = true
     @State private var now = Date()
     @FocusState private var isComposerFocused: Bool
 
@@ -31,18 +40,46 @@ struct SideChatSheetView: View {
         store.items(for: parentConversationID)
     }
 
-    private var rows: [SideChatMessageRow] {
-        store.rows(for: sideChatID)
+    private var visibleRows: VisibleTimeline {
+        VisibleTimeline(store.rows(for: sideChatID))
+    }
+
+    private var runProgress: AssistantRunProgress {
+        store.runProgress(for: sideChatID)
     }
 
     private var endedReason: SideChatEndedReason? {
         store.endedByID[sideChatID]
     }
 
-    private var draftBinding: Binding<String> {
+    private var currentAgent: AgentSummary? {
+        let agentID = item?.config.agentId ?? "main"
+        return agents.first { $0.id == agentID }
+    }
+
+    private var showLiveStatus: Bool {
+        endedReason == nil && (item?.isRunning == true || runProgress.terminalStatus != nil)
+    }
+
+    private var draftTextBinding: Binding<String> {
         Binding(
             get: { store.draftsByID[sideChatID]?.text ?? "" },
-            set: { store.draftsByID[sideChatID] = SideChatDraft(text: $0) }
+            set: {
+                var next = store.draftsByID[sideChatID] ?? SideChatDraft()
+                next.text = $0
+                store.draftsByID[sideChatID] = next
+            }
+        )
+    }
+
+    private var draftAttachmentsBinding: Binding<[MessageAttachment]> {
+        Binding(
+            get: { store.draftsByID[sideChatID]?.attachments ?? [] },
+            set: {
+                var next = store.draftsByID[sideChatID] ?? SideChatDraft()
+                next.attachments = $0
+                store.draftsByID[sideChatID] = next
+            }
         )
     }
 
@@ -52,112 +89,58 @@ struct SideChatSheetView: View {
             Rectangle().fill(mobileTheme.border).frame(height: 0.5)
 
             if let selection = item?.context.selections.first, !selection.summaryText.isEmpty {
-                Button {
-                    selectionExpanded.toggle()
-                } label: {
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "text.quote")
-                            .font(.caption)
-                            .foregroundStyle(mobileTheme.action)
-                            .padding(.top, 2)
-                        Text(selection.summaryText)
-                            .font(.caption)
-                            .foregroundStyle(mobileTheme.secondary)
-                            .lineLimit(selectionExpanded ? 8 : 1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(mobileTheme.panel)
-                }
-                .buttonStyle(.plain)
-                Rectangle().fill(mobileTheme.border).frame(height: 0.5)
+                selectionAnchor(selection.summaryText)
             }
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    if rows.isEmpty, endedReason == nil {
-                        emptyState
-                    } else {
-                        LazyVStack(spacing: 12) {
-                            ForEach(rows) { row in
-                                rowBubble(row)
-                                    .id(row.id)
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                    }
-                }
-                .onChange(of: rows.count) {
-                    if let lastID = rows.last?.id {
-                        MobileMotion.perform(0.2, reduceMotion: reduceMotion) {
-                            proxy.scrollTo(lastID, anchor: .bottom)
-                        }
-                    }
-                }
-            }
+            timelineArea
 
             if let item, endedReason == nil,
                SideChatPresentation.isExpiringSoon(item, now: now, clockOffset: store.clockOffset)
             {
-                HStack(spacing: 8) {
-                    Text(SideChatPresentation.formattedRemaining(
-                        SideChatPresentation.remainingSeconds(for: item, now: now, clockOffset: store.clockOffset),
-                        locale: locale
-                    ))
-                    .font(.caption)
-                    .foregroundStyle(mobileTheme.secondary)
-                    Spacer()
-                    Button(isZh ? "继续保留" : "Keep alive") {
-                        Task {
-                            if await store.extend(id: sideChatID, using: configuration) {
-                                now = Date()
-                            }
-                        }
-                    }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(mobileTheme.action)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(mobileTheme.accentSoft, in: Capsule())
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(mobileTheme.panel)
+                expiringWarningBar(item)
             }
 
-            if let error = store.errorByID[sideChatID], !error.isEmpty {
+            if let clarify = item?.clarification, endedReason == nil {
+                ClarificationCard(
+                    clarification: clarify.toClarificationRequest(sideChatID: sideChatID, clockOffset: store.clockOffset),
+                    isSubmitting: store.clarifySubmittingIDs.contains(sideChatID),
+                    errorMessage: store.clarifyErrorByID[sideChatID]
+                ) { action, submission in
+                    Task {
+                        await store.answerClarification(
+                            id: sideChatID,
+                            requestID: clarify.requestId,
+                            action: action,
+                            submission: submission,
+                            using: configuration
+                        )
+                    }
+                }
+                .padding(.horizontal, MobileDockLayout.horizontalPadding)
+                .padding(.vertical, 6)
+            }
+
+            if let error = attachmentError ?? store.errorByID[sideChatID], !error.isEmpty {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(mobileTheme.danger)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, ChatAppearance.timelineHorizontalPadding)
                     .padding(.vertical, 6)
-            }
-
-            if item?.isRunning == true, endedReason == nil {
-                sideChatRunningBar
             }
 
             bottomBar
         }
         .background(mobileTheme.canvas)
-        .sheet(isPresented: Binding(
-            get: { selectingTextSnapshot != nil },
-            set: {
-                if !$0 {
-                    selectingTextSnapshot = nil
-                }
-            }
-        )) {
-            if let snapshot = selectingTextSnapshot {
-                ChatTextSelectionSheet(
-                    sourceText: snapshot,
-                    onDismiss: { selectingTextSnapshot = nil }
-                )
-            }
-        }
+        .modifier(AttachmentPickerModifier(
+            scopeID: "side-chat:\(sideChatID)",
+            attachments: draftAttachmentsBinding,
+            errorMessage: $attachmentError,
+            showingPhotoPicker: $showingPhotoPicker,
+            showingFilePicker: $showingFilePicker,
+            showingCameraPicker: $showingCameraPicker,
+            importingPhotos: $importingPhotos
+        ))
         .sheet(isPresented: $showingSettings) {
             SideChatSettingsSheet(
                 store: store,
@@ -182,6 +165,93 @@ struct SideChatSheetView: View {
         }
         .mobileSheetPreset(.immersive, background: mobileTheme.canvas)
         .presentationDragIndicator(.visible)
+    }
+
+    private var timelineArea: some View {
+        let rows = visibleRows
+        let tailSignature = rows.last.map { row -> String in
+            let msg = rows.message(at: row.offset)
+            return "\(msg.scrollID):\(msg.text.count)"
+        } ?? ""
+
+        return GeometryReader { viewport in
+            let maximumMessageWidth = ChatAppearance.maximumMessageWidth(in: viewport.size.width)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if rows.isEmpty, !showLiveStatus, endedReason == nil {
+                        emptyState
+                    } else {
+                        VStack(spacing: ChatAppearance.messageSpacing) {
+                            ForEach(rows) { entry in
+                                let message = rows.message(at: entry.offset)
+                                MessageBubble(
+                                    message: message,
+                                    configuration: configuration,
+                                    conversationID: sideChatID,
+                                    assistantState: nil,
+                                    readAloud: readAloud,
+                                    canReadAloud: true,
+                                    previewEligible: false,
+                                    onReuseUserText: { draftTextBinding.wrappedValue = $0 },
+                                    maximumWidth: maximumMessageWidth,
+                                    animateStreaming: followBottom && item?.isRunning == true,
+                                    onReading: {
+                                        if item?.isRunning == true {
+                                            followBottom = false
+                                        }
+                                    },
+                                    onQuoteToMainChat: { text in
+                                        onQuoteToMainChat(text)
+                                        onCollapse()
+                                    },
+                                    canSwipeToReply: false,
+                                    canStopRun: item?.isRunning == true && message.role == "assistant" && message.turnId == item?.runId,
+                                    isStoppingRun: store.stoppingIDs.contains(sideChatID),
+                                    onStopRun: {
+                                        Task { await store.abort(id: sideChatID, using: configuration) }
+                                    }
+                                )
+                                .id(message.scrollID)
+                            }
+                            if showLiveStatus {
+                                LiveExecutionStatusBar(
+                                    configuration: configuration,
+                                    isAssistantConversation: false,
+                                    assistantRecord: nil,
+                                    agent: currentAgent,
+                                    progress: runProgress,
+                                    paused: item?.clarification != nil,
+                                    connected: true,
+                                    isStopping: store.stoppingIDs.contains(sideChatID),
+                                    onStop: item?.isRunning == true ? {
+                                        Task { await store.abort(id: sideChatID, using: configuration) }
+                                    } : nil
+                                )
+                                .id("side-chat-live-status")
+                            }
+                            Color.clear.frame(height: 1).id("side-chat-bottom")
+                        }
+                        .padding(.horizontal, ChatAppearance.timelineHorizontalPadding)
+                        .padding(.vertical, 14)
+                        .frame(maxWidth: 720)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: tailSignature) {
+                    guard followBottom else { return }
+                    MobileMotion.perform(0.18, reduceMotion: reduceMotion) {
+                        proxy.scrollTo("side-chat-bottom", anchor: .bottom)
+                    }
+                }
+                .onChange(of: showLiveStatus) {
+                    guard followBottom else { return }
+                    MobileMotion.perform(0.18, reduceMotion: reduceMotion) {
+                        proxy.scrollTo("side-chat-bottom", anchor: .bottom)
+                    }
+                }
+            }
+        }
     }
 
     private var emptyState: some View {
@@ -282,66 +352,56 @@ private extension SideChatSheetView {
         }
     }
 
-    @ViewBuilder
-    private func rowBubble(_ row: SideChatMessageRow) -> some View {
-        if row.role == "user" {
-            HStack {
-                Spacer(minLength: 48)
-                Text(row.text)
-                    .font(.body)
-                    .foregroundStyle(mobileTheme.foreground)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(mobileTheme.bubble, in: .rect(cornerRadius: 16))
-                    .contextMenu {
-                        selectionActions(for: row.text)
-                    }
-            }
-        } else {
-            MarkdownBodyView(
-                parts: [],
-                configuration: configuration,
-                conversationID: sideChatID,
-                markdown: row.text
-            )
-            .environment(\.chatTextSelectionEnabled, false)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(mobileTheme.assistantBubble, in: .rect(cornerRadius: 16))
-            .contextMenu {
-                selectionActions(for: row.text)
-                Button(isZh ? "引用到主对话" : "Quote to main chat", systemImage: "arrow.uturn.left") {
-                    onQuoteToMainChat(row.text)
-                    onCollapse()
+    private func selectionAnchor(_ summary: String) -> some View {
+        VStack(spacing: 0) {
+            Button {
+                selectionExpanded.toggle()
+            } label: {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "text.quote")
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.action)
+                        .padding(.top, 2)
+                    Text(summary)
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .lineLimit(selectionExpanded ? 8 : 1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if item?.isRunning == true {
-                    Button(role: .destructive) {
-                        Task { await store.abort(id: sideChatID, using: configuration) }
-                    } label: {
-                        Label(
-                            store.stoppingIDs.contains(sideChatID)
-                                ? (isZh ? "正在停止" : "Stopping")
-                                : (isZh ? "停止回答" : "Stop"),
-                            systemImage: "stop.circle"
-                        )
-                    }
-                    .disabled(store.stoppingIDs.contains(sideChatID))
-                }
+                .padding(.horizontal, ChatAppearance.timelineHorizontalPadding)
+                .padding(.vertical, 8)
+                .background(mobileTheme.panel)
             }
+            .buttonStyle(.plain)
+            Rectangle().fill(mobileTheme.border).frame(height: 0.5)
         }
     }
 
-    @ViewBuilder
-    private func selectionActions(for text: String) -> some View {
-        Button(isZh ? "复制" : "Copy", systemImage: "doc.on.doc") {
-            UIPasteboard.general.string = text
-        }
-        if !text.isEmpty {
-            Button(isZh ? "选择文本" : "Select text", systemImage: "text.cursor") {
-                selectingTextSnapshot = text
+    private func expiringWarningBar(_ item: SideChatView) -> some View {
+        HStack(spacing: 8) {
+            Text(SideChatPresentation.formattedRemaining(
+                SideChatPresentation.remainingSeconds(for: item, now: now, clockOffset: store.clockOffset),
+                locale: locale
+            ))
+            .font(.caption)
+            .foregroundStyle(mobileTheme.secondary)
+            Spacer()
+            Button(isZh ? "继续保留" : "Keep alive") {
+                Task {
+                    if await store.extend(id: sideChatID, using: configuration) {
+                        now = Date()
+                    }
+                }
             }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(mobileTheme.action)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(mobileTheme.accentSoft, in: Capsule())
         }
+        .padding(.horizontal, ChatAppearance.timelineHorizontalPadding)
+        .padding(.vertical, 8)
+        .background(mobileTheme.panel)
     }
 
     @ViewBuilder
@@ -380,7 +440,9 @@ private extension SideChatSheetView {
                     : "Ended after inactivity. You can still copy or save messages shown here.")
                     .font(.footnote)
                     .foregroundStyle(mobileTheme.secondary)
-                let hasDraft = !(store.draftsByID[sideChatID]?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                let draft = store.draftsByID[sideChatID]
+                let hasDraft = !(draft?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    || !(draft?.attachments.isEmpty ?? true)
                 Button {
                     Task { await store.recreateFromEnded(oldID: sideChatID, using: configuration) }
                 } label: {
@@ -401,99 +463,130 @@ private extension SideChatSheetView {
         }
     }
 
-    private var sideChatRunningBar: some View {
-        let isStopping = store.stoppingIDs.contains(sideChatID)
-        return HStack(spacing: 8) {
-            ProgressView()
-                .controlSize(.mini)
-            Text(isZh ? "正在回复…" : "Replying…")
-                .font(.caption)
-                .foregroundStyle(mobileTheme.secondary)
-            Spacer(minLength: 8)
-            Button {
-                Task { await store.abort(id: sideChatID, using: configuration) }
-            } label: {
-                if isStopping {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .frame(minWidth: 36, minHeight: 24)
-                } else {
-                    Text(isZh ? "停止" : "Stop")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(mobileTheme.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(mobileTheme.panel, in: Capsule())
-                }
-            }
-            .buttonStyle(.plain)
-            .disabled(isStopping)
-            .accessibilityLabel(isStopping ? (isZh ? "正在停止" : "Stopping") : (isZh ? "停止" : "Stop"))
-            .accessibilityIdentifier("side-chat-stop")
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
-    }
-
     private var composerBar: some View {
-        let hasText = !draftBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let expanded = hasText
+        let attachments = draftAttachmentsBinding.wrappedValue
+        let hasPayload = !draftTextBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        let expanded = isComposerFocused || hasPayload
         let layout = expanded
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(spacing: 4))
 
-        return layout {
-            TextField(
-                isZh ? "围绕主任务追问…" : "Ask a side question…",
-                text: draftBinding,
-                axis: .vertical
-            )
-            .focused($isComposerFocused)
-            .foregroundStyle(.primary)
-            .lineLimit(1 ... 5)
-            .submitLabel(.send)
-            .onSubmit {
-                if hasText {
-                    Task { await store.sendMessage(id: sideChatID, using: configuration) }
-                }
+        return VStack(alignment: .leading, spacing: 8) {
+            if !attachments.isEmpty {
+                draftAttachmentStrip(attachments)
             }
-            .padding(.horizontal, expanded ? 6 : 8)
-            .frame(minHeight: 40)
-            .layoutPriority(1)
-            .accessibilityIdentifier("side-chat-composer-input")
+            if importingPhotos {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(.horizontal, 4)
+            }
+            layout {
+                if !expanded {
+                    attachButton(canAttach: attachments.count < AttachmentPolicy.maximumCount && !importingPhotos)
+                }
+                TextField(
+                    isZh ? "围绕主任务追问…" : "Ask a side question…",
+                    text: draftTextBinding,
+                    axis: .vertical
+                )
+                .focused($isComposerFocused)
+                .foregroundStyle(.primary)
+                .lineLimit(1 ... 5)
+                .submitLabel(.send)
+                .onSubmit {
+                    if hasPayload {
+                        sendDraft()
+                    }
+                }
+                .padding(.horizontal, expanded ? 6 : 4)
+                .frame(minHeight: 40)
+                .layoutPriority(1)
+                .accessibilityIdentifier("side-chat-composer-input")
 
-            if expanded {
-                HStack(spacing: 4) {
-                    Spacer(minLength: 0)
-                    composerTrailingActions(hasText: hasText)
+                if expanded {
+                    HStack(spacing: 4) {
+                        attachButton(canAttach: attachments.count < AttachmentPolicy.maximumCount && !importingPhotos)
+                        Spacer(minLength: 0)
+                        sendButton(hasPayload: hasPayload)
+                    }
+                } else {
+                    sendButton(hasPayload: hasPayload)
                 }
-            } else {
-                composerTrailingActions(hasText: hasText)
             }
+            .foregroundStyle(mobileTheme.action)
+            .padding(.horizontal, 8)
+            .padding(.vertical, MobileDockLayout.composerVerticalPadding)
+            .frame(minHeight: MobileDockLayout.controlHeight)
+            .mobileDockControlSurface(mobileTheme, elevated: true)
         }
-        .foregroundStyle(mobileTheme.action)
-        .padding(.horizontal, 8)
-        .padding(.vertical, MobileDockLayout.composerVerticalPadding)
-        .frame(minHeight: MobileDockLayout.controlHeight)
-        .mobileDockControlSurface(mobileTheme, elevated: true)
         .padding(.horizontal, MobileDockLayout.horizontalPadding)
         .padding(.top, MobileDockLayout.topPadding)
         .padding(.bottom, MobileDockLayout.keyboardSpacing)
         .mobileDockBackdrop(mobileTheme.canvas, extendsToBottomSafeArea: false)
     }
 
-    @ViewBuilder
-    private func composerTrailingActions(hasText: Bool) -> some View {
-        if hasText {
-            Button {
-                Task { await store.sendMessage(id: sideChatID, using: configuration) }
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.title)
-                    .frame(width: 40, height: 44)
+    private func draftAttachmentStrip(_ attachments: [MessageAttachment]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(attachments) { attachment in
+                    HStack(spacing: 6) {
+                        Image(systemName: attachment.type == "image" ? "photo" : "doc")
+                        Text(attachment.name)
+                            .lineLimit(1)
+                        Button {
+                            draftAttachmentsBinding.wrappedValue.removeAll { $0.id == attachment.id }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isZh ? "移除 \(attachment.name)" : "Remove \(attachment.name)")
+                    }
+                    .font(.caption)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(mobileTheme.panel, in: .capsule)
+                }
             }
-            .accessibilityLabel(isZh ? "发送" : "Send")
-            .accessibilityIdentifier("side-chat-send")
         }
+    }
+
+    private func attachButton(canAttach: Bool) -> some View {
+        Menu {
+            Button(isZh ? "照片" : "Photos", systemImage: "photo") {
+                isComposerFocused = false
+                showingPhotoPicker = true
+            }
+            Button(isZh ? "本地文件" : "Local files", systemImage: "folder") {
+                isComposerFocused = false
+                showingFilePicker = true
+            }
+        } label: {
+            Image(systemName: "plus.circle")
+                .font(.title2)
+                .foregroundStyle(canAttach ? mobileTheme.foreground : mobileTheme.secondary.opacity(0.45))
+                .frame(width: 44, height: 44)
+        }
+        .disabled(!canAttach)
+        .accessibilityLabel(isZh ? "添加附件" : "Add attachment")
+        .accessibilityIdentifier("side-chat-attach")
+    }
+
+    private func sendButton(hasPayload: Bool) -> some View {
+        Button {
+            sendDraft()
+        } label: {
+            Image(systemName: "arrow.up.circle.fill")
+                .font(.title)
+                .foregroundStyle(hasPayload ? mobileTheme.action : mobileTheme.action.opacity(0.32))
+                .frame(width: 40, height: 44)
+        }
+        .disabled(!hasPayload || importingPhotos)
+        .accessibilityLabel(isZh ? "发送" : "Send")
+        .accessibilityIdentifier("side-chat-send")
+    }
+
+    private func sendDraft() {
+        followBottom = true
+        Task { await store.sendMessage(id: sideChatID, using: configuration) }
     }
 }

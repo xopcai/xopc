@@ -152,13 +152,18 @@ describe('HarmonyOS sideChatState helpers', () => {
     expect(chatView).toContain('.bindSheet(this.sideChatQuotaVisible, this.sideChatQuotaSheetBuilder');
     expect(chatView).toContain('if (_rev < 0 || !this.activePage || !this.canOpenSideChat) return false;');
 
-    // Match the floating pill composer shell used by the main chat composer.
+    // Match the floating pill composer shell and message/live-status rendering used by the main chat.
     expect(sideChatSheet).toContain(".id('side-chat-composer-shell')");
     expect(sideChatSheet).toContain('borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER))');
     expect(sideChatSheet).toContain('minHeight: !this.expandedComposer ? ROOT_DOCK_CONTROL_HEIGHT_VP : 0');
     expect(sideChatSheet).toContain('backgroundColor(Color.Transparent)');
     expect(sideChatSheet).toContain('backgroundColor(this.colors.chat.action)');
     expect(sideChatSheet).toContain('.layoutWeight(1).width(\'100%\').align(Alignment.Top).scrollBar(BarState.Off)');
+    expect(sideChatSheet).toContain('XopcChatStepsView({');
+    expect(sideChatSheet).toContain('this.userBubbleWidth(row)');
+    expect(sideChatSheet).toContain('this.assistantBubbleWidth(row)');
+    expect(sideChatSheet).toContain('borderRadius(this.colors.corner(20))');
+    expect(sideChatSheet).toContain('borderRadius(this.colors.corner(18))');
   });
 
   it('merges multi-tool assistant steps and drops empty/tool-only bubbles from side chat history', () => {

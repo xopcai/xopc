@@ -24,8 +24,17 @@ private struct SideChatCreateBody: Encodable, Sendable {
 private struct SideChatInputBody: Encodable, Sendable {
     let clientInstanceId: String
     let content: String
+    let attachments: [MessageAttachmentCommand]?
     let delivery: String
     let clientMessageId: String
+}
+
+private struct SideChatClarificationBody: Encodable, Sendable {
+    let action: String
+    let decision: String?
+    let response: ClarificationSubmission.Response?
+    let schemaVersion: Int?
+    let answers: [ClarificationAnswer]?
 }
 
 private struct SideChatAbortBody: Encodable, Sendable {
@@ -149,13 +158,26 @@ extension GatewayClient {
     func sendSideChatInput(
         id: String,
         content: String,
+        attachments: [MessageAttachment] = [],
         delivery: String,
         clientMessageID: String
     ) async throws -> SideChatInputResult {
         let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let wireAttachments: [MessageAttachmentCommand]? = attachments.isEmpty
+            ? nil
+            : attachments.map {
+                MessageAttachmentCommand(
+                    type: $0.type,
+                    name: $0.name,
+                    mimeType: $0.mimeType,
+                    size: $0.size,
+                    data: $0.data
+                )
+            }
         let body = try encoder.encode(SideChatInputBody(
             clientInstanceId: SideChatClientIdentity.id(for: configuration),
             content: content,
+            attachments: wireAttachments,
             delivery: delivery,
             clientMessageId: clientMessageID
         ))
@@ -165,6 +187,28 @@ extension GatewayClient {
             body: body
         )
         return response.payload
+    }
+
+    func answerSideChatClarification(
+        id: String,
+        requestID: String,
+        action: String,
+        submission: ClarificationSubmission?
+    ) async throws {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let encodedReq = requestID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? requestID
+        let body = try encoder.encode(SideChatClarificationBody(
+            action: action,
+            decision: submission?.decision,
+            response: submission?.response,
+            schemaVersion: submission?.answers != nil ? 2 : nil,
+            answers: submission?.answers
+        ))
+        let _: SideChatOKResponse = try await sideChatRequest(
+            path: "/api/side-chats/\(encoded)/clarify/\(encodedReq)",
+            method: "POST",
+            body: body
+        )
     }
 
     func abortSideChat(id: String, runID: String?) async throws {

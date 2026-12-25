@@ -81,13 +81,42 @@ extension SideChatStore {
         }
     }
 
+    func answerClarification(
+        id: String,
+        requestID: String,
+        action: String,
+        submission: ClarificationSubmission?,
+        using configuration: GatewayConfiguration
+    ) async {
+        guard endedByID[id] == nil, !clarifySubmittingIDs.contains(id) else { return }
+        clarifySubmittingIDs.insert(id)
+        clarifyErrorByID.removeValue(forKey: id)
+        defer { clarifySubmittingIDs.remove(id) }
+        let client = GatewayClient(configuration: configuration)
+        do {
+            try await client.answerSideChatClarification(
+                id: id,
+                requestID: requestID,
+                action: action,
+                submission: submission
+            )
+            mutateItem(id) {
+                $0.clarification = nil
+                $0.status = "running"
+            }
+            await refreshDetail(id, using: configuration)
+        } catch {
+            clarifyErrorByID[id] = error.localizedDescription
+        }
+    }
+
     func recreateFromEnded(oldID: String, using configuration: GatewayConfiguration) async {
         guard let old = item(for: oldID) else { return }
-        let oldDraft = draftsByID[oldID]?.text ?? ""
+        let oldDraft = draftsByID[oldID] ?? SideChatDraft()
         removeCompletely(oldID)
         await createAndOpen(parentConversationID: old.parentConversationId, using: configuration)
-        if let newID = openID, !oldDraft.isEmpty {
-            draftsByID[newID] = SideChatDraft(text: oldDraft)
+        if let newID = openID, !oldDraft.text.isEmpty || !oldDraft.attachments.isEmpty {
+            draftsByID[newID] = oldDraft
         }
     }
 }

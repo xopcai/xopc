@@ -1,16 +1,24 @@
 package ai.xopc.mobile.ui.main
 
 import android.content.Context
+import android.net.Uri
+import ai.xopc.mobile.gateway.ChatAttachmentStore
+import ai.xopc.mobile.gateway.ClarificationCommand
+import ai.xopc.mobile.gateway.ConversationMedia
+import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.GatewaySession
 import ai.xopc.mobile.gateway.RealtimeClient
 import ai.xopc.mobile.gateway.RunStreamEvent
+import ai.xopc.mobile.gateway.SideChatDraftAttachment
 import ai.xopc.mobile.gateway.SideChatEndedReason
-import ai.xopc.mobile.gateway.SideChatMessageRow
 import ai.xopc.mobile.gateway.SideChatPresentation
 import ai.xopc.mobile.gateway.SideChatRealtimeEvent
 import ai.xopc.mobile.gateway.SideChatRepository
 import ai.xopc.mobile.gateway.SideChatSelection
 import ai.xopc.mobile.gateway.SideChatView
+import ai.xopc.mobile.gateway.mergeChatA2uiSurfaces
+import ai.xopc.mobile.gateway.mergeChatMcpAppSurfaces
+import ai.xopc.mobile.gateway.mergeChatPreviewSurfaces
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,14 +42,18 @@ data class SideChatUiState(
   val quotaError: String? = null,
   val creating: Boolean = false,
   val clockOffsetMs: Long = 0L,
-  val rowsById: Map<String, List<SideChatMessageRow>> = emptyMap(),
-  val liveTextById: Map<String, String> = emptyMap(),
+  val rowsById: Map<String, List<ConversationMessage>> = emptyMap(),
+  val liveMessagesById: Map<String, List<ConversationMessage>> = emptyMap(),
+  val runProgressById: Map<String, AssistantRunProgress> = emptyMap(),
   val draftsById: Map<String, String> = emptyMap(),
+  val draftAttachmentsById: Map<String, List<SideChatDraftAttachment>> = emptyMap(),
   val endedById: Map<String, SideChatEndedReason> = emptyMap(),
   val promotedById: Map<String, String> = emptyMap(),
   val unreadIds: Set<String> = emptySet(),
   val sendingIds: Set<String> = emptySet(),
   val stoppingIds: Set<String> = emptySet(),
+  val clarifySubmittingIds: Set<String> = emptySet(),
+  val clarifyErrorById: Map<String, String> = emptyMap(),
   val errorById: Map<String, String> = emptyMap(),
 ) {
   val activeItems: List<SideChatView>
@@ -57,17 +69,25 @@ data class SideChatUiState(
     return items.any { it.parentConversationId == parentId && it.id !in endedById && it.needsAttention }
   }
 
-  fun rowsFor(id: String): List<SideChatMessageRow> {
-    val base = rowsById[id].orEmpty()
-    val live = liveTextById[id].orEmpty()
-    return if (live.isNotEmpty()) {
-      base + SideChatMessageRow(id = "live:$id", role = "assistant", text = live, isStreaming = true)
-    } else base
-  }
+  fun rowsFor(id: String): List<ConversationMessage> =
+    ChatPresentationHistory(rowsById[id].orEmpty()).withLive(liveMessagesById[id].orEmpty())
+
+  fun liveMessageIdsFor(id: String): Set<String> =
+    liveMessagesById[id].orEmpty().mapTo(hashSetOf()) { it.id }
+
+  fun historyMessageIdsFor(id: String): Set<String> =
+    rowsById[id].orEmpty().mapTo(hashSetOf()) { it.id }
+
+  fun runProgressFor(id: String): AssistantRunProgress =
+    runProgressById[id] ?: AssistantRunProgress()
+
+  fun draftAttachmentsFor(id: String): List<SideChatDraftAttachment> =
+    draftAttachmentsById[id].orEmpty()
 
   fun isEmpty(id: String): Boolean {
     val item = items.firstOrNull { it.id == id }
     return rowsFor(id).isEmpty() && draftsById[id].orEmpty().isBlank() &&
+      draftAttachmentsById[id].orEmpty().isEmpty() &&
       (item?.messageCount ?: 0) == 0 && item?.isRunning != true
   }
 }
@@ -78,7 +98,8 @@ internal class SideChatController(
   private val realtime: RealtimeClient,
   private val scope: CoroutineScope,
 ) {
-  private val repo = SideChatRepository(context, session)
+  private val appContext = context.applicationContext
+  private val repo = SideChatRepository(appContext, session)
   private val mutableState = MutableStateFlow(SideChatUiState())
   val state = mutableState.asStateFlow()
 
@@ -86,6 +107,9 @@ internal class SideChatController(
   private var pendingCreateAfterQuota: Pair<String, List<SideChatSelection>>? = null
   private val subscribedTopics = mutableSetOf<String>()
   private var heartbeatJob: Job? = null
+  private val closedNarrationsById = mutableMapOf<String, MutableSet<String>>()
+  private val streamBufferById = mutableMapOf<String, ChatStreamBuffer>()
+  private val streamCommitJobs = mutableMapOf<String, Job>()
 
   init {
     scope.launch {
@@ -96,6 +120,10 @@ internal class SideChatController(
   fun reset() {
     heartbeatJob?.cancel()
     heartbeatJob = null
+    streamCommitJobs.values.forEach { it.cancel() }
+    streamCommitJobs.clear()
+    streamBufferById.clear()
+    closedNarrationsById.clear()
     subscribedTopics.toList().forEach { realtime.unsubscribeExtraTopic(it) }
     subscribedTopics.clear()
     pendingCreateAfterQuota = null
@@ -112,6 +140,53 @@ internal class SideChatController(
 
   fun setDraft(id: String, text: String) {
     mutableState.update { it.copy(draftsById = it.draftsById + (id to text)) }
+  }
+
+  fun addDraftAttachments(id: String, uris: List<Uri>) {
+    if (uris.isEmpty() || id in mutableState.value.endedById) return
+    scope.launch {
+      val current = mutableState.value.draftAttachmentsById[id].orEmpty()
+      val added = mutableListOf<SideChatDraftAttachment>()
+      var totalSize = current.sumOf { it.size }
+      var count = current.size
+      var failure: String? = null
+      withContext(Dispatchers.IO) {
+        for (uri in uris) {
+          if (count >= ChatAttachmentStore.MAX_ATTACHMENTS) {
+            failure = "ATTACHMENT_LIMIT_10"
+            break
+          }
+          runCatching { SideChatRepository.importAttachment(appContext, uri) }
+            .onSuccess { item ->
+              if (totalSize + item.size > ChatAttachmentStore.MAX_TOTAL_BYTES) {
+                failure = "ATTACHMENT_TOTAL_LIMIT_40_MB"
+              } else {
+                added += item
+                totalSize += item.size
+                count++
+              }
+            }
+            .onFailure { err ->
+              failure = err.message ?: "ATTACHMENT_UNAVAILABLE"
+            }
+        }
+      }
+      mutableState.update { prev ->
+        val nextList = if (added.isNotEmpty()) prev.draftAttachmentsById[id].orEmpty() + added
+        else prev.draftAttachmentsById[id].orEmpty()
+        prev.copy(
+          draftAttachmentsById = prev.draftAttachmentsById + (id to nextList),
+          errorById = failure?.let { prev.errorById + (id to it) } ?: (prev.errorById - id),
+        )
+      }
+    }
+  }
+
+  fun removeDraftAttachment(id: String, attachmentId: String) {
+    mutableState.update { prev ->
+      val next = prev.draftAttachmentsById[id].orEmpty().filterNot { it.id == attachmentId }
+      prev.copy(draftAttachmentsById = prev.draftAttachmentsById + (id to next))
+    }
   }
 
   fun openSheet(id: String) {
@@ -177,6 +252,8 @@ internal class SideChatController(
           it.copy(
             creating = false,
             rowsById = it.rowsById + (created.id to emptyList()),
+            liveMessagesById = it.liveMessagesById - created.id,
+            runProgressById = it.runProgressById - created.id,
             openId = created.id,
             sheetOpen = true,
             unreadIds = it.unreadIds - created.id,
@@ -206,10 +283,24 @@ internal class SideChatController(
         }
         if (id in mutableState.value.endedById) return@launch
         upsertItem(detail)
+        flushStream(id)
         mutableState.update { prev ->
+          val retainedLive = retainUnsavedLiveMessages(
+            liveMessages = prev.liveMessagesById[id].orEmpty(),
+            savedMessages = msgs,
+            activeRunId = detail.runId,
+          )
+          val nextProgress = if (detail.isRunning) {
+            val base = detail.runId?.let { prev.runProgressFor(id).forRun(it) } ?: prev.runProgressFor(id)
+            base.restore(msgs)
+          } else {
+            val cur = prev.runProgressFor(id)
+            if (cur.terminalStatus != null && cur.runId != null) cur else AssistantRunProgress()
+          }
           prev.copy(
             rowsById = prev.rowsById + (id to msgs),
-            liveTextById = if (!detail.isRunning) prev.liveTextById - id else prev.liveTextById,
+            liveMessagesById = if (retainedLive.isEmpty()) prev.liveMessagesById - id else prev.liveMessagesById + (id to retainedLive),
+            runProgressById = prev.runProgressById + (id to nextProgress),
             errorById = prev.errorById - id,
           )
         }
@@ -223,14 +314,14 @@ internal class SideChatController(
   private val sendMutexById = mutableMapOf<String, Mutex>()
   private val sendInFlightById = mutableMapOf<String, Int>()
 
-  private fun freezeLiveText(prev: SideChatUiState, id: String): SideChatUiState {
-    val live = prev.liveTextById[id].orEmpty()
-    if (live.isBlank()) return prev.copy(liveTextById = prev.liveTextById - id)
-    val frozen = SideChatMessageRow(id = "live-frozen-${UUID.randomUUID()}", role = "assistant", text = live)
-    return prev.copy(
-      liveTextById = prev.liveTextById - id,
-      rowsById = prev.rowsById + (id to (prev.rowsById[id].orEmpty() + frozen)),
-    )
+  private fun flushStream(id: String) {
+    streamCommitJobs.remove(id)?.cancel()
+    val buffer = streamBufferById[id] ?: return
+    mutableState.update { prev ->
+      val currentLive = prev.liveMessagesById[id].orEmpty()
+      val nextLive = buffer.drain(currentLive)
+      if (nextLive === currentLive) prev else prev.copy(liveMessagesById = prev.liveMessagesById + (id to nextLive))
+    }
   }
 
   fun sendMessage(id: String) {
@@ -239,19 +330,47 @@ internal class SideChatController(
     if (id in snap.endedById) return
     val rawDraft = snap.draftsById[id].orEmpty()
     val content = rawDraft.trim()
-    if (content.isEmpty()) return
+    val draftAttachments = snap.draftAttachmentsById[id].orEmpty()
+    if (content.isEmpty() && draftAttachments.isEmpty()) return
 
     val clientMessageId = "sc-and-${UUID.randomUUID()}"
-    val optimistic = SideChatMessageRow(id = clientMessageId, role = "user", text = content)
+    val previewMedia = draftAttachments.map { att ->
+      ConversationMedia(
+        id = att.id,
+        name = att.name,
+        type = att.type,
+        mimeType = att.mimeType,
+        size = att.size.toLong(),
+        uri = "",
+      )
+    }
+    val optimistic = ConversationMessage(
+      id = clientMessageId,
+      role = "user",
+      text = content,
+      hasNonTextContent = previewMedia.isNotEmpty(),
+      media = previewMedia,
+      renderId = clientMessageId,
+      timestampMs = System.currentTimeMillis(),
+      clientMessageId = clientMessageId,
+    )
     sendInFlightById[id] = (sendInFlightById[id] ?: 0) + 1
+    flushStream(id)
     mutableState.update { prev ->
-      val frozen = freezeLiveText(prev, id)
-      frozen.copy(
-        draftsById = frozen.draftsById + (id to ""),
-        sendingIds = frozen.sendingIds + id,
-        errorById = frozen.errorById - id,
-        rowsById = frozen.rowsById + (id to (frozen.rowsById[id].orEmpty() + optimistic)),
-        items = frozen.items.map { if (it.id == id && it.preview.isNullOrBlank()) it.copy(preview = content.take(80)) else it },
+      val sealedLive = prev.liveMessagesById[id].orEmpty().map { row ->
+        if (row.role == "assistant" && row.text.isNotBlank()) row.copy(answerConfirmed = true) else row
+      }
+      prev.copy(
+        draftsById = prev.draftsById + (id to ""),
+        draftAttachmentsById = prev.draftAttachmentsById - id,
+        sendingIds = prev.sendingIds + id,
+        errorById = prev.errorById - id,
+        liveMessagesById = prev.liveMessagesById + (id to (sealedLive + optimistic)),
+        items = prev.items.map {
+          if (it.id == id && it.preview.isNullOrBlank()) {
+            it.copy(preview = (content.ifEmpty { draftAttachments.firstOrNull()?.name.orEmpty() }).take(80))
+          } else it
+        },
       )
     }
 
@@ -263,24 +382,30 @@ internal class SideChatController(
           if (latest == null || id in mutableState.value.endedById) return@withLock
           val isSteer = latest.isRunning
           val result = withContext(Dispatchers.IO) {
-            repo.sendInput(id, content, if (isSteer) "steer" else "next", clientMessageId)
+            repo.sendInput(id, content, if (isSteer) "steer" else "next", clientMessageId, draftAttachments)
           }
+          closedNarrationsById.remove(id)
           mutableState.update { prev ->
             prev.copy(
               items = prev.items.map {
                 if (it.id == id) it.copy(status = "running", runId = result.runId, clarification = null, expiresAt = null)
                 else it
               },
+              runProgressById = prev.runProgressById + (id to prev.runProgressFor(id).forRun(result.runId)),
             )
           }
           syncSubscriptions()
         } catch (error: Throwable) {
           mutableState.update { prev ->
             val cur = prev.draftsById[id].orEmpty()
-            val restored = if (cur.isEmpty()) rawDraft else "$rawDraft\n$cur"
+            val restoredText = if (cur.isEmpty()) rawDraft else "$rawDraft\n$cur"
+            val curAtts = prev.draftAttachmentsById[id].orEmpty()
             prev.copy(
-              draftsById = prev.draftsById + (id to restored),
-              rowsById = prev.rowsById + (id to prev.rowsById[id].orEmpty().filterNot { it.id == clientMessageId }),
+              draftsById = prev.draftsById + (id to restoredText),
+              draftAttachmentsById = if (draftAttachments.isNotEmpty() || curAtts.isNotEmpty()) {
+                prev.draftAttachmentsById + (id to (draftAttachments + curAtts))
+              } else prev.draftAttachmentsById,
+              liveMessagesById = prev.liveMessagesById + (id to prev.liveMessagesById[id].orEmpty().filterNot { it.id == clientMessageId }),
             )
           }
           handleMutationError(id, error)
@@ -302,10 +427,47 @@ internal class SideChatController(
     scope.launch {
       try {
         withContext(Dispatchers.IO) { repo.abort(id, item.runId) }
+        mutableState.update { prev ->
+          prev.copy(
+            items = prev.items.map { if (it.id == id) it.copy(clarification = null) else it },
+          )
+        }
       } catch (error: Throwable) {
         handleMutationError(id, error)
       } finally {
         mutableState.update { it.copy(stoppingIds = it.stoppingIds - id) }
+      }
+    }
+  }
+
+  fun answerClarification(id: String, requestId: String, command: ClarificationCommand) {
+    if (id in mutableState.value.endedById || id in mutableState.value.clarifySubmittingIds) return
+    mutableState.update {
+      it.copy(
+        clarifySubmittingIds = it.clarifySubmittingIds + id,
+        clarifyErrorById = it.clarifyErrorById - id,
+      )
+    }
+    scope.launch {
+      try {
+        withContext(Dispatchers.IO) { repo.answerClarification(id, requestId, command) }
+        mutableState.update { prev ->
+          prev.copy(
+            items = prev.items.map {
+              if (it.id == id) it.copy(clarification = null, status = "running") else it
+            },
+            clarifySubmittingIds = prev.clarifySubmittingIds - id,
+          )
+        }
+        refreshDetail(id)
+      } catch (error: Throwable) {
+        val info = SideChatPresentation.parseHttpError(error)
+        mutableState.update { prev ->
+          prev.copy(
+            clarifySubmittingIds = prev.clarifySubmittingIds - id,
+            clarifyErrorById = prev.clarifyErrorById + (id to info.message),
+          )
+        }
       }
     }
   }
@@ -345,11 +507,15 @@ internal class SideChatController(
     scope.launch {
       try {
         val result = withContext(Dispatchers.IO) { repo.promote(id) }
+        streamCommitJobs.remove(id)?.cancel()
+        streamBufferById.remove(id)
+        closedNarrationsById.remove(id)
         mutableState.update { prev ->
           prev.copy(
             promotedById = prev.promotedById + (id to result.conversationId),
             endedById = prev.endedById + (id to SideChatEndedReason.PROMOTED),
-            liveTextById = prev.liveTextById - id,
+            liveMessagesById = prev.liveMessagesById - id,
+            runProgressById = prev.runProgressById - id,
           )
         }
         syncSubscriptions()
@@ -402,6 +568,7 @@ internal class SideChatController(
   fun recreateFromEnded(oldId: String) {
     val old = mutableState.value.items.firstOrNull { it.id == oldId } ?: return
     val oldDraft = mutableState.value.draftsById[oldId].orEmpty()
+    val oldAttachments = mutableState.value.draftAttachmentsById[oldId].orEmpty()
     removeCompletely(oldId)
     scope.launch {
       try {
@@ -411,6 +578,9 @@ internal class SideChatController(
           it.copy(
             rowsById = it.rowsById + (created.id to emptyList()),
             draftsById = if (oldDraft.isNotEmpty()) it.draftsById + (created.id to oldDraft) else it.draftsById,
+            draftAttachmentsById = if (oldAttachments.isNotEmpty()) {
+              it.draftAttachmentsById + (created.id to oldAttachments)
+            } else it.draftAttachmentsById,
             openId = created.id,
             sheetOpen = true,
           )
@@ -444,62 +614,227 @@ internal class SideChatController(
     val snap = mutableState.value
     val owner = snap.items.firstOrNull { it.runId == runId && it.id !in snap.endedById } ?: return
     val id = owner.id
-    val payload = event.data?.optJSONObject("payload")
+    val dataObj = event.data ?: return
 
     if (!(snap.sheetOpen && snap.openId == id)) {
       mutableState.update { it.copy(unreadIds = it.unreadIds + id) }
     }
-    when (event.event) {
-      "assistant_delta" -> {
-        val delta = payload?.optString("delta").orEmpty()
-        if (delta.isNotEmpty()) {
-          mutableState.update { prev ->
-            prev.copy(liveTextById = prev.liveTextById + (id to (prev.liveTextById[id].orEmpty() + delta)))
-          }
-        }
-      }
+
+    val parsed = RunStreamEvent.parse(event.topic, event.event, dataObj)
+    if (parsed == null) {
+      if (event.event == "clarify_request") refreshDetail(id)
+      return
+    }
+
+    if (parsed.type != "assistant_delta") flushStream(id)
+
+    mutableState.update { prev ->
+      val nextProgress = prev.runProgressFor(id).forRun(parsed.runId).apply(parsed)
+      prev.copy(runProgressById = prev.runProgressById + (id to nextProgress))
+    }
+
+    applyRichSurfaces(id, parsed)
+
+    when (parsed.type) {
+      "run_start", "tool_start", "tool_end", "progress", "ui_surface" -> Unit
       "user_message" -> {
-        val userMsg = RunStreamEvent.parseUserMessage(payload?.optJSONObject("message"))
+        val userMsg = parsed.userMessage
         if (userMsg != null) {
           mutableState.update { prev ->
-            val frozen = freezeLiveText(prev, id)
-            val cid = userMsg.clientMessageId
-            if (!cid.isNullOrBlank() && frozen.rowsById[id].orEmpty().any { it.id == cid }) {
-              frozen
-            } else {
-              val trimmed = userMsg.text.trim().ifEmpty {
-                userMsg.media.mapNotNull { it.name.trim().takeIf(String::isNotEmpty) }.joinToString("\n")
-              }
-              if (trimmed.isEmpty()) frozen
-              else {
-                val rowId = cid ?: "sc-steer-${UUID.randomUUID()}"
-                frozen.copy(
-                  rowsById = frozen.rowsById + (id to (frozen.rowsById[id].orEmpty() + SideChatMessageRow(rowId, "user", trimmed))),
-                )
-              }
+            val savedRows = prev.rowsById[id].orEmpty()
+            val sealedLive = prev.liveMessagesById[id].orEmpty().map { row ->
+              if (row.role == "assistant" && row.turnId == parsed.runId && row.text.isNotBlank()) {
+                row.copy(answerConfirmed = true)
+              } else row
             }
+            val cid = userMsg.clientMessageId
+            val alreadyExists = !cid.isNullOrBlank() && (
+              savedRows.any { it.id == cid || it.renderId == cid || cid in it.sourceIds } ||
+                sealedLive.any { it.id == cid || it.renderId == cid || cid in it.sourceIds }
+              )
+            val text = userMsg.text.trim()
+            val media = userMsg.media
+            val nextLive = if (alreadyExists) {
+              if (!cid.isNullOrBlank() && (media.isNotEmpty() || !userMsg.transcriptEntryId.isNullOrBlank())) {
+                sealedLive.map { row ->
+                  if (row.role == "user" && (row.id == cid || row.renderId == cid || cid in row.sourceIds)) {
+                    val nextText = if (media.isNotEmpty() && row.media.isEmpty() && text.isEmpty()) "" else row.text
+                    row.copy(
+                      text = nextText,
+                      media = if (media.isNotEmpty()) media else row.media,
+                      hasNonTextContent = row.hasNonTextContent || media.isNotEmpty(),
+                      transcriptEntryId = userMsg.transcriptEntryId ?: row.transcriptEntryId,
+                      clientMessageId = row.clientMessageId ?: cid,
+                    )
+                  } else row
+                }
+              } else sealedLive
+            } else if (text.isEmpty() && media.isEmpty()) {
+              sealedLive
+            } else {
+              val rowId = cid ?: "steer:${parsed.runId}:${System.nanoTime()}"
+              val ts = maxOf(
+                userMsg.timestampMs ?: System.currentTimeMillis(),
+                (savedRows + sealedLive).mapNotNull { it.timestampMs }.maxOrNull() ?: 0L,
+              )
+              sealedLive + ConversationMessage(
+                id = rowId,
+                role = "user",
+                text = text,
+                turnId = parsed.runId,
+                hasNonTextContent = media.isNotEmpty(),
+                media = media,
+                renderId = rowId,
+                timestampMs = ts,
+                transcriptEntryId = userMsg.transcriptEntryId,
+                clientMessageId = cid,
+              )
+            }
+            prev.copy(liveMessagesById = prev.liveMessagesById + (id to nextLive))
           }
         } else {
           refreshDetail(id)
         }
       }
+      "assistant_delta" -> {
+        val delta = parsed.delta ?: return
+        val messageId = parsed.messageId ?: "live:${parsed.runId}"
+        val closed = closedNarrationsById[id].orEmpty()
+        val refreshed = mutableState.value
+        if (messageId in closed || refreshed.rowsById[id].orEmpty().any { messageId in it.sourceIds }) return
+        val isConversationSurface = parsed.textSurface == "conversation" ||
+          refreshed.runProgressFor(id).textSurface == "conversation"
+        if (isConversationSurface) {
+          mutableState.update { prev ->
+            val currentLive = prev.liveMessagesById[id].orEmpty()
+            val lastUserIndex = currentLive.indexOfLast { it.role == "user" }
+            val filtered = currentLive.filterIndexed { index, row ->
+              !(index > lastUserIndex && row.role == "assistant" && row.turnId == parsed.runId &&
+                row.conversationSurface && !row.answerConfirmed && row.id != messageId)
+            }
+            prev.copy(liveMessagesById = prev.liveMessagesById + (id to filtered))
+          }
+        }
+        val liveNow = mutableState.value.liveMessagesById[id].orEmpty()
+        val buffer = streamBufferById.getOrPut(id) { ChatStreamBuffer() }
+        if (!buffer.append(messageId, parsed.runId, liveNow, delta, parsed.offset, conversationSurface = isConversationSurface)) {
+          flushStream(id)
+          refreshDetail(id)
+          return
+        }
+        if (liveNow.isEmpty() || liveNow.none { it.id == messageId }) {
+          flushStream(id)
+        } else if (streamCommitJobs[id] == null) {
+          streamCommitJobs[id] = scope.launch {
+            delay(32)
+            streamCommitJobs.remove(id)
+            flushStream(id)
+          }
+        }
+      }
+      "assistant_message_end" -> {
+        val messageId = parsed.messageId ?: "live:${parsed.runId}"
+        if (parsed.presentation == "narration") {
+          closedNarrationsById.getOrPut(id) { hashSetOf() }.add(messageId)
+          mutableState.update { prev ->
+            val currentLive = prev.liveMessagesById[id].orEmpty()
+            val existing = currentLive.firstOrNull { it.id == messageId }
+            if (existing?.conversationSurface == true) {
+              prev
+            } else {
+              prev.copy(
+                runProgressById = prev.runProgressById + (id to prev.runProgressFor(id).record(messageId, existing?.text.orEmpty())),
+                liveMessagesById = prev.liveMessagesById + (id to currentLive.filterNot { it.id == messageId }),
+              )
+            }
+          }
+        } else if (parsed.presentation == "answer") {
+          mutableState.update { prev ->
+            val steps = prev.runProgressFor(id).completedToolCount
+            val updatedLive = prev.liveMessagesById[id].orEmpty().map { msg ->
+              if (msg.id == messageId) msg.copy(
+                answerConfirmed = true,
+                executionStepCount = maxOf(msg.executionStepCount, steps),
+                transcriptEntryId = parsed.transcriptEntryId ?: msg.transcriptEntryId,
+              ) else msg
+            }
+            prev.copy(liveMessagesById = prev.liveMessagesById + (id to updatedLive))
+          }
+        }
+      }
       "clarify_request" -> refreshDetail(id)
       "error" -> {
-        val msg = payload?.optString("message").orEmpty()
-        if (msg.isNotEmpty()) {
-          mutableState.update { it.copy(errorById = it.errorById + (id to msg)) }
+        val msg = dataObj.optJSONObject("payload")?.optString("message").orEmpty()
+        mutableState.update { prev ->
+          prev.copy(
+            errorById = if (msg.isNotEmpty()) prev.errorById + (id to msg) else prev.errorById,
+            runProgressById = prev.runProgressById + (id to prev.runProgressFor(id).copy(status = "error")),
+          )
         }
       }
       "run_end" -> {
+        val endStatus = parsed.status ?: "success"
+        streamBufferById.remove(id)
+        closedNarrationsById.remove(id)
         mutableState.update { prev ->
           prev.copy(
             items = prev.items.map { if (it.id == id) it.copy(status = "idle", runId = null, clarification = null) else it },
-            liveTextById = prev.liveTextById - id,
+            runProgressById = prev.runProgressById + (id to prev.runProgressFor(id).copy(status = endStatus)),
           )
         }
         syncSubscriptions()
         refreshDetail(id)
       }
+    }
+  }
+
+  private fun applyRichSurfaces(id: String, event: RunStreamEvent) {
+    if (event.a2uiSurfaces.isNotEmpty()) mutableState.update { prev ->
+      fun apply(rows: List<ConversationMessage>) = rows.map { row ->
+        val matches = event.a2uiSurfaces.filter { surface -> row.a2uiSurfaces.any { it.id == surface.id } }
+        if (matches.isEmpty()) row else row.copy(a2uiSurfaces = mergeChatA2uiSurfaces(row.a2uiSurfaces, matches))
+      }
+      val saved = apply(prev.rowsById[id].orEmpty())
+      val live = apply(prev.liveMessagesById[id].orEmpty())
+      val existingIds = (saved + live).flatMap { it.a2uiSurfaces }.mapTo(hashSetOf()) { it.id }
+      val added = event.a2uiSurfaces
+        .filter { it.id !in existingIds && (it.messages.isNotEmpty() || it.fallback.isNotEmpty()) }
+        .map {
+          ConversationMessage("a2ui:${it.id}", "assistant", "", turnId = event.runId,
+            hasNonTextContent = true, a2uiSurfaces = listOf(it))
+        }
+      prev.copy(rowsById = prev.rowsById + (id to saved), liveMessagesById = prev.liveMessagesById + (id to (live + added)))
+    }
+    if (event.chatPreviews.isNotEmpty()) mutableState.update { prev ->
+      fun apply(rows: List<ConversationMessage>) = rows.map { row ->
+        val matches = event.chatPreviews.filter { preview -> row.chatPreviews.any { it.id == preview.id } }
+        if (matches.isEmpty()) row else row.copy(chatPreviews = mergeChatPreviewSurfaces(row.chatPreviews, matches))
+      }
+      val saved = apply(prev.rowsById[id].orEmpty())
+      val live = apply(prev.liveMessagesById[id].orEmpty())
+      val existingIds = (saved + live).flatMap { it.chatPreviews }.mapTo(hashSetOf()) { it.id }
+      val added = event.chatPreviews.filter { it.id !in existingIds }
+        .map {
+          ConversationMessage("preview:${it.id}", "assistant", "", turnId = event.runId,
+            hasNonTextContent = true, chatPreviews = listOf(it))
+        }
+      prev.copy(rowsById = prev.rowsById + (id to saved), liveMessagesById = prev.liveMessagesById + (id to (live + added)))
+    }
+    if (event.mcpAppSurfaces.isNotEmpty()) mutableState.update { prev ->
+      fun apply(rows: List<ConversationMessage>) = rows.map { row ->
+        val matches = event.mcpAppSurfaces.filter { surface -> row.mcpAppSurfaces.any { it.surfaceId == surface.surfaceId } }
+        if (matches.isEmpty()) row else row.copy(mcpAppSurfaces = mergeChatMcpAppSurfaces(row.mcpAppSurfaces, matches))
+      }
+      val saved = apply(prev.rowsById[id].orEmpty())
+      val live = apply(prev.liveMessagesById[id].orEmpty())
+      val existingIds = (saved + live).flatMap { it.mcpAppSurfaces }.mapTo(hashSetOf()) { it.surfaceId }
+      val added = event.mcpAppSurfaces
+        .filter { it.surfaceId !in existingIds && (it.resourceUri.isNotBlank() || it.fallbackMarkdown.isNotBlank()) }
+        .map {
+          ConversationMessage("mcpapp:${it.surfaceId}", "assistant", "", turnId = event.runId,
+            hasNonTextContent = true, mcpAppSurfaces = listOf(it))
+        }
+      prev.copy(rowsById = prev.rowsById + (id to saved), liveMessagesById = prev.liveMessagesById + (id to (live + added)))
     }
   }
 
@@ -558,11 +893,15 @@ internal class SideChatController(
   }
 
   private fun markEnded(id: String, reason: SideChatEndedReason) {
+    streamCommitJobs.remove(id)?.cancel()
+    streamBufferById.remove(id)
+    closedNarrationsById.remove(id)
     mutableState.update { prev ->
       val trimmedRows = prev.rowsById[id]?.takeLast(SideChatPresentation.MAX_READING_MESSAGES)
       prev.copy(
         endedById = prev.endedById + (id to reason),
-        liveTextById = prev.liveTextById - id,
+        liveMessagesById = prev.liveMessagesById - id,
+        runProgressById = prev.runProgressById - id,
         rowsById = if (trimmedRows != null) prev.rowsById + (id to trimmedRows) else prev.rowsById,
         items = prev.items.map { if (it.id == id) it.copy(status = "idle", runId = null, clarification = null) else it },
       )
@@ -572,17 +911,24 @@ internal class SideChatController(
   }
 
   private fun removeCompletely(id: String) {
+    streamCommitJobs.remove(id)?.cancel()
+    streamBufferById.remove(id)
+    closedNarrationsById.remove(id)
     mutableState.update { prev ->
       prev.copy(
         items = prev.items.filterNot { it.id == id },
         rowsById = prev.rowsById - id,
-        liveTextById = prev.liveTextById - id,
+        liveMessagesById = prev.liveMessagesById - id,
+        runProgressById = prev.runProgressById - id,
         draftsById = prev.draftsById - id,
+        draftAttachmentsById = prev.draftAttachmentsById - id,
         endedById = prev.endedById - id,
         promotedById = prev.promotedById - id,
         unreadIds = prev.unreadIds - id,
         sendingIds = prev.sendingIds - id,
         stoppingIds = prev.stoppingIds - id,
+        clarifySubmittingIds = prev.clarifySubmittingIds - id,
+        clarifyErrorById = prev.clarifyErrorById - id,
         errorById = prev.errorById - id,
         openId = if (prev.openId == id) null else prev.openId,
         sheetOpen = if (prev.openId == id) false else prev.sheetOpen,

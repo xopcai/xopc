@@ -3478,6 +3478,11 @@ internal fun MainContent(
     sideChatState = sideChatState,
     gatewayId = gatewayId,
     parentConversationId = activeChatConnection.selectedConversationId,
+    agents = activeChatConnection.agents,
+    agentAvatars = activeChatConnection.agentAvatars,
+    connected = activeChatConnection.realtimeStatus == "connected",
+    onLoadMedia = onLoadMessageMedia,
+    onCopyText = onCopyMessageText,
     onQuoteToMainChat = { quoted ->
       val next = ai.xopc.mobile.gateway.SideChatPresentation.formatQuoteForMainChat(quoted, assistantComposerValue.text)
       assistantComposerValue = TextFieldValue(next, selection = TextRange(next.length))

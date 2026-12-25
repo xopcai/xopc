@@ -387,4 +387,15 @@ extension UIArchitectureGuardTests {
         #expect(!markdownPart.contains(".border("), "MarkdownPartView must stay free of decorative .border() strokes")
         #expect(!markdownPart.contains(".stroke("), "MarkdownPartView must stay free of decorative .stroke() outlines")
     }
+
+    @Test func sideChatAlignsTimelineAndComposerWithMainChat() throws {
+        let sideChat = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/SideChatSheetView.swift"),
+            encoding: .utf8
+        )
+        #expect(sideChat.contains("MessageBubble("), "SideChatSheetView must reuse MessageBubble for message rendering")
+        #expect(sideChat.contains("LiveExecutionStatusBar("), "SideChatSheetView must reuse LiveExecutionStatusBar for running state")
+        #expect(sideChat.contains("ClarificationCard("), "SideChatSheetView must reuse ClarificationCard for clarifications")
+        #expect(sideChat.contains("AttachmentPickerModifier("), "SideChatSheetView must support attachments like main chat")
+    }
 }

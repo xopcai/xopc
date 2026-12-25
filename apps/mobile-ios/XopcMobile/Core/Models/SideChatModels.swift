@@ -53,8 +53,28 @@ struct SideChatClarification: Decodable, Equatable, Sendable {
     let choiceDetails: [ClarificationChoice]?
     let recommendedChoiceId: String?
     let approval: ClarificationApproval?
-    let schemaVersion: Int?
-    let questions: [ClarificationQuestion]?
+    var schemaVersion: Int?
+    var questions: [ClarificationQuestion]?
+
+    func toClarificationRequest(sideChatID: String, clockOffset: TimeInterval = 0) -> ClarificationRequest {
+        ClarificationRequest(
+            id: requestId,
+            conversationId: sideChatID,
+            kind: kind,
+            status: "open",
+            question: question,
+            choiceDetails: choiceDetails,
+            interactionMode: interactionMode,
+            recommendedChoiceId: recommendedChoiceId,
+            approval: approval,
+            version: 1,
+            expiresAt: expiresAt,
+            schemaVersion: schemaVersion,
+            questions: questions,
+            scope: "side-chat:\(sideChatID)",
+            clockOffset: Int(clockOffset * 1000)
+        )
+    }
 }
 
 struct SideChatView: Decodable, Equatable, Identifiable, Sendable {
@@ -134,6 +154,7 @@ struct SideChatMessageRow: Equatable, Identifiable, Sendable {
 
 struct SideChatDraft: Equatable, Sendable {
     var text: String = ""
+    var attachments: [MessageAttachment] = []
 }
 
 enum SideChatClientError: LocalizedError, Equatable, Sendable {

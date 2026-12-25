@@ -297,6 +297,8 @@ struct AssistantView<Dock: View>: View {
                     SideChatSheetView(
                         store: sideChats,
                         configuration: configuration,
+                        agents: state.agents,
+                        readAloud: readAloud,
                         sideChatID: sideChatID,
                         parentConversationID: parentID,
                         onCollapse: { sideChats.collapse() },
