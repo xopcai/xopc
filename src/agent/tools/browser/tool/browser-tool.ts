@@ -24,6 +24,10 @@ export const BrowserToolSchema = Type.Object({
   ], {
     description: 'Use "builtin" or "chrome" only when explicitly requested; omit to reuse the active session.',
   })),
+  note: Type.Optional(Type.String({
+    maxLength: 1_000,
+    description: 'Optional short verified fact/landmark (e.g. checked price, order ID, selected filter) to preserve across context compaction.',
+  })),
 });
 
 export type BrowserToolInput = Static<typeof BrowserToolSchema>;
@@ -116,10 +120,23 @@ export function createBrowserTool(
           };
         }
 
+        if (outcome.ok && params.note?.trim()) {
+          const headerMatch = /^\[Browser[^\]]*\|\s*URL:\s*([^|\]]+?)(?:\s*\|\s*Title:\s*([^\]]+?))?\]/m.exec(outcome.factsHeader);
+          deps.sessionManager.hostFacts.recordNote(taskId, {
+            url: headerMatch?.[1]?.trim(),
+            title: headerMatch?.[2]?.trim(),
+            note: params.note,
+          });
+        }
+
         const content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }> = [
           { type: 'text', text: outcome.text },
           ...outcome.images.map((img) => ({ type: 'image' as const, data: img.data, mimeType: img.mimeType })),
         ];
+
+        const headerUrlMatch = /^\[Browser[^\]]*\|\s*URL:\s*([^|\]]+?)(?:\s*\|\s*Title:\s*([^\]]+?))?\]/m.exec(outcome.factsHeader);
+        const observedUrl = headerUrlMatch?.[1]?.trim();
+        const observedTitle = headerUrlMatch?.[2]?.trim();
 
         return {
           content,
@@ -129,12 +146,16 @@ export function createBrowserTool(
                 browserSessionId: outcome.sessionId,
                 backend: outcome.backendKind,
                 closed: Boolean(outcome.requestedClose),
+                ...(observedUrl ? { url: observedUrl } : {}),
+                ...(observedTitle ? { title: observedTitle } : {}),
               }
             : {
                 ok: false,
                 kind: 'browser_error',
                 browserSessionId: outcome.sessionId,
                 backend: outcome.backendKind,
+                ...(observedUrl ? { url: observedUrl } : {}),
+                ...(observedTitle ? { title: observedTitle } : {}),
                 error: outcome.error,
               },
         };

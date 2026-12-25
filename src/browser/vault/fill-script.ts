@@ -49,6 +49,7 @@ const fillExpr = `((payload) => {
     const proto = (win.HTMLInputElement || HTMLInputElement).prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
     if (!setter) return false;
+    try { el.setAttribute('autocomplete', 'off'); } catch {}
     const Evt = win.Event || Event;
     setter.call(el, val);
     el.dispatchEvent(new Evt('input', { bubbles: true, composed: true }));
@@ -148,6 +149,7 @@ const totpExpr = `((payload) => {
     const proto = (win.HTMLInputElement || HTMLInputElement).prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
     if (!setter) return false;
+    try { el.setAttribute('autocomplete', 'off'); } catch {}
     const Evt = win.Event || Event;
     setter.call(el, val);
     el.dispatchEvent(new Evt('input', { bubbles: true, composed: true }));

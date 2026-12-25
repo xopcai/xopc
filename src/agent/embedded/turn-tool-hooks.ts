@@ -2,6 +2,13 @@ import type { BrowserObservation } from '@xopcai/browser-control-contract';
 import type { Agent, AgentTool } from '@earendil-works/pi-agent-core';
 
 import { isBrowserAssistanceSuspended } from '../../browser/assistance.js';
+import {
+  checkBrowserBeforeCall,
+  checkPostBrowserBreakerBashBlock,
+  createBrowserBreakerState,
+  observeBrowserAfterCall,
+  type BrowserBreakerState,
+} from '../../browser/browser-breaker.js';
 import { getExecutionAuthority } from '../../infra/execution-authority.js';
 import {
   getActiveClarification,
@@ -45,6 +52,7 @@ export interface TurnExecutionState {
   lastBrowserTarget?: 'builtin' | 'chrome';
   lastBrowserObservation?: BrowserObservation;
   lastBrowserUrl?: string;
+  browserBreaker: BrowserBreakerState;
   connectionStopped: boolean;
   clarificationStopped: boolean;
   secretStopped: boolean;
@@ -66,6 +74,7 @@ export function createTurnExecutionState(recoveringModel: boolean): TurnExecutio
     autoTakeoverTriggered: false,
     browserUsedInTurn: false,
     browserClosedInTurn: false,
+    browserBreaker: createBrowserBreakerState(),
     connectionStopped: false,
     clarificationStopped: false,
     secretStopped: false,
@@ -183,6 +192,39 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
     }
     state.browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
     if (state.browserStopped) return { block: true, reason: 'Waiting for the user to finish operating the browser.', terminate: true };
+    if (context.toolCall.name === 'browser') {
+      const args = context.args as { code?: unknown } | undefined;
+      const breakerDecision = checkBrowserBeforeCall({
+        conversationId,
+        state: state.browserBreaker,
+        code: typeof args?.code === 'string' ? args.code : undefined,
+      });
+      if (breakerDecision.block) {
+        return { block: true, reason: breakerDecision.reason };
+      }
+    } else if (
+      context.toolCall.name === 'exec_command'
+      || context.toolCall.name === 'bash'
+      || context.toolCall.name === 'shell'
+    ) {
+      const args = context.args as { command?: unknown; cmd?: unknown } | undefined;
+      const shellCmd = typeof args?.command === 'string'
+        ? args.command
+        : typeof args?.cmd === 'string'
+          ? args.cmd
+          : '';
+      if (shellCmd) {
+        const bashGuard = checkPostBrowserBreakerBashBlock({
+          conversationId,
+          runId,
+          state: state.browserBreaker,
+          command: shellCmd,
+        });
+        if (bashGuard.block) {
+          return { block: true, reason: bashGuard.reason };
+        }
+      }
+    }
     if (state.connectionStopped) return { block: true, reason: 'Waiting for the user to connect an app.', terminate: true };
     if (state.clarificationStopped) return pauseForClarification(context.toolCall.id);
     if (state.secretStopped) return pauseForSecret(context.toolCall.id);
@@ -293,13 +335,17 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
       const details = context.result.details as { reason?: string } | undefined;
       if (typeof details?.reason === 'string') state.browserNotice = details.reason.slice(0, 500);
     }
+    let browserBreakerNote: string | undefined;
     if (isBrowserTool) {
-      const args = context.args as { action?: unknown; browserTarget?: unknown } | undefined;
+      const args = context.args as { action?: unknown; browserTarget?: unknown; code?: unknown } | undefined;
       const action = typeof args?.action === 'string' ? args.action : undefined;
       const details = context.result.details as {
         closed?: boolean;
+        kind?: string;
+        url?: string;
+        title?: string;
         receipt?: { observation?: BrowserObservation };
-        error?: { observation?: BrowserObservation };
+        error?: { code?: string; observation?: BrowserObservation };
       } | undefined;
       const isClosed = (action === 'close' || details?.closed === true) && !context.isError;
       if (isClosed) {
@@ -314,8 +360,25 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
         if (obs) {
           state.lastBrowserObservation = obs;
           if (obs.url) state.lastBrowserUrl = obs.url;
+        } else if (details?.url) {
+          state.lastBrowserUrl = details.url;
         }
       }
+      const textOutput = context.result.content
+        .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+        .map((part) => part.text)
+        .join('\n');
+      const breakerObs = observeBrowserAfterCall(conversationId, state.browserBreaker, {
+        runId,
+        code: typeof args?.code === 'string' ? args.code : undefined,
+        url: details?.url ?? state.lastBrowserUrl,
+        title: details?.title,
+        outputText: textOutput,
+        isError: context.isError || details?.kind === 'browser_error' || details?.kind === 'browser_not_ready',
+        errorCode: details?.error?.code,
+        takeoverTriggered: state.browserStopped || details?.kind === 'browser_assistance_required',
+      });
+      browserBreakerNote = breakerObs.trippedNote;
     } else if (context.toolCall.name === 'delegate_subagent') {
       const args = context.args as { mode?: unknown; browserTarget?: unknown } | undefined;
       if (args?.mode === 'browser') {
@@ -347,6 +410,7 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
       result: { ...context.result, content: [...context.result.content] },
       isError: normalizedError,
     };
+    if (browserBreakerNote) checked.result.content.push({ type: 'text', text: browserBreakerNote });
     if (scoped) checked.result.content.unshift({ type: 'text', text: scoped });
     const afterPolicyResult = await turnPolicy?.afterToolCall({
       ...externalPolicyContext(context, liveTools),
