@@ -1,7 +1,7 @@
 import { xopcConfirmDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import { XopcPreviewHeader } from './MusicPlaybackView';
 import { XopcChatResultCapsule } from './ChatResultCapsule';
-import { XopcChatImagePager } from './ChatImagePager';
+import { XopcChatImagePager, XopcChatImageThumbnail } from './ChatImagePager';
 import { appThemeColors, xopcRoundedClip, XopcThemeColors } from '../common/themePalette';
 import { userErrorMessage } from '../common/userError';
 import { image } from '@kit.ImageKit';
@@ -712,6 +712,42 @@ export struct XopcChatMediaView {
     return this.conversationCard ? this.colors.chat.secondary : this.colors.secondary;
   }
 
+  private inlineVoiceBars(): number[] {
+    const seed = (this.file.id || '') + ':' + (this.file.name || '') + ':' + this.file.size.toString();
+    let hash = 2166136261;
+    for (let i = 0; i < seed.length; i++) {
+      hash ^= seed.charCodeAt(i);
+      hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    const bars: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      const sample = ((hash >>> (i % 24)) & 0xFF) / 255;
+      const wave = Math.abs(Math.sin(i * 0.55 + sample * Math.PI));
+      bars.push(Math.min(0.96, Math.max(0.24, 0.24 + wave * 0.72)));
+    }
+    return bars;
+  }
+
+  private isVoiceBarActive(index: number, total: number): boolean {
+    const duration = this.audioPlayer.duration;
+    if (duration <= 0) return false;
+    const position = this.audioScrub >= 0 ? this.audioScrub : this.audioPlayer.position;
+    if (position <= 0) return false;
+    const ratio = Math.min(1, Math.max(0, position / duration));
+    return index <= Math.floor(ratio * total);
+  }
+
+  private inlineVoiceSecondsLabel(): string {
+    const total = this.inlineAudioDuration();
+    if (total <= 0) return '';
+    if (this.audioPlayer.state === 'playing' && this.audioPlayer.duration > 0) {
+      const pos = this.audioScrub >= 0 ? this.audioScrub : this.audioPlayer.position;
+      const remaining = Math.max(0, this.audioPlayer.duration - pos);
+      return Math.max(1, Math.ceil(remaining)).toString() + '″';
+    }
+    return Math.max(1, Math.ceil(total)).toString() + '″';
+  }
+
   @Builder
   audioProgress() {
     Slider({ value: clampVideoTime(this.audioScrub < 0 ? this.audioPlayer.position : this.audioScrub, Math.max(1, this.audioPlayer.duration)),
@@ -774,10 +810,19 @@ export struct XopcChatMediaView {
                 SymbolGlyph(this.audioPlayer.state === 'playing' ? $r('sys.symbol.stop_circle_fill') : $r('sys.symbol.speaker_wave_2'))
                   .fontSize(24).fontColor([this.error || this.audioPlayer.error ? this.colors.danger : this.colors.foreground])
               }
-              SymbolGlyph($r('sys.symbol.waveform')).fontSize(30).fontColor([this.mediaSecondaryColor]).layoutWeight(1)
+              Row({ space: 2 }) {
+                ForEach(this.inlineVoiceBars(), (amp: number, barIdx: number) => {
+                  Column() {}
+                    .layoutWeight(1)
+                    .height(Math.max(4, Math.round(24 * amp)))
+                    .borderRadius(2)
+                    .backgroundColor(this.isVoiceBarActive(barIdx, 20) ? this.colors.chat.action : this.mediaSecondaryColor)
+                    .opacity(this.isVoiceBarActive(barIdx, 20) ? 1 : 0.45)
+                }, (_amp: number, barIdx: number): string => this.file.id + ':' + barIdx.toString())
+              }.layoutWeight(1).height(28).alignItems(VerticalAlign.Center)
               if (this.inlineAudioDuration() > 0) {
-                Text(Math.max(1, Math.ceil(this.inlineAudioDuration())).toString() + '″')
-                  .fontSize(13).fontColor(this.mediaSecondaryColor)
+                Text(this.inlineVoiceSecondsLabel())
+                  .fontSize(13).fontColor(this.mediaSecondaryColor).fontFeature('"tnum" 1')
               }
             }.width('100%').height(48).padding({ left: 10, right: 10 }).justifyContent(FlexAlign.Start)
               .alignItems(VerticalAlign.Center)
@@ -1035,8 +1080,34 @@ export struct XopcChatMediaView {
           XopcChatImagePager({ files: this.imageGallery.length ? this.imageGallery : [this.file],
             conversationId: this.conversationId, selectedIndex: Math.max(0, this.galleryIndex()), requestedZoom: this.zoom,
             onSelect: (index: number): void => { this.selectGallery(index); },
-            onZoom: (zoom: number): void => { this.zoom = zoom; } })
+            onZoom: (zoom: number): void => { this.zoom = zoom; },
+            onDismiss: (): void => { this.closePreview(); } })
         }.width('100%').layoutWeight(1)
+        if (this.canNavigateGallery() && this.zoom <= 1.01) {
+          Scroll() {
+            Row({ space: 8 }) {
+              ForEach(this.imageGallery, (thumbFile: XopcHistoryMedia, thumbIdx: number) => {
+                Column() {
+                  Column() {
+                    XopcChatImageThumbnail({
+                      file: thumbFile,
+                      conversationId: this.conversationId,
+                      maxPixelSize: 160,
+                    }).hitTestBehavior(HitTestMode.None)
+                  }.width('100%').height('100%').borderRadius(this.colors.corner(8)).clip(true)
+                }
+                .id('chat-media-thumb-' + thumbIdx.toString())
+                .width(44).height(44)
+                .padding(thumbIdx === this.galleryIndex() ? 2 : 0)
+                .backgroundColor(thumbIdx === this.galleryIndex() ? this.colors.chat.action : Color.Transparent)
+                .borderRadius(this.colors.corner(10))
+                .clip(true)
+                .onClick((): void => { this.selectGallery(thumbIdx); })
+              }, (thumbFile: XopcHistoryMedia, thumbIdx: number): string => (thumbFile.id || thumbFile.uri) + '#' + thumbIdx.toString())
+            }.padding({ left: 16, right: 16 })
+          }.id('chat-media-thumbnail-strip').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+            .width('100%').height(48)
+        }
         Row({ space: 8 }) {
           if (this.canNavigateGallery()) {
             Button() { SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(20).fontColor([this.colors.secondary]) }
@@ -1044,7 +1115,8 @@ export struct XopcChatMediaView {
               .enabled(this.galleryIndex() > 0 && !this.busy).accessibilityText($r('app.string.chat_previous_image'))
               .onClick((): void => { this.navigateGallery(-1); })
             Text((this.galleryIndex() + 1).toString() + ' / ' + this.imageGallery.length.toString())
-              .fontSize(13).fontColor(this.colors.secondary).constraintSize({ minWidth: 52 }).textAlign(TextAlign.Center)
+              .fontSize(13).fontColor(this.colors.secondary).fontFeature('"tnum" 1')
+              .constraintSize({ minWidth: 52 }).textAlign(TextAlign.Center)
             Button() { SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(20).fontColor([this.colors.secondary]) }
               .id('chat-media-next-image').width(44).height(44).padding(0).backgroundColor(this.colors.grouped)
               .enabled(this.galleryIndex() >= 0 && this.galleryIndex() < this.imageGallery.length - 1 && !this.busy)

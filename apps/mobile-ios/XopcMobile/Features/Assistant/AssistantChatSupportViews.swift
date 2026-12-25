@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 
 struct ChatScrollEdgeEffect: ViewModifier {
@@ -140,6 +141,7 @@ struct ChatMessageSearchView: View {
     let assistantState: AssistantState
     let readAloud: ChatReadAloud
     let canReadAloud: Bool
+    var onJumpToMessage: ((String) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @State private var query = ""
@@ -177,77 +179,249 @@ struct ChatMessageSearchView: View {
         }
     }
 
+    private var imageEntries: [ChatSearchImageEntry] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return results.flatMap { message in
+            message.attachments.filter { attachment in
+                attachment.isImage && (needle.isEmpty || (attachment.name ?? "Image").localizedCaseInsensitiveContains(needle))
+            }.enumerated().map { index, attachment in
+                ChatSearchImageEntry(
+                    id: "\(message.id)-\(index)-\(attachment.imageSource ?? attachment.name ?? "")",
+                    message: message,
+                    title: attachment.name ?? "Image",
+                    source: attachment.imageSource
+                )
+            }
+        }
+    }
+
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                ForEach(results) { message in
-                    Button {
-                        focused = false
-                        selectedMessage = message
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(content(message)).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
-                            if let timestampMs = message.timestampMs {
-                                Text(verbatim: ChatTimestamp.formatSeparator(timestampMs, locale: locale))
-                                    .mobileTextStyle(.caption)
-                                    .monospacedDigit()
-                                    .foregroundStyle(mobileTheme.tertiary)
-                                    .accessibilityIdentifier("chat-search-time-\(message.id)")
-                            }
-                        }
-                        .padding(16).background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(16)))
-                    }.buttonStyle(.plain).accessibilityIdentifier("chat-search-result-\(message.id)")
-                }
-                if !query.isEmpty, results.isEmpty {
-                    Text(locale.language.languageCode?.identifier == "zh" ? "没有找到相关内容" : "No results")
-                        .foregroundStyle(.secondary)
-                }
-            }.padding(20)
+            if category == "images" {
+                imageGridBody
+            } else {
+                listResultsBody
+            }
         }
         .background(mobileTheme.canvas.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                SegmentedTabs(options: categories, selected: category, label: "筛选", swipeToSelect: selectedMessage == nil) {
-                    category = $0
-                    focused = true
-                }
-                HStack(spacing: 10) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField("搜索", text: $query).focused($focused).submitLabel(.search)
-                            .onSubmit { focused = false }
-                            .accessibilityIdentifier("chat-message-search-input")
-                    }.padding(.horizontal, 16).frame(minHeight: 48)
-                        .background(mobileTheme.panel, in: .capsule)
-                    Button { focused = false; dismiss() } label: {
-                        Image(systemName: "xmark").frame(width: 48, height: 48)
-                            .background(mobileTheme.panel, in: .circle)
-                    }.buttonStyle(.plain).accessibilityLabel("关闭")
-                        .accessibilityIdentifier("chat-search-close")
-                }
-            }.padding(.horizontal, 16).padding(.vertical, 8)
-                .background(mobileTheme.canvas)
-        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { searchFooterBar }
         .task { focused = true }
         .sheet(item: $selectedMessage) { message in
-            NavigationStack {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        if let timestampMs = message.timestampMs {
-                            ChatTimeSeparatorView(
-                                label: ChatTimestamp.formatSeparator(timestampMs, locale: locale),
-                                messageID: message.id
-                            )
-                        }
-                        MessageBubble(message: message, configuration: configuration, conversationID: conversationID,
-                                      assistantState: assistantState, readAloud: readAloud, canReadAloud: canReadAloud,
-                                      previewEligible: false, onReuseUserText: { _ in })
-                    }.padding()
-                }.toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("完成") { selectedMessage = nil } }
-                }
-            }.mobileSheetPreset(.immersive)
+            searchDetailSheet(for: message)
         }
+    }
+}
+
+private extension ChatMessageSearchView {
+    var listResultsBody: some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            ForEach(results) { message in
+                Button {
+                    selectSearchResult(message)
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(highlightedSearchText(content(message)))
+                            .lineLimit(4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let timestampMs = message.timestampMs {
+                            Text(verbatim: ChatTimestamp.formatSeparator(timestampMs, locale: locale))
+                                .mobileTextStyle(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(mobileTheme.tertiary)
+                                .accessibilityIdentifier("chat-search-time-\(message.id)")
+                        }
+                    }
+                    .padding(16)
+                    .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(16)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-search-result-\(message.id)")
+            }
+            if !query.isEmpty, results.isEmpty {
+                emptySearchText
+            }
+        }
+        .padding(20)
+    }
+
+    var imageGridBody: some View {
+        let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+        return LazyVGrid(columns: columns, spacing: 8) {
+            ForEach(imageEntries) { entry in
+                Button {
+                    selectSearchResult(entry.message)
+                } label: {
+                    ChatSearchImageTile(
+                        title: entry.title,
+                        source: entry.source,
+                        configuration: configuration,
+                        conversationID: conversationID
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-search-result-\(entry.message.id)")
+            }
+            if !query.isEmpty, imageEntries.isEmpty {
+                emptySearchText
+            }
+        }
+        .padding(16)
+    }
+
+    var emptySearchText: some View {
+        Text(locale.language.languageCode?.identifier == "zh" ? "没有找到相关内容" : "No results")
+            .foregroundStyle(.secondary)
+    }
+
+    var searchFooterBar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SegmentedTabs(options: categories, selected: category, label: "筛选", swipeToSelect: selectedMessage == nil) {
+                category = $0
+                focused = true
+            }
+            HStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("搜索", text: $query).focused($focused).submitLabel(.search)
+                        .onSubmit { focused = false }
+                        .accessibilityIdentifier("chat-message-search-input")
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 48)
+                .background(mobileTheme.panel, in: .capsule)
+                Button { focused = false; dismiss() } label: {
+                    Image(systemName: "xmark").frame(width: 48, height: 48)
+                        .background(mobileTheme.panel, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭")
+                .accessibilityIdentifier("chat-search-close")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(mobileTheme.canvas)
+    }
+
+    func searchDetailSheet(for message: TimelineMessage) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 0) {
+                    if let timestampMs = message.timestampMs {
+                        ChatTimeSeparatorView(
+                            label: ChatTimestamp.formatSeparator(timestampMs, locale: locale),
+                            messageID: message.id
+                        )
+                    }
+                    MessageBubble(message: message, configuration: configuration, conversationID: conversationID,
+                                  assistantState: assistantState, readAloud: readAloud, canReadAloud: canReadAloud,
+                                  previewEligible: false, onReuseUserText: { _ in })
+                }
+                .padding()
+            }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { selectedMessage = nil } }
+            }
+        }
+        .mobileSheetPreset(.immersive)
+    }
+
+    func selectSearchResult(_ message: TimelineMessage) {
+        focused = false
+        MobileHaptics.selection()
+        if let onJumpToMessage {
+            onJumpToMessage(message.id)
+        } else {
+            selectedMessage = message
+        }
+    }
+
+    func highlightedSearchText(_ raw: String) -> AttributedString {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var attributed = AttributedString(raw)
+        guard !needle.isEmpty else { return attributed }
+        var searchStart = attributed.startIndex
+        var count = 0
+        while searchStart < attributed.endIndex, count < 24,
+              let range = attributed[searchStart...].range(of: needle, options: [.caseInsensitive, .diacriticInsensitive])
+        {
+            attributed[range].foregroundColor = mobileTheme.action
+            attributed[range].backgroundColor = mobileTheme.action.opacity(0.18)
+            attributed[range].font = .body.weight(.semibold)
+            searchStart = range.upperBound
+            count += 1
+        }
+        return attributed
+    }
+}
+
+private struct ChatSearchImageEntry: Identifiable {
+    let id: String
+    let message: TimelineMessage
+    let title: String
+    let source: String?
+}
+
+private struct ChatSearchImageTile: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    let title: String
+    let source: String?
+    let configuration: GatewayConfiguration
+    let conversationID: String?
+    @State private var thumbnail: UIImage?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                mobileTheme.panel
+                if let thumbnail {
+                    Image(uiImage: thumbnail)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.width)
+                        .clipped()
+                } else {
+                    VStack(spacing: 4) {
+                        Image(systemName: "photo")
+                            .font(.title3)
+                            .foregroundStyle(mobileTheme.secondary)
+                        Text(title)
+                            .font(.caption2)
+                            .foregroundStyle(mobileTheme.secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(6)
+                }
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .clipShape(.rect(cornerRadius: mobileTheme.corner(12)))
+        .task(id: source) {
+            guard let source,
+                  let resolved = ChatImageSource.resolve(source, conversationID: conversationID) else { return }
+            do {
+                let data = try await ChatImageLoader(configuration: configuration).load(resolved)
+                try Task.checkCancellation()
+                let decoded = await Task.detached(priority: .utility) {
+                    Self.decodeThumbnail(data)
+                }.value
+                try Task.checkCancellation()
+                thumbnail = decoded.map(UIImage.init(cgImage:))
+            } catch {}
+        }
+    }
+
+    private nonisolated static func decodeThumbnail(_ data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 320
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 }
 

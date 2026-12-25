@@ -49,6 +49,47 @@ internal fun isBrowserTakeoverPush(data: Map<String, String>, route: String): Bo
   return decodedRoute.optJSONObject("target")?.isBrowserTakeoverTarget() == true
 }
 
+internal object MobilePushForegroundTracker {
+  private data class ActiveChat(val ownerToken: String, val gatewayId: String, val conversationId: String)
+
+  @Volatile private var activeChat: ActiveChat? = null
+
+  fun setActiveChat(ownerToken: String, gatewayId: String?, conversationId: String?) {
+    val gw = gatewayId?.takeIf(String::isNotBlank)
+    val conv = conversationId?.takeIf(String::isNotBlank)
+    if (gw != null && conv != null) {
+      activeChat = ActiveChat(ownerToken, gw, conv)
+    } else {
+      clearForOwner(ownerToken)
+    }
+  }
+
+  fun clearForOwner(ownerToken: String) {
+    val current = activeChat
+    if (current != null && current.ownerToken == ownerToken) {
+      activeChat = null
+    }
+  }
+
+  fun extractConversationId(data: Map<String, String>, route: String): String? {
+    data["conversationId"]?.takeIf(String::isNotBlank)?.let { return it }
+    val decoded = runCatching {
+      if (route.length > 6_000) return@runCatching null
+      JSONObject(String(Base64.decode(route, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8))
+    }.getOrNull() ?: return null
+    (decoded.opt("conversationId") as? String)?.takeIf(String::isNotBlank)?.let { return it }
+    return (decoded.optJSONObject("target")?.opt("conversationId") as? String)?.takeIf(String::isNotBlank)
+  }
+
+  fun shouldSuppress(gatewayId: String, data: Map<String, String>, route: String, isTakeover: Boolean): Boolean {
+    if (isTakeover) return false
+    val current = activeChat ?: return false
+    if (current.gatewayId != gatewayId) return false
+    val targetConversation = extractConversationId(data, route) ?: return false
+    return targetConversation == current.conversationId
+  }
+}
+
 internal data class MobilePushClick(val gatewayId: String, val eventId: String) {
   companion object {
     fun decode(value: String): MobilePushClick? = runCatching {
@@ -208,13 +249,14 @@ class XopcFirebaseMessagingService : FirebaseMessagingService() {
     val manager = NotificationManagerCompat.from(this)
     if (!manager.areNotificationsEnabled()) return
     val isTakeover = isBrowserTakeoverPush(message.data, route)
+    if (MobilePushForegroundTracker.shouldSuppress(click.gatewayId, message.data, route, isTakeover)) return
     val targetChannel = if (isTakeover) browserTakeoverChannelId else channelId
     val intent = Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
       .putExtra(pushRouteExtra, route)
     val id = (click.gatewayId + ":" + click.eventId).hashCode()
     val open = PendingIntent.getActivity(this, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     val builder = NotificationCompat.Builder(this, targetChannel)
-      .setSmallIcon(R.mipmap.ic_launcher)
+      .setSmallIcon(R.drawable.brand_mark_monochrome)
       .setContentTitle(title)
       .setContentText(body)
       .setAutoCancel(true)

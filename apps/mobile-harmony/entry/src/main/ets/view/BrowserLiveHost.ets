@@ -31,9 +31,33 @@ export struct XopcBrowserLiveHost {
   @Local pipX: number = -1;
   @Local pipY: number = -1;
   @Local takeoverStageRect: StageRect = { x: 0, y: 0, width: 0, height: 0 };
+  @Local takeoverPulse: boolean = false;
 
   private dragStartX: number = 0;
   private dragStartY: number = 0;
+  private takeoverPulseTimer: number = -1;
+
+  aboutToDisappear(): void {
+    if (this.takeoverPulseTimer !== -1) {
+      clearTimeout(this.takeoverPulseTimer);
+      this.takeoverPulseTimer = -1;
+    }
+  }
+
+  private pulseWatchTakeover(): void {
+    xopcHaptic('light');
+    if (this.layout.reduceMotion) return;
+    if (this.takeoverPulseTimer !== -1) clearTimeout(this.takeoverPulseTimer);
+    xopcWithMotion(this.getUIContext(), 180, xopcSnapSpring(), (): void => {
+      this.takeoverPulse = true;
+    }, undefined, this.layout.reduceMotion);
+    this.takeoverPulseTimer = setTimeout((): void => {
+      this.takeoverPulseTimer = -1;
+      xopcWithMotion(this.getUIContext(), 180, xopcSnapSpring(), (): void => {
+        this.takeoverPulse = false;
+      }, undefined, this.layout.reduceMotion);
+    }, 260);
+  }
 
   @Computed get topInsetVp(): number {
     return this.getUIContext().px2vp(this.layout.systemTopInsetPx);
@@ -294,7 +318,13 @@ export struct XopcBrowserLiveHost {
       .padding({ top: this.topInsetVp + 10, left: 16, right: 16, bottom: 8 })
       .alignItems(VerticalAlign.Center)
 
-      Blank().layoutWeight(1)
+      Column() {}
+        .width('100%')
+        .layoutWeight(1)
+        .backgroundColor(Color.Transparent)
+        .gesture(TapGesture({ count: 2 }).onAction((): void => {
+          this.pulseWatchTakeover();
+        }))
 
       Column({ space: 10 }) {
         if (this.isNeedsUser() && this.live.status?.reason) {
@@ -341,6 +371,11 @@ export struct XopcBrowserLiveHost {
             .height(44)
             .borderRadius(this.colors.corner(12))
             .backgroundColor(this.colors.accent)
+            .scale({
+              x: this.takeoverPulse && !this.layout.reduceMotion ? 1.06 : 1,
+              y: this.takeoverPulse && !this.layout.reduceMotion ? 1.06 : 1,
+            })
+            .clickEffect(xopcClickEffect())
             .enabled(this.live.hasControlFrame && this.live.busyAction === '' && (this.live.status?.interactive ?? true))
             .onClick((): void => {
               if (this.live.conversationId) {

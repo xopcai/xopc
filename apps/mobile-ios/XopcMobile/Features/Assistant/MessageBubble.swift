@@ -829,53 +829,74 @@ struct ChatAudioAttachmentView: View {
     var compact = false
 
     @State private var playback = ChatAudioPlayback()
-    @State private var scrubPosition: Double?
-    @State private var dragging = false
+    @State private var scrubFraction: Double?
+
+    private var effectiveDuration: Double {
+        if playback.duration > 0 { return playback.duration }
+        if let duration = attachment.duration, duration.isFinite, duration > 0 {
+            return min(duration, 86400 * 365)
+        }
+        return 0
+    }
+
+    private var progressFraction: Double {
+        if let scrubFraction { return scrubFraction }
+        guard playback.duration > 0 else { return 0 }
+        return min(1, max(0, playback.position / playback.duration))
+    }
+
+    private var displaySeconds: Int {
+        guard effectiveDuration > 0 else { return 0 }
+        if playback.isPlaying {
+            let remaining = max(0, effectiveDuration - progressFraction * effectiveDuration)
+            return max(1, Int(remaining.rounded(.up)))
+        }
+        return max(1, Int(effectiveDuration.rounded(.up)))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button {
-                playback.toggle(attachment: attachment, conversationID: conversationID, configuration: configuration)
-            } label: {
-                HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Button {
+                    MobileHaptics.light()
+                    playback.toggle(attachment: attachment, conversationID: conversationID, configuration: configuration)
+                } label: {
                     Image(systemName: playback.isPlaying ? "pause.circle.fill" : "speaker.wave.2.fill")
                         .font(.title3)
-                    Image(systemName: "waveform")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let duration = attachment.duration, duration.isFinite, duration > 0 {
-                        let clamped = min(duration, 86400 * 365)
-                        Text("\(Int(clamped.rounded(.up)))″")
-                            .font(.caption.monospacedDigit())
+                        .frame(minWidth: compact ? 32 : 44, minHeight: 48)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .disabled(playback.isLoading)
+                .accessibilityLabel(playback.isPlaying ? "暂停播放" : "播放音频")
+                .accessibilityIdentifier("chat-audio-\(attachment.id)")
+
+                ChatVoiceWaveformStrip(
+                    seed: "\(attachment.id):\(attachment.name ?? "")",
+                    barCount: compact ? 12 : 24,
+                    progress: progressFraction,
+                    canScrub: playback.duration > 0,
+                    activeColor: mobileTheme.action,
+                    inactiveColor: mobileTheme.secondary.opacity(0.45),
+                    onScrubChanged: { scrubFraction = $0 },
+                    onScrubEnded: { fraction in
+                        scrubFraction = nil
+                        if playback.duration > 0 {
+                            playback.seek(fraction * playback.duration)
+                        }
                     }
+                )
+                .frame(maxWidth: .infinity)
+
+                if displaySeconds > 0 {
+                    Text("\(displaySeconds)″")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(mobileTheme.secondary)
                 }
-                .frame(width: compact ? 104 : nil)
-                .frame(maxWidth: compact ? nil : .infinity, minHeight: 48)
-                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
-            .disabled(playback.isLoading)
-            .accessibilityLabel(playback.isPlaying ? "暂停播放" : "播放音频")
-            .accessibilityIdentifier("chat-audio-\(attachment.id)")
-            if playback.duration > 0 {
-                Slider(value: Binding(get: { min(scrubPosition ?? playback.position, playback.duration) },
-                                      set: { value in
-                                          if dragging {
-                                              scrubPosition = value
-                                          } else {
-                                              playback.seek(value)
-                                          }
-                                      }),
-                       in: 0 ... playback.duration, onEditingChanged: { editing in
-                           dragging = editing
-                           if !editing, let target = scrubPosition {
-                               playback.seek(target)
-                               scrubPosition = nil
-                           }
-                       }) {
-                    Text("播放进度")
-                }
-                .accessibilityIdentifier("chat-audio-progress")
-            }
+            .frame(width: compact ? 104 : nil)
+            .frame(maxWidth: compact ? nil : .infinity, minHeight: 48)
+
             if playback.isLoading {
                 ProgressView("正在加载音频…").font(.caption)
             }
@@ -890,6 +911,69 @@ struct ChatAudioAttachmentView: View {
         .padding(.horizontal, 10)
         .background(Color.secondary.opacity(compact ? 0 : 0.08), in: .rect(cornerRadius: mobileTheme.corner(12)))
         .onDisappear { playback.stop() }
+    }
+}
+
+private struct ChatVoiceWaveformStrip: View {
+    let seed: String
+    var barCount = 24
+    let progress: Double
+    let canScrub: Bool
+    let activeColor: Color
+    let inactiveColor: Color
+    let onScrubChanged: (Double) -> Void
+    let onScrubEnded: (Double) -> Void
+
+    private var bars: [CGFloat] {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in seed.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return (0 ..< barCount).map { idx in
+            let sample = Double((hash >> (idx % 48)) & 0xFF) / 255.0
+            let wave = abs(sin(Double(idx) * 0.52 + sample * .pi))
+            return CGFloat(min(0.96, max(0.24, 0.24 + wave * 0.72)))
+        }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let heights = bars
+            let activeCutoff = Int((progress * Double(heights.count)).rounded(.down))
+            HStack(spacing: barCount <= 14 ? 2 : 2.5) {
+                ForEach(heights.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(progress > 0 && index <= activeCutoff ? activeColor : inactiveColor)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: max(4, proxy.size.height * 0.85 * heights[index]))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(.rect)
+            .gesture(
+                canScrub
+                    ? DragGesture(minimumDistance: 8)
+                        .onChanged { value in
+                            guard proxy.size.width > 0,
+                                  abs(value.translation.width) >= abs(value.translation.height)
+                            else { return }
+                            let fraction = min(1, max(0, Double(value.location.x / proxy.size.width)))
+                            onScrubChanged(fraction)
+                        }
+                        .onEnded { value in
+                            guard proxy.size.width > 0,
+                                  abs(value.translation.width) >= abs(value.translation.height)
+                            else { return }
+                            MobileHaptics.selection()
+                            let fraction = min(1, max(0, Double(value.location.x / proxy.size.width)))
+                            onScrubEnded(fraction)
+                        }
+                    : nil
+            )
+        }
+        .frame(height: 28)
+        .accessibilityIdentifier("chat-audio-progress")
     }
 }
 
@@ -997,15 +1081,36 @@ private final class ChatAudioPlayback {
             }
         }
         let center = NotificationCenter.default
-        events = center.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+        let itemEvents = center.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item)
             .merge(with: center.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item))
+        let sessionEvents = center.publisher(for: AVAudioSession.interruptionNotification)
+            .merge(with: center.publisher(for: AVAudioSession.routeChangeNotification))
+        events = itemEvents
+            .merge(with: sessionEvents)
             .receive(on: DispatchQueue.main).sink { [weak self] notification in
                 guard let self else { return }
-                if notification.name == AVPlayerItem.didPlayToEndTimeNotification {
+                switch notification.name {
+                case AVPlayerItem.didPlayToEndTimeNotification:
                     isPlaying = false
                     position = duration
-                } else {
+                case AVPlayerItem.failedToPlayToEndTimeNotification:
                     fail(notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error ?? ChatImageError.invalidResponse)
+                case AVAudioSession.interruptionNotification:
+                    if let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                       AVAudioSession.InterruptionType(rawValue: raw) == .began
+                    {
+                        self.player?.pause()
+                        isPlaying = false
+                    }
+                case AVAudioSession.routeChangeNotification:
+                    if let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                       AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable
+                    {
+                        self.player?.pause()
+                        isPlaying = false
+                    }
+                default:
+                    break
                 }
             }
     }

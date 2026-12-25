@@ -1,7 +1,7 @@
 import { XopcChartMarkdownView } from './ChartMarkdownView';
 import { XopcMathMarkdownView } from './MathMarkdownView';
 import { mayContainMath, mathCandidateCount } from '../common/mathMarkdown';
-import { xopcConfirmDialog, xopcToast } from '../common/dialogActions';
+import { xopcConfirmDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import { xopcHaptic } from '../common/haptics';
 import { XOPC_MOTION_EXIT_MS, xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
@@ -18,7 +18,9 @@ import { noteAttachmentIdFromUri } from '../common/noteDocument';
 import { internalMessageLink } from '../common/messageLink';
 import { normalizedFileMimeType } from '../common/filePreview';
 import { markdownReadingBlocks, markdownBlockGap, markdownPreviewBlocks, markdownPreviewBlockLines,
-  markdownTableWidths, MARKDOWN_TABLE_CELL_INSET, MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX } from '../common/markdownLayout';
+  markdownTableWidths, markdownCodeHighlightTokens, markdownTableToTsv, XopcCodeToken, XopcCodeTokenKind,
+  MARKDOWN_TABLE_CELL_INSET, MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX } from '../common/markdownLayout';
+import { appSettings } from '../service/settings';
 import { markdownCodePreview } from '../common/markdownStreamParser';
 import { CHAT_MESSAGE_TAP_SLOP_VP } from '../common/chatSidebarGesture';
 
@@ -195,7 +197,14 @@ export struct XopcMarkdownView {
   @Local projection: XopcMarkdownProjection = new XopcMarkdownProjection();
   @Local tableViewport: number = 0;
   @Local copiedCodeBlockId: string = '';
+  @Local copiedTableBlockId: string = '';
+  @Local tableSheetRows: XopcMarkdownTableRow[] = [];
+  @Local tableSheetOpen: boolean = false;
+  @Local tableSheetRotated: boolean = false;
+  @Local tableSheetWidth: number = 0;
+  @Local tableSheetHeight: number = 0;
   private copiedCodeTimer: number = -1;
+  private copiedTableTimer: number = -1;
   private mounted: boolean = false;
   aboutToAppear(): void { this.mounted = true; this.syncContent(); }
   aboutToDisappear(): void {
@@ -203,6 +212,10 @@ export struct XopcMarkdownView {
     if (this.copiedCodeTimer !== -1) {
       clearTimeout(this.copiedCodeTimer);
       this.copiedCodeTimer = -1;
+    }
+    if (this.copiedTableTimer !== -1) {
+      clearTimeout(this.copiedTableTimer);
+      this.copiedTableTimer = -1;
     }
   }
   @Monitor('content')
@@ -340,6 +353,91 @@ export struct XopcMarkdownView {
     this.expandedBlocks = expanded;
   }
 
+  private codeTokenColor(kind: XopcCodeTokenKind): ResourceColor {
+    if (kind === 'comment') return this.colors.tertiary;
+    if (kind === 'keyword') return this.colors.danger;
+    if (kind === 'string') return this.colors.success;
+    if (kind === 'number') return this.colors.accent;
+    if (kind === 'type') return this.colors.chat.action;
+    return this.colors.foreground;
+  }
+
+  private async copyTable(rows: XopcMarkdownTableRow[], blockId: string): Promise<void> {
+    try {
+      await copyChatMessage(markdownTableToTsv(rows));
+      xopcHaptic('success');
+      if (this.mounted) {
+        this.copiedTableBlockId = blockId;
+        if (this.copiedTableTimer !== -1) clearTimeout(this.copiedTableTimer);
+        this.copiedTableTimer = setTimeout((): void => {
+          this.copiedTableBlockId = '';
+          this.copiedTableTimer = -1;
+        }, 1500);
+      }
+      xopcToast(this.getUIContext(), $r('app.string.chat_copied'));
+    } catch (_err) {
+      xopcToast(this.getUIContext(), $r('app.string.chat_copy_failed'));
+    }
+  }
+
+  @Builder
+  private fullScreenTableSheet() {
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        Button(this.tableSheetRotated
+          ? (appSettings.effectiveLanguage().startsWith('zh') ? '竖排' : 'Portrait')
+          : (appSettings.effectiveLanguage().startsWith('zh') ? '横看 90°' : 'Rotate 90°'))
+          .id('markdown-table-rotate')
+          .height(36).backgroundColor(this.colors.grouped).fontColor(this.colors.foreground).fontSize(13)
+          .onClick((): void => { xopcHaptic('selection'); this.tableSheetRotated = !this.tableSheetRotated; })
+        Blank().layoutWeight(1)
+        Button(this.copiedTableBlockId === 'sheet' ? $r('app.string.chat_copied') : $r('app.string.chat_copy'))
+          .height(36).backgroundColor(this.colors.grouped)
+          .fontColor(this.copiedTableBlockId === 'sheet' ? this.colors.success : this.colors.accent).fontSize(13)
+          .onClick((): void => { void this.copyTable(this.tableSheetRows, 'sheet'); })
+        Button($r('app.string.chat_close'))
+          .height(36).backgroundColor(this.colors.grouped).fontColor(this.colors.foreground).fontSize(13)
+          .onClick((): void => { this.tableSheetOpen = false; })
+      }.width('100%').padding({ left: 16, right: 16, top: 8 })
+      Stack({ alignContent: Alignment.Center }) {
+        Scroll() {
+          Scroll() {
+            Column() {
+              ForEach(this.tableSheetRows, (row: XopcMarkdownTableRow) => {
+                Row() {
+                  ForEach(row.cells, (cell: XopcMarkdownCell) => {
+                    XopcMarkdownInline({
+                      textSelectable: this.textSelectable,
+                      allowMath: this.mathAllowed,
+                      content: cell.text,
+                      strong: row.header,
+                      alignment: cell.align,
+                      compactReading: this.compactReading,
+                    }).constraintSize({ minWidth: 96, maxWidth: 260 })
+                      .padding({ left: 10, right: 10, top: 9, bottom: 9 })
+                  }, (cell: XopcMarkdownCell): string => cell.id)
+                }.alignItems(VerticalAlign.Top)
+                  .backgroundColor(row.header ? this.colors.grouped : this.colors.panel)
+                  .margin({ bottom: 2 })
+              }, (row: XopcMarkdownTableRow): string => row.id)
+            }.padding(12)
+          }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto)
+        }
+        .width(this.tableSheetRotated && this.tableSheetHeight > 0 ? this.tableSheetHeight : '100%')
+        .height(this.tableSheetRotated && this.tableSheetWidth > 0 ? this.tableSheetWidth : '100%')
+        .scrollable(ScrollDirection.Vertical)
+        .rotate({ angle: this.tableSheetRotated ? 90 : 0 })
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .clip(true)
+      .onAreaChange((_old: Area, area: Area): void => {
+        this.tableSheetWidth = Number(area.width);
+        this.tableSheetHeight = Number(area.height);
+      })
+    }.width('100%').height('100%').backgroundColor(this.colors.surface)
+  }
+
   private async copyCode(text: string, blockId: string = ''): Promise<void> {
     try {
       await copyChatMessage(text);
@@ -424,8 +522,24 @@ export struct XopcMarkdownView {
                 })
             }.width('100%')
             Scroll() {
-              Text(this.codeText(item.item)).fontFamily('monospace').fontSize(14).lineHeight(22)
-                .fontColor(this.colors.foreground).copyOption(this.textSelectable ? CopyOptions.LocalDevice : CopyOptions.None)
+              if (this.streaming) {
+                Text(this.codeText(item.item)).fontFamily('monospace').fontSize(14).lineHeight(22)
+                  .fontColor(this.colors.foreground).copyOption(this.textSelectable ? CopyOptions.LocalDevice : CopyOptions.None)
+              } else {
+                Text() {
+                  ForEach(
+                    markdownCodeHighlightTokens(this.codeText(item.item)),
+                    (token: XopcCodeToken, tokenIndex: number) => {
+                      Span(token.text)
+                        .fontFamily('monospace')
+                        .fontSize(14)
+                        .fontColor(this.codeTokenColor(token.kind))
+                        .fontWeight(token.kind === 'keyword' ? FontWeight.Medium : FontWeight.Normal)
+                    },
+                    (_token: XopcCodeToken, tokenIndex: number): string => item.item.id + ':' + tokenIndex.toString(),
+                  )
+                }.lineHeight(22).copyOption(this.textSelectable ? CopyOptions.LocalDevice : CopyOptions.None)
+              }
             }.id(MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX + item.item.id)
               .width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto)
             if (markdownCodePreview(item.item.text).length < item.item.text.length) {
@@ -436,6 +550,28 @@ export struct XopcMarkdownView {
           }.padding(12).width('100%').borderRadius(this.colors.corner(8)).backgroundColor(this.colors.grouped)
         } else if (item.item.kind === 'table') {
           Column() {
+            if (!this.streaming && (item.item.rows || []).length > 0) {
+              Row({ space: 6 }) {
+                Blank().layoutWeight(1)
+                Button(this.copiedTableBlockId === item.item.id ? $r('app.string.chat_copied') : $r('app.string.chat_copy'))
+                  .id('markdown-table-copy-' + item.item.id)
+                  .height(34).backgroundColor(Color.Transparent).fontSize(12)
+                  .fontColor(this.copiedTableBlockId === item.item.id ? this.colors.success : this.colors.secondary)
+                  .clickEffect(xopcClickEffect())
+                  .onClick((): void => { void this.copyTable(item.item.rows || [], item.item.id); })
+                Button(appSettings.effectiveLanguage().startsWith('zh') ? '全屏' : 'Expand')
+                  .id('markdown-table-expand-' + item.item.id)
+                  .height(34).backgroundColor(Color.Transparent).fontSize(12)
+                  .fontColor(this.colors.secondary)
+                  .clickEffect(xopcClickEffect())
+                  .onClick((): void => {
+                    xopcHaptic('selection');
+                    this.tableSheetRows = item.item.rows || [];
+                    this.tableSheetRotated = false;
+                    this.tableSheetOpen = true;
+                  })
+              }.width('100%')
+            }
           Scroll() {
             Column() {
               Repeat<XopcMarkdownTableRow>(this.tableRows(item.item)).each((row: RepeatItem<XopcMarkdownTableRow>) => {
@@ -536,5 +672,10 @@ export struct XopcMarkdownView {
         const viewport = Number(after.width ?? 0);
         if (viewport !== this.tableViewport) this.tableViewport = viewport;
       })
+      .bindSheet($$this.tableSheetOpen, this.fullScreenTableSheet, xopcSheetOptions('immersive', {
+        height: '92%',
+        dragBar: true,
+        onDisappear: (): void => { this.tableSheetRotated = false; },
+      }))
   }
 }

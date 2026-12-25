@@ -76,6 +76,82 @@ export function chatMessageSearchMatches(
   return !!text && (query ? text.toLowerCase().includes(query) : category !== 'messages');
 }
 
+export interface XopcSearchHighlightSegment {
+  text: string;
+  matched: boolean;
+}
+
+export interface XopcSearchImageTile {
+  key: string;
+  row: XopcChatRow;
+  label: string;
+  media?: XopcHistoryMedia;
+}
+
+export function chatSearchHighlightSegments(text: string, rawQuery: string): XopcSearchHighlightSegment[] {
+  const needle = rawQuery.trim();
+  if (!needle) return [{ text, matched: false }];
+  const lowerText = text.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  const segments: XopcSearchHighlightSegment[] = [];
+  let cursor = 0;
+  let matches = 0;
+  while (cursor < text.length && matches < 24) {
+    const idx = lowerText.indexOf(lowerNeedle, cursor);
+    if (idx < 0) break;
+    if (idx > cursor) segments.push({ text: text.slice(cursor, idx), matched: false });
+    segments.push({ text: text.slice(idx, idx + needle.length), matched: true });
+    cursor = idx + needle.length;
+    matches++;
+  }
+  if (cursor < text.length) segments.push({ text: text.slice(cursor), matched: false });
+  return segments.length ? segments : [{ text, matched: false }];
+}
+
+export function chatMessageSearchImageTiles(rows: XopcChatRow[], rawQuery: string): XopcSearchImageTile[] {
+  const needle = rawQuery.trim().toLowerCase();
+  const tiles: XopcSearchImageTile[] = [];
+  for (const row of rows) {
+    const seenUris = new Set<string>();
+    const mediaImages = (row.media ?? []).filter((media: XopcHistoryMedia): boolean =>
+      media.mimeType.startsWith('image/') && (!needle || media.name.toLowerCase().includes(needle)));
+    for (let i = 0; i < mediaImages.length; i++) {
+      const media = mediaImages[i];
+      if (media.uri) seenUris.add(media.uri);
+      tiles.push({
+        key: row.id + ':media:' + (media.id || i.toString()),
+        row,
+        label: media.name,
+        media,
+      });
+    }
+    const artifactImages = (row.outcome?.deliverables ?? []).filter((artifact: XopcArtifact): boolean =>
+      artifact.kind !== 'site'
+        && (!!artifact.mimeType?.startsWith('image/') || artifact.kind === 'image')
+        && (!needle || artifact.title.toLowerCase().includes(needle))
+        && (!artifact.uri || !seenUris.has(artifact.uri)));
+    for (let i = 0; i < artifactImages.length; i++) {
+      const artifact = artifactImages[i];
+      if (artifact.uri) seenUris.add(artifact.uri);
+      const artifactMedia: XopcHistoryMedia | undefined = artifact.uri ? {
+        id: artifact.artifactId || (row.id + ':artifact:' + i.toString()),
+        name: artifact.title,
+        type: 'image',
+        mimeType: artifact.mimeType || 'image/png',
+        size: 0,
+        uri: artifact.uri,
+      } : undefined;
+      tiles.push({
+        key: row.id + ':artifact:' + (artifact.artifactId || i.toString()),
+        row,
+        label: artifact.title,
+        media: artifactMedia,
+      });
+    }
+  }
+  return tiles;
+}
+
 export function chatMessageSearchCategoryLabel(category: string, isChinese: boolean): string {
   if (category === 'files') return isChinese ? '文件' : 'Files';
   if (category === 'links') return isChinese ? '链接' : 'Links';

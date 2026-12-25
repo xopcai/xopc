@@ -3,11 +3,15 @@ package ai.xopc.mobile.ui.main
 import ai.xopc.mobile.gateway.MobileCacheManager
 import ai.xopc.mobile.gateway.speechChunks
 import ai.xopc.mobile.gateway.speechLanguage
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -70,6 +74,7 @@ private class MediaPlayerReadAloudSink(
   private var player: MediaPlayer? = null
   private var file: File? = null
   private var focus: AudioFocusRequest? = null
+  private var noisyReceiver: BroadcastReceiver? = null
   private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
   override suspend fun play(
@@ -109,6 +114,22 @@ private class MediaPlayerReadAloudSink(
         throw IllegalStateException("AUDIO_FOCUS_UNAVAILABLE")
       }
       focus = request
+    }
+    if (noisyReceiver == null) {
+      val receiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+          if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+            scope.launch { onTransientPause() }
+          }
+        }
+      }
+      ContextCompat.registerReceiver(
+        context,
+        receiver,
+        IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+        ContextCompat.RECEIVER_NOT_EXPORTED,
+      )
+      noisyReceiver = receiver
     }
     try {
       suspendCancellableCoroutine<Unit> { continuation ->
@@ -181,6 +202,9 @@ private class MediaPlayerReadAloudSink(
 
   override fun releaseOutput() {
     releasePlayer()
+    val receiver = noisyReceiver
+    noisyReceiver = null
+    if (receiver != null) runCatching { context.unregisterReceiver(receiver) }
     val request = focus
     focus = null
     if (request != null) audioManager.abandonAudioFocusRequest(request)

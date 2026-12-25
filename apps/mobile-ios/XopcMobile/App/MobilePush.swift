@@ -228,6 +228,8 @@ private struct MobilePushResponse: Decodable {
         defaults.set(pending, forKey: Self.clicksKey)
     }
 
+    fileprivate var activeForegroundChat: MobilePushForegroundChat?
+
     func acknowledge(_ eventID: String, using configuration: GatewayConfiguration) async throws -> MobilePushTarget? {
         let body = try JSONEncoder().encode(["surface": "mobile"])
         let result: MobilePushResponse = try await GatewayClient(configuration: configuration)
@@ -250,13 +252,108 @@ final class MobilePushDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         MobilePush.shared.didFailRegistration()
     }
 
-    nonisolated func userNotificationCenter(_: UNUserNotificationCenter, willPresent _: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+    nonisolated func userNotificationCenter(
+        _: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        let payload = MobilePushForegroundNotification(userInfo: notification.request.content.userInfo)
+        let suppressed = await MainActor.run {
+            MobilePush.shared.shouldSuppressForegroundNotification(payload)
+        }
+        return suppressed ? [] : [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(_: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
               let route = response.notification.request.content.userInfo["xopc_route"] as? String else { return }
         await MobilePush.shared.enqueue(route)
+    }
+}
+
+struct MobilePushForegroundChat: Equatable, Sendable {
+    let owner: UUID
+    let gatewayID: String
+    let conversationID: String
+}
+
+struct MobilePushForegroundNotification: Sendable {
+    let route: String?
+    let kind: String?
+    let category: String?
+    let browserWaitID: String?
+    let conversationID: String?
+
+    init(userInfo: [AnyHashable: Any]) {
+        route = Self.nonEmpty(userInfo["xopc_route"])
+        kind = Self.nonEmpty(userInfo["kind"])
+        category = Self.nonEmpty(userInfo["category"])
+        browserWaitID = Self.nonEmpty(userInfo["browserWaitId"])
+        conversationID = Self.nonEmpty(userInfo["conversationId"])
+    }
+
+    private static func nonEmpty(_ raw: Any?) -> String? {
+        guard let value = raw as? String, !value.isEmpty else { return nil }
+        return value
+    }
+}
+
+@MainActor
+extension MobilePush {
+    func setActiveForegroundChat(owner: UUID, gatewayID: String?, conversationID: String?) {
+        guard let gatewayID, !gatewayID.isEmpty, let conversationID, !conversationID.isEmpty else {
+            clearActiveForegroundChat(owner: owner)
+            return
+        }
+        activeForegroundChat = MobilePushForegroundChat(owner: owner, gatewayID: gatewayID, conversationID: conversationID)
+    }
+
+    func clearActiveForegroundChat(owner: UUID) {
+        if activeForegroundChat?.owner == owner {
+            activeForegroundChat = nil
+        }
+    }
+
+    func shouldSuppressForegroundNotification(_ notification: MobilePushForegroundNotification) -> Bool {
+        guard let active = activeForegroundChat else { return false }
+        if notification.kind == "browser_takeover" || notification.category == "browser_takeover" { return false }
+        if notification.browserWaitID != nil { return false }
+        guard let route = notification.route, let payload = Self.decodeRouteJSON(route) else { return false }
+        if Self.isBrowserTakeoverRoute(payload) { return false }
+        guard let gatewayID = payload["gatewayId"] as? String, gatewayID == active.gatewayID else { return false }
+        let targetConversation = notification.conversationID
+            ?? Self.nonEmptyString(payload["conversationId"])
+            ?? Self.nonEmptyString((payload["target"] as? [String: Any])?["conversationId"])
+        return targetConversation == active.conversationID
+    }
+
+    private static func nonEmptyString(_ raw: Any?) -> String? {
+        guard let value = raw as? String, !value.isEmpty else { return nil }
+        return value
+    }
+
+    private static func decodeRouteJSON(_ value: String) -> [String: Any]? {
+        guard value.count <= 6_000 else { return nil }
+        var base64 = value
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let remainder = base64.count % 4
+        if remainder > 0 {
+            base64 += String(repeating: "=", count: 4 - remainder)
+        }
+        guard let data = Data(base64Encoded: base64),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return object
+    }
+
+    private static func isBrowserTakeoverRoute(_ payload: [String: Any]) -> Bool {
+        func matches(_ dict: [String: Any]) -> Bool {
+            let kind = dict["kind"] as? String
+            if kind == "browser_takeover" { return true }
+            if kind == "chat", let waitID = dict["browserWaitId"] as? String, !waitID.isEmpty { return true }
+            return false
+        }
+        if matches(payload) { return true }
+        if let target = payload["target"] as? [String: Any], matches(target) { return true }
+        return false
     }
 }

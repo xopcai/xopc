@@ -23,6 +23,7 @@ import ai.xopc.mobile.playback.MusicTrack
 import ai.xopc.mobile.gateway.generatedMediaByReply
 import ai.xopc.mobile.gateway.ConversationTarget
 import ai.xopc.mobile.gateway.ManagedFile
+import ai.xopc.mobile.gateway.MobilePushForegroundTracker
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.draw.alpha
 import androidx.lifecycle.Lifecycle
@@ -558,7 +559,65 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   val latestVisible by remember(messageListState, latestLabelGapPx) {
     derivedStateOf { latestIsVisible(latestLabelGapPxState) }
   }
-  val showJumpBottom = positionedAtLatest && !followBottom && !latestVisible && userScrolledTowardLatest
+  val activeForegroundGateway = connection.profile?.gatewayId
+  val activeForegroundConversation = connection.selectedConversationId
+  val foregroundLifecycleOwner = LocalLifecycleOwner.current
+  val foregroundPushOwner = remember { java.util.UUID.randomUUID().toString() }
+  DisposableEffect(foregroundLifecycleOwner, foregroundPushOwner, activeForegroundGateway, activeForegroundConversation) {
+    if (foregroundLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+      MobilePushForegroundTracker.setActiveChat(
+        foregroundPushOwner,
+        activeForegroundGateway,
+        activeForegroundConversation,
+      )
+    }
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> MobilePushForegroundTracker.setActiveChat(
+          foregroundPushOwner,
+          activeForegroundGateway,
+          activeForegroundConversation,
+        )
+        Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP ->
+          MobilePushForegroundTracker.clearForOwner(foregroundPushOwner)
+        else -> Unit
+      }
+    }
+    foregroundLifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      foregroundLifecycleOwner.lifecycle.removeObserver(observer)
+      MobilePushForegroundTracker.clearForOwner(foregroundPushOwner)
+    }
+  }
+  val unseenScope = remember(readingPosition, connection.selectedConversationId, connection.historyTranscriptId) {
+    Triple(readingPosition, connection.selectedConversationId, connection.historyTranscriptId)
+  }
+  var unseenReplyCount by remember(unseenScope) { mutableIntStateOf(0) }
+  var lastObservedAssistantKey by remember(unseenScope) { mutableStateOf<String?>(null) }
+  val latestAssistantMessageKey = remember(connection.messages) {
+    connection.messages
+      .lastOrNull { it.role == "assistant" && it.isVisibleInTimeline(streaming = false) }
+      ?.let { it.turnId ?: it.renderId }
+  }
+  LaunchedEffect(unseenScope, latestAssistantMessageKey, connection.historyLoading, connection.historyLoadingOlder) {
+    if (connection.historyLoading || connection.historyLoadingOlder) return@LaunchedEffect
+    val prior = lastObservedAssistantKey
+    if (prior != null && latestAssistantMessageKey != null && latestAssistantMessageKey != prior &&
+      positionedAtLatest && !followBottom && !latestVisible
+    ) {
+      unseenReplyCount = (unseenReplyCount + 1).coerceAtMost(99)
+    }
+    if (latestAssistantMessageKey != null) {
+      lastObservedAssistantKey = latestAssistantMessageKey
+    }
+  }
+  LaunchedEffect(followBottom, latestVisible) {
+    if (followBottom || latestVisible) {
+      unseenReplyCount = 0
+    }
+  }
+  val showJumpBottom = positionedAtLatest && !followBottom && !latestVisible &&
+    (userScrolledTowardLatest || unseenReplyCount > 0)
   val jumpScope = rememberCoroutineScope()
   var jumpJob by remember(messageListState) { mutableStateOf<Job?>(null) }
   var highlightJob by remember(messageListState) { mutableStateOf<Job?>(null) }
@@ -1009,7 +1068,27 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             ?: connection.agents.firstOrNull { it.id == replyAgentId }?.let { agentDisplayName(it) }
           val suppressPlacementAnim = olderAnchor != null || connection.historyLoadingOlder ||
             (connection.activeRunId != null && (connection.liveText.isNotEmpty() || showStagedProgress || showAssistantWaiting))
+          val flingTapGuardActive by rememberUpdatedState(
+            messageListState.isScrollInProgress && !messageDragged && jumpJob == null && !followBottom,
+          )
           LazyColumn(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = timelineAlpha }.testTag("assistant-message-list")
+            .pointerInput(messageListState) {
+              awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (!flingTapGuardActive) return@awaitEachGesture
+                // Let down propagate so LazyColumn halts the fling and drag continuation still works;
+                // only swallow the pointer-up if it was a stationary tap stopping the fling.
+                while (true) {
+                  val event = awaitPointerEvent(PointerEventPass.Initial)
+                  val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                  if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                  if (!change.pressed) {
+                    change.consume()
+                    break
+                  }
+                }
+              }
+            }
             .imeNestedScroll()
             .nestedScroll(messageScrollDirection),
             state = messageListState,
@@ -1763,9 +1842,10 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       .padding(bottom = bottomChromeHeight + if (showConnectionWait) 108.dp else 4.dp),
   ) {
     val jumpLabel = stringResource(R.string.assistant_jump_bottom)
-    IconButton(onClick = {
+    val onJumpClick = {
       if (jumpJob == null && !waitingForUserScrollEnd) {
         userScrolledTowardLatest = false
+        unseenReplyCount = 0
         val job = jumpScope.launch(start = CoroutineStart.LAZY) {
           try {
             val layout = messageListState.layoutInfo
@@ -1785,18 +1865,55 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         jumpJob = job
         job.start()
       }
-    }, modifier = Modifier
-      .size(44.dp)
-      .semantics { contentDescription = jumpLabel }.testTag("assistant-jump-bottom")) {
-      Box(modifier = Modifier.size(36.dp)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
-        contentAlignment = Alignment.Center) {
-        if (connection.activeRunId != null || connection.sending)
-          BrandLoadingIndicator(extent = 20.dp, compact = true,
-            modifier = Modifier.testTag("assistant-jump-working"))
-        else ActionIcon(R.drawable.action_arrow_down,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.testTag("assistant-jump-arrow"))
+    }
+    if (unseenReplyCount > 0 && connection.activeRunId == null && !connection.sending) {
+      Surface(
+        onClick = onJumpClick,
+        shape = CircleShape,
+        color = LocalChatColors.current.action,
+        contentColor = LocalChatColors.current.onAction,
+        modifier = Modifier
+          .heightIn(min = 36.dp)
+          .padding(bottom = 4.dp)
+          .semantics { contentDescription = jumpLabel }
+          .testTag("assistant-jump-bottom"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          ActionIcon(
+            R.drawable.action_arrow_down,
+            color = LocalChatColors.current.onAction,
+            size = 15.dp,
+            modifier = Modifier.testTag("assistant-jump-arrow"),
+          )
+          Text(
+            text = if (unseenReplyCount >= 99) "99+" else unseenReplyCount.toString(),
+            style = MaterialTheme.typography.labelMedium.copy(
+              fontWeight = FontWeight.SemiBold,
+              fontFeatureSettings = "tnum",
+            ),
+            color = LocalChatColors.current.onAction,
+            modifier = Modifier.testTag("assistant-jump-unread-count"),
+          )
+        }
+      }
+    } else {
+      IconButton(onClick = onJumpClick, modifier = Modifier
+        .size(44.dp)
+        .semantics { contentDescription = jumpLabel }.testTag("assistant-jump-bottom")) {
+        Box(modifier = Modifier.size(36.dp)
+          .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
+          contentAlignment = Alignment.Center) {
+          if (connection.activeRunId != null || connection.sending)
+            BrandLoadingIndicator(extent = 20.dp, compact = true,
+              modifier = Modifier.testTag("assistant-jump-working"))
+          else ActionIcon(R.drawable.action_arrow_down,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("assistant-jump-arrow"))
+        }
       }
     }
   }
@@ -1876,9 +1993,19 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   LaunchedEffect(optionsOpen, approvalPickerOpen) {
     if (optionsOpen || approvalPickerOpen) approvalPolicyActions.onReload()
   }
-  if (messageSearchOpen) ChatMessageSearch(connection.messages, connection.historyBefore != null,
-    connection.historyLoadingOlder, onLoadOlderHistory, onClose = { onMessageSearchOpenChange(false) },
-    onSelect = { id -> onMessageSearchOpenChange(false); messageDetailId = id })
+  if (messageSearchOpen) ChatMessageSearch(
+    messages = connection.messages,
+    hasOlder = connection.historyBefore != null,
+    loadingOlder = connection.historyLoadingOlder,
+    onLoadOlder = onLoadOlderHistory,
+    onClose = { onMessageSearchOpenChange(false) },
+    onSelect = { id ->
+      onMessageSearchOpenChange(false)
+      handleJumpToMessage(id)
+    },
+    conversationId = connection.selectedConversationId,
+    onLoadMedia = onLoadMessageMedia,
+  )
   if (optionsOpen || contextOpen || modelPickerOpen || thinkingPickerOpen || agentPickerOpen || approvalPickerOpen)
     XopcBottomSheet(XopcSheetPreset.Large, onDismissRequest = closeOptions) {
     if (modelPickerOpen) {
