@@ -2,6 +2,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 
+import { ProgressiveBlur } from '@/components/ui/progressive-blur';
 import { AutomationConfigurationContext } from '@/features/automations/automation-configuration-context';
 import { AutomationConfigurationPanel } from '@/features/automations/automation-task-card';
 import { ProductAutomationFeedback } from '@/features/automations/product-automation-feedback';
@@ -1224,6 +1225,15 @@ export function ChatPage({
               </div>
             ) : null}
 
+            {usesHeaderOverlay ? (
+              <ProgressiveBlur
+                direction="top"
+                blurLayers={4}
+                blurIntensity={1.5}
+                className="pointer-events-none absolute inset-x-0 top-[var(--app-chat-header-height,0px)] z-[6] h-7 md:hidden"
+              />
+            ) : null}
+
             <div
               ref={scrollRef}
               data-chat-scroll-viewport
@@ -1357,6 +1367,12 @@ export function ChatPage({
             </div>
 
             <div aria-hidden className="chat-composer-bottom-fade pointer-events-none absolute inset-x-0 bottom-0 z-[5]" />
+            <ProgressiveBlur
+              direction="bottom"
+              blurLayers={4}
+              blurIntensity={1.5}
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-[6] h-14 md:hidden"
+            />
 
             <ChatComposerDock
               composerDockRef={composerDockRef}
@@ -1367,6 +1383,7 @@ export function ChatPage({
               readOnly={readOnly}
               skillDiscovery={skillDiscovery}
               hasMessages={msgSlice.items.length > 0}
+              messageCount={msgSlice.items.length}
               showSessionLoading={session.showSessionLoading}
               showScrollToBottom={showScrollToBottom}
               onScrollToBottom={() => scrollToBottom(true)}

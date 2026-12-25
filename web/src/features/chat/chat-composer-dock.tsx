@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 
 import { ChatComposer } from '@/features/chat/composer/chat-composer';
@@ -32,6 +32,7 @@ export function ChatComposerDock({
   readOnly,
   skillDiscovery,
   hasMessages,
+  messageCount = 0,
   showSessionLoading,
   showScrollToBottom,
   onScrollToBottom,
@@ -58,6 +59,7 @@ export function ChatComposerDock({
   readOnly: boolean;
   skillDiscovery: boolean;
   hasMessages: boolean;
+  messageCount?: number;
   showSessionLoading: boolean;
   showScrollToBottom: boolean;
   onScrollToBottom: () => void;
@@ -104,6 +106,27 @@ export function ChatComposerDock({
   const activeSchedulesList = scheduleState?.schedules ?? (scheduleState?.schedule ? [scheduleState.schedule] : []);
   const activeDraftsList = scheduleState?.drafts ?? (scheduleState?.draft ? [scheduleState.draft] : []);
 
+  const seenCountRef = useRef(messageCount);
+  const prevConversationIdRef = useRef(conversationId);
+  const [hasUnreadWhileDetached, setHasUnreadWhileDetached] = useState(false);
+
+  useEffect(() => {
+    if (prevConversationIdRef.current !== conversationId) {
+      prevConversationIdRef.current = conversationId;
+      seenCountRef.current = messageCount;
+      setHasUnreadWhileDetached(false);
+      return;
+    }
+    if (!showScrollToBottom) {
+      seenCountRef.current = messageCount;
+      setHasUnreadWhileDetached(false);
+    } else if (messageCount > seenCountRef.current) {
+      setHasUnreadWhileDetached(true);
+    }
+  }, [conversationId, messageCount, showScrollToBottom]);
+
+  const hasNewMessages = showScrollToBottom && (hasUnreadWhileDetached || streaming);
+
   return (
     <div
       ref={composerDockRef}
@@ -123,6 +146,7 @@ export function ChatComposerDock({
             visible={!showSessionLoading && showScrollToBottom}
             onClick={onScrollToBottom}
             running={running}
+            hasNewMessages={hasNewMessages}
           />
           <div className="absolute bottom-full left-0 z-20 mb-2 flex items-center rounded-full border border-edge-subtle bg-surface-overlay p-1 shadow-elevated backdrop-blur-sm empty:hidden xl:@min-[59rem]/chat-viewport:hidden">
             {!embedded || automationWorkspace ? (

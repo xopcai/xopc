@@ -1,6 +1,7 @@
-import type { AriaAttributes } from 'react';
+import { useRef, type AriaAttributes } from 'react';
 
 import { cn } from '@/lib/cn';
+import { useAmbientAnimationActive } from '@/lib/use-ambient-animation-active';
 
 type AnimatedLoopLogoProps = {
   className?: string;
@@ -12,11 +13,15 @@ type AnimatedLoopLogoProps = {
  * The final frame uses the exact geometry of the canonical static mark.
  */
 export function AnimatedLoopLogo({ alt, className, 'aria-hidden': ariaHidden }: AnimatedLoopLogoProps) {
+  const rootRef = useRef<HTMLSpanElement>(null);
+  const ambientActive = useAmbientAnimationActive(rootRef);
   const label = alt?.trim() ? alt : undefined;
   const hide = ariaHidden ?? (label ? undefined : true);
 
   return (
     <span
+      ref={rootRef}
+      data-ambient-paused={ambientActive ? undefined : 'true'}
       className={cn('xopc-loop-logo relative inline-block shrink-0', className)}
       role="img"
       aria-hidden={hide}

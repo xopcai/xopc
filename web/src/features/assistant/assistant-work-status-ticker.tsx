@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 
 import { cn } from '@/lib/cn';
+import { useAmbientAnimationActive } from '@/lib/use-ambient-animation-active';
 import type { AssistantWorkStatusItem } from './use-assistant-work';
 
 const DEFAULT_CAROUSEL_INTERVAL_MS = 4_800;
@@ -38,8 +39,10 @@ export function AssistantWorkStatusTicker({
     overflowing: false,
     durationSec: MIN_MARQUEE_DURATION_SEC,
   });
+  const rootRef = useRef<HTMLSpanElement>(null);
   const viewportRef = useRef<HTMLSpanElement>(null);
   const textRef = useRef<HTMLSpanElement>(null);
+  const ambientActive = useAmbientAnimationActive(rootRef, { enabled: !paused && !reducedMotion });
 
   const activeIndex = items.length > 0
     ? Math.max(0, items.findIndex(item => item.id === activeId))
@@ -99,7 +102,7 @@ export function AssistantWorkStatusTicker({
     return () => observer.disconnect();
   }, [current?.id, current?.text]);
 
-  const shouldCycle = items.length > 1 && !paused && !hovered && !reducedMotion;
+  const shouldCycle = items.length > 1 && !paused && !hovered && !reducedMotion && ambientActive;
   const stepDelayMs = marquee.overflowing
     ? Math.min(MAX_CAROUSEL_INTERVAL_MS, Math.max(intervalMs, Math.round(marquee.durationSec * 1000)))
     : intervalMs;
@@ -133,8 +136,10 @@ export function AssistantWorkStatusTicker({
 
   return (
     <span
+      ref={rootRef}
       id={id}
       role="status"
+      data-ambient-paused={ambientActive ? undefined : 'true'}
       data-personal-status-ticker
       data-personal-status-carousel={items.length > 1 ? 'true' : undefined}
       data-personal-status-count={items.length}

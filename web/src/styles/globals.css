@@ -8,6 +8,20 @@
 @import "./tokens.generated.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant pointer-coarse (@media (pointer: coarse));
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+:root {
+  --xopc-mobile-nav-clearance: calc(76px + env(safe-area-inset-bottom, 0px));
+}
 
 .bg-accent:active:not(:disabled) {
   background-color: var(--color-accent-active);
@@ -116,6 +130,54 @@ html[data-nav-more-open="true"] iframe {
     height: 100%;
     flex-direction: column;
     overflow: hidden;
+  }
+
+  /* Eliminate mobile 300ms double-tap delay and gray tap flash on interactive controls. */
+  a,
+  button,
+  label,
+  summary,
+  [role="button"],
+  input[type="button"],
+  input[type="reset"],
+  input[type="submit"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Pause offscreen or background-tab ambient loops to protect mobile battery and frame rate. */
+  [data-ambient-paused="true"],
+  [data-ambient-paused="true"] * {
+    animation-play-state: paused !important;
+  }
+
+  /* Full-bleed confirmation flash after an anchor scroll without introducing horizontal overflow. */
+  [data-xopc-section-highlight="true"] {
+    background-color: color-mix(in srgb, var(--color-accent) 10%, transparent);
+    box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--color-accent) 10%, transparent);
+    clip-path: inset(0 -100vmax);
+    animation: xopc-section-highlight 1.6s ease-out;
+  }
+
+  @keyframes xopc-section-highlight {
+    0% {
+      background-color: transparent;
+      box-shadow: 0 0 0 100vmax transparent;
+    }
+    18% {
+      background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
+      box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--color-accent) 12%, transparent);
+    }
+    100% {
+      background-color: transparent;
+      box-shadow: 0 0 0 100vmax transparent;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-xopc-section-highlight="true"] {
+      animation: none;
+    }
   }
 
   ::selection {
@@ -2104,6 +2166,11 @@ html.dark .chat-messages::-webkit-scrollbar-thumb:hover {
   grid-template-rows: 0fr;
   visibility: hidden;
   transition: grid-template-rows 200ms ease-out, visibility 200ms;
+}
+.assistant-activity-disclosure[data-chat-height-motion] {
+  display: block;
+  grid-template-rows: none;
+  transition: none;
 }
 .assistant-activity-disclosure[data-open='true'] {
   grid-template-rows: 1fr;

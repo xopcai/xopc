@@ -41,6 +41,10 @@ describe('ScrollToBottomDock', () => {
       expect(container.querySelector('[data-scroll-to-bottom-dock]')?.getAttribute('aria-hidden')).toBe('true');
       expect(container.querySelector('button')?.tabIndex).toBe(-1);
       expect(container.querySelector('[data-scroll-to-bottom-dock]')?.classList.contains('opacity-0')).toBe(true);
+
+      await act(async () => root.render(<ScrollToBottomDock visible hasNewMessages onClick={onClick} />));
+      expect(container.querySelector('[data-scroll-to-bottom-dock]')?.getAttribute('data-expanded')).toBe('true');
+      expect(container.querySelector('[data-scroll-to-bottom-label]')?.textContent).toBeTruthy();
     } finally {
       await act(async () => root.unmount());
     }

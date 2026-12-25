@@ -1,0 +1,60 @@
+import { motion } from 'motion/react';
+import { useState, type ReactNode } from 'react';
+
+import { cn } from '@/lib/cn';
+import { UI_SPRING } from '@/lib/motion';
+
+export interface ChatHeightMotionProps {
+  /** Whether the collapsible content slot is expanded. */
+  open: boolean;
+  /** Keep DOM mounted when collapsed (sets aria-hidden & inert instead of unmounting). */
+  keepMounted?: boolean;
+  className?: string;
+  children: ReactNode;
+  'data-open'?: boolean;
+}
+
+/**
+ * Single-owner continuous layout-height transition for Chat disclosures
+ * (thinking steps, tool logs, turn outcome summaries).
+ *
+ * Sets `data-local-height-motion="true"` while running so enclosing rows know
+ * this child owns its frame-by-frame height delta. Switches to `overflow: visible`
+ * once open & settled so focus rings and popovers inside never clip.
+ */
+export function ChatHeightMotion({
+  open,
+  keepMounted = true,
+  className,
+  children,
+  'data-open': dataOpen,
+}: ChatHeightMotionProps) {
+  const [animating, setAnimating] = useState(false);
+
+  if (!keepMounted && !open) return null;
+
+  return (
+    <motion.div
+      initial={false}
+      animate={open ? { height: 'auto', opacity: 1 } : { height: 0, opacity: 0 }}
+      transition={{
+        height: UI_SPRING,
+        opacity: { duration: 0.16, ease: 'easeOut' },
+      }}
+      onAnimationStart={() => setAnimating(true)}
+      onAnimationComplete={() => setAnimating(false)}
+      data-chat-height-motion=""
+      data-local-height-motion={animating ? 'true' : undefined}
+      data-open={dataOpen ?? open}
+      aria-hidden={!open || undefined}
+      inert={!open || undefined}
+      style={{
+        overflow: open && !animating ? 'visible' : 'hidden',
+        visibility: !open && !animating ? 'hidden' : 'visible',
+      }}
+      className={cn('min-w-0', className)}
+    >
+      {children}
+    </motion.div>
+  );
+}

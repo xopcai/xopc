@@ -1,12 +1,17 @@
 import { useSyncExternalStore } from 'react';
 
 function subscribeMediaQuery(query: string, onStoreChange: () => void): () => void {
+  if (typeof globalThis.matchMedia !== 'function') return () => {};
   const mq = globalThis.matchMedia(query);
-  mq.addEventListener('change', onStoreChange);
-  return () => mq.removeEventListener('change', onStoreChange);
+  if (typeof mq.addEventListener === 'function') {
+    mq.addEventListener('change', onStoreChange);
+    return () => mq.removeEventListener('change', onStoreChange);
+  }
+  return () => {};
 }
 
-function getMediaQuerySnapshot(query: string): boolean {
+function getMediaQuerySnapshot(query: string, fallback: boolean): boolean {
+  if (typeof globalThis.matchMedia !== 'function') return fallback;
   return globalThis.matchMedia(query).matches;
 }
 
@@ -16,7 +21,7 @@ function getMediaQuerySnapshot(query: string): boolean {
 export function useMediaQuery(query: string, serverDefault = false): boolean {
   return useSyncExternalStore(
     (onStoreChange) => subscribeMediaQuery(query, onStoreChange),
-    () => getMediaQuerySnapshot(query),
+    () => getMediaQuerySnapshot(query, serverDefault),
     () => serverDefault,
   );
 }

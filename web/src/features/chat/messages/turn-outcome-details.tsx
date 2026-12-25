@@ -3,6 +3,7 @@ import { useContext, useState } from 'react';
 import { Check, ChevronRight, CircleAlert, CircleX, ListChecks, Loader2, RotateCcw } from 'lucide-react';
 
 import { AssistantCapsuleContent, assistantCapsuleClassName, assistantCapsuleDetailClassName } from './assistant-capsule';
+import { ChatHeightMotion } from './chat-height-motion';
 
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
@@ -16,6 +17,7 @@ export function TurnOutcomeDetails({ outcome }: { outcome: TurnOutcome }) {
   const zh = language === 'zh';
   const t = messages(language).chat.turnOutcome;
   const feedback = useContext(RunFeedbackContext);
+  const [expanded, setExpanded] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [restoreStatus, setRestoreStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -100,16 +102,23 @@ export function TurnOutcomeDetails({ outcome }: { outcome: TurnOutcome }) {
   return (
     <>
     {failure}
-    <details className="group mt-2 min-w-0 max-w-full text-sm">
-      <summary className={`${assistantCapsuleClassName} cursor-pointer list-none`} title={`${statusLabel} · ${summary}`}>
+    <div className="mt-2 min-w-0 max-w-full text-sm">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((open) => !open)}
+        className={`${assistantCapsuleClassName} w-full cursor-pointer text-left`}
+        title={`${statusLabel} · ${summary}`}
+      >
         <AssistantCapsuleContent
           icon={<StatusIcon className={outcome.status === 'succeeded' ? 'text-success' : outcome.status === 'failed' ? 'text-danger' : 'text-warning'} aria-hidden />}
           title={statusLabel}
           meta={summary}
-          trailing={<ChevronRight className="size-3.5 shrink-0 text-fg-subtle transition-transform group-open:rotate-90 motion-reduce:transition-none" strokeWidth={1.75} aria-hidden />}
+          trailing={<ChevronRight className={`size-3.5 shrink-0 text-fg-subtle transition-transform motion-reduce:transition-none ${expanded ? 'rotate-90' : ''}`} strokeWidth={1.75} aria-hidden />}
         />
-      </summary>
+      </button>
 
+      <ChatHeightMotion open={expanded}>
       <div className={assistantCapsuleDetailClassName}>
         {outcome.changeSet ? (
           <section aria-label={t.changes}>
@@ -225,7 +234,8 @@ export function TurnOutcomeDetails({ outcome }: { outcome: TurnOutcome }) {
           </section>
         ) : null}
       </div>
-    </details>
+      </ChatHeightMotion>
+    </div>
     </>
   );
 }

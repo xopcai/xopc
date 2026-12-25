@@ -1,6 +1,7 @@
 import { ExternalIntakeHost } from '@/features/chat/external-intake-host';
 import { GlobalScreenshotHost } from '@/features/screenshot/global-screenshot-host';
 import { MobilePrimaryNav } from '@/components/shell/mobile-primary-nav';
+import { MobileRouteTransition } from '@/components/shell/mobile-route-transition';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { VoiceCallProvider } from '@/features/voice/realtime/voice-call-provider';
@@ -337,8 +338,9 @@ function AppShellContent() {
                 {!isSettingsRoute && !isCompactPopout ? <PrimaryAppHeader /> : null}
                 <main id="app-main-content" className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   <Suspense fallback={<SecondaryRouteFallback />}>
-                    <div
-                      key={pageTransitionKey}
+                    <MobileRouteTransition
+                      pathname={pathname}
+                      transitionKey={pageTransitionKey}
                       className={cn(
                         'flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden',
                         routeKey !== 'settings' && routeKey !== 'chat' && 'page-enter',
@@ -351,7 +353,7 @@ function AppShellContent() {
                       )}
                     >
                       <Outlet context={routeKey === 'space' ? spacePreviewHost : undefined} />
-                    </div>
+                    </MobileRouteTransition>
                   </Suspense>
                 </main>
                 <GlobalReadAloudPlayer />
