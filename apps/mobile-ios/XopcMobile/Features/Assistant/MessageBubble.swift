@@ -832,7 +832,9 @@ struct ChatAudioAttachmentView: View {
     @State private var scrubFraction: Double?
 
     private var effectiveDuration: Double {
-        if playback.duration > 0 { return playback.duration }
+        if playback.duration > 0 {
+            return playback.duration
+        }
         if let duration = attachment.duration, duration.isFinite, duration > 0 {
             return min(duration, 86400 * 365)
         }
@@ -840,7 +842,9 @@ struct ChatAudioAttachmentView: View {
     }
 
     private var progressFraction: Double {
-        if let scrubFraction { return scrubFraction }
+        if let scrubFraction {
+            return scrubFraction
+        }
         guard playback.duration > 0 else { return 0 }
         return min(1, max(0, playback.position / playback.duration))
     }
@@ -954,21 +958,21 @@ private struct ChatVoiceWaveformStrip: View {
             .gesture(
                 canScrub
                     ? DragGesture(minimumDistance: 8)
-                        .onChanged { value in
-                            guard proxy.size.width > 0,
-                                  abs(value.translation.width) >= abs(value.translation.height)
-                            else { return }
-                            let fraction = min(1, max(0, Double(value.location.x / proxy.size.width)))
-                            onScrubChanged(fraction)
-                        }
-                        .onEnded { value in
-                            guard proxy.size.width > 0,
-                                  abs(value.translation.width) >= abs(value.translation.height)
-                            else { return }
-                            MobileHaptics.selection()
-                            let fraction = min(1, max(0, Double(value.location.x / proxy.size.width)))
-                            onScrubEnded(fraction)
-                        }
+                    .onChanged { value in
+                        guard proxy.size.width > 0,
+                              abs(value.translation.width) >= abs(value.translation.height)
+                        else { return }
+                        let fraction = min(1, max(0, Double(value.location.x / proxy.size.width)))
+                        onScrubChanged(fraction)
+                    }
+                    .onEnded { value in
+                        guard proxy.size.width > 0,
+                              abs(value.translation.width) >= abs(value.translation.height)
+                        else { return }
+                        MobileHaptics.selection()
+                        let fraction = min(1, max(0, Double(value.location.x / proxy.size.width)))
+                        onScrubEnded(fraction)
+                    }
                     : nil
             )
         }
@@ -1088,31 +1092,34 @@ private final class ChatAudioPlayback {
         events = itemEvents
             .merge(with: sessionEvents)
             .receive(on: DispatchQueue.main).sink { [weak self] notification in
-                guard let self else { return }
-                switch notification.name {
-                case AVPlayerItem.didPlayToEndTimeNotification:
-                    isPlaying = false
-                    position = duration
-                case AVPlayerItem.failedToPlayToEndTimeNotification:
-                    fail(notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error ?? ChatImageError.invalidResponse)
-                case AVAudioSession.interruptionNotification:
-                    if let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                       AVAudioSession.InterruptionType(rawValue: raw) == .began
-                    {
-                        self.player?.pause()
-                        isPlaying = false
-                    }
-                case AVAudioSession.routeChangeNotification:
-                    if let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-                       AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable
-                    {
-                        self.player?.pause()
-                        isPlaying = false
-                    }
-                default:
-                    break
-                }
+                self?.handlePlaybackEvent(notification)
             }
+    }
+
+    private func handlePlaybackEvent(_ notification: Notification) {
+        switch notification.name {
+        case AVPlayerItem.didPlayToEndTimeNotification:
+            isPlaying = false
+            position = duration
+        case AVPlayerItem.failedToPlayToEndTimeNotification:
+            fail(notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error ?? ChatImageError.invalidResponse)
+        case AVAudioSession.interruptionNotification:
+            if let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+               AVAudioSession.InterruptionType(rawValue: raw) == .began
+            {
+                player?.pause()
+                isPlaying = false
+            }
+        case AVAudioSession.routeChangeNotification:
+            if let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+               AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable
+            {
+                player?.pause()
+                isPlaying = false
+            }
+        default:
+            break
+        }
     }
 
     private func fail(_ error: any Error) {

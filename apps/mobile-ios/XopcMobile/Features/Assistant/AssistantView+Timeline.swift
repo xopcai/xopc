@@ -94,8 +94,8 @@ extension AssistantView {
         })
     }
 
-    private func applyTimelineObservers<Content: View>(
-        to content: Content,
+    private func applyTimelineObservers(
+        to content: some View,
         viewportHeight: CGFloat,
         scroller: ScrollViewProxy
     ) -> some View {
@@ -116,7 +116,9 @@ extension AssistantView {
             }
             .onChange(of: chatHeaderClearance) { scheduleBottomScroll(scroller) }
             .onChange(of: followingBottom) {
-                if followingBottom { unseenReplyCount = 0 }
+                if followingBottom {
+                    unseenReplyCount = 0
+                }
                 scheduleBottomScroll(scroller)
             }
             .onChange(of: sidebarOpen) { handleTimelineSidebarChange(scroller) }

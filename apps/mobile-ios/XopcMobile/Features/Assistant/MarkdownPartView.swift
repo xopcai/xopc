@@ -1,7 +1,7 @@
 // swiftlint:disable file_length
 import SwiftUI
-import UniformTypeIdentifiers
 import UIKit
+import UniformTypeIdentifiers
 
 struct MarkdownPartView: View {
     @Environment(\.chatTextSelectionEnabled) private var textSelectable
@@ -546,31 +546,45 @@ private struct ResolvedMarkdownAttachment {
 private enum MarkdownCodeSyntax {
     private static let tokenPattern =
         #"(//[^\n]*|/\*[\s\S]*?\*/|#[^\n]*)|"#
-        + #"("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|"#
-        + #"\b(func|let|var|struct|class|enum|protocol|extension|import|export|from|return|if|else|"#
-        + #"switch|case|for|while|guard|try|catch|throw|async|await|const|function|def|fun|val|"#
-        + #"public|private|internal|override|true|false|nil|null|none|self|this|super|in|is|as|"#
-        + #"type|select|where|order|group|by|join|insert|update|delete|create|table)\b|"#
-        + #"\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b|"#
-        + #"\b([A-Z][A-Za-z0-9_]{1,32})\b"#
+            + #"("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|"#
+            + #"\b(func|let|var|struct|class|enum|protocol|extension|import|export|from|return|if|else|"#
+            + #"switch|case|for|while|guard|try|catch|throw|async|await|const|function|def|fun|val|"#
+            + #"public|private|internal|override|true|false|nil|null|none|self|this|super|in|is|as|"#
+            + #"type|select|where|order|group|by|join|insert|update|delete|create|table)\b|"#
+            + #"\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b|"#
+            + #"\b([A-Z][A-Za-z0-9_]{1,32})\b"#
 
     private static let tokenRegex = try? NSRegularExpression(pattern: tokenPattern)
 
     static func inferLanguage(_ source: String) -> String {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("{") || trimmed.hasPrefix("["), trimmed.contains("\":") { return "JSON" }
-        if trimmed.contains("import SwiftUI") || trimmed.contains("func ") && trimmed.contains("->") { return "Swift" }
-        if trimmed.contains("fun ") && (trimmed.contains("val ") || trimmed.contains("@Composable")) { return "Kotlin" }
-        if trimmed.contains("def ") && trimmed.contains(":") { return "Python" }
-        if trimmed.contains("const ") || trimmed.contains("function ") || trimmed.contains("interface ") { return "TypeScript" }
-        if trimmed.uppercased().contains("SELECT ") && trimmed.uppercased().contains(" FROM ") { return "SQL" }
-        if trimmed.hasPrefix("#!/") || trimmed.hasPrefix("$ ") || trimmed.hasPrefix("git ") || trimmed.hasPrefix("pnpm ") { return "Shell" }
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("["), trimmed.contains("\":") {
+            return "JSON"
+        }
+        if trimmed.contains("import SwiftUI") || trimmed.contains("func ") && trimmed.contains("->") {
+            return "Swift"
+        }
+        if trimmed.contains("fun ") && (trimmed.contains("val ") || trimmed.contains("@Composable")) {
+            return "Kotlin"
+        }
+        if trimmed.contains("def ") && trimmed.contains(":") {
+            return "Python"
+        }
+        if trimmed.contains("const ") || trimmed.contains("function ") || trimmed.contains("interface ") {
+            return "TypeScript"
+        }
+        if trimmed.uppercased().contains("SELECT ") && trimmed.uppercased().contains(" FROM ") {
+            return "SQL"
+        }
+        if trimmed.hasPrefix("#!/") || trimmed.hasPrefix("$ ") || trimmed.hasPrefix("git ") || trimmed.hasPrefix("pnpm ") {
+            return "Shell"
+        }
         return "Code"
     }
 
     static func highlight(_ source: String, dark: Bool) -> AttributedString {
         var result = AttributedString(source)
-        guard source.utf16.count <= 20_000, let regex = tokenRegex else { return result }
+        guard source.utf16.count <= 20000, let regex = tokenRegex else { return result }
         let commentColor = dark ? Color(red: 0.49, green: 0.52, blue: 0.56) : Color(red: 0.42, green: 0.45, blue: 0.49)
         let stringColor = dark ? Color(red: 0.65, green: 0.84, blue: 1.0) : Color(red: 0.04, green: 0.19, blue: 0.41)
         let keywordColor = dark ? Color(red: 1.0, green: 0.48, blue: 0.45) : Color(red: 0.81, green: 0.13, blue: 0.18)
@@ -635,7 +649,7 @@ private enum MarkdownTableExport {
             out += "<tr>"
             for (idx, cell) in row.cells.enumerated() {
                 let tag = row.isHeader ? "th" : "td"
-                let align: String = switch idx < alignments.count ? alignments[idx] : .leading {
+                let align = switch idx < alignments.count ? alignments[idx] : .leading {
                 case .leading: "left"
                 case .center: "center"
                 case .trailing: "right"

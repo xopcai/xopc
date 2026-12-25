@@ -228,7 +228,7 @@ private struct MobilePushResponse: Decodable {
         defaults.set(pending, forKey: Self.clicksKey)
     }
 
-    fileprivate var activeForegroundChat: MobilePushForegroundChat?
+    private var activeForegroundChat: MobilePushForegroundChat?
 
     func acknowledge(_ eventID: String, using configuration: GatewayConfiguration) async throws -> MobilePushTarget? {
         let body = try JSONEncoder().encode(["surface": "mobile"])
@@ -315,10 +315,16 @@ extension MobilePush {
 
     func shouldSuppressForegroundNotification(_ notification: MobilePushForegroundNotification) -> Bool {
         guard let active = activeForegroundChat else { return false }
-        if notification.kind == "browser_takeover" || notification.category == "browser_takeover" { return false }
-        if notification.browserWaitID != nil { return false }
+        if notification.kind == "browser_takeover" || notification.category == "browser_takeover" {
+            return false
+        }
+        if notification.browserWaitID != nil {
+            return false
+        }
         guard let route = notification.route, let payload = Self.decodeRouteJSON(route) else { return false }
-        if Self.isBrowserTakeoverRoute(payload) { return false }
+        if Self.isBrowserTakeoverRoute(payload) {
+            return false
+        }
         guard let gatewayID = payload["gatewayId"] as? String, gatewayID == active.gatewayID else { return false }
         let targetConversation = notification.conversationID
             ?? Self.nonEmptyString(payload["conversationId"])
@@ -332,7 +338,7 @@ extension MobilePush {
     }
 
     private static func decodeRouteJSON(_ value: String) -> [String: Any]? {
-        guard value.count <= 6_000 else { return nil }
+        guard value.count <= 6000 else { return nil }
         var base64 = value
             .replacingOccurrences(of: "-", with: "+")
             .replacingOccurrences(of: "_", with: "/")
@@ -348,12 +354,20 @@ extension MobilePush {
     private static func isBrowserTakeoverRoute(_ payload: [String: Any]) -> Bool {
         func matches(_ dict: [String: Any]) -> Bool {
             let kind = dict["kind"] as? String
-            if kind == "browser_takeover" { return true }
-            if kind == "chat", let waitID = dict["browserWaitId"] as? String, !waitID.isEmpty { return true }
+            if kind == "browser_takeover" {
+                return true
+            }
+            if kind == "chat", let waitID = dict["browserWaitId"] as? String, !waitID.isEmpty {
+                return true
+            }
             return false
         }
-        if matches(payload) { return true }
-        if let target = payload["target"] as? [String: Any], matches(target) { return true }
+        if matches(payload) {
+            return true
+        }
+        if let target = payload["target"] as? [String: Any], matches(target) {
+            return true
+        }
         return false
     }
 }
