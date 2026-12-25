@@ -1,6 +1,6 @@
 import { listFocusRules } from './focus-rules.js';
 import { listAutonomyPromotions } from './graduated-autonomy.js';
-import { getProactiveHubMetrics } from './repository.js';
+import { countPulseDigests, getProactiveHubMetrics } from './repository.js';
 
 export interface ProactivityObservabilitySnapshot {
   windowDays: number;
@@ -30,7 +30,7 @@ export function getProactivityObservabilitySnapshot(
   const windowDays = Math.max(1, Math.min(90, options.windowDays ?? 7));
   const sinceMs = now - windowDays * 86_400_000;
 
-  const hub = getProactiveHubMetrics(ownerId);
+  const hub = getProactiveHubMetrics(ownerId, now, sinceMs);
   const resolvedTotal = hub.actedCount + hub.mutedCount + hub.inboxPendingCount;
   const actionRate = resolvedTotal > 0 ? Number((hub.actedCount / resolvedTotal).toFixed(4)) : 0;
   const muteRate = resolvedTotal > 0 ? Number((hub.mutedCount / resolvedTotal).toFixed(4)) : 0;
@@ -39,9 +39,8 @@ export function getProactivityObservabilitySnapshot(
   const promotions = listAutonomyPromotions(ownerId);
   const pendingAutonomyPromotions = promotions.filter((p) => p.status === 'pending').length;
   const acceptedAutonomyPromotions = promotions.filter((p) => p.status === 'accepted').length;
-  const briefingsGenerated = 0;
+  const briefingsGenerated = countPulseDigests(ownerId, sinceMs);
   const crossSurfaceConsumptions = 0;
-  void sinceMs;
 
   return {
     windowDays,

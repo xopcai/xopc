@@ -17,11 +17,16 @@ export function computeProactiveDisruptionPenalty(input: {
   followUpOnlyMode: boolean;
   usedDailyMessages: number;
   dailyMessageLimit: number;
+  sourceNegativeRate?: number;
+  sourceSampleCount?: number;
+  autoTightenActive?: boolean;
 }): number {
   let penalty = 0;
   if (input.quietHours) penalty += 5;
   if (input.conversationBusy) penalty += 2;
   if (input.followUpOnlyMode || input.usedDailyMessages >= input.dailyMessageLimit) penalty += 4;
+  if (input.autoTightenActive) penalty += 2;
+  if ((input.sourceSampleCount ?? 0) >= 3 && (input.sourceNegativeRate ?? 0) >= 0.3) penalty += 2;
   return penalty;
 }
 

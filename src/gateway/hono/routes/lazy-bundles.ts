@@ -397,10 +397,12 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     samplePaths: [
       '/api/proactive/inbox',
       '/api/proactive/inbox/item-1/act',
+      '/api/proactive/feedback',
     ],
     match: routeTemplates(
       '/api/proactive/inbox',
       '/api/proactive/inbox/:itemId/act',
+      '/api/proactive/feedback',
     ),
     load: async () => {
       const { registerProactiveRoutes } = await import('./proactive.js');
