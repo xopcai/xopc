@@ -423,6 +423,7 @@
 "正在加载图片…" = "Loading Image…";
 "图片无法显示" = "Image Unavailable";
 "图片" = "Image";
+"%lld 张图片" = "%lld images";
 "语音记录" = "Voice Recording";
 "逐字稿" = "Transcript";
 "加载更多" = "Load More";

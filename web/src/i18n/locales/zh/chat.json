@@ -1103,6 +1103,7 @@
     "attachmentPreviewOpenLocalFailed": "无法使用本地应用打开此表格",
     "imageDownloadFailed": "图片下载失败，请重试。",
     "attachmentPreviewImage": "预览图片",
+    "imageStackCount": "{count} 张图片",
     "turnOutcome": {
       "evidenceCount": "{{count}} 项验证",
       "heading": "本轮结果",

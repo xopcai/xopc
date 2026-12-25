@@ -141,3 +141,56 @@ internal fun computeChatCollagePlan(
   }
   return ChatCollagePlan.Rows(rows)
 }
+
+internal const val CHAT_IMAGE_STACK_MAX_VISIBLE = 3
+internal const val CHAT_IMAGE_STACK_ASPECT_RATIO = 4f / 5f
+
+internal data class ChatImageStackLayer(
+  val offsetXDp: Float,
+  val offsetYDp: Float,
+  val rotationDegrees: Float,
+  val scale: Float,
+  val alpha: Float,
+  val zIndex: Float,
+)
+
+internal fun wrapChatImageStackIndex(index: Int, count: Int): Int {
+  if (count <= 0) return 0
+  return ((index % count) + count) % count
+}
+
+internal fun visibleChatImageStackIndices(activeIndex: Int, count: Int): List<Int> {
+  if (count <= 0) return emptyList()
+  val visibleCount = minOf(count, CHAT_IMAGE_STACK_MAX_VISIBLE)
+  val active = wrapChatImageStackIndex(activeIndex, count)
+  return List(visibleCount) { offset -> wrapChatImageStackIndex(active + offset, count) }
+}
+
+internal fun chatImageStackLayer(offset: Int, compact: Boolean): ChatImageStackLayer = when (offset) {
+  0 -> ChatImageStackLayer(0f, 0f, 0f, 1f, 1f, 30f)
+  1 -> ChatImageStackLayer(
+    offsetXDp = if (compact) 10f else 13f,
+    offsetYDp = if (compact) 5f else 6f,
+    rotationDegrees = if (compact) 3.0f else 3.2f,
+    scale = 0.96f,
+    alpha = 0.96f,
+    zIndex = 20f,
+  )
+  else -> ChatImageStackLayer(
+    offsetXDp = if (compact) 18f else 22f,
+    offsetYDp = if (compact) 9f else 11f,
+    rotationDegrees = if (compact) 5.2f else 5.6f,
+    scale = 0.92f,
+    alpha = 0.84f,
+    zIndex = 10f,
+  )
+}
+
+internal fun computeChatImageStackCardSize(availableWidthDp: Float, compact: Boolean): ChatImageSize {
+  val horizontalReserve = if (compact) 44f else 52f
+  val maxWidth = if (compact) 196f else 236f
+  val minWidth = if (compact) 132f else 156f
+  val cardWidth = (availableWidthDp - horizontalReserve).coerceIn(minWidth, maxWidth)
+  val cardHeight = cardWidth / CHAT_IMAGE_STACK_ASPECT_RATIO
+  return ChatImageSize(width = cardWidth, height = cardHeight)
+}

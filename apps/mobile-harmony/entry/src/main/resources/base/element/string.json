@@ -339,6 +339,7 @@
     {"name":"chat_ai_response","value":"AI response"},
     {"name":"chat_previous_image","value":"Previous image"},
     {"name":"chat_next_image","value":"Next image"},
+    {"name":"chat_image_stack_count","value":"%d images"},
     {"name":"chat_jump_bottom","value":"Latest messages"},
     {"name":"chat_thinking_effort","value":"Thinking effort"},
     {"name":"chat_thinking_selected","value":"Selected"},

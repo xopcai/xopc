@@ -402,23 +402,16 @@ struct GeneratedMediaRow: View {
                 gallery: gallery
             )
         } else {
-            LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
-                spacing: 8
-            ) {
-                ForEach(Array(gallery.enumerated()), id: \.offset) { _, attachment in
-                    if let src = attachment.uri {
-                        MarkdownImageView(
-                            alt: attachment.name ?? card.title,
-                            source: src,
-                            configuration: configuration,
-                            conversationID: conversationID,
-                            tileSize: 136,
-                            gallery: gallery
-                        )
-                    }
-                }
+            let stackItems = gallery.compactMap { attachment in
+                attachment.uri.map { ChatImageGalleryItem(title: attachment.name ?? card.title, source: $0, attachment: attachment) }
             }
+            ChatImageStackView(
+                items: stackItems,
+                availableWidth: 288,
+                compact: false,
+                configuration: configuration,
+                conversationID: conversationID
+            )
         }
     }
 }

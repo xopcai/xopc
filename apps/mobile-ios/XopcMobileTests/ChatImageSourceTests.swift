@@ -232,4 +232,23 @@ struct ChatImageSourceTests {
         #expect(ChatImageLayout.userPhotoBubbleWidth(maxBubbleWidth: 320, textWidth: 360, imageCount: 1, imageOnly: false) == 288)
         #expect(ChatImageLayout.userPhotoBubbleWidth(maxBubbleWidth: 320, textWidth: 90, imageCount: 3, imageOnly: false) == 264)
     }
+
+    @Test func imageStackWrapsCircularlyAndCapsVisibleLayersAtThree() {
+        #expect(ChatImageStackLayout.wrappedIndex(-1, count: 4) == 3)
+        #expect(ChatImageStackLayout.wrappedIndex(4, count: 4) == 0)
+        #expect(ChatImageStackLayout.visibleIndices(activeIndex: 0, count: 2) == [0, 1])
+        #expect(ChatImageStackLayout.visibleIndices(activeIndex: 3, count: 4) == [3, 0, 1])
+        #expect(ChatImageStackLayout.visibleIndices(activeIndex: 0, count: 10).count == 3)
+
+        let top = ChatImageStackLayout.layer(at: 0, compact: false)
+        let second = ChatImageStackLayout.layer(at: 1, compact: false)
+        let third = ChatImageStackLayout.layer(at: 2, compact: false)
+        #expect(top.rotationDegrees == 0 && top.scale == 1.0 && top.zIndex > second.zIndex)
+        #expect(second.rotationDegrees > 0 && third.rotationDegrees > second.rotationDegrees)
+
+        let standard = ChatImageStackLayout.cardSize(availableWidth: 320, compact: false)
+        let compact = ChatImageStackLayout.cardSize(availableWidth: 264, compact: true)
+        #expect(standard.width > compact.width)
+        #expect(abs(standard.width / standard.height - ChatImageStackLayout.cardAspectRatio) < 0.02)
+    }
 }

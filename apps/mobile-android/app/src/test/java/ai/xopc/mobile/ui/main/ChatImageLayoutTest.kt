@@ -59,4 +59,24 @@ class ChatImageLayoutTest {
     assertEquals(264f, computeUserPhotoBubbleWidth(320f, textWidth = 90f, imageCount = 3, imageOnly = false), 0.01f)
     assertEquals(288f, computeUserPhotoBubbleWidth(320f, textWidth = 0f, imageCount = 3, imageOnly = true), 0.01f)
   }
+
+  @Test fun imageStackWrapsCircularlyAndCapsVisibleLayersAtThree() {
+    assertEquals(3, wrapChatImageStackIndex(-1, 4))
+    assertEquals(0, wrapChatImageStackIndex(4, 4))
+    assertEquals(listOf(0, 1), visibleChatImageStackIndices(0, 2))
+    assertEquals(listOf(3, 0, 1), visibleChatImageStackIndices(3, 4))
+    assertEquals(3, visibleChatImageStackIndices(0, 10).size)
+
+    val top = chatImageStackLayer(0, compact = false)
+    val second = chatImageStackLayer(1, compact = false)
+    val third = chatImageStackLayer(2, compact = false)
+    assertEquals(0f, top.rotationDegrees, 0.001f)
+    assertTrue(top.zIndex > second.zIndex && second.zIndex > third.zIndex)
+    assertTrue(second.rotationDegrees > 0f && third.rotationDegrees > second.rotationDegrees)
+
+    val standard = computeChatImageStackCardSize(320f, compact = false)
+    val compact = computeChatImageStackCardSize(264f, compact = true)
+    assertTrue(standard.width > compact.width)
+    assertEquals(CHAT_IMAGE_STACK_ASPECT_RATIO, standard.width / standard.height, 0.02f)
+  }
 }

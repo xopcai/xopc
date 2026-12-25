@@ -153,15 +153,25 @@ struct MarkdownPartView: View {
         case let .code(text):
             codeBlockView(text)
         case let .image(alt, source):
-            let compact = alt.hasSuffix("|thumb")
-            let displayAlt = compact ? String(alt.dropLast(6)) : alt
-            MarkdownImageView(
-                alt: displayAlt,
-                source: source,
-                configuration: configuration,
-                conversationID: conversationID,
-                compact: compact
-            )
+            if let imageGroup = entry.imageGroup, imageGroup.count > 1 {
+                ChatImageStackView(
+                    items: imageGroup,
+                    availableWidth: 288,
+                    compact: false,
+                    configuration: configuration,
+                    conversationID: conversationID
+                )
+            } else {
+                let compact = alt.hasSuffix("|thumb")
+                let displayAlt = compact ? String(alt.dropLast(6)) : alt
+                MarkdownImageView(
+                    alt: displayAlt,
+                    source: source,
+                    configuration: configuration,
+                    conversationID: conversationID,
+                    compact: compact
+                )
+            }
         case let .table(rows, alignments):
             table(rows, alignments: alignments)
                 .modifier(OptionalBlockTapModifier(index: entry.blockIndex, onBlockTap: onBlockTap))
