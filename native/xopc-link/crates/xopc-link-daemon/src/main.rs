@@ -460,9 +460,12 @@ async fn main() -> Result<()> {
 
     let _ = watchdog_shutdown_tx.send(true);
     if let Some(handle) = watchdog_handle {
-        let _ = handle.await;
+        let _ = tokio::time::timeout(Duration::from_millis(200), handle).await;
     }
-    server.shutdown().await?;
+    match tokio::time::timeout(Duration::from_millis(800), server.shutdown()).await {
+        Ok(res) => res?,
+        Err(_) => warn!("timed out waiting for Iroh router shutdown; exiting"),
+    }
     Ok(())
 }
 

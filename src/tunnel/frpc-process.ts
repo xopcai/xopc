@@ -104,7 +104,8 @@ export function spawnFrpcProcess(frpcBin: string, configPath: string): FrpcProce
         const t = setTimeout(() => {
           if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
           resolve();
-        }, 3000);
+        }, 1500);
+        t.unref?.();
         child.once('exit', () => {
           clearTimeout(t);
           resolve();

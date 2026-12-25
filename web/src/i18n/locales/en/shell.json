@@ -319,6 +319,7 @@
   },
   "updatePanel": {
     "restartToUpdate": "Restart to update",
+    "restartingToUpdate": "Restarting to update…",
     "dismissAria": "Dismiss",
     "dismissHint": "Do not show this reminder again for this version",
     "reminderElectronReady": "Update v{{version}} is ready. Restart the app to install.",

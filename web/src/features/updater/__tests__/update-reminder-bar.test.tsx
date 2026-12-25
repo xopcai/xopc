@@ -84,4 +84,11 @@ describe('desktop update error reminder', () => {
     expect(container.querySelector('[role="status"]')?.textContent).toContain('Unable to reach the update service');
     expect(container.textContent).toContain('Retry');
   });
+
+  it('renders a non-dismissible restarting banner while installing an update', () => {
+    mocks.status = { state: 'installing', version: '0.0.600' } as never;
+    act(() => root.render(<Reminder />));
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('正在重启以更新');
+    expect(container.querySelector('button[aria-label="关闭"]')).toBeNull();
+  });
 });

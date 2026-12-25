@@ -259,6 +259,7 @@ export type ElectronUpdateState =
   | 'not-available'
   | 'downloading'
   | 'downloaded'
+  | 'installing'
   | 'error';
 
 export type ElectronUpdateStatus = {

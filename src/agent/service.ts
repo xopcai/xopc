@@ -956,7 +956,7 @@ export class AgentService {
 
     this.hookHandler.trigger('gateway_stop', { reason: 'stopped' });
     log.debug('Agent service stopped');
-    await flushTracing();
+    await flushTracing(1_000);
   }
 
   /**

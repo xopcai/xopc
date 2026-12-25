@@ -319,6 +319,7 @@
   },
   "updatePanel": {
     "restartToUpdate": "重启以更新",
+    "restartingToUpdate": "正在重启以更新…",
     "dismissAria": "关闭",
     "dismissHint": "不再提醒此版本",
     "reminderElectronReady": "新版本 v{{version}} 已就绪，重启应用以安装。",

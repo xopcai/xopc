@@ -1260,8 +1260,10 @@ export class GatewayService {
 
   async stop(options?: { mode?: 'stop' | 'restart'; reason?: 'graceful_restart' | 'update' }): Promise<void> {
     await this.localApps.previews.close();
-    await flushTracing();
-    if (!this.running) return;
+    if (!this.running) {
+      await flushTracing(1_000);
+      return;
+    }
     const isRestart = options?.mode === 'restart';
     const restartReason = options?.reason ?? 'graceful_restart';
     const isUpdateRestart = isRestart && restartReason === 'update';
@@ -1319,12 +1321,15 @@ export class GatewayService {
     ]);
     this.notificationService?.stop();
 
-    await stopTailscaleExposure().catch((err) => {
-      log.warn({ err }, 'Tailscale exposure shutdown failed');
-    });
-    await stopP2pLinkExposure().catch((err) => {
-      log.warn({ err }, 'P2P link exposure shutdown failed');
-    });
+    await Promise.all([
+      stopTailscaleExposure().catch((err) => {
+        log.warn({ err }, 'Tailscale exposure shutdown failed');
+      }),
+      stopP2pLinkExposure().catch((err) => {
+        log.warn({ err }, 'P2P link exposure shutdown failed');
+      }),
+      this.configCoordinator.stopHotReloader(),
+    ]);
 
     if (this.stopGatewayUpdateCheck) {
       this.stopGatewayUpdateCheck();
@@ -1332,7 +1337,6 @@ export class GatewayService {
     }
 
     this.modelCatalogSync.stop();
-    await this.configCoordinator.stopHotReloader();
     this.proactiveAutomationCoordinator.stopConnectors();
 
     registerClarificationChannelRuntime(null);
@@ -1348,6 +1352,9 @@ export class GatewayService {
       await this.agentRunner.inputs.waitForActiveSettlements(1_500);
     }
     await this._agentService?.stop();
+    if (!this._agentService) {
+      await flushTracing(1_000);
+    }
 
     this.running = false;
     this.bus.shutdown();
@@ -1356,9 +1363,13 @@ export class GatewayService {
     this.lastChannelConnectDeferMode = 'auto';
     this.lastChannelConnectDeferSource = 'off';
 
-    await this.channelManager.stop();
-    await this.channelExtensionCoordinator.extensionLoader?.shutdown();
-    await this.proactiveAutomationCoordinator.stopAutomationsAndProactivity();
+    await Promise.all([
+      (async () => {
+        await this.channelManager.stop();
+        await this.channelExtensionCoordinator.extensionLoader?.shutdown();
+      })(),
+      this.proactiveAutomationCoordinator.stopAutomationsAndProactivity(),
+    ]);
     this.stopTaskResultQueued?.();
     this.stopTaskResultQueued = null;
 

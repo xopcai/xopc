@@ -235,6 +235,7 @@ export class GatewayServer {
       const forceClose = setTimeout(() => {
         forceCloseServer(server);
       }, 2000);
+      forceClose.unref?.();
       await new Promise<void>((resolve) => {
         server.close(() => {
           clearTimeout(forceClose);
@@ -254,15 +255,32 @@ export class GatewayServer {
       (server): server is ServerType => server !== undefined,
     );
 
-    // Begin refusing new HTTP connections first, then close realtime WebSockets and the
-    // remaining service resources while the HTTP close callbacks drain in parallel.
+    // Tear down external ingress sockets (frpc / xopc-link) before stopping their daemons so
+    // proxied WebSocket/HTTP streams terminate immediately instead of deadlocking daemon shutdown.
+    if (this.tunnelServer) forceCloseServer(this.tunnelServer);
+    if (this.p2pServer) forceCloseServer(this.p2pServer);
+
+    // Begin refusing new HTTP connections first, then stop external ingress daemons in parallel
+    // and close realtime WebSockets and remaining service resources.
     try {
-      if (this.tunnelServer) await getTunnelService().shutdown().catch((err) => {
-        console.error('[GatewayServer] Tunnel shutdown failed:', err);
-      });
-      if (this.p2pServer) await getP2pLinkService().shutdown().catch((err) => {
-        console.error('[GatewayServer] P2P link shutdown failed:', err);
-      });
+      const ingressShutdowns: Promise<void>[] = [];
+      if (this.tunnelServer) {
+        ingressShutdowns.push(
+          getTunnelService().shutdown().catch((err) => {
+            console.error('[GatewayServer] Tunnel shutdown failed:', err);
+          }),
+        );
+      }
+      if (this.p2pServer) {
+        ingressShutdowns.push(
+          getP2pLinkService().shutdown().catch((err) => {
+            console.error('[GatewayServer] P2P link shutdown failed:', err);
+          }),
+        );
+      }
+      if (ingressShutdowns.length > 0) {
+        await Promise.all(ingressShutdowns);
+      }
       await this.service.stop(options);
     } finally {
       for (const server of activeServers) forceCloseServer(server);
