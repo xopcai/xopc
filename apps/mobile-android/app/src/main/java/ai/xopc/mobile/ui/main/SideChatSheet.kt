@@ -7,11 +7,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -31,13 +28,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
@@ -68,11 +62,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -90,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ConversationAgent
+import ai.xopc.mobile.gateway.ChatAttachment
 import ai.xopc.mobile.gateway.ChatAttachmentStore
 import ai.xopc.mobile.gateway.ClarificationCommand
 import ai.xopc.mobile.gateway.ConversationMedia
@@ -582,10 +575,10 @@ internal fun SideChatModalSheet(
         }
         else -> {
           SideChatComposerBar(
+            sideChatId = sideChatId,
             draft = draft,
             draftAttachments = draftAttachments,
             sending = sideChatId in state.sendingIds,
-            isZh = isZh,
             onDraftChange = onDraftChange,
             onPickPhotos = {
               focusManager.clearFocus()
@@ -652,10 +645,10 @@ internal fun SideChatModalSheet(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SideChatComposerBar(
+  sideChatId: String,
   draft: String,
   draftAttachments: List<SideChatDraftAttachment>,
   sending: Boolean,
-  isZh: Boolean,
   onDraftChange: (String) -> Unit,
   onPickPhotos: () -> Unit,
   onPickFiles: () -> Unit,
@@ -668,6 +661,12 @@ private fun SideChatComposerBar(
   val expanded = (composerFocused && WindowInsets.isImeVisible) || draft.isNotEmpty() || draftAttachments.isNotEmpty()
   val canAttach = draftAttachments.size < ChatAttachmentStore.MAX_ATTACHMENTS && !sending
   val composerScheme = MaterialTheme.colorScheme
+  val attachmentModels = remember(draftAttachments) {
+    draftAttachments.map { ChatAttachment(it.id, it.type, it.name, it.mimeType, it.size) }
+  }
+  val attachmentBytes = remember(draftAttachments) {
+    draftAttachments.associate { it.id to it.bytes }
+  }
 
   Column(
     modifier = Modifier
@@ -679,183 +678,71 @@ private fun SideChatComposerBar(
         bottom = ROOT_DOCK_KEYBOARD_SPACING,
       ),
   ) {
-    if (draftAttachments.isNotEmpty()) {
-      SideChatDraftAttachmentStrip(
-        items = draftAttachments,
-        canRemove = !sending,
-        onRemove = onRemoveAttachment,
-      )
-    }
-    Surface(
-      shape = themedCorners(XopcDesignTokens.RadiusComposer),
-      color = floatingPillSurfaceColor(composerScheme),
-      modifier = Modifier.fillMaxWidth().testTag("side-chat-composer-shell"),
-    ) {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
+    DraftAttachmentStrip(
+      items = attachmentModels,
+      scopeKey = "side-chat:$sideChatId",
+      tagPrefix = "side-chat",
+      canRemove = !sending,
+      onRemove = onRemoveAttachment,
+      onPreviewImage = { item ->
+        attachmentBytes[item.id]?.let { bytes ->
+          runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+        }
+      },
+      onPreviewFile = { item -> attachmentBytes[item.id] },
+    )
+    ChatComposerShell(
+      expanded = expanded,
+      surfaceColor = floatingPillSurfaceColor(composerScheme),
+      shellTag = "side-chat-composer-shell",
+      leadingAction = {
+        SideChatAttachAction(
+          enabled = canAttach,
+          menuOpen = attachMenuOpen,
+          onMenuOpenChange = { attachMenuOpen = it },
+          onPickPhotos = onPickPhotos,
+          onPickFiles = onPickFiles,
+        )
+      },
+      inputSlot = {
+        BasicTextField(
+          value = draft,
+          onValueChange = onDraftChange,
           modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = ROOT_DOCK_CONTROL_HEIGHT)
-            .padding(horizontal = 4.dp),
-          verticalAlignment = if (!expanded) Alignment.CenterVertically else Alignment.Bottom,
-        ) {
-          if (!expanded) {
-            SideChatAttachAction(
-              enabled = canAttach,
-              menuOpen = attachMenuOpen,
-              onMenuOpenChange = { attachMenuOpen = it },
-              onPickPhotos = onPickPhotos,
-              onPickFiles = onPickFiles,
-            )
-          }
-          BasicTextField(
-            value = draft,
-            onValueChange = onDraftChange,
-            modifier = Modifier
-              .weight(1f)
-              .heightIn(min = 48.dp)
-              .onFocusChanged { composerFocused = it.isFocused }
-              .padding(
-                start = if (expanded) 12.dp else 4.dp,
-                end = if (expanded) 12.dp else 4.dp,
-                top = 10.dp,
-                bottom = 10.dp,
-              )
-              .testTag("side-chat-composer-input"),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = composerScheme.onSurface),
-            cursorBrush = SolidColor(composerScheme.primary),
-            maxLines = 5,
-            decorationBox = { innerTextField ->
-              Box(contentAlignment = Alignment.CenterStart) {
-                if (draft.isEmpty()) {
-                  Text(
-                    text = stringResource(R.string.side_chat_input_placeholder),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = composerScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-                innerTextField()
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .onFocusChanged { composerFocused = it.isFocused }
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("side-chat-composer-input"),
+          textStyle = MaterialTheme.typography.bodyLarge.copy(color = composerScheme.onSurface),
+          cursorBrush = SolidColor(composerScheme.primary),
+          maxLines = 5,
+          decorationBox = { innerTextField ->
+            Box(contentAlignment = Alignment.CenterStart) {
+              if (draft.isEmpty()) {
+                Text(
+                  text = stringResource(R.string.side_chat_input_placeholder),
+                  style = MaterialTheme.typography.bodyLarge,
+                  color = composerScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
               }
-            },
-          )
-          if (!expanded) {
-            SideChatComposerButtons(
-              hasPayload = hasPayload,
-              isZh = isZh,
-              onSend = onSend,
-            )
-          }
-        }
-        if (expanded) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .heightIn(min = COMPOSER_ACTION_TOUCH_HEIGHT)
-              .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            SideChatAttachAction(
-              enabled = canAttach,
-              menuOpen = attachMenuOpen,
-              onMenuOpenChange = { attachMenuOpen = it },
-              onPickPhotos = onPickPhotos,
-              onPickFiles = onPickFiles,
-            )
-            Spacer(Modifier.weight(1f))
-            SideChatComposerButtons(
-              hasPayload = hasPayload,
-              isZh = isZh,
-              onSend = onSend,
-            )
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun SideChatDraftAttachmentStrip(
-  items: List<SideChatDraftAttachment>,
-  canRemove: Boolean,
-  onRemove: (String) -> Unit,
-) {
-  val removeLabel = stringResource(R.string.assistant_attachment_remove)
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .horizontalScroll(rememberScrollState())
-      .padding(bottom = 8.dp),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    items.forEach { item ->
-      if (item.type == "image") {
-        val bitmap = remember(item.id) {
-          runCatching { BitmapFactory.decodeByteArray(item.bytes, 0, item.bytes.size) }.getOrNull()
-        }
-        Box(
-          modifier = Modifier
-            .size(72.dp)
-            .clip(themedCorners(12))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-        ) {
-          if (bitmap != null) {
-            Image(
-              bitmap = bitmap.asImageBitmap(),
-              contentDescription = item.name,
-              modifier = Modifier.fillMaxSize(),
-              contentScale = ContentScale.Crop,
-            )
-          } else {
-            Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) {
-              Text(item.name, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+              innerTextField()
             }
-          }
-          TextButton(
-            onClick = { onRemove(item.id) },
-            enabled = canRemove,
-            modifier = Modifier
-              .align(Alignment.TopEnd)
-              .size(28.dp)
-              .background(Color.Black.copy(alpha = 0.7f), CircleShape)
-              .semantics { contentDescription = "$removeLabel: ${item.name}" },
-            contentPadding = PaddingValues(0.dp),
-          ) {
-            ActionIcon(R.drawable.action_close, size = 12.dp, color = Color.White)
-          }
-        }
-      } else {
-        Row(
-          modifier = Modifier
-            .heightIn(min = 38.dp)
-            .clip(themedCorners(12))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(start = 10.dp, end = 4.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            item.name,
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.widthIn(max = 148.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          IconButton(
-            onClick = { onRemove(item.id) },
-            enabled = canRemove,
-            modifier = Modifier
-              .size(32.dp)
-              .semantics { contentDescription = "$removeLabel: ${item.name}" },
-          ) {
-            ActionIcon(R.drawable.action_close, size = 14.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-          }
-        }
-      }
-    }
+          },
+        )
+      },
+      trailingActions = {
+        ComposerSendButton(
+          enabled = hasPayload && !sending,
+          onClick = onSend,
+          contentDescription = stringResource(R.string.assistant_send),
+          buttonTag = "side-chat-send",
+          circleTag = "side-chat-send-circle",
+        )
+      },
+    )
   }
 }
 
@@ -900,38 +787,6 @@ private fun SideChatAttachAction(
           onMenuOpenChange(false)
           onPickFiles()
         },
-      )
-    }
-  }
-}
-
-@Composable
-private fun SideChatComposerButtons(
-  hasPayload: Boolean,
-  isZh: Boolean,
-  onSend: () -> Unit,
-) {
-  val sendLabel = if (isZh) "发送" else "Send"
-  val circleColor = if (hasPayload) LocalChatColors.current.action else LocalChatColors.current.action.copy(alpha = 0.32f)
-  IconButton(
-    onClick = onSend,
-    enabled = hasPayload,
-    modifier = Modifier
-      .size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
-      .semantics { contentDescription = sendLabel }
-      .testTag("side-chat-send"),
-  ) {
-    Box(
-      Modifier
-        .size(COMPOSER_ACTION_CIRCLE_SIZE)
-        .background(circleColor, CircleShape),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(
-        painterResource(R.drawable.action_arrow_up),
-        contentDescription = null,
-        modifier = Modifier.size(16.dp),
-        tint = LocalChatColors.current.onAction,
       )
     }
   }

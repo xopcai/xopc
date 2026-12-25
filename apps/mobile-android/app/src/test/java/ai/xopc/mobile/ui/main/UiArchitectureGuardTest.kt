@@ -332,7 +332,10 @@ class UiArchitectureGuardTest {
       COMPOSER_ACTION_CIRCLE_SIZE < ROOT_DOCK_CONTROL_HEIGHT,
     )
     val assistantComposer = File(uiMainDir(), "AssistantComposer.kt").readText()
-    assertTrue(assistantComposer.contains("testTag(\"assistant-send-circle\")"))
+    assertTrue(
+      assistantComposer.contains("circleTag = \"assistant-send-circle\"") &&
+        assistantComposer.contains("Modifier.testTag(circleTag)"),
+    )
     assertTrue(
       "Composer must not render an abort button; stop lives on the live execution status",
       !assistantComposer.contains("testTag(\"assistant-stop\")") && !assistantComposer.contains("testTag(\"assistant-stop-circle\")"),
@@ -341,7 +344,10 @@ class UiArchitectureGuardTest {
     val liveStatus = File(uiMainDir(), "AssistantWaitingBubble.kt").readText()
     assertTrue(liveStatus.contains("testTag(\"assistant-live-stop\")"))
     val sideChat = File(uiMainDir(), "SideChatSheet.kt").readText()
-    assertTrue(sideChat.contains(".size(COMPOSER_ACTION_CIRCLE_SIZE)"))
+    assertTrue(
+      "SideChat must share ComposerSendButton from AssistantComposer instead of duplicating send button geometry",
+      sideChat.contains("ComposerSendButton(") && assistantComposer.contains(".size(COMPOSER_ACTION_CIRCLE_SIZE)"),
+    )
   }
 
   @Test
@@ -362,9 +368,10 @@ class UiArchitectureGuardTest {
     )
     val sideChat = File(uiMainDir(), "SideChatSheet.kt").readText()
     assertTrue(
-      "SideChatComposerBar must expand on focus+IME and enforce min height COMPOSER_ACTION_TOUCH_HEIGHT on its action row",
+      "SideChatComposerBar must expand on focus+IME and delegate layout to shared ChatComposerShell",
       sideChat.contains("(composerFocused && WindowInsets.isImeVisible) || draft.isNotEmpty()") &&
-        sideChat.contains(".heightIn(min = COMPOSER_ACTION_TOUCH_HEIGHT)"),
+        sideChat.contains("ChatComposerShell(") &&
+        sideChat.contains("DraftAttachmentStrip("),
     )
     assertTrue(
       "SideChat must align message rendering, live execution status, and composer actions with main chat",

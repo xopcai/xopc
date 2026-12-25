@@ -3,9 +3,13 @@ import { Check, Folder, FolderOpen, Loader2 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, type FormEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import type { useDirectoryPicker } from '@/features/fs/use-directory-picker';
 import type { Project } from '@/features/projects/api';
+import { directoryName } from '@/features/projects/detail/project-detail-shared';
+import type { useProjectCreateCodingAgent } from '@/features/projects/use-project-create-coding-agent';
 import { SessionRenameDialog } from '@/features/sessions/session-rename-dialog';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 import type { messages } from '@/i18n/messages';
@@ -30,6 +34,7 @@ export function SidebarTaskListDialogs({
   onCreateProjectOpenChange,
   onCreateProjectNameChange,
   onSubmitCreateProject,
+  createProjectCodingAgent,
   workspacePicker,
   renameTarget,
   onCloseRenameTarget,
@@ -66,6 +71,7 @@ export function SidebarTaskListDialogs({
   onCreateProjectOpenChange: (open: boolean) => void;
   onCreateProjectNameChange: (value: string) => void;
   onSubmitCreateProject: (event: FormEvent<HTMLFormElement>) => void;
+  createProjectCodingAgent?: ReturnType<typeof useProjectCreateCodingAgent>;
   workspacePicker: ReturnType<typeof useDirectoryPicker>;
   renameTarget: { key: string; name: string } | null;
   onCloseRenameTarget: () => void;
@@ -98,6 +104,8 @@ export function SidebarTaskListDialogs({
   const sess = m.sessions;
   const projectsText = m.projectsPage;
   const wd = m.chat.workingDirectory;
+  const inferredFolderName = useMemo(() => directoryName(createProjectWorkspace), [createProjectWorkspace]);
+  const canSubmitCreateProject = Boolean(createProjectName.trim() || inferredFolderName);
   const moveContentRef = useRef<HTMLDivElement>(null);
 
   const selectedMoveIndex = useMemo(
@@ -153,12 +161,13 @@ export function SidebarTaskListDialogs({
             <form onSubmit={onSubmitCreateProject} className="flex min-h-0 flex-1 flex-col">
               <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
                 <label className="grid gap-1.5 text-sm font-medium text-fg">
-                  {projectsText.projectName}
+                  {inferredFolderName ? projectsText.projectNameOptional : projectsText.projectName}
                   <input
                     autoFocus
                     className="h-10 rounded-lg border border-edge bg-surface-base px-3 font-normal outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
                     value={createProjectName}
                     onChange={(event) => onCreateProjectNameChange(event.target.value)}
+                    placeholder={inferredFolderName ? projectsText.projectNameFolderFallback.replace('{{folder}}', inferredFolderName) : undefined}
                     maxLength={160}
                   />
                 </label>
@@ -189,6 +198,23 @@ export function SidebarTaskListDialogs({
                     </span>
                   </button>
                   <p className="text-xs font-normal text-fg-muted">{projectsText.workspaceSelectionHint}</p>
+                  {createProjectCodingAgent?.showCodingAgentPicker ? (
+                    <label className="mt-1.5 grid gap-1.5 text-sm font-medium text-fg">
+                      {projectsText.codingAgentLabel}
+                      <Select
+                        value={createProjectCodingAgent.selectedAgentId}
+                        aria-label={projectsText.codingAgentLabel}
+                        onChange={(event) => createProjectCodingAgent.setSelectedAgentId(event.target.value)}
+                      >
+                        {createProjectCodingAgent.codingAgentOptions.map((agent) => (
+                          <SelectOption key={agent.id} value={agent.id}>
+                            {agentListDisplayName(agent, m.agentsSettings)}
+                          </SelectOption>
+                        ))}
+                      </Select>
+                      <p className="text-xs font-normal text-fg-muted">{projectsText.codingAgentHint}</p>
+                    </label>
+                  ) : null}
                 </div>
                 {createProjectError ? (
                   <p className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
@@ -203,7 +229,7 @@ export function SidebarTaskListDialogs({
                 <Button
                   type="submit"
                   variant="primary"
-                  disabled={creatingProject || !createProjectName.trim()}
+                  disabled={creatingProject || !canSubmitCreateProject}
                 >
                   {creatingProject ? projectsText.creating : projectsText.create}
                 </Button>

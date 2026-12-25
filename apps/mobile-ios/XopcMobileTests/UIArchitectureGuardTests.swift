@@ -397,5 +397,8 @@ extension UIArchitectureGuardTests {
         #expect(sideChat.contains("LiveExecutionStatusBar("), "SideChatSheetView must reuse LiveExecutionStatusBar for running state")
         #expect(sideChat.contains("ClarificationCard("), "SideChatSheetView must reuse ClarificationCard for clarifications")
         #expect(sideChat.contains("AttachmentPickerModifier("), "SideChatSheetView must support attachments like main chat")
+        #expect(sideChat.contains("ChatComposerShell("), "SideChatSheetView must share ChatComposerShell with main chat")
+        #expect(sideChat.contains("ComposerAttachmentStrip("), "SideChatSheetView must share ComposerAttachmentStrip with main chat")
+        #expect(sideChat.contains("ComposerSendButton("), "SideChatSheetView must share ComposerSendButton with main chat")
     }
 }

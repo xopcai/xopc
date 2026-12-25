@@ -67,10 +67,6 @@ struct AssistantComposer: View {
     var externalCaretRequest: ComposerCaretRequest?
 
     @FocusState.Binding var isComposerFocused: Bool
-    @State private var previewAttachment: MessageAttachment?
-    @State private var previewFileURL: URL?
-    @State private var previewFileDirectory: URL?
-    @State private var previewFileError: String?
     @State private var palette: [ComposerPaletteItem] = []
     @State private var paletteError: String?
 
@@ -120,7 +116,7 @@ struct AssistantComposer: View {
                 referenceStrip
             }
             if !attachments.isEmpty {
-                attachmentStrip
+                ComposerAttachmentStrip(attachments: $attachments)
             }
             if importingPhotos {
                 ProgressView()
@@ -183,40 +179,6 @@ struct AssistantComposer: View {
                 }
             } catch {}
         }
-        .sheet(item: $previewAttachment) { attachment in
-            NavigationStack {
-                ComposerAttachmentImage(attachment: attachment, maxPointSize: 900)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(mobileTheme.panel)
-                    .navigationTitle(attachment.name)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("关闭", systemImage: "xmark") { previewAttachment = nil }
-                        }
-                    }
-            }
-            .mobileSheetPreset(.large)
-        }
-        .quickLookPreview($previewFileURL)
-        .onChange(of: previewFileURL) { _, value in
-            if value == nil, let previewFileDirectory {
-                try? FileManager.default.removeItem(at: previewFileDirectory)
-                self.previewFileDirectory = nil
-            }
-        }
-        .alert("无法预览文件", isPresented: Binding(
-            get: { previewFileError != nil },
-            set: {
-                if !$0 {
-                    previewFileError = nil
-                }
-            }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(previewFileError ?? "未知错误")
-        }
     }
 
     @ViewBuilder private var paletteSuggestions: some View {
@@ -277,41 +239,53 @@ struct AssistantComposer: View {
         }
     }
 
+    @ViewBuilder
     private var controls: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let replyTo {
-                replyPreviewBar(replyTo)
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .move(edge: .bottom).combined(with: .opacity),
-                                removal: .opacity
-                            )
-                    )
-            }
-            Group {
-                if rootChat {
-                    rootControls
-                } else {
-                    HStack(spacing: 8) {
-                        voiceToggle
-                        inputArea
-                        addAction
-                        if hasPayload {
-                            sendAction
-                        }
+        if rootChat {
+            let expanded = !voiceMode && (isComposerFocused || hasPayload)
+            ChatComposerShell(
+                expanded: expanded,
+                elevated: !isActionPanelExpanded,
+                header: { replyHeader },
+                leading: { addAction },
+                input: { inputArea },
+                trailing: { rootTrailingActions }
+            )
+            .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: replyTo)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                replyHeader
+                HStack(spacing: 8) {
+                    voiceToggle
+                    inputArea
+                    addAction
+                    if hasPayload {
+                        sendAction
                     }
                 }
+                .foregroundStyle(mobileTheme.action)
+                .padding(.horizontal, 8)
+                .padding(.vertical, MobileDockLayout.composerVerticalPadding)
             }
-            .foregroundStyle(mobileTheme.action)
-            .padding(.horizontal, 8)
-            .padding(.vertical, MobileDockLayout.composerVerticalPadding)
-            .frame(minHeight: rootChat ? MobileDockLayout.controlHeight : nil)
+            .clipped()
+            .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: replyTo)
+            .mobileDockControlSurface(mobileTheme, elevated: false)
         }
-        .clipped()
-        .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: replyTo)
-        .mobileDockControlSurface(mobileTheme, elevated: rootChat && !isActionPanelExpanded)
+    }
+
+    @ViewBuilder
+    private var replyHeader: some View {
+        if let replyTo {
+            replyPreviewBar(replyTo)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .move(edge: .bottom).combined(with: .opacity),
+                            removal: .opacity
+                        )
+                )
+        }
     }
 
     private func replyPreviewBar(_ target: ComposerReplyDraft) -> some View {
@@ -393,28 +367,6 @@ struct AssistantComposer: View {
         return AppLocalization.string("原消息", locale: locale)
     }
 
-    private var rootControls: some View {
-        let expanded = !voiceMode && (isComposerFocused || hasPayload)
-        let layout = expanded
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 4))
-        return layout {
-            if !expanded {
-                addAction
-            }
-            inputArea.frame(minHeight: 40).layoutPriority(1)
-            if expanded {
-                HStack(spacing: 4) {
-                    addAction
-                    Spacer(minLength: 0)
-                    rootTrailingActions
-                }
-            } else {
-                rootTrailingActions
-            }
-        }
-    }
-
     private var rootTrailingActions: some View {
         HStack(spacing: 4) {
             if voiceMode || !hasPayload {
@@ -477,14 +429,11 @@ struct AssistantComposer: View {
     }
 
     private var sendAction: some View {
-        Button(action: onSend) {
-            Image(systemName: "arrow.up.circle.fill")
-                .font(.title)
-                .frame(width: 40, height: 44)
-        }
-        .disabled(!sendEnabled)
-        .accessibilityLabel(AppLocalization.string("发送", locale: locale))
-        .accessibilityIdentifier(isActive ? "assistant-chat-send" : "inactive-assistant-chat-send")
+        ComposerSendButton(
+            enabled: sendEnabled,
+            accessibilityID: isActive ? "assistant-chat-send" : "inactive-assistant-chat-send",
+            action: onSend
+        )
     }
 
     private var messageField: some View {
@@ -508,101 +457,6 @@ struct AssistantComposer: View {
         } else {
             TextField(placeholder, text: $draft, prompt: nil, axis: .vertical)
                 .focused($isComposerFocused)
-        }
-    }
-
-    private var attachmentStrip: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(attachments) { attachment in
-                    if attachment.type == "image" {
-                        ZStack(alignment: .topTrailing) {
-                            Button {
-                                previewAttachment = attachment
-                            } label: {
-                                ComposerAttachmentImage(attachment: attachment, maxPointSize: 96)
-                                    .frame(width: 96, height: 96)
-                                    .clipped()
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(
-                                format: AppLocalization.string("预览图片：%@", locale: locale),
-                                locale: locale,
-                                attachment.name
-                            ))
-                            .accessibilityIdentifier("assistant-attachment-preview")
-
-                            Button {
-                                attachments.removeAll { $0.id == attachment.id }
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 28, height: 28)
-                                    .background(.black.opacity(0.75), in: .circle)
-                                    .frame(width: 44, height: 44)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(
-                                format: AppLocalization.string("移除 %@", locale: locale),
-                                locale: locale,
-                                attachment.name
-                            ))
-                            .accessibilityIdentifier("assistant-attachment-remove")
-                        }
-                        .frame(width: 96, height: 96)
-                        .background(Color.secondary.opacity(0.12))
-                        .clipShape(.rect(cornerRadius: mobileTheme.corner(12)))
-                    } else {
-                        HStack(spacing: 6) {
-                            Image(systemName: "doc")
-                            Button(attachment.name) { previewFile(attachment) }
-                                .lineLimit(1)
-                                .accessibilityIdentifier("assistant-file-preview")
-                            Button {
-                                attachments.removeAll { $0.id == attachment.id }
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(
-                                format: AppLocalization.string("移除 %@", locale: locale),
-                                locale: locale,
-                                attachment.name
-                            ))
-                        }
-                        .font(.caption)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(Color.secondary.opacity(0.12), in: .capsule)
-                    }
-                }
-            }
-        }
-        .scrollIndicators(.hidden)
-    }
-
-    private func previewFile(_ attachment: MessageAttachment) {
-        guard let bytes = Data(base64Encoded: attachment.data), !bytes.isEmpty else {
-            previewFileError = "文件内容无法读取"
-            return
-        }
-        do {
-            let directory = FileManager.default.temporaryDirectory
-                .appending(path: "xopc-draft-preview-\(UUID().uuidString)", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-            let name = URL(fileURLWithPath: attachment.name).lastPathComponent
-            let fileURL = directory.appending(path: name.isEmpty ? "attachment" : name)
-            do {
-                try bytes.write(to: fileURL, options: .atomic)
-            } catch {
-                try? FileManager.default.removeItem(at: directory)
-                throw error
-            }
-            previewFileDirectory = directory
-            previewFileURL = fileURL
-        } catch {
-            previewFileError = error.localizedDescription
         }
     }
 
@@ -678,6 +532,244 @@ struct AssistantComposer: View {
             return String(format: AppLocalization.string("问问 %@", locale: locale), assistantName)
         }
         return AppLocalization.string("给助手发送消息", locale: locale)
+    }
+}
+
+/// Shared adaptive composer pill shell reused by main chat and side chat.
+struct ChatComposerShell<Header: View, Leading: View, Input: View, Trailing: View>: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    let expanded: Bool
+    var elevated = true
+    var minHeight: CGFloat? = MobileDockLayout.controlHeight
+    @ViewBuilder let header: () -> Header
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let input: () -> Input
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        let layout = expanded
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 4))
+        VStack(alignment: .leading, spacing: 0) {
+            header()
+            layout {
+                if !expanded {
+                    leading()
+                }
+                input()
+                    .frame(minHeight: 40)
+                    .layoutPriority(1)
+                if expanded {
+                    HStack(spacing: 4) {
+                        leading()
+                        Spacer(minLength: 0)
+                        trailing()
+                    }
+                } else {
+                    trailing()
+                }
+            }
+            .foregroundStyle(mobileTheme.action)
+            .padding(.horizontal, 8)
+            .padding(.vertical, MobileDockLayout.composerVerticalPadding)
+            .frame(minHeight: minHeight)
+        }
+        .clipped()
+        .mobileDockControlSurface(mobileTheme, elevated: elevated)
+    }
+}
+
+extension ChatComposerShell where Header == EmptyView {
+    init(
+        expanded: Bool,
+        elevated: Bool = true,
+        minHeight: CGFloat? = MobileDockLayout.controlHeight,
+        @ViewBuilder leading: @escaping () -> Leading,
+        @ViewBuilder input: @escaping () -> Input,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.init(
+            expanded: expanded,
+            elevated: elevated,
+            minHeight: minHeight,
+            header: { EmptyView() },
+            leading: leading,
+            input: input,
+            trailing: trailing
+        )
+    }
+}
+
+/// Shared send button reused by main chat and side chat composers.
+struct ComposerSendButton: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.locale) private var locale
+    let enabled: Bool
+    let accessibilityID: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.up.circle.fill")
+                .font(.title)
+                .foregroundStyle(enabled ? mobileTheme.action : mobileTheme.action.opacity(0.32))
+                .frame(width: 40, height: 44)
+        }
+        .disabled(!enabled)
+        .accessibilityLabel(AppLocalization.string("发送", locale: locale))
+        .accessibilityIdentifier(accessibilityID)
+    }
+}
+
+/// Shared horizontal draft attachment strip with image thumbnails, full-screen preview, and QuickLook file preview.
+struct ComposerAttachmentStrip: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.locale) private var locale
+    @Binding var attachments: [MessageAttachment]
+    var imagePreviewIdentifier = "assistant-attachment-preview"
+    var imageRemoveIdentifier = "assistant-attachment-remove"
+    var filePreviewIdentifier = "assistant-file-preview"
+
+    @State private var previewAttachment: MessageAttachment?
+    @State private var previewFileURL: URL?
+    @State private var previewFileDirectory: URL?
+    @State private var previewFileError: String?
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(attachments) { attachment in
+                    if attachment.type == "image" {
+                        imageItem(attachment)
+                    } else {
+                        fileItem(attachment)
+                    }
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .sheet(item: $previewAttachment) { attachment in
+            NavigationStack {
+                ComposerAttachmentImage(attachment: attachment, maxPointSize: 900)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(mobileTheme.panel)
+                    .navigationTitle(attachment.name)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("关闭", systemImage: "xmark") { previewAttachment = nil }
+                        }
+                    }
+            }
+            .mobileSheetPreset(.large)
+        }
+        .quickLookPreview($previewFileURL)
+        .onChange(of: previewFileURL) { _, value in
+            if value == nil, let previewFileDirectory {
+                try? FileManager.default.removeItem(at: previewFileDirectory)
+                self.previewFileDirectory = nil
+            }
+        }
+        .alert("无法预览文件", isPresented: Binding(
+            get: { previewFileError != nil },
+            set: {
+                if !$0 {
+                    previewFileError = nil
+                }
+            }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(previewFileError ?? "未知错误")
+        }
+    }
+
+    private func imageItem(_ attachment: MessageAttachment) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Button {
+                previewAttachment = attachment
+            } label: {
+                ComposerAttachmentImage(attachment: attachment, maxPointSize: 96)
+                    .frame(width: 96, height: 96)
+                    .clipped()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(
+                format: AppLocalization.string("预览图片：%@", locale: locale),
+                locale: locale,
+                attachment.name
+            ))
+            .accessibilityIdentifier(imagePreviewIdentifier)
+
+            Button {
+                attachments.removeAll { $0.id == attachment.id }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(.black.opacity(0.75), in: .circle)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(
+                format: AppLocalization.string("移除 %@", locale: locale),
+                locale: locale,
+                attachment.name
+            ))
+            .accessibilityIdentifier(imageRemoveIdentifier)
+        }
+        .frame(width: 96, height: 96)
+        .background(Color.secondary.opacity(0.12))
+        .clipShape(.rect(cornerRadius: mobileTheme.corner(12)))
+    }
+
+    private func fileItem(_ attachment: MessageAttachment) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "doc")
+            Button(attachment.name) { previewFile(attachment) }
+                .lineLimit(1)
+                .accessibilityIdentifier(filePreviewIdentifier)
+            Button {
+                attachments.removeAll { $0.id == attachment.id }
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(
+                format: AppLocalization.string("移除 %@", locale: locale),
+                locale: locale,
+                attachment.name
+            ))
+        }
+        .font(.caption)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.secondary.opacity(0.12), in: .capsule)
+    }
+
+    private func previewFile(_ attachment: MessageAttachment) {
+        guard let bytes = Data(base64Encoded: attachment.data), !bytes.isEmpty else {
+            previewFileError = "文件内容无法读取"
+            return
+        }
+        do {
+            let directory = FileManager.default.temporaryDirectory
+                .appending(path: "xopc-draft-preview-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            let name = URL(fileURLWithPath: attachment.name).lastPathComponent
+            let fileURL = directory.appending(path: name.isEmpty ? "attachment" : name)
+            do {
+                try bytes.write(to: fileURL, options: .atomic)
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                throw error
+            }
+            previewFileDirectory = directory
+            previewFileURL = fileURL
+        } catch {
+            previewFileError = error.localizedDescription
+        }
     }
 }
 

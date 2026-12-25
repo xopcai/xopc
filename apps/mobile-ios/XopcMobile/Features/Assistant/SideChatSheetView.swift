@@ -467,87 +467,57 @@ private extension SideChatSheetView {
         let attachments = draftAttachmentsBinding.wrappedValue
         let hasPayload = !draftTextBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
         let expanded = isComposerFocused || hasPayload
-        let layout = expanded
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 4))
+        let canAttach = attachments.count < AttachmentPolicy.maximumCount && !importingPhotos
 
         return VStack(alignment: .leading, spacing: 8) {
             if !attachments.isEmpty {
-                draftAttachmentStrip(attachments)
+                ComposerAttachmentStrip(
+                    attachments: draftAttachmentsBinding,
+                    imagePreviewIdentifier: "side-chat-attachment-preview",
+                    imageRemoveIdentifier: "side-chat-attachment-remove",
+                    filePreviewIdentifier: "side-chat-file-preview"
+                )
             }
             if importingPhotos {
                 ProgressView()
                     .controlSize(.small)
                     .padding(.horizontal, 4)
             }
-            layout {
-                if !expanded {
-                    attachButton(canAttach: attachments.count < AttachmentPolicy.maximumCount && !importingPhotos)
-                }
-                TextField(
-                    isZh ? "围绕主任务追问…" : "Ask a side question…",
-                    text: draftTextBinding,
-                    axis: .vertical
-                )
-                .focused($isComposerFocused)
-                .foregroundStyle(.primary)
-                .lineLimit(1 ... 5)
-                .submitLabel(.send)
-                .onSubmit {
-                    if hasPayload {
+            ChatComposerShell(
+                expanded: expanded,
+                leading: { attachButton(canAttach: canAttach) },
+                input: {
+                    TextField(
+                        isZh ? "围绕主任务追问…" : "Ask a side question…",
+                        text: draftTextBinding,
+                        axis: .vertical
+                    )
+                    .focused($isComposerFocused)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1 ... 5)
+                    .submitLabel(.send)
+                    .onSubmit {
+                        if hasPayload {
+                            sendDraft()
+                        }
+                    }
+                    .padding(.horizontal, expanded ? 6 : 4)
+                    .accessibilityIdentifier("side-chat-composer-input")
+                },
+                trailing: {
+                    ComposerSendButton(
+                        enabled: hasPayload && !importingPhotos,
+                        accessibilityID: "side-chat-send"
+                    ) {
                         sendDraft()
                     }
                 }
-                .padding(.horizontal, expanded ? 6 : 4)
-                .frame(minHeight: 40)
-                .layoutPriority(1)
-                .accessibilityIdentifier("side-chat-composer-input")
-
-                if expanded {
-                    HStack(spacing: 4) {
-                        attachButton(canAttach: attachments.count < AttachmentPolicy.maximumCount && !importingPhotos)
-                        Spacer(minLength: 0)
-                        sendButton(hasPayload: hasPayload)
-                    }
-                } else {
-                    sendButton(hasPayload: hasPayload)
-                }
-            }
-            .foregroundStyle(mobileTheme.action)
-            .padding(.horizontal, 8)
-            .padding(.vertical, MobileDockLayout.composerVerticalPadding)
-            .frame(minHeight: MobileDockLayout.controlHeight)
-            .mobileDockControlSurface(mobileTheme, elevated: true)
+            )
         }
         .padding(.horizontal, MobileDockLayout.horizontalPadding)
         .padding(.top, MobileDockLayout.topPadding)
         .padding(.bottom, MobileDockLayout.keyboardSpacing)
         .mobileDockBackdrop(mobileTheme.canvas, extendsToBottomSafeArea: false)
-    }
-
-    private func draftAttachmentStrip(_ attachments: [MessageAttachment]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(attachments) { attachment in
-                    HStack(spacing: 6) {
-                        Image(systemName: attachment.type == "image" ? "photo" : "doc")
-                        Text(attachment.name)
-                            .lineLimit(1)
-                        Button {
-                            draftAttachmentsBinding.wrappedValue.removeAll { $0.id == attachment.id }
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(isZh ? "移除 \(attachment.name)" : "Remove \(attachment.name)")
-                    }
-                    .font(.caption)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(mobileTheme.panel, in: .capsule)
-                }
-            }
-        }
     }
 
     private func attachButton(canAttach: Bool) -> some View {
@@ -569,20 +539,6 @@ private extension SideChatSheetView {
         .disabled(!canAttach)
         .accessibilityLabel(isZh ? "添加附件" : "Add attachment")
         .accessibilityIdentifier("side-chat-attach")
-    }
-
-    private func sendButton(hasPayload: Bool) -> some View {
-        Button {
-            sendDraft()
-        } label: {
-            Image(systemName: "arrow.up.circle.fill")
-                .font(.title)
-                .foregroundStyle(hasPayload ? mobileTheme.action : mobileTheme.action.opacity(0.32))
-                .frame(width: 40, height: 44)
-        }
-        .disabled(!hasPayload || importingPhotos)
-        .accessibilityLabel(isZh ? "发送" : "Send")
-        .accessibilityIdentifier("side-chat-send")
     }
 
     private func sendDraft() {

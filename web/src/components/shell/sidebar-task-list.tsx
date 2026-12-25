@@ -36,6 +36,8 @@ import {
   SidebarPinnedSection,
   SidebarProjectSection,
 } from './sidebar-task-list/sidebar-sections';
+import { directoryName } from '@/features/projects/detail/project-detail-shared';
+import { useProjectCreateCodingAgent } from '@/features/projects/use-project-create-coding-agent';
 import { SidebarTaskListDialogs } from './sidebar-task-list/sidebar-task-list-dialogs';
 import {
   chatConversationIdFromPath,
@@ -559,21 +561,29 @@ function SidebarTaskListContent({
     }, onNavigate);
   }, [defaultAgentId, navigate, onNavigate]);
 
+  const createProjectCodingAgent = useProjectCreateCodingAgent({
+    open: createProjectOpen,
+    workspaceRoot: createProjectWorkspace,
+  });
+
   const submitCreateProject = useCallback(async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = createProjectName.trim();
     const workspaceRoot = createProjectWorkspace.trim();
-    if (!name || creatingProject) return;
+    const effectiveName = name || directoryName(workspaceRoot);
+    if (!effectiveName || creatingProject) return;
 
     setCreatingProject(true);
     setCreateProjectError(null);
     try {
       const project = await createProject({
-        name,
+        ...(name ? { name } : {}),
         ...(workspaceRoot ? { workspaceRoot } : {}),
+        ...(createProjectCodingAgent.effectiveAgentId ? { defaultAgentId: createProjectCodingAgent.effectiveAgentId } : {}),
       });
       setCreateProjectName('');
       setCreateProjectWorkspace('');
+      createProjectCodingAgent.resetSelectedAgentId();
       setCreateProjectOpen(false);
       refreshSidebar();
       window.dispatchEvent(new CustomEvent('project-updated', { detail: { id: project.id } }));
@@ -582,7 +592,7 @@ function SidebarTaskListContent({
     } finally {
       setCreatingProject(false);
     }
-  }, [createProjectName, createProjectWorkspace, creatingProject, refreshSidebar]);
+  }, [createProjectCodingAgent, createProjectName, createProjectWorkspace, creatingProject, refreshSidebar]);
 
   const recentLoadError = recentError ? (
     <div role="alert" className="space-y-2 p-2 text-xs text-fg-muted">
@@ -1001,6 +1011,7 @@ function SidebarTaskListContent({
             }}
             onCreateProjectNameChange={setCreateProjectName}
             onSubmitCreateProject={(event) => void submitCreateProject(event)}
+            createProjectCodingAgent={createProjectCodingAgent}
             workspacePicker={workspacePicker}
             renameTarget={renameTarget}
             onCloseRenameTarget={() => setRenameTarget(null)}

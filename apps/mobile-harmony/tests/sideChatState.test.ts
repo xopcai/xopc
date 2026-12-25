@@ -139,10 +139,11 @@ describe('HarmonyOS sideChatState helpers', () => {
     expect(formatQuoteForMainChat('answer', 'existing')).toBe('existing\n\n> answer\n\n');
   });
 
-  it('presents SideChat sheets only from the active chat owner and aligns SideChat composer with main chat', () => {
+  it('presents SideChat sheets only from the active chat owner and shares composer and bubble components with main chat', () => {
     const viewDir = join(__dirname, '../entry/src/main/ets/view');
     const chatView = readFileSync(join(viewDir, 'ChatView.ets'), 'utf8');
     const sideChatSheet = readFileSync(join(viewDir, 'SideChatSheet.ets'), 'utf8');
+    const composerShared = readFileSync(join(viewDir, 'ChatComposerShared.ets'), 'utf8');
 
     // Prevent multiple mounted XopcChatView instances (e.g. Ada + Conversations tabs) from opening duplicate sheets.
     expect(chatView).not.toContain('.bindSheet($$this.sideChats.sheetOpen');
@@ -152,18 +153,27 @@ describe('HarmonyOS sideChatState helpers', () => {
     expect(chatView).toContain('.bindSheet(this.sideChatQuotaVisible, this.sideChatQuotaSheetBuilder');
     expect(chatView).toContain('if (_rev < 0 || !this.activePage || !this.canOpenSideChat) return false;');
 
-    // Match the floating pill composer shell and message/live-status rendering used by the main chat.
-    expect(sideChatSheet).toContain(".id('side-chat-composer-shell')");
-    expect(sideChatSheet).toContain('borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER))');
-    expect(sideChatSheet).toContain('minHeight: !this.expandedComposer ? ROOT_DOCK_CONTROL_HEIGHT_VP : 0');
-    expect(sideChatSheet).toContain('backgroundColor(Color.Transparent)');
-    expect(sideChatSheet).toContain('backgroundColor(this.colors.chat.action)');
-    expect(sideChatSheet).toContain('.layoutWeight(1).width(\'100%\').align(Alignment.Top).scrollBar(BarState.Off)');
+    // Both main chat and side chat share XopcChatComposerShell, XopcChatDraftAttachmentStrip, and XopcChatComposerSendButton.
+    for (const source of [chatView, sideChatSheet]) {
+      expect(source).toContain('XopcChatComposerShell({');
+      expect(source).toContain('XopcChatDraftAttachmentStrip({');
+      expect(source).toContain('XopcChatComposerSendButton({');
+      expect(source).toContain('chatHasAssistantCardContent(');
+      expect(source).toContain('chatAssistantBubbleWidth(');
+    }
+    expect(sideChatSheet).toContain("shellId: 'side-chat-composer-shell'");
+    expect(sideChatSheet).toContain('chatStandardUserBubbleWidth(row)');
     expect(sideChatSheet).toContain('XopcChatStepsView({');
-    expect(sideChatSheet).toContain('this.userBubbleWidth(row)');
-    expect(sideChatSheet).toContain('this.assistantBubbleWidth(row)');
+    expect(sideChatSheet).toContain('XopcChatMessageContent({');
+    expect(sideChatSheet).toContain('XopcClarificationCard({');
+    expect(sideChatSheet).toContain(".layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)");
     expect(sideChatSheet).toContain('borderRadius(this.colors.corner(20))');
     expect(sideChatSheet).toContain('borderRadius(this.colors.corner(18))');
+
+    // Shared composer primitives preserve the calm pill shell and circular send button.
+    expect(composerShared).toContain('borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER))');
+    expect(composerShared).toContain('minHeight: this.enforceCompactMinHeight && !this.expanded ? ROOT_DOCK_CONTROL_HEIGHT_VP : 0');
+    expect(composerShared).toContain('backgroundColor(this.colors.chat.action)');
   });
 
   it('merges multi-tool assistant steps and drops empty/tool-only bubbles from side chat history', () => {

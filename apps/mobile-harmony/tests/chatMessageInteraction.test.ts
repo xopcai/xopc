@@ -99,19 +99,21 @@ describe('chat message interactions', () => {
     expect(fill).toContain('this.editor.stopEditing();');
     expect(fill).toContain('this.getUIContext().getFocusController().clearFocus();');
     expect(fill).toContain('this.focusComposerOnMount = true; this.focusMountedComposer();');
-    const composer = chat.slice(chat.indexOf(".id('chat-composer')"), chat.indexOf(".id('chat-composer-shell')"));
+    const composer = chat.slice(chat.indexOf('  composerInputSlot()'), chat.indexOf('  skeleton()'));
+    expect(composer).toContain(".id('chat-composer')");
     expect(composer).toContain('.enableKeyboardOnFocus(true)');
   });
 
   it('renders the latest-message editing banner inside the opaque composer shell', () => {
-    const shellStart = chat.indexOf(".id('chat-editing-banner')");
-    const shellEnd = chat.indexOf(".id('chat-composer-shell')");
-    const composerStart = chat.indexOf(".id('chat-composer')");
+    const headerStart = chat.indexOf('  composerShellHeader()');
+    const headerEnd = chat.indexOf('  composerInputSlot()', headerStart);
+    const header = chat.slice(headerStart, headerEnd);
     const collarEnd = chat.indexOf(".id('chat-context-collar')");
+    const shellStart = chat.indexOf("shellId: 'chat-composer-shell'");
     expect(shellStart).toBeGreaterThan(collarEnd);
-    expect(shellStart).toBeLessThan(composerStart);
-    expect(composerStart).toBeLessThan(shellEnd);
-    const banner = chat.slice(chat.indexOf('if (this.editingTurnId)', collarEnd), chat.indexOf('if (this.attachments.length)', collarEnd));
+    expect(chat).toContain('header: () => { this.composerShellHeader(); }');
+    const banner = header.slice(header.indexOf('if (this.editingTurnId)'), header.indexOf('if (this.attachments.length)'));
+    expect(banner).toContain(".id('chat-editing-banner')");
     expect(banner).toContain("$r('app.string.chat_editing_latest')");
     expect(banner).toContain(".id('chat-edit-cancel')");
     expect(banner).toContain('this.cancelEditing()');

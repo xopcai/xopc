@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const chat = readFileSync(new URL('../entry/src/main/ets/view/ChatView.ets', import.meta.url), 'utf8');
+const composerShared = readFileSync(new URL('../entry/src/main/ets/view/ChatComposerShared.ets', import.meta.url), 'utf8');
 const detailSheet = readFileSync(new URL('../entry/src/main/ets/view/ChatMessageDetailSheet.ets', import.meta.url), 'utf8');
 const content = readFileSync(new URL('../entry/src/main/ets/view/ChatMessageContent.ets', import.meta.url), 'utf8');
 const markdown = readFileSync(new URL('../entry/src/main/ets/view/MarkdownView.ets', import.meta.url), 'utf8');
@@ -119,26 +120,34 @@ describe('chat message layout parity', () => {
   });
 
   it('stages attachments as compact WebUI-style chips inside the composer shell', () => {
-    const attachmentStart = chat.indexOf("if (this.attachments.length)", chat.indexOf("if (this.palette.range"));
-    const shellEnd = chat.indexOf(".id('chat-composer-shell')", attachmentStart);
-    const composer = chat.slice(attachmentStart, shellEnd);
+    const headerStart = chat.indexOf('  composerShellHeader()');
+    const headerEnd = chat.indexOf('  composerInputSlot()', headerStart);
+    const header = chat.slice(headerStart, headerEnd);
+    const stripStart = composerShared.indexOf('export struct XopcChatDraftAttachmentStrip');
+    const stripEnd = composerShared.indexOf('export struct XopcChatComposerShell', stripStart);
+    const strip = composerShared.slice(stripStart, stripEnd);
 
-    expect(composer).toContain(".id('chat-composer-attachments')");
-    expect(composer).toContain('scrollable(ScrollDirection.Horizontal)');
-    expect(composer).toContain('compact: true, embedded: true, compactThumbnail: true');
-    expect(composer).toContain('compactAvailable: true, compactDisclosure: false');
-    expect(composer).toContain('compactThumbnailWidth: 96, compactThumbnailHeight: 96, compactThumbnailContain: false');
-    expect(composer).toContain('compactAvailable: true, compactDisclosure: false, compactMetadata: false');
-    expect(composer).not.toContain(".id('chat-composer-attachment-edit-' + index.toString())");
-    expect(composer).toContain(".id('chat-composer-attachment-remove-' + index.toString())");
-    expect(composer).toContain(".id('chat-composer-attachment-' + index.toString()).width(96).height(96)");
-    expect(composer).toContain(".margin({ top: 4, right: 4 }).backgroundColor(Color.Black)");
-    expect(composer).toContain(".responseRegion({ x: -8, y: -8, width: 44, height: 44 })");
-    expect(composer).toContain(".width('100%').height(this.attachments.some((file: XopcChatAttachment): boolean => file.mimeType.startsWith('image/')) ? 114 : 74)");
-    expect(composer).toContain('.align(Alignment.TopStart)');
-    expect(attachmentStart).toBeGreaterThan(0);
-    expect(shellEnd).toBeGreaterThan(attachmentStart);
-    expect(chat.slice(0, attachmentStart)).not.toContain(".id('chat-composer-attachments')");
+    expect(header).toContain('XopcChatDraftAttachmentStrip({');
+    expect(header).toContain("idPrefix: 'chat-composer'");
+    expect(chat).toContain('header: () => { this.composerShellHeader(); }');
+    expect(strip).toContain(".id(this.idPrefix + '-attachments')");
+    expect(strip).toContain('scrollable(ScrollDirection.Horizontal)');
+    expect(strip).toContain('compact: true,');
+    expect(strip).toContain('embedded: true,');
+    expect(strip).toContain('compactThumbnail: true,');
+    expect(strip).toContain('compactAvailable: true,');
+    expect(strip).toContain('compactDisclosure: false,');
+    expect(strip).toContain('compactThumbnailWidth: 96,');
+    expect(strip).toContain('compactThumbnailHeight: 96,');
+    expect(strip).toContain('compactThumbnailContain: false,');
+    expect(strip).toContain('compactMetadata: false,');
+    expect(strip).not.toContain("-attachment-edit-");
+    expect(strip).toContain(".id(this.idPrefix + '-attachment-remove-' + index.toString())");
+    expect(strip).toContain(".id(this.idPrefix + '-attachment-' + index.toString()).width(96).height(96)");
+    expect(strip).toContain('.margin({ top: 4, right: 4 }).backgroundColor(Color.Black)');
+    expect(strip).toContain('.responseRegion({ x: -8, y: -8, width: 44, height: 44 })');
+    expect(strip).toContain(".width('100%').height(this.attachments.some((file: XopcChatAttachment): boolean => file.mimeType.startsWith('image/')) ? 114 : 74)");
+    expect(strip).toContain('.align(Alignment.TopStart)');
   });
 
   it('limits historical messages while keeping the latest visible message expanded', () => {
