@@ -397,6 +397,7 @@ export class GatewayProactiveAutomationCoordinator {
         config,
         agentId: resolveDefaultAgentId(),
         trigger: 'scheduled',
+        mode: jobType === 'weekly_knowledge' ? 'reorg' : 'daily',
       }).then((dream) => {
         this.deps.emit('memory.dreaming.completed', dream);
       }).catch((err) => {

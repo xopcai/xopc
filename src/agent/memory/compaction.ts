@@ -23,6 +23,7 @@ import {
 } from '../../session/compaction-types.js';
 import type { TranscriptSourceEntry } from '../../storage/sqlite/transcript-repository.js';
 import { buildBrowserFactLedgerFromMessages } from '../../browser/host-facts.js';
+import { MEMORY_SIDECAR_CUSTOM_TYPE } from '../../memory-store/sidecar-cache.js';
 import { createLogger } from '../../utils/logger.js';
 import { readAgentMessageContent } from './agent-message-access.js';
 import { estimateMessagesTokens, estimateTextTokens } from './context-budget.js';
@@ -44,6 +45,12 @@ interface CompactionSourcePlan {
   sourceThroughSeq: number;
 }
 
+function isMemorySidecarEntry(row: unknown): boolean {
+  if (!row || typeof row !== 'object') return false;
+  const customType = (row as { customType?: unknown }).customType;
+  return customType === MEMORY_SIDECAR_CUSTOM_TYPE;
+}
+
 function isModelSource(entry: TranscriptSourceEntry): boolean {
   const row = entry.row;
   return !isTranscriptCompactionEntry(row)
@@ -52,7 +59,8 @@ function isModelSource(entry: TranscriptSourceEntry): boolean {
     && !isTranscriptSummaryMessageEntry(row)
     && !isTranscriptLabelEntry(row)
     && !isTranscriptMetadataEntry(row)
-    && !isRuntimeOnlyTranscriptMessage(row);
+    && !isRuntimeOnlyTranscriptMessage(row)
+    && !isMemorySidecarEntry(row);
 }
 
 function isTurnStart(entry: TranscriptSourceEntry): boolean {

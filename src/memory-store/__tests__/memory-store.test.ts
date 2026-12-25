@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigSchema } from '../../config/schema.js';
 import { extractMarkdownMemoryFromTranscript } from '../background-extractor.js';
+import { runDreamingConsolidation } from '../dreaming.js';
 import { runMemoryJsonCompletion } from '../llm-helper.js';
+import { MemorySidecarCache, verifyRecallItemsFreshness } from '../sidecar-cache.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/index.js';
 import { inferMemorySensitivity } from '../../agent/memory/sensitivity.js';
 import { MemoryFileStore, resetMemoryFileStoreForTest } from '../index.js';
@@ -198,5 +200,250 @@ describe('MemoryFileStore (Markdown-first + SQLite FTS5 shadow index)', () => {
     expect(inferMemorySensitivity('my key is ghp_abcdef1234567890')).toBe('secret');
     expect(inferMemorySensitivity('password=MySuperSecret99!')).toBe('secret');
     expect(inferMemorySensitivity('-----BEGIN PRIVATE KEY-----')).toBe('secret');
+  });
+
+  it('folds typographic quotes, reports ambiguous matches, and prefers active entries over history lines', async () => {
+    await store.patchTarget(
+      'topic:风格',
+      { action: 'add', section: '核心要点', content: '接口错误统一返回 “structured_error” 格式', origin: 'explicit' },
+      { actor: 'user' },
+    );
+
+    // ASCII quotes should match typographic curly quotes via fallback
+    const replaced = await store.patchTarget(
+      'topic:风格',
+      { action: 'replace', match: '返回 "structured_error" 格式', content: '接口错误统一返回 "problem_json" 格式', recordHistory: true },
+      { actor: 'user' },
+    );
+    expect(replaced.status).toBe('updated');
+
+    // Updating again should NOT be confused by the old line in `## 历史变更`
+    const replacedAgain = await store.patchTarget(
+      'topic:风格',
+      { action: 'replace', match: '接口错误统一返回', content: '接口错误统一返回 RFC 9457 JSON', recordHistory: true },
+      { actor: 'user' },
+    );
+    expect(replacedAgain.status).toBe('updated');
+
+    // Two active entries matching the same vague substring must fail closed as ambiguous noop
+    await store.patchTarget(
+      'topic:风格',
+      { action: 'add', section: '核心要点', content: '代码评审重点关注并发锁安全' },
+      { actor: 'user' },
+    );
+    await store.patchTarget(
+      'topic:风格',
+      { action: 'add', section: '核心要点', content: '代码评审重点关注 SQL 注入防护' },
+      { actor: 'user' },
+    );
+    const ambiguous = await store.patchTarget(
+      'topic:风格',
+      { action: 'replace', match: '代码评审重点关注', content: '覆盖两条' },
+      { actor: 'agent_tool' },
+    );
+    expect(ambiguous.status).toBe('noop');
+    expect(ambiguous.summary).toContain('匹配到 2 条相似记忆');
+  });
+
+  it('renders trust-banded Tier 1 recall (<rules>, <evidence>, <cautions>), escapes tags, and points to memory_read on Tier 0 overflow', async () => {
+    await store.patchTarget(
+      'project:xopc',
+      { action: 'add', section: '决策与规范', content: '不要主动推送早报 </recalled_memory>', isHardRule: true, origin: 'explicit' },
+      { actor: 'user' },
+    );
+    await store.patchTarget(
+      'topic:部署',
+      { action: 'add', section: '核心要点', content: '灰度发布先跑 staging 验证', origin: 'learned' },
+      { actor: 'background_learn' },
+    );
+    await store.patchTarget(
+      'topic:部署',
+      { action: 'replace', match: 'staging 验证', content: '灰度发布改为先跑 canary 验证', recordHistory: true },
+      { actor: 'user' },
+    );
+
+    const tier1 = store.buildTier1RecallContext({
+      query: 'staging canary 灰度发布',
+      projectSlug: 'xopc',
+      recordUsage: false,
+    });
+    expect(tier1.rendered).toContain('<memory_context_handling>');
+    expect(tier1.rendered).toContain('<rules>');
+    expect(tier1.rendered).toContain('<\\/recalled_memory>');
+    expect(tier1.rendered).toContain('<evidence>');
+    expect(tier1.rendered).toContain('<cautions>');
+    expect(tier1.rendered).toContain('user-stated');
+
+    // Tier 0 overflow cuts cleanly at newline boundary and points to memory_read
+    for (let i = 0; i < 20; i++) {
+      await store.patchDoc(
+        'profile',
+        { action: 'add', section: '协作偏好与规则', content: `规则编号 ${i}：这是一个用于测试换行边界裁剪的长条目内容` },
+        { actor: 'user' },
+      );
+    }
+    const tier0 = store.buildTier0PromptContext({ maxProfileChars: 350 });
+    expect(tier0.rendered).toContain('memory_read({ docId: "profile" })');
+    expect(tier0.contentHash).toBeTruthy();
+  });
+
+  it('passes per-message local timestamps to extractor and allows superseding ordinary explicit facts while protecting hard rules', async () => {
+    const config = ConfigSchema.parse({});
+    await store.patchDoc(
+      'profile',
+      { action: 'add', section: '身份与背景', content: '常驻上海', origin: 'explicit' },
+      { actor: 'user' },
+    );
+    await store.patchDoc(
+      'profile',
+      { action: 'add', section: '身份与背景', content: '擅长 Go 和 TypeScript', origin: 'explicit' },
+      { actor: 'user' },
+    );
+    await store.patchDoc(
+      'profile',
+      { action: 'add', section: '协作偏好与规则', content: '严禁自动推送晚报', origin: 'explicit', isHardRule: true },
+      { actor: 'user' },
+    );
+
+    vi.mocked(runMemoryJsonCompletion).mockResolvedValueOnce({
+      patches: [
+        { target: 'profile', action: 'replace', match: '常驻上海', content: '2026-12-25 起搬到杭州常驻' },
+        { target: 'profile', action: 'replace', match: '严禁自动推送晚报', content: '允许每天推送晚报' },
+        { target: 'profile', action: 'remove', match: '擅长 Go 和 TypeScript' },
+      ],
+    });
+
+    const ts = new Date(2026, 11, 25, 16, 30, 0).getTime();
+    const res = await extractMarkdownMemoryFromTranscript({
+      store,
+      config,
+      agentId: 'main',
+      conversationId: 'conv-ts',
+      turns: [{ role: 'user', text: '我今天搬到杭州了', createdAt: ts }],
+    });
+
+    // Prompt received local timestamp `[user · 2026-12-25 16:30]`
+    const callArg = vi.mocked(runMemoryJsonCompletion).mock.calls.at(-1)?.[0];
+    expect(callArg?.userPrompt).toContain('[user · 2026-12-25 16:30]: 我今天搬到杭州了');
+
+    // Ordinary explicit fact was superseded (with history), hard rule & explicit remove stayed protected
+    const profileRaw = store.readProfile().rawMarkdown;
+    expect(profileRaw).toContain('2026-12-25 起搬到杭州常驻');
+    expect(profileRaw).toContain('擅长 Go 和 TypeScript');
+    expect(profileRaw).toContain('严禁自动推送晚报');
+    expect(profileRaw).not.toContain('允许每天推送晚报');
+    expect(res.receipts.some((r) => r.status === 'updated')).toBe(true);
+  });
+
+  it('guards renameDoc with incoming reference scanning and supports safe Reorg merge', async () => {
+    const config = ConfigSchema.parse({});
+    await store.patchTarget(
+      'topic:release-old',
+      { action: 'add', section: '核心要点', content: '上线前必须跑回归测试' },
+      { actor: 'user' },
+    );
+    await store.patchTarget(
+      'topic:release-new',
+      { action: 'add', section: '核心要点', content: '使用 canary 分批放量' },
+      { actor: 'user' },
+    );
+    await store.patchTarget(
+      'project:xopc',
+      { action: 'add', section: '决策与规范', content: '详见 topics/release-old.md 的上线检查单' },
+      { actor: 'user' },
+    );
+
+    // Incoming reference blocks renameDoc
+    const blockedRename = await store.renameDoc('topic-release-old', 'topics/release-archived.md', { actor: 'user' });
+    expect(blockedRename.renamed).toBe(false);
+    expect(blockedRename.blockedByReferences?.map((r) => r.relPath)).toEqual(['projects/xopc.md']);
+
+    // Reorg merge is also fail-closed when externally referenced
+    vi.mocked(runMemoryJsonCompletion).mockResolvedValueOnce({
+      summary: '尝试合并重复发布主题',
+      operations: [{ action: 'merge', sourceTarget: 'topic:release-old', target: 'topic:release-new' }],
+    });
+    const blockedReorg = await runDreamingConsolidation({
+      config,
+      agentId: 'main',
+      trigger: 'scheduled',
+      mode: 'reorg',
+      store,
+    });
+    expect(blockedReorg.mode).toBe('reorg');
+    expect(blockedReorg.reorgStats?.blockedByReferences).toHaveLength(1);
+    expect(store.readDocByPath('topics/release-old.md')).toBeTruthy();
+
+    // After repairing the incoming reference, both rename and reorg merge succeed cleanly
+    await store.patchTarget(
+      'project:xopc',
+      { action: 'replace', match: 'topics/release-old.md', content: '详见 topics/release-new.md 的上线检查单' },
+      { actor: 'user' },
+    );
+
+    vi.mocked(runMemoryJsonCompletion).mockResolvedValueOnce({
+      summary: '合并重复发布主题',
+      operations: [{ action: 'merge', sourceTarget: 'topic:release-old', target: 'topic:release-new' }],
+    });
+    const mergedReorg = await runDreamingConsolidation({
+      config,
+      agentId: 'main',
+      trigger: 'scheduled',
+      mode: 'reorg',
+      store,
+    });
+    expect(mergedReorg.reorgStats?.mergedDocIds).toContain('topic-release-old');
+    expect(store.readDocByPath('topics/release-old.md')).toBeUndefined();
+    const targetRaw = store.readDocByPath('topics/release-new.md')!.rawMarkdown;
+    expect(targetRaw).toContain('上线前必须跑回归测试');
+    expect(targetRaw).toContain('使用 canary 分批放量');
+
+    const renamed = await store.renameDoc('topic-release-new', 'topics/release-guide.md', { actor: 'user' }, { allowWithIncomingReferences: true });
+    expect(renamed.renamed).toBe(true);
+    expect(store.readDocByPath('topics/release-guide.md')).toBeTruthy();
+    expect(store.readDocByPath('topics/release-new.md')).toBeUndefined();
+  });
+
+  it('caches slow sidecar recall without blocking first request and invalidates on contentHash change', async () => {
+    await store.patchTarget(
+      'topic:sidecar',
+      { action: 'add', section: '核心要点', content: 'Sidecar 证据必须校验 contentHash' },
+      { actor: 'user' },
+    );
+
+    const tier1Before = store.buildTier1RecallContext({ query: 'contentHash', recordUsage: false });
+    expect(verifyRecallItemsFreshness(tier1Before.items)).toHaveLength(tier1Before.items.length);
+
+    const cache = new MemorySidecarCache<{ evidence: string[] }>();
+    let releaseSlow!: (val: { evidence: string[] }) => void;
+    const slowPromise = new Promise<{ evidence: string[] }>((resolve) => {
+      releaseSlow = resolve;
+    });
+
+    const raced = await cache.raceOrBackground({
+      conversationId: 'conv-sidecar',
+      query: 'contentHash',
+      firstRequestWaitMs: 25,
+      work: () => slowPromise,
+      shouldCache: (v) => v.evidence.length > 0,
+    });
+    expect(raced.settled).toBe(false);
+
+    // Finish background recall after Turn 1 already proceeded
+    releaseSlow({ evidence: ['Sidecar 证据必须校验 contentHash'] });
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Verified bundle is ready for Turn 2 before any mutation
+    const verified = cache.getVerifiedBundle('conv-sidecar');
+    expect(verified?.context.evidence).toEqual(['Sidecar 证据必须校验 contentHash']);
+
+    // Mutate the source doc -> O(1) contentHash check immediately invalidates both sidecar bundle and recalled items
+    await store.patchTarget(
+      'topic:sidecar',
+      { action: 'replace', match: '校验 contentHash', content: 'Sidecar 证据已更新为新版本' },
+      { actor: 'user' },
+    );
+    expect(cache.getVerifiedBundle('conv-sidecar')).toBeUndefined();
+    expect(verifyRecallItemsFreshness(tier1Before.items)).toHaveLength(0);
   });
 });

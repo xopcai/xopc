@@ -192,6 +192,7 @@ export interface Tier0ContextSnapshot {
   profileChars: number;
   indexLines: number;
   docIds: string[];
+  contentHash?: string;
 }
 
 export interface Tier1RecallItem {
@@ -203,6 +204,9 @@ export interface Tier1RecallItem {
   relPath: string;
   sectionTitle: string;
   entryDate?: string;
+  pinned?: boolean;
+  isHardRule?: boolean;
+  contentHash?: string;
   origin: MemoryEntryOrigin;
   sourceRef?: string;
   text: string;

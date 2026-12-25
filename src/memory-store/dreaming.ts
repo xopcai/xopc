@@ -7,15 +7,24 @@ import { createLogger } from '../utils/logger.js';
 import { getMemoryFileStore, type MemoryFileStore } from './file-store.js';
 import { setMemoryStoreMeta } from './index-store.js';
 import { runMemoryJsonCompletion } from './llm-helper.js';
-import { PROFILE_CHAR_BUDGET, todayIsoDate } from './markdown-parser.js';
+import { HISTORY_SECTION_TITLE, PROFILE_CHAR_BUDGET, todayIsoDate } from './markdown-parser.js';
 import type { MemoryReceipt } from './types.js';
 
 const log = createLogger('MemoryStore:Dreaming');
 
+export type DreamingMode = 'daily' | 'reorg';
+
+export interface DreamingReorgStats {
+  oversizedDocIds: string[];
+  mergedDocIds: string[];
+  blockedByReferences: Array<{ docId: string; relPath: string; referringRelPaths: string[] }>;
+}
+
 interface DreamingOp {
   target: string;
+  sourceTarget?: string;
   section?: string;
-  action: 'add' | 'replace' | 'remove';
+  action: 'add' | 'replace' | 'remove' | 'merge';
   content?: string;
   match?: string;
   isHardRule?: boolean;
@@ -32,6 +41,7 @@ interface DreamingPayload {
 export interface DreamingConsolidationResult {
   batchId: string;
   trigger: 'scheduled' | 'manual';
+  mode: DreamingMode;
   usedLlm: boolean;
   deduplicatedCount: number;
   archivedTodoCount: number;
@@ -39,11 +49,31 @@ export interface DreamingConsolidationResult {
   revisedDocs: string[];
   summary: string;
   receipts: MemoryReceipt[];
+  reorgStats?: DreamingReorgStats;
 }
+
+const OVERSIZED_DOC_CHARS = 4_000;
+const OVERSIZED_DOC_ENTRIES = 40;
 
 const DREAMING_SYSTEM_PROMPT = `You are xopc's Memory Consolidation ("Dreaming 2.0") maintainer.
 Your job is to keep ~/.xopc/memory/ clean, concise, non-redundant, and up-to-date.
-Return STRICT JSON only. Never delete core user preferences unless clearly superseded by a newer explicit fact. Never invent facts.`;
+Return STRICT JSON only. Follow these guardrails:
+- Prefer no-op (empty operations) when memory is already stable and clean; avoid churn.
+- Never invent facts or derive new reflections solely from old reflection entries.
+- Absence is not contradiction: never delete a fact merely because recent journals did not mention it.
+- Never overwrite or remove hard rules / explicit negative boundaries ("不要…", "别推送…") based on older engagement; only newer explicit user reversal or expiry can clear them.
+- Resolve any stray relative dates ("昨天", "上周", "tomorrow", etc.) to absolute YYYY-MM-DD dates when consolidating (keep relative words only in recurring rules).
+- Daily mode is conservative with directory topology: do NOT merge or reorganize top-level topic files unless clearly duplicated.`;
+
+const REORG_SYSTEM_PROMPT = `You are xopc's Weekly Memory Reorganization ("Reorg") maintainer.
+Your job is purely structural hygiene across the full ~/.xopc/memory/ inventory:
+- Merge obvious duplicate topic documents via action="merge" (specifying sourceTarget -> target).
+- Tighten oversized documents or deduplicate entries across files without losing unique facts.
+- Refresh stale or missing one-line docSummaries for INDEX.md so every file has an accurate pointer.
+Return STRICT JSON only. Strict guardrails:
+- NEVER infer or invent new user facts from existing memory files.
+- NEVER overwrite or remove hard rules / pinned entries.
+- Prefer no-op (empty operations) when the directory topology and summaries are already healthy.`;
 
 let activeDreamingRun: Promise<DreamingConsolidationResult> | null = null;
 
@@ -72,6 +102,7 @@ export async function runDreamingConsolidation(input: {
   config: Config | undefined;
   agentId: string;
   trigger: 'scheduled' | 'manual';
+  mode?: DreamingMode;
   store?: MemoryFileStore;
   modelOverride?: Model<Api>;
 }): Promise<DreamingConsolidationResult> {
@@ -94,18 +125,25 @@ async function runDreamingConsolidationInner(input: {
   config: Config | undefined;
   agentId: string;
   trigger: 'scheduled' | 'manual';
+  mode?: DreamingMode;
   store?: MemoryFileStore;
   modelOverride?: Model<Api>;
 }): Promise<DreamingConsolidationResult> {
+  const mode: DreamingMode = input.mode ?? 'daily';
   const store = input.store ?? getMemoryFileStore();
   store.ensureInitialized();
-  const batchId = `dream-${randomUUID().slice(0, 8)}`;
+  const batchId = `${mode === 'reorg' ? 'reorg' : 'dream'}-${randomUUID().slice(0, 8)}`;
   const now = Date.now();
   const thirtyDaysAgo = todayIsoDate(now - 30 * 86_400_000);
   const receipts: MemoryReceipt[] = [];
   const revisedDocSet = new Set<string>();
   let deduplicatedCount = 0;
   let archivedTodoCount = 0;
+  const reorgStats: DreamingReorgStats = {
+    oversizedDocIds: [],
+    mergedDocIds: [],
+    blockedByReferences: [],
+  };
 
   // Phase 1: Deterministic hygiene across all active docs
   const activeDocs = store.listDocs({ includeArchive: false });
@@ -182,25 +220,71 @@ async function runDreamingConsolidationInner(input: {
   let llmAppliedCount = 0;
   let llmSummary = '';
 
+  const activeDocsAfterHygiene = store.listDocs({ includeArchive: false });
+  const oversizedDocs = activeDocsAfterHygiene.filter(
+    (d) => d.kind !== 'journal' && (d.charCount > OVERSIZED_DOC_CHARS || d.entryCount > OVERSIZED_DOC_ENTRIES),
+  );
+  reorgStats.oversizedDocIds = oversizedDocs.map((d) => d.docId);
+
   const profile = store.readProfile();
   const index = store.readIndex();
-  const latestJournalMeta = activeDocs
+  const latestJournalMeta = activeDocsAfterHygiene
     .filter((d) => d.kind === 'journal')
     .sort((a, b) => b.relPath.localeCompare(a.relPath))[0];
   const latestJournal = latestJournalMeta ? store.readDoc(latestJournalMeta.docId) : undefined;
-  const projectSamples = activeDocs
-    .filter((d) => d.kind === 'project' || d.kind === 'topic')
-    .slice(0, 6)
+  const topicAndProjectDocs = activeDocsAfterHygiene.filter((d) => d.kind === 'project' || d.kind === 'topic');
+  const sampleLimit = mode === 'reorg' ? 12 : 6;
+  const projectSamples = topicAndProjectDocs
+    .slice(0, sampleLimit)
     .map((d) => {
       const full = store.readDoc(d.docId);
-      return full ? `### ${full.frontmatter.title} (id=${full.docId}, path=${full.relPath})\n${full.rawMarkdown.slice(0, 1_400)}` : '';
+      return full ? `### ${full.frontmatter.title} (id=${full.docId}, path=${full.relPath}, chars=${d.charCount}, entries=${d.entryCount})\n${full.rawMarkdown.slice(0, 1_400)}` : '';
     })
     .filter(Boolean)
     .join('\n\n');
 
+  const fullInventoryLines = activeDocsAfterHygiene
+    .map((d) => {
+      const flag = oversizedDocs.some((o) => o.docId === d.docId) ? ' [OVERSIZED]' : '';
+      return `- ${d.docId} (${d.relPath}, kind=${d.kind}, entries=${d.entryCount}, chars=${d.charCount})${flag}: ${d.summary || '(no summary)'}`;
+    })
+    .join('\n');
+
   const hasSubstantiveContent = profile.entries.length > 0 || (latestJournal?.entries.length ?? 0) > 0 || projectSamples.length > 0;
   if (hasSubstantiveContent) {
-    const userPrompt = `Today: ${todayIsoDate(now)}
+    const userPrompt = mode === 'reorg'
+      ? `Today: ${todayIsoDate(now)}
+Mode: Weekly Structural Reorganization (Reorg)
+Full Active Memory Inventory (${activeDocsAfterHygiene.length} docs):
+${fullInventoryLines}
+
+Oversized docs needing tightening/summary review: ${reorgStats.oversizedDocIds.join(', ') || '(none)'}
+
+Sampled Project/Topic Notes:
+${projectSamples.slice(0, 8_000)}
+
+Perform conservative structural reorganization and return STRICT JSON:
+{
+  "summary": "1-sentence Chinese summary of structural changes (or note that structure is healthy)",
+  "docSummaries": { "<docId>": "1-line concrete refreshed summary for INDEX.md" },
+  "operations": [
+    {
+      "action": "merge | replace | remove",
+      "sourceTarget": "topic:<duplicate-slug> (required only for action=merge)",
+      "target": "profile | project:<slug> | topic:<slug>",
+      "section": "section heading",
+      "content": "concise tightened entry",
+      "match": "existing substring for replace/remove",
+      "recordHistory": true
+    }
+  ]
+}
+Rules:
+- Max 12 operations. Emit 0 operations if topology and summaries are already healthy.
+- Only use action="merge" for clearly duplicate topic files; never merge PROFILE.md or distinct projects.
+- Preserve all unique durable facts; never invent new facts from old notes.
+- Refresh vague or empty docSummaries so every file in INDEX.md has a concrete one-line description.`
+      : `Today: ${todayIsoDate(now)}
 PROFILE.md budget: ${PROFILE_CHAR_BUDGET} chars (currently ${profile.charCount} chars).
 
 Current PROFILE.md:
@@ -232,17 +316,19 @@ Perform controlled memory consolidation and return STRICT JSON:
   ]
 }
 Rules:
-- Max 12 operations.
-- Promote recurring durable insights from Journal into Profile or Project/Topic docs.
+- Max 12 operations. Emit 0 operations if no durable consolidation or cleanup is needed.
+- Promote recurring durable insights from Journal into Profile or Project/Topic docs (skip one-off transactions or assistant promises).
 - Merge near-duplicate entries into one crisp line via replace + remove.
-- Resolve contradictions by keeping the newer dated fact and setting recordHistory=true.
+- Resolve direct contradictions by keeping the newer dated fact and setting recordHistory=true; never remove a fact simply because recent notes did not mention it.
+- Convert relative time references into absolute YYYY-MM-DD dates (keep relative phrasing only in recurring rules).
+- Preserve explicit negative delivery/behavior boundaries over older positive engagement.
 - If PROFILE.md exceeds ${PROFILE_CHAR_BUDGET} chars, tighten redundant phrasing without losing explicit rules.`;
 
     const payload = await runMemoryJsonCompletion<DreamingPayload>({
       config: input.config,
       agentId: input.agentId,
-      operation: 'memory_v2.dreaming',
-      systemPrompt: DREAMING_SYSTEM_PROMPT,
+      operation: mode === 'reorg' ? 'memory_v2.reorg' : 'memory_v2.dreaming',
+      systemPrompt: mode === 'reorg' ? REORG_SYSTEM_PROMPT : DREAMING_SYSTEM_PROMPT,
       userPrompt,
       timeoutMs: 60_000,
       modelOverride: input.modelOverride,
@@ -254,12 +340,108 @@ Rules:
 
       const ops = Array.isArray(payload.operations) ? payload.operations.slice(0, 12) : [];
       for (const op of ops) {
-        if (!op || typeof op.target !== 'string' || !['add', 'replace', 'remove'].includes(op.action)) {
+        if (!op || typeof op.target !== 'string') continue;
+
+        if (op.action === 'merge') {
+          if (mode !== 'reorg' || typeof op.sourceTarget !== 'string' || !op.sourceTarget.trim()) {
+            continue;
+          }
+          try {
+            const sourceResolved = store.resolveTargetDocPath(op.sourceTarget);
+            const targetResolved = store.resolveTargetDocPath(op.target);
+            const sourceDoc = store.readDocByPath(sourceResolved.relPath);
+            if (
+              !sourceDoc
+              || sourceDoc.frontmatter.kind === 'profile'
+              || sourceDoc.frontmatter.kind === 'journal'
+              || sourceDoc.frontmatter.kind === 'archive'
+              || targetResolved.kind === 'archive'
+              || targetResolved.kind === 'journal'
+              || sourceResolved.relPath === targetResolved.relPath
+            ) {
+              continue;
+            }
+            // Fail-closed reference check before removing merged source document.
+            const refScan = store.scanIncomingReferences(sourceDoc.docId);
+            const externalRefs = refScan.referringDocs.filter((r) => r.relPath !== targetResolved.relPath);
+            if (externalRefs.length > 0) {
+              reorgStats.blockedByReferences.push({
+                docId: sourceDoc.docId,
+                relPath: sourceDoc.relPath,
+                referringRelPaths: externalRefs.map((r) => r.relPath),
+              });
+              continue;
+            }
+            for (const entry of sourceDoc.entries) {
+              if (entry.sectionTitle === HISTORY_SECTION_TITLE) continue;
+              const r = await store.patchTarget(
+                op.target,
+                {
+                  action: 'add',
+                  section: op.section || entry.sectionTitle,
+                  content: entry.cleanText,
+                  date: entry.entryDate,
+                  pinned: entry.pinned,
+                  isHardRule: entry.isHardRule,
+                  checked: entry.checked,
+                  origin: entry.origin,
+                  sourceRef: entry.sourceRef,
+                },
+                {
+                  actor: 'dreaming',
+                  batchId,
+                  reason: `结构重组：合并「${sourceDoc.frontmatter.title}」条目`,
+                  skipSuppressionCheck: true,
+                },
+              );
+              if (r.status !== 'noop' && r.status !== 'suppressed') {
+                receipts.push(r);
+                revisedDocSet.add(r.docId);
+              }
+            }
+            const del = await store.deleteDoc(sourceDoc.docId, {
+              actor: 'dreaming',
+              batchId,
+              reason: `结构重组：已合并至「${targetResolved.relPath}」`,
+            });
+            if (del.deleted) {
+              reorgStats.mergedDocIds.push(sourceDoc.docId);
+              revisedDocSet.add(sourceDoc.docId);
+              llmAppliedCount++;
+            }
+          } catch (err) {
+            log.warn({ err, sourceTarget: op.sourceTarget, target: op.target }, 'Skipping invalid Reorg merge operation');
+          }
+          continue;
+        }
+
+        if (!['add', 'replace', 'remove'].includes(op.action)) {
+          continue;
+        }
+        if (mode === 'reorg' && op.action === 'add') {
+          // Reorg never invents new facts; additions only happen via `merge`.
           continue;
         }
         if (op.content) {
           const sens = inferMemorySensitivity(op.content);
           if (sens === 'secret' || sens === 'regulated') continue;
+        }
+        // Protect hard rules and pinned entries from automatic Dreaming overwrite/removal.
+        if (op.action === 'remove' || op.action === 'replace') {
+          const resolved = store.resolveTargetDocPath(op.target);
+          const existingDoc = store.readDocByPath(resolved.relPath);
+          const needle = typeof op.match === 'string'
+            ? op.match.normalize('NFKC').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").trim().toLowerCase()
+            : '';
+          const matchedEntries = existingDoc && needle
+            ? existingDoc.entries.filter((e) =>
+              e.cleanText.normalize('NFKC').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").toLowerCase().includes(needle)
+              || e.rawText.normalize('NFKC').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").toLowerCase().includes(needle),
+            )
+            : [];
+          if (matchedEntries.some((e) => e.isHardRule || e.pinned)) {
+            continue;
+          }
         }
         try {
           const r = await store.patchTarget(
@@ -338,11 +520,12 @@ Rules:
       : '记忆库已保持整洁，本次无需变更，已刷新索引。');
 
   setMemoryStoreMeta('last_dreaming_summary', summary, now);
-  log.info({ batchId, trigger: input.trigger, usedLlm, deduplicatedCount, archivedTodoCount, llmAppliedCount }, summary);
+  log.info({ batchId, trigger: input.trigger, mode, usedLlm, deduplicatedCount, archivedTodoCount, llmAppliedCount }, summary);
 
   return {
     batchId,
     trigger: input.trigger,
+    mode,
     usedLlm,
     deduplicatedCount,
     archivedTodoCount,
@@ -350,5 +533,6 @@ Rules:
     revisedDocs: [...revisedDocSet],
     summary,
     receipts,
+    ...(mode === 'reorg' ? { reorgStats } : {}),
   };
 }
