@@ -6,6 +6,12 @@ import { redactBrowserUrl, type ManagedBrowserTabSummary } from '@xopcai/browser
 import type { Config } from '../../config/schema.js';
 import type { BrowserActionApproval, NormalizedViewportRect } from '../browser-approval.js';
 import type { BrowserHostFactsLedger } from '../host-facts.js';
+import {
+  BrowserProtectedState,
+  BrowserWriteGuard,
+  isBufferableNetworkResponse,
+  redactSensitiveNetworkPayload,
+} from '../protected-state.js';
 import type { BrowserAssistanceCategory } from '../takeover-detection.js';
 import {
   assertBrowserUrlAllowed,
@@ -29,6 +35,8 @@ export interface GuardedNetworkEntry {
   method: string;
   status?: number;
   resourceType: string;
+  contentType?: string;
+  bodyPreview?: string;
   failed?: boolean;
   timestamp: number;
 }
@@ -155,6 +163,8 @@ export class GuardedPageController {
   private closed = false;
   private activeOrigin: string | undefined;
   private approvedNavigationOrigins = new Set<string>();
+  private readonly protectedState = new BrowserProtectedState();
+  private readonly writeGuard = new BrowserWriteGuard();
 
   // Per-script execution state (set for the duration of one `executeScript` call).
   private currentAbort?: AbortController;
@@ -178,6 +188,15 @@ export class GuardedPageController {
 
   get isClosed(): boolean {
     return this.closed;
+  }
+
+  /** Engage Protected State on the active document after external/assistance secret injection. */
+  markProtectedValues(values: readonly string[]): void {
+    this.protectedState.enter(this.safePageUrl(), values);
+  }
+
+  isProtected(): boolean {
+    return this.protectedState.isActive(this.safePageUrl());
   }
 
   getActiveTabId(): string | undefined {
@@ -428,6 +447,7 @@ export class GuardedPageController {
       }
 
       case 'page.screenshot': {
+        this.protectedState.assertCommandAllowed('page.screenshot', this.safePageUrl());
         const fullPage = Boolean(args.fullPage);
         // Extension relay shares a 256 KiB Realtime WS frame ceiling; use lower JPEG quality there.
         const quality = this.options.driverKind === 'extension' ? 60 : 75;
@@ -444,6 +464,7 @@ export class GuardedPageController {
 
       case 'page.evaluate': {
         this.assertWritable('page.evaluate');
+        this.protectedState.assertCommandAllowed('page.evaluate', this.safePageUrl());
         const expression = String(args.expression ?? '');
         const isFunction = Boolean(args.isFunction);
         const evalArg = args.arg;
@@ -469,10 +490,14 @@ export class GuardedPageController {
       case 'page.networkLog': {
         const urlIncludes = typeof args.urlIncludes === 'string' ? args.urlIncludes : undefined;
         const limit = typeof args.limit === 'number' ? Math.max(1, Math.min(100, args.limit)) : 30;
+        const includeBody = args.includeBody !== false;
         const filtered = urlIncludes
           ? this.networkLog.filter((item) => item.url.includes(urlIncludes))
           : this.networkLog;
-        return this.ok(filtered.slice(-limit));
+        const sliced = filtered.slice(-limit).map((item) => (
+          includeBody ? item : { ...item, bodyPreview: undefined }
+        ));
+        return this.ok(sliced);
       }
 
       case 'mouse.click': {
@@ -630,6 +655,11 @@ export class GuardedPageController {
     timeoutMs: number,
   ): Promise<BrowserRpcResponse> {
     if (!chain.length) throw new Error(`Locator operation "${op}" requires a locator chain.`);
+    const rawSelectors = chain
+      .filter((step): step is Extract<LocatorStep, { kind: 'locator' | 'frameLocator' }> =>
+        step.kind === 'locator' || step.kind === 'frameLocator')
+      .map((step) => step.selector);
+    this.protectedState.assertCommandAllowed(op, this.safePageUrl(), rawSelectors);
     const locator = this.resolveLocator(chain);
 
     switch (op) {
@@ -900,6 +930,9 @@ export class GuardedPageController {
     if (nextOrigin) {
       this.activeOrigin = nextOrigin;
     }
+    this.writeGuard.onNavigate(finalUrl);
+    // Re-evaluate Protected State; automatically releases if document URL/path changed.
+    this.protectedState.isActive(finalUrl);
 
     if (this.options.config.security.domainPolicy.protectedPaymentPatterns !== false && isProtectedPaymentUrl(finalUrl)) {
       const reason = `Payment or checkout page (${new URL(finalUrl).hostname}) requires manual user completion.`;
@@ -956,6 +989,10 @@ export class GuardedPageController {
       || CONSEQUENTIAL_TEXT_RE.test(meta.text);
 
     if (!isConsequential) return;
+    const dupCheck = this.writeGuard.checkAndRecordSubmit(this.safePageUrl(), meta.tag, meta.text || label);
+    if (dupCheck.duplicate) {
+      throw new Error(dupCheck.reason);
+    }
     const policy = this.options.config.security.consequentialActions;
     if (policy === 'allow') return;
     if (policy === 'deny') {
@@ -1107,6 +1144,9 @@ export class GuardedPageController {
     if (isTotp) {
       const generated = this.options.vault.generateTotpForOrigin(credentialId, currentUrl);
       const fillResult = await this.options.liveHandle.fillTotpCode(currentOrigin, generated.code);
+      if (fillResult.filled) {
+        this.protectedState.enter(currentUrl, [generated.code]);
+      }
       this.options.vault.recordAudit({
         action: 'fill_totp',
         credentialId: meta.id,
@@ -1127,6 +1167,13 @@ export class GuardedPageController {
       username: resolved.secret.username,
       password: resolved.secret.password,
     });
+    if (fillResult.filledUsername || fillResult.filledPassword) {
+      const protectedVals = [
+        ...(fillResult.filledPassword ? [resolved.secret.password] : []),
+        ...(fillResult.filledUsername ? [resolved.secret.username] : []),
+      ];
+      this.protectedState.enter(currentUrl, protectedVals);
+    }
     this.options.vault.recordAudit({
       action: 'fill_password',
       credentialId: meta.id,
@@ -1206,14 +1253,31 @@ export class GuardedPageController {
     this.pages.set(id, page);
 
     page.on('response', (res) => {
-      this.pushNetwork({
-        url: redactBrowserUrl(res.url()),
-        method: res.request().method(),
+      const req = res.request();
+      const rawUrl = res.url();
+      const method = req.method();
+      const contentType = res.headers()['content-type'] ?? '';
+      this.writeGuard.onHttpRequest(method, rawUrl);
+      const entry: GuardedNetworkEntry = {
+        url: redactBrowserUrl(rawUrl),
+        method,
         status: res.status(),
-        resourceType: res.request().resourceType(),
+        resourceType: req.resourceType(),
+        ...(contentType ? { contentType: contentType.split(';')[0]?.trim() } : {}),
         failed: res.status() >= 400,
         timestamp: Date.now(),
-      });
+      };
+      this.pushNetwork(entry);
+      // Buffer and deeply redact JSON/text response bodies when NOT in Protected State.
+      if (!this.protectedState.isActive(this.safePageUrl()) && isBufferableNetworkResponse(rawUrl, contentType)) {
+        void res.text().then((body) => {
+          if (body && body.length <= 256 * 1024 && !this.protectedState.isActive(this.safePageUrl())) {
+            entry.bodyPreview = redactSensitiveNetworkPayload(body, contentType);
+          }
+        }).catch(() => {
+          // Ignore unreadable or already-disposed response bodies.
+        });
+      }
     });
     page.on('requestfailed', (req) => {
       this.pushNetwork({
@@ -1281,9 +1345,11 @@ export class GuardedPageController {
   }
 
   private ok(value: unknown): BrowserRpcResponse {
+    const currentUrl = this.safePageUrl();
+    const safeValue = this.protectedState.redactOutput(value, currentUrl);
     return {
-      value,
-      url: redactBrowserUrl(this.safePageUrl()),
+      value: safeValue,
+      url: redactBrowserUrl(currentUrl),
     };
   }
 

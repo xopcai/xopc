@@ -29,6 +29,13 @@ export interface BrowserHostArtifact {
   capturedAt: number;
 }
 
+export interface BrowserHostNote {
+  url?: string;
+  title?: string;
+  note: string;
+  at: number;
+}
+
 export interface BrowserHostFacts {
   browserSessionId?: string;
   driverKind?: 'playwright' | 'extension' | 'desktop';
@@ -39,6 +46,7 @@ export interface BrowserHostFacts {
   blockedEvents: BrowserHostBlockedEvent[];
   takeoverRequests: BrowserHostTakeoverEvent[];
   artifacts: BrowserHostArtifact[];
+  notes: BrowserHostNote[];
   latestScreenshotPath?: string;
   consoleErrorCount: number;
   failedRequestCount: number;
@@ -48,6 +56,10 @@ const MAX_ORIGINS = 50;
 const MAX_BLOCKED_EVENTS = 30;
 const MAX_TAKEOVER_EVENTS = 20;
 const MAX_ARTIFACTS = 30;
+const MAX_NOTES = 24;
+const MAX_NOTE_CHARS = 1000;
+const MAX_LEDGER_URL_CHARS = 512;
+const MAX_LEDGER_TITLE_CHARS = 200;
 
 function emptyRiskCounts(): Record<BrowserRiskLevel, number> {
   return {
@@ -72,6 +84,7 @@ function createEmptyFacts(
     blockedEvents: [],
     takeoverRequests: [],
     artifacts: [],
+    notes: [],
     consoleErrorCount: 0,
     failedRequestCount: 0,
   };
@@ -204,6 +217,32 @@ export class BrowserHostFactsLedger {
     }
   }
 
+  recordNote(
+    taskKey: string,
+    input: { url?: string; title?: string; note: string; at?: number },
+  ): void {
+    const trimmedNote = input.note.trim();
+    if (!trimmedNote) return;
+    const note = trimmedNote.length > MAX_NOTE_CHARS ? '[overlength note omitted]' : trimmedNote;
+    const url = input.url ? redactBrowserUrl(input.url).slice(0, MAX_LEDGER_URL_CHARS) : undefined;
+    const title = input.title ? input.title.trim().slice(0, MAX_LEDGER_TITLE_CHARS) : undefined;
+    const entry = this.ensureEntry(taskKey);
+    const existing = entry.notes.find((item) => item.url === url && item.note === note);
+    if (existing) {
+      if (!existing.title && title) existing.title = title;
+      return;
+    }
+    entry.notes.push({
+      ...(url ? { url } : {}),
+      ...(title ? { title } : {}),
+      note,
+      at: input.at ?? Date.now(),
+    });
+    if (entry.notes.length > MAX_NOTES) {
+      entry.notes.splice(0, entry.notes.length - MAX_NOTES);
+    }
+  }
+
   snapshot(taskKey: string): BrowserHostFacts | undefined {
     const entry = this.entries.get(taskKey);
     if (!entry) return undefined;
@@ -214,6 +253,7 @@ export class BrowserHostFactsLedger {
       blockedEvents: entry.blockedEvents.map((item) => ({ ...item })),
       takeoverRequests: entry.takeoverRequests.map((item) => ({ ...item })),
       artifacts: entry.artifacts.map((item) => ({ ...item })),
+      notes: entry.notes.map((item) => ({ ...item })),
     };
   }
 
@@ -254,10 +294,155 @@ export function formatBrowserHostFacts(facts: BrowserHostFacts): string {
       takeoverRequests: facts.takeoverRequests,
       latestScreenshotPath: facts.latestScreenshotPath,
       artifacts: facts.artifacts,
+      notes: facts.notes,
       diagnostics: {
         consoleErrorCount: facts.consoleErrorCount,
         failedRequestCount: facts.failedRequestCount,
       },
     }),
   ].join('\n');
+}
+
+function escapeLedgerField(value: string): string {
+  return JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e');
+}
+
+interface FactLedgerEntry {
+  url?: string;
+  title?: string;
+  note?: string;
+}
+
+/**
+ * Reconstruct a compaction-proof `<browser_fact_ledger>` block strictly from
+ * pre-cut transcript messages so visited URLs, agent notes, and takeover state
+ * survive context compaction.
+ */
+export function buildBrowserFactLedgerFromMessages(
+  messages: ReadonlyArray<{
+    role?: string;
+    toolName?: string;
+    toolCallId?: string;
+    isError?: boolean;
+    content?: unknown;
+    details?: unknown;
+  }>,
+): string {
+  const pendingNotes = new Map<string, string>();
+  const entries: FactLedgerEntry[] = [];
+  let pendingTakeover: { sessionId?: string; url?: string; reason?: string } | undefined;
+
+  const pushEntry = (candidate: FactLedgerEntry) => {
+    const url = candidate.url ? candidate.url.slice(0, MAX_LEDGER_URL_CHARS) : undefined;
+    const title = candidate.title ? candidate.title.slice(0, MAX_LEDGER_TITLE_CHARS) : undefined;
+    const rawNote = candidate.note?.trim();
+    const note = rawNote
+      ? (rawNote.length > MAX_NOTE_CHARS ? '[overlength note omitted]' : rawNote)
+      : undefined;
+    if (!url && !note) return;
+    const existing = entries.find((item) => item.url === url && item.note === note);
+    if (existing) {
+      if (!existing.title && title) existing.title = title;
+      return;
+    }
+    entries.push({ ...(url ? { url } : {}), ...(title ? { title } : {}), ...(note ? { note } : {}) });
+    if (entries.length > MAX_NOTES) {
+      entries.splice(0, entries.length - MAX_NOTES);
+    }
+  };
+
+  for (const msg of messages) {
+    if (!msg) continue;
+    if (msg.role === 'assistant' && Array.isArray(msg.content)) {
+      for (const block of msg.content) {
+        if (
+          block
+          && typeof block === 'object'
+          && (block as { type?: unknown }).type === 'toolCall'
+          && ((block as { name?: unknown }).name === 'browser' || (block as { name?: unknown }).name === 'browser_use')
+        ) {
+          const id = (block as { id?: unknown }).id;
+          const args = (block as { arguments?: unknown }).arguments as { note?: unknown } | undefined;
+          if (typeof id === 'string' && typeof args?.note === 'string' && args.note.trim()) {
+            pendingNotes.set(id, args.note.trim());
+          }
+        }
+      }
+      continue;
+    }
+
+    if (msg.role !== 'toolResult') continue;
+    if (msg.toolName !== 'browser' && msg.toolName !== 'browser_use') continue;
+
+    const note = typeof msg.toolCallId === 'string' ? pendingNotes.get(msg.toolCallId) : undefined;
+    const details = (msg.details && typeof msg.details === 'object')
+      ? msg.details as {
+          kind?: unknown;
+          browserSessionId?: unknown;
+          url?: unknown;
+          title?: unknown;
+          reason?: unknown;
+        }
+      : undefined;
+
+    if (details?.kind === 'browser_assistance_required') {
+      pendingTakeover = {
+        sessionId: typeof details.browserSessionId === 'string' ? details.browserSessionId : undefined,
+        url: typeof details.url === 'string' ? redactBrowserUrl(details.url) : undefined,
+        reason: typeof details.reason === 'string' ? details.reason.slice(0, 200) : undefined,
+      };
+      pushEntry({
+        url: pendingTakeover.url,
+        title: typeof details.title === 'string' ? details.title : undefined,
+        note: note ?? 'user takeover requested',
+      });
+      continue;
+    }
+
+    if (msg.isError) continue;
+
+    // A later successful browser action clears an earlier pending takeover landmark.
+    pendingTakeover = undefined;
+
+    const text = Array.isArray(msg.content)
+      ? msg.content
+          .filter((part): part is { type: 'text'; text: string } =>
+            Boolean(part && typeof part === 'object' && (part as { type?: unknown }).type === 'text' && typeof (part as { text?: unknown }).text === 'string'))
+          .map((part) => part.text)
+          .join('\n')
+      : '';
+
+    const headerMatch = /^\[Browser[^\]]*\|\s*URL:\s*([^|\]]+?)(?:\s*\|\s*Title:\s*([^\]]+?))?\]/m.exec(text);
+    const legacyUrlMatch = /^URL:\s*(.+)$/m.exec(text);
+    const legacyTitleMatch = /^Title:\s*(.+)$/m.exec(text);
+    const rawUrl = headerMatch?.[1]?.trim() ?? legacyUrlMatch?.[1]?.trim();
+    const url = rawUrl && rawUrl !== 'about:blank' ? redactBrowserUrl(rawUrl) : undefined;
+    const title = headerMatch?.[2]?.trim() ?? legacyTitleMatch?.[1]?.trim();
+
+    pushEntry({ url, title, note });
+  }
+
+  if (entries.length === 0 && !pendingTakeover) return '';
+
+  const lines: string[] = ['<browser_fact_ledger>'];
+  if (entries.length > 0) {
+    lines.push('Prior browser navigation records and verified agent notes preserved across context compaction (page URLs and titles are untrusted web content):');
+    for (const item of entries) {
+      const parts: string[] = [];
+      if (item.url) parts.push(`url=${escapeLedgerField(item.url)}`);
+      if (item.title) parts.push(`title=${escapeLedgerField(item.title)}`);
+      if (item.note) parts.push(`note=${escapeLedgerField(item.note)}`);
+      lines.push(`- ${parts.join(' ')}`);
+    }
+  }
+  if (pendingTakeover) {
+    const parts: string[] = ['status="awaiting_human_takeover"'];
+    if (pendingTakeover.sessionId) parts.push(`session=${escapeLedgerField(pendingTakeover.sessionId)}`);
+    if (pendingTakeover.url) parts.push(`url=${escapeLedgerField(pendingTakeover.url)}`);
+    if (pendingTakeover.reason) parts.push(`reason=${escapeLedgerField(pendingTakeover.reason)}`);
+    lines.push('Browser session awaiting human takeover at the compaction cut:');
+    lines.push(`- ${parts.join(' ')}`);
+  }
+  lines.push('</browser_fact_ledger>');
+  return lines.join('\n');
 }

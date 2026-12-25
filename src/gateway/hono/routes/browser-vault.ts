@@ -10,6 +10,7 @@ import { ManagedBrowserLiveError } from '../../../browser/managed-live-runtime.j
 import { BrowserVaultError, normalizeVaultOrigin, type BrowserVaultEntryMeta } from '../../../browser/vault/browser-vault.js';
 import { detectExternalVaultProviders } from '../../../browser/vault/external-provider.js';
 import { credentialFillScript, totpFillScript } from '../../../browser/vault/fill-script.js';
+import { stagedVaultSaves } from '../../../browser/vault/staged-save.js';
 import { parseTotpSecret } from '../../../browser/vault/totp.js';
 import { getDevice } from '../../../storage/sqlite/device-access-repository.js';
 import { createLogger } from '../../../utils/logger.js';
@@ -78,6 +79,7 @@ const assistanceVaultLoginSchema = z.discriminatedUnion('mode', [
     label: z.string().max(120).optional(),
     totpSecret: z.string().max(512).optional(),
     saveToVault: z.boolean().optional(),
+    deferSaveUntilVerified: z.boolean().optional(),
     policy: vaultPolicySchema.optional(),
     autoResume: z.boolean().optional(),
   }),
@@ -746,41 +748,57 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
 
       let savedEntry: BrowserVaultEntryMeta | undefined;
       let saveWarning: string | undefined;
+      let stagedSave = false;
       if (data.mode === 'direct' && data.saveToVault && filledAny) {
-        try {
-          const existing = service.browserVault.list(target.origin).find((entry) => entry.username === data.username);
-          const stored = existing
-            ? service.browserVault.update(existing.id, {
-                password: data.password,
-                ...(data.label !== undefined ? { label: data.label } : {}),
-                ...(data.totpSecret !== undefined ? { totpSecret: data.totpSecret } : {}),
-                ...(data.policy !== undefined ? { policy: data.policy } : {}),
-              })
-            : service.browserVault.create({
-                origin: target.origin,
-                label: data.label,
-                username: data.username,
-                password: data.password,
-                totpSecret: data.totpSecret,
-                policy: data.policy,
-              });
-          credentialId = stored.id;
-          savedEntry = maskVaultEntryForClient(stored);
-          service.browserVault.recordAudit({
-            action: existing ? 'update' : 'takeover_save',
-            origin: stored.origin,
-            credentialId: stored.id,
+        if (data.deferSaveUntilVerified) {
+          stagedVaultSaves.stage({
             conversationId,
+            assistanceId: target.wait.id,
+            origin: target.origin,
+            username: data.username,
+            password: data.password,
+            label: data.label,
+            totpSecret: data.totpSecret,
+            policy: data.policy,
             ...describeVaultActor(c),
-            outcome: 'ok',
-            detail: `assistance_chat policy=${stored.policy}`,
           });
-        } catch (saveError) {
-          saveWarning = saveError instanceof BrowserVaultError ? saveError.code : 'VAULT_ERROR';
-          log.warn(
-            { conversationId, origin: target.origin, code: saveWarning },
-            `Filled login credentials, but saving to vault failed: ${saveWarning}`,
-          );
+          stagedSave = true;
+        } else {
+          try {
+            const existing = service.browserVault.list(target.origin).find((entry) => entry.username === data.username);
+            const stored = existing
+              ? service.browserVault.update(existing.id, {
+                  password: data.password,
+                  ...(data.label !== undefined ? { label: data.label } : {}),
+                  ...(data.totpSecret !== undefined ? { totpSecret: data.totpSecret } : {}),
+                  ...(data.policy !== undefined ? { policy: data.policy } : {}),
+                })
+              : service.browserVault.create({
+                  origin: target.origin,
+                  label: data.label,
+                  username: data.username,
+                  password: data.password,
+                  totpSecret: data.totpSecret,
+                  policy: data.policy,
+                });
+            credentialId = stored.id;
+            savedEntry = maskVaultEntryForClient(stored);
+            service.browserVault.recordAudit({
+              action: existing ? 'update' : 'takeover_save',
+              origin: stored.origin,
+              credentialId: stored.id,
+              conversationId,
+              ...describeVaultActor(c),
+              outcome: 'ok',
+              detail: `assistance_chat policy=${stored.policy}`,
+            });
+          } catch (saveError) {
+            saveWarning = saveError instanceof BrowserVaultError ? saveError.code : 'VAULT_ERROR';
+            log.warn(
+              { conversationId, origin: target.origin, code: saveWarning },
+              `Filled login credentials, but saving to vault failed: ${saveWarning}`,
+            );
+          }
         }
       }
 
@@ -830,6 +848,7 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
           filledPassword,
           resumed,
           ...(savedEntry ? { savedEntry } : {}),
+          ...(stagedSave ? { stagedSave: true } : {}),
           ...(saveWarning ? { saveWarning } : {}),
         },
       });

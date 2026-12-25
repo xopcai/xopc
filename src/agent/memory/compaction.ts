@@ -22,6 +22,7 @@ import {
   type CompactionHandover,
 } from '../../session/compaction-types.js';
 import type { TranscriptSourceEntry } from '../../storage/sqlite/transcript-repository.js';
+import { buildBrowserFactLedgerFromMessages } from '../../browser/host-facts.js';
 import { createLogger } from '../../utils/logger.js';
 import { readAgentMessageContent } from './agent-message-access.js';
 import { estimateMessagesTokens, estimateTextTokens } from './context-budget.js';
@@ -709,7 +710,12 @@ export class SessionCompactor {
       options.checkpoint,
     );
     options.signal?.throwIfAborted();
-    const summary = renderCompactionHandover(generated.handover);
+    const baseSummary = renderCompactionHandover(generated.handover);
+    const compactedMessages = buildSessionContextForLlm(plan.sourceEntries.map((entry) => entry.row));
+    const browserFactLedger = buildBrowserFactLedgerFromMessages(compactedMessages);
+    const summary = browserFactLedger && !baseSummary.includes('<browser_fact_ledger>')
+      ? `${baseSummary}\n\n${browserFactLedger}`
+      : baseSummary;
     const messages = [summaryMessage(summary), ...plan.keptMessages];
     const tokens = estimateCompactionSourceTokens(plan);
 

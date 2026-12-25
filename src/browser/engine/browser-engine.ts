@@ -228,16 +228,119 @@ function formatConsoleLines(output: CodemodeOutputItem[]): string {
     .trim();
 }
 
+const MAX_SCRIPT_OUTPUT_CHARS = 32_000;
+const MAX_TRUNCATED_ERROR_CHARS = 2_048;
+
+/**
+ * 3-tier budget-aware compaction for oversized `browser({ code })` results:
+ * Tier 1: preserve `factsHeader` + `downloads` / `error` (never wiped by generic truncation)
+ * Tier 2: preserve `returnValue` (structured JSON or trimmed string)
+ * Tier 3: include console logs only within remaining budget
+ */
+export function compactBrowserScriptResult(
+  factsHeader: string,
+  value: unknown,
+  logs: string,
+  maxChars = MAX_SCRIPT_OUTPUT_CHARS,
+): string {
+  const fullParts = [factsHeader];
+  if (logs) fullParts.push(logs);
+  const rawValueText = value === undefined
+    ? ''
+    : (typeof value === 'string' ? value : JSON.stringify(value, null, 2));
+  if (rawValueText) fullParts.push(rawValueText);
+  const full = fullParts.join('\n');
+  if (full.length <= maxChars) return full;
+
+  const budget = Math.max(512, maxChars);
+  let remaining = budget - factsHeader.length - 1;
+  const sections: string[] = [factsHeader];
+
+  // Tier 1 + Tier 2: if value is a plain JSON object, prioritize `ok`, `downloads`, `error`, then `returnValue` / other keys.
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>;
+    const compactObj: Record<string, unknown> = { truncated: true };
+    const tryAttach = (key: string, candidateVal: unknown): boolean => {
+      compactObj[key] = candidateVal;
+      const serialized = JSON.stringify(compactObj);
+      if (serialized.length <= remaining) return true;
+      delete compactObj[key];
+      return false;
+    };
+
+    // Tier 1: ok, downloads (binary-search prefix if needed), error (strip stack / trim message)
+    if ('ok' in obj) tryAttach('ok', obj.ok);
+    if ('downloads' in obj && !tryAttach('downloads', obj.downloads) && Array.isArray(obj.downloads)) {
+      let lo = 0;
+      let hi = obj.downloads.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (tryAttach('downloads', obj.downloads.slice(0, mid))) {
+          lo = mid;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      if (lo > 0) tryAttach('downloads', obj.downloads.slice(0, lo));
+    }
+    if ('error' in obj && !tryAttach('error', obj.error)) {
+      const errVal = obj.error;
+      if (typeof errVal === 'string') {
+        tryAttach('error', `${errVal.slice(0, MAX_TRUNCATED_ERROR_CHARS)}...`);
+      } else if (errVal && typeof errVal === 'object') {
+        const { stack: _stack, ...withoutStack } = errVal as Record<string, unknown>;
+        if (!tryAttach('error', withoutStack) && typeof withoutStack.message === 'string') {
+          tryAttach('error', {
+            ...(withoutStack.code ? { code: withoutStack.code } : {}),
+            message: `${withoutStack.message.slice(0, MAX_TRUNCATED_ERROR_CHARS)}...`,
+          });
+        }
+      }
+    }
+
+    // Tier 2: returnValue and remaining fields
+    const priorityKeys = ['returnValue', 'value', 'dialogs', 'url', 'title', 'tabs'];
+    for (const key of priorityKeys) {
+      if (key in obj && !(key in compactObj)) {
+        if (!tryAttach(key, obj[key]) && key === 'returnValue') {
+          tryAttach('returnValueTruncated', true);
+        }
+      }
+    }
+    for (const [key, val] of Object.entries(obj)) {
+      if (key in compactObj || key === 'truncated') continue;
+      tryAttach(key, val);
+    }
+
+    const serialized = JSON.stringify(compactObj);
+    sections.push(serialized);
+    remaining -= serialized.length + 1;
+  } else if (rawValueText) {
+    const keepHead = Math.max(200, Math.floor(remaining * 0.65));
+    const keepTail = Math.max(100, Math.floor(remaining * 0.25));
+    const clipped = rawValueText.length > remaining
+      ? `${rawValueText.slice(0, keepHead)}\n...[truncated ${rawValueText.length - keepHead - keepTail} chars]...\n${rawValueText.slice(-keepTail)}`
+      : rawValueText;
+    sections.push(clipped);
+    remaining -= clipped.length + 1;
+  }
+
+  // Tier 3: include console logs only if budget permits.
+  if (logs && remaining > 120) {
+    const clippedLogs = logs.length > remaining
+      ? `${logs.slice(0, remaining - 24)}\n...[logs truncated]`
+      : logs;
+    sections.push(clippedLogs);
+  }
+
+  return sections.join('\n');
+}
+
 function formatSuccessOutput(
   factsHeader: string,
   value: unknown,
   output: CodemodeOutputItem[],
 ): string {
-  const parts = [factsHeader];
   const logs = formatConsoleLines(output);
-  if (logs) parts.push(logs);
-  if (value !== undefined) {
-    parts.push(typeof value === 'string' ? value : JSON.stringify(value, null, 2));
-  }
-  return parts.join('\n');
+  return compactBrowserScriptResult(factsHeader, value, logs);
 }

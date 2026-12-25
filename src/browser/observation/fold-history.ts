@@ -5,25 +5,33 @@ const MAX_EARLIER_PAGE_EXCERPTS = 6;
 const MAX_DEFERRED_DOM_BYTES = 3072;
 const MAX_EARLIER_PAGE_EXCERPT_CHARS = 360;
 const MAX_EARLIER_EXTRACT_CHARS = 650;
-const MAX_BROWSER_SCRIPT_UNFOLDED_CHARS = 1200;
+// KV-cache-safe stride hysteresis thresholds for CodeAct `browser` observations:
+// - Images: keep up to K_max=4; once >4, mask oldest down to K_min=2 (stride 3 turns).
+// - Large (>6 KiB) text outputs: keep up to M_max=5; once >5, fold oldest down to M_min=3
+//   retaining 1200 chars head + 600 chars tail so URL/header/first-screen items AND footer totals survive.
+const MAX_UNMASKED_BROWSER_IMAGES = 4;
+const MIN_UNMASKED_BROWSER_IMAGES = 2;
+const MAX_UNMASKED_LARGE_BROWSER_TEXTS = 5;
+const MIN_UNMASKED_LARGE_BROWSER_TEXTS = 3;
+const LARGE_BROWSER_TEXT_BYTES = 6144;
+const ARCHIVED_BROWSER_HEAD_CHARS = 1200;
+const ARCHIVED_BROWSER_TAIL_CHARS = 600;
 
-function foldBrowserScriptText(text: string): string {
-  const newline = text.indexOf('\n');
-  const hasFactsHeader = text.startsWith('[Browser');
-  const header = hasFactsHeader
-    ? (newline >= 0 ? text.slice(0, newline) : text)
-    : undefined;
-  const body = (hasFactsHeader ? (newline >= 0 ? text.slice(newline + 1) : '') : text).trim();
-  const clipped = body.length > MAX_EARLIER_PAGE_EXCERPT_CHARS;
-  const excerpt = body
-    ? `${body.slice(0, MAX_EARLIER_PAGE_EXCERPT_CHARS).replaceAll('<', '‹').replaceAll('>', '›')}${clipped ? '…' : ''}`
-    : undefined;
-  return [
-    '[Earlier browser result folded to save context]',
-    ...(header ? [header] : []),
-    ...(excerpt ? ['Untrusted excerpt from earlier browser output:', '<untrusted_page_observation>', excerpt, '</untrusted_page_observation>'] : []),
-    'Verbose output omitted. Re-read current page state if needed.',
-  ].join('\n');
+function strideMaskCount(total: number, maxKeep: number, minKeep: number): number {
+  if (total <= maxKeep) return 0;
+  const stride = Math.max(1, maxKeep - minKeep + 1);
+  return Math.floor((total - minKeep) / stride) * stride;
+}
+
+function foldBrowserScriptText(text: string, callId?: string): string {
+  const totalBytes = Buffer.byteLength(text, 'utf8');
+  if (text.length <= ARCHIVED_BROWSER_HEAD_CHARS + ARCHIVED_BROWSER_TAIL_CHARS + 160) {
+    return text;
+  }
+  const head = text.slice(0, ARCHIVED_BROWSER_HEAD_CHARS);
+  const tail = text.slice(-ARCHIVED_BROWSER_TAIL_CHARS);
+  const idPart = callId ? ` call_id=${callId}` : '';
+  return `${head}\n...[archived browser observation:${idPart} bytes=${totalBytes}]...\n${tail}`;
 }
 
 function extractLine(text: string, prefix: string): string | undefined {
@@ -222,13 +230,30 @@ export function foldOlderBrowserObservations(
   }
   if (domIndices.length + extractIndices.length <= 1 && scriptIndices.length <= 1) return messages;
 
-  const latestScriptIdx = scriptIndices.length > 0 ? scriptIndices[scriptIndices.length - 1]! : -1;
-  const keepScripts = Math.max(keepFull, keepExtracts);
-  let firstScript = Math.max(0, scriptIndices.length - keepScripts);
-  if (groupReads && keepScripts >= 3 && firstScript % 2 === 1) {
-    firstScript++;
+  const scriptImageIndices: number[] = [];
+  const scriptLargeTextIndices: number[] = [];
+  for (const idx of scriptIndices) {
+    const msg = messages[idx]!;
+    if (msg.role !== 'toolResult') continue;
+    if (msg.content.some((part) => part.type === 'image')) {
+      scriptImageIndices.push(idx);
+    }
+    if (!msg.isError && Buffer.byteLength(getMessageText(msg), 'utf8') > LARGE_BROWSER_TEXT_BYTES) {
+      scriptLargeTextIndices.push(idx);
+    }
   }
-  const keepScriptCutoff = scriptIndices[firstScript] ?? Infinity;
+  const maskedImageCount = strideMaskCount(
+    scriptImageIndices.length,
+    MAX_UNMASKED_BROWSER_IMAGES,
+    MIN_UNMASKED_BROWSER_IMAGES,
+  );
+  const maskedLargeTextCount = strideMaskCount(
+    scriptLargeTextIndices.length,
+    MAX_UNMASKED_LARGE_BROWSER_TEXTS,
+    MIN_UNMASKED_LARGE_BROWSER_TEXTS,
+  );
+  const maskedScriptImages = new Set(scriptImageIndices.slice(0, maskedImageCount));
+  const maskedScriptLargeTexts = new Set(scriptLargeTextIndices.slice(0, maskedLargeTextCount));
 
   const latestDomIdx = domIndices.length > 0 ? domIndices[domIndices.length - 1]! : -1;
   const latestRead = extractIndices.at(-1) ?? -1;
@@ -270,7 +295,8 @@ export function foldOlderBrowserObservations(
     && !duplicates.size
     && domIndices.length <= 1
     && extractIndices.length <= keepExtracts
-    && scriptIndices.length <= 1
+    && maskedScriptImages.size === 0
+    && maskedScriptLargeTexts.size === 0
   ) {
     return messages;
   }
@@ -306,25 +332,39 @@ export function foldOlderBrowserObservations(
     if (message.role !== 'toolResult') return message;
 
     if (message.toolName === 'browser') {
-      if (index < keepScriptCutoff && !message.isError) {
-        const text = getMessageText(message);
-        if (text.length > MAX_BROWSER_SCRIPT_UNFOLDED_CHARS) {
-          mutated = true;
-          return {
-            ...message,
-            content: [{ type: 'text' as const, text: foldBrowserScriptText(text) }],
-          };
+      const maskImg = maskedScriptImages.has(index);
+      const maskTxt = maskedScriptLargeTexts.has(index);
+      if (!maskImg && !maskTxt) return message;
+      mutated = true;
+      const callId = message.toolCallId;
+      let imgNoteAdded = false;
+      const nextContent: typeof message.content = [];
+      for (const part of message.content) {
+        if (maskImg && part.type === 'image') {
+          if (!imgNoteAdded) {
+            nextContent.push({
+              type: 'text',
+              text: `[archived browser observation image: call_id=${callId}]`,
+            });
+            imgNoteAdded = true;
+          }
+          continue;
         }
+        if (maskTxt && part.type === 'text' && Buffer.byteLength(part.text, 'utf8') > LARGE_BROWSER_TEXT_BYTES) {
+          nextContent.push({
+            type: 'text',
+            text: foldBrowserScriptText(part.text, callId),
+          });
+          continue;
+        }
+        nextContent.push(part);
       }
-      if (index < latestScriptIdx && message.content.some((part) => part.type === 'image')) {
-        mutated = true;
-        const kept = message.content.filter((part) => part.type !== 'image');
-        return {
-          ...message,
-          content: kept.length > 0 ? kept : [{ type: 'text' as const, text: '[Earlier browser screenshot omitted to save context]' }],
-        };
-      }
-      return message;
+      return {
+        ...message,
+        content: nextContent.length > 0
+          ? nextContent
+          : [{ type: 'text' as const, text: `[archived browser observation: call_id=${callId}]` }],
+      };
     }
 
     if (message.toolName !== 'browser_use') return message;

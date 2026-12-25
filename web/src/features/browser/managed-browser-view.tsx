@@ -29,6 +29,7 @@ import {
 import { ManagedBrowserOverlay, type StageContentRect } from './managed-browser-overlay';
 import { ManagedBrowserVaultMenu } from './managed-browser-vault-menu';
 import { useManagedBrowserMedia } from './use-managed-browser-media';
+import { useRageClickHint } from './use-rage-click';
 
 const ALLOWED_SPECIAL_KEYS = new Set([
   'Enter', 'Backspace', 'Tab', 'Escape', 'Delete', 'Home', 'End',
@@ -371,6 +372,16 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     && !status.approvalPending
     && !status.takeoverPending,
   );
+  const canSuggestTakeoverHint = Boolean(
+    !ownControl
+    && !canDirectTakeover
+    && !ended
+    && !privacyPaused
+    && liveSessionId
+    && status?.available
+    && !status.approvalPending,
+  );
+  const rageHint = useRageClickHint(canSuggestTakeoverHint);
 
   useEffect(() => {
     lastNaturalSizeRef.current = null;
@@ -719,6 +730,8 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
         if (moved <= 12) {
           void changeControl('takeover');
         }
+      } else if (canSuggestTakeoverHint && event.button === 0) {
+        rageHint.recordCanvasClick();
       }
       return;
     }
@@ -987,6 +1000,26 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       ) : null}
 
       {!embedded && error ? <div role="alert" className="border-b border-edge bg-rose-500/5 px-3.5 py-1.5 text-xs text-rose-500">{error}</div> : null}
+
+      {!embedded && rageHint.hintVisible ? (
+        <div
+          role="status"
+          data-rage-click-hint
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-subtle bg-accent-soft px-3.5 py-1.5 text-xs text-accent-fg"
+        >
+          <span>{zh ? '当前为只读观看模式，点击「接管」即可直接操作网页' : 'Preview is read-only — take control to interact with this page'}</span>
+          <button
+            type="button"
+            onClick={() => {
+              rageHint.dismissHint();
+              void changeControl('takeover');
+            }}
+            className="shrink-0 cursor-pointer rounded-md bg-accent px-2 py-0.5 text-xs font-medium text-white hover:opacity-90"
+          >
+            {zh ? '接管' : 'Take control'}
+          </button>
+        </div>
+      ) : null}
 
       {/* Full-height interactive browser viewport */}
       <div
