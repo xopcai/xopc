@@ -1,5 +1,5 @@
 const KNOWN_FILE_EXT =
-  'png|jpe?g|gif|webp|bmp|svg|pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|json|html?|css|mjs?|cjs|jsx|js|tsx|ts|yaml|yml|toml|xml|zip|mp3|wav|ogg|m4a|mp4|mov|webm';
+  'png|jpe?g|gif|webp|bmp|ico|avif|heic|heif|svg|pdf|docx?|xlsx?|pptx?|csv|tsv|txt|log|md|markdown|mdx|json|jsonc|json5|html?|css|scss|less|mjs?|cjs|jsx|js|tsx|ts|yaml|yml|toml|xml|ini|conf|sh|bash|zsh|py|go|rs|java|kt|swift|rb|php|sql|vue|svelte|zip|mp3|wav|ogg|m4a|aac|flac|mp4|mov|webm|mkv';
 
 const FILE_NAME_CHARS = String.raw`[\p{L}\p{N}_.()（）【】-]`;
 
@@ -11,7 +11,7 @@ const WORKSPACE_RELATIVE_FILE_RE = new RegExp(
   'giu',
 );
 const UNIX_ABSOLUTE_FILE_RE = new RegExp(
-  String.raw`(\/(?:Users|usr|var|opt|tmp|home|root|System|private|dev|media|mnt|Volumes|data)\/[^\s"'<>()|*?\n]+?\.(?:${KNOWN_FILE_EXT})(?::\d+|#L\d+)?)`,
+  String.raw`((?:~|\/(?:Users|usr|var|opt|tmp|home|root|System|private|dev|media|mnt|Volumes|data))\/[^\s"'<>()|*?\n]+?\.(?:${KNOWN_FILE_EXT})(?::\d+|#L\d+)?)`,
   'gi',
 );
 const WIN_ABSOLUTE_FILE_RE = new RegExp(
@@ -72,25 +72,26 @@ export function parseWorkspaceFileLinkTarget(raw: string): WorkspaceFileLinkTarg
       path = paramPath;
       const lineParam = Number(u.searchParams.get('line') ?? '');
       const fromParam = Number.isFinite(lineParam) && lineParam > 0 ? Math.floor(lineParam) : undefined;
-      const absolute = normalizeAbsoluteFilePath(path);
+      const absolute = normalizeAbsoluteFilePath(path, false);
       return absolute
         ? { ...absolute, ...(fromParam ? { line: fromParam } : {}) }
-        : normalizeWorkspaceFilePath(path, fromParam);
+        : normalizeWorkspaceFilePath(path, fromParam, false);
     } catch {
       return null;
     }
   }
 
+  const isExplicitFileUrl = /^file:/i.test(path);
   const decodedPath = decodeFileLinkPath(path);
   if (!decodedPath) return null;
   path = decodedPath;
 
-  const absolute = normalizeAbsoluteFilePath(path);
+  const absolute = normalizeAbsoluteFilePath(path, !isExplicitFileUrl);
   if (absolute) return absolute;
 
   if (/^[a-z][a-z0-9+.-]*:/i.test(path)) return null;
   if (path.startsWith('/') || path.startsWith('\\')) return null;
-  return normalizeWorkspaceFilePath(path);
+  return normalizeWorkspaceFilePath(path, undefined, !isExplicitFileUrl);
 }
 
 function decodeFileLinkPath(raw: string): string | null {
@@ -122,7 +123,7 @@ export function findWorkspaceRelativeFileMentions(text: string): WorkspaceFileLi
   return collectFileMentionMatches(text).map((m) => m.target);
 }
 
-function normalizeWorkspaceFilePath(raw: string, lineFromParam?: number): WorkspaceFileLinkTarget | null {
+function normalizeWorkspaceFilePath(raw: string, lineFromParam?: number, requireKnownExt = true): WorkspaceFileLinkTarget | null {
   let path = raw.trim().replace(/\\/g, '/');
   if (!path) return null;
 
@@ -141,7 +142,7 @@ function normalizeWorkspaceFilePath(raw: string, lineFromParam?: number): Worksp
 
   path = path.replace(/^\.\//, '');
   if (!path || path.startsWith('/') || /^[A-Za-z]:/.test(path)) return null;
-  if (!new RegExp(String.raw`\.(?:${KNOWN_FILE_EXT})$`, 'i').test(path)) return null;
+  if (requireKnownExt && !new RegExp(String.raw`\.(?:${KNOWN_FILE_EXT})$`, 'i').test(path)) return null;
   return {
     path,
     line: Number.isFinite(line) && line && line > 0 ? Math.floor(line) : undefined,
@@ -149,7 +150,7 @@ function normalizeWorkspaceFilePath(raw: string, lineFromParam?: number): Worksp
   };
 }
 
-function normalizeAbsoluteFilePath(raw: string): WorkspaceFileLinkTarget | null {
+function normalizeAbsoluteFilePath(raw: string, requireKnownExt = true): WorkspaceFileLinkTarget | null {
   let path = raw.trim().replace(/\\/g, '/');
   if (!path) return null;
   if (/^[A-Za-z]:\/{2,}/.test(path)) return null;
@@ -170,7 +171,7 @@ function normalizeAbsoluteFilePath(raw: string): WorkspaceFileLinkTarget | null 
     }
   }
 
-  if (!new RegExp(String.raw`\.(?:${KNOWN_FILE_EXT})$`, 'i').test(path)) return null;
+  if (requireKnownExt && !new RegExp(String.raw`\.(?:${KNOWN_FILE_EXT})$`, 'i').test(path)) return null;
   return {
     path,
     line: Number.isFinite(line) && line && line > 0 ? Math.floor(line) : undefined,
