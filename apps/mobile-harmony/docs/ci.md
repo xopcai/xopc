@@ -8,6 +8,8 @@
 
 仓库 Secret `HARMONY_TOOLS_URL` 保存官方下载地址（含临时签名参数，不能写入仓库）。下载地址失效时，从官方页面重新获取**同一版本**地址并更新 Secret；升级版本时同时核对并更新 SHA-256。不要上传 SDK 到 Release 或构建产物。
 
+Linux 构建使用同版本的官方 Linux x64 工具包。把下载地址放到仓库 Secret `HARMONY_LINUX_TOOLS_URL`，把华为公布的 ZIP SHA-256 放到仓库 Variable `HARMONY_LINUX_TOOLS_SHA256` 后，原生任务会选择 `ubuntu-latest`。首次切换时从 `main` 手动运行工作流，选择 `release_channel=verify`，核对 Rust 原生库、HAP 元数据、发布 APP 签名与华为 API 访问。删除该 Variable 可切回 macOS。
+
 成功后在 Actions 的 Artifacts 下载 `harmony-api23plus-unsigned-<commit>`，包含：
 
 - Debug / Release 未签名 HAP。

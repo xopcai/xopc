@@ -19,25 +19,42 @@ function appleToken(env) {
   return `${unsigned}.${signature.toString('base64url')}`;
 }
 
-export async function readTestFlightBuild({ version, buildNumber }, { env = process.env, fetchImpl = fetch, checkAvailability = true } = {}) {
+export function createAppleApi(env = process.env, fetchImpl = fetch) {
   if (!hasAppleCredentials(env)) throw new Error('App Store Connect API credentials are required');
-  const token = appleToken(env);
-  async function get(path, query = {}) {
+  return async (path, { query = {}, method = 'GET', data } = {}) => {
     const url = new URL(`https://api.appstoreconnect.apple.com/v1/${path}`);
     url.search = new URLSearchParams(query);
-    const response = await fetchImpl(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
-    if (!response.ok) throw new Error(`App Store Connect returned HTTP ${response.status} for ${path}`);
+    const response = await fetchImpl(url, {
+      method,
+      headers: {
+        Authorization: `Bearer ${appleToken(env)}`,
+        ...(data && { 'Content-Type': 'application/json' }),
+      },
+      body: data && JSON.stringify({ data }),
+      signal: AbortSignal.timeout(20_000),
+      redirect: 'error',
+    });
+    if (!response.ok) throw new Error(`App Store Connect returned HTTP ${response.status} for ${method} ${path}`);
     return response.json();
-  }
-  const { data: apps } = await get('apps', { 'filter[bundleId]': bundleId });
+  };
+}
+
+export async function resolveAppId(request) {
+  const { data: apps } = await request('apps', { query: { 'filter[bundleId]': bundleId } });
   if (apps.length !== 1) throw new Error(`Expected one App Store Connect app for ${bundleId}`);
-  const { data: builds, included = [] } = await get('builds', {
-    'filter[app]': apps[0].id,
+  return apps[0].id;
+}
+
+export async function readTestFlightBuild({ version, buildNumber }, { env = process.env, fetchImpl = fetch, checkAvailability = true } = {}) {
+  const get = createAppleApi(env, fetchImpl);
+  const appId = await resolveAppId(get);
+  const { data: builds, included = [] } = await get('builds', { query: {
+    'filter[app]': appId,
     'filter[version]': buildNumber,
     'filter[preReleaseVersion.version]': version,
     'filter[preReleaseVersion.platform]': 'IOS',
     ...(checkAvailability ? { include: 'buildBetaDetail,betaGroups', 'limit[betaGroups]': 50 } : {}),
-  });
+  } });
   if (builds.length > 1) throw new Error('App Store Connect returned multiple builds for the exact app version and build number');
   if (builds.length === 0) return null;
   const build = builds[0];
