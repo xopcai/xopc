@@ -45,14 +45,17 @@ export function ProgressiveBlur({
       style={style}
     >
       {Array.from({ length: layers }).map((_, index) => {
-        const stops = [
-          index * segmentSize,
-          (index + 1) * segmentSize,
-          (index + 2) * segmentSize,
-          (index + 3) * segmentSize,
-        ].map(
-          (pos, stopIndex) =>
-            `rgba(255, 255, 255, ${stopIndex === 1 || stopIndex === 2 ? 1 : 0}) ${Math.min(100, pos * 100).toFixed(2)}%`,
+        const rawStops = [
+          { pos: index * segmentSize, alpha: 0 },
+          { pos: (index + 1) * segmentSize, alpha: 1 },
+          { pos: (index + 2) * segmentSize, alpha: 1 },
+        ];
+        if ((index + 3) * segmentSize <= 1 + 1e-6) {
+          rawStops.push({ pos: (index + 3) * segmentSize, alpha: 0 });
+        }
+        const stops = rawStops.map(
+          ({ pos, alpha }) =>
+            `rgba(255, 255, 255, ${alpha}) ${Math.min(100, pos * 100).toFixed(2)}%`,
         );
 
         const mask = `linear-gradient(${angle}deg, ${stops.join(', ')})`;

@@ -2,7 +2,7 @@
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mediaState = vi.hoisted(() => ({ mobile: true }));
@@ -92,6 +92,41 @@ describe('SettingsPageLayout mobile drill-down stack', () => {
       backButton.click();
     });
 
+    expect(container.querySelector('[data-settings-mobile-stack="list"]')).not.toBeNull();
+  });
+
+  it('syncs mobile stack state on browser back and programmatic route navigation', () => {
+    let nav: ReturnType<typeof useNavigate> | null = null;
+    function NavCapture() {
+      nav = useNavigate();
+      return null;
+    }
+
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={['/settings/overview']}>
+          <NavCapture />
+          <Routes>
+            <Route path="/settings" element={<SettingsPageLayout />}>
+              <Route path=":section" element={<div data-testid="settings-detail-outlet">Detail View</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+
+    expect(container.querySelector('[data-settings-mobile-stack="list"]')).not.toBeNull();
+
+    // Programmatic navigation from list to a deep settings route opens detail view.
+    act(() => {
+      nav!('/settings/appearance');
+    });
+    expect(container.querySelector('[data-settings-mobile-stack="detail"]')).not.toBeNull();
+
+    // Browser back to /settings/overview returns to list view.
+    act(() => {
+      nav!(-1);
+    });
     expect(container.querySelector('[data-settings-mobile-stack="list"]')).not.toBeNull();
   });
 });

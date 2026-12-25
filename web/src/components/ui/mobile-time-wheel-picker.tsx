@@ -33,6 +33,8 @@ interface WheelColumnProps {
 function WheelColumn({ ariaLabel, values, selectedValue, onSelect }: WheelColumnProps) {
   const wheelRef = useRef<HTMLDivElement | null>(null);
   const settleTimerRef = useRef<number | null>(null);
+  const recenteringRef = useRef(false);
+  const mountedRef = useRef(false);
   const count = values.length;
   const selectedIndex = Math.max(0, values.indexOf(selectedValue));
   const repeated = useMemo(
@@ -43,9 +45,18 @@ function WheelColumn({ ariaLabel, values, selectedValue, onSelect }: WheelColumn
 
   useEffect(() => {
     const wheel = wheelRef.current;
-    if (!wheel) return;
-    wheel.scrollTop = (baseOffset + selectedIndex) * ITEM_HEIGHT_PX;
-  }, [baseOffset, selectedIndex]);
+    if (!wheel || count === 0) return;
+
+    const currentIndex = modulo(Math.round(wheel.scrollTop / ITEM_HEIGHT_PX), count);
+    if (!mountedRef.current || currentIndex !== selectedIndex) {
+      mountedRef.current = true;
+      recenteringRef.current = true;
+      wheel.scrollTop = (baseOffset + selectedIndex) * ITEM_HEIGHT_PX;
+      window.requestAnimationFrame(() => {
+        recenteringRef.current = false;
+      });
+    }
+  }, [baseOffset, count, selectedIndex]);
 
   useEffect(() => () => {
     if (settleTimerRef.current !== null) {
@@ -62,23 +73,36 @@ function WheelColumn({ ariaLabel, values, selectedValue, onSelect }: WheelColumn
     const nextValue = values[wrappedIndex] ?? values[0] ?? 0;
     onSelect(nextValue);
 
+    if (count > 1 && (rawIndex < count || rawIndex >= count * 2)) {
+      recenteringRef.current = true;
+      wheel.scrollTop = (count + wrappedIndex) * ITEM_HEIGHT_PX;
+      window.requestAnimationFrame(() => {
+        recenteringRef.current = false;
+      });
+      return;
+    }
+
     const snappedTop = rawIndex * ITEM_HEIGHT_PX;
     if (Math.abs(wheel.scrollTop - snappedTop) > 0.5) {
       wheel.scrollTo?.({ top: snappedTop, behavior: scrollBehavior() });
     }
-
-    if (count > 1 && (rawIndex < count || rawIndex >= count * 2)) {
-      const recentered = (count + wrappedIndex) * ITEM_HEIGHT_PX;
-      wheel.scrollTop = recentered;
-    }
   }, [count, onSelect, values]);
 
   const handleScroll = useCallback(() => {
+    if (recenteringRef.current) return;
+    const wheel = wheelRef.current;
+    if (wheel && count > 0) {
+      const wrappedIndex = modulo(Math.round(wheel.scrollTop / ITEM_HEIGHT_PX), count);
+      const liveValue = values[wrappedIndex] ?? values[0] ?? 0;
+      if (liveValue !== selectedValue) {
+        onSelect(liveValue);
+      }
+    }
     if (settleTimerRef.current !== null) {
       window.clearTimeout(settleTimerRef.current);
     }
     settleTimerRef.current = window.setTimeout(settle, SETTLE_DELAY_MS);
-  }, [settle]);
+  }, [count, onSelect, selectedValue, settle, values]);
 
   const handleTapIndex = useCallback((index: number) => {
     const wheel = wheelRef.current;
@@ -86,7 +110,8 @@ function WheelColumn({ ariaLabel, values, selectedValue, onSelect }: WheelColumn
     const nextValue = values[wrappedIndex] ?? values[0] ?? 0;
     onSelect(nextValue);
     if (wheel) {
-      wheel.scrollTo?.({ top: index * ITEM_HEIGHT_PX, behavior: scrollBehavior() });
+      const targetIndex = count > 1 ? count + wrappedIndex : wrappedIndex;
+      wheel.scrollTo?.({ top: targetIndex * ITEM_HEIGHT_PX, behavior: scrollBehavior() });
     }
   }, [count, onSelect, values]);
 
@@ -101,16 +126,19 @@ function WheelColumn({ ariaLabel, values, selectedValue, onSelect }: WheelColumn
         paddingTop: ITEM_HEIGHT_PX * 2,
         paddingBottom: ITEM_HEIGHT_PX * 2,
       }}
-      className="no-scrollbar relative w-20 snap-y snap-mandatory overflow-y-auto overscroll-contain scroll-smooth"
+      className="no-scrollbar relative w-20 snap-y snap-mandatory overflow-y-auto overscroll-contain"
     >
       {repeated.map((itemValue, index) => {
+        const isCanonicalCopy = count <= 1 || (index >= baseOffset && index < baseOffset + count);
         const active = itemValue === selectedValue;
         return (
           <button
             key={`${index}-${itemValue}`}
             type="button"
-            role="option"
-            aria-selected={active}
+            role={isCanonicalCopy ? 'option' : undefined}
+            aria-selected={isCanonicalCopy ? active : undefined}
+            aria-hidden={isCanonicalCopy ? undefined : true}
+            tabIndex={isCanonicalCopy ? (active ? 0 : -1) : -1}
             onClick={() => handleTapIndex(index)}
             style={{ height: ITEM_HEIGHT_PX }}
             className={cn(
@@ -142,11 +170,30 @@ export interface MobileTimeWheelPickerSheetProps {
   portalContainer?: HTMLElement | null;
 }
 
+function nearestOption(values: readonly number[], target: number): number {
+  if (values.length === 0) return target;
+  if (values.includes(target)) return target;
+  let best = values[0];
+  let bestDist = Math.abs(best - target);
+  for (let i = 1; i < values.length; i++) {
+    const dist = Math.abs(values[i] - target);
+    if (dist < bestDist) {
+      best = values[i];
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
 /**
  * Floating iOS-style rounded bottom wheel sheet for touch / mobile time selection.
  */
-export function MobileTimeWheelPickerSheet({
-  open,
+export function MobileTimeWheelPickerSheet(props: MobileTimeWheelPickerSheetProps) {
+  if (!props.open) return null;
+  return <MobileTimeWheelPickerSheetOpen {...props} />;
+}
+
+function MobileTimeWheelPickerSheetOpen({
   onOpenChange,
   title,
   hourLabel,
@@ -160,33 +207,24 @@ export function MobileTimeWheelPickerSheet({
   onConfirm,
   portalContainer,
 }: MobileTimeWheelPickerSheetProps) {
-  const [draftHour, setDraftHour] = useState(initialHour);
-  const [draftMinute, setDraftMinute] = useState(initialMinute);
-
-  useEffect(() => {
-    if (open) {
-      setDraftHour(initialHour);
-      setDraftMinute(initialMinute);
-    }
-  }, [initialHour, initialMinute, open]);
-
-  if (!open) return null;
+  const [draftHour, setDraftHour] = useState(() => nearestOption(hours, initialHour));
+  const [draftMinute, setDraftMinute] = useState(() => nearestOption(minutes, initialMinute));
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root open onOpenChange={onOpenChange}>
       <Dialog.Portal container={portalContainer ?? undefined}>
         <Dialog.Overlay asChild>
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.16, ease: 'easeOut' }}
-            className="fixed inset-0 z-[80] bg-scrim/50 backdrop-blur-xs"
+            className="fixed inset-0 z-[300] bg-scrim/50 backdrop-blur-xs"
           />
         </Dialog.Overlay>
         <Dialog.Content
           aria-describedby={undefined}
           data-mobile-time-wheel-sheet=""
-          className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-[81] mx-auto max-w-md outline-none"
+          className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-[301] mx-auto max-w-md outline-none"
         >
           <motion.div
             initial={{ y: 40, opacity: 0, scale: 0.98 }}

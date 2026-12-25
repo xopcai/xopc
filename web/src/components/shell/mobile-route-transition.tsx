@@ -1,8 +1,8 @@
-import { motion } from 'motion/react';
-import { useRef, type ReactNode } from 'react';
+import { animate } from 'motion/react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 import { useHistoryTraversalInstantNav, useIosHistoryTraversalTracker } from '@/lib/ios-history-traversal';
-import { INSTANT_TRANSITION, NAV_SPRING } from '@/lib/motion';
+import { NAV_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { useMediaQuery } from '@/lib/use-media-query';
 
 const MOBILE_ROUTE_MQ = '(max-width: 767px)';
@@ -65,6 +65,7 @@ export function MobileRouteTransition({
 
   const prevRef = useRef({ pathname, depth });
   const directionRef = useRef<-1 | 0 | 1>(0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   if (prevRef.current.pathname !== pathname) {
     const prevDepth = prevRef.current.depth;
@@ -80,26 +81,52 @@ export function MobileRouteTransition({
 
   const direction = directionRef.current;
   const shouldSlide = isMobile && !instantTraversal && direction !== 0;
-  const motionKey = isMobile && direction !== 0 ? routeKey : transitionKey;
   const resolvedClassName = shouldSlide && className
     ? className.replace(/\bpage-enter\b/g, '').trim()
     : className;
 
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    if (!shouldSlide || prefersReducedMotion()) {
+      el.style.transform = '';
+      el.style.opacity = '';
+      return;
+    }
+
+    const fromX = direction > 0 ? '24%' : '-16%';
+    const fromOpacity = direction > 0 ? 0.45 : 0.7;
+    const controls = animate(
+      el,
+      { x: [fromX, '0%'], opacity: [fromOpacity, 1] },
+      NAV_SPRING,
+    );
+
+    let active = true;
+    void controls.then(() => {
+      if (!active) return;
+      el.style.transform = '';
+      el.style.opacity = '';
+    });
+
+    return () => {
+      active = false;
+      controls.stop();
+      el.style.transform = '';
+      el.style.opacity = '';
+    };
+  }, [direction, pathname, shouldSlide, transitionKey]);
+
   return (
-    <motion.div
-      key={motionKey}
+    <div
+      key={transitionKey}
+      ref={containerRef}
       data-mobile-route-depth={depth}
       data-mobile-route-direction={shouldSlide ? direction : 0}
-      initial={
-        shouldSlide
-          ? { x: direction > 0 ? '24%' : '-16%', opacity: direction > 0 ? 0.45 : 0.7 }
-          : false
-      }
-      animate={{ x: '0%', opacity: 1 }}
-      transition={shouldSlide ? NAV_SPRING : INSTANT_TRANSITION}
       className={resolvedClassName}
     >
       {children}
-    </motion.div>
+    </div>
   );
 }

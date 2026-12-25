@@ -18,7 +18,7 @@ export interface AmbientAnimationActivityOptions {
  * blurred so offscreen or occluded surfaces do not burn mobile CPU/GPU.
  */
 export function useAmbientAnimationActive(
-  targetRef: RefObject<Element | null>,
+  targetRef: RefObject<Element | null> | Element | null,
   options: AmbientAnimationActivityOptions = {},
 ): boolean {
   const { pauseOnBlur = false, enabled = true } = options;
@@ -73,7 +73,7 @@ export function useAmbientAnimationActive(
       return;
     }
 
-    const element = targetRef.current;
+    const element = targetRef && 'current' in targetRef ? targetRef.current : targetRef;
     if (!element || typeof IntersectionObserver === 'undefined') {
       setIsIntersecting(true);
       return;
