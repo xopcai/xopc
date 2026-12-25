@@ -198,15 +198,25 @@ private struct ChatImageStackCardTile: View {
         return String(format: AppLocalization.string("预览图片：%@", locale: locale), locale: locale, item.title)
     }
 
+    private var cachedImage: UIImage? {
+        MarkdownImageView.cachedThumbnail(
+            source: item.source,
+            configuration: configuration,
+            conversationID: conversationID,
+            maxPixel: maxPixel
+        )
+    }
+
     var body: some View {
+        let displayedImage = image ?? cachedImage
         let outerShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let frameShape = RoundedRectangle(cornerRadius: max(0, cornerRadius - 1), style: .continuous)
         let innerShape = RoundedRectangle(cornerRadius: max(0, cornerRadius - 3), style: .continuous)
         Button(action: onTap) {
             ZStack {
                 mobileTheme.grouped
-                if let image {
-                    Image(uiImage: image)
+                if let displayedImage {
+                    Image(uiImage: displayedImage)
                         .resizable()
                         .scaledToFill()
                         .frame(width: max(1, size.width - 6), height: max(1, size.height - 6), alignment: .top)
@@ -231,6 +241,12 @@ private struct ChatImageStackCardTile: View {
         .accessibilityLabel(previewAccessibilityLabel)
         .accessibilityIdentifier(isActive ? "markdown-image-preview" : "chat-image-stack-back")
         .task(id: "\(item.source)|\(conversationID ?? "")|\(maxPixel)") {
+            if let cached = cachedImage {
+                image = cached
+                isLoading = false
+                return
+            }
+            image = nil
             isLoading = true
             let loaded = await MarkdownImageView.loadThumbnail(
                 source: item.source,

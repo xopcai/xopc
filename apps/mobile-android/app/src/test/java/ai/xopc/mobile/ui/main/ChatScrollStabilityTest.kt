@@ -1,0 +1,119 @@
+package ai.xopc.mobile.ui.main
+
+import ai.xopc.mobile.gateway.ConversationMedia
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.unit.dp
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatScrollStabilityTest {
+
+  private fun assistantChatScreenSource(): String {
+    val candidates = listOf(
+      File("src/main/java/ai/xopc/mobile/ui/main/AssistantChatScreen.kt"),
+      File("app/src/main/java/ai/xopc/mobile/ui/main/AssistantChatScreen.kt"),
+    )
+    return candidates.firstOrNull { it.isFile }?.readText()
+      ?: error("Could not locate AssistantChatScreen.kt from ${File(".").absolutePath}")
+  }
+
+  @Test
+  fun chatMessagePaddingUsesStructuralEquality() {
+    val insets = PaddingValues(bottom = 84.dp)
+    val first = ChatMessagePadding(insets, 110.dp, 12.dp)
+    val second = ChatMessagePadding(insets, 110.dp, 12.dp)
+    val differentTop = ChatMessagePadding(insets, 120.dp, 12.dp)
+
+    assertEquals(first, second)
+    assertEquals(first.hashCode(), second.hashCode())
+    assertNotEquals(first, differentTop)
+  }
+
+  @Test
+  fun timelineAnimationsAreSuppressedWhileScrolledUpThroughHistory() {
+    assertFalse(
+      shouldAnimateTimelinePlacement(
+        motionAllowed = true,
+        followBottom = false,
+        suppressPlacementAnim = false,
+      ),
+    )
+    assertFalse(
+      shouldAnimateTimelineFade(
+        motionAllowed = true,
+        followBottom = false,
+        suppressPlacementAnim = false,
+        isLive = true,
+      ),
+    )
+    assertFalse(
+      shouldAnimateTimelineFade(
+        motionAllowed = true,
+        followBottom = true,
+        suppressPlacementAnim = false,
+        isLive = false,
+      ),
+    )
+    assertTrue(
+      shouldAnimateTimelinePlacement(
+        motionAllowed = true,
+        followBottom = true,
+        suppressPlacementAnim = false,
+      ),
+    )
+    assertTrue(
+      shouldAnimateTimelineFade(
+        motionAllowed = true,
+        followBottom = true,
+        suppressPlacementAnim = false,
+        isLive = true,
+      ),
+    )
+  }
+
+  @Test
+  fun boundedLruCacheEvictsLeastRecentlyUsedAndRejectsOversizedEntries() {
+    val cache = BoundedMemoryLruCache<String, String>(maxCost = 10, costOf = { it.length })
+    cache.put("a", "1234")
+    cache.put("b", "5678")
+    assertEquals("1234", cache.get("a")) // touch "a" so "b" is eldest
+    cache.put("c", "9012") // total would be 12 > 10 -> evicts "b"
+
+    assertEquals("1234", cache.get("a"))
+    assertNull(cache.get("b"))
+    assertEquals("9012", cache.get("c"))
+
+    cache.put("huge", "12345678901") // cost 11 > 10
+    assertNull(cache.get("huge"))
+    assertEquals(2, cache.size())
+  }
+
+  @Test
+  fun thumbnailCacheKeysDifferByMediaIdentityAndDecodeTarget() {
+    val first = ConversationMedia("img-1", "a.png", "image", "image/png", 100, "/api/files/1")
+    val second = ConversationMedia("img-2", "b.png", "image", "image/png", 100, "/api/files/2")
+
+    assertNotEquals(
+      ChatThumbnailCache.bitmapKey(first, 1440),
+      ChatThumbnailCache.bitmapKey(second, 1440),
+    )
+    assertNotEquals(
+      ChatThumbnailCache.bitmapKey(first, 1440),
+      ChatThumbnailCache.bitmapKey(first, 512),
+    )
+  }
+
+  @Test
+  fun assistantTimelineDoesNotUseImeNestedScroll() {
+    val source = assistantChatScreenSource()
+    assertFalse(
+      "AssistantChatScreen LazyColumn must not attach imeNestedScroll(), which causes IME/tab-bar flicker on scroll",
+      source.contains(".imeNestedScroll("),
+    )
+  }
+}

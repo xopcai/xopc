@@ -363,15 +363,29 @@ class UiArchitectureGuardTest {
       assistantComposer.contains(".heightIn(min = COMPOSER_ACTION_TOUCH_HEIGHT)"),
     )
     assertTrue(
-      "AssistantComposer must expand on focus+IME for both root and non-root chats",
-      assistantComposer.contains("(composerFocused && WindowInsets.isImeVisible && !showVoicePad)"),
+      "AssistantComposer must expand on focus+IME (tracking IME hide animation) for both root and non-root chats",
+      assistantComposer.contains("shouldTreatImeAsOccupying(") &&
+        assistantComposer.contains("(composerFocused && imeOccupying && !showVoicePad)"),
     )
     val sideChat = File(uiMainDir(), "SideChatSheet.kt").readText()
     assertTrue(
-      "SideChatComposerBar must expand on focus+IME and delegate layout to shared ChatComposerShell",
-      sideChat.contains("(composerFocused && WindowInsets.isImeVisible) || draft.isNotEmpty()") &&
+      "SideChatComposerBar must expand on focus+IME (tracking IME hide animation) and delegate layout to shared ChatComposerShell",
+      sideChat.contains("shouldTreatImeAsOccupying(") &&
+        sideChat.contains("(composerFocused && imeOccupying) || draft.isNotEmpty()") &&
         sideChat.contains("ChatComposerShell(") &&
         sideChat.contains("DraftAttachmentStrip("),
+    )
+    val assistantChat = File(uiMainDir(), "AssistantChatScreen.kt").readText()
+    assertTrue(
+      "AssistantChatScreen must dismiss keyboard on vertical user scroll and defer bottomChromeInsets out of composition",
+      assistantChat.contains("ChatScrollKeyboardDismissGuard(") &&
+        !assistantChat.contains("val bottomChromeHeight = bottomChromeInsets.calculateBottomPadding()"),
+    )
+    val mainScreen = File(uiMainDir(), "MainScreen.kt").readText()
+    assertTrue(
+      "MainScreen must bridge root dock clearance smoothly during IME animation without per-frame jump",
+      mainScreen.contains("shouldTreatImeAsOccupying(") &&
+        mainScreen.contains("computeRootDockImeSpacerHeightPx("),
     )
     assertTrue(
       "SideChat must align message rendering, live execution status, and composer actions with main chat",

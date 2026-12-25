@@ -138,8 +138,15 @@ describe('compact run transport', () => {
       payload: {
         data: {
           payload: {
+            activity: {
+              category: 'command',
+              action: 'execute',
+              label: '运行自动化测试',
+              ambientLabel: '验证修改结果',
+            },
             liveStatus: {
               phase: 'verifying',
+              source: 'tool',
               text: '正在运行自动化测试',
               ambientText: '正在验证修改结果',
             },
@@ -148,6 +155,54 @@ describe('compact run transport', () => {
       },
     });
     expect(JSON.stringify(compactToolStart)).not.toMatch(/TOKEN|ghp_|vitest|"args"/);
+    expect(compactToolStart).not.toHaveProperty('payload.data.payload.activity.source');
+    expect(compactToolStart).not.toHaveProperty('payload.data.payload.activity.sensitivity');
+
+    // Clean command exposes safe redacted target and tool_end forwards detail + durationMs
+    const cleanStart = mapper.map({
+      type: 'tool_execution_start',
+      toolCallId: 't2',
+      toolName: 'exec_command',
+      args: { command: 'git status --short' },
+    })[0];
+    const compactCleanStart = compactRunEvent(broker.publish('run:r', cleanStart.type, cleanStart));
+    expect(compactCleanStart).toMatchObject({
+      payload: {
+        data: {
+          payload: {
+            activity: {
+              label: '查看代码变更记录',
+              ambientLabel: '查看最近的改动',
+              target: 'git status --short',
+            },
+          },
+        },
+      },
+    });
+    const cleanEnd = mapper.map({
+      type: 'tool_execution_end',
+      toolCallId: 't2',
+      toolName: 'exec_command',
+      isError: true,
+      durationMs: 1420,
+      result: { content: [{ type: 'text', text: 'raw error' }], details: { timedOut: true } },
+    })[0];
+    const compactCleanEnd = compactRunEvent(broker.publish('run:r', cleanEnd.type, cleanEnd));
+    expect(compactCleanEnd).toMatchObject({
+      payload: {
+        data: {
+          payload: {
+            activity: {
+              label: '查看代码变更记录',
+              target: 'git status --short',
+              detail: '已超时',
+              durationMs: 1420,
+            },
+          },
+        },
+      },
+    });
+    expect(JSON.stringify(compactCleanEnd)).not.toContain('raw error');
   });
   it.each(['error', 'clarify_request', 'run_end', 'tts_audio', 'review'])('retains %s', type => {
     const event = new RealtimeBroker().publish('run:r', type, { type, payload: { message: 'important' } });

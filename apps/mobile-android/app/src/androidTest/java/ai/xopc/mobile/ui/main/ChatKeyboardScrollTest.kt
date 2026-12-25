@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.espresso.Espresso
@@ -69,6 +70,27 @@ class ChatKeyboardScrollTest {
     rule.onNodeWithText("Reply 29").assertIsNotDisplayed()
     rule.onNodeWithTag("assistant-jump-bottom").assertDoesNotExist()
     Espresso.pressBack()
+  }
+
+  @Test fun scrollingChatHistoryDismissesImeWithoutRebounding() {
+    showChat((0 until 30).map { ConversationMessage("message-$it", "assistant", "Reply $it") })
+    val message = rule.onNodeWithTag("message-assistant-card-message-29").fetchSemanticsNode()
+    val composer = rule.onNodeWithTag("assistant-bottom-surface").fetchSemanticsNode()
+    val input = rule.onNodeWithTag("assistant-input")
+    val opening = captureKeyboardTransition(message, composer, visible = true) { input.performClick() }
+    assertTracksComposer(opening, opening = true)
+    val closing = captureKeyboardTransition(message, composer, visible = false) {
+      rule.onNodeWithTag("assistant-message-list").performTouchInput { swipeDown() }
+    }
+    assertTrue("IME must dismiss when scrolling chat history", !closing.last().imeVisible)
+    input.assertIsNotFocused()
+    // Swiping upward at the bottom edge of a short list should also dismiss the keyboard.
+    captureKeyboardTransition(message, composer, visible = true) { input.performClick() }
+    val closingUp = captureKeyboardTransition(message, composer, visible = false) {
+      rule.onNodeWithTag("assistant-message-list").performTouchInput { swipeUp() }
+    }
+    assertTrue("IME must dismiss when swiping upward on the message list", !closingUp.last().imeVisible)
+    input.assertIsNotFocused()
   }
 
   @Suppress("DEPRECATION")

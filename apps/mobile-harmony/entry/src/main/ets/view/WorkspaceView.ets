@@ -1002,6 +1002,7 @@ export struct XopcWorkspaceView {
                     .fontSize(12).fontColor([this.colors.secondary]).accessibilityLevel('no')
                 }.padding({ left: 14, right: 14 })
               }.id('automation-ideas-toggle').height(44).padding(0).alignSelf(ItemAlign.Start)
+                .borderRadius(this.colors.corner(10))
                 .backgroundColor(Color.Transparent).accessibilitySelected(this.automationIdeasOpen)
                 .clickEffect(xopcClickEffect()).onClick((): void => { this.automationIdeasOpen = !this.automationIdeasOpen; })
             }

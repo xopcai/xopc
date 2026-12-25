@@ -1,6 +1,5 @@
 package ai.xopc.mobile.ui.main
 
-import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.ConversationNarration
 import ai.xopc.mobile.gateway.LiveExecutionStatus
@@ -8,115 +7,61 @@ import ai.xopc.mobile.gateway.RunStreamEvent
 import ai.xopc.mobile.gateway.mergeChatA2uiSurfaces
 import ai.xopc.mobile.gateway.mergeChatMcpAppSurfaces
 import ai.xopc.mobile.gateway.mergeChatPreviewSurfaces
+import java.util.Locale
 
-data class AssistantAmbientStatus(val emoji: String, val labelResId: Int)
-
-data class LiveToolActivity(
+data class LiveTimelineEntry(
   val id: String,
-  val toolName: String,
-  val category: String? = null,
-  val action: String? = null,
+  val kind: String, // "milestone" | "tool"
+  val label: String? = null,
+  val ambientLabel: String? = null,
+  val target: String? = null,
+  val detail: String? = null,
+  val durationMs: Long? = null,
+  val internal: Boolean = false,
   val status: String = "running",
 )
 
-internal object AssistantLiveActivityClassifier {
-  fun normalizedToolId(name: String): String {
-    val lower = name.trim().lowercase().replace('-', '_')
-    return lower.substringAfterLast("__").substringAfterLast('.')
-  }
+data class LiveStepRow(
+  val id: String,
+  val kind: String, // "milestone" | "tool"
+  val title: String,
+  val target: String? = null,
+  val count: Int = 1,
+  val meta: String? = null,
+  val status: String = "done",
+)
 
-  private fun isInternalDiscoveryTool(id: String): Boolean =
-    id in setOf("tool_search", "tool_manual", "skill_view")
+private val MILESTONE_LIVE_STATUS_SOURCES = setOf("thinking", "plan", "narrator", "retry")
 
-  fun assistantAmbientStatus(tool: LiveToolActivity?): AssistantAmbientStatus? {
-    if (tool == null) return null
-    val id = normalizedToolId(tool.toolName)
-    if (isInternalDiscoveryTool(id)) return null
-    when (id) {
-      "browser", "browser_use" -> return AssistantAmbientStatus("🌐", R.string.assistant_ambient_browser)
-      "image_generate", "image_generation" -> return AssistantAmbientStatus("🎨", R.string.assistant_ambient_image)
-      "music_generation" -> return AssistantAmbientStatus("🎵", R.string.assistant_ambient_music)
-      "video_draft", "video_generation" -> return AssistantAmbientStatus("🎬", R.string.assistant_ambient_video)
-      "delegate_task" -> return AssistantAmbientStatus("📋", R.string.assistant_ambient_task)
-    }
-    val category = tool.category?.lowercase().orEmpty()
-    val action = tool.action?.lowercase().orEmpty()
-    if (category == "memory" || "memory" in id || "recall" in id) {
-      return AssistantAmbientStatus("💭", R.string.assistant_ambient_memory)
-    }
-    if ((category == "web" && action == "search") || "web_search" in id || id == "search_web") {
-      return AssistantAmbientStatus("🔍", R.string.assistant_ambient_search)
-    }
-    if (category == "web" || category == "navigation" || id in setOf("web_fetch", "web_extract", "open_url")) {
-      return AssistantAmbientStatus("🌐", R.string.assistant_ambient_webpage)
-    }
-    if ((category == "file" && action in setOf("read", "list")) || category == "code" ||
-      id in setOf("read_file", "read_media", "list_dir", "grep", "find", "glob") || "search" in id) {
-      return AssistantAmbientStatus("📄", R.string.assistant_ambient_materials)
-    }
-    if (category == "file" || id in setOf("write_file", "edit_file", "apply_patch")) {
-      return AssistantAmbientStatus("✏️", R.string.assistant_ambient_content)
-    }
-    if (category == "command" || id in setOf("exec_command", "run_command", "bash", "shell")) {
-      return AssistantAmbientStatus("⚙️", R.string.assistant_ambient_working)
-    }
-    return null
-  }
+private fun formatMilestoneDisplayTitle(raw: String, isRunning: Boolean): String {
+  val trimmed = raw.trim()
+  if (isRunning) return trimmed
+  return trimmed.removePrefix("正在").trim().ifEmpty { trimmed }
+}
 
-  fun agentStatusResId(phase: String, runningTool: LiveToolActivity?): Int {
-    if (runningTool != null) {
-      val id = normalizedToolId(runningTool.toolName)
-      if (isInternalDiscoveryTool(id)) return R.string.agent_live_preparing_tools
-      when (id) {
-        "browser", "browser_use" -> return R.string.agent_live_browser
-        "image_generate", "image_generation" -> return R.string.agent_live_image
-        "music_generation" -> return R.string.agent_live_music
-        "video_draft", "video_generation" -> return R.string.agent_live_video
-        "delegate_task" -> return R.string.agent_live_delegate
-      }
-      val category = runningTool.category?.lowercase().orEmpty()
-      val action = runningTool.action?.lowercase().orEmpty()
-      if (category == "memory" || "memory" in id || "recall" in id) return R.string.agent_live_memory
-      if ((category == "web" && action == "search") || "web_search" in id || id == "search_web") return R.string.agent_live_search
-      if (category == "web" || category == "navigation" || id in setOf("web_fetch", "web_extract", "open_url")) return R.string.agent_live_webpage
-      if (category == "code") return R.string.agent_live_code
-      if ((category == "file" && action in setOf("read", "list")) || id in setOf("read_file", "read_media", "list_dir")) return R.string.agent_live_read
-      if (category == "file" || id in setOf("write_file", "edit_file", "apply_patch")) return R.string.agent_live_edit
-      if (category == "command" || id in setOf("exec_command", "run_command", "bash", "shell")) return R.string.agent_live_command
-      if (category == "planning" || id == "update_plan") return R.string.agent_live_plan
-      if ("search" in id) return R.string.agent_live_search
-      return R.string.agent_live_tool
-    }
-    return when (phase) {
-      "responding" -> R.string.agent_live_responding
-      "retrying" -> R.string.agent_live_retrying
-      else -> R.string.agent_live_thinking
-    }
-  }
+internal fun formatStepDurationMs(durationMs: Long?): String? {
+  if (durationMs == null || durationMs < 100L) return null
+  return if (durationMs < 1000L) "${durationMs}ms"
+  else String.format(Locale.US, "%.1fs", durationMs / 1000.0)
 }
 
 data class AssistantRunProgress(
   val runId: String? = null,
   val stages: List<ConversationNarration> = emptyList(),
   val status: String? = null,
-  val activeTools: List<LiveToolActivity> = emptyList(),
-  val phase: String = "thinking",
+  val timeline: List<LiveTimelineEntry> = emptyList(),
   val liveStatus: LiveExecutionStatus? = null,
   val textSurface: String? = null,
 ) {
   fun forRun(id: String): AssistantRunProgress = if (id == runId) this else AssistantRunProgress(id)
 
-  val runningTool: LiveToolActivity? get() = activeTools.lastOrNull { it.status == "running" }
+  val runningTool: LiveTimelineEntry?
+    get() = timeline.lastOrNull { it.kind == "tool" && it.status == "running" }
 
-  val completedToolCount: Int get() = activeTools.count { it.status != "running" }
+  val completedToolCount: Int
+    get() = timeline.count { it.kind == "tool" && it.status != "running" }
 
-  val assistantAmbientStatus: AssistantAmbientStatus?
-    get() = AssistantLiveActivityClassifier.assistantAmbientStatus(runningTool)
-
-  val agentStatusResId: Int
-    get() = AssistantLiveActivityClassifier.agentStatusResId(phase, runningTool)
-
-  fun liveDisplayLines(isAssistant: Boolean, fallbackText: String): List<String> {
+  fun liveDisplayLines(isAssistant: Boolean, placeholderText: String): List<String> {
     val candidates = mutableListOf<String>()
     liveStatus?.let { status ->
       val primary = if (isAssistant) {
@@ -129,81 +74,231 @@ data class AssistantRunProgress(
       hints.map(String::trim).filter(String::isNotEmpty).forEach { candidates += it }
     }
     if (candidates.isEmpty()) {
-      val cleaned = fallbackText.trim().trimEnd('…', '.')
+      val cleaned = placeholderText.trim().trimEnd('…', '.')
       if (cleaned.isNotEmpty()) candidates += cleaned
     }
     val seen = LinkedHashSet<String>()
     return candidates.filter { seen.add(it.lowercase()) }
   }
 
+  /** Builds a unified chronological timeline combining thinking/plan/narrator milestones and tool steps. */
+  fun executionDrawerRows(isAssistant: Boolean, maxRows: Int = 8): List<LiveStepRow> {
+    data class MutableGroup(
+      val id: String,
+      val kind: String,
+      val rawTitle: String,
+      val target: String?,
+      var count: Int,
+      var hasRunning: Boolean,
+      var lastStatus: String,
+      var lastDetail: String?,
+      var totalDurationMs: Long,
+      var hasDuration: Boolean,
+    )
+    val groups = mutableListOf<MutableGroup>()
+    for (entry in timeline) {
+      if (entry.internal) continue
+      val rawTitle = if (isAssistant) {
+        (entry.ambientLabel?.takeIf(String::isNotBlank) ?: entry.label)?.trim().orEmpty()
+      } else {
+        entry.label?.trim().orEmpty()
+      }
+      if (rawTitle.isEmpty()) continue
+      val target = if (isAssistant || entry.kind != "tool") null else entry.target?.takeIf(String::isNotBlank)
+      val normalizedTitle = if (entry.kind == "milestone") rawTitle.removePrefix("正在").trim().ifEmpty { rawTitle } else rawTitle
+      val previous = groups.lastOrNull()
+      val prevNormalized = previous?.let {
+        if (it.kind == "milestone") it.rawTitle.removePrefix("正在").trim().ifEmpty { it.rawTitle } else it.rawTitle
+      }
+      if (previous != null && previous.kind == entry.kind && prevNormalized == normalizedTitle && previous.target == target) {
+        if (entry.kind == "tool") previous.count += 1
+        if (entry.status == "running") previous.hasRunning = true
+        previous.lastStatus = entry.status
+        previous.lastDetail = entry.detail ?: previous.lastDetail
+        if (entry.durationMs != null) {
+          previous.totalDurationMs += entry.durationMs
+          previous.hasDuration = true
+        }
+      } else {
+        groups += MutableGroup(
+          id = entry.id,
+          kind = entry.kind,
+          rawTitle = rawTitle,
+          target = target,
+          count = 1,
+          hasRunning = entry.status == "running",
+          lastStatus = entry.status,
+          lastDetail = entry.detail,
+          totalDurationMs = entry.durationMs ?: 0L,
+          hasDuration = entry.durationMs != null,
+        )
+      }
+    }
+    return groups.takeLast(maxRows).map { group ->
+      val status = when {
+        group.hasRunning -> "running"
+        group.lastStatus == "error" -> "error"
+        else -> "done"
+      }
+      val title = if (group.kind == "milestone") {
+        formatMilestoneDisplayTitle(group.rawTitle, status == "running")
+      } else {
+        group.rawTitle
+      }
+      val meta = if (isAssistant || group.kind != "tool" || status == "running") {
+        null
+      } else {
+        val parts = buildList {
+          if (status == "error" && !group.lastDetail.isNullOrBlank()) add(group.lastDetail!!)
+          formatStepDurationMs(if (group.hasDuration) group.totalDurationMs else null)?.let { add(it) }
+        }
+        parts.joinToString(" · ").takeIf(String::isNotEmpty)
+      }
+      LiveStepRow(
+        id = group.id,
+        kind = group.kind,
+        title = title,
+        target = group.target,
+        count = group.count,
+        meta = meta,
+        status = status,
+      )
+    }
+  }
+
   fun apply(event: RunStreamEvent): AssistantRunProgress {
     val nextSurface = event.textSurface ?: textSurface
     val incomingLiveStatus = event.liveStatus
-    val nextLiveStatus = if (incomingLiveStatus != null && (liveStatus == null || incomingLiveStatus.seq >= liveStatus.seq)) {
-      incomingLiveStatus
-    } else {
-      liveStatus
-    }
-    return when (event.type) {
-      "run_start" -> copy(textSurface = nextSurface, liveStatus = nextLiveStatus, phase = if (runningTool != null) "tool" else "thinking")
-      "tool_start" -> {
-        val name = event.toolName
-        val callId = event.toolCallId ?: name?.let { "tool:${activeTools.size}:$it" }
-        if (callId == null || name == null) copy(textSurface = nextSurface, liveStatus = nextLiveStatus)
-        else {
-          val updated = if (activeTools.any { it.id == callId }) {
-            activeTools.map { if (it.id == callId) it.copy(status = "running") else it }
-          } else {
-            (activeTools + LiveToolActivity(callId, name, event.toolCategory, event.toolAction, "running")).takeLast(100)
-          }
-          copy(activeTools = updated, phase = "tool", textSurface = nextSurface, liveStatus = nextLiveStatus)
+    val acceptedLiveStatus = incomingLiveStatus != null && (liveStatus == null || incomingLiveStatus.seq >= liveStatus.seq)
+    val nextLiveStatus = if (acceptedLiveStatus) incomingLiveStatus else liveStatus
+
+    var nextTimeline = timeline
+    if (acceptedLiveStatus && incomingLiveStatus.source in MILESTONE_LIVE_STATUS_SOURCES) {
+      val label = incomingLiveStatus.text.trim()
+      val ambient = incomingLiveStatus.ambientText?.trim()?.takeIf(String::isNotEmpty)
+      if (label.isNotEmpty()) {
+        val closed = nextTimeline.map {
+          if (it.kind == "milestone" && it.status == "running") it.copy(status = "done") else it
         }
+        val last = closed.lastOrNull()
+        if (last != null && last.kind == "milestone" && last.label == label && last.ambientLabel == ambient) {
+          nextTimeline = closed.dropLast(1) + last.copy(status = "running")
+        } else {
+          nextTimeline = (closed + LiveTimelineEntry(
+            id = "ms:${incomingLiveStatus.seq}",
+            kind = "milestone",
+            label = label,
+            ambientLabel = ambient,
+            status = "running",
+          )).takeLast(120)
+        }
+      }
+    }
+
+    return when (event.type) {
+      "tool_start" -> {
+        val callId = event.toolCallId ?: return copy(timeline = nextTimeline, textSurface = nextSurface, liveStatus = nextLiveStatus)
+        val closed = nextTimeline.map {
+          if (it.kind == "milestone" && it.status == "running") it.copy(status = "done") else it
+        }
+        val updated = if (closed.any { it.kind == "tool" && it.id == callId }) {
+          closed.map {
+            if (it.kind == "tool" && it.id == callId) {
+              it.copy(
+                label = event.toolLabel ?: it.label,
+                ambientLabel = event.toolAmbientLabel ?: it.ambientLabel,
+                target = event.toolTarget ?: it.target,
+                internal = it.internal || event.toolInternal,
+                status = "running",
+              )
+            } else it
+          }
+        } else {
+          (closed + LiveTimelineEntry(
+            id = callId,
+            kind = "tool",
+            label = event.toolLabel,
+            ambientLabel = event.toolAmbientLabel,
+            target = event.toolTarget,
+            internal = event.toolInternal,
+            status = "running",
+          )).takeLast(120)
+        }
+        copy(timeline = updated, textSurface = nextSurface, liveStatus = nextLiveStatus)
+      }
+      "progress" -> {
+        val callId = event.toolCallId
+        val updated = if (event.stage == "tool_update" && callId != null && nextTimeline.any { it.kind == "tool" && it.id == callId }) {
+          nextTimeline.map {
+            if (it.kind == "tool" && it.id == callId) {
+              it.copy(
+                label = event.toolLabel ?: it.label,
+                ambientLabel = event.toolAmbientLabel ?: it.ambientLabel,
+                target = event.toolTarget ?: it.target,
+                internal = it.internal || event.toolInternal,
+              )
+            } else it
+          }
+        } else nextTimeline
+        copy(timeline = updated, textSurface = nextSurface, liveStatus = nextLiveStatus)
       }
       "tool_end" -> {
         val nextStatus = if (event.status == "error") "error" else "done"
+        fun applyEnd(item: LiveTimelineEntry): LiveTimelineEntry = item.copy(
+          label = event.toolLabel ?: item.label,
+          ambientLabel = event.toolAmbientLabel ?: item.ambientLabel,
+          target = event.toolTarget ?: item.target,
+          detail = event.toolDetail ?: item.detail,
+          durationMs = event.toolDurationMs ?: item.durationMs,
+          internal = item.internal || event.toolInternal,
+          status = nextStatus,
+        )
         val updated = when {
-          event.toolCallId != null && activeTools.any { it.id == event.toolCallId } ->
-            activeTools.map { if (it.id == event.toolCallId) it.copy(status = nextStatus) else it }
+          event.toolCallId != null && nextTimeline.any { it.kind == "tool" && it.id == event.toolCallId } ->
+            nextTimeline.map { if (it.kind == "tool" && it.id == event.toolCallId) applyEnd(it) else it }
           else -> {
-            val runningIndex = activeTools.indexOfLast { it.status == "running" }
-            if (runningIndex >= 0) activeTools.mapIndexed { idx, item -> if (idx == runningIndex) item.copy(status = nextStatus) else item }
-            else activeTools
+            val runningIndex = nextTimeline.indexOfLast { it.kind == "tool" && it.status == "running" }
+            if (runningIndex >= 0) nextTimeline.mapIndexed { idx, item -> if (idx == runningIndex) applyEnd(item) else item }
+            else nextTimeline
           }
         }
-        val stillRunning = updated.any { it.status == "running" }
-        copy(activeTools = updated, phase = if (stillRunning) "tool" else "thinking", textSurface = nextSurface, liveStatus = nextLiveStatus)
+        copy(timeline = updated, textSurface = nextSurface, liveStatus = nextLiveStatus)
       }
-      "progress" -> copy(
-        phase = if (event.stage in setOf("model_retry", "model_fallback")) "retrying" else phase,
-        textSurface = nextSurface,
-        liveStatus = nextLiveStatus,
-      )
-      "assistant_delta" -> copy(
-        phase = if (!event.delta.isNullOrEmpty() && runningTool == null) "responding" else phase,
-        textSurface = nextSurface,
-        liveStatus = nextLiveStatus,
-      )
       "run_end", "error" -> copy(
-        activeTools = activeTools.map {
+        timeline = nextTimeline.map {
           if (it.status == "running") it.copy(status = if (event.type == "error") "error" else "done") else it
         },
         textSurface = nextSurface,
         liveStatus = nextLiveStatus,
       )
-      else -> copy(textSurface = nextSurface, liveStatus = nextLiveStatus)
+      else -> copy(timeline = nextTimeline, textSurface = nextSurface, liveStatus = nextLiveStatus)
     }
   }
 
   fun record(id: String, text: String): AssistantRunProgress {
     val publicText = text.replace(Regex("\\s+"), " ").trim().take(160)
     if (publicText.isBlank() || stages.any { it.id == id }) return this
-    return copy(stages = stages + ConversationNarration(id, publicText))
+    val narrationEntryId = "narration:$id"
+    val nextTimeline = if (timeline.any { it.id == narrationEntryId }) {
+      timeline
+    } else {
+      (timeline.map { if (it.kind == "milestone" && it.status == "running") it.copy(status = "done") else it } +
+        LiveTimelineEntry(id = narrationEntryId, kind = "milestone", label = publicText, status = "done")).takeLast(120)
+    }
+    return copy(stages = stages + ConversationNarration(id, publicText), timeline = nextTimeline)
   }
 
   fun restore(messages: List<ConversationMessage>): AssistantRunProgress {
     if (runId == null) return this
     val saved = messages.filter { it.turnId == runId }.flatMap { it.narrations }
-    return copy(stages = (saved + stages).distinctBy { it.id })
+    val mergedStages = (saved + stages).distinctBy { it.id }
+    val existingIds = timeline.mapTo(hashSetOf()) { it.id }
+    val restoredMilestones = saved.mapNotNull { narration ->
+      val entryId = "narration:${narration.id}"
+      if (entryId in existingIds || narration.text.isBlank()) null
+      else LiveTimelineEntry(id = entryId, kind = "milestone", label = narration.text, status = "done")
+    }
+    return copy(stages = mergedStages, timeline = (restoredMilestones + timeline).takeLast(120))
   }
 
   val terminalStatus: String? get() = status?.takeIf { it in setOf("error", "cancelled", "suspended") }

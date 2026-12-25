@@ -782,17 +782,37 @@ private fun MessagePhotoSingle(
   onOpen: () -> Unit,
 ) {
   var attempt by remember(item) { mutableStateOf(0) }
-  val result by produceState<Result<android.graphics.Bitmap>?>(null, item, load, attempt) {
-    value = null
+  val currentLoad by rememberUpdatedState(load)
+  val hasLoader = load != null
+  val cacheKey = remember(item) { ChatThumbnailCache.bitmapKey(item, 1440) }
+  val cachedBitmap = remember(cacheKey) { ChatThumbnailCache.getBitmap(item, 1440) }
+  val result by produceState<Result<android.graphics.Bitmap>?>(
+    initialValue = cachedBitmap?.let { Result.success(it) },
+    cacheKey,
+    hasLoader,
+    attempt,
+  ) {
+    if (attempt == 0) {
+      val hit = ChatThumbnailCache.getBitmap(item, 1440)
+      if (hit != null) {
+        value = Result.success(hit)
+        return@produceState
+      }
+    } else {
+      value = null
+    }
     value = runCatching {
-      val bytes = load?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
+      val bytes = currentLoad?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
       withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, 1440) ?: error("INVALID_IMAGE") }
+    }.onSuccess { decoded ->
+      ChatThumbnailCache.putBitmap(item, 1440, decoded)
     }.onFailure { if (it is CancellationException) throw it }
   }
   val boxModifier = if (fillWidth) modifier.fillMaxWidth() else modifier
   BoxWithConstraints(boxModifier) {
     val bitmap = result?.getOrNull()
     val ratio = bitmap?.let { it.width.toFloat() / it.height.coerceAtLeast(1) }
+      ?: remember(cacheKey) { ChatThumbnailCache.getAspectRatio(item) }
     val size = computeSingleChatImageSize(
       availableWidth = maxWidth.value,
       naturalRatio = ratio,
@@ -851,16 +871,37 @@ private fun MessagePhotoSingle(
 @Composable
 private fun MessageReadingImage(item: ConversationMedia, load: (suspend (ConversationMedia) -> ByteArray)?, onOpen: () -> Unit) {
   var attempt by remember(item) { mutableStateOf(0) }
-  val result by produceState<Result<android.graphics.Bitmap>?>(null, item, load, attempt) {
-    value = null
+  val currentLoad by rememberUpdatedState(load)
+  val hasLoader = load != null
+  val cacheKey = remember(item) { ChatThumbnailCache.bitmapKey(item, 1440) }
+  val cachedBitmap = remember(cacheKey) { ChatThumbnailCache.getBitmap(item, 1440) }
+  val result by produceState<Result<android.graphics.Bitmap>?>(
+    initialValue = cachedBitmap?.let { Result.success(it) },
+    cacheKey,
+    hasLoader,
+    attempt,
+  ) {
+    if (attempt == 0) {
+      val hit = ChatThumbnailCache.getBitmap(item, 1440)
+      if (hit != null) {
+        value = Result.success(hit)
+        return@produceState
+      }
+    } else {
+      value = null
+    }
     value = runCatching {
-      val bytes = load?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
+      val bytes = currentLoad?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
       withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, 1440) ?: error("INVALID_IMAGE") }
+    }.onSuccess { decoded ->
+      ChatThumbnailCache.putBitmap(item, 1440, decoded)
     }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
   }
   BoxWithConstraints(Modifier.fillMaxWidth()) {
     val bitmap = result?.getOrNull()
-    val ratio = bitmap?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: (320f / 180f)
+    val ratio = bitmap?.let { it.width.toFloat() / it.height.coerceAtLeast(1) }
+      ?: remember(cacheKey) { ChatThumbnailCache.getAspectRatio(item) }
+      ?: (320f / 180f)
     val width = minOf(maxWidth.value, 320f, 280f * ratio, bitmap?.width?.toFloat() ?: 320f)
     val height = width / ratio
     Card(onClick = onOpen, modifier = Modifier.width(width.dp).height(height.dp).testTag("message-image-${item.id}"),

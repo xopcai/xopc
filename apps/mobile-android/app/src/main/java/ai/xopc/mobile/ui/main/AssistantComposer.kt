@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -72,6 +73,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -230,11 +233,28 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
   onClearDraftReplyTo: () -> Unit = {}) {
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
+  val density = LocalDensity.current
+  val imeInsets = WindowInsets.ime
+  val latestImeVisible by rememberUpdatedState(WindowInsets.isImeVisible)
+  val imeOccupying by remember(density, imeInsets) {
+    derivedStateOf { shouldTreatImeAsOccupying(latestImeVisible, imeInsets.getBottom(density)) }
+  }
   var composerFocused by remember { mutableStateOf(false) }
+  var sawImeWhileFocused by remember { mutableStateOf(false) }
+  LaunchedEffect(composerFocused, imeOccupying) {
+    if (!composerFocused) {
+      sawImeWhileFocused = false
+    } else if (imeOccupying) {
+      sawImeWhileFocused = true
+    } else if (sawImeWhileFocused) {
+      sawImeWhileFocused = false
+      focusManager.clearFocus(force = false)
+    }
+  }
   val showVoicePad = voiceMode || voicePhase != "idle"
   val hasPayload = composerValue.text.isNotBlank() || connection.draftRefs.isNotEmpty() ||
     connection.draftAttachments.isNotEmpty()
-  val expandedComposer = (composerFocused && WindowInsets.isImeVisible && !showVoicePad) ||
+  val expandedComposer = (composerFocused && imeOccupying && !showVoicePad) ||
     (composerFocused && connection.draftReplyTo != null && !showVoicePad) ||
     composerValue.text.isNotEmpty() || connection.draftRefs.isNotEmpty() || connection.draftAttachments.isNotEmpty()
   val showRootVoiceToggle = showVoicePad || !hasPayload || expandedComposer
