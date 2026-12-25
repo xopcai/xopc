@@ -339,6 +339,7 @@
     {"name":"chat_ai_response","value":"AI 回复"},
     {"name":"chat_previous_image","value":"上一张图片"},
     {"name":"chat_next_image","value":"下一张图片"},
+    {"name":"chat_image_stack_count","value":"%d 张图片"},
     {"name":"chat_jump_bottom","value":"回到最新消息"},
     {"name":"chat_thinking_effort","value":"思考强度"},
     {"name":"chat_thinking_selected","value":"当前选择"},

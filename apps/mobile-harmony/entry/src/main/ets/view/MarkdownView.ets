@@ -10,6 +10,7 @@ import { i18n } from '@kit.LocalizationKit';
 import { markdownLink, XopcMarkdownBlock, XopcMarkdownTableRow, XopcMarkdownCell } from '../common/markdown';
 import { XopcMarkdownProjection, XopcMarkdownInlineProjection, XopcMarkdownRenderSpan } from '../common/markdownProjection';
 import { copyChatMessage } from '../service/chatMessageActions';
+import { XopcChatImageGrid } from './ChatImageGrid';
 import { XopcChatMediaView } from './ChatMediaView';
 import { XopcHistoryMedia } from '../model/chat';
 import { XopcNoteAttachment } from '../model/note';
@@ -18,6 +19,7 @@ import { noteAttachmentIdFromUri } from '../common/noteDocument';
 import { internalMessageLink } from '../common/messageLink';
 import { normalizedFileMimeType } from '../common/filePreview';
 import { markdownReadingBlocks, markdownBlockGap, markdownPreviewBlocks, markdownPreviewBlockLines,
+  isMarkdownGroupedSecondaryImage, markdownImageGroupAt,
   markdownTableWidths, markdownCodeHighlightTokens, markdownTableToTsv, XopcCodeToken, XopcCodeTokenKind,
   MARKDOWN_TABLE_CELL_INSET, MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX } from '../common/markdownLayout';
 import { appSettings } from '../service/settings';
@@ -238,7 +240,11 @@ export struct XopcMarkdownView {
   }
   @Computed get mathAllowed(): boolean { return mathCandidateCount(this.content) <= 256; }
   private blockGap(index: number): number {
+    if (!this.inlineNoteImages && isMarkdownGroupedSecondaryImage(this.blocks, index)) return 0;
     return this.compactReading ? markdownBlockGap(this.blocks[index], this.blocks[index - 1]) : index > 0 ? 12 : 0;
+  }
+  private groupedImageFiles(index: number): XopcHistoryMedia[] {
+    return markdownImageGroupAt(this.blocks, index).map((block: XopcMarkdownBlock): XopcHistoryMedia => this.imageFile(block));
   }
   private blockLines(index: number): number {
     return markdownPreviewBlockLines(this.blocks, index, this.previewLineLimit);
@@ -475,10 +481,20 @@ export struct XopcMarkdownView {
             onPreviewTap: (): void => { this.onPreviewTap(); } })
             .width('100%').padding({ left: item.item.kind === 'quote' ? 12 : item.item.kind === 'list' ? Math.min(item.item.level, 6) * 12 : 0 })
         } else if (item.item.kind === 'image') {
-          Column() {
-            XopcChatMediaView({ file: this.imageFile(item.item), conversationId: this.conversationId,
-              noteInlineImage: this.inlineNoteImages, readingImage: !this.inlineNoteImages })
-          }.width(this.isCompactImage(item.item) ? 168 : '100%')
+          if (!this.inlineNoteImages && isMarkdownGroupedSecondaryImage(this.blocks, item.index)) {
+            // Rendered inside the leading consecutive image stack.
+          } else if (!this.inlineNoteImages && markdownImageGroupAt(this.blocks, item.index).length > 1) {
+            XopcChatImageGrid({
+              files: this.groupedImageFiles(item.index),
+              gallery: this.groupedImageFiles(item.index),
+              conversationId: this.conversationId,
+            })
+          } else {
+            Column() {
+              XopcChatMediaView({ file: this.imageFile(item.item), conversationId: this.conversationId,
+                noteInlineImage: this.inlineNoteImages, readingImage: !this.inlineNoteImages })
+            }.width(this.isCompactImage(item.item) ? 168 : '100%')
+          }
         } else if (item.item.kind === 'attachment') {
           if (this.attachmentMediaForBlock(item.item).type === 'audio') {
             XopcChatMediaView({ file: this.attachmentMediaForBlock(item.item), conversationId: this.conversationId, inlineVoice: true })

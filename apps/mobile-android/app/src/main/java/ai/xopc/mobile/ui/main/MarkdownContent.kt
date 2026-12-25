@@ -199,7 +199,13 @@ private fun StringBuilder.appendMarkdownFingerprint(node: Node) {
   append('\u0001')
 }
 
+internal data class MarkdownImageItem(
+  val destination: String,
+  val alt: String,
+)
+
 private val LocalMarkdownImageRenderer = compositionLocalOf<(@Composable (String, String) -> Unit)?> { null }
+private val LocalMarkdownImageGroupRenderer = compositionLocalOf<(@Composable (List<MarkdownImageItem>) -> Unit)?> { null }
 private val LocalMarkdownTaskToggle = compositionLocalOf<((Int, Boolean) -> Unit)?> { null }
 private val LocalMarkdownTaskIndices = compositionLocalOf<IdentityHashMap<Node, Int>> { IdentityHashMap() }
 
@@ -288,6 +294,47 @@ internal class MarkdownNoteReadingState {
   }
 }
 
+internal fun extractMarkdownImageOnlyParagraph(node: Node): List<MarkdownImageItem>? {
+  if (node !is Paragraph) return null
+  val images = mutableListOf<MarkdownImageItem>()
+  var child = node.firstChild
+  while (child != null) {
+    when (child) {
+      is Image -> {
+        val destination = child.destination.orEmpty().trim()
+        if (destination.isEmpty()) return null
+        val alt = buildString { child.children().forEach { if (it is MarkdownTextNode) append(it.literal) } }
+        images += MarkdownImageItem(destination = destination, alt = alt)
+      }
+      is Link -> {
+        var foundImg = false
+        var inner = child.firstChild
+        while (inner != null) {
+          when (inner) {
+            is Image -> {
+              val destination = inner.destination.orEmpty().trim()
+              if (destination.isEmpty()) return null
+              val alt = buildString { inner.children().forEach { if (it is MarkdownTextNode) append(it.literal) } }
+              images += MarkdownImageItem(destination = destination, alt = alt)
+              foundImg = true
+            }
+            is MarkdownTextNode -> if (inner.literal.isNotBlank()) return null
+            is SoftLineBreak, is HardLineBreak -> Unit
+            else -> return null
+          }
+          inner = inner.next
+        }
+        if (!foundImg) return null
+      }
+      is MarkdownTextNode -> if (child.literal.isNotBlank()) return null
+      is SoftLineBreak, is HardLineBreak -> Unit
+      else -> return null
+    }
+    child = child.next
+  }
+  return images.takeIf { it.isNotEmpty() }
+}
+
 /** Shared native Markdown renderer for messages, previews, and document content. */
 @Composable
 internal fun MarkdownContent(
@@ -299,6 +346,7 @@ internal fun MarkdownContent(
   streaming: Boolean = false,
   selectable: Boolean = true,
   renderImage: (@Composable (String, String) -> Unit)? = null,
+  renderImageGroup: (@Composable (List<MarkdownImageItem>) -> Unit)? = null,
   noteReader: MarkdownNoteReadingState? = null,
   onToggleTask: ((Int, Boolean) -> Unit)? = null,
   collapsibleHeadings: Boolean = false,
@@ -307,6 +355,7 @@ internal fun MarkdownContent(
   CompositionLocalProvider(
     LocalMarkdownSelection provides (selectable && onBlockTap == null),
     LocalMarkdownImageRenderer provides renderImage,
+    LocalMarkdownImageGroupRenderer provides renderImageGroup,
     LocalMarkdownTaskToggle provides onToggleTask,
   ) {
     MarkdownDocument(
@@ -424,12 +473,40 @@ private fun MarkdownDocument(
     Column(modifier = modifier.testTag("markdown-content"),
       verticalArrangement = Arrangement.spacedBy(12.dp)) {
       val imageRenderer = LocalMarkdownImageRenderer.current
-      val visible = if (imageRenderer == null) document else document.filterIndexed { index, block ->
+      val imageGroupRenderer = LocalMarkdownImageGroupRenderer.current
+      val visible = if (imageRenderer == null && imageGroupRenderer == null) document else document.filterIndexed { index, block ->
         index + 1 >= document.size || !redundantMarkdownImageLink(block.node, document[index + 1].node)
       }
-      visible.forEachIndexed { visibleIndex, block ->
+      var visibleIndex = 0
+      while (visibleIndex < visible.size) {
+        val block = visible[visibleIndex]
         if (collapsibleHeadings && isMarkdownBlockHiddenByCollapse(visible, visibleIndex, collapsedHeadings)) {
-          return@forEachIndexed
+          visibleIndex += 1
+          continue
+        }
+        val initialImages = if (imageGroupRenderer != null && noteReader == null && onBlockTap == null) {
+          extractMarkdownImageOnlyParagraph(block.node)
+        } else {
+          null
+        }
+        if (initialImages != null) {
+          val collected = initialImages.toMutableList()
+          var nextIndex = visibleIndex + 1
+          while (nextIndex < visible.size) {
+            if (collapsibleHeadings && isMarkdownBlockHiddenByCollapse(visible, nextIndex, collapsedHeadings)) break
+            val nextImages = extractMarkdownImageOnlyParagraph(visible[nextIndex].node) ?: break
+            collected.addAll(nextImages)
+            nextIndex += 1
+          }
+          if (collected.size > 1 && imageGroupRenderer != null) {
+            key("image-group-${block.id}") {
+              Box(Modifier.fillMaxWidth()) {
+                imageGroupRenderer(collected)
+              }
+            }
+            visibleIndex = nextIndex
+            continue
+          }
         }
         key(block.id) {
           CompositionLocalProvider(
@@ -443,12 +520,13 @@ private fun MarkdownDocument(
             } else Modifier
             val heading = block.node as? Heading
             val headingCollapsed = visibleIndex in collapsedHeadings
+            val currentVisibleIndex = visibleIndex
             val onToggleCollapse: (() -> Unit)? = if (collapsibleHeadings && heading != null) {
               {
                 collapsedHeadings = if (headingCollapsed) {
-                  collapsedHeadings - visibleIndex
+                  collapsedHeadings - currentVisibleIndex
                 } else {
-                  collapsedHeadings + visibleIndex
+                  collapsedHeadings + currentVisibleIndex
                 }
               }
             } else null
@@ -460,10 +538,10 @@ private fun MarkdownDocument(
                   semanticColors = semanticColors,
                   onOpenLink = onOpenLink,
                   onCopyCode = onCopyCode,
-                  isFirstBlock = visibleIndex == 0,
+                  isFirstBlock = currentVisibleIndex == 0,
                   headingCollapsed = headingCollapsed,
                   onToggleHeadingCollapse = onToggleCollapse,
-                  headingToggleTag = if (onToggleCollapse != null) "markdown-heading-toggle-$visibleIndex" else null,
+                  headingToggleTag = if (onToggleCollapse != null) "markdown-heading-toggle-$currentVisibleIndex" else null,
                   streamingTable = streaming && block.id == document.lastOrNull()?.id,
                 )
               }
@@ -483,16 +561,17 @@ private fun MarkdownDocument(
                   semanticColors = semanticColors,
                   onOpenLink = onOpenLink,
                   onCopyCode = onCopyCode,
-                  isFirstBlock = visibleIndex == 0,
+                  isFirstBlock = currentVisibleIndex == 0,
                   headingCollapsed = headingCollapsed,
                   onToggleHeadingCollapse = onToggleCollapse,
-                  headingToggleTag = if (onToggleCollapse != null) "markdown-heading-toggle-$visibleIndex" else null,
+                  headingToggleTag = if (onToggleCollapse != null) "markdown-heading-toggle-$currentVisibleIndex" else null,
                   streamingTable = streaming && block.id == document.lastOrNull()?.id,
                 )
               }
             }
           }
         }
+        visibleIndex += 1
       }
     }
       }
@@ -708,8 +787,9 @@ private fun MarkdownParagraph(
   onOpenLink: ((String) -> Unit)?,
 ) {
   val renderImage = LocalMarkdownImageRenderer.current
+  val renderImageGroup = LocalMarkdownImageGroupRenderer.current
   val children = node.children().toList()
-  if (renderImage == null || children.none { it is Image }) {
+  if ((renderImage == null && renderImageGroup == null) || children.none { it is Image }) {
     MarkdownInlineText(node, linkColor, semanticColors, onOpenLink, modifier = Modifier.fillMaxWidth().testTag("markdown-paragraph"))
     return
   }
@@ -726,11 +806,32 @@ private fun MarkdownParagraph(
     result
   }
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    groups.forEach { group ->
+    var groupIdx = 0
+    while (groupIdx < groups.size) {
+      val group = groups[groupIdx]
       val image = group.singleOrNull() as? Image
       if (image != null) {
-        val alt = buildString { image.children().forEach { if (it is MarkdownTextNode) append(it.literal) } }
-        renderImage(image.destination, alt)
+        val runImages = mutableListOf<MarkdownImageItem>()
+        var nextIdx = groupIdx
+        while (nextIdx < groups.size) {
+          val candidate = groups[nextIdx]
+          val img = candidate.singleOrNull() as? Image
+          if (img != null) {
+            val alt = buildString { img.children().forEach { if (it is MarkdownTextNode) append(it.literal) } }
+            runImages += MarkdownImageItem(destination = img.destination.orEmpty(), alt = alt)
+            nextIdx += 1
+          } else if (candidate.all { it is SoftLineBreak || it is HardLineBreak || (it is MarkdownTextNode && it.literal.isBlank()) }) {
+            nextIdx += 1
+          } else {
+            break
+          }
+        }
+        if (runImages.size > 1 && renderImageGroup != null) {
+          renderImageGroup(runImages)
+        } else {
+          runImages.forEach { item -> renderImage?.invoke(item.destination, item.alt) }
+        }
+        groupIdx = nextIdx
       } else {
         val codeBackground = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
         val text = buildAnnotatedString { group.forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink) } }
@@ -738,6 +839,7 @@ private fun MarkdownParagraph(
           StreamingMarkdownText(text, LocalStreamingMarkdown.current, Modifier.fillMaxWidth(),
             MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp), null)
         }
+        groupIdx += 1
       }
     }
   }

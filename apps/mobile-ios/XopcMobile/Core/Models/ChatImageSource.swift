@@ -257,3 +257,64 @@ enum ChatImageLayout {
         return max(64, tileWidth)
     }
 }
+
+enum ChatImageStackLayout {
+    static let maxVisibleLayers = 3
+    static let cardAspectRatio: CGFloat = 4.0 / 5.0
+
+    struct LayerTransform: Equatable {
+        let offsetX: CGFloat
+        let offsetY: CGFloat
+        let rotationDegrees: Double
+        let scale: CGFloat
+        let opacity: Double
+        let zIndex: Double
+    }
+
+    static func wrappedIndex(_ index: Int, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        return ((index % count) + count) % count
+    }
+
+    static func visibleIndices(activeIndex: Int, count: Int) -> [Int] {
+        guard count > 0 else { return [] }
+        let visibleCount = min(count, maxVisibleLayers)
+        let active = wrappedIndex(activeIndex, count: count)
+        return (0 ..< visibleCount).map { offset in
+            wrappedIndex(active + offset, count: count)
+        }
+    }
+
+    static func layer(at offset: Int, compact: Bool) -> LayerTransform {
+        switch offset {
+        case 0:
+            LayerTransform(offsetX: 0, offsetY: 0, rotationDegrees: 0, scale: 1.0, opacity: 1.0, zIndex: 30)
+        case 1:
+            LayerTransform(
+                offsetX: compact ? 10 : 13,
+                offsetY: compact ? 5 : 6,
+                rotationDegrees: compact ? 3.0 : 3.2,
+                scale: 0.96,
+                opacity: 0.96,
+                zIndex: 20
+            )
+        default:
+            LayerTransform(
+                offsetX: compact ? 18 : 22,
+                offsetY: compact ? 9 : 11,
+                rotationDegrees: compact ? 5.2 : 5.6,
+                scale: 0.92,
+                opacity: 0.84,
+                zIndex: 10
+            )
+        }
+    }
+
+    static func cardSize(availableWidth: CGFloat, compact: Bool) -> CGSize {
+        let horizontalReserve: CGFloat = compact ? 44 : 52
+        let maxCardWidth: CGFloat = compact ? 196 : 236
+        let minCardWidth: CGFloat = compact ? 132 : 156
+        let safeWidth = max(minCardWidth, min(maxCardWidth, availableWidth - horizontalReserve))
+        return CGSize(width: safeWidth, height: (safeWidth / cardAspectRatio).rounded())
+    }
+}

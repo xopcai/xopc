@@ -168,3 +168,64 @@ export function computeChatCollagePlan(
     rows,
   };
 }
+
+export const CHAT_IMAGE_STACK_MAX_VISIBLE = 3;
+export const CHAT_IMAGE_STACK_ASPECT_RATIO = 4 / 5;
+
+export interface XopcChatImageStackLayer {
+  offsetX: number;
+  offsetY: number;
+  rotate: number;
+  scale: number;
+  opacity: number;
+  zIndex: number;
+}
+
+export function wrapChatImageStackIndex(index: number, count: number): number {
+  if (count <= 0) return 0;
+  return ((index % count) + count) % count;
+}
+
+export function visibleChatImageStackIndices(activeIndex: number, count: number): number[] {
+  if (count <= 0) return [];
+  const visibleCount = Math.min(count, CHAT_IMAGE_STACK_MAX_VISIBLE);
+  const active = wrapChatImageStackIndex(activeIndex, count);
+  const result: number[] = [];
+  for (let offset = 0; offset < visibleCount; offset++) {
+    result.push(wrapChatImageStackIndex(active + offset, count));
+  }
+  return result;
+}
+
+export function chatImageStackLayer(offset: number, compact: boolean): XopcChatImageStackLayer {
+  if (offset <= 0) {
+    return { offsetX: 0, offsetY: 0, rotate: 0, scale: 1, opacity: 1, zIndex: 30 };
+  }
+  if (offset === 1) {
+    return {
+      offsetX: compact ? 10 : 13,
+      offsetY: compact ? 5 : 6,
+      rotate: compact ? 3.0 : 3.2,
+      scale: 0.96,
+      opacity: 0.96,
+      zIndex: 20,
+    };
+  }
+  return {
+    offsetX: compact ? 18 : 22,
+    offsetY: compact ? 9 : 11,
+    rotate: compact ? 5.2 : 5.6,
+    scale: 0.92,
+    opacity: 0.84,
+    zIndex: 10,
+  };
+}
+
+export function computeChatImageStackCardSize(availableWidth: number, compact: boolean): XopcChatImageSize {
+  const horizontalReserve = compact ? 44 : 52;
+  const maxWidth = compact ? 196 : 236;
+  const minWidth = compact ? 132 : 156;
+  const width = Math.max(minWidth, Math.min(maxWidth, availableWidth - horizontalReserve));
+  const height = Math.round(width / CHAT_IMAGE_STACK_ASPECT_RATIO);
+  return { width, height };
+}

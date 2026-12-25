@@ -185,6 +185,12 @@ struct MarkdownBodyView: View {
                 continue
             }
 
+            if let groupedImages = groupedImageStack(in: parts, at: index, blockIndex: blockIndex, hidden: hiddenBelowLevel != nil) {
+                entries.append(groupedImages.entry)
+                index = groupedImages.nextIndex
+                continue
+            }
+
             // Checklist task index tracking (matches NoteMarkdownCodec.toggleMarkdownTask)
             var assignedTaskIndex: Int?
             if case let .bullet(_, text) = part.block {
@@ -200,6 +206,7 @@ struct MarkdownBodyView: View {
                 blockIndex: blockIndex,
                 block: part.block,
                 callout: nil,
+                imageGroup: nil,
                 taskIndex: assignedTaskIndex,
                 hidden: hiddenBelowLevel != nil
             ))
@@ -229,11 +236,49 @@ struct MarkdownBodyView: View {
     }
 
     private func headingEntry(_ part: MarkdownPart, blockIndex: Int, hidden: Bool) -> MarkdownRenderEntry {
-        MarkdownRenderEntry(id: part.id, blockIndex: blockIndex, block: part.block, callout: nil, taskIndex: nil, hidden: hidden)
+        MarkdownRenderEntry(id: part.id, blockIndex: blockIndex, block: part.block, callout: nil, imageGroup: nil, taskIndex: nil, hidden: hidden)
     }
 }
 
 private extension MarkdownBodyView {
+    func groupedImageStack(
+        in parts: [MarkdownPart],
+        at index: Int,
+        blockIndex: Int,
+        hidden: Bool
+    ) -> (entry: MarkdownRenderEntry, nextIndex: Int)? {
+        guard onBlockTap == nil, case let .image(firstAlt, firstSource) = parts[index].block else { return nil }
+        var collected: [ChatImageGalleryItem] = [
+            ChatImageGalleryItem(
+                title: firstAlt.hasSuffix("|thumb") ? String(firstAlt.dropLast(6)) : firstAlt,
+                source: firstSource
+            )
+        ]
+        var nextIndex = index + 1
+        while nextIndex < parts.count, case let .image(alt, source) = parts[nextIndex].block {
+            collected.append(
+                ChatImageGalleryItem(
+                    title: alt.hasSuffix("|thumb") ? String(alt.dropLast(6)) : alt,
+                    source: source
+                )
+            )
+            nextIndex += 1
+        }
+        guard collected.count > 1 else { return nil }
+        return (
+            MarkdownRenderEntry(
+                id: parts[index].id,
+                blockIndex: blockIndex,
+                block: parts[index].block,
+                callout: nil,
+                imageGroup: collected,
+                taskIndex: nil,
+                hidden: hidden
+            ),
+            nextIndex
+        )
+    }
+
     func groupedQuoteOrCallout(
         in parts: [MarkdownPart],
         at index: Int,
@@ -243,13 +288,13 @@ private extension MarkdownBodyView {
         let part = parts[index]
         if let callout = groupedCallout(in: parts, at: index) {
             return (
-                MarkdownRenderEntry(id: part.id, blockIndex: blockIndex, block: part.block, callout: callout.content, taskIndex: nil, hidden: hidden),
+                MarkdownRenderEntry(id: part.id, blockIndex: blockIndex, block: part.block, callout: callout.content, imageGroup: nil, taskIndex: nil, hidden: hidden),
                 callout.nextIndex
             )
         }
         if onBlockTap == nil, let quote = groupedQuote(in: parts, at: index) {
             return (
-                MarkdownRenderEntry(id: part.id, blockIndex: blockIndex, block: .quote(quote.text), callout: nil, taskIndex: nil, hidden: hidden),
+                MarkdownRenderEntry(id: part.id, blockIndex: blockIndex, block: .quote(quote.text), callout: nil, imageGroup: nil, taskIndex: nil, hidden: hidden),
                 quote.nextIndex
             )
         }
@@ -309,6 +354,7 @@ struct MarkdownRenderEntry: Identifiable {
     let blockIndex: Int
     let block: MarkdownBlock
     let callout: MarkdownCalloutContent?
+    let imageGroup: [ChatImageGalleryItem]?
     let taskIndex: Int?
     let hidden: Bool
 }

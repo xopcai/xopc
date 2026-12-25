@@ -710,6 +710,7 @@
     <string name="message_fewer_attachments">收起附件</string>
     <string name="message_previous_image">上一张</string>
     <string name="message_next_image">下一张</string>
+    <string name="message_image_stack_count">%1$d 张图片</string>
     <string name="message_audio_play">播放</string>
     <string name="message_audio_pause">暂停</string>
     <string name="message_preview_unavailable">暂时无法加载这个附件。</string>

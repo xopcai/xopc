@@ -709,6 +709,7 @@ private extension MessageBubble {
                 fillWidth: !isUserSingleStandalonePhoto,
                 topCornerRadius: topCorner,
                 bottomCornerRadius: bottomCorner,
+                compact: true,
                 configuration: configuration,
                 conversationID: conversationID
             )
