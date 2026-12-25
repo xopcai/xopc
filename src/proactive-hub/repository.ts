@@ -722,6 +722,22 @@ export function saveProactiveItem(input: {
   });
 }
 
+export function wakeDueSnoozedProactiveItems(ownerId: string, now = Date.now()): number {
+  return runSqliteWriteTransaction(db => {
+    const result = db.prepare(`
+      UPDATE proactive_items
+      SET state = 'ready',
+          human_resolution_json = NULL,
+          valid_until = CASE WHEN valid_until < ? THEN ? ELSE valid_until END,
+          updated_at = ?
+      WHERE owner_id = ?
+        AND state = 'snoozed'
+        AND COALESCE(CAST(json_extract(human_resolution_json, '$.snoozeUntil') AS INTEGER), valid_until) <= ?
+    `).run(now + 24 * 3_600_000, now + 24 * 3_600_000, now, ownerId, now);
+    return Number(result.changes ?? 0);
+  });
+}
+
 export function listProactiveInboxItems(
   ownerId: string,
   options: { includeActed?: boolean; limit?: number; now?: number; projectId?: string; taskId?: string } = {},
@@ -730,6 +746,7 @@ export function listProactiveInboxItems(
   const limit = Math.max(1, Math.min(options.limit ?? 30, 100));
   const projectId = options.projectId?.trim() || undefined;
   const taskId = options.taskId?.trim() || undefined;
+  wakeDueSnoozedProactiveItems(ownerId, now);
   const db = getSqliteDatabase();
   db.prepare(`
     UPDATE proactive_items SET state = 'expired', updated_at = ?
@@ -864,6 +881,21 @@ export function flushPulseDigestBatch(input: {
   });
 }
 
+export function markProactiveItemStale(
+  ownerId: string,
+  itemId: string,
+  now = Date.now(),
+): void {
+  runSqliteWriteTransaction(db => {
+    db.prepare(`
+      UPDATE proactive_items
+      SET state = 'stale',
+          updated_at = ?
+      WHERE id = ? AND owner_id = ? AND state IN ('ready', 'delivered', 'buffered_digest')
+    `).run(now, itemId, ownerId);
+  });
+}
+
 export function markProactiveConversationDelivered(
   ownerId: string,
   itemId: string,
@@ -919,11 +951,16 @@ export function applyProactiveItemResolution(
       nextTier = 'tier_b_digest';
     } else if (input.action === 'snooze') {
       nextState = 'snoozed';
+      resolution.snoozeUntil = Math.max(input.untilMs, now + 60_000);
     } else if (input.action === 'mute_rule') {
       nextState = 'muted';
       resolution.muteMode = input.mode;
       if (input.senderOrSubjectFilter) resolution.senderOrSubjectFilter = input.senderOrSubjectFilter;
     }
+
+    const nextValidUntil = input.action === 'snooze'
+      ? Math.max(current.validUntil, (resolution.snoozeUntil ?? now + 60_000) + 24 * 3_600_000)
+      : current.validUntil;
 
     db.prepare(`
       UPDATE proactive_items
@@ -937,7 +974,7 @@ export function applyProactiveItemResolution(
       nextTier,
       nextState,
       JSON.stringify(resolution),
-      input.action === 'snooze' ? Math.max(input.untilMs, now + 60_000) : current.validUntil,
+      nextValidUntil,
       now,
       itemId,
       ownerId,
@@ -991,19 +1028,35 @@ export function countPendingProactiveItems(ownerId: string, now = Date.now()): n
   return Number(row.n);
 }
 
-export function getProactiveHubMetrics(ownerId: string, now = Date.now()): ProactiveHubMetrics {
+export function countPulseDigests(ownerId: string, sinceMs?: number): number {
+  const db = getSqliteDatabase();
+  const row = sinceMs !== undefined
+    ? db.prepare(`
+        SELECT COUNT(*) AS n FROM proactive_items
+        WHERE owner_id = ? AND category = 'pulse_digest' AND created_at >= ?
+      `).get(ownerId, sinceMs) as { n?: number } | undefined
+    : db.prepare(`
+        SELECT COUNT(*) AS n FROM proactive_items
+        WHERE owner_id = ? AND category = 'pulse_digest'
+      `).get(ownerId) as { n?: number } | undefined;
+  return Number(row?.n ?? 0);
+}
+
+export function getProactiveHubMetrics(ownerId: string, now = Date.now(), sinceMs?: number): ProactiveHubMetrics {
   const db = getSqliteDatabase();
   const count = (sql: string, ...params: Array<string | number>) =>
     Number((db.prepare(sql).get(...params) as { n?: number } | undefined)?.n ?? 0);
+  const sinceClause = sinceMs !== undefined ? ' AND updated_at >= ?' : '';
+  const sinceParams = sinceMs !== undefined ? [sinceMs] : [];
 
   return {
     activeSubscriptions: count('SELECT COUNT(*) AS n FROM proactive_subscriptions WHERE owner_id = ? AND enabled = 1', ownerId),
     bufferingSignals: count("SELECT COUNT(*) AS n FROM proactive_coalesced_signals WHERE owner_id = ? AND status = 'buffering'", ownerId),
-    droppedSignalsTotal: count("SELECT COALESCE(SUM(event_count), 0) AS n FROM proactive_coalesced_signals WHERE owner_id = ? AND status = 'dropped'", ownerId),
+    droppedSignalsTotal: count(`SELECT COALESCE(SUM(event_count), 0) AS n FROM proactive_coalesced_signals WHERE owner_id = ? AND status = 'dropped'${sinceClause}`, ownerId, ...sinceParams),
     inboxPendingCount: countPendingProactiveItems(ownerId, now),
-    chatEscalatedCount: count("SELECT COUNT(*) AS n FROM proactive_items WHERE owner_id = ? AND tier = 'tier_s_chat'", ownerId),
+    chatEscalatedCount: count(`SELECT COUNT(*) AS n FROM proactive_items WHERE owner_id = ? AND tier = 'tier_s_chat'${sinceClause}`, ownerId, ...sinceParams),
     digestBufferedCount: count("SELECT COUNT(*) AS n FROM proactive_items WHERE owner_id = ? AND tier = 'tier_b_digest' AND state = 'buffered_digest' AND valid_until > ?", ownerId, now),
-    actedCount: count("SELECT COUNT(*) AS n FROM proactive_items WHERE owner_id = ? AND state = 'acted'", ownerId),
-    mutedCount: count("SELECT COUNT(*) AS n FROM proactive_items WHERE owner_id = ? AND state = 'muted'", ownerId),
+    actedCount: count(`SELECT COUNT(*) AS n FROM proactive_items WHERE owner_id = ? AND state = 'acted'${sinceClause}`, ownerId, ...sinceParams),
+    mutedCount: count(`SELECT COUNT(*) AS n FROM proactive_items WHERE owner_id = ? AND state = 'muted'${sinceClause}`, ownerId, ...sinceParams),
   };
 }
