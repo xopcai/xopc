@@ -99,6 +99,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -121,6 +122,7 @@ import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -511,6 +513,67 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     }
     }
 
+    if (!isUser && !streaming && actionsEnabled && !selectingText && displayText.isNotBlank()) {
+      AssistantQuickActionRow(
+        messageId = message.id,
+        onCopy = { onCopy(displayText) },
+        onMore = onMore,
+      )
+    }
+
+    }
+  }
+}
+
+@Composable
+private fun AssistantQuickActionRow(
+  messageId: String,
+  onCopy: () -> Unit,
+  onMore: () -> Unit,
+) {
+  var copied by remember(messageId) { mutableStateOf(false) }
+  var copyResetJob by remember(messageId) { mutableStateOf<Job?>(null) }
+  val scope = rememberCoroutineScope()
+  val view = LocalView.current
+  val iconTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+  Row(
+    modifier = Modifier.padding(start = 2.dp),
+    horizontalArrangement = Arrangement.spacedBy(0.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    IconButton(
+      onClick = {
+        XopcHaptics.confirm(view)
+        onCopy()
+        copied = true
+        copyResetJob?.cancel()
+        copyResetJob = scope.launch {
+          delay(1500L)
+          copied = false
+        }
+      },
+      modifier = Modifier.size(40.dp).testTag("message-quick-copy-$messageId"),
+    ) {
+      Icon(
+        painter = painterResource(if (copied) R.drawable.action_check_circle else R.drawable.message_copy),
+        contentDescription = stringResource(R.string.assistant_copy),
+        tint = if (copied) MaterialTheme.colorScheme.primary else iconTint,
+        modifier = Modifier.size(16.dp),
+      )
+    }
+    IconButton(
+      onClick = {
+        XopcHaptics.click(view)
+        onMore()
+      },
+      modifier = Modifier.size(40.dp).testTag("message-quick-more-$messageId"),
+    ) {
+      Icon(
+        painter = painterResource(R.drawable.action_more_horizontal),
+        contentDescription = stringResource(R.string.assistant_message_more),
+        tint = iconTint,
+        modifier = Modifier.size(16.dp),
+      )
     }
   }
 }

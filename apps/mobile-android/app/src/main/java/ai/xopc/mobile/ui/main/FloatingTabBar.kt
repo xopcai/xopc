@@ -44,12 +44,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -152,13 +156,58 @@ internal fun FloatingTabBar(
       .padding(top = FLOATING_TAB_BAR_TOP_PADDING, bottom = FLOATING_TAB_BAR_BOTTOM_MARGIN),
     contentAlignment = Alignment.Center,
   ) {
+    val motionAllowed = rememberMotionAllowed()
+    val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
+    val tabCount = tabs.size.coerceAtLeast(1)
+    val animatedTabIndex = remember { Animatable(selectedIndex.toFloat()) }
+    var lastTargetIndex by remember { mutableStateOf(selectedIndex) }
+    var spanDistance by remember { mutableStateOf(0f) }
+    LaunchedEffect(selectedIndex, motionAllowed) {
+      if (!motionAllowed) {
+        spanDistance = 0f
+        lastTargetIndex = selectedIndex
+        animatedTabIndex.snapTo(selectedIndex.toFloat())
+      } else if (selectedIndex != lastTargetIndex) {
+        spanDistance = abs(selectedIndex - animatedTabIndex.value).coerceAtLeast(1f)
+        lastTargetIndex = selectedIndex
+        animatedTabIndex.animateTo(
+          targetValue = selectedIndex.toFloat(),
+          animationSpec = XopcMotionTokens.standardSpring(),
+        )
+        spanDistance = 0f
+      }
+    }
+    val pillFillColor = scheme.primaryContainer
     Row(
       modifier = Modifier
         .fillMaxWidth()
         .height(FLOATING_TAB_BAR_HEIGHT)
         .semantics { contentDescription = barLabel }
         .testTag("floating-tab-bar")
-        .padding(horizontal = 4.dp),
+        .padding(horizontal = 4.dp)
+        .drawBehind {
+          val gapPx = 2.dp.toPx()
+          val totalGaps = (tabCount - 1).coerceAtLeast(0) * gapPx
+          val slotWidth = ((size.width - totalGaps) / tabCount).coerceAtLeast(0f)
+          val basePillWidth = minOf(FLOATING_TAB_PILL_WIDTH.toPx(), slotWidth)
+          val current = animatedTabIndex.value.coerceIn(0f, (tabCount - 1).toFloat())
+          val travelProgress = if (spanDistance > 0.01f) {
+            (1f - (abs(selectedIndex - current) / spanDistance)).coerceIn(0f, 1f)
+          } else 0f
+          val stretchFactor = 1f + (sin(travelProgress * PI).toFloat() * 0.10f)
+          val pillWidth = (basePillWidth * stretchFactor).coerceAtMost(size.width)
+          val pillHeight = FLOATING_TAB_ITEM_HEIGHT.toPx().coerceAtMost(size.height)
+          val visualIndex = if (layoutDirection == LayoutDirection.Rtl) (tabCount - 1) - current else current
+          val centerX = visualIndex * (slotWidth + gapPx) + slotWidth / 2f
+          val left = (centerX - pillWidth / 2f).coerceIn(0f, (size.width - pillWidth).coerceAtLeast(0f))
+          val top = (size.height - pillHeight) / 2f
+          drawRoundRect(
+            color = pillFillColor,
+            topLeft = Offset(left, top),
+            size = Size(pillWidth, pillHeight),
+            cornerRadius = CornerRadius(pillHeight / 2f, pillHeight / 2f),
+          )
+        },
       horizontalArrangement = Arrangement.spacedBy(2.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -455,14 +504,6 @@ private fun FloatingTabSlot(
     animationSpec = tween(XopcMotionTokens.MicroMs, easing = XopcMotionTokens.StandardEasing),
     label = "tab highlight",
   )
-  val selectionFill by androidx.compose.animation.animateColorAsState(
-    targetValue = if (isSelected) scheme.primaryContainer else Color.Transparent,
-    animationSpec = tween(
-      durationMillis = xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed),
-      easing = XopcMotionTokens.StandardEasing,
-    ),
-    label = "tab selection pill",
-  )
 
   val isBurstBounceActive = tab != null && swipeClearController != null &&
     swipeClearController.activeTab == tab &&
@@ -645,7 +686,7 @@ private fun FloatingTabSlot(
   ) {
     Box(
       Modifier.widthIn(max = FLOATING_TAB_PILL_WIDTH).fillMaxWidth().height(FLOATING_TAB_ITEM_HEIGHT)
-        .background(scheme.onSurface.copy(alpha = highlightAlpha).compositeOver(selectionFill), CircleShape),
+        .background(scheme.onSurface.copy(alpha = highlightAlpha), CircleShape),
     )
     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
       Box(

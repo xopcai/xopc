@@ -45,6 +45,7 @@ import ai.xopc.mobile.gateway.MemoryRepository
 import ai.xopc.mobile.gateway.PairingProtocol
 import ai.xopc.mobile.gateway.PairingQrScanner
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -94,6 +95,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
@@ -102,6 +104,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -119,7 +122,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.selected
-import androidx.compose.animation.AnimatedVisibility
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.first
@@ -2040,7 +2042,18 @@ internal fun MainContent(
     hasTransientUi = hasTransientUi,
     sidebarOpenOverride = sidebar.open,
   )
-  BackHandler(enabled = canHandleBack) {
+  val canPredictivePop = canHandleBack && !hasTransientUi && !sidebar.open && !navState.isAtRoot &&
+    !(topRoute is MobileRoute.Settings &&
+      ((topRoute.section == "gateways" && connection.gatewayBusy) ||
+        (topRoute.section == "add" && (connection.pairing || pairingScanning))))
+  var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+  var predictiveBackFromRight by remember { mutableStateOf(false) }
+  LaunchedEffect(canPredictivePop, topRoute?.routeKey, activeTab) {
+    if (!canPredictivePop) {
+      predictiveBackProgress = 0f
+    }
+  }
+  BackHandler(enabled = canHandleBack && !canPredictivePop) {
     if (hasTransientUi) {
       when {
         linkedMcp != null -> linkedMcp = null
@@ -2078,7 +2091,44 @@ internal fun MainContent(
       BackAction.DismissTransientUi, BackAction.SystemBack -> Unit
     }
   }
+  PredictiveBackHandler(enabled = canPredictivePop) { progress ->
+    try {
+      progress.collect { event ->
+        predictiveBackFromRight = event.swipeEdge == androidx.activity.BackEventCompat.EDGE_RIGHT
+        predictiveBackProgress = event.progress.coerceIn(0f, 1f)
+      }
+      when (val action = navState.handleBack(hasTransientUi = false)) {
+        BackAction.ClosedSidebar -> setSidebarOpen(false)
+        is BackAction.PoppedRoute -> onRoutePopped(action.route)
+        BackAction.DismissTransientUi, BackAction.SystemBack -> Unit
+      }
+    } catch (_: kotlinx.coroutines.CancellationException) {
+      // Cancelled back gesture settles cleanly in finally.
+    } finally {
+      predictiveBackProgress = 0f
+    }
+  }
 
+  val pendingShortcut by ai.xopc.mobile.XopcShortcutInbox.target.collectAsStateWithLifecycle()
+  LaunchedEffect(pendingShortcut, isPaired) {
+    if (!isPaired || pendingShortcut == null) return@LaunchedEffect
+    val target = ai.xopc.mobile.XopcShortcutInbox.consume() ?: return@LaunchedEffect
+    setSidebarOpen(false)
+    dockSearch.close()
+    assistantActionsOpen = false
+    musicPlayerOpen = false
+    linkedMcp = null
+    when (target) {
+      ai.xopc.mobile.XopcShortcutInbox.TARGET_ASK -> {
+        navState.selectTab(MobileTab.Ada)
+        navState.popToRoot(MobileTab.Ada)
+      }
+      ai.xopc.mobile.XopcShortcutInbox.TARGET_NEW_CHAT -> {
+        navState.selectTab(MobileTab.Conversations)
+        navState.popToRoot(MobileTab.Conversations)
+      }
+    }
+  }
   val unreadSwipeController = rememberUnreadSwipeClearController()
   LaunchedEffect(showBottomTabBar, sidebar.open) {
     if (!showBottomTabBar || sidebar.open) {
@@ -2496,6 +2546,15 @@ internal fun MainContent(
       val routeDepth = if (isConversationsRootChat || topRoute == null) 0 else navState.activeStack.size
       AnimatedContent(
         targetState = MainRenderTarget(renderKey, activeTab, topRoute, routeDepth),
+        modifier = Modifier.graphicsLayer {
+          if (predictiveBackProgress > 0f && pageMotionAllowed) {
+            val scale = 1f - predictiveBackProgress * 0.06f
+            val direction = if (predictiveBackFromRight) -1f else 1f
+            scaleX = scale
+            scaleY = scale
+            translationX = direction * size.width * predictiveBackProgress * 0.14f
+          }
+        },
         transitionSpec = {
           when {
             targetState.tab == initialState.tab && targetState.depth > initialState.depth ->

@@ -9,8 +9,8 @@ const methods = source.slice(source.indexOf('  private voiceTouchPoint('), sourc
 const compiled = ts.transpileModule(`class VoiceHandlers { ${methods} }`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const Handler = new Function('resolveVoiceRecordingDestination', 'TouchType', `${compiled}; return VoiceHandlers;`)(
-  resolveVoiceRecordingDestination, { Down: 'down', Move: 'move', Up: 'up', Cancel: 'cancel' },
+const Handler = new Function('resolveVoiceRecordingDestination', 'TouchType', 'xopcHaptic', `${compiled}; return VoiceHandlers;`)(
+  resolveVoiceRecordingDestination, { Down: 'down', Move: 'move', Up: 'up', Cancel: 'cancel' }, () => {},
 );
 
 function setup() {

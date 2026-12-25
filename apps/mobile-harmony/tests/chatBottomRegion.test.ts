@@ -77,7 +77,7 @@ describe('chat bottom region composition', () => {
     expect(chat).toContain(".id('chat-message-viewport').layoutWeight(1).width('100%').backgroundColor(Color.Transparent)");
     const jump = chat.slice(chat.indexOf(".id('chat-jump-bottom')"), chat.indexOf(".id('chat-message-viewport')"));
     expect(jump).toContain('.backgroundColor(this.colors.grouped)');
-    expect(chat).toContain("Text('↓').fontSize(20).fontColor(this.colors.secondary)");
+    expect(chat).toContain("SymbolGlyph($r('sys.symbol.arrow_down')).fontSize(17).fontColor([this.colors.secondary])");
     expect(jump).toContain('.height(36).width(36)');
     expect(jump).toContain('.responseRegion({ x: -4, y: -4, width: 44, height: 44 })');
     expect(jump).toContain('this.resetMessagePosition(); this.saveReadingPosition(); this.onMessageChange();');
@@ -401,8 +401,8 @@ describe('chat bottom region composition', () => {
     expect(feedback).not.toContain("Text('↖')");
     expect(feedback).toContain('.backgroundColor(this.colors.panel)');
     expect(feedback).not.toContain('.border(');
-    expect(feedback).toContain('.fontColor(this.colors.secondary)');
-    expect(feedback).toContain('.fontColor([this.colors.accent])');
+    expect(feedback).toContain("this.destination === 'cancel' ? this.colors.danger : this.colors.secondary");
+    expect(feedback).toContain("this.destination === 'cancel' ? this.colors.danger : this.colors.accent");
     expect(feedback).toContain("this.destination === 'text' ? this.colors.accentSoft : Color.Transparent");
     expect(feedback).not.toContain('.backgroundColor(this.colors.foreground)');
     expect(feedback).not.toContain('.fontColor([this.colors.panel])');

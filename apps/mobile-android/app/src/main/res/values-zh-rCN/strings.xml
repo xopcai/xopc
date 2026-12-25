@@ -1477,4 +1477,25 @@
   <string name="ada_pending_handled">标记已处理</string>
   <string name="ada_pending_digest">移入简报</string>
   <string name="ada_pending_retry">重新加载</string>
+  <string name="browser_takeover_in_control">由你操作中</string>
+  <string name="browser_takeover_switching">正在切换控制…</string>
+  <string name="browser_takeover_handing_back">正在交还控制…</string>
+  <string name="browser_takeover_handback">交给助手</string>
+  <string name="browser_takeover_action_label">我来操作</string>
+  <string name="browser_takeover_ended">已结束</string>
+  <string name="browser_takeover_privacy_hidden">画面已自动隐藏</string>
+  <string name="browser_takeover_needs_user">需要你操作</string>
+  <string name="browser_takeover_watching">正在查看网页</string>
+  <string name="browser_takeover_url_copied">已复制链接</string>
+  <string name="browser_takeover_screen_shield">已开启防截屏保护</string>
+  <string name="browser_takeover_backgrounded">应用已切到后台</string>
+  <string name="browser_takeover_quick_fill_otp">快捷填入 2FA 动态码</string>
+  <string name="browser_takeover_quick_fill_hint">快捷填入 %1$s</string>
+  <string name="browser_takeover_vault_otp">填入 2FA</string>
+  <string name="browser_takeover_vault_count">密码本·%1$d</string>
+  <string name="browser_takeover_vault">密码本</string>
+  <string name="shortcut_ask_assistant_short">问问助手</string>
+  <string name="shortcut_ask_assistant_long">打开助手对话</string>
+  <string name="shortcut_new_chat_short">新建对话</string>
+  <string name="shortcut_new_chat_long">发起新的对话</string>
 </resources>

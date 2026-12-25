@@ -75,7 +75,7 @@ struct FloatingTabBar: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: selectedTab)
+        .animation(MobileMotion.spring(reduceMotion: reduceMotion), value: selectedTab)
         .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: assistantUnread)
         .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: conversationsUnread)
         .sensoryFeedback(.selection, trigger: selectedTab)
@@ -335,6 +335,7 @@ private extension FloatingTabBar {
         Text(verbatim: count > 99 ? "99+" : String(count))
             .font(.caption2.weight(.bold))
             .monospacedDigit()
+            .contentTransition(.numericText())
             .foregroundStyle(foreground)
             .padding(.horizontal, count > 9 ? 5 : 4)
             .frame(minWidth: 16, minHeight: 16)

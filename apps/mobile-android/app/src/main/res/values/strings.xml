@@ -1483,4 +1483,25 @@
   <string name="ada_pending_handled">Mark handled</string>
   <string name="ada_pending_digest">Move to digest</string>
   <string name="ada_pending_retry">Retry loading proactive items</string>
+  <string name="browser_takeover_in_control">You are in control</string>
+  <string name="browser_takeover_switching">Switching control…</string>
+  <string name="browser_takeover_handing_back">Returning control…</string>
+  <string name="browser_takeover_handback">Return to assistant</string>
+  <string name="browser_takeover_action_label">Take over</string>
+  <string name="browser_takeover_ended">Ended</string>
+  <string name="browser_takeover_privacy_hidden">Screen hidden automatically</string>
+  <string name="browser_takeover_needs_user">Action needed</string>
+  <string name="browser_takeover_watching">Viewing page</string>
+  <string name="browser_takeover_url_copied">Link copied</string>
+  <string name="browser_takeover_screen_shield">Screen capture protection active</string>
+  <string name="browser_takeover_backgrounded">App moved to background</string>
+  <string name="browser_takeover_quick_fill_otp">Quick fill 2FA code</string>
+  <string name="browser_takeover_quick_fill_hint">Quick fill %1$s</string>
+  <string name="browser_takeover_vault_otp">Fill 2FA</string>
+  <string name="browser_takeover_vault_count">Vault · %1$d</string>
+  <string name="browser_takeover_vault">Vault</string>
+  <string name="shortcut_ask_assistant_short">Ask assistant</string>
+  <string name="shortcut_ask_assistant_long">Open assistant chat</string>
+  <string name="shortcut_new_chat_short">New chat</string>
+  <string name="shortcut_new_chat_long">Start a new conversation</string>
 </resources>

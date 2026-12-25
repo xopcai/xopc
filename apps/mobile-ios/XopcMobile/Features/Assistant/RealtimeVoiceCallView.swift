@@ -5,16 +5,20 @@ struct RealtimeVoiceCallView: View {
     let call: RealtimeVoiceCall
 
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var answer = ""
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button("收起浮窗", systemImage: "chevron.down") { call.minimize() }
-                    .labelStyle(.iconOnly)
-                    .frame(width: 44, height: 44)
-                    .background(mobileTheme.panel, in: .circle)
-                    .accessibilityIdentifier("voice-call-minimize")
+                Button("收起浮窗", systemImage: "chevron.down") {
+                    MobileHaptics.selection()
+                    call.minimize()
+                }
+                .labelStyle(.iconOnly)
+                .frame(width: 44, height: 44)
+                .background(mobileTheme.panel, in: .circle)
+                .accessibilityIdentifier("voice-call-minimize")
                 Spacer()
                 Text(call.mode.title)
                     .font(.caption.weight(.medium))
@@ -24,12 +28,13 @@ struct RealtimeVoiceCallView: View {
             }
 
             Spacer(minLength: 24)
-            Image(systemName: "waveform")
-                .font(.system(size: 62, weight: .light))
-                .foregroundStyle(mobileTheme.action)
-                .frame(width: 172, height: 172)
-                .background(mobileTheme.accentSoft, in: .circle)
-                .accessibilityHidden(true)
+            RealtimeVoiceOrbView(
+                tint: voiceOrbTint,
+                muted: call.muted,
+                activePulse: !reduceMotion && call.phase != .paused && !call.muted,
+                energetic: isOrbEnergetic
+            )
+            .accessibilityHidden(true)
             Text(call.name.isEmpty ? AppLocalization.string("语音通话", locale: locale) : call.name)
                 .font(.title2.bold())
                 .lineLimit(2)
@@ -72,6 +77,7 @@ struct RealtimeVoiceCallView: View {
                 Text(elapsed(context.date))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
             }
             if let errorCode = call.errorCode {
                 Text(errorMessage(for: errorCode))
@@ -117,19 +123,23 @@ struct RealtimeVoiceCallView: View {
             }
             HStack(spacing: 12) {
                 control("静音", image: call.muted ? "mic.slash.fill" : "mic", active: call.muted) {
+                    MobileHaptics.selection()
                     call.setMuted(!call.muted)
                 }
                 .disabled(call.phase != .connected)
                 control("扬声器", image: call.speaker ? "speaker.wave.2.fill" : "speaker.wave.2", active: call.speaker) {
+                    MobileHaptics.selection()
                     call.setSpeaker(!call.speaker)
                 }
                 .disabled(call.phase != .connected)
                 if call.phase == .paused {
                     control("重新连上", image: "arrow.clockwise", active: true) {
+                        MobileHaptics.light()
                         Task { await call.resume() }
                     }
                 }
                 control("结束", image: "phone.down.fill", active: true, destructive: true) {
+                    MobileHaptics.medium()
                     Task { await call.end() }
                 }
                 .accessibilityIdentifier("voice-call-end")
@@ -141,6 +151,20 @@ struct RealtimeVoiceCallView: View {
         .padding(.bottom, 30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(mobileTheme.canvas)
+    }
+
+    private var voiceOrbTint: Color {
+        if call.errorCode != nil {
+            return mobileTheme.danger
+        }
+        if call.phase == .paused || call.muted {
+            return mobileTheme.secondary
+        }
+        return mobileTheme.action
+    }
+
+    private var isOrbEnergetic: Bool {
+        call.phase == .connected && !call.muted && (call.responseStage == "speaking" || !call.activity.isEmpty || !call.responseID.isEmpty)
     }
 
     private var status: String {
@@ -313,5 +337,41 @@ struct RealtimeVoiceMiniBar: View {
         .frame(height: 62)
         .background(.regularMaterial, in: .rect(cornerRadius: 18))
         .padding(.horizontal, 16)
+    }
+}
+
+private struct RealtimeVoiceOrbView: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    let tint: Color
+    let muted: Bool
+    let activePulse: Bool
+    let energetic: Bool
+
+    var body: some View {
+        TimelineView(.animation(paused: !activePulse)) { timeline in
+            let period = energetic ? 1.05 : 1.7
+            let angle = (timeline.date.timeIntervalSinceReferenceDate / period) * (.pi * 2)
+            let wave = activePulse ? CGFloat((sin(angle) + 1) * 0.5) : 0
+            let outerScale: CGFloat = activePulse ? (0.96 + wave * (energetic ? 0.22 : 0.12)) : 1.0
+            let middleScale: CGFloat = activePulse ? (0.98 + wave * (energetic ? 0.13 : 0.07)) : 1.0
+
+            ZStack {
+                Circle()
+                    .fill(tint.opacity(energetic ? 0.14 : 0.08))
+                    .frame(width: 212, height: 212)
+                    .scaleEffect(outerScale)
+                Circle()
+                    .fill(tint.opacity(energetic ? 0.22 : 0.14))
+                    .frame(width: 184, height: 184)
+                    .scaleEffect(middleScale)
+                Circle()
+                    .fill(mobileTheme.accentSoft)
+                    .frame(width: 156, height: 156)
+                Image(systemName: muted ? "mic.slash" : "waveform")
+                    .font(.system(size: 56, weight: .light))
+                    .foregroundStyle(tint)
+                    .symbolEffect(.variableColor.iterative, isActive: activePulse && energetic)
+            }
+        }
     }
 }

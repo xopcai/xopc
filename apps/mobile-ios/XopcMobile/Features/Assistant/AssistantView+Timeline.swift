@@ -51,14 +51,15 @@ extension AssistantView {
     func messageTimeline(cards: [String: [GeneratedMediaCard]]) -> AnyView {
         AnyView(ZStack {
             if !timelineRevealed {
-                ProgressView("正在读取消息…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ChatTimelineSkeletonView(topClearance: chatHeaderClearance)
                     .allowsHitTesting(false)
+                    .transition(.opacity)
             }
             GeometryReader { viewport in
                 messageTimelineScrollView(cards: cards, viewport: viewport)
             }
-        })
+        }
+        .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: timelineRevealed))
     }
 
     func messageTimelineScrollView(cards: [String: [GeneratedMediaCard]], viewport: GeometryProxy) -> AnyView {
@@ -106,7 +107,10 @@ extension AssistantView {
                 scrollToLatestMessage(scroller)
             }
             .modifier(timelineScrollInteraction())
-            .overlay(alignment: .bottom) { jumpToBottomButton(scroller) }
+            .overlay(alignment: .bottom) {
+                jumpToBottomButton(scroller)
+                    .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: showJumpBottom)
+            }
         })
     }
 
@@ -210,10 +214,12 @@ extension AssistantView {
             .accessibilityValue(AppLocalization.string(state.isRunActive ? "正在回答" : "最新消息", locale: locale))
             .accessibilityIdentifier("chat-jump-bottom")
             .padding(.bottom, 8)
+            .transition(reduceMotion ? .opacity : .scale(scale: 0.84).combined(with: .opacity))
         }
     }
 
     func scrollToLatestMessage(_ scroller: ScrollViewProxy) {
+        MobileHaptics.light()
         readingHistory.bottomScrollTask?.cancel()
         readingHistory.bottomScrollTask = nil
         userScrollingMessages = false
@@ -736,6 +742,56 @@ extension AssistantView {
         }
         if let scope = timelineReadingScope {
             readingHistory.removeAnchor(for: scope)
+        }
+    }
+}
+
+/// Realistic alternating chat-bubble skeleton shown while conversation history loads.
+struct ChatTimelineSkeletonView: View {
+    @Environment(\.mobileTheme) private var theme
+    let topClearance: CGFloat
+
+    var body: some View {
+        VStack(spacing: 18) {
+            userBubble(width: 172, height: 38)
+            assistantBubble(widths: [216, 184, 132])
+            userBubble(width: 128, height: 36)
+            assistantBubble(widths: [228, 168])
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+        .padding(.top, topClearance + 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .mobileShimmer()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("正在读取消息…")
+    }
+
+    private func userBubble(width: CGFloat, height: CGFloat) -> some View {
+        HStack {
+            Spacer(minLength: 48)
+            RoundedRectangle(cornerRadius: theme.corner(18), style: .continuous)
+                .fill(theme.input)
+                .frame(width: width, height: height)
+        }
+    }
+
+    private func assistantBubble(widths: [CGFloat]) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Circle()
+                .fill(theme.input)
+                .frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(widths.enumerated()), id: \.offset) { _, lineWidth in
+                    RoundedRectangle(cornerRadius: theme.corner(6), style: .continuous)
+                        .fill(theme.input)
+                        .frame(maxWidth: lineWidth, alignment: .leading)
+                        .frame(height: 14)
+                }
+            }
+            .padding(12)
+            .background(theme.panel, in: RoundedRectangle(cornerRadius: theme.corner(16), style: .continuous))
+            Spacer(minLength: 24)
         }
     }
 }

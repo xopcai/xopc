@@ -1490,3 +1490,11 @@
 "原消息不可用" = "Original message unavailable";
 "原消息" = "Original message";
 "跳转到被引用消息" = "Jump to quoted message";
+"松开发送 · 上滑取消/转文字" = "Release to send · Slide up to cancel or transcribe";
+"正在交还…" = "Returning control…";
+"停止生成" = "Stop generating";
+"问问 xopc" = "Ask xopc";
+"打开 xopc 助手对话，并可选预填提问内容。" = "Open the xopc assistant chat with an optional prompt.";
+"问题内容" = "Prompt";
+"打开 xopc 对话" = "Open xopc Chats";
+"快速打开 xopc 最近对话。" = "Open recent xopc conversations.";

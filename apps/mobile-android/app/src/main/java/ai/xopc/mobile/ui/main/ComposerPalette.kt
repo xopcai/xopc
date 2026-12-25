@@ -1,7 +1,10 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.gateway.ComposerPaletteItem
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -74,8 +77,8 @@ internal fun ComposerPaletteSuggestions(value: TextFieldValue, focused: Boolean,
       // Leave the current draft editable and allow another slash to retry.
     }
   }
-  if (token == null) return
-  val suggestions = remember(catalog, token.query, token.start == 0) {
+  val suggestions = remember(catalog, token?.query, token?.start == 0) {
+    if (token == null) return@remember emptyList()
     catalog.orEmpty()
       .mapNotNull { item ->
         if (!item.skill && token.start != 0) return@mapNotNull null
@@ -86,31 +89,49 @@ internal fun ComposerPaletteSuggestions(value: TextFieldValue, focused: Boolean,
       .take(12)
       .map { it.first }
   }
-  if (suggestions.isEmpty()) return
-  Surface(
-    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-    shape = MaterialTheme.shapes.medium,
-    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+  val motionAllowed = rememberMotionAllowed()
+  val view = LocalView.current
+  var lastToken by remember { mutableStateOf<ComposerSlashToken?>(null) }
+  var lastSuggestions by remember { mutableStateOf<List<ComposerPaletteItem>>(emptyList()) }
+  if (token != null && suggestions.isNotEmpty()) {
+    lastToken = token
+    lastSuggestions = suggestions
+  }
+  AnimatedVisibility(
+    visible = token != null && suggestions.isNotEmpty(),
+    enter = xopcExpandPanelEnter(motionAllowed, Alignment.Bottom),
+    exit = xopcExpandPanelExit(motionAllowed, Alignment.Bottom),
+    label = "composer-palette-suggestions",
   ) {
-    Column(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
-      suggestions.forEach { item ->
-        Column(
-          modifier = Modifier.fillMaxWidth()
-            .clickable {
-              val text = value.text.replaceRange(token.start, token.caret, item.insertion)
-              val nextCaret = token.start + item.insertion.length
-              dismissed = if (item.insertion.endsWith(" ")) null else (text to nextCaret)
-              onChange(TextFieldValue(text, TextRange(nextCaret)))
+    val activeToken = token ?: lastToken ?: return@AnimatedVisibility
+    val shownSuggestions = if (suggestions.isNotEmpty()) suggestions else lastSuggestions
+    if (shownSuggestions.isEmpty()) return@AnimatedVisibility
+    Surface(
+      modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+      shape = MaterialTheme.shapes.medium,
+      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+      Column(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+        shownSuggestions.forEach { item ->
+          Column(
+            modifier = Modifier.fillMaxWidth()
+              .clickable {
+                XopcHaptics.selection(view)
+                val text = value.text.replaceRange(activeToken.start, activeToken.caret, item.insertion)
+                val nextCaret = activeToken.start + item.insertion.length
+                dismissed = if (item.insertion.endsWith(" ")) null else (text to nextCaret)
+                onChange(TextFieldValue(text, TextRange(nextCaret)))
+              }
+              .padding(horizontal = 14.dp, vertical = 10.dp)
+              .testTag("composer-palette-${item.id}"),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (item.description.isNotBlank()) {
+              Text(item.description, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .testTag("composer-palette-${item.id}"),
-          verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-          Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-          if (item.description.isNotBlank()) {
-            Text(item.description, style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
         }
       }

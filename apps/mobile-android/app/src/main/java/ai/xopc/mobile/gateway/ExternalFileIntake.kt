@@ -15,7 +15,7 @@ import org.json.JSONObject
 
 data class ExternalFileBatch(val id: String, val createdAt: Long, val files: List<ChatAttachment>,
   val errors: List<String>, val targetGateway: String? = null, val targetDevice: String? = null,
-  val targetConversation: String? = null)
+  val targetConversation: String? = null, val state: String = STATE_READY)
 
 /** Capture transient URI grants immediately; keep bytes encrypted in the attachment store. */
 class ExternalFileIntake private constructor(context: Context) {
@@ -31,10 +31,17 @@ class ExternalFileIntake private constructor(context: Context) {
       runCatching {
         val data = JSONObject(AtomicFile(file).readFully().toString(Charsets.UTF_8))
         val id = UUID.fromString(data.getString("id")).toString()
-        ExternalFileBatch(id, data.getLong("createdAt"), attachments.list(STAGING_GATEWAY, id),
-          data.getJSONArray("errors").let { list -> (0 until list.length()).map { list.getString(it) } },
+        val state = data.optString("state", STATE_READY).ifBlank { STATE_READY }
+        val storedFiles = attachments.list(STAGING_GATEWAY, id)
+        val rawErrors = data.getJSONArray("errors").let { list -> (0 until list.length()).map { list.getString(it) } }
+        val normalizedErrors = if (state == STATE_STAGING && rawErrors.isEmpty()) {
+          listOf(INTERRUPTED_ERROR)
+        } else {
+          rawErrors
+        }
+        ExternalFileBatch(id, data.getLong("createdAt"), storedFiles, normalizedErrors,
           data.optString("gateway").ifBlank { null }, data.optString("device").ifBlank { null },
-          data.optString("conversation").ifBlank { null })
+          data.optString("conversation").ifBlank { null }, state)
       }.getOrNull()
     }
     val now = System.currentTimeMillis()
@@ -62,7 +69,7 @@ class ExternalFileIntake private constructor(context: Context) {
     val id = UUID.randomUUID().toString()
     val errors = mutableListOf<String>()
     val createdAt = System.currentTimeMillis()
-    save(ExternalFileBatch(id, createdAt, emptyList(), listOf("File import was interrupted. Share any missing files again.")))
+    save(ExternalFileBatch(id, createdAt, emptyList(), listOf(INTERRUPTED_ERROR), state = STATE_STAGING))
     uris.forEach { uri ->
       try {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT) { UNSUPPORTED_CONTENT_URI }
@@ -81,7 +88,7 @@ class ExternalFileIntake private constructor(context: Context) {
         attachments.import(STAGING_GATEWAY, id, uri)
       } catch (error: Exception) { errors += "${uri.lastPathSegment?.take(80) ?: "File"}: ${error.message}" }
     }
-    save(ExternalFileBatch(id, createdAt, attachments.list(STAGING_GATEWAY, id), errors))
+    save(ExternalFileBatch(id, createdAt, attachments.list(STAGING_GATEWAY, id), errors, state = STATE_READY))
     refresh()
   }
 
@@ -115,6 +122,7 @@ class ExternalFileIntake private constructor(context: Context) {
     val stream = file.startWrite()
     try {
       stream.write(JSONObject().put("id", batch.id).put("createdAt", batch.createdAt)
+        .put("state", batch.state)
         .put("errors", JSONArray(batch.errors)).put("gateway", batch.targetGateway ?: "")
         .put("device", batch.targetDevice ?: "").put("conversation", batch.targetConversation ?: "")
         .toString().toByteArray(Charsets.UTF_8))
@@ -124,6 +132,9 @@ class ExternalFileIntake private constructor(context: Context) {
 
   companion object {
     const val STAGING_GATEWAY = "00000000-0000-4000-8000-000000000001"
+    const val STATE_STAGING = "staging"
+    const val STATE_READY = "ready"
+    private const val INTERRUPTED_ERROR = "File import was interrupted. Share any missing files again."
     private const val UNSUPPORTED_CONTENT_URI = "Only shared content URIs are supported"
     @Volatile private var instance: ExternalFileIntake? = null
     fun get(context: Context): ExternalFileIntake = instance ?: synchronized(this) {

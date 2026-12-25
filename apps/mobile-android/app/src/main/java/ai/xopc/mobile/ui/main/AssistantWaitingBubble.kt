@@ -1,14 +1,19 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
+import ai.xopc.mobile.theme.LocalStatusColors
+import ai.xopc.mobile.theme.themedCorners
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
@@ -18,15 +23,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,12 +50,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -101,13 +114,20 @@ internal fun LiveExecutionStatusBar(
   var lastNonNullRunId by remember { mutableStateOf(progress.runId) }
   var lastSwitchMs by remember { mutableLongStateOf(0L) }
   var hasShownServerStatus by remember { mutableStateOf(progress.liveStatus != null) }
+  var detailsExpanded by remember { mutableStateOf(false) }
+  val canExpandDetails = progress.activeTools.isNotEmpty() || progress.stages.isNotEmpty()
+  val view = LocalView.current
 
-  LaunchedEffect(progress.runId) {
+  LaunchedEffect(progress.runId, canExpandDetails) {
+    if (!canExpandDetails) {
+      detailsExpanded = false
+    }
     val nextRunId = progress.runId ?: return@LaunchedEffect
     val previousRunId = lastNonNullRunId
     if (previousRunId != null && previousRunId != nextRunId) {
       hasShownServerStatus = progress.liveStatus != null
       lastSwitchMs = 0L
+      detailsExpanded = false
     }
     lastNonNullRunId = nextRunId
   }
@@ -177,83 +197,182 @@ internal fun LiveExecutionStatusBar(
     null
   }
 
-  Row(
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
-    verticalAlignment = Alignment.CenterVertically,
+  val chevronRotation by animateFloatAsState(
+    targetValue = if (detailsExpanded) 180f else 0f,
+    animationSpec = if (motionAllowed) XopcMotionTokens.composerSpring() else snap(),
+    label = "live-status-chevron",
+  )
+
+  Column(
     modifier = modifier
       .fillMaxWidth()
-      .heightIn(min = 28.dp)
       .padding(vertical = 6.dp)
-      .semantics(mergeDescendants = true) { contentDescription = displayedText }
+      .animateContentSize(
+        animationSpec = if (motionAllowed) XopcMotionTokens.composerIntSizeSpring() else snap(),
+      )
       .testTag(if (isAssistantChat) "assistant-waiting" else "assistant-stages"),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    if (isAssistantChat) {
-      AssistantAvatar(
-        avatar = assistantAvatar,
-        appearance = assistantAppearance,
-        extent = 22.dp,
-        active = connected,
-        working = isActivelyRunning,
-      )
-    } else {
-      AgentAvatar(
-        avatar = agentAvatar,
-        reference = agentAvatarReference,
-        agentId = agentId,
-        extent = 22.dp,
-        active = connected && (isActivelyRunning || terminalStatus == "suspended"),
-        fallbackName = agentDisplayName,
-        working = isActivelyRunning,
-        waiting = terminalStatus == "suspended",
-      )
-    }
-
-    Box(
-      contentAlignment = Alignment.CenterStart,
-      modifier = Modifier.weight(1f).heightIn(min = 22.dp).clipToBounds(),
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 28.dp),
     ) {
-      AnimatedContent(
-        targetState = displayedText,
-        contentAlignment = Alignment.CenterStart,
-        transitionSpec = {
-          val transform = if (motionAllowed) {
-            (slideInVertically(animationSpec = tween(LIVE_STATUS_ENTER_MS, easing = LIVE_STATUS_SOFT_EASING)) { it / 6 } +
-              fadeIn(tween(LIVE_STATUS_ENTER_MS - 20, delayMillis = 40, easing = LIVE_STATUS_SOFT_EASING))) togetherWith
-              (slideOutVertically(animationSpec = tween(LIVE_STATUS_EXIT_MS, easing = LIVE_STATUS_SOFT_EASING)) { -it / 8 } +
-                fadeOut(tween(LIVE_STATUS_EXIT_MS - 20, easing = LIVE_STATUS_SOFT_EASING)))
-          } else {
-            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+          .weight(1f)
+          .heightIn(min = 28.dp)
+          .then(
+            if (canExpandDetails) {
+              Modifier.clickable {
+                XopcHaptics.selection(view)
+                detailsExpanded = !detailsExpanded
+              }
+            } else {
+              Modifier
+            },
+          )
+          .semantics(mergeDescendants = true) { contentDescription = displayedText },
+      ) {
+        if (isAssistantChat) {
+          AssistantAvatar(
+            avatar = assistantAvatar,
+            appearance = assistantAppearance,
+            extent = 22.dp,
+            active = connected,
+            working = isActivelyRunning,
+          )
+        } else {
+          AgentAvatar(
+            avatar = agentAvatar,
+            reference = agentAvatarReference,
+            agentId = agentId,
+            extent = 22.dp,
+            active = connected && (isActivelyRunning || terminalStatus == "suspended"),
+            fallbackName = agentDisplayName,
+            working = isActivelyRunning,
+            waiting = terminalStatus == "suspended",
+          )
+        }
+
+        Box(
+          contentAlignment = Alignment.CenterStart,
+          modifier = Modifier.weight(1f).heightIn(min = 22.dp).clipToBounds(),
+        ) {
+          AnimatedContent(
+            targetState = displayedText,
+            contentAlignment = Alignment.CenterStart,
+            transitionSpec = {
+              val transform = if (motionAllowed) {
+                (slideInVertically(animationSpec = tween(LIVE_STATUS_ENTER_MS, easing = LIVE_STATUS_SOFT_EASING)) { it / 4 } +
+                  fadeIn(tween(LIVE_STATUS_ENTER_MS - 20, delayMillis = 40, easing = LIVE_STATUS_SOFT_EASING))) togetherWith
+                  (slideOutVertically(animationSpec = tween(LIVE_STATUS_EXIT_MS, easing = LIVE_STATUS_SOFT_EASING)) { -it / 4 } +
+                    fadeOut(tween(LIVE_STATUS_EXIT_MS - 20, easing = LIVE_STATUS_SOFT_EASING)))
+              } else {
+                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+              }
+              transform.using(SizeTransform(clip = false) { _, _ -> snap() })
+            },
+            label = "live-execution-ticker",
+          ) { line ->
+            LiveStatusShimmerMarqueeText(
+              text = line,
+              shimmerFraction = shimmerFraction,
+              marqueeActive = animate,
+              baseColor = baseColor,
+              highlightColor = highlightColor,
+            )
           }
-          transform.using(SizeTransform(clip = false) { _, _ -> snap() })
-        },
-        label = "live-execution-ticker",
-      ) { line ->
-        LiveStatusShimmerMarqueeText(
-          text = line,
-          shimmerFraction = shimmerFraction,
-          marqueeActive = animate,
-          baseColor = baseColor,
-          highlightColor = highlightColor,
-        )
+        }
+        if (canExpandDetails) {
+          Icon(
+            painter = painterResource(R.drawable.action_chevron_down),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            modifier = Modifier.size(16.dp).rotate(chevronRotation),
+          )
+        }
+      }
+      if (isActivelyRunning && onStopRun != null) {
+        val stopLabel = stringResource(if (stoppingRun) R.string.assistant_stopping else R.string.assistant_stop)
+        Surface(
+          onClick = { XopcHaptics.heavy(view); onStopRun() },
+          enabled = !stoppingRun,
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          modifier = Modifier
+            .semantics { contentDescription = stopLabel }
+            .testTag("assistant-live-stop"),
+        ) {
+          Text(
+            text = stopLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+          )
+        }
       }
     }
-    if (isActivelyRunning && onStopRun != null) {
-      val stopLabel = stringResource(if (stoppingRun) R.string.assistant_stopping else R.string.assistant_stop)
-      Surface(
-        onClick = onStopRun,
-        enabled = !stoppingRun,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+
+    AnimatedVisibility(
+      visible = detailsExpanded && canExpandDetails,
+      enter = xopcExpandPanelEnter(motionAllowed, Alignment.Top),
+      exit = xopcExpandPanelExit(motionAllowed, Alignment.Top),
+      label = "live-execution-details",
+    ) {
+      val statusColors = LocalStatusColors.current
+      Column(
         modifier = Modifier
-          .semantics { contentDescription = stopLabel }
-          .testTag("assistant-live-stop"),
+          .fillMaxWidth()
+          .padding(start = 32.dp)
+          .clip(themedCorners(12))
+          .background(MaterialTheme.colorScheme.surfaceContainerLow)
+          .padding(horizontal = 12.dp, vertical = 9.dp)
+          .testTag("assistant-live-details"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Text(
-          text = stopLabel,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-        )
+        progress.stages.takeLast(4).forEach { stage ->
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+            Text(
+              text = stage.text,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        progress.activeTools.takeLast(5).forEach { tool ->
+          val isRunning = tool.status == "running"
+          val isFailed = tool.status == "error"
+          val dotColor = when {
+            isFailed -> MaterialTheme.colorScheme.error
+            isRunning -> MaterialTheme.colorScheme.primary
+            else -> statusColors.success
+          }
+          val label = if (!tool.action.isNullOrBlank()) "${tool.toolName} · ${tool.action}" else tool.toolName
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(Modifier.size(6.dp).background(dotColor, CircleShape))
+            Text(
+              text = label,
+              style = MaterialTheme.typography.bodySmall,
+              color = if (isRunning) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
       }
     }
   }

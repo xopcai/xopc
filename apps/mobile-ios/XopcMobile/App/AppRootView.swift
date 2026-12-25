@@ -126,6 +126,12 @@ struct AppRootView: View {
                     Task { await realtimeVoiceCall.resumeAfterInterruption() }
                 }
             }
+            .onChange(of: XopcQuickActionStore.shared.pending, initial: true) { _, _ in
+                drainPendingQuickAction()
+            }
+            .onChange(of: appState.gatewayConfiguration.token) { _, _ in
+                drainPendingQuickAction()
+            }
             .overlay {
                 BrowserLiveHost(store: browserLive)
             }
@@ -2320,6 +2326,30 @@ struct AppRootView: View {
         } catch GatewayClientError.http(statusCode: 404, message: _) {
             push.forget(route)
         } catch {}
+    }
+
+    private func drainPendingQuickAction() {
+        let token = appState.gatewayConfiguration.token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty, let request = XopcQuickActionStore.shared.consume() else { return }
+        setSidebar(false)
+        closeDockSearch()
+        notesSearchOpen = false
+        settingsPresented = false
+        music.expanded = false
+        if browserLive.isFullScreen {
+            browserLive.minimizeToPiP()
+        }
+        switch request.action {
+        case .askAssistant:
+            let record = assistantAgent.record(using: appState.gatewayConfiguration)
+            appState.openAssistant(record)
+            if let prompt = request.prompt, !prompt.isEmpty {
+                appState.handoffAssistantDraft(prompt)
+            }
+        case .openConversations:
+            appState.switchTab(.conversations)
+            appState.popToRoot(in: .conversations)
+        }
     }
 
     private func openMobilePushTarget(_ target: MobilePushTarget) {

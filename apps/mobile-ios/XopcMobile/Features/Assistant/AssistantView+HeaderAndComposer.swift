@@ -372,6 +372,8 @@ extension AssistantView {
             focusAllowed: isActive && !sidebarOpen && !startingVoice && !state.isLoadingHistory && state.clarification?.kind != "approval",
             connectionReady: (canSendOnChatConnection && queuedHere.isEmpty) ||
                 (queueConversation != nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")),
+            isRunActive: state.isRunActive,
+            isStopping: state.isStopping,
             importingPhotos: importingChatPhotos,
             assistantName: isAssistantConversation ? assistantRecord?.displayName : nil,
             draft: $draft,
@@ -394,6 +396,7 @@ extension AssistantView {
             onStartVoiceCall: { startRealtimeVoice() },
             onInputFocusChanged: onInputFocusChanged,
             onSend: { send() },
+            onStop: { Task { await state.stop(using: GatewayClient(configuration: configuration)) } },
             onVoiceStart: prepareComposerVoiceInput,
             onVoiceAttachment: { send(voice: $0) },
             externalCaretRequest: externalCaretRequest,

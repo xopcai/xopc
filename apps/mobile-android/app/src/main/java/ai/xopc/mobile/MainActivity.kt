@@ -4,11 +4,16 @@ import android.os.Bundle
 import android.content.Intent
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.widget.Toast
 import ai.xopc.mobile.gateway.ExternalFileIntake
 import android.content.Context
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -29,6 +34,26 @@ import ai.xopc.mobile.theme.LocalChatDisplayPreferences
 import ai.xopc.mobile.theme.LanguagePreference
 import ai.xopc.mobile.theme.XopcTheme
 
+internal object XopcShortcutInbox {
+  const val ACTION_SHORTCUT = "ai.xopc.mobile.action.SHORTCUT"
+  const val EXTRA_TARGET = "xopc_shortcut_target"
+  const val TARGET_ASK = "ask"
+  const val TARGET_NEW_CHAT = "new_chat"
+
+  private val pendingTarget = MutableStateFlow<String?>(null)
+  val target = pendingTarget.asStateFlow()
+
+  fun receive(value: String?) {
+    if (!value.isNullOrBlank()) pendingTarget.value = value
+  }
+
+  fun consume(): String? {
+    val current = pendingTarget.value
+    pendingTarget.value = null
+    return current
+  }
+}
+
 class MainActivity : ComponentActivity() {
   private val locationPermissions = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
     ai.xopc.mobile.gateway.DeviceLocation.permissionsChanged()
@@ -40,8 +65,17 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    if (captureShortcut(intent)) return
     capturePush(intent)
     captureExternalIntent(intent)
+  }
+
+  private fun captureShortcut(intent: Intent?): Boolean {
+    if (intent?.action != XopcShortcutInbox.ACTION_SHORTCUT) return false
+    val target = runCatching { intent.getStringExtra(XopcShortcutInbox.EXTRA_TARGET) }.getOrNull()
+    intent.removeExtra(XopcShortcutInbox.EXTRA_TARGET)
+    XopcShortcutInbox.receive(target)
+    return true
   }
   private fun capturePush(intent: Intent?) {
     val route = runCatching { intent?.getStringExtra(ai.xopc.mobile.gateway.pushRouteExtra) }.getOrNull() ?: return
@@ -66,13 +100,43 @@ class MainActivity : ComponentActivity() {
     super.attachBaseContext(LanguagePreference.localizedContext(newBase))
   }
 
+  private fun publishLauncherShortcuts() {
+    runCatching {
+      val askShortcut = ShortcutInfoCompat.Builder(this, "xopc_shortcut_ask")
+        .setShortLabel(getString(R.string.shortcut_ask_assistant_short))
+        .setLongLabel(getString(R.string.shortcut_ask_assistant_long))
+        .setIcon(IconCompat.createWithResource(this, R.drawable.brand_mark))
+        .setIntent(
+          Intent(this, MainActivity::class.java)
+            .setAction(XopcShortcutInbox.ACTION_SHORTCUT)
+            .putExtra(XopcShortcutInbox.EXTRA_TARGET, XopcShortcutInbox.TARGET_ASK),
+        )
+        .build()
+      val newChatShortcut = ShortcutInfoCompat.Builder(this, "xopc_shortcut_new_chat")
+        .setShortLabel(getString(R.string.shortcut_new_chat_short))
+        .setLongLabel(getString(R.string.shortcut_new_chat_long))
+        .setIcon(IconCompat.createWithResource(this, R.drawable.brand_mark))
+        .setIntent(
+          Intent(this, MainActivity::class.java)
+            .setAction(XopcShortcutInbox.ACTION_SHORTCUT)
+            .putExtra(XopcShortcutInbox.EXTRA_TARGET, XopcShortcutInbox.TARGET_NEW_CHAT),
+        )
+        .build()
+      ShortcutManagerCompat.setDynamicShortcuts(this, listOf(askShortcut, newChatShortcut))
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     setTheme(R.style.Theme_Xopc)
     super.onCreate(savedInstanceState)
 
     ai.xopc.mobile.gateway.createPushChannel(this)
+    publishLauncherShortcuts()
+    val handledShortcut = captureShortcut(intent)
     capturePush(intent)
-    captureExternalIntent(if (savedInstanceState == null) intent else null)
+    if (!handledShortcut) {
+      captureExternalIntent(if (savedInstanceState == null) intent else null)
+    }
     enableEdgeToEdge()
     setContent {
       var appearanceMode by remember { mutableStateOf(AppearancePreference.read(this)) }

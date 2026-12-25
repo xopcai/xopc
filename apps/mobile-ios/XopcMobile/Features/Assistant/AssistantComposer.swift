@@ -36,6 +36,8 @@ struct AssistantComposer: View {
     var rootChat = false
     var focusAllowed = true
     var connectionReady = true
+    var isRunActive = false
+    var isStopping = false
     var importingPhotos = false
     var assistantName: String?
     @Environment(\.locale) private var locale
@@ -62,6 +64,7 @@ struct AssistantComposer: View {
     var onStartVoiceCall: (() -> Void)?
     let onInputFocusChanged: (Bool) -> Void
     let onSend: () -> Void
+    var onStop: (() -> Void)?
     let onVoiceStart: () -> Void
     let onVoiceAttachment: (MessageAttachment) -> Void
     var externalCaretRequest: ComposerCaretRequest?
@@ -129,6 +132,7 @@ struct AssistantComposer: View {
             }
             if paletteToken != nil, !isActionPanelExpanded {
                 paletteSuggestions
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
             controls
             if isActionPanelExpanded {
@@ -145,6 +149,7 @@ struct AssistantComposer: View {
         }
         .padding(.horizontal, MobileDockLayout.horizontalPadding)
         .padding(.top, MobileDockLayout.topPadding)
+        .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: paletteToken != nil)
         .onChange(of: focusAllowed) {
             if !focusAllowed {
                 isComposerFocused = false; isActionPanelExpanded = false
@@ -242,7 +247,7 @@ struct AssistantComposer: View {
     @ViewBuilder
     private var controls: some View {
         if rootChat {
-            let expanded = !voiceMode && (isComposerFocused || hasPayload)
+            let expanded = isExpandedRootLayout
             ChatComposerShell(
                 expanded: expanded,
                 elevated: !isActionPanelExpanded,
@@ -251,7 +256,10 @@ struct AssistantComposer: View {
                 input: { inputArea },
                 trailing: { rootTrailingActions }
             )
-            .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: replyTo)
+            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: replyTo)
+            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: expanded)
+            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: hasPayload)
+            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: showsStopAction)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 replyHeader
@@ -261,6 +269,10 @@ struct AssistantComposer: View {
                     addAction
                     if hasPayload {
                         sendAction
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.78).combined(with: .opacity))
+                    } else if showsStopAction {
+                        stopAction
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.78).combined(with: .opacity))
                     }
                 }
                 .foregroundStyle(mobileTheme.action)
@@ -268,7 +280,9 @@ struct AssistantComposer: View {
                 .padding(.vertical, MobileDockLayout.composerVerticalPadding)
             }
             .clipped()
-            .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: replyTo)
+            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: replyTo)
+            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: hasPayload)
+            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: showsStopAction)
             .mobileDockControlSurface(mobileTheme, elevated: false)
         }
     }
@@ -367,22 +381,38 @@ struct AssistantComposer: View {
         return AppLocalization.string("原消息", locale: locale)
     }
 
+    private var isExpandedRootLayout: Bool {
+        !voiceMode && (isComposerFocused || hasPayload)
+    }
+
+    private var showsStopAction: Bool {
+        isRunActive && onStop != nil && !voiceMode
+    }
+
     private var rootTrailingActions: some View {
         HStack(spacing: 4) {
             if voiceMode || !hasPayload {
                 voiceToggle
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
             }
             if hasPayload {
                 sendAction
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.78).combined(with: .opacity))
+            } else if showsStopAction {
+                stopAction
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.78).combined(with: .opacity))
             }
         }
     }
 
     private var voiceToggle: some View {
         Button {
+            MobileHaptics.selection()
             isComposerFocused = false
             isActionPanelExpanded = false
-            voiceMode.toggle()
+            MobileMotion.performSpring(MobileMotion.composerSpring(reduceMotion: reduceMotion)) {
+                voiceMode.toggle()
+            }
         } label: {
             Image(systemName: voiceMode ? "keyboard" : "mic")
                 .font(.title3).frame(width: 44, height: 44)
@@ -412,13 +442,16 @@ struct AssistantComposer: View {
 
     private var addAction: some View {
         Button {
+            MobileHaptics.selection()
             isComposerFocused = false
             withAnimation(panelAnimation) {
                 isActionPanelExpanded.toggle()
             }
         } label: {
-            Image(systemName: isActionPanelExpanded ? "xmark.circle" : "plus.circle")
+            Image(systemName: "plus.circle")
                 .font(.title2)
+                .rotationEffect(.degrees(isActionPanelExpanded ? 45 : 0))
+                .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: isActionPanelExpanded)
                 .frame(width: 44, height: 44)
         }
         .accessibilityLabel(AppLocalization.string(
@@ -432,17 +465,43 @@ struct AssistantComposer: View {
         ComposerSendButton(
             enabled: sendEnabled,
             accessibilityID: isActive ? "assistant-chat-send" : "inactive-assistant-chat-send",
-            action: onSend
+            action: {
+                MobileHaptics.light()
+                onSend()
+            }
         )
+    }
+
+    private var stopAction: some View {
+        Button {
+            MobileHaptics.medium()
+            onStop?()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(isStopping ? mobileTheme.secondary.opacity(0.45) : mobileTheme.action)
+                    .frame(width: 32, height: 32)
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(mobileTheme.onAction)
+                    .frame(width: 11, height: 11)
+            }
+            .frame(width: 40, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isStopping)
+        .accessibilityLabel(AppLocalization.string("停止生成", locale: locale))
+        .accessibilityIdentifier(isActive ? "assistant-chat-stop" : "inactive-assistant-chat-stop")
     }
 
     private var messageField: some View {
         composerInput
             .foregroundStyle(.primary)
-            .lineLimit(1 ... 3)
+            .lineLimit(1 ... 6)
             .submitLabel(.send)
             .onSubmit {
                 if sendEnabled {
+                    MobileHaptics.light()
                     onSend()
                 }
             }

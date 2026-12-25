@@ -2,7 +2,8 @@ import { XopcChartMarkdownView } from './ChartMarkdownView';
 import { XopcMathMarkdownView } from './MathMarkdownView';
 import { mayContainMath, mathCandidateCount } from '../common/mathMarkdown';
 import { xopcConfirmDialog, xopcToast } from '../common/dialogActions';
-import { XOPC_MOTION_EXIT_MS } from '../common/motionTokens';
+import { xopcHaptic } from '../common/haptics';
+import { XOPC_MOTION_EXIT_MS, xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { common } from '@kit.AbilityKit';
 import { i18n } from '@kit.LocalizationKit';
@@ -193,7 +194,15 @@ export struct XopcMarkdownView {
   @Local collapsedHeadingIndices: number[] = [];
   @Local projection: XopcMarkdownProjection = new XopcMarkdownProjection();
   @Local tableViewport: number = 0;
+  @Local copiedCodeBlockId: string = '';
+  private copiedCodeTimer: number = -1;
   aboutToAppear(): void { this.syncContent(); }
+  aboutToDisappear(): void {
+    if (this.copiedCodeTimer !== -1) {
+      clearTimeout(this.copiedCodeTimer);
+      this.copiedCodeTimer = -1;
+    }
+  }
   @Monitor('content')
   syncContent(): void { this.projection.update(this.content); }
   private openInternalLink(href: string): void {
@@ -389,8 +398,20 @@ export struct XopcMarkdownView {
           Column() {
             Row() {
               Text(item.item.language || '').fontSize(12).fontColor(this.colors.secondary).layoutWeight(1)
-              Button($r('app.string.chat_copy')).height(44).backgroundColor(Color.Transparent).fontColor(this.colors.accent)
-                .onClick((): void => { this.copyCode(item.item.text); })
+              Button(this.copiedCodeBlockId === item.item.id ? $r('app.string.chat_copied') : $r('app.string.chat_copy'))
+                .height(44).backgroundColor(Color.Transparent)
+                .fontColor(this.copiedCodeBlockId === item.item.id ? this.colors.success : this.colors.accent)
+                .clickEffect(xopcClickEffect())
+                .onClick((): void => {
+                  xopcHaptic('success');
+                  this.copiedCodeBlockId = item.item.id;
+                  clearTimeout(this.copiedCodeTimer);
+                  this.copiedCodeTimer = setTimeout((): void => {
+                    this.copiedCodeBlockId = '';
+                    this.copiedCodeTimer = -1;
+                  }, 1500);
+                  this.copyCode(item.item.text);
+                })
             }.width('100%')
             Scroll() {
               Text(this.codeText(item.item)).fontFamily('monospace').fontSize(14).lineHeight(22)

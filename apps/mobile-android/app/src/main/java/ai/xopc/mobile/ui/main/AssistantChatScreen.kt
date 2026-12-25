@@ -38,12 +38,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -130,7 +132,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: ChatReadingPosition, insets: PaddingValues,
   bottomChromeInsets: PaddingValues,
@@ -1002,10 +1004,19 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         )
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
           val effectiveTimelineHeaderClearance = if (topBannerActive) 0.dp else timelineHeaderClearance
+          if (!timelineRevealed) {
+            XopcChatTimelineSkeleton(
+              topClearance = effectiveTimelineHeaderClearance,
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
           val replyAgentId = connection.selectedAgentId.ifBlank { selected?.agentId.orEmpty().ifBlank { connection.defaultAgentId } }
           val activeReplyAssistantName = connection.me.agent?.takeIf { isAssistantChat }?.displayName
             ?: connection.agents.firstOrNull { it.id == replyAgentId }?.let { agentDisplayName(it) }
+          val suppressPlacementAnim = olderAnchor != null || connection.historyLoadingOlder ||
+            (connection.activeRunId != null && (connection.liveText.isNotEmpty() || showStagedProgress || showAssistantWaiting))
           LazyColumn(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = timelineAlpha }.testTag("assistant-message-list")
+            .imeNestedScroll()
             .nestedScroll(messageScrollDirection),
             state = messageListState,
             contentPadding = ChatMessagePadding(bottomChromeInsets, effectiveTimelineHeaderClearance, bottomGap),
@@ -1096,7 +1107,14 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           val tailMeasurement = if (message.renderId == displayMessages.lastOrNull()?.renderId) {
             Modifier.onSizeChanged { timelineTailHeight = it.height }
           } else Modifier
-          Column(tailMeasurement.then(if (isLive) Modifier.testTag("assistant-live-output") else Modifier)) {
+          val itemMotionModifier = if (timelineMotionAllowed) {
+            Modifier.animateItem(
+              fadeInSpec = tween(XopcMotionTokens.MicroMs, easing = XopcMotionTokens.StandardEasing),
+              fadeOutSpec = tween(XopcMotionTokens.MicroMs, easing = XopcMotionTokens.StandardEasing),
+              placementSpec = if (suppressPlacementAnim) null else tween(XopcMotionTokens.StandardMs, easing = XopcMotionTokens.StandardEasing),
+            )
+          } else Modifier
+          Column(itemMotionModifier.then(tailMeasurement).then(if (isLive) Modifier.testTag("assistant-live-output") else Modifier)) {
           if (timeSeparator != null) {
             ChatTimeSeparator(
               label = timeSeparator,

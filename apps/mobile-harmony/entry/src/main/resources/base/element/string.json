@@ -1280,6 +1280,12 @@
     {"name":"chat_reply_dismiss","value":"Cancel reply"},
     {"name":"chat_reply_unavailable","value":"Original message unavailable"},
     {"name":"chat_reply_jump","value":"Jump to original message"},
-    {"name":"chat_reply_not_loaded","value":"Original message is not loaded yet"}
+    {"name":"chat_reply_not_loaded","value":"Original message is not loaded yet"},
+    {"name":"browser_takeover_handback","value":"Return to assistant"},
+    {"name":"browser_takeover_handing_back","value":"Returning…"},
+    {"name":"browser_takeover_stop","value":"Stop"},
+    {"name":"browser_takeover_view","value":"View"},
+    {"name":"browser_takeover_continue","value":"Continue"},
+    {"name":"browser_takeover_done","value":"Done"}
   ]
 }

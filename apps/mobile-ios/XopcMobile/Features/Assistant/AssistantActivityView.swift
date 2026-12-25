@@ -34,6 +34,7 @@ struct LiveExecutionStatusBar: View {
     @State private var lastSwitchAt: Date = .distantPast
     @State private var hasShownServerStatus = false
     @State private var carouselIndex = 0
+    @State private var detailsExpanded = false
 
     private let minDwellSeconds: TimeInterval = 0.95
     private let carouselIntervalSeconds: TimeInterval = 3.8
@@ -71,50 +72,108 @@ struct LiveExecutionStatusBar: View {
         terminalStatus == "error" ? mobileTheme.danger : mobileTheme.secondary
     }
 
+    private var canExpandDetails: Bool {
+        !progress.activeTools.isEmpty || !progress.stages.isEmpty
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
-            avatarView
-            LiveStatusMarqueeSlot(
-                text: displayedText.isEmpty ? targetPrimaryLine : displayedText,
-                token: displayedToken,
-                shimmerActive: motionActive,
-                marqueeActive: motionActive,
-                baseColor: textColor,
-                highlightColor: mobileTheme.foreground,
-                reduceMotion: reduceMotion
-            )
-            if isActivelyRunning, let onStop {
-                Button(action: onStop) {
-                    if isStopping {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .frame(minWidth: 36, minHeight: 26)
-                    } else {
-                        Text(AppLocalization.string("停止", locale: locale))
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(mobileTheme.secondary)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 26)
-                            .background(mobileTheme.panel, in: Capsule())
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    avatarView
+                    LiveStatusMarqueeSlot(
+                        text: displayedText.isEmpty ? targetPrimaryLine : displayedText,
+                        token: displayedToken,
+                        shimmerActive: motionActive,
+                        marqueeActive: motionActive,
+                        baseColor: textColor,
+                        highlightColor: mobileTheme.foreground,
+                        reduceMotion: reduceMotion
+                    )
+                    if canExpandDetails {
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(mobileTheme.tertiary)
+                            .rotationEffect(.degrees(detailsExpanded ? 180 : 0))
+                            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: detailsExpanded)
+                            .accessibilityHidden(true)
                     }
                 }
-                .buttonStyle(.plain)
-                .disabled(isStopping)
-                .accessibilityLabel(AppLocalization.string(isStopping ? "正在停止" : "停止", locale: locale))
-                .accessibilityIdentifier("assistant-live-stop")
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard canExpandDetails else { return }
+                    MobileHaptics.selection()
+                    MobileMotion.performSpring(MobileMotion.composerSpring(reduceMotion: reduceMotion)) {
+                        detailsExpanded.toggle()
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(displayedText.isEmpty ? targetPrimaryLine : displayedText)
+                .accessibilityAddTraits(canExpandDetails ? .isButton : [])
+                .accessibilityAction {
+                    guard canExpandDetails else { return }
+                    MobileHaptics.selection()
+                    MobileMotion.performSpring(MobileMotion.composerSpring(reduceMotion: reduceMotion)) {
+                        detailsExpanded.toggle()
+                    }
+                }
+
+                if isActivelyRunning, let onStop {
+                    Button {
+                        MobileHaptics.medium()
+                        onStop()
+                    } label: {
+                        if isStopping {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .frame(minWidth: 36, minHeight: 26)
+                        } else {
+                            Text(AppLocalization.string("停止", locale: locale))
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(mobileTheme.secondary)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 26)
+                                .background(mobileTheme.panel, in: Capsule())
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isStopping)
+                    .accessibilityLabel(AppLocalization.string(isStopping ? "正在停止" : "停止", locale: locale))
+                    .accessibilityIdentifier("assistant-live-stop")
+                }
+            }
+
+            if detailsExpanded, canExpandDetails {
+                LiveExecutionDetailDrawer(
+                    tools: progress.activeTools,
+                    stages: progress.stages
+                )
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .move(edge: .top).combined(with: .opacity),
+                            removal: .opacity
+                        )
+                )
             }
         }
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-        .accessibilityElement(children: isActivelyRunning && onStop != nil ? .contain : .ignore)
-        .accessibilityLabel(displayedText.isEmpty ? targetPrimaryLine : displayedText)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(isAssistantConversation ? "assistant-waiting" : "assistant-stages")
+        .onChange(of: canExpandDetails) { _, available in
+            if !available {
+                detailsExpanded = false
+            }
+        }
         .onChange(of: progress.runID) { _, nextRunID in
             guard let nextRunID else { return }
             if let previous = lastNonNilRunID, previous != nextRunID {
                 hasShownServerStatus = progress.liveStatus != nil
                 lastSwitchAt = .distantPast
                 carouselIndex = 0
+                detailsExpanded = false
             }
             lastNonNilRunID = nextRunID
         }
@@ -387,5 +446,43 @@ private struct LiveStatusMarqueeLine: View {
         Text(verbatim: text)
             .font(.subheadline)
             .foregroundStyle(baseColor)
+    }
+}
+
+private struct LiveExecutionDetailDrawer: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    let tools: [LiveToolActivity]
+    let stages: [ExecutionActivityItem]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(stages.suffix(4)) { stage in
+                stepRow(title: stage.title, isRunning: stage.status == "running", isFailed: stage.status == "error")
+            }
+            ForEach(tools.suffix(5)) { tool in
+                let label = tool.action?.isEmpty == false ? "\(tool.toolName) · \(tool.action ?? "")" : tool.toolName
+                stepRow(title: label, isRunning: tool.status == "running", isFailed: tool.status == "error")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(12), style: .continuous))
+        .padding(.leading, 32)
+        .accessibilityIdentifier("assistant-live-details")
+    }
+
+    private func stepRow(title: String, isRunning: Bool, isFailed: Bool) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: isFailed ? "exclamationmark.circle.fill" : (isRunning ? "circle.dotted" : "checkmark.circle.fill"))
+                .font(.caption2)
+                .foregroundStyle(isFailed ? mobileTheme.danger : (isRunning ? mobileTheme.action : mobileTheme.success))
+                .frame(width: 14)
+            Text(verbatim: title)
+                .font(.caption)
+                .foregroundStyle(isRunning ? mobileTheme.foreground : mobileTheme.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
     }
 }

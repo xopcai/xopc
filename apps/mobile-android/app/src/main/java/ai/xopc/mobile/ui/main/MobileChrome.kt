@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -682,20 +683,19 @@ internal fun rememberSkeletonAlpha(): Float {
   return animated
 }
 
-/** Unified pulsing list skeleton honoring system reduce-motion settings. */
+/** Unified shimmering list skeleton honoring system reduce-motion settings. */
 @Composable
 internal fun XopcListSkeleton(
   modifier: Modifier = Modifier,
   rows: Int = 3,
 ) {
-  val alpha = rememberSkeletonAlpha()
   val loadingLabel = stringResource(R.string.brand_loading)
   val barColor = MaterialTheme.colorScheme.surfaceContainer
   Column(
     modifier = modifier
       .fillMaxWidth()
       .padding(vertical = 12.dp)
-      .alpha(alpha)
+      .xopcShimmer()
       .semantics { contentDescription = loadingLabel },
     verticalArrangement = Arrangement.spacedBy(18.dp),
   ) {
@@ -710,6 +710,53 @@ internal fun XopcListSkeleton(
           Box(Modifier.fillMaxWidth(0.75f).height(16.dp).clip(themedCorners(4)).background(barColor))
           Box(Modifier.fillMaxWidth(0.50f).height(12.dp).clip(themedCorners(4)).background(barColor))
         }
+      }
+    }
+  }
+}
+
+/** Realistic alternating chat-bubble skeleton shown while conversation history is loading. */
+@Composable
+internal fun XopcChatTimelineSkeleton(
+  topClearance: Dp,
+  modifier: Modifier = Modifier,
+) {
+  val loadingLabel = stringResource(R.string.brand_loading)
+  val barColor = MaterialTheme.colorScheme.surfaceContainerHigh
+  val bubbleBg = MaterialTheme.colorScheme.surfaceContainer
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(top = topClearance + 12.dp)
+      .xopcShimmer()
+      .semantics { contentDescription = loadingLabel },
+    verticalArrangement = Arrangement.spacedBy(18.dp),
+  ) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+      Box(Modifier.width(172.dp).height(38.dp).clip(themedCorners(18)).background(barColor))
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+      Box(Modifier.size(28.dp).clip(CircleShape).background(barColor))
+      Column(
+        modifier = Modifier.weight(1f, fill = false).clip(themedCorners(16)).background(bubbleBg).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Box(Modifier.width(220.dp).height(14.dp).clip(themedCorners(4)).background(barColor))
+        Box(Modifier.width(184.dp).height(14.dp).clip(themedCorners(4)).background(barColor))
+        Box(Modifier.width(128.dp).height(14.dp).clip(themedCorners(4)).background(barColor))
+      }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+      Box(Modifier.width(128.dp).height(36.dp).clip(themedCorners(18)).background(barColor))
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+      Box(Modifier.size(28.dp).clip(CircleShape).background(barColor))
+      Column(
+        modifier = Modifier.weight(1f, fill = false).clip(themedCorners(16)).background(bubbleBg).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Box(Modifier.width(236.dp).height(14.dp).clip(themedCorners(4)).background(barColor))
+        Box(Modifier.width(164.dp).height(14.dp).clip(themedCorners(4)).background(barColor))
       }
     }
   }

@@ -743,10 +743,6 @@ struct XopcAnimatedListSkeleton {
     return this.layout.foreground && !this.layout.reduceMotion;
   }
 
-  aboutToAppear(): void {
-    if (this.shouldAnimate) this.pulsed = true;
-  }
-
   @Monitor('layout.foreground', 'layout.reduceMotion')
   onMotionChanged(): void {
     this.pulsed = this.shouldAnimate;
@@ -766,6 +762,9 @@ struct XopcAnimatedListSkeleton {
     }
       .width('100%')
       .padding({ top: 12, bottom: 12 })
+      .onAppear((): void => {
+        if (this.shouldAnimate) this.pulsed = true;
+      })
       .opacity(this.shouldAnimate && this.pulsed ? 0.5 : 0.92)
       .animation({
         duration: this.shouldAnimate ? XOPC_MOTION_SKELETON_MS : 0,
@@ -780,4 +779,63 @@ struct XopcAnimatedListSkeleton {
 @Builder
 export function XopcListSkeleton() {
   XopcAnimatedListSkeleton()
+}
+
+@ComponentV2
+export struct XopcAnimatedChatSkeleton {
+  @Param topClearance: number = 0;
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Local pulsed: boolean = false;
+
+  @Computed get shouldAnimate(): boolean {
+    return this.layout.foreground && !this.layout.reduceMotion;
+  }
+
+  @Monitor('layout.foreground', 'layout.reduceMotion')
+  onMotionChanged(): void {
+    this.pulsed = this.shouldAnimate;
+  }
+
+  build() {
+    Column({ space: 18 }) {
+      Row() {
+        Column() {}.width('52%').height(38).borderRadius(this.colors.corner(18)).backgroundColor(this.colors.input)
+      }.width('100%').justifyContent(FlexAlign.End)
+      Row({ space: 10 }) {
+        Column() {}.width(28).height(28).borderRadius(14).backgroundColor(this.colors.input)
+        Column({ space: 8 }) {
+          Column() {}.width('82%').height(14).borderRadius(this.colors.corner(4)).backgroundColor(this.colors.input)
+          Column() {}.width('68%').height(14).borderRadius(this.colors.corner(4)).backgroundColor(this.colors.input)
+          Column() {}.width('46%').height(14).borderRadius(this.colors.corner(4)).backgroundColor(this.colors.input)
+        }.layoutWeight(1).padding(12).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+          .alignItems(HorizontalAlign.Start)
+      }.width('88%').alignItems(VerticalAlign.Top)
+      Row() {
+        Column() {}.width('40%').height(36).borderRadius(this.colors.corner(18)).backgroundColor(this.colors.input)
+      }.width('100%').justifyContent(FlexAlign.End)
+      Row({ space: 10 }) {
+        Column() {}.width(28).height(28).borderRadius(14).backgroundColor(this.colors.input)
+        Column({ space: 8 }) {
+          Column() {}.width('76%').height(14).borderRadius(this.colors.corner(4)).backgroundColor(this.colors.input)
+          Column() {}.width('54%').height(14).borderRadius(this.colors.corner(4)).backgroundColor(this.colors.input)
+        }.layoutWeight(1).padding(12).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+          .alignItems(HorizontalAlign.Start)
+      }.width('88%').alignItems(VerticalAlign.Top)
+    }
+      .width('100%')
+      .padding({ top: 16 + this.topClearance, left: 16, right: 16, bottom: 16 })
+      .alignItems(HorizontalAlign.Start)
+      .onAppear((): void => {
+        if (this.shouldAnimate) this.pulsed = true;
+      })
+      .opacity(this.shouldAnimate && this.pulsed ? 0.5 : 0.92)
+      .animation({
+        duration: this.shouldAnimate ? XOPC_MOTION_SKELETON_MS : 0,
+        curve: Curve.EaseInOut,
+        iterations: this.shouldAnimate ? -1 : 1,
+        playMode: PlayMode.Alternate,
+      })
+      .accessibilityText($r('app.string.loading'))
+  }
 }

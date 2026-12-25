@@ -10,8 +10,30 @@ import android.graphics.Bitmap
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ChatAttachment
 import ai.xopc.mobile.gateway.MessageReplyTo
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.foundation.shape.RoundedCornerShape
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -212,6 +234,7 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
   val showVoicePad = voiceMode || voicePhase != "idle"
   val hasPayload = composerValue.text.isNotBlank() || connection.draftRefs.isNotEmpty() ||
     connection.draftAttachments.isNotEmpty()
+  val runActive = connection.activeRunId != null
   val expandedComposer = (composerFocused && WindowInsets.isImeVisible && !showVoicePad) ||
     (composerFocused && connection.draftReplyTo != null && !showVoicePad) ||
     composerValue.text.isNotEmpty() || connection.draftRefs.isNotEmpty() || connection.draftAttachments.isNotEmpty()
@@ -361,7 +384,7 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
       trailingActions = {
         if (!rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
         else if (showRootVoiceToggle) VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
-        AssistantComposerButtons(connection, onSendMessage, voiceBusy || voiceHeld)
+        AssistantComposerButtons(connection, onSendMessage, onStopRun, voiceBusy || voiceHeld)
       },
     )
   }
@@ -378,10 +401,16 @@ internal fun ChatComposerShell(
   inputSlot: @Composable RowScope.() -> Unit,
   trailingActions: @Composable () -> Unit,
 ) {
+  val composerMotionAllowed = rememberMotionAllowed()
   Surface(
     shape = themedCorners(XopcDesignTokens.RadiusComposer),
     color = surfaceColor,
-    modifier = Modifier.fillMaxWidth().testTag(shellTag),
+    modifier = Modifier
+      .fillMaxWidth()
+      .animateContentSize(
+        animationSpec = if (composerMotionAllowed) XopcMotionTokens.composerIntSizeSpring() else snap(),
+      )
+      .testTag(shellTag),
   ) {
     Column(modifier = Modifier.fillMaxWidth()) {
       header()
@@ -425,31 +454,121 @@ internal fun VoiceInputPad(modifier: Modifier, voiceHeld: Boolean, voiceBusy: Bo
   onVoiceFinish: (String) -> Unit, onVoiceCancel: () -> Unit, onVoiceRetry: () -> Unit) {
   val holdLabel = stringResource(R.string.voice_input_hold)
   val density = LocalDensity.current
+  val view = LocalView.current
+  val motionAllowed = rememberMotionAllowed()
+  val scheme = MaterialTheme.colorScheme
   val currentVoiceStart by rememberUpdatedState(onVoiceStart)
   val currentVoiceMove by rememberUpdatedState(onVoiceMove)
   val currentVoiceFinish by rememberUpdatedState(onVoiceFinish)
   val currentVoiceCancel by rememberUpdatedState(onVoiceCancel)
-  Column(modifier) {
-    if (voiceHeld) Row(modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
-      horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-      Text("✕", color = if (voiceDestination == "cancel") MaterialTheme.colorScheme.error
-        else MaterialTheme.colorScheme.onSurfaceVariant)
-      Text("◖))  %02d:%02d".format(voiceSeconds / 60, voiceSeconds % 60),
-        color = MaterialTheme.colorScheme.primary)
-      Text("☷", color = if (voiceDestination == "text") MaterialTheme.colorScheme.primary
-        else MaterialTheme.colorScheme.onSurfaceVariant)
+  val isCancel = voiceDestination == "cancel"
+  val isText = voiceDestination == "text"
+  val ribbonColor by animateColorAsState(
+    targetValue = if (isCancel) scheme.errorContainer else scheme.surfaceContainerHigh,
+    animationSpec = tween(xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed)),
+    label = "voice-ribbon-bg",
+  )
+  val touchBg by animateColorAsState(
+    targetValue = when {
+      !voiceHeld -> scheme.surfaceContainerLow
+      isCancel -> scheme.errorContainer
+      else -> scheme.primaryContainer.copy(alpha = 0.72f)
+    },
+    animationSpec = tween(xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed)),
+    label = "voice-pad-bg",
+  )
+  val cancelScale by animateFloatAsState(
+    targetValue = if (isCancel) 1.12f else 1f,
+    animationSpec = if (motionAllowed) XopcMotionTokens.composerSpring() else snap(),
+    label = "voice-cancel-scale",
+  )
+  val textScale by animateFloatAsState(
+    targetValue = if (isText) 1.12f else 1f,
+    animationSpec = if (motionAllowed) XopcMotionTokens.composerSpring() else snap(),
+    label = "voice-text-scale",
+  )
+  Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    AnimatedVisibility(
+      visible = voiceHeld,
+      enter = xopcExpandPanelEnter(motionAllowed, Alignment.Bottom),
+      exit = xopcExpandPanelExit(motionAllowed, Alignment.Bottom),
+      label = "voice-recording-ribbon",
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(top = 4.dp)
+          .clip(themedCorners(14))
+          .background(ribbonColor)
+          .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(
+          modifier = Modifier
+            .size(34.dp)
+            .scale(cancelScale)
+            .clip(CircleShape)
+            .background(if (isCancel) scheme.error.copy(alpha = 0.16f) else scheme.surface)
+            .alpha(if (isText) 0.4f else 1f),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            painterResource(R.drawable.action_close),
+            contentDescription = stringResource(R.string.voice_input_release_cancel),
+            modifier = Modifier.size(16.dp),
+            tint = if (isCancel) scheme.error else scheme.onSurfaceVariant,
+          )
+        }
+        Column(
+          modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          VoiceWaveformBars(
+            active = voiceHeld && motionAllowed,
+            tint = if (isCancel) scheme.error else scheme.primary,
+          )
+          Text(
+            text = "%02d:%02d".format(voiceSeconds / 60, voiceSeconds % 60),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isCancel) scheme.error else scheme.primary,
+          )
+        }
+        Box(
+          modifier = Modifier
+            .size(34.dp)
+            .scale(textScale)
+            .clip(CircleShape)
+            .background(if (isText) scheme.primary.copy(alpha = 0.16f) else scheme.surface)
+            .alpha(if (isCancel) 0.4f else 1f),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            painterResource(R.drawable.material_description),
+            contentDescription = stringResource(R.string.voice_input_release_text),
+            modifier = Modifier.size(16.dp),
+            tint = if (isText) scheme.primary else scheme.onSurfaceVariant,
+          )
+        }
+      }
     }
     if (voicePhase == "ready" && !voiceBusy) Row(modifier = Modifier.fillMaxWidth().height(48.dp),
       verticalAlignment = Alignment.CenterVertically) {
-      TextButton(onClick = onVoiceCancel, modifier = Modifier.weight(1f)
+      TextButton(onClick = { XopcHaptics.click(view); onVoiceCancel() }, modifier = Modifier.weight(1f)
         .testTag("assistant-voice-cancel")) { Text(stringResource(R.string.progress_cancel)) }
-      TextButton(onClick = onVoiceRetry, modifier = Modifier.weight(1f)
+      TextButton(onClick = { XopcHaptics.click(view); onVoiceRetry() }, modifier = Modifier.weight(1f)
         .testTag("assistant-voice-retry")) { Text(stringResource(R.string.voice_input_retry)) }
     } else Box(modifier = Modifier.fillMaxWidth().height(48.dp)
+      .clip(themedCorners(14))
+      .background(touchBg)
+      .scale(if (voiceHeld) 0.985f else 1f)
       .pointerInput(voiceBusy) {
         awaitEachGesture {
           val down = awaitFirstDown(requireUnconsumed = false)
           if (!currentVoiceStart()) return@awaitEachGesture
+          XopcHaptics.heavy(view)
           var destination = "send"
           var released = false
           do {
@@ -458,22 +577,87 @@ internal fun VoiceInputPad(modifier: Modifier, voiceHeld: Boolean, voiceBusy: Bo
             if (change == null) break
             val dx = (change.position.x - down.position.x) / density.density
             val dy = (change.position.y - down.position.y) / density.density
-            destination = voiceRecordingDestination(dx, dy, destination)
+            val next = voiceRecordingDestination(dx, dy, destination)
+            if (next != destination) {
+              destination = next
+              XopcHaptics.selection(view)
+            }
             currentVoiceMove(dx, dy)
             released = !change.pressed
           } while (!released)
-          if (released) currentVoiceFinish(destination) else currentVoiceCancel()
+          if (released) {
+            if (destination == "cancel") XopcHaptics.reject(view) else XopcHaptics.click(view)
+            currentVoiceFinish(destination)
+          } else {
+            XopcHaptics.reject(view)
+            currentVoiceCancel()
+          }
         }
       }.semantics { contentDescription = holdLabel }
       .testTag("assistant-voice-record"), contentAlignment = Alignment.Center) {
-      Text(when {
-        voiceBusy -> stringResource(R.string.voice_input_working)
-        voiceDestination == "cancel" -> stringResource(R.string.voice_input_release_cancel)
-        voiceDestination == "text" -> stringResource(R.string.voice_input_release_text)
-        voiceHeld -> stringResource(R.string.voice_input_release_send)
-        else -> stringResource(R.string.voice_input_hold)
-      }, color = if (voiceDestination == "cancel") MaterialTheme.colorScheme.error
-        else MaterialTheme.colorScheme.onSurface)
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(
+          painterResource(if (voiceHeld) R.drawable.action_waveform else R.drawable.action_microphone),
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+          tint = when {
+            isCancel -> scheme.error
+            voiceHeld -> scheme.primary
+            else -> scheme.onSurfaceVariant
+          },
+        )
+        Text(when {
+          voiceBusy -> stringResource(R.string.voice_input_working)
+          voiceDestination == "cancel" -> stringResource(R.string.voice_input_release_cancel)
+          voiceDestination == "text" -> stringResource(R.string.voice_input_release_text)
+          voiceHeld -> stringResource(R.string.voice_input_release_send)
+          else -> stringResource(R.string.voice_input_hold)
+        }, style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = if (isCancel) scheme.error else scheme.onSurface)
+      }
+    }
+  }
+}
+
+@Composable
+private fun VoiceWaveformBars(active: Boolean, tint: Color, barCount: Int = 18) {
+  val phase = if (active) {
+    val transition = rememberInfiniteTransition(label = "voice-waveform")
+    val animated by transition.animateFloat(
+      initialValue = 0f,
+      targetValue = (2.0 * PI).toFloat(),
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = 920, easing = LinearEasing),
+        repeatMode = RepeatMode.Restart,
+      ),
+      label = "voice-waveform-phase",
+    )
+    animated
+  } else 0f
+  Row(
+    modifier = Modifier.height(22.dp),
+    horizontalArrangement = Arrangement.spacedBy(3.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    for (index in 0 until barCount) {
+      val centerWeight = 1f - kotlin.math.abs((index - (barCount - 1) / 2f) / (barCount / 2f)) * 0.45f
+      val wave = if (active) {
+        ((sin(phase + index * 0.62f) * 0.5 + 0.5) * 0.65 + (sin(phase * 1.7f - index * 0.35f) * 0.5 + 0.5) * 0.35).toFloat()
+      } else {
+        0.28f
+      }
+      val barHeight = (5f + wave * centerWeight * 16f).coerceIn(5f, 21f)
+      Box(
+        modifier = Modifier
+          .width(2.5.dp)
+          .height(barHeight.dp)
+          .clip(CircleShape)
+          .background(tint),
+      )
     }
   }
 }
@@ -509,14 +693,17 @@ internal fun VoiceCallToggle(label: Int, icon: Int, active: Boolean, enabled: Bo
 internal fun VoiceInputToggle(active: Boolean, disabled: Boolean, onClick: () -> Unit,
   tag: String = "assistant-voice-toggle") {
   val label = stringResource(if (active) R.string.voice_input_keyboard else R.string.assistant_action_voice)
-  IconButton(onClick = onClick, enabled = !disabled,
+  val view = LocalView.current
+  IconButton(onClick = { XopcHaptics.selection(view); onClick() }, enabled = !disabled,
     modifier = Modifier.size(COMPOSER_ACTION_TOUCH_HEIGHT).semantics {
       contentDescription = label
     }.testTag(tag)) {
-    if (active) Text("⌨", color = MaterialTheme.colorScheme.primary,
-      style = MaterialTheme.typography.titleLarge)
-    else Icon(painterResource(R.drawable.action_microphone), contentDescription = null,
-      tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+    Icon(
+      painterResource(if (active) R.drawable.sidebar_compose else R.drawable.action_microphone),
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.size(22.dp),
+    )
   }
 }
 
@@ -581,11 +768,19 @@ internal fun AssistantActionPanel(canReference: Boolean, onOpenReference: (Strin
 @Composable
 internal fun AssistantAddAction(connection: ConnectionUiState, open: Boolean, onClick: () -> Unit, voiceBusy: Boolean) {
   val label = stringResource(if (open) R.string.composer_close_actions else R.string.composer_add_actions)
-  IconButton(onClick, enabled = !voiceBusy && !connection.sending && !connection.attachmentLoading &&
-    !connection.isConversationDeleting(connection.selectedConversationId),
+  val view = LocalView.current
+  val motionAllowed = rememberMotionAllowed()
+  val rotation by animateFloatAsState(
+    targetValue = if (open) 45f else 0f,
+    animationSpec = if (motionAllowed) XopcMotionTokens.composerSpring() else snap(),
+    label = "composer-add-rotation",
+  )
+  IconButton(onClick = { XopcHaptics.selection(view); onClick() },
+    enabled = !voiceBusy && !connection.sending && !connection.attachmentLoading &&
+      !connection.isConversationDeleting(connection.selectedConversationId),
     modifier = Modifier.size(COMPOSER_ACTION_TOUCH_HEIGHT).testTag("assistant-actions-toggle")) {
-    Icon(painterResource(if (open) R.drawable.action_close else R.drawable.action_add), label,
-      Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
+    Icon(painterResource(R.drawable.action_add), label,
+      Modifier.size(22.dp).rotate(rotation), tint = MaterialTheme.colorScheme.onSurface)
   }
 }
 
@@ -629,21 +824,55 @@ internal fun ComposerSendButton(
 
 @Composable
 internal fun AssistantComposerButtons(connection: ConnectionUiState,
-  onSendMessage: () -> Unit, voiceBusy: Boolean) {
+  onSendMessage: () -> Unit, onStopRun: () -> Unit = {}, voiceBusy: Boolean) {
   val hasPayload = connection.draftText.isNotBlank() || connection.draftRefs.isNotEmpty() ||
     connection.draftAttachments.isNotEmpty()
-  if (hasPayload) {
-    val sendEnabled = !voiceBusy && !connection.taskScopeLoading &&
-      !connection.attachmentLoading &&
-      (if (connection.realtimeStatus == "connected") connection.draftModelReady else connection.canQueueChat(connection.draftText)) &&
-      !connection.isConversationDeleting(connection.selectedConversationId)
-    ComposerSendButton(
-      enabled = sendEnabled,
-      onClick = onSendMessage,
-      contentDescription = stringResource(R.string.assistant_send),
-      buttonTag = "assistant-send",
-      circleTag = "assistant-send-circle",
-    )
+  val showStop = !hasPayload && connection.activeRunId != null && !voiceBusy
+  val mode = when {
+    hasPayload -> "send"
+    showStop -> "stop"
+    else -> "none"
+  }
+  val view = LocalView.current
+  val motionAllowed = rememberMotionAllowed()
+  AnimatedContent(
+    targetState = mode,
+    transitionSpec = {
+      val ms = xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed)
+      (scaleIn(tween(ms), initialScale = 0.78f) + fadeIn(tween(ms))) togetherWith
+        (scaleOut(tween(ms), targetScale = 0.78f) + fadeOut(tween(ms)))
+    },
+    label = "composer-trailing-cta",
+  ) { currentMode ->
+    when (currentMode) {
+      "send" -> {
+        val sendEnabled = !voiceBusy && !connection.taskScopeLoading &&
+          !connection.attachmentLoading &&
+          (if (connection.realtimeStatus == "connected") connection.draftModelReady else connection.canQueueChat(connection.draftText)) &&
+          !connection.isConversationDeleting(connection.selectedConversationId)
+        ComposerSendButton(
+          enabled = sendEnabled,
+          onClick = { XopcHaptics.click(view); onSendMessage() },
+          contentDescription = stringResource(R.string.assistant_send),
+          buttonTag = "assistant-send",
+          circleTag = "assistant-send-circle",
+        )
+      }
+      "stop" -> {
+        val stopLabel = stringResource(if (connection.stoppingRun) R.string.assistant_stopping else R.string.assistant_stop)
+        val circleColor = if (connection.stoppingRun) LocalChatColors.current.action.copy(alpha = 0.42f) else LocalChatColors.current.action
+        IconButton(onClick = { XopcHaptics.heavy(view); onStopRun() },
+          modifier = Modifier.size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
+            .semantics { contentDescription = stopLabel }.testTag("assistant-composer-stop"),
+          enabled = !connection.stoppingRun) {
+          Box(Modifier.size(COMPOSER_ACTION_CIRCLE_SIZE).background(circleColor, CircleShape),
+            contentAlignment = Alignment.Center) {
+            Box(Modifier.size(11.dp).clip(RoundedCornerShape(3.dp)).background(LocalChatColors.current.onAction))
+          }
+        }
+      }
+      else -> Spacer(Modifier.width(0.dp))
+    }
   }
 }
 

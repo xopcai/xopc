@@ -388,6 +388,7 @@ private extension BrowserActivityPresentation {
 
 struct ChatBrowserActivityCard: View {
     @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
     let status: BrowserPreviewStatus
@@ -466,6 +467,11 @@ struct ChatBrowserActivityCard: View {
 
             if let image = visibleThumbnail {
                 inlineThumbnailPreview(image)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .scale(scale: 0.98, anchor: .top))
+                    )
             }
 
             actionButtonsRow
@@ -476,6 +482,8 @@ struct ChatBrowserActivityCard: View {
             in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous)
         )
         .clipShape(RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous))
+        .animation(MobileMotion.spring(reduceMotion: reduceMotion), value: visibleThumbnail != nil)
+        .animation(MobileMotion.spring(reduceMotion: reduceMotion), value: presentation.isStopped)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(presentation.isWaiting ? "browser-takeover-banner" : "browser-activity-card")
     }
