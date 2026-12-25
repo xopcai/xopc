@@ -209,6 +209,7 @@
 		885B0AEB9F854E3CFBCEE78A /* UnreadSwipeClearTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED563023807CF01B26E527DC /* UnreadSwipeClearTests.swift */; };
 		89CA9F4A07F760665A7EA923 /* ProjectDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E8108DF863EB6495DB8D4F7 /* ProjectDetailView.swift */; };
 		89E05369A338BD78FD1DC8E3 /* RichUiModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7022FB6572B84927F54A6B0 /* RichUiModels.swift */; };
+		8C5C27539CE972AD8F2F12F1 /* ChatImageStackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DACDF665B7053D3F2B0F6F6C /* ChatImageStackView.swift */; };
 		8C6995CDAAC59764CAE6ACD3 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C51D60DE900F36685B391F3C /* AppState.swift */; };
 		8CC40BD833BCE276626FED1F /* XopcLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DEF80CFDB07250F0F0C2B44 /* XopcLinkTests.swift */; };
 		8DCD326D6C783776BE02ACF0 /* SideChatModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B64ECF72B3363079B1A5F804 /* SideChatModelsTests.swift */; };
@@ -771,6 +772,7 @@
 		D99EE05B3577A196AF1EAD16 /* DeviceEndpointHost+Tools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DeviceEndpointHost+Tools.swift"; sourceTree = "<group>"; };
 		D9B1323B1C44E84AFD108F23 /* ChatMessageLinkRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessageLinkRouter.swift; sourceTree = "<group>"; };
 		DA016590211F6147655749F4 /* AssistantTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantTimeline.swift; sourceTree = "<group>"; };
+		DACDF665B7053D3F2B0F6F6C /* ChatImageStackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatImageStackView.swift; sourceTree = "<group>"; };
 		DAD77AAEC5143C8A797A7321 /* StreamingMarkdownText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamingMarkdownText.swift; sourceTree = "<group>"; };
 		DCA210A3BCBAEC585301213F /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		DD1B908DEEF2B977ADF93C18 /* MobilePush.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePush.swift; sourceTree = "<group>"; };
@@ -893,6 +895,7 @@
 				314103923FCB070C1E7B51DC /* ChatHeaderIdentityButton.swift */,
 				F01557E8C62A690E24510651 /* ChatHeaderModelName.swift */,
 				65101BB9679A52D58EB62AB5 /* ChatImageGalleryView.swift */,
+				DACDF665B7053D3F2B0F6F6C /* ChatImageStackView.swift */,
 				004C12FA81FFDCD2A533A84A /* ChatLinkedFileView.swift */,
 				B8B2C72C57BC0526299A5275 /* ChatMcpAppBridge.swift */,
 				41CD9474D4C83F9A9B08E1F2 /* ChatMcpAppBridgeLogic.swift */,
@@ -1680,6 +1683,7 @@
 				FC5EB41C7187DC427747B0E0 /* ChatImageGalleryView.swift in Sources */,
 				096B8983CB3A667B47361125 /* ChatImageLoader.swift in Sources */,
 				85803E8C956E79A637D5FDB9 /* ChatImageSource.swift in Sources */,
+				8C5C27539CE972AD8F2F12F1 /* ChatImageStackView.swift in Sources */,
 				864F79E0E4D4189802604F2D /* ChatLinkedFileView.swift in Sources */,
 				0704075F70FA9AC0564099CB /* ChatMcpAppBridge.swift in Sources */,
 				C267AD044C7135CD5CE087A9 /* ChatMcpAppBridgeLogic.swift in Sources */,
@@ -2056,7 +2060,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.236;
+				MARKETING_VERSION = 0.0.237;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_MAIN_PROFILE_UUID)";
 				SDKROOT = iphoneos;
@@ -2216,7 +2220,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.0.236;
+				MARKETING_VERSION = 0.0.237;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.dev.share;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_SHARE_PROFILE_UUID)";
 				SDKROOT = iphoneos;
@@ -2321,7 +2325,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.236;
+				MARKETING_VERSION = 0.0.237;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.dev;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_MAIN_PROFILE_UUID)";
 				SDKROOT = iphoneos;
@@ -2404,7 +2408,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.236;
+				MARKETING_VERSION = 0.0.237;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_MAIN_PROFILE_UUID)";
 				SDKROOT = iphoneos;
@@ -2433,7 +2437,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.0.236;
+				MARKETING_VERSION = 0.0.237;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.share;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_SHARE_PROFILE_UUID)";
 				SDKROOT = iphoneos;
@@ -2457,7 +2461,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.0.236;
+				MARKETING_VERSION = 0.0.237;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.share;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_SHARE_PROFILE_UUID)";
 				SDKROOT = iphoneos;
