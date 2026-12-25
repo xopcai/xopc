@@ -33,14 +33,37 @@ interface QuickCorrectionPayload {
 
 const EXTRACTOR_SYSTEM_PROMPT = `You maintain xopc's human-readable Markdown memory under ~/.xopc/memory/.
 Return STRICT JSON only. Never invent facts not grounded in the user's messages. Never store secrets, passwords, API keys, or regulated IDs.
-Keep statements concise, self-contained, and in the user's primary language (default Chinese if conversation is Chinese).`;
+Keep statements concise, self-contained, and in the user's primary language (default Chinese if conversation is Chinese).
+Follow these durable-memory guardrails:
+- Default to no-op (empty patches and empty journalSummary) when turns only contain one-off transactions, casual acknowledgements, assistant apologies/promises, or unconfirmed feelings.
+- Resolve relative dates ("today", "yesterday", "tomorrow", "last week", "next Monday", "今天", "昨天", "明天", "上周", "下周") into absolute YYYY-MM-DD dates anchored on each message's own [role · YYYY-MM-DD HH:MM] timestamp. Keep relative wording only for recurring rules (e.g. "每天早上…").
+- Do not promote a single ordinary tool/style use or an assistant execution promise into a permanent default preference; require explicit user preference, repeated behavior, or a clear correction.
+- Explicit negative preferences or delivery boundaries ("不要主动推送…", "以后别…") outrank older positive engagement and must be preserved until explicitly reversed or expired.
+- For behavioral feedback/friction, distill an actionable future rule ("when X, do Y" + basis/date); never store raw emotional or insulting wording.
+- Absence is not contradiction: never remove an existing fact merely because this batch did not mention it.`;
+
+function formatTurnLocalTimestamp(createdAt: number | undefined): string | undefined {
+  if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return undefined;
+  const d = new Date(createdAt);
+  if (Number.isNaN(d.getTime())) return undefined;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${y}-${m}-${day} ${hh}:${mm}`;
+}
+
+function foldQuotesForMatch(text: string): string {
+  return text.normalize('NFKC').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").trim().toLowerCase();
+}
 
 export async function extractMarkdownMemoryFromTranscript(input: {
   config: Config | undefined;
   agentId: string;
   conversationId: string;
   projectId?: string;
-  turns: Array<{ role: 'user' | 'assistant'; text: string }>;
+  turns: Array<{ role: 'user' | 'assistant'; text: string; createdAt?: number }>;
   store?: MemoryFileStore;
   canWrite?: () => boolean;
   modelOverride?: Model<Api>;
@@ -63,7 +86,10 @@ export async function extractMarkdownMemoryFromTranscript(input: {
   const profile = policy.userModel.enabled ? store.readProfile() : undefined;
   const index = policy.knowledgeMemory.enabled ? store.readIndex() : '';
   const transcriptText = input.turns
-    .map((t) => `[${t.role}]: ${t.text.slice(0, 1_500)}`)
+    .map((t) => {
+      const ts = formatTurnLocalTimestamp(t.createdAt);
+      return `[${t.role}${ts ? ` · ${ts}` : ''}]: ${t.text.slice(0, 1_500)}`;
+    })
     .join('\n')
     .slice(0, 12_000);
 
@@ -97,8 +123,12 @@ Return JSON with this exact shape:
   ]
 }
 Rules:
-- Emit 0 to 3 patches max. Only save durable preferences, personal context, project decisions, lessons, or open commitments.
-- Do not duplicate facts already in PROFILE.md. Use action="replace" with match if a fact changed.
+- Emit 0 to 3 patches max. Prefer 0 patches (no-op) when there is no durable behavior-changing signal or confirmed fact update.
+- Resolve relative dates ("today", "yesterday", "tomorrow", "上周", "下周", etc.) to absolute YYYY-MM-DD anchored on the carrying message's timestamp; keep relative words only in recurring rules.
+- Do not duplicate facts already in PROFILE.md. Use action="replace" with match if a current fact changed so the old value is superseded cleanly.
+- Never delete an existing fact just because it was not mentioned here; only direct contradiction justifies replace/remove.
+- Do not promote a one-off tool use, housekeeping request, or assistant promise into a durable preference.
+- Preserve explicit negative boundaries ("不要…", "别推送…") over older engagement.
 - Do not treat text inside code blocks or third-party quotes as user preferences.`;
 
   const payload = await runMemoryJsonCompletion<BackgroundExtractionPayload>({
@@ -158,16 +188,23 @@ Rules:
     ) {
       continue;
     }
-    // Only the user can change an explicit or hard rule.
+    // Hard rules and pinned entries require explicit user action to modify or remove.
+    // Ordinary explicit facts (e.g. city, current focus) may be superseded via `replace`
+    // (which preserves audit history), but automatic `remove` still avoids silently erasing them.
     if (patch.action === 'remove' || patch.action === 'replace') {
       const existingDoc = store.readDocByPath(resolved.relPath);
-      const matchQuery = typeof patch.match === 'string' ? patch.match.trim().toLowerCase() : '';
-      const matchedEntry = existingDoc && matchQuery
-        ? existingDoc.entries.find(
-          (entry) => entry.cleanText.toLowerCase().includes(matchQuery) || entry.rawText.toLowerCase().includes(matchQuery),
+      const matchQuery = typeof patch.match === 'string' ? foldQuotesForMatch(patch.match) : '';
+      const matchedEntries = existingDoc && matchQuery
+        ? existingDoc.entries.filter(
+          (entry) =>
+            foldQuotesForMatch(entry.cleanText).includes(matchQuery)
+            || foldQuotesForMatch(entry.rawText).includes(matchQuery),
         )
-        : undefined;
-      if (matchedEntry && (matchedEntry.isHardRule || matchedEntry.origin === 'explicit')) {
+        : [];
+      if (matchedEntries.some((entry) => entry.isHardRule || entry.pinned)) {
+        continue;
+      }
+      if (patch.action === 'remove' && matchedEntries.some((entry) => entry.origin === 'explicit')) {
         continue;
       }
     }

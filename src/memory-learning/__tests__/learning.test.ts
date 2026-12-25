@@ -163,4 +163,59 @@ describe('persistent memory learning', () => {
     setSessionConfig(id, { userContextMode: 'temporary' }, '/tmp');
     expect(enqueueConversationLearning(config, id, '/workspace', true)).toBeUndefined();
   });
+
+  it('holds back the latest in-flight turn in a recency buffer on active conversations until idle', () => {
+    const fastReview = ConfigSchema.parse({
+      userContext: { userModel: { extraction: { reviewIntervalTurns: 2 } } },
+    });
+    const now = Date.now();
+    ensureSessionRecord(id, '', {
+      agentId: 'main', sourceChannel: 'webchat', sourceChatId: 'owner', sessionType: 'chat',
+      routing: { agentId: 'main', source: 'webchat', accountId: 'default', peerKind: 'direct', peerId: 'owner' },
+    });
+    appendTranscriptEntry(id, { role: 'user', content: '项目 A 使用 PostgreSQL。', timestamp: now });
+    appendTranscriptEntry(id, { role: 'assistant', content: '明白了。', timestamp: now, stopReason: 'stop' } as never);
+    appendTranscriptEntry(id, { role: 'user', content: '另外我们还在讨论缓存方案，先别定。', timestamp: now });
+    appendTranscriptEntry(id, { role: 'assistant', content: '好的，我们继续讨论。', timestamp: now, stopReason: 'stop' } as never);
+
+    // Active conversation hits reviewIntervalTurns (2): extracts up to seq 2, keeping seq 3-4 in recency buffer
+    expect(enqueueConversationLearning(fastReview, id, '/workspace', false, now)).toBeTypeOf('string');
+    const firstJob = claimLearningJob(now)!;
+    expect(firstJob.through_seq).toBe(2);
+    expect(finishLearningJob(firstJob, () => {})).toBe(true);
+
+    // Once conversation goes idle past idleFlushMs, the remaining tail (seq 3-4) flushes cleanly
+    const afterIdle = now + 61_000;
+    expect(enqueueConversationLearning(fastReview, id, '/workspace', false, afterIdle)).toBeTypeOf('string');
+    const tailJob = claimLearningJob(afterIdle)!;
+    expect(tailJob.through_seq).toBe(4);
+    expect(finishLearningJob(tailJob, () => {})).toBe(true);
+  });
+
+  it('advances cursor past a poison batch after max attempts so future turns are never permanently wedged', () => {
+    seed();
+    const now = Date.now();
+    enqueueConversationLearning(config, id, '/workspace', false, now);
+
+    // Fail the same incremental batch 3 times
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const job = claimLearningJob(now + 60_001 + attempt * 1_000_000)!;
+      expect(job.attempts).toBe(attempt);
+      failLearningJob(job, 'extraction_failed');
+    }
+
+    // Cursor must have force-advanced past the poison batch (seq 2)
+    expect(getSqliteDatabase().prepare('SELECT processed_seq FROM memory_learning_cursors').get()).toMatchObject({
+      processed_seq: 2,
+    });
+
+    // Subsequent turns enqueue cleanly instead of being blocked by the failed job
+    const later = now + 10_000_000;
+    appendTranscriptEntry(id, { role: 'user', content: '后续新事实：接口超时统一设 15 秒。', timestamp: later });
+    appendTranscriptEntry(id, { role: 'assistant', content: '记下了。', timestamp: later, stopReason: 'stop' } as never);
+    expect(enqueueConversationLearning(config, id, '/workspace', false, later + 61_000)).toBeTypeOf('string');
+    const nextJob = claimLearningJob(later + 61_000)!;
+    expect(nextJob.through_seq).toBe(4);
+    expect(finishLearningJob(nextJob, () => {})).toBe(true);
+  });
 });
