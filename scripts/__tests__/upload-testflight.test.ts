@@ -16,7 +16,7 @@ const ipa = Buffer.from('abcdefgh');
 function simulateApple({ existingState, brokenRanges = false }: { existingState?: string; brokenRanges?: boolean } = {}) {
   const requests: string[] = [];
   const parts: string[] = [];
-  const upload = { id: 'upload-1', attributes: { state: existingState ?? 'AWAITING_UPLOAD' } };
+  const upload = { id: 'upload-1', attributes: { state: { state: existingState ?? 'AWAITING_UPLOAD' } } };
   const fetchImpl = vi.fn(async (input: URL | string | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
     const method = init?.method ?? 'GET';
@@ -58,7 +58,7 @@ function simulateApple({ existingState, brokenRanges = false }: { existingState?
         expect(JSON.parse(String(init?.body)).data.attributes).toEqual({ uploaded: true });
         return Response.json({ data: { id: 'file-1' } });
       case 'GET /v1/buildUploads/upload-1':
-        return Response.json({ data: { ...upload, attributes: { state: 'PROCESSING' } } });
+        return Response.json({ data: { ...upload, attributes: { state: { state: 'PROCESSING' } } } });
       default:
         throw new Error(`Unexpected request ${route}`);
     }
@@ -68,9 +68,10 @@ function simulateApple({ existingState, brokenRanges = false }: { existingState?
 
 describe('TestFlight IPA upload', () => {
   it('sends the requested byte ranges and waits for the Apple receipt after committing', async () => {
-    const { fetchImpl, requests, parts } = simulateApple();
+    const { fetchImpl, requests, parts } = simulateApple({ existingState: 'AWAITING_UPLOAD' });
     const result = await uploadTestFlight(ipa, identity, { env, fetchImpl, wait: async () => {} });
     expect(parts).toEqual(['abcd', 'efgh']);
+    expect(requests).not.toContain('POST /v1/buildUploads');
     expect(requests.slice(-2)).toEqual(['PATCH /v1/buildUploadFiles/file-1', 'GET /v1/buildUploads/upload-1']);
     expect(result).toMatchObject({ buildUploadId: 'upload-1', uploadState: 'PROCESSING' });
   });
