@@ -3,7 +3,9 @@ import {
   toolActivityId,
   type LiveExecutionPhase,
   type LiveExecutionStatus,
+  type LiveExecutionStatusSource,
   type ToolActivity,
+  type ToolActivityStatus,
 } from '@xopcai/gateway-contract';
 
 import { redactSensitiveOutput } from '../../utils/logger/redact.js';
@@ -54,6 +56,13 @@ interface ActiveToolRecord {
   toolId: string;
   activity: ToolActivity;
   args: unknown;
+  startedAtMs: number;
+}
+
+interface ProjectedStepSummary {
+  label: string;
+  ambientLabel?: string;
+  target?: string;
 }
 
 interface ProjectedCopy {
@@ -300,6 +309,75 @@ function extractCommandText(args: unknown): string {
   return '';
 }
 
+function stripLeadingPresentProgressive(text: string, locale: LiveStatusLocale): string {
+  const cleaned = stripTrailingPunctuation(text);
+  if (locale === 'zh') {
+    return cleaned.replace(/^正在/, '').trim() || cleaned;
+  }
+  return cleaned;
+}
+
+function extractSafeCommandTarget(args: unknown): string | undefined {
+  const raw = extractCommandText(args);
+  if (!raw) return undefined;
+  if (isSensitiveLiveStatusText(raw)) return undefined;
+  const redacted = redactSensitiveOutput(raw);
+  if (!redacted || redacted.includes('[REDACTED')) return undefined;
+  const firstLine = redacted
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line && !line.startsWith('#'));
+  if (!firstLine) return undefined;
+  const firstSegment = firstLine.split(/\s*(?:&&|\|\||;|\||>|2>)\s*/)[0]?.trim() ?? '';
+  if (!firstSegment) return undefined;
+  // Reject env assignments or long opaque tokens so commands touching credentials never leak.
+  if (/(?:^|\s)[A-Za-z_][A-Za-z0-9_]*=\S/.test(firstSegment)) return undefined;
+  if (/[A-Za-z0-9+/=_-]{28,}/.test(firstSegment)) return undefined;
+  if (/(?:\/etc\/|\/private\/|\/var\/|\.ssh\/|\.env\b)/i.test(firstSegment)) return undefined;
+  const sanitized = firstSegment
+    .replace(/\/(?:Users|home)\/[^/\s]+\//g, '~/')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!sanitized || isSensitiveLiveStatusText(sanitized)) return undefined;
+  return truncateText(sanitized, 32);
+}
+
+function extractSafeCodeSearchTarget(args: unknown, locale: LiveStatusLocale): string | undefined {
+  const direct = extractSafeSearchQuery(args, locale);
+  if (direct) return direct;
+  const input = asRecord(args);
+  if (!input) return undefined;
+  for (const key of ['pattern', 'name_pattern', 'file_pattern', 'glob'] as const) {
+    const value = input[key];
+    if (typeof value === 'string' && value.trim()) {
+      const cleaned = redactSensitiveOutput(value).replace(/\s+/g, ' ').trim();
+      if (cleaned && !isSensitiveLiveStatusText(cleaned) && !cleaned.includes('[REDACTED')) {
+        return truncateText(cleaned, 28);
+      }
+    }
+  }
+  return undefined;
+}
+
+function extractToolOutcomeDetail(
+  status: ToolActivityStatus,
+  result: unknown,
+  locale: LiveStatusLocale,
+): string | undefined {
+  const record = asRecord(result);
+  const details = asRecord(record?.details);
+  if (details?.timedOut === true) {
+    return locale === 'zh' ? '已超时' : 'Timed out';
+  }
+  if (status === 'failed') {
+    if (typeof details?.exitCode === 'number' && Number.isFinite(details.exitCode) && details.exitCode !== 0) {
+      return locale === 'zh' ? `退出码 ${details.exitCode}` : `Exit ${details.exitCode}`;
+    }
+    return locale === 'zh' ? '执行失败' : 'Failed';
+  }
+  return undefined;
+}
+
 function extractMcpService(toolName: string): { service: string; actionName: string } | null {
   const normalized = toolName.trim().toLowerCase().replace(/-/g, '_');
   if (!normalized.includes('__')) return null;
@@ -513,21 +591,21 @@ export class LiveStatusProjector {
 
   onRunStart(): LiveExecutionStatus {
     this.responseStatusEmitted = false;
-    return this.emit(this.buildOpener(), true);
+    return this.emit(this.buildOpener(), true, 'opener');
   }
 
-  onToolStart(toolCallId: string, toolName: string, args: unknown): LiveExecutionStatus | undefined {
+  onToolStart(toolCallId: string, toolName: string, args: unknown, nowMs = Date.now()): LiveExecutionStatus | undefined {
     const id = canonicalToolId(toolName);
     if (INTERNAL_DISCOVERY_TOOLS.has(id)) {
       return undefined;
     }
     this.responseStatusEmitted = false;
-    const activity = resolveToolActivity(toolName, 'running');
-    this.activeTools.set(toolCallId, { id: toolCallId, toolName, toolId: id, activity, args });
+    const activity = this.buildEnrichedToolActivity(toolName, id, args, 'running');
+    this.activeTools.set(toolCallId, { id: toolCallId, toolName, toolId: id, activity, args, startedAtMs: nowMs });
     const projected = this.projectActiveTools();
     this.recentToolLabels = [...this.recentToolLabels.slice(-7), projected.text];
     this.signalRevision += 1;
-    return this.emit(projected, false);
+    return this.emit(projected, false, 'tool');
   }
 
   onToolUpdate(toolCallId: string, toolName: string, args: unknown): LiveExecutionStatus | undefined {
@@ -543,23 +621,53 @@ export class LiveStatusProjector {
     const mergedArgs = existingArgs && incomingArgs
       ? { ...existingArgs, ...incomingArgs }
       : (args !== undefined ? args : existing.args);
-    const activity = nextToolName === existing.toolName
-      ? existing.activity
-      : resolveToolActivity(nextToolName, 'running');
+    const activity = this.buildEnrichedToolActivity(nextToolName, nextId, mergedArgs, 'running');
     this.activeTools.set(toolCallId, {
       id: toolCallId,
       toolName: nextToolName,
       toolId: nextId,
       activity,
       args: mergedArgs,
+      startedAtMs: existing.startedAtMs,
     });
     const projected = this.projectActiveTools();
-    const status = this.emit(projected, false);
+    const status = this.emit(projected, false, 'tool');
     if (status) {
       this.recentToolLabels = [...this.recentToolLabels.slice(-7), projected.text];
       this.signalRevision += 1;
     }
     return status;
+  }
+
+  getActiveToolActivity(toolCallId: string): ToolActivity | undefined {
+    return this.activeTools.get(toolCallId)?.activity;
+  }
+
+  /** Returns the redacted, human-readable ToolActivity for the given tool call. */
+  projectToolActivity(
+    toolCallId: string,
+    toolName: string,
+    args: unknown,
+    status: ToolActivityStatus,
+    meta?: { result?: unknown; durationMs?: number; nowMs?: number },
+  ): ToolActivity {
+    const existing = this.activeTools.get(toolCallId);
+    const effectiveToolName = toolName?.trim() || existing?.toolName || 'unknown';
+    const id = canonicalToolId(effectiveToolName);
+    const effectiveArgs = args !== undefined ? args : existing?.args;
+    const measuredDuration = typeof meta?.durationMs === 'number' && Number.isFinite(meta.durationMs) && meta.durationMs >= 0
+      ? Math.round(meta.durationMs)
+      : (status !== 'running' && existing
+          ? Math.max(0, Math.round((meta?.nowMs ?? Date.now()) - existing.startedAtMs))
+          : undefined);
+    return this.buildEnrichedToolActivity(
+      effectiveToolName,
+      id,
+      effectiveArgs,
+      status,
+      meta?.result,
+      measuredDuration,
+    );
   }
 
   onToolEnd(toolCallId: string, _isError: boolean, nowMs = Date.now()): LiveExecutionStatus | undefined {
@@ -569,7 +677,7 @@ export class LiveStatusProjector {
     this.signalRevision += 1;
 
     if (this.activeTools.size > 0) {
-      return this.emit(this.projectActiveTools(), false);
+      return this.emit(this.projectActiveTools(), false, 'tool');
     }
     const transition = this.buildPostToolTransition(finished);
     const signature = JSON.stringify(transition);
@@ -579,7 +687,7 @@ export class LiveStatusProjector {
     ) {
       return undefined;
     }
-    const status = this.emit(transition, false);
+    const status = this.emit(transition, false, 'transition');
     if (status) this.lastPostToolTransition = { signature, emittedAt: nowMs };
     return status;
   }
@@ -594,6 +702,7 @@ export class LiveStatusProjector {
           ? { phase: 'responding', text: `正在撰写 ${this.context.repoSlug} 分析结论`, ambientText: '正在整理回复' }
           : { phase: 'responding', text: `Writing ${this.context.repoSlug} summary`, ambientText: 'Writing reply' },
         false,
+        'responding',
       );
     }
     return this.emit(
@@ -601,6 +710,7 @@ export class LiveStatusProjector {
         ? { phase: 'responding', text: '正在整理回复', ambientText: '正在整理回复' }
         : { phase: 'responding', text: 'Writing reply', ambientText: 'Writing reply' },
       false,
+      'responding',
     );
   }
 
@@ -614,7 +724,7 @@ export class LiveStatusProjector {
       phase: 'analyzing',
       text: projected.text,
       ambientText: projected.ambientText,
-    }, false);
+    }, false, 'plan');
   }
 
   onProgress(stage: string, publicSummary?: string): LiveExecutionStatus | undefined {
@@ -625,6 +735,7 @@ export class LiveStatusProjector {
           ? { phase: 'retrying', text: '正在重新连接模型', ambientText: '正在重新连接' }
           : { phase: 'retrying', text: 'Reconnecting to the model', ambientText: 'Reconnecting' },
         true,
+        'retry',
       );
     }
     if (publicSummary && !isSensitiveLiveStatusText(publicSummary)) {
@@ -634,7 +745,7 @@ export class LiveStatusProjector {
           phase: 'analyzing',
           text: clean,
           ambientText: truncateText(clean, 24),
-        }, false);
+        }, false, 'narrator');
       }
     }
     return undefined;
@@ -665,7 +776,7 @@ export class LiveStatusProjector {
           phase: 'thinking',
           text: heading,
           ambientText: this.calmThinkingAmbient(heading),
-        }, false);
+        }, false, 'thinking');
       }
     }
 
@@ -677,7 +788,7 @@ export class LiveStatusProjector {
     this.lastThinkingMilestone = inferred.text;
     this.lastThinkingEmittedAt = nowMs;
     this.thinkingSegmentBuffer = '';
-    return this.emit(inferred, false);
+    return this.emit(inferred, false, 'thinking');
   }
 
   /** Accepts a validated, redacted short phrase from the optional async fast-LLM narrator. */
@@ -691,7 +802,7 @@ export class LiveStatusProjector {
       phase: params.phase ?? 'analyzing',
       text: cleanText,
       ambientText: cleanAmbient,
-    }, false);
+    }, false, 'narrator');
   }
 
   resetThinkingBuffer(): void {
@@ -699,13 +810,14 @@ export class LiveStatusProjector {
     this.thinkingSegmentBuffer = '';
   }
 
-  private emit(copy: ProjectedCopy, force: true): LiveExecutionStatus;
-  private emit(copy: ProjectedCopy, force: false): LiveExecutionStatus | undefined;
-  private emit(copy: ProjectedCopy, force: boolean): LiveExecutionStatus | undefined {
+  private emit(copy: ProjectedCopy, force: true, source: LiveExecutionStatusSource): LiveExecutionStatus;
+  private emit(copy: ProjectedCopy, force: false, source: LiveExecutionStatusSource): LiveExecutionStatus | undefined;
+  private emit(copy: ProjectedCopy, force: boolean, source: LiveExecutionStatusSource): LiveExecutionStatus | undefined {
     const text = stripTrailingPunctuation(truncateText(copy.text, 48));
     const ambientText = stripTrailingPunctuation(truncateText(copy.ambientText, 32));
     const status = {
       phase: copy.phase,
+      source,
       text,
       ambientText,
       carouselHints: dedupeHints(text, copy.carouselHints),
@@ -1288,19 +1400,196 @@ export class LiveStatusProjector {
       : { phase: 'running', text: 'Processing request data', ambientText: 'Working on it' };
   }
 
+  private buildEnrichedToolActivity(
+    toolName: string,
+    toolId: string,
+    args: unknown,
+    status: ToolActivityStatus,
+    result?: unknown,
+    durationMs?: number,
+  ): ToolActivity {
+    const base = resolveToolActivity(toolName, status, result);
+    if (INTERNAL_DISCOVERY_TOOLS.has(toolId)) {
+      return { ...base, internal: true };
+    }
+    const summary = this.projectToolStepSummary(toolName, toolId, base, args);
+    const detail = status !== 'running' ? extractToolOutcomeDetail(base.status, result, this.locale) : undefined;
+    const ambientLabel = summary.ambientLabel && summary.ambientLabel !== summary.label
+      ? summary.ambientLabel
+      : undefined;
+    return {
+      ...base,
+      label: summary.label,
+      ...(ambientLabel ? { ambientLabel } : {}),
+      ...(summary.target ? { target: summary.target } : {}),
+      ...(detail ? { detail } : {}),
+      ...(durationMs !== undefined && durationMs >= 100 ? { durationMs } : {}),
+    };
+  }
+
+  private projectToolStepSummary(
+    toolName: string,
+    id: string,
+    activity: ToolActivity,
+    args: unknown,
+  ): ProjectedStepSummary {
+    const zh = this.locale === 'zh';
+
+    // Web search: concise action + safe query target
+    if ((activity.category === 'web' && activity.action === 'search') || id.includes('web_search') || id === 'search_web') {
+      const query = extractSafeSearchQuery(args, this.locale);
+      return {
+        label: zh ? '联网检索' : 'Web search',
+        ambientLabel: zh ? '联网查资料' : 'Look up info',
+        target: query || undefined,
+      };
+    }
+
+    // Web fetch / browser navigation
+    if (
+      id === 'browser' || id === 'browser_use'
+      || activity.category === 'web'
+      || activity.category === 'navigation'
+      || ['web_fetch', 'web_extract', 'open_url', 'fetch_url'].includes(id)
+    ) {
+      const rawUrl = extractSafeUrl(args);
+      const repoFromUrl = rawUrl ? extractRepoSlugFromText(rawUrl) : undefined;
+      if (repoFromUrl) {
+        return {
+          label: zh ? '分析代码仓库' : 'Inspect repository',
+          ambientLabel: zh ? '分析代码仓库' : 'Check repository',
+          target: repoFromUrl,
+        };
+      }
+      const host = rawUrl ? cleanUrlHost(rawUrl) : undefined;
+      const hostLabel = host ? friendlyHostLabel(host, this.locale) : undefined;
+      return {
+        label: zh ? '浏览网页' : 'Browse webpage',
+        ambientLabel: zh ? '查看网页资料' : 'Check webpage',
+        target: hostLabel,
+      };
+    }
+
+    // Command execution: rich intent classification + optional safe short command target
+    if (activity.category === 'command' || ['exec_command', 'run_command', 'bash', 'shell'].includes(id)) {
+      const projected = this.projectCommandTool(args);
+      const target = extractSafeCommandTarget(args);
+      return {
+        label: stripLeadingPresentProgressive(projected.text, this.locale),
+        ambientLabel: stripLeadingPresentProgressive(projected.ambientText, this.locale),
+        target,
+      };
+    }
+
+    // Code search
+    if (activity.category === 'code' || ['grep', 'find', 'glob', 'find_files', 'search_files'].includes(id)) {
+      return {
+        label: zh ? '检索代码' : 'Search codebase',
+        ambientLabel: zh ? '查找相关代码' : 'Look through code',
+        target: extractSafeCodeSearchTarget(args, this.locale),
+      };
+    }
+
+    // File read
+    if (
+      (activity.category === 'file' && activity.action === 'read')
+      || ['read_file', 'read_media', 'image'].includes(id)
+    ) {
+      if (id === 'read_media' || id === 'image') {
+        return {
+          label: zh ? '查看图片与媒体' : 'Inspect media',
+          ambientLabel: zh ? '查看图片内容' : 'Check media',
+        };
+      }
+      const rawPath = extractSafePath(args);
+      const safeFile = rawPath ? extractSafeFileName(rawPath) : null;
+      if (safeFile) {
+        const label = safeFile.kind === 'code'
+          ? (zh ? '查阅源码' : 'Read code')
+          : safeFile.kind === 'doc'
+            ? (zh ? '阅读文档' : 'Read doc')
+            : safeFile.kind === 'config'
+              ? (zh ? '查看配置' : 'Check config')
+              : (zh ? '查阅文件' : 'Read file');
+        const ambientLabel = safeFile.kind === 'code'
+          ? (zh ? '查阅相关代码' : 'Review code')
+          : safeFile.kind === 'doc'
+            ? (zh ? '阅读参考文档' : 'Read documentation')
+            : safeFile.kind === 'config'
+              ? (zh ? '查看项目配置' : 'Check configuration')
+              : (zh ? '查看相关资料' : 'Check materials');
+        return { label, ambientLabel, target: safeFile.name };
+      }
+      return {
+        label: zh ? '查阅文件' : 'Read file',
+        ambientLabel: zh ? '查看相关资料' : 'Check materials',
+      };
+    }
+
+    // File edit / write
+    if (activity.category === 'file' || ['write_file', 'edit_file', 'apply_patch'].includes(id)) {
+      if (id === 'list_dir' || id === 'list_directory' || id === 'ls' || activity.action === 'list') {
+        return {
+          label: zh ? '梳理目录结构' : 'Explore folders',
+          ambientLabel: zh ? '梳理目录结构' : 'Check folder layout',
+        };
+      }
+      const rawPath = extractSafePath(args);
+      const safeFile = rawPath ? extractSafeFileName(rawPath) : null;
+      return {
+        label: zh ? '更新文件' : 'Update file',
+        ambientLabel: zh ? '整理并更新内容' : 'Update content',
+        target: safeFile?.name,
+      };
+    }
+
+    // xopc_use workspace tool
+    if (id === 'xopc_use') {
+      const projected = this.projectXopcUseTool(args);
+      return {
+        label: stripLeadingPresentProgressive(projected.text, this.locale),
+        ambientLabel: stripLeadingPresentProgressive(projected.ambientText, this.locale),
+      };
+    }
+
+    // All other built-in, MCP, and xopc.* tools reuse projectSingleTool without leading "正在"
+    const projected = this.projectSingleTool({
+      id: '',
+      toolName,
+      toolId: id,
+      activity,
+      args,
+      startedAtMs: 0,
+    });
+    return {
+      label: stripLeadingPresentProgressive(projected.text, this.locale),
+      ambientLabel: stripLeadingPresentProgressive(projected.ambientText, this.locale),
+    };
+  }
+
   private projectCommandTool(args: unknown): ProjectedCopy {
     const zh = this.locale === 'zh';
     const cmd = extractCommandText(args).toLowerCase();
 
-    if (/\b(?:vitest|jest|pytest|unittest|cargo\s+test|go\s+test|xcodebuild[^\n]*test|gradlew[^\n]*test|pnpm\s+(?:run\s+)?test|npm\s+test)\b/.test(cmd)) {
+    if (/\b(?:vitest|jest|pytest|unittest|cargo\s+test|go\s+test|swift\s+test|xcodebuild[^\n]*test|gradlew[^\n]*test|pnpm\s+(?:run\s+)?test|npm\s+test)\b/.test(cmd)) {
       return zh
         ? { phase: 'verifying', text: '正在运行自动化测试', ambientText: '正在验证修改结果' }
         : { phase: 'verifying', text: 'Running automated tests', ambientText: 'Verifying changes' };
     }
-    if (/\b(?:tsc|typecheck|type-check|eslint|swiftlint|ktlint|build|assemble|compile)\b/.test(cmd)) {
+    if (/\b(?:tsc|typecheck|type-check|eslint|swiftlint|ktlint|build|assemble|compile|vite|tsdown|cargo\s+(?:check|build))\b/.test(cmd)) {
       return zh
         ? { phase: 'verifying', text: '正在构建并检查代码', ambientText: '正在检查项目状态' }
         : { phase: 'verifying', text: 'Building and checking code', ambientText: 'Checking the project' };
+    }
+    if (/\bgit\s+(?:log|diff|status|show|blame|branch|rev-parse)\b/.test(cmd)) {
+      return zh
+        ? { phase: 'analyzing', text: '正在查看代码变更记录', ambientText: '正在查看最近的改动' }
+        : { phase: 'analyzing', text: 'Reviewing git history', ambientText: 'Checking recent changes' };
+    }
+    if (/\bgit\s+(?:add|commit|checkout|switch|stash|rebase|merge|push|pull|cherry-pick)\b/.test(cmd)) {
+      return zh
+        ? { phase: 'editing', text: '正在同步代码分支与提交', ambientText: '正在整理代码变更' }
+        : { phase: 'editing', text: 'Updating git state', ambientText: 'Organizing changes' };
     }
     if (/\b(?:git\s+clone|gh\s+repo|gh\s+pr|gh\s+issue|gh\s+api)\b/.test(cmd) || (this.context.repoSlug && /\b(?:git|gh|curl)\b/.test(cmd))) {
       return zh
@@ -1315,17 +1604,22 @@ export class LiveStatusProjector {
             ambientText: 'Analyzing the repository',
           };
     }
-    if (/\bgit\s+(?:log|diff|status|show|blame|branch|rev-parse)\b/.test(cmd)) {
+    if (/\b(?:rg|ripgrep|grep|git\s+grep)\b/.test(cmd)) {
       return zh
-        ? { phase: 'analyzing', text: '正在查看代码变更记录', ambientText: '正在查看最近的改动' }
-        : { phase: 'analyzing', text: 'Reviewing git history', ambientText: 'Checking recent changes' };
+        ? { phase: 'searching', text: '正在检索代码库实现', ambientText: '正在查找相关内容' }
+        : { phase: 'searching', text: 'Searching codebase', ambientText: 'Looking through files' };
     }
-    if (/\b(?:rg|ripgrep|grep|find|fd|tree|ls)\b/.test(cmd)) {
+    if (/\b(?:find|fd|tree|ls)\b/.test(cmd)) {
       return zh
-        ? { phase: 'searching', text: '正在检索代码库目录与实现', ambientText: '正在查找相关内容' }
-        : { phase: 'searching', text: 'Scanning files and codebase', ambientText: 'Looking through files' };
+        ? { phase: 'searching', text: '正在查看目录与文件结构', ambientText: '正在查找相关内容' }
+        : { phase: 'searching', text: 'Listing files and folders', ambientText: 'Looking through files' };
     }
-    if (/\b(?:pnpm\s+install|npm\s+install|yarn\s+install|pip\s+install|brew\s+install)\b/.test(cmd)) {
+    if (/\b(?:cat|head|tail|sed|awk|wc)\b/.test(cmd)) {
+      return zh
+        ? { phase: 'reading', text: '正在查看文件内容', ambientText: '正在查看相关资料' }
+        : { phase: 'reading', text: 'Inspecting file output', ambientText: 'Checking materials' };
+    }
+    if (/\b(?:pnpm\s+install|npm\s+install|yarn\s+install|pip\s+install|brew\s+install|pod\s+install)\b/.test(cmd)) {
       return zh
         ? { phase: 'running', text: '正在准备运行依赖环境', ambientText: '正在准备环境' }
         : { phase: 'running', text: 'Preparing dependencies', ambientText: 'Setting up environment' };
@@ -1334,6 +1628,11 @@ export class LiveStatusProjector {
       return zh
         ? { phase: 'browsing', text: '正在获取在线接口数据', ambientText: '正在获取在线信息' }
         : { phase: 'browsing', text: 'Fetching remote data', ambientText: 'Fetching information' };
+    }
+    if (/\b(?:node|tsx|python|python3|ruby|bash|sh|zsh)\b/.test(cmd)) {
+      return zh
+        ? { phase: 'running', text: '正在运行脚本任务', ambientText: '正在处理中' }
+        : { phase: 'running', text: 'Running script', ambientText: 'Working on it' };
     }
     return zh
       ? { phase: 'running', text: '正在执行分析与处理任务', ambientText: '正在处理中' }

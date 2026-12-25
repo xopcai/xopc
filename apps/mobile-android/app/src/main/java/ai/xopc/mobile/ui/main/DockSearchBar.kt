@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -277,6 +278,7 @@ internal fun ActiveSearchChip(
         modifier = Modifier
           .padding(end = 3.dp)
           .size(28.dp)
+          .clip(CircleShape)
           .clickable(role = Role.Button, onClick = onClear)
           .testTag(clearTag),
         contentAlignment = Alignment.Center,
@@ -402,7 +404,7 @@ internal fun BottomActionSearchBar(
                 }
                 if (query.isNotEmpty()) {
                   Box(
-                    modifier = Modifier.size(28.dp).clickable(role = Role.Button) { onChange("") },
+                    modifier = Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button) { onChange("") },
                     contentAlignment = Alignment.Center,
                   ) {
                     Icon(

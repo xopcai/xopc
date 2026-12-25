@@ -1,14 +1,12 @@
 import { xopcHaptic } from '../common/haptics';
 import { XOPC_MOTION_MICRO_MS, xopcClickEffect, xopcComposerSpring, xopcRevealTransition } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { XopcChatRow, XopcLiveActivityTool } from '../model/chat';
+import { XopcChatRow, XopcLiveStepRow } from '../model/chat';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import {
-  chatAgentLiveStatusKey,
-  chatAssistantAmbientStatus,
+  chatExecutionDrawerRows,
   chatLiveDisplayLines,
   chatStageStatus,
-  XopcAssistantAmbientStatus,
 } from '../common/chatLiveActivity';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 
@@ -17,41 +15,6 @@ const LIVE_STATUS_CAROUSEL_MS: number = 3800;
 const LIVE_STATUS_ENTER_MS: number = 360;
 const LIVE_STATUS_EXIT_MS: number = 250;
 const LIVE_STATUS_PULSE_MS: number = 1400;
-
-function fallbackStatusResource(key: string): Resource {
-  switch (key) {
-    case 'assistant_ambient_browser': return $r('app.string.assistant_ambient_browser');
-    case 'assistant_ambient_image': return $r('app.string.assistant_ambient_image');
-    case 'assistant_ambient_music': return $r('app.string.assistant_ambient_music');
-    case 'assistant_ambient_video': return $r('app.string.assistant_ambient_video');
-    case 'assistant_ambient_task': return $r('app.string.assistant_ambient_task');
-    case 'assistant_ambient_memory': return $r('app.string.assistant_ambient_memory');
-    case 'assistant_ambient_search': return $r('app.string.assistant_ambient_search');
-    case 'assistant_ambient_webpage': return $r('app.string.assistant_ambient_webpage');
-    case 'assistant_ambient_materials': return $r('app.string.assistant_ambient_materials');
-    case 'assistant_ambient_content': return $r('app.string.assistant_ambient_content');
-    case 'assistant_ambient_working': return $r('app.string.assistant_ambient_working');
-    case 'agent_live_preparing_tools': return $r('app.string.agent_live_preparing_tools');
-    case 'agent_live_browser': return $r('app.string.agent_live_browser');
-    case 'agent_live_image': return $r('app.string.agent_live_image');
-    case 'agent_live_music': return $r('app.string.agent_live_music');
-    case 'agent_live_video': return $r('app.string.agent_live_video');
-    case 'agent_live_delegate': return $r('app.string.agent_live_delegate');
-    case 'agent_live_memory': return $r('app.string.agent_live_memory');
-    case 'agent_live_search': return $r('app.string.agent_live_search');
-    case 'agent_live_webpage': return $r('app.string.agent_live_webpage');
-    case 'agent_live_code': return $r('app.string.agent_live_code');
-    case 'agent_live_read': return $r('app.string.agent_live_read');
-    case 'agent_live_edit': return $r('app.string.agent_live_edit');
-    case 'agent_live_command': return $r('app.string.agent_live_command');
-    case 'agent_live_plan': return $r('app.string.agent_live_plan');
-    case 'agent_live_tool': return $r('app.string.agent_live_tool');
-    case 'agent_live_responding': return $r('app.string.agent_live_responding');
-    case 'agent_live_retrying': return $r('app.string.agent_live_retrying');
-    case 'agent_live_thinking': return $r('app.string.agent_live_thinking');
-    default: return $r('app.string.chat_steps_working');
-  }
-}
 
 @ComponentV2
 export struct XopcChatStepsView {
@@ -92,19 +55,8 @@ export struct XopcChatStepsView {
     return !this.stageStatus;
   }
 
-  @Computed get ambientStatus(): XopcAssistantAmbientStatus | undefined {
-    return this.staged ? undefined : chatAssistantAmbientStatus(this.row);
-  }
-
-  @Computed get fallbackKey(): string {
-    if (!this.staged) {
-      return this.ambientStatus?.key || 'agent_live_thinking';
-    }
-    return chatAgentLiveStatusKey(this.row);
-  }
-
-  @Computed get fallbackResource(): Resource {
-    return fallbackStatusResource(this.fallbackKey);
+  @Computed get placeholderResource(): Resource {
+    return $r('app.string.agent_live_thinking');
   }
 
   @Computed get terminalResource(): Resource {
@@ -115,7 +67,7 @@ export struct XopcChatStepsView {
 
   @Computed get accessibilityStatusText(): string {
     if (!this.stageStatus && this.displayedText) return this.displayedText;
-    const resource = this.stageStatus ? this.terminalResource : this.fallbackResource;
+    const resource = this.stageStatus ? this.terminalResource : this.placeholderResource;
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync(resource) ?? '';
   }
 
@@ -128,7 +80,7 @@ export struct XopcChatStepsView {
     if (this.serverLines.length > 0) {
       return 's:' + this.serverLines.join('\u001f');
     }
-    return 'f:' + this.fallbackKey;
+    return 'p:thinking';
   }
 
   private lastRowId: string = '';
@@ -171,9 +123,9 @@ export struct XopcChatStepsView {
     if (this.carouselTimer !== -1) { clearInterval(this.carouselTimer); this.carouselTimer = -1; }
   }
 
-  private resolveFallbackText(): string {
+  private resolvePlaceholderText(): string {
     try {
-      const raw = this.getUIContext().getHostContext()?.resourceManager.getStringSync(this.fallbackResource) ?? '';
+      const raw = this.getUIContext().getHostContext()?.resourceManager.getStringSync(this.placeholderResource) ?? '';
       return raw.trim().replace(/[….]+$/, '').trim();
     } catch (_) {
       return '';
@@ -182,7 +134,7 @@ export struct XopcChatStepsView {
 
   private syncDisplayedText(immediate: boolean): void {
     const hasServer = this.serverLines.length > 0;
-    const target = hasServer ? this.serverLines[0] : this.resolveFallbackText();
+    const target = hasServer ? this.serverLines[0] : this.resolvePlaceholderText();
     if (!target) {
       if (this.pendingTimer !== -1) { clearTimeout(this.pendingTimer); this.pendingTimer = -1; }
       if (!hasServer) this.hasShownServerStatus = false;
@@ -279,18 +231,16 @@ export struct XopcChatStepsView {
       .textAlign(TextAlign.Start)
   }
 
-  @Computed get recentActivityTools(): XopcLiveActivityTool[] {
-    const tools = this.row.activityTools ?? [];
-    return tools.length > 5 ? tools.slice(tools.length - 5) : tools;
+  @Computed get drawerRows(): XopcLiveStepRow[] {
+    return chatExecutionDrawerRows(this.row, !this.staged);
   }
 
   @Computed get canExpandDetails(): boolean {
-    return this.recentActivityTools.length > 0;
+    return this.drawerRows.length > 0;
   }
 
-  private toolDisplayLabel(tool: XopcLiveActivityTool): string {
-    const base = tool.toolName || tool.kind;
-    return tool.action ? (base + ' · ' + tool.action) : base;
+  private stepHeadline(step: XopcLiveStepRow): string {
+    return step.target ? (step.title + ' · ' + step.target) : step.title;
   }
 
   build() {
@@ -321,7 +271,7 @@ export struct XopcChatStepsView {
             if (this.slotParity === 0) {
               Stack({ alignContent: Alignment.Start }) {
                 this.statusText(
-                  this.slot0Text || this.fallbackResource,
+                  this.slot0Text || this.placeholderResource,
                   this.colors.secondary,
                   this.animateDots,
                 )
@@ -332,7 +282,7 @@ export struct XopcChatStepsView {
             } else {
               Stack({ alignContent: Alignment.Start }) {
                 this.statusText(
-                  this.slot1Text || this.fallbackResource,
+                  this.slot1Text || this.placeholderResource,
                   this.colors.secondary,
                   this.animateDots,
                 )
@@ -395,22 +345,46 @@ export struct XopcChatStepsView {
 
       if (this.detailsExpanded && this.canExpandDetails) {
         Column({ space: 6 }) {
-          ForEach(this.recentActivityTools, (tool: XopcLiveActivityTool) => {
+          ForEach(this.drawerRows, (step: XopcLiveStepRow) => {
             Row({ space: 7 }) {
-              Circle()
-                .width(6)
-                .height(6)
-                .fill((tool.status === 'failed' || tool.status === 'error') ? this.colors.danger
-                  : (tool.status === 'running' ? this.colors.accent : this.colors.success))
-              Text(this.toolDisplayLabel(tool))
+              if (step.kind === 'milestone') {
+                Circle()
+                  .width(6)
+                  .height(6)
+                  .fill(Color.Transparent)
+                  .stroke(step.status === 'running' ? this.colors.accent : this.colors.tertiary)
+                  .strokeWidth(1.4)
+              } else {
+                Circle()
+                  .width(6)
+                  .height(6)
+                  .fill((step.status === 'failed' || step.status === 'error') ? this.colors.danger
+                    : (step.status === 'running' ? this.colors.accent : this.colors.success))
+              }
+              Text(this.stepHeadline(step))
                 .fontSize(12)
                 .lineHeight(17)
-                .fontColor(tool.status === 'running' ? this.colors.foreground : this.colors.secondary)
+                .fontColor(step.status === 'running' ? this.colors.foreground : this.colors.secondary)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
+              if (step.count > 1) {
+                Text('×' + step.count)
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.colors.secondary)
+                  .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                  .borderRadius(999)
+                  .backgroundColor(this.colors.surface)
+              }
+              if (step.meta) {
+                Text(step.meta)
+                  .fontSize(11)
+                  .fontColor((step.status === 'failed' || step.status === 'error') ? this.colors.danger : this.colors.tertiary)
+                  .maxLines(1)
+              }
             }.width('100%').alignItems(VerticalAlign.Center)
-          }, (tool: XopcLiveActivityTool): string => `${tool.id}:${tool.status}:${tool.action ?? ''}`)
+          }, (step: XopcLiveStepRow): string => `${step.id}:${step.kind}:${step.status}:${step.count}:${step.target ?? ''}:${step.meta ?? ''}`)
         }
         .id('chat-live-details')
         .width('calc(100% - 32vp)')

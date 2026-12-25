@@ -2841,17 +2841,17 @@ private fun AndroidManagedBrowserPreview(
               )
             }
             Surface(
+              onClick = {
+                if (!editingAddress) {
+                  addressDraft = status?.url.orEmpty()
+                  editingAddress = true
+                }
+              },
               shape = CircleShape,
               color = MaterialTheme.colorScheme.surfaceContainer,
               modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 36.dp)
-                .clickable {
-                  if (!editingAddress) {
-                    addressDraft = status?.url.orEmpty()
-                    editingAddress = true
-                  }
-                },
+                .heightIn(min = 36.dp),
             ) {
               if (editingAddress) {
                 Row(

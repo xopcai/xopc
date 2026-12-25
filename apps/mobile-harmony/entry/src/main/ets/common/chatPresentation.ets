@@ -28,7 +28,7 @@ function copyPresentationRow(row: XopcChatRow): XopcChatRow {
     replyTo: row.replyTo, sendState: row.sendState, a2uiUpdates: row.a2uiUpdates,
     media: row.media?.slice(), refs: row.refs, deliveries: row.deliveries?.slice(), toolCalls: row.toolCalls, blocks: row.blocks?.slice(),
     generatedMediaIds: row.generatedMediaIds?.slice(), outcome: row.outcome, turnId: row.turnId, live: row.live, progress: row.progress, sourceIds: row.sourceIds?.slice(),
-    activity: row.activity, activityUpdatedAtMs: row.activityUpdatedAtMs, activityTools: row.activityTools?.slice(),
+    activityUpdatedAtMs: row.activityUpdatedAtMs, activityTools: row.activityTools?.slice(),
     liveStatus: row.liveStatus,
     executionActivity: row.executionActivity, runStatus: row.runStatus,
     toolResultId: row.toolResultId, toolResultError: row.toolResultError, toolResultDetails: row.toolResultDetails };
@@ -53,7 +53,7 @@ export function chatPresentationRows(history: XopcChatRow[], live: XopcChatRow |
       }
       const merged = mergeAssistantRows([saved, copyPresentationRow(live)])[0];
       merged.live = live.live; merged.progress = live.progress;
-      merged.activity = live.activity; merged.activityUpdatedAtMs = live.activityUpdatedAtMs;
+      merged.activityUpdatedAtMs = live.activityUpdatedAtMs;
       merged.activityTools = live.activityTools;
       merged.liveStatus = live.liveStatus;
       merged.runStatus = live.runStatus;

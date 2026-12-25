@@ -612,6 +612,7 @@ private fun MarkdownBlock(
           Box(
             modifier = Modifier
               .size(28.dp)
+              .clip(CircleShape)
               .then(if (headingToggleTag != null) Modifier.testTag(headingToggleTag) else Modifier)
               .clickable(onClick = onToggleHeadingCollapse),
             contentAlignment = Alignment.Center,
@@ -1091,6 +1092,7 @@ private fun MarkdownList(
                 Box(
                   modifier = Modifier
                     .size(28.dp)
+                    .clip(CircleShape)
                     .testTag("markdown-task-checkbox-$taskIndex")
                     .clickable { taskToggle(taskIndex, !checked) },
                   contentAlignment = Alignment.Center,

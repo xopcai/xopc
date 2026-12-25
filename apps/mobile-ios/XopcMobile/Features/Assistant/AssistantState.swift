@@ -37,9 +37,7 @@ final class AssistantState {
     private(set) var contextSummary: ConversationContextSummary?
     private(set) var isLoadingContext = false
     private(set) var contextError: String?
-    private(set) var executionActivity: [ExecutionActivityItem] = []
     private(set) var runProgress = AssistantRunProgress()
-    private(set) var activityLabel: String?
     private var clarificationAttempt: (id: String, command: ClarificationResponseCommand)?
     private(set) var clarification: ClarificationRequest?
     private(set) var clarificationError: String?
@@ -235,9 +233,7 @@ final class AssistantState {
         acceptedSuggestion = nil
         streamBuffer.reset()
         streamGap = false
-        executionActivity = []
         runProgress = AssistantRunProgress()
-        activityLabel = nil
         errorMessage = nil
         historyConnectionError = false
         syncAfterHistoryFailure = false
@@ -439,9 +435,7 @@ final class AssistantState {
         clarification = nil
         clarificationError = nil
         if runID == nil {
-            executionActivity = []
             runProgress = AssistantRunProgress()
-            activityLabel = AppLocalization.resolve("正在准备")
         }
         let input = SendDraft(conversationID: conversation.id, content: content, attachments: attachments,
                               references: references, replyTo: replyTo)
@@ -539,9 +533,6 @@ final class AssistantState {
     ) -> ConversationSelection? {
         if isChatConnectionError(error), onInterrupted?(id) == true {
             messages.removeAll { $0.id == id }
-            if runID == nil {
-                activityLabel = nil
-            }
             return conversation
         }
         guard loadedConversationID == conversation.id else { return nil }
@@ -609,8 +600,6 @@ final class AssistantState {
             )
             if runID != nil {
                 startFollowing(conversation, using: gateway)
-            } else {
-                activityLabel = nil
             }
         } catch is CancellationError { return }
         catch {
@@ -662,7 +651,7 @@ final class AssistantState {
                 await refreshHistory(conversation, using: gateway, retainLive: run.active)
                 if !run.active {
                     isStopping = false
-                    activityLabel = nil; return
+                    return
                 }
                 try await Task.sleep(for: .seconds(1))
             } catch is CancellationError { return }
@@ -773,7 +762,6 @@ final class AssistantState {
             errorMessage = event.errorMessage ?? AppLocalization.resolve("助手执行失败")
             return
         }
-        updateActivity(with: event)
         if event.name == "user_message", let userMsg = event.userMessage {
             applyStreamUserMessage(userMsg, runID: runID, sequence: event.sequence)
             return
@@ -945,7 +933,6 @@ final class AssistantState {
                     return
                 }
                 runProgress.record(id: id, text: narration.text)
-                appendActivity(id: "narration:\(id)", title: String(narration.text.prefix(160)), status: "done")
             }
             streamBuffer.closeNarration(id)
             messages.removeAll { $0.id == id }
@@ -965,7 +952,6 @@ final class AssistantState {
         await refreshHistory(conversation, using: gateway, retainLive: false)
         guard isObserving(conversation, generation: generation) else { return }
         runID = nil
-        activityLabel = nil
         await refreshSecondaryState(for: conversation, using: gateway, includeContext: false)
     }
 
@@ -984,7 +970,6 @@ final class AssistantState {
             if result.idle || runObservation == nil {
                 cancelRunObservation()
                 runID = nil
-                activityLabel = nil
                 syncIsSendingForLoadedConversation()
                 isStopping = false
                 if let currentID = loadedConversationID {
@@ -1016,7 +1001,6 @@ final class AssistantState {
                 if !active.active || active.runId != targetRunID {
                     cancelRunObservation()
                     runID = active.active ? active.runId : nil
-                    activityLabel = nil
                     syncIsSendingForLoadedConversation()
                     isStopping = false
                     await refreshSecretRequests(conversationID: currentID, using: gateway)
@@ -1165,7 +1149,6 @@ extension AssistantState {
             self.clarification = nil
             clarificationAttempt = nil
             isSending = true
-            activityLabel = AppLocalization.resolve("正在继续")
             runID = await findActiveRun(in: conversation, using: gateway)
             await followRun(of: conversation, using: gateway)
             isSending = false
@@ -1415,7 +1398,6 @@ extension AssistantState {
         using gateway: any GatewayServing
     ) async {
         isSending = true
-        activityLabel = AppLocalization.resolve("正在继续")
         let activeRunID = await findActiveRun(in: conversation, using: gateway)
         guard loadedConversationID == conversation.id,
               secretRequestGeneration == generation else { return }
@@ -1464,19 +1446,6 @@ extension AssistantState {
         } else {
             secretRequests.append(updated)
         }
-    }
-}
-
-private extension AssistantState {
-    func updateActivity(with event: RunStreamEvent) {
-        let updated = Self.activity(event, label: activityLabel, items: executionActivity)
-        activityLabel = updated.label
-        executionActivity = updated.items
-    }
-
-    func appendActivity(id: String, title: String, status: String) {
-        guard !executionActivity.contains(where: { $0.id == id }) else { return }
-        executionActivity.append(.init(id: id, title: title, status: status))
     }
 }
 

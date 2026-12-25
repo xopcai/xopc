@@ -227,4 +227,61 @@ describe('LiveStatusProjector', () => {
     expect(enrichedCmd?.phase).toBe('verifying');
     expect(enrichedCmd?.text).toBe('正在运行自动化测试');
   });
+
+  it('projects redacted per-tool step labels, targets, internal flags, durations, and failure details', () => {
+    const projector = new LiveStatusProjector({ userText: '帮我查一下代码并跑测试' });
+    projector.onRunStart();
+
+    // Clean command gets human-readable intent label + safe command target
+    projector.onToolStart('c1', 'exec_command', { cmd: 'git diff --stat' }, 1_000);
+    const gitStart = projector.projectToolActivity('c1', 'exec_command', { cmd: 'git diff --stat' }, 'running');
+    expect(gitStart.label).toBe('查看代码变更记录');
+    expect(gitStart.ambientLabel).toBe('查看最近的改动');
+    expect(gitStart.target).toBe('git diff --stat');
+    expect(gitStart.internal).toBeUndefined();
+
+    // Completion preserves label/target and records duration + failure detail
+    const gitEnd = projector.projectToolActivity('c1', 'exec_command', undefined, 'failed', {
+      result: { details: { exitCode: 2 } },
+      nowMs: 2_350,
+    });
+    expect(gitEnd.label).toBe('查看代码变更记录');
+    expect(gitEnd.target).toBe('git diff --stat');
+    expect(gitEnd.detail).toBe('退出码 2');
+    expect(gitEnd.durationMs).toBe(1_350);
+    projector.onToolEnd('c1', true, 2_350);
+
+    // Command with credentials never leaks target
+    const secretCmd = projector.projectToolActivity('c2', 'exec_command', {
+      command: 'API_KEY=sk-secret123456789 pnpm vitest run',
+    }, 'running');
+    expect(secretCmd.label).toBe('运行自动化测试');
+    expect(secretCmd.target).toBeUndefined();
+    expect(JSON.stringify(secretCmd)).not.toMatch(/API_KEY|sk-secret|vitest/);
+
+    // Safe file read separates label and filename target
+    const readFile = projector.projectToolActivity('r1', 'read_file', {
+      path: '/Users/alice/repo/src/App.tsx',
+    }, 'running');
+    expect(readFile.label).toBe('查阅源码');
+    expect(readFile.ambientLabel).toBe('查阅相关代码');
+    expect(readFile.target).toBe('App.tsx');
+
+    // Internal discovery tools are flagged internal so drawers hide them
+    const discovery = projector.projectToolActivity('d1', 'tool_search', { query: 'grep' }, 'running');
+    expect(discovery.internal).toBe(true);
+    expect(discovery.label).toBeUndefined();
+  });
+
+  it('tags liveStatus emissions with their origin source for unified mobile execution timelines', () => {
+    const projector = new LiveStatusProjector({ userText: '排查一下性能瓶颈' });
+    expect(projector.onRunStart().source).toBe('opener');
+    expect(projector.onThinkingDelta('## 分析核心调用链路\n', 3_000)?.source).toBe('thinking');
+    expect(projector.onPlanUpdated([{ title: '1. 定位慢查询', status: 'in_progress' }])?.source).toBe('plan');
+    expect(projector.onNarratedStatus({ text: '正在对比查询计划', ambientText: '正在核对细节' })?.source).toBe('narrator');
+    expect(projector.onToolStart('t1', 'read_file', { path: 'src/db.ts' }, 4_000)?.source).toBe('tool');
+    expect(projector.onToolEnd('t1', false, 5_000)?.source).toBe('transition');
+    expect(projector.onProgress('model_retry')?.source).toBe('retry');
+    expect(projector.onResponseStart()?.source).toBe('responding');
+  });
 });

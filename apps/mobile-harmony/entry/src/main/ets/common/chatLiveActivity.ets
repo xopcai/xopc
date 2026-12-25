@@ -1,25 +1,21 @@
-import { XopcChatBlock, XopcChatRow, XopcLiveActivityTool, XopcLiveExecutionStatus, XopcStreamPayload } from '../model/chat';
-import { chatAnswerStarted, chatToolDisplayKind } from './chatRichContent';
+import { XopcChatBlock, XopcChatRow, XopcLiveActivityTool, XopcLiveExecutionStatus, XopcLiveStepRow, XopcStreamPayload } from '../model/chat';
+import { chatAnswerStarted } from './chatRichContent';
 
-export interface XopcAssistantAmbientStatus {
-  emoji: string;
-  key: string;
-}
+const MILESTONE_LIVE_STATUS_SOURCES: string[] = ['thinking', 'plan', 'narrator', 'retry'];
 
-function normalizedToolId(name: string): string {
-  const lower = name.trim().toLowerCase().replace(/-/g, '_');
-  const afterDouble = lower.split('__').pop() || lower;
-  return afterDouble.split('.').pop() || afterDouble;
-}
-
-function isInternalDiscoveryTool(id: string): boolean {
-  return id === 'tool_search' || id === 'tool_manual' || id === 'skill_view';
+function stripZhOngoingPrefix(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('正在')) {
+    const stripped = trimmed.slice(2).trim();
+    if (stripped) return stripped;
+  }
+  return trimmed;
 }
 
 export function chatRunningTool(row: XopcChatRow): XopcLiveActivityTool | undefined {
-  const tools = row.activityTools || [];
-  for (let i = tools.length - 1; i >= 0; i--) {
-    if (tools[i].status === 'running') return tools[i];
+  const entries = row.activityTools || [];
+  for (let i = entries.length - 1; i >= 0; i--) {
+    if (entries[i].kind === 'tool' && entries[i].status === 'running') return entries[i];
   }
   return undefined;
 }
@@ -28,89 +24,14 @@ export function chatHasRunningTool(row: XopcChatRow): boolean {
   return !!chatRunningTool(row);
 }
 
-/** Muse Layer-1 calm ambient status cue for Assistant chat while a tool is running. */
-export function chatAssistantAmbientStatus(row: XopcChatRow): XopcAssistantAmbientStatus | undefined {
-  const tool = chatRunningTool(row);
-  if (!tool) return undefined;
-  const id = normalizedToolId(tool.toolName || '');
-  if (isInternalDiscoveryTool(id)) return undefined;
-  if (id === 'browser' || id === 'browser_use') return { emoji: '🌐', key: 'assistant_ambient_browser' };
-  if (id === 'image_generate' || id === 'image_generation') return { emoji: '🎨', key: 'assistant_ambient_image' };
-  if (id === 'music_generation') return { emoji: '🎵', key: 'assistant_ambient_music' };
-  if (id === 'video_draft' || id === 'video_generation') return { emoji: '🎬', key: 'assistant_ambient_video' };
-  if (id === 'delegate_task') {
-    return { emoji: '📋', key: 'assistant_ambient_task' };
-  }
-  const category = (tool.category || '').toLowerCase();
-  const action = (tool.action || '').toLowerCase();
-  if (category === 'memory' || id.includes('memory') || id.includes('recall')) {
-    return { emoji: '💭', key: 'assistant_ambient_memory' };
-  }
-  if ((category === 'web' && action === 'search') || id.includes('web_search') || id === 'search_web' || tool.kind === 'search') {
-    return { emoji: '🔍', key: 'assistant_ambient_search' };
-  }
-  if (category === 'web' || category === 'navigation' || id === 'web_fetch' || id === 'web_extract' || id === 'open_url' || tool.kind === 'fetch') {
-    return { emoji: '🌐', key: 'assistant_ambient_webpage' };
-  }
-  if ((category === 'file' && (action === 'read' || action === 'list')) || category === 'code'
-    || id === 'read_file' || id === 'read_media' || id === 'list_dir' || id === 'grep' || id === 'find' || id === 'glob'
-    || tool.kind === 'read') {
-    return { emoji: '📄', key: 'assistant_ambient_materials' };
-  }
-  if (category === 'file' || id === 'write_file' || id === 'edit_file' || id === 'apply_patch'
-    || tool.kind === 'write' || tool.kind === 'edit') {
-    return { emoji: '✏️', key: 'assistant_ambient_content' };
-  }
-  if (category === 'command' || id === 'exec_command' || id === 'run_command' || id === 'bash' || id === 'shell'
-    || tool.kind === 'command') {
-    return { emoji: '⚙️', key: 'assistant_ambient_working' };
-  }
-  return undefined;
+function formatStepDurationMs(durationMs?: number): string {
+  if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 100) return '';
+  if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
+  return `${(durationMs / 1000).toFixed(1)}s`;
 }
 
-/** Muse Layer-2 compact live status string key for ordinary (work) agents. */
-export function chatAgentLiveStatusKey(row: XopcChatRow): string {
-  const tool = chatRunningTool(row);
-  if (tool) {
-    const id = normalizedToolId(tool.toolName || '');
-    if (isInternalDiscoveryTool(id)) return 'agent_live_preparing_tools';
-    if (id === 'browser' || id === 'browser_use') return 'agent_live_browser';
-    if (id === 'image_generate' || id === 'image_generation') return 'agent_live_image';
-    if (id === 'music_generation') return 'agent_live_music';
-    if (id === 'video_draft' || id === 'video_generation') return 'agent_live_video';
-    if (id === 'delegate_task') return 'agent_live_delegate';
-    const category = (tool.category || '').toLowerCase();
-    const action = (tool.action || '').toLowerCase();
-    if (category === 'memory' || id.includes('memory') || id.includes('recall')) return 'agent_live_memory';
-    if ((category === 'web' && action === 'search') || id.includes('web_search') || id === 'search_web' || tool.kind === 'search') {
-      return 'agent_live_search';
-    }
-    if (category === 'web' || category === 'navigation' || id === 'web_fetch' || id === 'web_extract' || id === 'open_url' || tool.kind === 'fetch') {
-      return 'agent_live_webpage';
-    }
-    if (category === 'code') return 'agent_live_code';
-    if ((category === 'file' && (action === 'read' || action === 'list'))
-      || id === 'read_file' || id === 'read_media' || id === 'list_dir' || tool.kind === 'read') {
-      return 'agent_live_read';
-    }
-    if (category === 'file' || id === 'write_file' || id === 'edit_file' || id === 'apply_patch'
-      || tool.kind === 'write' || tool.kind === 'edit') {
-      return 'agent_live_edit';
-    }
-    if (category === 'command' || id === 'exec_command' || id === 'run_command' || id === 'bash' || id === 'shell'
-      || tool.kind === 'command') {
-      return 'agent_live_command';
-    }
-    if (category === 'planning' || id === 'update_plan' || tool.kind === 'plan') return 'agent_live_plan';
-    return 'agent_live_tool';
-  }
-  if (row.activity === 'responding') return 'agent_live_responding';
-  if (row.activity === 'retrying') return 'agent_live_retrying';
-  return 'agent_live_thinking';
-}
-
-/** Ordered human-readable marquee lines projected from server liveStatus (with fallback). */
-export function chatLiveDisplayLines(row: XopcChatRow, isAssistant: boolean, fallbackText: string): string[] {
+/** Ordered human-readable marquee lines projected from server liveStatus. */
+export function chatLiveDisplayLines(row: XopcChatRow, isAssistant: boolean, placeholderText: string): string[] {
   const candidates: string[] = [];
   const status: XopcLiveExecutionStatus | undefined = row.liveStatus;
   if (status) {
@@ -123,8 +44,8 @@ export function chatLiveDisplayLines(row: XopcChatRow, isAssistant: boolean, fal
     }
   }
   if (!candidates.length) {
-    const fallback = fallbackText.trim().replace(/[….]+$/, '').trim();
-    if (fallback) candidates.push(fallback);
+    const placeholder = placeholderText.trim().replace(/[….]+$/, '').trim();
+    if (placeholder) candidates.push(placeholder);
   }
   const seen = new Set<string>();
   const result: string[] = [];
@@ -137,14 +58,128 @@ export function chatLiveDisplayLines(row: XopcChatRow, isAssistant: boolean, fal
   return result;
 }
 
-/** Keep only bounded, user-readable activity metadata from the realtime stream. */
+interface MutableStepGroup {
+  id: string;
+  kind: string;
+  rawTitle: string;
+  target?: string;
+  count: number;
+  hasRunning: boolean;
+  lastStatus: string;
+  lastDetail?: string;
+  totalDurationMs: number;
+  hasDuration: boolean;
+}
+
+/** Builds a unified chronological timeline combining thinking/plan/narrator milestones and tool steps. */
+export function chatExecutionDrawerRows(row: XopcChatRow, isAssistant: boolean, maxRows: number = 8): XopcLiveStepRow[] {
+  const entries = row.activityTools || [];
+  const groups: MutableStepGroup[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (entry.internal) continue;
+    const rawTitle = isAssistant
+      ? ((entry.ambientLabel && entry.ambientLabel.trim()) ? entry.ambientLabel : entry.label)
+      : entry.label;
+    const trimmedTitle = (rawTitle || '').trim();
+    if (!trimmedTitle) continue;
+    const target = (isAssistant || entry.kind !== 'tool')
+      ? undefined
+      : (entry.target && entry.target.trim() ? entry.target.trim() : undefined);
+    const normalizedTitle = entry.kind === 'milestone' ? stripZhOngoingPrefix(trimmedTitle) : trimmedTitle;
+    const prev = groups.length > 0 ? groups[groups.length - 1] : undefined;
+    const prevNormalized = prev
+      ? (prev.kind === 'milestone' ? stripZhOngoingPrefix(prev.rawTitle) : prev.rawTitle)
+      : '';
+    if (prev && prev.kind === entry.kind && prevNormalized === normalizedTitle && prev.target === target) {
+      if (entry.kind === 'tool') prev.count += 1;
+      if (entry.status === 'running') prev.hasRunning = true;
+      prev.lastStatus = entry.status;
+      if (entry.detail) prev.lastDetail = entry.detail;
+      if (entry.durationMs !== undefined) {
+        prev.totalDurationMs += entry.durationMs;
+        prev.hasDuration = true;
+      }
+    } else {
+      groups.push({
+        id: entry.id,
+        kind: entry.kind,
+        rawTitle: trimmedTitle,
+        target,
+        count: 1,
+        hasRunning: entry.status === 'running',
+        lastStatus: entry.status,
+        lastDetail: entry.detail,
+        totalDurationMs: entry.durationMs ?? 0,
+        hasDuration: entry.durationMs !== undefined,
+      });
+    }
+  }
+  const tail = groups.length > maxRows ? groups.slice(groups.length - maxRows) : groups;
+  return tail.map((group: MutableStepGroup): XopcLiveStepRow => {
+    const failed = group.lastStatus === 'failed' || group.lastStatus === 'error';
+    const status = group.hasRunning ? 'running' : (failed ? 'failed' : 'completed');
+    const title = group.kind === 'milestone' && status !== 'running'
+      ? stripZhOngoingPrefix(group.rawTitle)
+      : group.rawTitle;
+    let meta: string | undefined = undefined;
+    if (!isAssistant && group.kind === 'tool' && status !== 'running') {
+      const parts: string[] = [];
+      if (status === 'failed' && group.lastDetail && group.lastDetail.trim()) {
+        parts.push(group.lastDetail.trim());
+      }
+      if (group.hasDuration) {
+        const dur = formatStepDurationMs(group.totalDurationMs);
+        if (dur) parts.push(dur);
+      }
+      if (parts.length > 0) meta = parts.join(' · ');
+    }
+    return {
+      id: group.id,
+      kind: group.kind,
+      title,
+      target: group.target,
+      count: group.count,
+      meta,
+      status,
+    };
+  });
+}
+
+function cloneLiveActivityTools(tools?: XopcLiveActivityTool[]): XopcLiveActivityTool[] | undefined {
+  if (!tools) return undefined;
+  return tools.map((item: XopcLiveActivityTool): XopcLiveActivityTool => ({
+    id: item.id,
+    kind: item.kind,
+    status: item.status,
+    label: item.label,
+    ambientLabel: item.ambientLabel,
+    target: item.target,
+    detail: item.detail,
+    durationMs: item.durationMs,
+    internal: item.internal,
+  }));
+}
+
+function closeRunningMilestones(entries: XopcLiveActivityTool[]): void {
+  for (let i = 0; i < entries.length; i++) {
+    if (entries[i].kind === 'milestone' && entries[i].status === 'running') {
+      entries[i].status = 'completed';
+    }
+  }
+}
+
+/** Keep only bounded, server-projected activity metadata from the realtime stream. */
 export function reduceChatLiveActivity(row: XopcChatRow, event: string, payload: XopcStreamPayload): void {
   const incomingStatus = payload.liveStatus;
+  let acceptedStatus = false;
   if (incomingStatus && incomingStatus.text?.trim()) {
     if (!row.liveStatus || incomingStatus.seq >= row.liveStatus.seq) {
+      acceptedStatus = true;
       row.liveStatus = {
         seq: incomingStatus.seq,
         phase: incomingStatus.phase,
+        source: incomingStatus.source,
         text: incomingStatus.text,
         ambientText: incomingStatus.ambientText,
         carouselHints: incomingStatus.carouselHints?.slice(),
@@ -153,27 +188,63 @@ export function reduceChatLiveActivity(row: XopcChatRow, event: string, payload:
       };
     }
   }
+  if (acceptedStatus && incomingStatus?.source && MILESTONE_LIVE_STATUS_SOURCES.includes(incomingStatus.source)) {
+    const label = incomingStatus.text.trim();
+    const ambientLabel = incomingStatus.ambientText?.trim() || undefined;
+    if (label) {
+      const entries = row.activityTools || [];
+      closeRunningMilestones(entries);
+      const last = entries.length > 0 ? entries[entries.length - 1] : undefined;
+      if (last && last.kind === 'milestone' && last.label === label && last.ambientLabel === ambientLabel) {
+        last.status = 'running';
+      } else {
+        entries.push({
+          id: 'ms:' + incomingStatus.seq,
+          kind: 'milestone',
+          status: 'running',
+          label,
+          ambientLabel,
+        });
+        row.activityTools = entries.slice(-120);
+      }
+    }
+  }
   if (event === 'run_start') {
-    if (!row.activity) row.activity = 'thinking';
     row.activityUpdatedAtMs = Date.now();
     return;
   }
   if (event === 'tool_start' && payload.toolCallId) {
-    const tools = row.activityTools || [];
-    const existing = tools.find((item: XopcLiveActivityTool): boolean => item.id === payload.toolCallId);
-    if (!existing) {
-      tools.push({
+    const entries = row.activityTools || [];
+    closeRunningMilestones(entries);
+    const existing = entries.find((item: XopcLiveActivityTool): boolean => item.kind === 'tool' && item.id === payload.toolCallId);
+    const act = payload.activity;
+    if (existing) {
+      if (act?.label) existing.label = act.label;
+      if (act?.ambientLabel) existing.ambientLabel = act.ambientLabel;
+      if (act?.target) existing.target = act.target;
+      if (act?.internal) existing.internal = true;
+      existing.status = 'running';
+    } else {
+      entries.push({
         id: payload.toolCallId,
-        kind: chatToolDisplayKind(payload.toolName || ''),
+        kind: 'tool',
         status: 'running',
-        toolName: payload.toolName,
-        category: payload.activity?.category,
-        action: payload.activity?.action,
+        label: act?.label,
+        ambientLabel: act?.ambientLabel,
+        target: act?.target,
+        internal: act?.internal ? true : undefined,
       });
-      row.activityTools = tools.slice(-100);
+      row.activityTools = entries.slice(-120);
     }
-    if (!existing || existing.status === 'running') row.activity = tools.find((item: XopcLiveActivityTool): boolean =>
-      item.id === payload.toolCallId)?.kind || 'working';
+  } else if (event === 'progress' && payload.stage === 'tool_update' && payload.toolCallId && payload.activity) {
+    const entries = row.activityTools || [];
+    const match = entries.find((item: XopcLiveActivityTool): boolean => item.kind === 'tool' && item.id === payload.toolCallId);
+    if (match) {
+      if (payload.activity.label) match.label = payload.activity.label;
+      if (payload.activity.ambientLabel) match.ambientLabel = payload.activity.ambientLabel;
+      if (payload.activity.target) match.target = payload.activity.target;
+      if (payload.activity.internal) match.internal = true;
+    }
   } else if (event === 'tool_end' && payload.toolCallId) {
     const mediaId = payload.generatedMediaId;
     if ((payload.toolName === 'music_generation' || payload.toolName === 'video_draft')
@@ -181,44 +252,53 @@ export function reduceChatLiveActivity(row: XopcChatRow, event: string, payload:
       && !row.generatedMediaIds?.includes(mediaId)) {
       row.generatedMediaIds = (row.generatedMediaIds ?? []).concat(mediaId);
     }
-    const tools = row.activityTools || [];
-    const match = tools.find((item: XopcLiveActivityTool): boolean => item.id === payload.toolCallId);
-    if (match) match.status = payload.status === 'error' ? 'failed' : 'completed';
-    const running = tools.find((item: XopcLiveActivityTool): boolean => item.status === 'running');
-    row.activity = running?.kind || 'thinking';
-  } else if (event === 'thinking_delta') {
-    if (!(row.activityTools || []).some((item: XopcLiveActivityTool): boolean => item.status === 'running')) row.activity = 'thinking';
-  } else if (event === 'assistant_delta' && payload.delta) {
-    if (!(row.activityTools || []).some((item: XopcLiveActivityTool): boolean => item.status === 'running')) row.activity = 'responding';
-  } else if (event === 'progress') {
-    const stage = (payload.stage || '').toLowerCase();
-    row.activity = stage === 'model_retry' || stage === 'model_fallback'
-      ? 'retrying'
-      : ['thinking', 'search', 'read', 'command', 'write', 'edit', 'fetch', 'responding'].includes(stage)
-        ? stage : 'working';
-  } else if (event === 'run_end') {
-    row.activity = '';
-  } else return;
+    const entries = row.activityTools || [];
+    const match = entries.find((item: XopcLiveActivityTool): boolean => item.kind === 'tool' && item.id === payload.toolCallId);
+    if (match) {
+      const act = payload.activity;
+      if (act?.label) match.label = act.label;
+      if (act?.ambientLabel) match.ambientLabel = act.ambientLabel;
+      if (act?.target) match.target = act.target;
+      if (act?.detail) match.detail = act.detail;
+      if (act?.durationMs !== undefined) match.durationMs = act.durationMs;
+      if (act?.internal) match.internal = true;
+      match.status = payload.status === 'error' ? 'failed' : 'completed';
+    }
+  } else if (event === 'run_end' || event === 'error') {
+    const entries = row.activityTools || [];
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i].status === 'running') {
+        entries[i].status = event === 'error' ? 'failed' : 'completed';
+      }
+    }
+  } else if (event !== 'thinking_delta' && event !== 'assistant_delta' && event !== 'progress') {
+    return;
+  }
   row.activityUpdatedAtMs = Date.now();
 }
 
 /** Snapshot recovery keeps activity only; answer text remains authoritative in history. */
 export function reduceChatSnapshotActivity(previous: XopcChatRow | undefined, event: string,
   payload: XopcStreamPayload, runId: string): XopcChatRow {
-  const row: XopcChatRow = { id: 'live:' + runId, role: 'assistant', turnId: runId, text: '', live: true,
+  const row: XopcChatRow = {
+    id: 'live:' + runId,
+    role: 'assistant',
+    turnId: runId,
+    text: '',
+    live: true,
     executionActivity: true,
     generatedMediaIds: previous?.generatedMediaIds,
-    activity: previous?.activity, activityUpdatedAtMs: previous?.activityUpdatedAtMs,
+    activityUpdatedAtMs: previous?.activityUpdatedAtMs,
     liveStatus: previous?.liveStatus,
-    activityTools: previous?.activityTools?.map((item: XopcLiveActivityTool): XopcLiveActivityTool => ({
-      id: item.id, kind: item.kind, status: item.status,
-      toolName: item.toolName, category: item.category, action: item.action })) };
+    activityTools: cloneLiveActivityTools(previous?.activityTools),
+  };
   reduceChatLiveActivity(row, event, payload);
   return row;
 }
 
 export function chatLiveCompletedCount(row: XopcChatRow): number {
-  return (row.activityTools || []).filter((item: XopcLiveActivityTool): boolean => item.status === 'completed').length;
+  return (row.activityTools || []).filter((item: XopcLiveActivityTool): boolean =>
+    item.kind === 'tool' && item.status !== 'running').length;
 }
 
 /** Completed public stages remain visible while the next message is being classified. */

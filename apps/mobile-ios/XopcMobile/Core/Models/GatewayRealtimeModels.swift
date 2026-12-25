@@ -3,16 +3,72 @@ struct RunToolActivity: Decodable, Equatable, Sendable {
     let category: String?
     let action: String?
     let status: String?
+    let label: String?
+    let ambientLabel: String?
+    let target: String?
+    let detail: String?
+    let durationMs: Int?
+    let isInternal: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, category, action, status, label, ambientLabel, target, detail, durationMs
+        case isInternal = "internal"
+    }
+
+    init(
+        id: String? = nil,
+        category: String? = nil,
+        action: String? = nil,
+        status: String? = nil,
+        label: String? = nil,
+        ambientLabel: String? = nil,
+        target: String? = nil,
+        detail: String? = nil,
+        durationMs: Int? = nil,
+        isInternal: Bool? = nil
+    ) {
+        self.id = id
+        self.category = category
+        self.action = action
+        self.status = status
+        self.label = label
+        self.ambientLabel = ambientLabel
+        self.target = target
+        self.detail = detail
+        self.durationMs = durationMs
+        self.isInternal = isInternal
+    }
 }
 
 struct RunLiveExecutionStatus: Decodable, Equatable, Sendable {
     let seq: Int
     let phase: String
+    let source: String?
     let text: String
     let ambientText: String?
     let carouselHints: [String]?
     let ambientHints: [String]?
     let locale: String?
+
+    init(
+        seq: Int,
+        phase: String,
+        source: String? = nil,
+        text: String,
+        ambientText: String? = nil,
+        carouselHints: [String]? = nil,
+        ambientHints: [String]? = nil,
+        locale: String? = nil
+    ) {
+        self.seq = seq
+        self.phase = phase
+        self.source = source
+        self.text = text
+        self.ambientText = ambientText
+        self.carouselHints = carouselHints
+        self.ambientHints = ambientHints
+        self.locale = locale
+    }
 }
 
 struct RunStreamUserMessage: Equatable, Sendable {

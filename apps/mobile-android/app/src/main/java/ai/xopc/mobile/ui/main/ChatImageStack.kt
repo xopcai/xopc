@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -285,11 +286,25 @@ private fun MessageImageStackCard(
   modifier: Modifier = Modifier,
 ) {
   val decodeTarget = (maxOf(widthDp, heightDp) * 3f).roundToInt().coerceIn(320, 1024)
-  val result by produceState<Result<android.graphics.Bitmap>?>(initialValue = null, item, load, decodeTarget) {
-    value = null
+  val currentLoad by rememberUpdatedState(load)
+  val hasLoader = load != null
+  val cacheKey = remember(item, decodeTarget) { ChatThumbnailCache.bitmapKey(item, decodeTarget) }
+  val cachedBitmap = remember(cacheKey) { ChatThumbnailCache.getBitmap(item, decodeTarget) }
+  val result by produceState<Result<android.graphics.Bitmap>?>(
+    initialValue = cachedBitmap?.let { Result.success(it) },
+    cacheKey,
+    hasLoader,
+  ) {
+    val hit = ChatThumbnailCache.getBitmap(item, decodeTarget)
+    if (hit != null) {
+      value = Result.success(hit)
+      return@produceState
+    }
     value = runCatching {
-      val bytes = load?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
+      val bytes = currentLoad?.invoke(item) ?: error("MEDIA_UNAVAILABLE")
       withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, decodeTarget) ?: error("INVALID_IMAGE") }
+    }.onSuccess { decoded ->
+      ChatThumbnailCache.putBitmap(item, decodeTarget, decoded)
     }.onFailure { if (it is CancellationException) throw it }
   }
   val bitmap = result?.getOrNull()

@@ -71,9 +71,9 @@ internal object XopcMotionTokens {
     stiffness = 246.7f,
   )
 
-  /** Snappy spring for composer expand/collapse and button morphs. */
+  /** Critically-damped spring for composer expand/collapse (zero overshoot/rebound against IME). */
   fun composerIntSizeSpring(): SpringSpec<IntSize> = spring(
-    dampingRatio = 0.82f,
+    dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = 438.65f,
   )
 

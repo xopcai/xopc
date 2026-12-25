@@ -300,6 +300,7 @@ internal fun AppUpdateAboutSection(
           modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 36.dp)
+            .clip(themedCorners(10))
             .clickable(onClick = actions.onCheck)
             .testTag("settings-about-check-update"),
           verticalAlignment = Alignment.CenterVertically,

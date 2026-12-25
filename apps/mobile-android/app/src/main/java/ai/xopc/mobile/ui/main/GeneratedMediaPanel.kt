@@ -142,7 +142,7 @@ internal fun GeneratedMediaCard(
     contentColor = MaterialTheme.colorScheme.onSurface) {
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).then(if (headerOpen == null) Modifier else Modifier
+        Row(Modifier.weight(1f).clip(themedCorners(10)).then(if (headerOpen == null) Modifier else Modifier
           .clickable(onClick = headerOpen).testTag("generated-${item.kind.path}-open-${item.id}")),
           horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
           Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {

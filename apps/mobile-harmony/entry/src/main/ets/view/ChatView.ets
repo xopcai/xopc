@@ -4060,6 +4060,7 @@ export struct XopcChatView {
           Text(this.networkNotice === 'sync' ? $r('app.string.chat_retry_sync') : $r('app.string.chat_reconnect_now'))
             .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
         }.id('chat-network-retry').constraintSize({ minWidth: 44, minHeight: 44 }).padding({ left: 8, right: 8 })
+          .borderRadius(this.colors.corner(10))
           .backgroundColor(Color.Transparent)
           .onClick((): void => {
             if (this.networkNotice === 'sync') void this.chat.retryHistory();

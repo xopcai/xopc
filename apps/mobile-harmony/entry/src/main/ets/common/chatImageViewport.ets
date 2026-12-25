@@ -229,3 +229,72 @@ export function computeChatImageStackCardSize(availableWidth: number, compact: b
   const height = Math.round(width / CHAT_IMAGE_STACK_ASPECT_RATIO);
   return { width, height };
 }
+
+export interface XopcChatImageMetrics {
+  width: number;
+  ratio: number;
+}
+
+const CHAT_IMAGE_METRICS_CACHE_LIMIT = 512;
+const chatImageMetricsCache = new Map<string, XopcChatImageMetrics>();
+
+export function getCachedChatImageMetrics(key: string): XopcChatImageMetrics | undefined {
+  if (!key) return undefined;
+  const hit = chatImageMetricsCache.get(key);
+  if (!hit) return undefined;
+  chatImageMetricsCache.delete(key);
+  chatImageMetricsCache.set(key, hit);
+  return hit;
+}
+
+export function rememberChatImageMetrics(
+  key: string,
+  width: number,
+  height: number,
+): XopcChatImageMetrics | undefined {
+  if (!key || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return undefined;
+  }
+  const metrics: XopcChatImageMetrics = { width, ratio: width / height };
+  chatImageMetricsCache.delete(key);
+  chatImageMetricsCache.set(key, metrics);
+  while (chatImageMetricsCache.size > CHAT_IMAGE_METRICS_CACHE_LIMIT) {
+    const oldest = Array.from(chatImageMetricsCache.keys())[0];
+    if (!oldest) break;
+    chatImageMetricsCache.delete(oldest);
+  }
+  return metrics;
+}
+
+export function clearChatImageMetricsCache(): void {
+  chatImageMetricsCache.clear();
+}
+
+export function computeReadingImageWidth(
+  availableWidth: number,
+  pictureWidth: number,
+  pictureRatio: number,
+): number {
+  const safeAvailable = Math.max(1, availableWidth);
+  const safePictureWidth = Number.isFinite(pictureWidth) && pictureWidth > 0 ? pictureWidth : 320;
+  const safeRatio = Number.isFinite(pictureRatio) && pictureRatio > 0 ? pictureRatio : 1;
+  return Math.min(safeAvailable, safePictureWidth, 320, 280 * safeRatio);
+}
+
+export function computeReadingImageHeight(
+  availableWidth: number,
+  pictureWidth: number,
+  pictureRatio: number,
+  hasKnownMetrics: boolean,
+): number {
+  if (!hasKnownMetrics || !Number.isFinite(pictureRatio) || pictureRatio <= 0) return 180;
+  return computeReadingImageWidth(availableWidth, pictureWidth, pictureRatio) / Math.max(0.01, pictureRatio);
+}
+
+export function computeNoteInlineImageHeight(
+  pictureRatio: number,
+  hasKnownMetrics: boolean,
+): number {
+  if (!hasKnownMetrics || !Number.isFinite(pictureRatio) || pictureRatio <= 0) return 160;
+  return Math.max(220, Math.min(420, 320 / Math.max(0.2, pictureRatio)));
+}

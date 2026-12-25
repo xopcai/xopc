@@ -267,10 +267,22 @@ export interface XopcInputResult { state: XopcInputState; }
 export interface XopcRun { active: boolean; runId?: string; }
 export interface XopcAbort { runId: string; }
 export interface XopcRename { name: string; }
-export interface XopcStreamToolActivity { id?: string; category?: string; action?: string; status?: string; }
+export interface XopcStreamToolActivity {
+  id?: string;
+  category?: string;
+  action?: string;
+  status?: string;
+  label?: string;
+  ambientLabel?: string;
+  target?: string;
+  detail?: string;
+  durationMs?: number;
+  internal?: boolean;
+}
 export interface XopcLiveExecutionStatus {
   seq: number;
   phase: string;
+  source?: string;
   text: string;
   ambientText?: string;
   carouselHints?: string[];
@@ -318,7 +330,26 @@ export function streamUserMessageRawMedia(msg: XopcStreamUserMessage): XopcHisto
 }
 export interface XopcStreamEvent { type: string; status?: string; runId: string; conversationId: string; payload: XopcStreamPayload; }
 export interface XopcChatTool { id: string; name: string; input?: Object; result?: string; isError?: boolean; status?: string; details?: Object; }
-export interface XopcLiveActivityTool { id: string; kind: string; status: string; toolName?: string; category?: string; action?: string; }
+export interface XopcLiveActivityTool {
+  id: string;
+  kind: string; // 'milestone' | 'tool'
+  status: string;
+  label?: string;
+  ambientLabel?: string;
+  target?: string;
+  detail?: string;
+  durationMs?: number;
+  internal?: boolean;
+}
+export interface XopcLiveStepRow {
+  id: string;
+  kind: string; // 'milestone' | 'tool'
+  title: string;
+  target?: string;
+  count: number;
+  meta?: string;
+  status: string;
+}
 export interface XopcChatRow { id: string; role: string; text: string; thinking?: string; tools?: string; media?: XopcHistoryMedia[]; refs?: XopcContextRef[];
   a2uiUpdates?: XopcA2uiUpdate[];
   timestampMs?: number;
@@ -329,7 +360,7 @@ export interface XopcChatRow { id: string; role: string; text: string; thinking?
   sendState?: string;
   toolCalls?: XopcChatTool[]; toolResultId?: string; toolResultError?: boolean; toolResultDetails?: Object;
   blocks?: XopcChatBlock[]; outcome?: XopcTurnOutcome; turnId?: string; live?: boolean; progress?: string; sourceIds?: string[];
-  activity?: string; activityTools?: XopcLiveActivityTool[]; activityUpdatedAtMs?: number; executionActivity?: boolean; runStatus?: string;
+  activityTools?: XopcLiveActivityTool[]; activityUpdatedAtMs?: number; executionActivity?: boolean; runStatus?: string;
   liveStatus?: XopcLiveExecutionStatus;
   textSurface?: string;
 }

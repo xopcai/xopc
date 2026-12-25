@@ -252,3 +252,52 @@ struct ChatImageSourceTests {
         #expect(abs(standard.width / standard.height - ChatImageStackLayout.cardAspectRatio) < 0.02)
     }
 }
+
+extension ChatImageSourceTests {
+    @MainActor @Test func thumbnailCacheExposesSynchronousImageAndAspectRatio() async throws {
+        MarkdownImageView.clearThumbnailCache()
+        defer { MarkdownImageView.clearThumbnailCache() }
+
+        let width = 40
+        let height = 20
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            Issue.record("Could not create test bitmap context")
+            return
+        }
+        context.setFillColor(red: 0.1, green: 0.6, blue: 0.4, alpha: 1.0)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let cgImage = try #require(context.makeImage())
+        let rawPNG = NSMutableData()
+        let dest = try #require(CGImageDestinationCreateWithData(rawPNG, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        #expect(CGImageDestinationFinalize(dest))
+
+        let source = "data:image/png;base64,\((rawPNG as Data).base64EncodedString())"
+        #expect(MarkdownImageView.cachedThumbnail(source: source, configuration: configuration, conversationID: "chat-1", maxPixel: 320) == nil)
+        #expect(MarkdownImageView.cachedAspectRatio(source: source, configuration: configuration, conversationID: "chat-1") == nil)
+
+        let loaded = await MarkdownImageView.loadThumbnail(
+            source: source,
+            configuration: configuration,
+            conversationID: "chat-1",
+            maxPixel: 320
+        )
+        #expect(loaded != nil)
+        #expect(MarkdownImageView.cachedThumbnail(source: source, configuration: configuration, conversationID: "chat-1", maxPixel: 320) != nil)
+        let ratio = try #require(MarkdownImageView.cachedAspectRatio(source: source, configuration: configuration, conversationID: "chat-1"))
+        #expect(abs(ratio - 2.0) < 0.05)
+
+        MarkdownImageView.clearThumbnailCache()
+        #expect(MarkdownImageView.cachedThumbnail(source: source, configuration: configuration, conversationID: "chat-1", maxPixel: 320) == nil)
+        #expect(MarkdownImageView.cachedAspectRatio(source: source, configuration: configuration, conversationID: "chat-1") == nil)
+    }
+}

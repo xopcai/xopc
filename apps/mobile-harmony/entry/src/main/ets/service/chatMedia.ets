@@ -9,6 +9,7 @@ import { XopcHttpError } from './transport';
 import { CHAT_MEDIA_LIMIT, chatMediaSource } from '../common/chatMediaSource';
 import { downloadGatewayMediaFile, gatewayMediaPlaybackUrl, removeGeneratedMediaFile } from './generatedMediaFile';
 import { normalizedFileMimeType } from '../common/filePreview';
+import { clearChatImageMetricsCache } from '../common/chatImageViewport';
 import {
   CHAT_MEDIA_MAX_DISK_BYTES,
   MobileCacheFileEntry,
@@ -40,6 +41,7 @@ export function hasChatMediaMemoryCache(): boolean {
 
 export function clearChatMediaCache(): void {
   mediaCache.clear(); mediaPending.clear(); mediaCacheSize = 0; mediaCacheGeneration++;
+  clearChatImageMetricsCache();
 }
 
 function normalizeStatMtimeMs(mtime: number): number {

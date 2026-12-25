@@ -953,6 +953,7 @@ internal fun ChatSidebar(
                 Row(
                   Modifier
                     .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.small)
                     .clickable(role = Role.Button) { inboxCollapsed = !inboxCollapsed }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                   verticalAlignment = Alignment.CenterVertically,

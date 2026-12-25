@@ -25,6 +25,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -95,27 +96,25 @@ internal fun LiveExecutionStatusBar(
   val isActivelyRunning = terminalStatus == null
   val animate = connected && isActivelyRunning && motionAllowed
 
-  val fallbackText = if (isAssistantChat) {
-    progress.assistantAmbientStatus?.let { stringResource(it.labelResId) }
-      ?: stringResource(R.string.agent_live_thinking)
-  } else {
-    stringResource(progress.agentStatusResId)
-  }
+  val placeholderText = stringResource(R.string.agent_live_thinking)
 
   val candidateLines = when (terminalStatus) {
     "error" -> listOf(stringResource(R.string.assistant_run_error))
     "suspended" -> listOf(stringResource(R.string.assistant_stages_waiting))
     "cancelled" -> listOf(stringResource(R.string.assistant_stages_interrupted))
-    else -> progress.liveDisplayLines(isAssistant = isAssistantChat, fallbackText = fallbackText)
+    else -> progress.liveDisplayLines(isAssistant = isAssistantChat, placeholderText = placeholderText)
   }
-  val targetPrimary = candidateLines.firstOrNull().orEmpty().ifBlank { fallbackText.trimEnd('…', '.') }
+  val targetPrimary = candidateLines.firstOrNull().orEmpty().ifBlank { placeholderText.trimEnd('…', '.') }
 
   var displayedText by remember { mutableStateOf(targetPrimary) }
   var lastNonNullRunId by remember { mutableStateOf(progress.runId) }
   var lastSwitchMs by remember { mutableLongStateOf(0L) }
   var hasShownServerStatus by remember { mutableStateOf(progress.liveStatus != null) }
   var detailsExpanded by remember { mutableStateOf(false) }
-  val canExpandDetails = progress.activeTools.isNotEmpty() || progress.stages.isNotEmpty()
+  val drawerRows = remember(progress.timeline, isAssistantChat) {
+    progress.executionDrawerRows(isAssistant = isAssistantChat)
+  }
+  val canExpandDetails = drawerRows.isNotEmpty()
   val view = LocalView.current
 
   LaunchedEffect(progress.runId, canExpandDetails) {
@@ -223,6 +222,7 @@ internal fun LiveExecutionStatusBar(
         modifier = Modifier
           .weight(1f)
           .heightIn(min = 28.dp)
+          .clip(themedCorners(10))
           .then(
             if (canExpandDetails) {
               Modifier.clickable {
@@ -332,42 +332,54 @@ internal fun LiveExecutionStatusBar(
           .testTag("assistant-live-details"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        progress.stages.takeLast(4).forEach { stage ->
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
-            Text(
-              text = stage.text,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-        progress.activeTools.takeLast(5).forEach { tool ->
-          val isRunning = tool.status == "running"
-          val isFailed = tool.status == "error"
-          val dotColor = when {
+        drawerRows.forEach { step ->
+          val isRunning = step.status == "running"
+          val isFailed = step.status == "error"
+          val isMilestone = step.kind == "milestone"
+          val indicatorColor = when {
             isFailed -> MaterialTheme.colorScheme.error
             isRunning -> MaterialTheme.colorScheme.primary
+            isMilestone -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
             else -> statusColors.success
           }
-          val label = if (!tool.action.isNullOrBlank()) "${tool.toolName} · ${tool.action}" else tool.toolName
+          val headline = if (!step.target.isNullOrBlank()) "${step.title} · ${step.target}" else step.title
           Row(
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
           ) {
-            Box(Modifier.size(6.dp).background(dotColor, CircleShape))
+            if (isMilestone) {
+              Box(Modifier.size(6.dp).border(1.4.dp, indicatorColor, CircleShape))
+            } else {
+              Box(Modifier.size(6.dp).background(indicatorColor, CircleShape))
+            }
             Text(
-              text = label,
+              text = headline,
               style = MaterialTheme.typography.bodySmall,
               color = if (isRunning) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
             )
+            if (step.count > 1) {
+              Text(
+                text = "×${step.count}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                  .clip(CircleShape)
+                  .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                  .padding(horizontal = 6.dp, vertical = 1.dp),
+              )
+            }
+            if (!step.meta.isNullOrBlank()) {
+              Text(
+                text = step.meta,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                maxLines = 1,
+              )
+            }
           }
         }
       }

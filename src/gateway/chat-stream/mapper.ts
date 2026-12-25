@@ -415,6 +415,7 @@ export class ChatStreamMapper {
     const toolName = String(event.toolName ?? 'unknown');
     this.toolCallToMessageId.set(toolCallId, messageId);
     const liveStatus = this.statusProjector.onToolStart(toolCallId, toolName, event.args);
+    const activity = this.statusProjector.projectToolActivity(toolCallId, toolName, event.args, 'running');
     const events: ChatStreamEvent[] = [
       this.make('tool_start', {
         ...toolExecutionMetadata(event),
@@ -422,7 +423,7 @@ export class ChatStreamMapper {
         toolCallId,
         toolName,
         args: event.args,
-        activity: resolveToolActivity(toolName, 'running'),
+        activity,
         ...(liveStatus ? { liveStatus } : {}),
       }),
     ];
@@ -448,13 +449,24 @@ export class ChatStreamMapper {
     const toolName = String(event.toolName ?? 'unknown');
     const liveStatusEvent = event.args !== undefined
       ? (() => {
+          const prevActivity = this.statusProjector.getActiveToolActivity(toolCallId);
           const liveStatus = this.statusProjector.onToolUpdate(toolCallId, toolName, event.args);
-          return liveStatus
+          const nextActivity = this.statusProjector.getActiveToolActivity(toolCallId);
+          const activityChanged = Boolean(
+            nextActivity && (
+              nextActivity.label !== prevActivity?.label
+              || nextActivity.ambientLabel !== prevActivity?.ambientLabel
+              || nextActivity.target !== prevActivity?.target
+            ),
+          );
+          return liveStatus || activityChanged
             ? this.make('progress', {
                 stage: 'tool_update',
                 message: '',
+                toolCallId,
                 toolName,
-                liveStatus,
+                ...(nextActivity ? { activity: nextActivity } : {}),
+                ...(liveStatus ? { liveStatus } : {}),
               })
             : undefined;
         })()
@@ -525,6 +537,17 @@ export class ChatStreamMapper {
       });
     }
     const details = asRecord(fullResult?.details);
+    const meta = toolExecutionMetadata(event);
+    const activity = this.statusProjector.projectToolActivity(
+      toolCallId,
+      toolName,
+      undefined,
+      event.isError ? 'failed' : 'completed',
+      {
+        result: fullResult,
+        durationMs: meta.durationMs ?? (typeof details?.durationMs === 'number' ? details.durationMs : undefined),
+      },
+    );
     const postToolStatus = this.statusProjector.onToolEnd(toolCallId, Boolean(event.isError));
     let planLiveStatus = undefined;
     if (toolName === 'update_plan' && details && !event.isError) {
@@ -545,12 +568,12 @@ export class ChatStreamMapper {
     const liveStatus = planLiveStatus ?? postToolStatus;
     const events: ChatStreamEvent[] = [
       this.make('tool_end', {
-        ...toolExecutionMetadata(event),
+        ...meta,
         messageId,
         toolCallId,
         toolName,
         status: event.isError ? 'error' : 'success',
-        activity: resolveToolActivity(toolName, event.isError ? 'failed' : 'completed', fullResult),
+        activity,
         ...(liveStatus ? { liveStatus } : {}),
         result,
         deliveries: event.isError ? undefined : productDeliveries(fullResult),

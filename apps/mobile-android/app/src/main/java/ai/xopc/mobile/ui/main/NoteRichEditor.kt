@@ -775,12 +775,13 @@ private fun NoteRichEditorBlockRow(
 
     NoteBlockKind.TABLE -> {
       Surface(
+        onClick = onSelect,
+        enabled = enabled,
         shape = themedCorners(14),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
           .fillMaxWidth()
           .padding(vertical = 4.dp)
-          .clickable(enabled = enabled, onClick = onSelect)
           .testTag("note-table-block-$index"),
       ) {
         Column(
@@ -843,6 +844,7 @@ private fun NoteRichEditorBlockRow(
           Box(
             modifier = Modifier
               .size(28.dp)
+              .clip(CircleShape)
               .clickable(enabled = enabled, onClick = onCycleCallout),
             contentAlignment = Alignment.Center,
           ) {
@@ -909,6 +911,7 @@ private fun NoteRichEditorBlockRow(
         Box(
           modifier = Modifier
             .size(34.dp)
+            .clip(CircleShape)
             .clickable(enabled = enabled, onClick = onToggleTodo)
             .testTag("note-editor-todo-check-$index"),
           contentAlignment = Alignment.Center,

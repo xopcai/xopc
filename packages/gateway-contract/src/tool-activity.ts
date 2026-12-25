@@ -30,6 +30,18 @@ export type ToolActivity = {
   sensitivity: 'normal' | 'private';
   purpose?: 'user_context';
   count?: number;
+  /** Redacted, human-readable step label for work agents (Layer-2). */
+  label?: string;
+  /** Calmer, de-technicalized step label for personal assistant Ada (Layer-1). Omitted when identical to label. */
+  ambientLabel?: string;
+  /** Optional redacted target object (e.g. safe filename, host, search query, or concise sanitized command). */
+  target?: string;
+  /** Compact redacted outcome detail on failure/timeout (e.g. "已超时", "退出码 2"). */
+  detail?: string;
+  /** Execution duration in milliseconds when completed. */
+  durationMs?: number;
+  /** True for internal preparation/discovery tools hidden from user step drawers. */
+  internal?: boolean;
 };
 
 type ToolActivityDefinition = Omit<ToolActivity, 'status' | 'count'>;

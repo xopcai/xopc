@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -883,7 +884,7 @@ private fun MemorySectionCard(
       } else {
         entries.forEachIndexed { idx, entry ->
           if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-          Row(Modifier.fillMaxWidth().clickable { onEdit(entry) }.padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
+          Row(Modifier.fillMaxWidth().clip(themedCorners(10)).clickable { onEdit(entry) }.padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
             if (entry.checked != null && onToggleCheck != null) {
               Checkbox(checked = entry.checked, onCheckedChange = { onToggleCheck(entry) })
             }
@@ -938,7 +939,7 @@ private fun MemoryNotebooksCard(
       } else {
         docs.forEachIndexed { idx, (doc, badge) ->
           if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-          Row(Modifier.fillMaxWidth().clickable { onOpenDoc(doc.docId) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+          Row(Modifier.fillMaxWidth().clip(themedCorners(10)).clickable { onOpenDoc(doc.docId) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
               Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(doc.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)

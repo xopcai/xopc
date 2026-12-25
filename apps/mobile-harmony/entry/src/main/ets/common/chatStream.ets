@@ -11,14 +11,14 @@ export function reduceChatStream(previous: XopcChatRow | undefined, event: strin
     timestampMs: previous.timestampMs,
     refs: previous.refs, outcome: previous.outcome, turnId: previous.turnId, live: previous.live,
     progress: previous.progress, sourceIds: previous.sourceIds, deliveries: previous.deliveries, generatedMediaIds: previous.generatedMediaIds, runStatus: previous.runStatus,
-    activity: previous.activity, activityUpdatedAtMs: previous.activityUpdatedAtMs,
+    activityUpdatedAtMs: previous.activityUpdatedAtMs,
     liveStatus: previous.liveStatus,
     executionActivity: previous.executionActivity,
     textSurface: payload.textSurface || previous.textSurface,
-    activityTools: event === 'tool_start' || event === 'tool_end'
+    activityTools: (event === 'tool_start' || event === 'tool_end' || event === 'progress' || event === 'run_end' || event === 'error' || event === 'assistant_message_end' || !!payload.liveStatus)
       ? previous.activityTools?.map((item: XopcLiveActivityTool): XopcLiveActivityTool => ({
-        id: item.id, kind: item.kind, status: item.status,
-        toolName: item.toolName, category: item.category, action: item.action })) : previous.activityTools,
+        id: item.id, kind: item.kind, status: item.status, label: item.label, ambientLabel: item.ambientLabel,
+        target: item.target, detail: item.detail, durationMs: item.durationMs, internal: item.internal })) : previous.activityTools,
     media: event === 'tts_audio' ? previous.media?.slice() : previous.media,
     blocks: previous.blocks?.map((block: XopcChatBlock): XopcChatBlock =>
       event === 'assistant_delta' && block.segmentId !== (payload.messageId || runId) ? block : ({
@@ -56,6 +56,19 @@ export function reduceChatStream(previous: XopcChatRow | undefined, event: strin
           block.presentation = payload.presentation === 'narration' ? 'narration' : 'answer';
           if (block.presentation === 'narration' && !block.conversationSurface) {
             block.text = block.text.replace(/\s+/g, ' ').trim().slice(0, 160);
+            if (block.text) {
+              const entryId = 'narration:' + (block.segmentId || block.id);
+              const entries = row.activityTools || [];
+              if (!entries.some((item: XopcLiveActivityTool): boolean => item.id === entryId)) {
+                for (let i = 0; i < entries.length; i++) {
+                  if (entries[i].kind === 'milestone' && entries[i].status === 'running') {
+                    entries[i].status = 'completed';
+                  }
+                }
+                entries.push({ id: entryId, kind: 'milestone', status: 'completed', label: block.text });
+                row.activityTools = entries.slice(-120);
+              }
+            }
           }
         }
       });
