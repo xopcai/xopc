@@ -72,15 +72,20 @@ export function SideChatSelectionLauncher({ conversationId }: { conversationId: 
   useEffect(() => {
     setPopup(null);
     if (!conversationId) return;
-    const inspectAfterBrowserSelection = () => window.requestAnimationFrame(inspectSelection);
+    const inspectAfterPointerUp = (event: PointerEvent) => {
+      // Touch retains the platform's native selection handles and long-press menu.
+      if (event.pointerType === 'touch') return;
+      window.requestAnimationFrame(inspectSelection);
+    };
+    const inspectAfterKeyUp = () => window.requestAnimationFrame(inspectSelection);
     const dismiss = () => setPopup(null);
-    document.addEventListener('pointerup', inspectAfterBrowserSelection);
-    document.addEventListener('keyup', inspectAfterBrowserSelection);
+    document.addEventListener('pointerup', inspectAfterPointerUp);
+    document.addEventListener('keyup', inspectAfterKeyUp);
     window.addEventListener('scroll', dismiss, true);
     window.addEventListener('resize', dismiss);
     return () => {
-      document.removeEventListener('pointerup', inspectAfterBrowserSelection);
-      document.removeEventListener('keyup', inspectAfterBrowserSelection);
+      document.removeEventListener('pointerup', inspectAfterPointerUp);
+      document.removeEventListener('keyup', inspectAfterKeyUp);
       window.removeEventListener('scroll', dismiss, true);
       window.removeEventListener('resize', dismiss);
     };

@@ -1,3 +1,4 @@
+import { MotionConfig } from 'motion/react';
 import { lazy, Suspense, use, useEffect, useState } from 'react';
 import { createHashRouter, Link, Navigate, RouterProvider, useLocation, useParams } from 'react-router-dom';
 
@@ -260,15 +261,17 @@ function ThemeEffects() {
 
 export function App() {
   return (
-    <SwrProvider>
-      <ExtensionProvider>
-        <div className="flex min-h-0 flex-1 flex-col">
-          <ThemeEffects />
-          <div className="flex min-h-0 flex-1 flex-col *:min-h-0 *:flex-1">
-            <RouterProvider router={router} />
+    <MotionConfig reducedMotion="user">
+      <SwrProvider>
+        <ExtensionProvider>
+          <div className="flex min-h-0 flex-1 flex-col">
+            <ThemeEffects />
+            <div className="flex min-h-0 flex-1 flex-col *:min-h-0 *:flex-1">
+              <RouterProvider router={router} />
+            </div>
           </div>
-        </div>
-      </ExtensionProvider>
-    </SwrProvider>
+        </ExtensionProvider>
+      </SwrProvider>
+    </MotionConfig>
   );
 }

@@ -64,6 +64,7 @@ import type { StoredLanguage } from '@/lib/storage';
 import { useLocaleStore } from '@/stores/locale-store';
 import { messages } from '@/i18n/messages';
 import { findSelfHealedRetryIds, groupAssistantActivity, publicAssistantProgress, summarizeToolActivity } from './assistant-activity-groups';
+import { ChatHeightMotion } from './chat-height-motion';
 import { CodemodeOutputLink } from './codemode-output-link';
 import { codemodeOutputPath } from './codemode-output-path';
 import { summarizeThinkingForHuman } from './thinking-summary';
@@ -468,8 +469,8 @@ function StepsDisclosure({
       </button> : null}
       {surfaces}
       {expanded || hasOpened ? (
-        <div className="assistant-activity-disclosure" data-open={expanded} aria-hidden={!expanded} inert={!expanded}>
-          <div className="min-h-0 overflow-hidden">
+        <ChatHeightMotion open={expanded} className="assistant-activity-disclosure">
+          <div className="min-h-0">
             <div ref={processRef} className="assistant-activity-flow mt-1 max-h-[min(32rem,50dvh)] w-full min-w-0 overflow-x-hidden overflow-y-auto pb-1 pl-1 pr-2 [scrollbar-gutter:stable]" data-assistant-activity-flow
               onFocusCapture={() => setExpansion({ active: anyActive, value: true })}>
               {recentStart > 0 ? <button type="button" className="mb-3 text-xs text-fg-muted hover:text-fg"
@@ -486,7 +487,7 @@ function StepsDisclosure({
               />
             </div>
           </div>
-        </div>
+        </ChatHeightMotion>
       ) : null}
     </div>
   );

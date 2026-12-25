@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Message } from '@/features/chat/messages/messages.types';
-import { useAssistantSendTransition } from '../use-assistant-send-transition';
+import { buildSendFlightKeyframes, useAssistantSendTransition } from '../use-assistant-send-transition';
 
 describe('Personal AI send transition', () => {
   let container: HTMLDivElement;
@@ -70,10 +70,16 @@ describe('Personal AI send transition', () => {
     expect(bubble?.style.visibility).toBe('');
     expect(document.querySelector('[data-personal-send-ghost]')).toBeNull();
     expect(HTMLElement.prototype.animate).toHaveBeenCalledTimes(1);
-    expect(HTMLElement.prototype.animate).toHaveBeenCalledWith([
-      { transform: 'translate3d(-268px, 350px, 0)' },
-      { transform: 'translate3d(0, 0, 0)' },
-    ], { duration: 360, easing: 'cubic-bezier(0.25, 0.1, 0.25, 1)' });
+    const [frames, options] = vi.mocked(HTMLElement.prototype.animate).mock.calls[0];
+    const keyframeList = frames as Keyframe[];
+    expect(keyframeList.length).toBeGreaterThan(10);
+    expect(keyframeList[0]?.transform).toBe('translate3d(-268px, 350px, 0)');
+    expect(keyframeList.at(-1)?.transform).toBe('translate3d(0px, 0px, 0)');
+    expect(options).toEqual({ duration: 545, easing: 'linear' });
+    // Horizontal channel leads while vertical channel lags behind at early frames.
+    const sampleFrames = buildSendFlightKeyframes(-268, 350);
+    expect(sampleFrames[3]?.transform).toContain('350px');
+    expect(sampleFrames[3]?.transform).not.toContain('-268px');
     await act(async () => finishAnimation());
     expect(bubble?.style.visibility).toBe('');
     expect(document.querySelector('[data-personal-send-ghost]')).toBeNull();
@@ -123,7 +129,7 @@ describe('Personal AI send transition', () => {
       await act(async () => root.render(<Harness messages={[]} />));
       act(() => dispatch({ clientSubmissionId: 'send-1' }, source, draft));
       await act(async () => root.render(<Harness messages={[message]} />));
-      act(() => vi.advanceTimersByTime(510));
+      act(() => vi.advanceTimersByTime(700));
       expect(vi.mocked(HTMLElement.prototype.animate).mock.results[0].value.cancel).toHaveBeenCalled();
       expect(container.querySelector<HTMLElement>('.chat-user-message')?.style.visibility).toBe('');
       expect(document.querySelector('[data-personal-send-ghost]')).toBeNull();
