@@ -198,8 +198,9 @@ export function useWorkspacePreviewState({
     };
 
     if (mode === 'metadata') {
+      const initialResolved = refreshKey === 0 ? resolvedFile : undefined;
       void Promise.all([
-        resolveWorkspaceFileResource(filePath, readOpts).catch(() => null),
+        resolveWorkspaceFileResource(filePath, readOpts, initialResolved).catch(() => null),
         resolveWorkspaceFileReference(filePath, readOpts).catch(() => null),
       ])
         .then(async ([resource, ref]) => {
@@ -223,7 +224,7 @@ export function useWorkspacePreviewState({
             type: detectPreviewFileType(resource.name, resource.mimeType),
           };
           if (readModeForPreviewType(resolvedDescriptor.type) === 'text') {
-            const { content, mtimeMs, revision } = await readWorkspaceFile(filePath, readOpts);
+            const { content, mtimeMs, revision } = await readWorkspaceFile(filePath, readOpts, { id: resource.id, mtimeMs: resource.modifiedAt });
             if (!cancelled) { revisionRef.current = revision; draftRef.current = content; savedRef.current = content; setDirty(false); setExternalChange(false); }
             if (!cancelled) {
               dispatchPreview({
@@ -274,8 +275,9 @@ export function useWorkspacePreviewState({
         })
         .catch(finishError);
     } else {
+      const initialResolved = refreshKey === 0 ? resolvedFile : undefined;
       void Promise.all([
-        fetchWorkspaceFileBlob(filePath, readOpts),
+        fetchWorkspaceFileBlob(filePath, readOpts, initialResolved),
         resolveWorkspaceFileReference(filePath, readOpts).catch(() => null),
       ])
         .then(async ([blob, ref]) => {
@@ -286,8 +288,8 @@ export function useWorkspacePreviewState({
               payload: {
                 descriptor,
                 binaryBuffer,
-                fileResourceId: ref?.fileId ?? null,
-                mtimeMs: typeof ref?.mtimeMs === 'number' ? ref.mtimeMs : null,
+                fileResourceId: ref?.fileId ?? initialResolved?.id ?? null,
+                mtimeMs: typeof ref?.mtimeMs === 'number' ? ref.mtimeMs : initialResolved?.mtimeMs ?? null,
               },
             });
           }
@@ -375,9 +377,14 @@ export function useWorkspacePreviewState({
   const checkingRef = useRef(false);
   const checkForUpdates = useCallback(async () => {
     if (!filePath || preview.loading || savingRef.current || checkingRef.current) return;
+    if (preview.fileResourceId?.startsWith('space-library.')) return;
     checkingRef.current = true;
     try {
-      const resource = await resolveWorkspaceFileResource(filePath, readOpts);
+      const resource = await resolveWorkspaceFileResource(
+        filePath,
+        readOpts,
+        preview.fileResourceId ? { id: preview.fileResourceId, mtimeMs: preview.mtimeMs ?? undefined } : undefined,
+      );
       if (!resource) return;
       const changed = revisionRef.current ? resource.revision !== revisionRef.current
         : preview.mtimeMs != null && resource.modifiedAt !== preview.mtimeMs;
@@ -385,9 +392,9 @@ export function useWorkspacePreviewState({
       if (dirty || editorUi.sourceEditMode) setExternalChange(true);
       else refresh();
     } catch {
-      setExternalChange(true);
+      if (dirty || editorUi.sourceEditMode) setExternalChange(true);
     } finally { checkingRef.current = false; }
-  }, [dirty, editorUi.sourceEditMode, filePath, preview.loading, preview.mtimeMs, readOpts, refresh]);
+  }, [dirty, editorUi.sourceEditMode, filePath, preview.fileResourceId, preview.loading, preview.mtimeMs, readOpts, refresh]);
 
   const onDownload = useCallback(async () => {
     if (!filePath) return;

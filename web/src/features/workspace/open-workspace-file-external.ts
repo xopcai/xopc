@@ -44,8 +44,7 @@ export async function openWorkspaceFileInDefaultApp(
       (!resolved || !resolved.exists)
       && target.kind === 'workspace-relative'
       && !context.taskRunId
-      && !context.projectId
-      && context.conversationId
+      && (context.projectId || context.conversationId)
     ) {
       const fallback = await resolveWorkspaceFileReference(target.path);
       if (fallback?.exists) resolved = fallback;

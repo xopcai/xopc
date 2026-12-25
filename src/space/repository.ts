@@ -427,6 +427,72 @@ export async function resolveSpaceMediaShare(itemId: string, versionId: string):
   } catch { return null; }
 }
 
+export type SpaceFilePreviewEntry = {
+  itemId: string;
+  version: SpaceVersion;
+  mediaPath?: string;
+  hasBody: boolean;
+};
+
+async function verifySpacePreviewRow(row: VersionRow): Promise<SpaceFilePreviewEntry | null> {
+  if (row.body !== null) {
+    return { itemId: row.item_id, version: version(row), hasBody: true };
+  }
+  if (!row.media_id) return null;
+  try {
+    const file = await openSpaceFile(row);
+    if (!file) return null;
+    await file.handle.close();
+    return { itemId: row.item_id, version: version(row), mediaPath: file.path, hasBody: false };
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveSpaceVersionForFilePreview(itemId: string, versionId: string): Promise<SpaceFilePreviewEntry | null> {
+  if (!isXopcDatabaseOpen()) return null;
+  const row = getSqliteDatabase().prepare('SELECT * FROM space_versions WHERE item_id = ? AND id = ? LIMIT 1')
+    .get(itemId, versionId) as VersionRow | undefined;
+  return row ? verifySpacePreviewRow(row) : null;
+}
+
+export async function findSpaceVersionByMediaId(mediaId: string): Promise<SpaceFilePreviewEntry | null> {
+  if (!isXopcDatabaseOpen() || !mediaId.trim()) return null;
+  const row = getSqliteDatabase().prepare(`SELECT v.* FROM space_versions v
+    JOIN space_items i ON i.id = v.item_id
+    WHERE v.media_id = ? AND i.trashed_at IS NULL
+    ORDER BY (i.current_version_id = v.id) DESC, v.created_at DESC, v.ordinal DESC
+    LIMIT 1`).get(mediaId.trim()) as VersionRow | undefined;
+  return row ? verifySpacePreviewRow(row) : null;
+}
+
+export async function findSpaceVersionByFileName(
+  fileName: string,
+  scope?: { conversationId?: string; projectId?: string },
+): Promise<SpaceFilePreviewEntry | null> {
+  if (!isXopcDatabaseOpen()) return null;
+  const normalized = fileName.trim();
+  if (!normalized) return null;
+  const conversationId = scope?.conversationId?.trim() || null;
+  const projectId = scope?.projectId?.trim() || null;
+  const rows = getSqliteDatabase().prepare(`SELECT v.*,
+    CASE
+      WHEN ? IS NOT NULL AND EXISTS(SELECT 1 FROM space_origins o WHERE o.item_id = i.id AND o.conversation_id = ?) THEN 0
+      WHEN ? IS NOT NULL AND EXISTS(SELECT 1 FROM space_origins o WHERE o.item_id = i.id AND o.project_id = ?) THEN 1
+      ELSE 2
+    END AS scope_rank
+    FROM space_versions v
+    JOIN space_items i ON i.id = v.item_id
+    WHERE i.trashed_at IS NULL AND (lower(v.file_name) = lower(?) OR lower(i.title) = lower(?))
+    ORDER BY scope_rank ASC, (i.current_version_id = v.id) DESC, v.created_at DESC, v.ordinal DESC
+    LIMIT 8`).all(conversationId, conversationId, projectId, projectId, normalized, normalized) as VersionRow[];
+  for (const row of rows) {
+    const resolved = await verifySpacePreviewRow(row);
+    if (resolved) return resolved;
+  }
+  return null;
+}
+
 export async function readSpaceContent(itemId: string, versionId: string, rangeHeader?: string,
   options?: { mediaOnly?: boolean; headOnly?: boolean }): Promise<SpaceContent | null> {
   const row = getSqliteDatabase().prepare('SELECT * FROM space_versions WHERE item_id = ? AND id = ?').get(itemId, versionId) as VersionRow | undefined;
