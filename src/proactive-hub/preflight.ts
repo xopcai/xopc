@@ -92,7 +92,9 @@ export function evaluateMatchPredicates(
   }
   if (predicates.contains) {
     for (const [key, needle] of Object.entries(predicates.contains)) {
-      const haystack = String(readPathValue(event.payload, key) ?? '').toLowerCase();
+      const haystack = key === '*'
+        ? JSON.stringify(event.payload).toLowerCase()
+        : String(readPathValue(event.payload, key) ?? '').toLowerCase();
       if (!haystack.includes(needle.toLowerCase())) return false;
     }
   }

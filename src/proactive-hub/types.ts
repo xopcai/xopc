@@ -195,6 +195,7 @@ export interface ProactiveHumanResolution {
   action: ProactiveItemResolutionInput['action'];
   idempotencyKey: string;
   resolvedAt: number;
+  snoozeUntil?: number;
   originalDraft?: string;
   editedDraft?: string;
   muteMode?: 'drop' | 'digest_only';

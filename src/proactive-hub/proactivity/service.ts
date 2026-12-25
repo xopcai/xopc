@@ -19,6 +19,11 @@ import {
   executeBoundedProactiveModelCall,
   parseProactiveJsonDecision,
 } from '../periodic-check-runner.js';
+import {
+  formatLocalPromptTime,
+  isScheduledTickTooLate,
+  LATE_ARRIVAL_SKIP_MS,
+} from '../time-guards.js';
 import { createLogger } from '../../utils/logger.js';
 import { assistantConversationState } from '../../assistant/conversation-state.js';
 import {
@@ -135,6 +140,8 @@ export interface ProactivityDeps {
   collectLiveContext?: (thread: AttentionThread, now: number) => Promise<AttentionLiveContextItem[]> | AttentionLiveContextItem[];
   investigateReadOnly?: (thread: AttentionThread, existing: readonly AttentionLiveContextItem[], now: number) => Promise<AttentionLiveContextItem[]> | AttentionLiveContextItem[];
   call?: (conversationId: string, operation: string, prompt: string, signal: AbortSignal) => Promise<string>;
+  /** Override late-arrival skip tolerance (defaults to 5m; set 0 to disable sleep-wake skipping). */
+  lateArrivalSkipMs?: number;
   now?: () => number;
 }
 
@@ -142,6 +149,7 @@ export class ProactivityService {
   private running = false;
   private stopped = false;
   private controller?: AbortController;
+  private lastTickAt?: number;
   private readonly stopWaiters: Array<() => void> = [];
   constructor(private readonly deps: ProactivityDeps) {}
   private ownerId(): string { return resolveAssistantOwnerId(this.deps.ownerId); }
@@ -342,12 +350,27 @@ export class ProactivityService {
   }
   private async evaluate(): Promise<void> {
     const now = this.now();
+    const lateSkipMs = this.deps.lateArrivalSkipMs ?? LATE_ARRIVAL_SKIP_MS;
+    const wokeFromSleep = lateSkipMs > 0
+      && this.lastTickAt !== undefined
+      && now - this.lastTickAt > lateSkipMs;
+    this.lastTickAt = now;
     const claimed = runSqliteWriteTransaction((db) => {
       const rows = listDueRecurringWakeups(now, db);
       for (const wakeup of rows) {
         const thread = getAttention(wakeup.thread_id);
         if (!thread || thread.status !== 'active' || wakeup.thread_revision !== thread.revision) {
           cancelWakeup(wakeup.id, db);
+          continue;
+        }
+        if (wokeFromSleep
+          && wakeup.trigger_kind === 'due'
+          && thread.authority !== 'user_explicit'
+          && thread.next_check_at !== null
+          && isScheduledTickTooLate(thread.next_check_at, now, lateSkipMs)) {
+          const nextCheck = Math.min(now + 3_600_000, thread.expires_at);
+          updateThreadNextCheck(thread.id, nextCheck, now, db);
+          markWakeupDone(wakeup.id, undefined, db);
           continue;
         }
         if (this.hasDeliveredTaskResult(thread)) {
@@ -419,6 +442,7 @@ export class ProactivityService {
         'Return JSON {decision:"silent"|"defer"|"prepare"|"contact",reason,sourceIds,text?,nextCheckAt?}. Every sourceIds entry must come from sources[].entryId or liveContext[].ref.',
         JSON.stringify({
           now,
+          currentLocalTime: formatLocalPromptTime(now, settings.timezone),
           identity: { name: profile?.name },
           history,
           thread: { subject: thread.subject, summary: thread.summary, authority: thread.authority },
@@ -476,6 +500,7 @@ export class ProactivityService {
             sourceIds: sources.map((source) => source.entryId),
             ...(liveContext.length > 0 ? { liveRefs: liveContext.map((item) => item.ref) } : {}),
             eventId: wakeup.source_event_id,
+            sourceEventId: wakeup.source_event_id,
           }),
           validUntil: Math.min(thread.expires_at, now + 86_400_000),
           createdAt: now,
@@ -539,7 +564,11 @@ export class ProactivityService {
         }
         const recentPublishedAt = getLatestPublishedOutreachAt(thread.id, db);
         if (thread.authority !== 'user_explicit' && recentPublishedAt && recentPublishedAt > now - 86_400_000) return false;
-        const sourceEventId = typeof provenance?.sourceEventId === 'string' ? provenance.sourceEventId : undefined;
+        const sourceEventId = typeof provenance?.sourceEventId === 'string'
+          ? provenance.sourceEventId
+          : typeof provenance?.eventId === 'string'
+            ? provenance.eventId
+            : undefined;
         const reserved = proactiveDeliveryGovernor.tryReserveSlot({
           ownerId: thread.owner_id,
           conversationId: row.conversation_id,

@@ -158,7 +158,7 @@ export function collectSignalReadOnlyContext(params: {
   const priors = getSqliteDatabase().prepare(`
     SELECT id, state, title, summary, updated_at
     FROM proactive_items
-    WHERE owner_id = ? AND json_extract(provenance_json, '$.coalesceKey') = ?
+    WHERE owner_id = ? AND coalesce_key = ?
     ORDER BY updated_at DESC LIMIT 3
   `).all(ownerId, signal.coalesceKey) as Array<{ id: string; state: string; title: string; summary: string; updated_at: number }>;
   for (const prior of priors) {

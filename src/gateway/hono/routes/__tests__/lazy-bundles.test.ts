@@ -242,6 +242,7 @@ describe('lazy route bundles', () => {
     for (const path of [
       '/api/proactive/inbox',
       '/api/proactive/inbox/item-1/act',
+      '/api/proactive/feedback',
     ]) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('proactive');
     }
@@ -250,6 +251,7 @@ describe('lazy route bundles', () => {
       '/api/proactive-other/inbox',
       '/api/proactive/inbox/item-1',
       '/api/proactive/inbox/item-1/act/extra',
+      '/api/proactive/feedback/extra',
       '/api/proactive/digests',
       '/api/proactive/briefings',
       '/api/proactive/signals/endpoint',

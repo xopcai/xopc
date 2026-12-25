@@ -7,3 +7,7 @@ export * from './metrics.js';
 export * from './context-probe.js';
 export * from './triage-service.js';
 export * from './attention-governor.js';
+export * from './time-guards.js';
+export * from './stream-loop-guard.js';
+export * from './delegation-boundary.js';
+export * from './feedback-settlement.js';
