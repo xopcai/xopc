@@ -19,6 +19,9 @@ on:
       build_number:
         description: Override for a same-version source fix when Apple requires a higher build number
         type: string
+      recovery_tag:
+        description: Reuse the signed candidate from this existing iOS release tag
+        type: string
       upload:
         description: Upload the signed IPA to TestFlight
         required: true
@@ -26,7 +29,7 @@ on:
         type: boolean
 
 concurrency:
-  group: mobile-native-ios-testflight-${{ github.ref }}
+  group: mobile-native-ios-testflight-${{ inputs.recovery_tag && format('refs/tags/{0}', inputs.recovery_tag) || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -40,12 +43,14 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       build_number: ${{ steps.release.outputs.build_number }}
       candidate: ${{ steps.candidate.outputs.run_id }}
+      source_sha: ${{ steps.candidate.outputs.source_sha || github.sha }}
     steps:
       - uses: actions/checkout@v6
       - name: Resolve release version
         id: release
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          RECOVERY_TAG: ${{ inputs.recovery_tag }}
           INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
           PREPARE_ONLY: ${{ inputs.prepare_only }}
         run: |
@@ -58,6 +63,9 @@ jobs:
           fi
           if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
             version="${GITHUB_REF_NAME#mobile-ios-v}"
+          elif [[ -n "$RECOVERY_TAG" ]]; then
+            [[ "$RECOVERY_TAG" =~ ^mobile-ios-v[0-9]+\.[0-9]+\.[0-9]+$ && -z "$INPUT_VERSION" && -z "$INPUT_BUILD_NUMBER" ]]
+            version="${RECOVERY_TAG#mobile-ios-v}"
           elif [[ -n "$INPUT_VERSION" ]]; then
             version="$INPUT_VERSION"
           else
@@ -67,7 +75,7 @@ jobs:
             echo "Version must use x.y.z format" >&2
             exit 1
           fi
-          if [[ "$version" != "$declared_version" ]]; then
+          if [[ -z "$RECOVERY_TAG" && "$version" != "$declared_version" ]]; then
             echo "Release version $version does not match project version $declared_version" >&2
             exit 1
           fi
@@ -82,10 +90,11 @@ jobs:
 
       - name: Resolve verified iOS release candidate
         id: candidate
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.recovery_tag != ''
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.recovery_tag || github.ref_name }}
+          RECOVER_RELEASE_TAG: ${{ inputs.recovery_tag != '' }}
           RELEASE_TAG_PREFIX: mobile-ios-v
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release-candidate.mjs
@@ -350,7 +359,7 @@ jobs:
           node-version: 26.12.1
       - uses: actions/download-artifact@v8
         with:
-          name: ${{ needs.prepare.outputs.candidate != '' && format('xopc-native-ios-{0}', github.sha) || format('xopc-native-ios-{0}-{1}', needs.prepare.outputs.version, needs.prepare.outputs.build_number) }}
+          name: ${{ needs.prepare.outputs.candidate != '' && format('xopc-native-ios-{0}', needs.prepare.outputs.source_sha) || format('xopc-native-ios-{0}-{1}', needs.prepare.outputs.version, needs.prepare.outputs.build_number) }}
           path: signed-ipa
           github-token: ${{ needs.prepare.outputs.candidate != '' && github.token || '' }}
           run-id: ${{ needs.prepare.outputs.candidate || github.run_id }}
@@ -358,9 +367,10 @@ jobs:
         working-directory: signed-ipa
         env:
           EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+          EXPECTED_SHA: ${{ needs.prepare.outputs.source_sha }}
         run: |
           sha256sum --strict --check SHA256SUMS
-          jq -e --arg sha "$GITHUB_SHA" --arg version "$EXPECTED_VERSION" \
+          jq -e --arg sha "$EXPECTED_SHA" --arg version "$EXPECTED_VERSION" \
             '.sha == $sha and .version == $version and (.buildNumber | test("^[1-9][0-9]{0,3}([.](0|[1-9][0-9]?)){1,2}$"))' identity.json
           jq -r '"iOS " + .version + " build " + .buildNumber' identity.json >> "$GITHUB_STEP_SUMMARY"
 
@@ -383,7 +393,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
-          name: ios-result-${{ github.sha }}
+          name: ios-result-${{ needs.prepare.outputs.source_sha }}
           path: signed-ipa/result.json
           overwrite: true
           if-no-files-found: error
