@@ -3,6 +3,8 @@ import {
   extractDisplayDomain,
   snapPipCorner,
 } from '../common/browserLiveCoordinate';
+import { xopcHaptic } from '../common/haptics';
+import { XOPC_MOTION_STANDARD_MS, xopcClickEffect, xopcFadeTransition, xopcSnapSpring, xopcWithMotion } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcBrowserLiveController } from '../service/browserLiveAccess';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
@@ -199,8 +201,10 @@ export struct XopcBrowserLiveHost {
       .height(MINI_CHROME_HEIGHT_VP)
       .borderRadius({ bottomLeft: 14, bottomRight: 14 })
       .backgroundColor(this.isNeedsUser() ? this.colors.attentionFill : this.colors.accent)
+      .clickEffect(xopcClickEffect())
       .onClick((): void => {
         if (this.live.conversationId) {
+          xopcHaptic('medium');
           void this.live.startTakeover(this.live.conversationId);
         }
       })
@@ -211,6 +215,7 @@ export struct XopcBrowserLiveHost {
     .position({ x: this.resolvedPipX, y: this.resolvedPipY })
     .borderRadius(14)
     .clip(true)
+    .transition(xopcFadeTransition(180, this.layout.reduceMotion))
     .priorityGesture(
       PanGesture({ fingers: 1, direction: PanDirection.All, distance: 6 })
         .onActionStart((): void => {
@@ -236,8 +241,11 @@ export struct XopcBrowserLiveHost {
             this.bottomInsetVp + 64,
             MINI_MARGIN_VP
           );
-          this.pipX = snapped.x;
-          this.pipY = snapped.y;
+          xopcHaptic('selection');
+          xopcWithMotion(this.getUIContext(), XOPC_MOTION_STANDARD_MS, xopcSnapSpring(), (): void => {
+            this.pipX = snapped.x;
+            this.pipY = snapped.y;
+          }, undefined, this.layout.reduceMotion);
         })
     )
   }

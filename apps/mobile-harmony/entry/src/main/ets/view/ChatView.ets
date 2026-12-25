@@ -4,7 +4,8 @@ import { XopcConversationShare } from './ConversationShare';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { vibrator } from '@kit.SensorServiceKit';
 import { xopcConfirmDialog, xopcHandoffDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
-import { XOPC_MOTION_EXIT_MS, XOPC_MOTION_MICRO_MS, XOPC_MOTION_STANDARD_MS, xopcFadeTransition, xopcMotionDuration, xopcSnapSpring, xopcStandardCurve, xopcWithMotion } from '../common/motionTokens';
+import { xopcHaptic } from '../common/haptics';
+import { XOPC_MOTION_EXIT_MS, XOPC_MOTION_MICRO_MS, XOPC_MOTION_STANDARD_MS, xopcClickEffect, xopcComposerSpring, xopcFadeTransition, xopcMotionDuration, xopcPopTransition, xopcSnapSpring, xopcStandardCurve, xopcWithMotion } from '../common/motionTokens';
 import { XopcTaskChatHeader } from './TaskChatHeader';
 import { XopcChatRenderKeys } from '../common/chatRenderKeys';
 import type { XopcAgentReaction } from '../model/chat';
@@ -121,7 +122,7 @@ import {
 import { MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX } from '../common/markdownLayout';
 import { browserActivityMessageId, chatPresentationRows } from '../common/chatPresentation';
 import { chatTimeSeparatorLabel } from '../common/chatTime';
-import { XOPC_DOCK_FADE_HEIGHT_VP, XopcBrandLoading, xopcDockGradient } from './MobileComponents';
+import { XOPC_DOCK_FADE_HEIGHT_VP, XopcAnimatedChatSkeleton, XopcBrandLoading, xopcDockGradient } from './MobileComponents';
 import { XopcAssistantRecord, XopcAssistantReadTarget, XopcAssistantUnreadSnapshot } from '../model/assistant';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 import { XopcAssistantChatActivity } from './AssistantChatActivity';
@@ -2236,6 +2237,7 @@ export struct XopcChatView {
 
   private toggleVoice(): void {
     if (this.chat.sending || this.voice.busy || this.voice.state !== 'idle') return;
+    xopcHaptic('selection');
     this.voice.dismissError(); this.reader.dismissError();
     this.setPanel(false); this.palette.close(); this.editor.stopEditing();
     this.focusComposerOnMount = this.showVoice; this.showVoice = !this.showVoice;
@@ -2251,6 +2253,7 @@ export struct XopcChatView {
     const context = this.getUIContext().getHostContext();
     if (!context) return;
     this.voiceHeld = true; this.voiceDestination = 'send';
+    xopcHaptic('medium');
     this.voicePointerId = point.id;
     const generation = ++this.voiceHoldGeneration;
     this.voiceStartX = point.windowX; this.voiceStartY = point.windowY;
@@ -2262,8 +2265,12 @@ export struct XopcChatView {
 
   private updateVoiceDestination(point: TouchObject): void {
     if (!this.voiceHeld) return;
-    this.voiceDestination = resolveVoiceRecordingDestination(point.windowX - this.voiceStartX,
+    const next = resolveVoiceRecordingDestination(point.windowX - this.voiceStartX,
       point.windowY - this.voiceStartY, this.voiceDestination);
+    if (next !== this.voiceDestination) {
+      this.voiceDestination = next;
+      xopcHaptic('selection');
+    }
   }
 
   private async finishVoiceHold(forceCancel: boolean = false): Promise<void> {
@@ -2275,8 +2282,10 @@ export struct XopcChatView {
     this.voiceFinishing = true;
     try {
       if (destination === 'cancel' || this.voice.state === 'preparing') {
+        xopcHaptic('warning');
         await this.voice.cancel(); return;
       }
+      xopcHaptic('light');
       if (this.voice.state === 'recording') await this.voice.stop();
       await this.deliverVoiceRecording();
     } finally { this.voiceFinishing = false; this.voiceDestination = 'send'; }
@@ -2372,12 +2381,15 @@ export struct XopcChatView {
   @Builder
   composerAddAction() {
     Button({ type: ButtonType.Circle }) {
-      SymbolGlyph(this.panelOpen ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'))
+      SymbolGlyph($r('sys.symbol.plus'))
         .fontSize(22).fontColor([this.colors.light && !this.panelOpen ? this.colors.secondary : this.colors.foreground])
+        .rotate({ angle: this.panelOpen ? 45 : 0 })
+        .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion), curve: xopcComposerSpring() })
     }.id('chat-composer-actions').width(COMPOSER_ADD_ACTION_SIZE_VP).height(COMPOSER_ADD_ACTION_SIZE_VP).padding(0)
       .backgroundColor(Color.Transparent).accessibilityText(this.panelOpen ? $r('app.string.close') : $r('app.string.add_attachment'))
+      .clickEffect(xopcClickEffect())
       .enabled(!!this.chat.selectedId && !this.pickingAttachment && !this.chat.sending && this.voice.state === 'idle' && !this.voice.busy)
-      .onClick((): void => { this.setPanel(!this.panelOpen); })
+      .onClick((): void => { xopcHaptic('selection'); this.setPanel(!this.panelOpen); })
   }
 
   @Builder
@@ -2414,8 +2426,19 @@ export struct XopcChatView {
             && this.voice.state === 'idle' && !this.voice.busy && !this.options.saving
             && (this.chat.connection === 'connected' ? !this.chat.cachedHistory && !this.options.loading && !!this.options.modelId
               : !this.editingTurnId && this.chat.canQueue(this.draft)),
-          onSend: (): void => { void this.send(); },
+          onSend: (): void => { xopcHaptic('light'); void this.send(); },
         })
+      } else if (this.chat.runId && !this.showVoice) {
+        Button({ type: ButtonType.Circle }) {
+          Column() {}.width(11).height(11).borderRadius(3).backgroundColor(this.colors.chat.onAction)
+        }.id('chat-composer-stop').width(COMPOSER_TOOL_SIZE).height(COMPOSER_TOOL_SIZE).padding(0)
+          .backgroundColor(this.colors.chat.action).opacity(this.chat.stopping ? 0.45 : 1)
+          .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+          .clickEffect(xopcClickEffect())
+          .transition(xopcPopTransition(this.layout.reduceMotion))
+          .enabled(!this.chat.stopping)
+          .accessibilityText($r('app.string.stop'))
+          .onClick((): void => { xopcHaptic('medium'); void this.chat.abort(); })
       }
     }
   }
@@ -2599,13 +2622,7 @@ export struct XopcChatView {
 
   @Builder
   skeleton() {
-    Column({ space: 16 }) {
-      ForEach([0, 1, 2, 3], (index: number) => {
-        Column() {}.width(index % 2 === 0 ? '90%' : '70%').height(64).borderRadius(this.colors.corner(12))
-          .backgroundColor(this.colors.panel)
-      }, (index: number): string => index.toString())
-    }.width('100%').padding({ top: 16 + this.overlayHeaderHeight, left: 16, right: 16, bottom: 16 })
-      .alignItems(HorizontalAlign.Start)
+    XopcAnimatedChatSkeleton({ topClearance: this.overlayHeaderHeight })
   }
 
   @Builder
@@ -3204,13 +3221,16 @@ export struct XopcChatView {
         if (this.chat.runId) {
           XopcBrandLoading({ compact: true, reduceMotion: this.layout.reduceMotion })
         } else {
-          Text('↓').fontSize(20).fontColor(this.colors.secondary)
+          SymbolGlyph($r('sys.symbol.arrow_down')).fontSize(17).fontColor([this.colors.secondary])
         }
       }.id('chat-jump-bottom').height(36).width(36).padding(0).margin({ bottom: this.bottomRegionHeight + 8 })
         .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+        .clickEffect(xopcClickEffect())
+        .transition(xopcPopTransition(this.layout.reduceMotion))
         .backgroundColor(this.colors.grouped).accessibilityText($r('app.string.chat_jump_bottom'))
         .onClick((): void => {
           if (this.jumpingToBottom) return;
+          xopcHaptic('light');
           const animate = !this.layout.reduceMotion && !this.messagesScroller.isAtEnd();
           if (!animate) {
             this.resetMessagePosition(); this.saveReadingPosition(); this.onMessageChange();

@@ -12,7 +12,15 @@ import ai.xopc.mobile.playback.MusicTrack
 import ai.xopc.mobile.gateway.TaskWelcomeInfo
 import ai.xopc.mobile.gateway.ProjectWelcomeInfo
 import ai.xopc.mobile.gateway.isBrowserTakeoverTarget
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -212,14 +220,10 @@ internal fun AssistantWelcome(viewportHeight: androidx.compose.ui.unit.Dp,
 
 @Composable
 internal fun AssistantHistorySkeleton() {
-  val skeletonAlpha = rememberSkeletonAlpha()
-  Column(modifier = Modifier.fillMaxWidth().padding(16.dp).alpha(skeletonAlpha).testTag("assistant-history-skeleton"),
-    verticalArrangement = Arrangement.spacedBy(16.dp)) {
-    repeat(4) { index ->
-      Box(modifier = Modifier.fillMaxWidth(if (index % 2 == 0) 0.9f else 0.7f)
-        .height(64.dp).background(MaterialTheme.colorScheme.surface, themedCorners(12)))
-    }
-  }
+  XopcChatTimelineSkeleton(
+    topClearance = 4.dp,
+    modifier = Modifier.padding(horizontal = 16.dp).testTag("assistant-history-skeleton"),
+  )
 }
 
 @Composable
@@ -372,6 +376,13 @@ internal fun VoiceCallOverlay(
       }
     } },
     text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      val orbView = LocalView.current
+      VoiceCallOrb(
+        speaking = voiceCall.speaking,
+        active = voiceCall.phase == "connected" && !voiceCall.requestedMute,
+        muted = voiceCall.requestedMute,
+        hasError = voiceCall.error.isNotBlank(),
+      )
       Text(when (voiceCall.phase) {
         "connecting" -> stringResource(R.string.voice_connecting)
         "recovering" -> stringResource(R.string.voice_reconnecting)
@@ -438,12 +449,14 @@ internal fun VoiceCallOverlay(
         color = MaterialTheme.colorScheme.error)
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         VoiceCallToggle(R.string.voice_mute, R.drawable.action_microphone, voiceCall.requestedMute, voiceCall.phase == "connected", "voice-mute") {
+          XopcHaptics.selection(orbView)
           voiceCall.changeMuted(!voiceCall.requestedMute)
         }
         VoiceCallToggle(R.string.voice_speaker, R.drawable.action_speaker, voiceCall.speaker, voiceCall.phase == "connected", "voice-speaker") {
+          XopcHaptics.selection(orbView)
           voiceCall.changeSpeaker(!voiceCall.speaker)
         }
-        TextButton(onClick = voiceCall::stopReply,
+        TextButton(onClick = { XopcHaptics.heavy(orbView); voiceCall.stopReply() },
           enabled = voiceCall.phase == "connected" &&
             (if (voiceCall.taskId.isNotBlank()) !voiceCall.taskCancelling else voiceCall.hasReply),
           modifier = Modifier.testTag("voice-stop-reply")) {
@@ -452,8 +465,11 @@ internal fun VoiceCallOverlay(
         }
       }
     } },
-    confirmButton = { TextButton(onClick = { voiceScope.launch { voiceCall.stop() } },
-      modifier = Modifier.testTag("voice-end")) { Text(stringResource(R.string.voice_end)) } })
+    confirmButton = {
+      val endView = LocalView.current
+      TextButton(onClick = { XopcHaptics.heavy(endView); voiceScope.launch { voiceCall.stop() } },
+        modifier = Modifier.testTag("voice-end")) { Text(stringResource(R.string.voice_end)) }
+    })
   if (voiceCall.phase != "idle" && !voiceExpanded) Popup(
     alignment = Alignment.BottomCenter,
     offset = IntOffset(voiceMiniX.roundToInt(), voiceMiniY.roundToInt() - 110),
@@ -757,5 +773,71 @@ internal fun MainBottomSurface(tag: String, expanded: Boolean,
   Column(modifier = Modifier.fillMaxWidth().padding(horizontal = ROOT_DOCK_HORIZONTAL_PADDING).testTag(tag)
     .background(if (expanded) MaterialTheme.colorScheme.surface else Color.Transparent, themedCorners(XopcDesignTokens.RadiusComposer)),
     content = content)
+}
+
+@Composable
+private fun VoiceCallOrb(
+  speaking: Boolean,
+  active: Boolean,
+  muted: Boolean,
+  hasError: Boolean,
+) {
+  val motionAllowed = rememberMotionAllowed()
+  val scheme = MaterialTheme.colorScheme
+  val tint = when {
+    hasError -> scheme.error
+    muted || !active -> scheme.onSurfaceVariant
+    else -> scheme.primary
+  }
+  val pulse = if (active && motionAllowed) {
+    val transition = rememberInfiniteTransition(label = "voice-call-orb")
+    val animated by transition.animateFloat(
+      initialValue = 0f,
+      targetValue = 1f,
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = if (speaking) 950 else 1550, easing = FastOutSlowInEasing),
+        repeatMode = RepeatMode.Reverse,
+      ),
+      label = "voice-call-orb-pulse",
+    )
+    animated
+  } else 0f
+  val outerScale = if (active && motionAllowed) 0.96f + pulse * (if (speaking) 0.20f else 0.10f) else 1f
+  val middleScale = if (active && motionAllowed) 0.98f + pulse * (if (speaking) 0.12f else 0.06f) else 1f
+  Box(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Box(
+      modifier = Modifier.size(116.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Box(
+        modifier = Modifier
+          .size(112.dp)
+          .scale(outerScale)
+          .background(tint.copy(alpha = if (speaking) 0.15f else 0.08f), CircleShape),
+      )
+      Box(
+        modifier = Modifier
+          .size(92.dp)
+          .scale(middleScale)
+          .background(tint.copy(alpha = if (speaking) 0.24f else 0.14f), CircleShape),
+      )
+      Box(
+        modifier = Modifier
+          .size(72.dp)
+          .background(scheme.primaryContainer, CircleShape),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          painter = painterResource(if (muted) R.drawable.action_microphone else R.drawable.action_waveform),
+          contentDescription = null,
+          tint = tint,
+          modifier = Modifier.size(30.dp).alpha(if (muted) 0.55f else 1f),
+        )
+      }
+    }
+  }
 }
 

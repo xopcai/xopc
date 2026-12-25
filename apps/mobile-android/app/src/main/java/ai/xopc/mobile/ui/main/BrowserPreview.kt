@@ -1020,7 +1020,7 @@ internal fun BrowserActivityCard(
             modifier = Modifier.height(32.dp).testTag("browser-activity-handback"),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
           ) {
-            Text("交给助手", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            Text(stringResource(R.string.browser_takeover_handback), style = MaterialTheme.typography.labelMedium, maxLines = 1)
           }
         }
         if (showCompactViewLink) {
@@ -2318,7 +2318,7 @@ private fun AndroidManagedBrowserPreview(
                 )
               }
               Text(
-                text = "应用已切到后台",
+                text = stringResource(R.string.browser_takeover_backgrounded),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -2437,9 +2437,11 @@ private fun AndroidManagedBrowserPreview(
   val primaryQuickFillLogin = remember(preloadedVaultLogins, isOtpFocus) {
     if (isOtpFocus) preloadedVaultLogins.firstOrNull { it.hasTotp } else preloadedVaultLogins.firstOrNull()
   }
-  val quickFillLabel = remember(vaultLease, primaryQuickFillLogin, isOtpFocus) {
+  val quickFillOtpLabel = stringResource(R.string.browser_takeover_quick_fill_otp)
+  val quickFillHintLabel = primaryQuickFillLogin?.let { stringResource(R.string.browser_takeover_quick_fill_hint, it.hint) }
+  val quickFillLabel = remember(vaultLease, primaryQuickFillLogin, isOtpFocus, quickFillOtpLabel, quickFillHintLabel) {
     if (vaultLease == null || primaryQuickFillLogin == null) return@remember null
-    if (isOtpFocus) "快捷填入 2FA 动态码" else "快捷填入 ${primaryQuickFillLogin.hint}"
+    if (isOtpFocus) quickFillOtpLabel else quickFillHintLabel
   }
 
   fun fillLoginWithBiometric(targetLogin: BrowserVaultLogin, otp: Boolean) {
@@ -2489,13 +2491,16 @@ private fun AndroidManagedBrowserPreview(
 
   val attention = LocalAttentionColors.current
   val statusColors = LocalStatusColors.current
+  val view = LocalView.current
+  val handingBack = handbackClosing || (ownControl && busy)
   val headerTitle = when {
-    ownControl -> "由你操作中"
-    pendingTakeover != null || (busy && !handbackClosing) -> "正在切换控制…"
-    ended -> "已结束"
-    privacyPaused -> "画面已自动隐藏"
-    status?.status == "needs_user" -> "需要你操作"
-    else -> "正在查看网页"
+    handingBack -> stringResource(R.string.browser_takeover_handing_back)
+    ownControl -> stringResource(R.string.browser_takeover_in_control)
+    pendingTakeover != null || (busy && !handbackClosing) -> stringResource(R.string.browser_takeover_switching)
+    ended -> stringResource(R.string.browser_takeover_ended)
+    privacyPaused -> stringResource(R.string.browser_takeover_privacy_hidden)
+    status?.status == "needs_user" -> stringResource(R.string.browser_takeover_needs_user)
+    else -> stringResource(R.string.browser_takeover_watching)
   }
   val watchStateHint = stringResource(
     when (windowState) {
@@ -2508,8 +2513,8 @@ private fun AndroidManagedBrowserPreview(
     },
   )
   val headerSubtitle = when {
-    copiedUrl -> "已复制链接"
-    ownControl -> "已开启防截屏保护"
+    copiedUrl -> stringResource(R.string.browser_takeover_url_copied)
+    ownControl -> stringResource(R.string.browser_takeover_screen_shield)
     else -> listOf(trustedUrl, watchStateHint).filter(String::isNotBlank).joinToString(" · ")
   }
   val headerDotColor = when {
@@ -2603,10 +2608,12 @@ private fun AndroidManagedBrowserPreview(
         ) {
           IconButton(
             onClick = {
+              XopcHaptics.selection(view)
               if (ownControl) releaseControl()
               onClose()
             },
-            modifier = Modifier.size(44.dp).testTag("managed-browser-close"),
+            enabled = !handingBack,
+            modifier = Modifier.size(44.dp).alpha(if (handingBack) 0.4f else 1f).testTag("managed-browser-close"),
           ) {
             ActionIcon(
               R.drawable.action_close,
@@ -2621,6 +2628,7 @@ private fun AndroidManagedBrowserPreview(
               .clickable {
                 val url = status?.url.orEmpty()
                 if (url.isNotBlank()) {
+                  XopcHaptics.click(view)
                   scope.launch {
                     runCatching { clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(ClipData.newPlainText("url", url))) }
                     copiedUrl = true
@@ -2655,16 +2663,20 @@ private fun AndroidManagedBrowserPreview(
           }
           if (ownControl) {
             Button(
-              onClick = { completeHandback() },
+              onClick = { XopcHaptics.heavy(view); completeHandback() },
               enabled = !busy,
               modifier = Modifier.height(36.dp).testTag("managed-browser-handback"),
               contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
             ) {
-              Text("交给助手", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+              Text(
+                stringResource(if (handingBack) R.string.browser_takeover_handing_back else R.string.browser_takeover_handback),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+              )
             }
           } else if (!ended && !privacyPaused) {
             Button(
-              onClick = { startTakeover() },
+              onClick = { XopcHaptics.heavy(view); startTakeover() },
               enabled = canTakeover,
               modifier = Modifier.height(36.dp).testTag("managed-browser-takeover"),
               contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
@@ -2923,9 +2935,9 @@ private fun AndroidManagedBrowserPreview(
                 ) {
                   Text(
                     text = when {
-                      otpActionActive -> "填入 2FA"
-                      preloadedVaultLogins.isNotEmpty() -> "密码本·${preloadedVaultLogins.size}"
-                      else -> "密码本"
+                      otpActionActive -> stringResource(R.string.browser_takeover_vault_otp)
+                      preloadedVaultLogins.isNotEmpty() -> stringResource(R.string.browser_takeover_vault_count, preloadedVaultLogins.size)
+                      else -> stringResource(R.string.browser_takeover_vault)
                     },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,

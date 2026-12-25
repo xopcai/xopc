@@ -134,12 +134,10 @@ struct MobileEmptyState: View {
     }
 }
 
-/// Unified pulsing list skeleton honoring `accessibilityReduceMotion`.
+/// Unified shimmering list skeleton honoring `accessibilityReduceMotion`.
 struct MobileListSkeleton: View {
     @Environment(\.mobileTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var rows: Int = 3
-    @State private var pulsing = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -163,13 +161,7 @@ struct MobileListSkeleton: View {
             }
         }
         .padding(.vertical, 12)
-        .opacity(reduceMotion ? 0.72 : (pulsing ? 0.90 : 0.45))
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: MobileMotion.skeletonDuration).repeatForever(autoreverses: true)) {
-                pulsing = true
-            }
-        }
+        .mobileShimmer()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("加载中")
     }

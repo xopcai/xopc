@@ -1,5 +1,8 @@
 import { authenticateBrowserVaultBiometric } from '../common/biometricGate';
 import { xopcMoreIcon } from '../common/designTokens';
+import { xopcHaptic } from '../common/haptics';
+import { XOPC_MOTION_STANDARD_MS, xopcClickEffect, xopcPopTransition, xopcSnapSpring, xopcWithMotion } from '../common/motionTokens';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { BrowserVaultButton } from './BrowserVaultButton';
 import { pasteboard } from '@kit.BasicServicesKit';
 import {
@@ -41,6 +44,7 @@ export struct XopcBrowserTakeoverWorkbench {
   @Param bottomInset: number = 0;
   @Event onStageAreaChange: (rect: StageRect) => void = (_rect: StageRect): void => {};
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
   @Local stageWidth: number = 0;
   @Local stageHeight: number = 0;
   @Local imeDraft: string = IME_SENTINEL;
@@ -572,7 +576,7 @@ export struct XopcBrowserTakeoverWorkbench {
         Button({ type: ButtonType.Normal }) {
           Row({ space: 4 }) {
             Rect().width(7).height(7).radius(1.5).fill(this.colors.danger)
-            Text('停止')
+            Text($r('app.string.browser_takeover_stop'))
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.colors.danger)
@@ -583,17 +587,21 @@ export struct XopcBrowserTakeoverWorkbench {
         .padding({ left: 10, right: 10 })
         .borderRadius(10)
         .backgroundColor(this.colors.dangerSoft)
+        .clickEffect(xopcClickEffect())
         .enabled(this.live.busyAction === '' && !!this.live.status?.browserSessionId)
         .onClick((): void => {
           const id = this.live.conversationId;
           const target = this.live.status;
           if (target?.browserSessionId) {
+            xopcHaptic('medium');
             void this.live.stopTask(id, target);
           }
         })
 
         Button({ type: ButtonType.Normal }) {
-          Text('交给助手')
+          Text(this.live.busyAction === 'handback'
+            ? $r('app.string.browser_takeover_handing_back')
+            : $r('app.string.browser_takeover_handback'))
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.colors.onAccent)
@@ -603,16 +611,25 @@ export struct XopcBrowserTakeoverWorkbench {
         .padding({ left: 12, right: 12 })
         .borderRadius(10)
         .backgroundColor(this.colors.accent)
+        .clickEffect(xopcClickEffect())
         .enabled(this.live.busyAction === '')
-        .onClick((): void => { void this.live.completeHandback(); })
+        .onClick((): void => {
+          xopcHaptic('medium');
+          void this.live.completeHandback();
+        })
 
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.xmark')).fontSize(13).fontColor([this.colors.secondary])
         }
         .id('browser-takeover-pause')
         .width(30).height(30).padding(0).backgroundColor(this.colors.panel)
+        .clickEffect(xopcClickEffect())
         .enabled(this.live.busyAction === '')
-        .onClick((): void => { void this.live.pauseTakeover('watch'); })
+        .opacity(this.live.busyAction !== '' ? 0.4 : 1)
+        .onClick((): void => {
+          xopcHaptic('selection');
+          void this.live.pauseTakeover('watch');
+        })
       }
       .width('100%')
       .padding({ top: this.topInset + 8, bottom: 6, left: 12, right: 12 })
@@ -996,7 +1013,7 @@ export struct XopcBrowserTakeoverWorkbench {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .constraintSize({ maxWidth: 220 })
             Button({ type: ButtonType.Normal }) {
-              Text('完成')
+              Text($r('app.string.browser_takeover_done'))
                 .fontSize(11)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.colors.accent)
@@ -1017,6 +1034,7 @@ export struct XopcBrowserTakeoverWorkbench {
           .backgroundColor(this.colors.accent)
           .opacity(0.95)
           .position({ x: 12, y: 10 })
+          .transition(xopcPopTransition(this.layout.reduceMotion))
           .alignItems(VerticalAlign.Center)
         }
 
@@ -1033,8 +1051,15 @@ export struct XopcBrowserTakeoverWorkbench {
           .borderRadius(14)
           .backgroundColor(this.colors.panel)
           .opacity(0.92)
+          .clickEffect(xopcClickEffect())
+          .transition(xopcPopTransition(this.layout.reduceMotion))
           .position({ x: Math.max(12, this.stageWidth - 68), y: 10 })
-          .onClick((): void => { this.live.resetZoom(); })
+          .onClick((): void => {
+            xopcHaptic('selection');
+            xopcWithMotion(this.getUIContext(), XOPC_MOTION_STANDARD_MS, xopcSnapSpring(), (): void => {
+              this.live.resetZoom();
+            }, undefined, this.layout.reduceMotion);
+          })
         }
 
         if (this.tapRingVisible) {
@@ -1045,6 +1070,7 @@ export struct XopcBrowserTakeoverWorkbench {
             .stroke(this.colors.accent)
             .strokeWidth(2)
             .position({ x: this.tapRingX - 15, y: this.tapRingY - 15 })
+            .transition(xopcPopTransition(this.layout.reduceMotion))
             .hitTestBehavior(HitTestMode.None)
         }
 

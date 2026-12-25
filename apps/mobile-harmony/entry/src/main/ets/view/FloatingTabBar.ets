@@ -13,12 +13,13 @@ import {
   PRIMARY_MOBILE_TABS,
   XopcMobileTab,
 } from '../common/mobileTabNavigation';
-import { XOPC_MOTION_MICRO_MS, xopcMotionDuration, xopcStandardCurve } from '../common/motionTokens';
+import { xopcHaptic } from '../common/haptics';
+import { XOPC_MOTION_MICRO_MS, xopcComposerSpring, xopcMotionDuration, xopcStandardCurve } from '../common/motionTokens';
 import { XopcSpaceSummary } from '../common/spacesModels';
 import { appThemeColors, xopcSurfaceBackgroundHex, XopcThemeColors } from '../common/themePalette';
 import { isUnreadClearableTab, UNREAD_SWIPE_ARM_DELAY_MS, XopcUnreadSwipeState } from '../common/unreadSwipeClear';
 import { XopcAssistantRecord } from '../model/assistant';
-import { layoutState } from '../service/layoutState';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { appSettings } from '../service/settings';
 import { XopcSpaceAppIcon } from './CapabilityLogo';
 import { XopcAssistantAvatar } from './AssistantAvatar';
@@ -43,6 +44,7 @@ export struct XopcFloatingTabBar {
   @Event onLongPressTab: (tab: XopcMobileTab) => void = (_tab: XopcMobileTab): void => {};
   @Event onClearUnread: (tab: XopcMobileTab) => void = (_tab: XopcMobileTab): void => {};
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
   @Local private hoveredTab: XopcMobileTab = '';
   @Local private pressedTab: XopcMobileTab = '';
   @Local private echoTab: XopcMobileTab = '';
@@ -269,6 +271,9 @@ export struct XopcFloatingTabBar {
       this.suppressNextClickTab = '';
       return;
     }
+    if (tab !== this.selectedTab) {
+      xopcHaptic('selection');
+    }
     this.onSelectTab(tab);
   }
 
@@ -375,11 +380,15 @@ export struct XopcFloatingTabBar {
         .width('100%').height('100%')
         .backgroundColor(this.colors.foreground)
         .opacity(this.hoveredTab === tab || this.pressedTab === tab ? 0.08 : 0)
-        .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS), curve: xopcStandardCurve() })
+        .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion), curve: xopcStandardCurve() })
     }
     .width('100%').constraintSize({ maxWidth: FLOATING_TAB_PILL_WIDTH_VP })
     .height(FLOATING_TAB_ITEM_HEIGHT_VP).borderRadius(FLOATING_TAB_ITEM_HEIGHT_VP / 2)
     .backgroundColor(this.selectedTab === tab ? this.colors.accentSoft : Color.Transparent)
+    .scale({ x: this.selectedTab === tab ? 1 : 0.92, y: this.selectedTab === tab ? 1 : 0.92 })
+    .animation(this.layout.reduceMotion
+      ? { duration: 0, curve: Curve.Linear }
+      : { duration: XOPC_MOTION_MICRO_MS, curve: xopcComposerSpring() })
     .clip(true).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
   }
 
@@ -518,7 +527,7 @@ export struct XopcFloatingTabBar {
     .onTouch((event: TouchEvent): void => { this.setTabPress(tab, event); })
     .accessibilitySelected(this.selectedTab === tab)
     .accessibilityText(this.pinnedSpaceLabel(spaceId))
-    .onClick((): void => { this.onSelectTab(tab); })
+    .onClick((): void => { this.handleTabClick(tab); })
     .gesture(LongPressGesture({ duration: 350 }).onAction((): void => { this.onLongPressTab(tab); }))
   }
 

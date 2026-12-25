@@ -29,6 +29,8 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
     @State private var isEditingAddress = false
     @State private var addressDraft = ""
     @State private var copiedURL = false
+    @State private var takeoverPulse = false
+    @State private var takeoverPulseTask: Task<Void, Never>?
     @State private var keyboardHeight: CGFloat = 0
     @State private var canvasHeight: CGFloat = 0
     @FocusState private var addressFieldFocused: Bool
@@ -321,6 +323,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 Button {
                     if let url = status?.url, !url.isEmpty {
                         UIPasteboard.general.string = url
+                        MobileHaptics.light()
                         copiedURL = true
                         Task {
                             try? await Task.sleep(for: .seconds(1.5))
@@ -367,13 +370,14 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
 
             if isTakeover {
                 Button {
+                    MobileHaptics.medium()
                     Task { await store.handback() }
                 } label: {
                     HStack(spacing: 5) {
                         if store.isBusy {
                             ProgressView().controlSize(.mini).tint(mobileTheme.onAction)
                         }
-                        Text("交给助手")
+                        Text(store.isBusy ? "正在交还…" : "交给助手")
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                     }
@@ -387,6 +391,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 .accessibilityIdentifier("browser-takeover-handback")
             } else if status?.isInteractive == true {
                 Button {
+                    MobileHaptics.medium()
                     Task { await store.takeover() }
                 } label: {
                     HStack(spacing: 5) {
@@ -401,13 +406,16 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                     .padding(.horizontal, 12)
                     .frame(minHeight: 32)
                     .background(mobileTheme.action, in: Capsule())
+                    .scaleEffect(takeoverPulse ? 1.08 : 1.0)
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isBusy || !store.hasControlFrame)
+                .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: takeoverPulse)
                 .accessibilityIdentifier("browser-watch-takeover")
             }
 
             Button {
+                MobileHaptics.selection()
                 if isTakeover {
                     Task { await store.release(minimizeAfter: true) }
                 } else {
@@ -421,6 +429,8 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                     .background(Color.white.opacity(0.1), in: Circle())
             }
             .buttonStyle(.plain)
+            .disabled(isTakeover && store.isBusy)
+            .opacity(isTakeover && store.isBusy ? 0.4 : 1)
             .accessibilityLabel("关闭")
             .accessibilityIdentifier("browser-watch-minimize")
         }
@@ -875,7 +885,13 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
     }
 
     private func handleTap(at location: CGPoint, containerSize: CGSize, contentSize: CGSize) {
-        guard isTakeover, let normalized = BrowserCoordinateMapper.normalizedPoint(
+        if !isTakeover {
+            if status?.isInteractive == true, store.hasControlFrame, !store.isBusy {
+                pulseTakeoverButton()
+            }
+            return
+        }
+        guard let normalized = BrowserCoordinateMapper.normalizedPoint(
             viewPoint: location,
             containerSize: containerSize,
             contentSize: contentSize,
@@ -893,6 +909,17 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
             inputMode: pointerInputMode
         ))
         showTapRipple(at: location)
+    }
+
+    private func pulseTakeoverButton() {
+        MobileHaptics.light()
+        takeoverPulseTask?.cancel()
+        takeoverPulse = true
+        takeoverPulseTask = Task {
+            try? await Task.sleep(for: .milliseconds(320))
+            guard !Task.isCancelled else { return }
+            takeoverPulse = false
+        }
     }
 
     // swiftlint:disable:next function_body_length

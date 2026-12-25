@@ -11,6 +11,8 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     private(set) var isMicrophonePermissionDenied = false
     private(set) var hasRecoverableInterruption = false
     private(set) var duration = 0.0
+    private(set) var normalizedPower: Float = 0
+    private(set) var powerSamples: [Float] = []
     private(set) var errorMessage: String?
 
     private var recorder: AVAudioRecorder?
@@ -64,12 +66,15 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
                 AVLinearPCMIsFloatKey: false
             ])
             recorder.delegate = self
+            recorder.isMeteringEnabled = true
             guard recorder.record() else { throw GatewayClientError.invalidResponse }
             self.recorder = recorder
             fileURL = url
             isRecording = true
             isPaused = false
             duration = 0
+            normalizedPower = 0
+            powerSamples = []
             errorMessage = nil
             startDurationTimer(for: recorder, maxDuration: maxDuration)
             scheduleInterruptionForUITest()
@@ -80,16 +85,25 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     }
 
     private func startDurationTimer(for recorder: AVAudioRecorder, maxDuration: TimeInterval) {
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.duration = recorder.currentTime
+                guard let self else { return }
+                self.duration = recorder.currentTime
+                recorder.updateMeters()
+                let decibels = recorder.averagePower(forChannel: 0)
+                let normalized = max(0.08, min(1.0, (decibels + 52.0) / 48.0))
+                self.normalizedPower = normalized
+                self.powerSamples.append(normalized)
+                if self.powerSamples.count > 24 {
+                    self.powerSamples.removeFirst(self.powerSamples.count - 24)
+                }
                 if recorder.currentTime >= maxDuration {
                     recorder.pause()
-                    self?.isPaused = true
-                    self?.errorMessage = maxDuration <= 120
+                    self.isPaused = true
+                    self.errorMessage = maxDuration <= 120
                         ? AppLocalization.resolve("录音最长 120 秒，请完成录制")
                         : AppLocalization.resolve("单段录音已达上限，请完成当前片段后继续录制下一段")
-                    self?.timer?.invalidate()
+                    self.timer?.invalidate()
                 }
             }
         }
@@ -157,6 +171,8 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         timer?.invalidate()
         timer = nil
         isRecording = false
+        normalizedPower = 0
+        powerSamples = []
         if hadRecorder {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }

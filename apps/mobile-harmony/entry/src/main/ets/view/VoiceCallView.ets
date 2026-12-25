@@ -1,6 +1,9 @@
 import { XopcClarificationCard } from './ClarificationCard';
 import { XopcClarificationCommand } from '../model/clarification';
+import { xopcHaptic } from '../common/haptics';
+import { xopcClickEffect, xopcFadeTransition, xopcMotionDuration } from '../common/motionTokens';
 import { appThemeColors, xopcRoundedClip, XopcThemeColors } from '../common/themePalette';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcVoiceCall } from '../service/voiceCall';
 import { userErrorMessage } from '../common/userError';
 import { XopcFloatingAudioCard, XopcFloatingAudioPosition } from './FloatingAudioCard';
@@ -17,15 +20,45 @@ interface XopcVoiceCallControl {
 @ComponentV2
 export struct XopcVoiceCallView {
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
   @Require @Param call: XopcVoiceCall;
   @Param viewportWidth: number = 0;
   @Param viewportHeight: number = 0;
   @Local miniPosition: XopcFloatingAudioPosition = new XopcFloatingAudioPosition();
   @Local now: number = Date.now();
+  @Local orbPulse: boolean = false;
   private timer: number = -1;
+  private pulseTimer: number = -1;
 
-  aboutToAppear(): void { this.timer = setInterval((): void => { this.now = Date.now(); }, 1000); }
-  aboutToDisappear(): void { clearInterval(this.timer); this.timer = -1; }
+  aboutToAppear(): void {
+    this.timer = setInterval((): void => { this.now = Date.now(); }, 1000);
+    if (!this.layout.reduceMotion) {
+      this.pulseTimer = setInterval((): void => {
+        if (this.call.expanded && this.call.phase !== 'paused' && !this.call.muted) {
+          this.orbPulse = !this.orbPulse;
+        }
+      }, 1100);
+    }
+  }
+  aboutToDisappear(): void {
+    clearInterval(this.timer); this.timer = -1;
+    clearInterval(this.pulseTimer); this.pulseTimer = -1;
+  }
+
+  private isOrbEnergetic(): boolean {
+    return this.call.phase === 'connected' && !this.call.muted
+      && (this.call.responseStage === 'speaking' || !!this.call.activity || !!this.call.responseId);
+  }
+
+  private orbOuterScale(): number {
+    if (this.layout.reduceMotion || this.call.phase === 'paused' || this.call.muted) return 1;
+    return this.orbPulse ? (this.isOrbEnergetic() ? 1.16 : 1.07) : 0.96;
+  }
+
+  private orbInnerScale(): number {
+    if (this.layout.reduceMotion || this.call.phase === 'paused' || this.call.muted) return 1;
+    return this.orbPulse ? (this.isOrbEnergetic() ? 1.10 : 1.04) : 0.98;
+  }
 
   private elapsed(): string {
     const seconds = Math.max(0, Math.floor((this.now - this.call.startedAt) / 1000));
@@ -121,7 +154,8 @@ export struct XopcVoiceCallView {
           Row() {
             Button() { SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(22).fontColor([this.colors.foreground]) }
               .width(42).height(42).padding(0).backgroundColor(this.colors.input).borderRadius(21)
-              .onClick((): void => { this.call.expanded = false; })
+              .clickEffect(xopcClickEffect())
+              .onClick((): void => { xopcHaptic('selection'); this.call.expanded = false; })
             Blank()
             Text(this.call.mode === 'assistant' ? $r('app.string.voice_call_assistant') : $r('app.string.voice_call_natural'))
               .fontSize(12).fontColor(this.colors.secondary).padding({ left: 11, right: 11, top: 6, bottom: 6 })
@@ -129,10 +163,21 @@ export struct XopcVoiceCallView {
           }.width('100%')
           Blank()
           Stack() {
-            Circle().width(160).height(160).fill(this.colors.accentSoft)
-            Circle().width(112).height(112).fill(this.colors.accent).opacity(0.13)
-            SymbolGlyph($r('sys.symbol.waveform')).fontSize(62).fontColor([this.colors.accent])
-          }.width(180).height(180)
+            Circle().width(184).height(184)
+              .fill(this.call.muted || this.call.phase === 'paused' ? this.colors.input : this.colors.accentSoft)
+              .opacity(this.isOrbEnergetic() ? 0.65 : 0.42)
+              .scale({ x: this.orbOuterScale(), y: this.orbOuterScale() })
+              .animation({ duration: xopcMotionDuration(950, this.layout.reduceMotion), curve: Curve.EaseInOut })
+            Circle().width(146).height(146)
+              .fill(this.call.muted || this.call.phase === 'paused' ? this.colors.secondary : this.colors.accent)
+              .opacity(this.isOrbEnergetic() ? 0.22 : 0.13)
+              .scale({ x: this.orbInnerScale(), y: this.orbInnerScale() })
+              .animation({ duration: xopcMotionDuration(950, this.layout.reduceMotion), curve: Curve.EaseInOut })
+            Circle().width(114).height(114).fill(this.colors.accentSoft)
+            SymbolGlyph(this.call.muted ? $r('sys.symbol.mic_slash_fill') : $r('sys.symbol.waveform'))
+              .fontSize(54)
+              .fontColor([this.call.muted || this.call.phase === 'paused' ? this.colors.secondary : this.colors.accent])
+          }.width(204).height(204)
           Text(this.call.name || $r('app.string.voice_call_title')).fontSize(25).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).margin({ top: 18 })
           Text(this.status()).fontSize(15).fontColor(this.call.phase === 'paused' && this.call.error ? this.colors.danger : this.colors.secondary).margin({ top: 8 })
           if (this.call.phase === 'connected' && this.call.muted) {
@@ -157,26 +202,32 @@ export struct XopcVoiceCallView {
           Row() {
             this.control({ label: $r('app.string.voice_call_mute'), controlId: 'voice-call-mute',
               symbol: this.call.muted ? $r('sys.symbol.mic_slash_fill') : $r('sys.symbol.mic'),
-              active: this.call.muted, available: this.call.phase === 'connected', action: (): void => { this.call.setMuted(!this.call.muted); } })
+              active: this.call.muted, available: this.call.phase === 'connected',
+              action: (): void => { xopcHaptic('selection'); this.call.setMuted(!this.call.muted); } })
             this.control({ label: $r('app.string.voice_call_speaker'), controlId: 'voice-call-speaker',
               symbol: $r('sys.symbol.speaker_wave_2'), active: this.call.speaker, available: this.call.phase === 'connected',
-              action: (): void => { this.call.setSpeaker(!this.call.speaker); } })
+              action: (): void => { xopcHaptic('selection'); this.call.setSpeaker(!this.call.speaker); } })
             if (this.call.phase === 'paused') {
               this.control({ label: $r('app.string.voice_call_retry'), controlId: 'voice-call-retry',
-                symbol: $r('sys.symbol.arrow_clockwise'), active: false, available: true, action: (): void => { this.call.resume(); } })
+                symbol: $r('sys.symbol.arrow_clockwise'), active: false, available: true,
+                action: (): void => { xopcHaptic('light'); this.call.resume(); } })
             }
             Column({ space: 7 }) {
               Button({ type: ButtonType.Circle }) { SymbolGlyph($r('sys.symbol.xmark')).fontSize(24).fontColor([Color.White]) }
-                .width(54).height(54).padding(0).backgroundColor(this.colors.danger).onClick((): void => { this.call.end(); })
+                .width(54).height(54).padding(0).backgroundColor(this.colors.danger)
+                .clickEffect(xopcClickEffect())
+                .onClick((): void => { xopcHaptic('medium'); this.call.end(); })
               Text($r('app.string.voice_call_end')).fontSize(12).fontColor(this.colors.secondary)
             }.width(78)
           }.width('100%').justifyContent(FlexAlign.Center).padding({ bottom: 26 })
         }.width('100%').height('100%').padding({ top: 16, left: 16, right: 16 }).backgroundColor(this.colors.surface)
+          .transition(xopcFadeTransition(180, this.layout.reduceMotion))
           .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM]).zIndex(60)
       } else {
         XopcFloatingAudioCard({ cardId: 'voice-call-mini', viewportWidth: this.viewportWidth,
           viewportHeight: this.viewportHeight, topClearance: 58, bottomClearance: 52, dragPosition: this.miniPosition,
           content: () => { this.miniControls(); } })
+          .transition(xopcFadeTransition(180, this.layout.reduceMotion))
           .zIndex(60)
       }
     }

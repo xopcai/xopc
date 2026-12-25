@@ -230,13 +230,33 @@ enum MobileDockLayout {
     }
 }
 
+private struct MobileDockSurfaceModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let theme: MobileTheme
+    let elevated: Bool
+
+    func body(content: Content) -> some View {
+        let shape = MobileDockLayout.controlShape(theme)
+        content.background {
+            if reduceTransparency {
+                shape
+                    .fill(theme.panel)
+                    .shadow(color: .black.opacity(elevated ? 0.09 : 0), radius: 6, y: 2)
+            } else {
+                shape
+                    .fill(.ultraThinMaterial)
+                    .overlay {
+                        shape.fill(theme.panel.opacity(0.82))
+                    }
+                    .shadow(color: .black.opacity(elevated ? 0.09 : 0), radius: 6, y: 2)
+            }
+        }
+    }
+}
+
 extension View {
     func mobileDockControlSurface(_ theme: MobileTheme, elevated: Bool = true) -> some View {
-        background {
-            MobileDockLayout.controlShape(theme)
-                .fill(theme.panel)
-                .shadow(color: .black.opacity(elevated ? 0.09 : 0), radius: 6, y: 2)
-        }
+        modifier(MobileDockSurfaceModifier(theme: theme, elevated: elevated))
     }
 
     func mobileDockBackdrop(_ canvas: Color, extendsToBottomSafeArea: Bool = true) -> some View {

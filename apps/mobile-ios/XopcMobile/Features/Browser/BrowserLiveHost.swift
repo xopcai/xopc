@@ -32,9 +32,10 @@ struct BrowserLiveHost: View {
                             .transition(.opacity)
                         } else {
                             miniPiPCard(containerSize: size, safeInsets: safeInsets)
-                                .transition(.scale(scale: 0.92).combined(with: .opacity))
+                                .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
                         }
                     }
+                    .animation(MobileMotion.spring(reduceMotion: reduceMotion), value: store.isFullScreen)
                     .frame(width: size.width, height: size.height)
                 }
                 .privacySensitive()
@@ -178,12 +179,14 @@ struct BrowserLiveHost: View {
 
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(needsUser ? mobileTheme.onAttention : mobileTheme.action)
-                        .frame(width: 7, height: 7)
+                    BrowserLiveStatusDot(
+                        color: needsUser ? mobileTheme.onAttention : mobileTheme.action,
+                        pulsing: needsUser && !reduceMotion
+                    )
                     Spacer(minLength: 4)
                     Button {
-                        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                        MobileHaptics.light()
+                        MobileMotion.performSpring(MobileMotion.spring(reduceMotion: reduceMotion)) {
                             store.expandToFullWatch()
                         }
                     } label: {
@@ -216,6 +219,7 @@ struct BrowserLiveHost: View {
 
                 if canTakeover {
                     Button {
+                        MobileHaptics.medium()
                         Task { await store.takeover() }
                     } label: {
                         Text("我来操作")
@@ -256,18 +260,37 @@ struct BrowserLiveHost: View {
                         containerSize: containerSize,
                         safeInsets: safeInsets
                     )
-                    MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                    MobileHaptics.selection()
+                    MobileMotion.performSpring(MobileMotion.pipSnapSpring(reduceMotion: reduceMotion)) {
                         corner = snapped
                         dragTranslation = .zero
                     }
                 }
         )
         .onTapGesture {
-            MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+            MobileHaptics.light()
+            MobileMotion.performSpring(MobileMotion.spring(reduceMotion: reduceMotion)) {
                 store.expandToFullWatch()
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser-live-pip")
+    }
+}
+
+private struct BrowserLiveStatusDot: View {
+    let color: Color
+    let pulsing: Bool
+
+    var body: some View {
+        TimelineView(.animation(paused: !pulsing)) { timeline in
+            let angle = (timeline.date.timeIntervalSinceReferenceDate / 1.1) * (.pi * 2)
+            let wave = pulsing ? CGFloat((sin(angle) + 1) * 0.5) : 0
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+                .scaleEffect(pulsing ? (1.0 + wave * 0.42) : 1.0)
+                .opacity(pulsing ? (0.58 + wave * 0.42) : 1.0)
+        }
     }
 }

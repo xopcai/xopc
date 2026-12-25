@@ -12,6 +12,7 @@ export const XOPC_MOTION_SKELETON_MS: number = 1200;
 let cachedStandardCurve: ICurve | undefined = undefined;
 let cachedEmphasisSpring: ICurve | undefined = undefined;
 let cachedSnapSpring: ICurve | undefined = undefined;
+let cachedComposerSpring: ICurve | undefined = undefined;
 
 export function xopcStandardCurve(): ICurve {
   if (!cachedStandardCurve) {
@@ -33,6 +34,14 @@ export function xopcSnapSpring(): ICurve {
     cachedSnapSpring = curves.interpolatingSpring(0, 1, 520, 44);
   }
   return cachedSnapSpring;
+}
+
+/** Snappy spring aligned with iOS/Android composer expansion and button morphs. */
+export function xopcComposerSpring(): ICurve {
+  if (!cachedComposerSpring) {
+    cachedComposerSpring = curves.interpolatingSpring(0, 1, 438.65, 34);
+  }
+  return cachedComposerSpring;
 }
 
 export function xopcMotionDuration(durationMs: number, reduceMotion: boolean = layoutState.reduceMotion): number {
@@ -73,6 +82,14 @@ export function xopcFadeTransition(durationMs: number = XOPC_MOTION_MICRO_MS,
     duration: xopcMotionDuration(durationMs, reduceMotion),
     curve: Curve.EaseOut,
   });
+}
+
+export function xopcPopTransition(reduceMotion: boolean = layoutState.reduceMotion): TransitionEffect {
+  if (reduceMotion) {
+    return TransitionEffect.OPACITY.animation({ duration: 0 });
+  }
+  return TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.8, y: 0.8 }))
+    .animation({ duration: XOPC_MOTION_MICRO_MS, curve: xopcStandardCurve() });
 }
 
 export function xopcClickEffect(): ClickEffect {

@@ -1280,6 +1280,12 @@
     {"name":"chat_reply_dismiss","value":"取消引用"},
     {"name":"chat_reply_unavailable","value":"原消息不可用"},
     {"name":"chat_reply_jump","value":"跳转到原消息"},
-    {"name":"chat_reply_not_loaded","value":"原消息尚未加载"}
+    {"name":"chat_reply_not_loaded","value":"原消息尚未加载"},
+    {"name":"browser_takeover_handback","value":"交给助手"},
+    {"name":"browser_takeover_handing_back","value":"正在交还…"},
+    {"name":"browser_takeover_stop","value":"停止"},
+    {"name":"browser_takeover_view","value":"查看"},
+    {"name":"browser_takeover_continue","value":"继续"},
+    {"name":"browser_takeover_done","value":"完成"}
   ]
 }

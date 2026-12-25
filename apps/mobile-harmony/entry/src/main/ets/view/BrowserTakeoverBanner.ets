@@ -4,7 +4,10 @@ import {
   BrowserLiveStatus,
   extractDisplayDomain,
 } from '../common/browserLiveCoordinate';
+import { xopcHaptic } from '../common/haptics';
+import { xopcClickEffect, xopcRevealTransition } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 
 function browserCardHeading(status: BrowserLiveStatus): string {
   const site = extractDisplayDomain(status.url);
@@ -227,7 +230,7 @@ export struct XopcChatBrowserActivityCard {
           .height(8)
           .radius(1.5)
           .fill(this.colors.danger)
-        Text('停止')
+        Text($r('app.string.browser_takeover_stop'))
           .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.colors.danger)
@@ -315,7 +318,7 @@ export struct XopcChatBrowserActivityCard {
 
           if (this.isHuman()) {
             Button({ type: ButtonType.Normal }) {
-              Text('交给助手')
+              Text($r('app.string.browser_takeover_handback'))
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.colors.onAccent)
@@ -551,6 +554,7 @@ export struct XopcFloatingBrowserBar {
   @Event onStopTask: () => void = (): void => {};
   @Event onVaultSignIn?: () => void = undefined;
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
 
   private isPrivacyPaused(): boolean {
     return Boolean(this.status.privacyPaused && !this.status.ownControl);
@@ -627,7 +631,7 @@ export struct XopcFloatingBrowserBar {
 
       if (this.isHuman()) {
         Button({ type: ButtonType.Normal }) {
-          Text('交给助手')
+          Text($r('app.string.browser_takeover_handback'))
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.colors.onAccent)
@@ -636,11 +640,12 @@ export struct XopcFloatingBrowserBar {
         .padding({ left: 10, right: 10 })
         .borderRadius(8)
         .backgroundColor(this.colors.accent)
+        .clickEffect(xopcClickEffect())
         .enabled(!this.busy)
-        .onClick((): void => { this.onHandback(); })
+        .onClick((): void => { xopcHaptic('medium'); this.onHandback(); })
       } else if (this.needsSourceDevice()) {
         Button({ type: ButtonType.Normal }) {
-          Text('继续')
+          Text($r('app.string.browser_takeover_continue'))
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.colors.onAccent)
@@ -649,11 +654,12 @@ export struct XopcFloatingBrowserBar {
         .padding({ left: 10, right: 10 })
         .borderRadius(8)
         .backgroundColor(this.colors.accent)
+        .clickEffect(xopcClickEffect())
         .enabled(!this.busy)
-        .onClick((): void => { this.onHandback(); })
+        .onClick((): void => { xopcHaptic('light'); this.onHandback(); })
       } else if (this.canOpen() && !this.status.approvalPending) {
         Button({ type: ButtonType.Normal }) {
-          Text(this.isWaiting() ? browserNeedsUserPrimaryLabel(this.status) : '查看')
+          Text(this.isWaiting() ? $r('app.string.browser_takeover_action') : $r('app.string.browser_takeover_view'))
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.isWaiting() ? this.colors.onAccent : this.colors.foreground)
@@ -662,8 +668,10 @@ export struct XopcFloatingBrowserBar {
         .padding({ left: 10, right: 10 })
         .borderRadius(8)
         .backgroundColor(this.isWaiting() ? this.colors.accent : this.colors.input)
+        .clickEffect(xopcClickEffect())
         .enabled(!this.busy)
         .onClick((): void => {
+          xopcHaptic(this.isWaiting() ? 'medium' : 'light');
           if (this.isWaiting()) this.onTakeover();
           else this.onOpen();
         })
@@ -673,7 +681,7 @@ export struct XopcFloatingBrowserBar {
         Button({ type: ButtonType.Normal }) {
           Row({ space: 4 }) {
             Rect().width(7).height(7).radius(1.5).fill(this.colors.danger)
-            Text('停止')
+            Text($r('app.string.browser_takeover_stop'))
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.colors.danger)
@@ -683,8 +691,9 @@ export struct XopcFloatingBrowserBar {
         .padding({ left: 9, right: 9 })
         .borderRadius(8)
         .backgroundColor(this.colors.dangerSoft)
+        .clickEffect(xopcClickEffect())
         .enabled(!this.busy)
-        .onClick((): void => { this.onStopTask(); })
+        .onClick((): void => { xopcHaptic('medium'); this.onStopTask(); })
       }
     }
     .id('chat-floating-browser-bar')
@@ -692,6 +701,7 @@ export struct XopcFloatingBrowserBar {
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
     .borderRadius(this.colors.corner(16))
     .backgroundColor(this.isWaiting() || this.status.approvalPending ? this.colors.attentionFill : this.colors.panel)
+    .transition(xopcRevealTransition(TransitionEdge.TOP, this.layout.reduceMotion))
     .alignItems(VerticalAlign.Center)
   }
 }
