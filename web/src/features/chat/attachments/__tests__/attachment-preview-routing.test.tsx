@@ -90,16 +90,18 @@ describe('file preview entry points', () => {
     });
   });
 
-  it('opens the complete generated image gallery from the overflow tile, including workspace images', () => {
+  it('opens the complete generated image gallery from the image stack, including workspace images', () => {
     const images: MessageAttachment[] = Array.from({ length: 25 }, (_, index) => ({
       ...file, id: `image-${index}`, name: `image-${index}.png`, type: 'image', mimeType: 'image/png',
     }));
     act(() => root.render(<AttachmentRenderer attachments={images} conversationId="session-images" />));
-    const tiles = container.querySelectorAll<HTMLButtonElement>('button');
-    expect(tiles).toHaveLength(9);
-    act(() => tiles[8].click());
+    expect(container.querySelector('[data-image-stack]')?.getAttribute('data-image-stack-count')).toBe('25');
+    const nextButton = container.querySelector<HTMLButtonElement>('button[aria-label="Next image"]')!;
+    act(() => nextButton.click());
+    const activeCardButton = container.querySelector<HTMLButtonElement>('[data-image-stack-active-card="true"] button')!;
+    act(() => activeCardButton.click());
     expect(useWorkspacePreviewStore.getState().path).toBeNull();
-    expect(container.querySelector('dialog')?.dataset).toMatchObject({ imageCount: '25', activeImage: 'image-8' });
+    expect(container.querySelector('dialog')?.dataset).toMatchObject({ imageCount: '25', activeImage: 'image-1' });
   });
 
   it.each([

@@ -34,7 +34,8 @@ import { ChatCodeBlock } from './chat-code-block';
 import { ChatChartBlock } from './chat-chart-block';
 import { parseGatewayChatImageSource } from './chat-media-image';
 import { isChartFenceClosed } from './chart-fence';
-import { rehypeChatFileMentions, rehypeChatFragments, rehypeChatLinks, remarkChatContent } from './chat-markdown-plugins';
+import { rehypeChatFileMentions, rehypeChatFragments, rehypeChatImageGroups, rehypeChatLinks, remarkChatContent } from './chat-markdown-plugins';
+import { ChatMarkdownImageStack } from './chat-markdown-image-stack';
 import { ChatTable, ChatTableCell, ChatTableCode } from './chat-table';
 import { createRevealPlugin, REVEAL_DURATION_MS, RevealBudgetContext, RevealLedgerContext, RevealSpan, type RevealLedger } from './chat-text-reveal';
 
@@ -167,6 +168,16 @@ function MathSpan(props: ComponentProps<'span'> & { node?: Element }) {
   return (props.node?.properties.dataXopcMath ?? props.node?.properties['data-xopc-math']) ? <MathElement {...props} /> : <RevealSpan {...props} />;
 }
 function MathDiv(props: ComponentProps<'div'> & { node?: Element }) {
+  const environment = useContext(EnvironmentContext);
+  if (props.node && (props.node.properties.dataChatImageStack ?? props.node.properties['data-chat-image-stack'])) {
+    return (
+      <ChatMarkdownImageStack
+        node={props.node}
+        loadImage={environment?.loadImage}
+        loadMediaImage={environment?.loadMediaImage}
+      />
+    );
+  }
   return (props.node?.properties.dataXopcMath ?? props.node?.properties['data-xopc-math']) ? <MathElement {...props} display /> : <div {...Object.fromEntries(Object.entries(props).filter(([key]) => key !== 'node'))} />;
 }
 
@@ -194,8 +205,8 @@ const components: Components = {
 const schema = { ...defaultSchema, attributes: { ...defaultSchema.attributes,
   code: [...(defaultSchema.attributes?.code ?? []), ['className', /^language-/, 'math-inline', 'math-display'], 'data-xopc-math-source'],
 } };
-const baseRehype = [rehypeChatLinks, [rehypeSanitize, schema]] as NonNullable<BlockProps['rehypePlugins']>;
-const baseRehypeWithWorkspace = [...baseRehype, rehypeChatFileMentions] as NonNullable<BlockProps['rehypePlugins']>;
+const baseRehype = [rehypeChatLinks, [rehypeSanitize, schema], rehypeChatImageGroups] as NonNullable<BlockProps['rehypePlugins']>;
+const baseRehypeWithWorkspace = [rehypeChatLinks, [rehypeSanitize, schema], rehypeChatFileMentions, rehypeChatImageGroups] as NonNullable<BlockProps['rehypePlugins']>;
 const REMARK_PLUGINS_DEFAULT = [...Object.values(defaultRemarkPlugins), [remarkChatContent, { breaks: false }]] as NonNullable<BlockProps['remarkPlugins']>;
 const REMARK_PLUGINS_BREAKS = [...Object.values(defaultRemarkPlugins), [remarkChatContent, { breaks: true }]] as NonNullable<BlockProps['remarkPlugins']>;
 const STATIC_PLUGINS_PLAIN = {};

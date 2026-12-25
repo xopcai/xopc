@@ -716,6 +716,7 @@
     <string name="message_fewer_attachments">Show fewer attachments</string>
     <string name="message_previous_image">Previous</string>
     <string name="message_next_image">Next</string>
+    <string name="message_image_stack_count">%1$d images</string>
     <string name="message_audio_play">Play</string>
     <string name="message_audio_pause">Pause</string>
     <string name="message_preview_unavailable">This attachment could not be loaded.</string>

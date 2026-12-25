@@ -1,15 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import {
   CHAT_IMAGE_COLLAGE_GAP_VP,
+  CHAT_IMAGE_STACK_ASPECT_RATIO,
   CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP,
   boundedImageOffset,
   chatCollageOverflowCount,
   chatImageGridColumns,
   chatImageGridHeight,
+  chatImageStackLayer,
   computeChatCollagePlan,
+  computeChatImageStackCardSize,
   computeSingleChatImageSize,
   imageZoomOffset,
+  visibleChatImageStackIndices,
+  wrapChatImageStackIndex,
 } from '../entry/src/main/ets/common/chatImageViewport.ets';
+import { markdownBlocks } from '../entry/src/main/ets/common/markdown.ets';
+import {
+  isMarkdownGroupedSecondaryImage,
+  markdownImageGroupAt,
+  markdownReadingBlocks,
+} from '../entry/src/main/ets/common/markdownLayout.ets';
 
 describe('image preview focal point', () => {
   it('keeps an off-center image point under the fingers through repeated pinches', () => {
@@ -79,5 +90,39 @@ describe('Telegram-style chat photo sizing and collage layout', () => {
     }
     expect(chatCollageOverflowCount(9)).toBe(0);
     expect(chatCollageOverflowCount(12)).toBe(3);
+  });
+});
+
+describe('circular stacked photo deck and Markdown image grouping', () => {
+  it('wraps circularly and limits visible stack layers to three', () => {
+    expect(wrapChatImageStackIndex(-1, 4)).toBe(3);
+    expect(wrapChatImageStackIndex(4, 4)).toBe(0);
+    expect(visibleChatImageStackIndices(0, 2)).toEqual([0, 1]);
+    expect(visibleChatImageStackIndices(3, 4)).toEqual([3, 0, 1]);
+    expect(visibleChatImageStackIndices(0, 10)).toHaveLength(3);
+
+    const top = chatImageStackLayer(0, false);
+    const second = chatImageStackLayer(1, false);
+    const third = chatImageStackLayer(2, false);
+    expect(top.rotate).toBe(0);
+    expect(top.zIndex).toBeGreaterThan(second.zIndex);
+    expect(second.rotate).toBeGreaterThan(0);
+    expect(third.rotate).toBeGreaterThan(second.rotate);
+
+    const standard = computeChatImageStackCardSize(320, false);
+    const compact = computeChatImageStackCardSize(264, true);
+    expect(standard.width).toBeGreaterThan(compact.width);
+    expect(standard.width / standard.height).toBeCloseTo(CHAT_IMAGE_STACK_ASPECT_RATIO, 2);
+  });
+
+  it('groups consecutive Markdown image blocks while keeping single images standalone', () => {
+    const blocks = markdownReadingBlocks(
+      markdownBlocks('![A](https://example.com/a.png)\n\n![B](https://example.com/b.png)\n\nMiddle\n\n![C](https://example.com/c.png)'),
+    );
+    expect(markdownImageGroupAt(blocks, 0)).toHaveLength(2);
+    expect(isMarkdownGroupedSecondaryImage(blocks, 0)).toBe(false);
+    expect(isMarkdownGroupedSecondaryImage(blocks, 1)).toBe(true);
+    expect(markdownImageGroupAt(blocks, 1)).toEqual([]);
+    expect(markdownImageGroupAt(blocks, 3)).toHaveLength(1);
   });
 });

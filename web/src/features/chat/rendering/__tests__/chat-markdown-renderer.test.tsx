@@ -278,13 +278,48 @@ describe('React chat Markdown', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('marks only image paragraphs as media and keeps small images at their natural size', async () => {
-    render('![Cat](https://example.com/cat.jpg)\n![Dog](https://example.com/dog.jpg)\n\nDescription ![icon](https://example.com/icon.png)');
+  it('marks only image paragraphs as media and keeps single small images at their natural size', async () => {
+    render('![Cat](https://example.com/cat.jpg)\n\nDescription ![icon](https://example.com/icon.png)');
     expect(container.querySelectorAll('p[data-chat-media]')).toHaveLength(1);
     const image = container.querySelector<HTMLImageElement>('img')!;
     Object.defineProperties(image, { naturalWidth: { value: 64 }, naturalHeight: { value: 48 } });
     await act(async () => image.dispatchEvent(new Event('load')));
     expect(image.closest<HTMLElement>('.chat-image-thumbnail')?.style.width).toBe('64px');
+  });
+
+  it('groups consecutive Markdown images into a circular image stack and opens a gallery lightbox', async () => {
+    render('![Cat](https://example.com/cat.jpg)\n\n![Dog](https://example.com/dog.jpg)\n\nDescription ![icon](https://example.com/icon.png)');
+    const stack = container.querySelector<HTMLElement>('[data-image-stack]');
+    expect(stack).not.toBeNull();
+    expect(stack?.dataset.imageStackCount).toBe('2');
+    expect(stack?.dataset.imageStackActive).toBe('0');
+    expect(container.querySelectorAll('p[data-chat-media]')).toHaveLength(0);
+
+    // Inline image mixed with text stays a regular thumbnail.
+    const inlineImg = Array.from(container.querySelectorAll<HTMLImageElement>('img'))
+      .find((img) => img.getAttribute('src') === 'https://example.com/icon.png');
+    expect(inlineImg?.closest('.chat-image-thumbnail')).not.toBeNull();
+
+    // Circular wrap-around navigation in the stack: 0 -> 1 -> 0, and 0 -> 1 backwards.
+    const nextBtn = stack!.querySelector<HTMLButtonElement>('button[aria-label="Next image"]')!;
+    const prevBtn = stack!.querySelector<HTMLButtonElement>('button[aria-label="Previous image"]')!;
+    await act(async () => nextBtn.click());
+    expect(stack?.dataset.imageStackActive).toBe('1');
+    await act(async () => nextBtn.click());
+    expect(stack?.dataset.imageStackActive).toBe('0');
+    await act(async () => prevBtn.click());
+    expect(stack?.dataset.imageStackActive).toBe('1');
+
+    // Clicking the active card opens the lightbox at the active image with gallery navigation.
+    const activeCardBtn = stack!.querySelector<HTMLButtonElement>('[data-image-stack-active-card="true"] button')!;
+    await act(async () => activeCardBtn.click());
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector('img')?.getAttribute('src')).toBe('https://example.com/dog.jpg');
+    expect(dialog.textContent).toContain('2 / 2');
+    const lightboxNext = dialog.querySelector<HTMLButtonElement>('button[aria-label="Next image"]')!;
+    await act(async () => lightboxNext.click());
+    expect(dialog.querySelector('img')?.getAttribute('src')).toBe('https://example.com/cat.jpg');
+    expect(dialog.textContent).toContain('1 / 2');
   });
 
   it('keeps complete paragraphs and the renderer mounted through tail growth and completion', () => {
@@ -488,10 +523,14 @@ describe('React chat Markdown', () => {
     /></MemoryRouter>));
 
     expect(loadWorkspace).not.toHaveBeenCalled();
-    expect(loadMedia).toHaveBeenCalledTimes(4);
+    // Consecutive images render as a 3-layer visible stack; the 4th loads when flipped into view.
+    expect(loadMedia).toHaveBeenCalledTimes(3);
     expect(loadMedia).toHaveBeenNthCalledWith(1, `media://outbound/image-${jobId}-0.png`);
     expect(loadMedia).toHaveBeenNthCalledWith(2, 'xopc-file:doc-1');
     expect(loadMedia).toHaveBeenNthCalledWith(3, `/api/image-generation/sessions/chat-1/jobs/${jobId}/images/0`);
+    const nextBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Next image"]')!;
+    await act(async () => nextBtn.click());
+    expect(loadMedia).toHaveBeenCalledTimes(4);
     expect(loadMedia).toHaveBeenNthCalledWith(4, '/api/media/read?uri=media://outbound/photo.png&conversationId=chat-1');
     const imgs = Array.from(container.querySelectorAll<HTMLImageElement>('img'));
     expect(imgs.map((img) => img.getAttribute('src'))).toEqual(urls);
