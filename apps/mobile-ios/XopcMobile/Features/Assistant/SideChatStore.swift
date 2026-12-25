@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Foundation
 import Observation
 
@@ -15,14 +16,16 @@ final class SideChatStore {
     var isCreating = false
     var clockOffset: TimeInterval = 0
 
-    var rowsByID: [String: [SideChatMessageRow]] = [:]
-    var liveTextByID: [String: String] = [:]
+    var rowsByID: [String: [TimelineMessage]] = [:]
+    var runProgressByID: [String: AssistantRunProgress] = [:]
     var draftsByID: [String: SideChatDraft] = [:]
     var endedByID: [String: SideChatEndedReason] = [:]
     var promotedConversationByID: [String: String] = [:]
     var unreadIDs: Set<String> = []
     var sendingIDs: Set<String> = []
     var stoppingIDs: Set<String> = []
+    var clarifySubmittingIDs: Set<String> = []
+    var clarifyErrorByID: [String: String] = [:]
     var errorByID: [String: String] = [:]
 
     @MainActor
@@ -48,14 +51,16 @@ final class SideChatStore {
         }
     }
 
-    private var gatewayScope = ""
-    private var runTasks: [String: Task<Void, Never>] = [:]
-    private var runTaskRunIDs: [String: String] = [:]
-    private var sendInFlightByID: [String: Int] = [:]
-    private var sendSlotByID: [String: SideChatSendSlot] = [:]
-    private var heartbeatTask: Task<Void, Never>?
-    private var pendingCreateAfterQuota: (parentID: String, selections: [SideChatSelection])?
-    private var isSyncing = false
+    @ObservationIgnored var streamBuffersByID: [String: ChatStreamBuffer] = [:]
+    @ObservationIgnored var streamCommitsByID: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var gatewayScope = ""
+    @ObservationIgnored private var runTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var runTaskRunIDs: [String: String] = [:]
+    @ObservationIgnored private var sendInFlightByID: [String: Int] = [:]
+    @ObservationIgnored private var sendSlotByID: [String: SideChatSendSlot] = [:]
+    @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingCreateAfterQuota: (parentID: String, selections: [SideChatSelection])?
+    @ObservationIgnored private var isSyncing = false
 
     func reset() {
         heartbeatTask?.cancel()
@@ -65,6 +70,11 @@ final class SideChatStore {
         }
         runTasks.removeAll()
         runTaskRunIDs.removeAll()
+        for task in streamCommitsByID.values {
+            task.cancel()
+        }
+        streamCommitsByID.removeAll()
+        streamBuffersByID.removeAll()
         for slot in sendSlotByID.values {
             slot.finish()
         }
@@ -77,13 +87,15 @@ final class SideChatStore {
         quotaError = nil
         isCreating = false
         rowsByID.removeAll()
-        liveTextByID.removeAll()
+        runProgressByID.removeAll()
         draftsByID.removeAll()
         endedByID.removeAll()
         promotedConversationByID.removeAll()
         unreadIDs.removeAll()
         sendingIDs.removeAll()
         stoppingIDs.removeAll()
+        clarifySubmittingIDs.removeAll()
+        clarifyErrorByID.removeAll()
         errorByID.removeAll()
         pendingCreateAfterQuota = nil
     }
@@ -117,20 +129,38 @@ final class SideChatStore {
         items.first { $0.id == id }
     }
 
-    func rows(for id: String) -> [SideChatMessageRow] {
-        var list = rowsByID[id] ?? []
-        if let live = liveTextByID[id], !live.isEmpty {
-            list.append(SideChatMessageRow(id: "live:\(id)", role: "assistant", text: live, isStreaming: true, timestamp: .now))
+    func rows(for id: String) -> [TimelineMessage] {
+        rowsByID[id] ?? []
+    }
+
+    func runProgress(for id: String) -> AssistantRunProgress {
+        runProgressByID[id] ?? AssistantRunProgress()
+    }
+
+    func streamBuffer(for id: String) -> ChatStreamBuffer {
+        if let existing = streamBuffersByID[id] {
+            return existing
         }
-        return list
+        let created = ChatStreamBuffer()
+        streamBuffersByID[id] = created
+        return created
+    }
+
+    func flushStream(for id: String) {
+        streamCommitsByID.removeValue(forKey: id)?.cancel()
+        guard let buffer = streamBuffersByID[id], buffer.hasPending else { return }
+        var current = rowsByID[id] ?? []
+        buffer.drain(into: &current)
+        rowsByID[id] = current
     }
 
     func isEmpty(_ id: String) -> Bool {
         let hasRows = !(rowsByID[id]?.isEmpty ?? true)
-        let hasLive = !(liveTextByID[id]?.isEmpty ?? true)
-        let hasDraft = !(draftsByID[id]?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let draft = draftsByID[id]
+        let hasDraft = !(draft?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(draft?.attachments.isEmpty ?? true)
         let activeItem = item(for: id)
-        return !hasRows && !hasLive && !hasDraft && (activeItem?.messageCount ?? 0) == 0 && activeItem?.isRunning != true
+        return !hasRows && !hasDraft && (activeItem?.messageCount ?? 0) == 0 && activeItem?.isRunning != true
     }
 
     func open(_ id: String, using configuration: GatewayConfiguration) {
@@ -207,6 +237,7 @@ final class SideChatStore {
             let created = try await client.createSideChat(parentConversationID: parentConversationID, selections: selections)
             upsert(created)
             rowsByID[created.id] = []
+            runProgressByID.removeValue(forKey: created.id)
             open(created.id, using: configuration)
             syncHeartbeat(using: configuration)
         } catch SideChatClientError.limitReached {
@@ -249,7 +280,9 @@ extension SideChatStore {
         runTasks[id]?.cancel()
         runTasks.removeValue(forKey: id)
         runTaskRunIDs.removeValue(forKey: id)
-        liveTextByID.removeValue(forKey: id)
+        streamCommitsByID.removeValue(forKey: id)?.cancel()
+        streamBuffersByID.removeValue(forKey: id)
+        runProgressByID.removeValue(forKey: id)
         if let rows = rowsByID[id], rows.count > SideChatPresentation.maxReadingMessages {
             rowsByID[id] = Array(rows.suffix(SideChatPresentation.maxReadingMessages))
         }
@@ -273,16 +306,20 @@ extension SideChatStore {
         runTasks[id]?.cancel()
         runTasks.removeValue(forKey: id)
         runTaskRunIDs.removeValue(forKey: id)
+        streamCommitsByID.removeValue(forKey: id)?.cancel()
+        streamBuffersByID.removeValue(forKey: id)
         sendInFlightByID.removeValue(forKey: id)
         sendSlotByID.removeValue(forKey: id)?.finish()
         rowsByID.removeValue(forKey: id)
-        liveTextByID.removeValue(forKey: id)
+        runProgressByID.removeValue(forKey: id)
         draftsByID.removeValue(forKey: id)
         endedByID.removeValue(forKey: id)
         promotedConversationByID.removeValue(forKey: id)
         unreadIDs.remove(id)
         sendingIDs.remove(id)
         stoppingIDs.remove(id)
+        clarifySubmittingIDs.remove(id)
+        clarifyErrorByID.removeValue(forKey: id)
         errorByID.removeValue(forKey: id)
     }
 
@@ -301,94 +338,75 @@ extension SideChatStore {
         }
         errorByID[id] = error.localizedDescription
     }
-
-    private func convertWireMessages(_ messages: [WireMessage], sideChatID: String) -> [SideChatMessageRow] {
-        var rows: [SideChatMessageRow] = []
-        var indexByID: [String: Int] = [:]
-        for (index, msg) in messages.enumerated() {
-            guard msg.display != false, msg.metadata?.hiddenFromClient != true, msg.role == "user" || msg.role == "assistant" else { continue }
-            let text: String = if msg.role == "assistant" {
-                msg.answerText
-            } else {
-                switch msg.content {
-                case let .text(raw): raw
-                case let .blocks(blocks): blocks.compactMap(\.text).joined(separator: "\n")
-                }
-            }
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-            let id = msg.metadata?.clientMessageId ?? msg.id ?? msg.messageId ?? "\(sideChatID):\(index)"
-            let row = SideChatMessageRow(id: id, role: msg.role, text: text, timestamp: .now)
-            if let existing = indexByID[id] {
-                rows[existing] = row
-            } else {
-                indexByID[id] = rows.count
-                rows.append(row)
-            }
-        }
-        return rows
-    }
-
-    func freezeLiveAssistantText(for id: String) {
-        guard let live = liveTextByID.removeValue(forKey: id) else { return }
-        let trimmed = live.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        rowsByID[id, default: []].append(
-            SideChatMessageRow(id: "live-frozen-\(UUID().uuidString.lowercased())", role: "assistant", text: live, timestamp: .now)
-        )
-    }
 }
 
 extension SideChatStore {
     func sendMessage(id: String, using configuration: GatewayConfiguration) async {
         guard let current = item(for: id), endedByID[id] == nil else { return }
-        let draftText = draftsByID[id]?.text ?? ""
-        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        let draft = draftsByID[id] ?? SideChatDraft()
+        let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !draft.attachments.isEmpty else { return }
 
         let clientMessageID = "sc-ios-\(UUID().uuidString.lowercased())"
-        draftsByID[id] = SideChatDraft(text: "")
+        stageOptimisticSend(id: id, current: current, trimmed: trimmed, attachments: draft.attachments, clientMessageID: clientMessageID)
+        let currentSlot = SideChatSendSlot()
+        let previousSlot = sendSlotByID[id]
+        sendSlotByID[id] = currentSlot
+        await previousSlot?.wait()
+        defer { finishSendSlot(currentSlot, for: id) }
+
+        guard let latest = item(for: id), endedByID[id] == nil else { return }
+        do {
+            let result = try await GatewayClient(configuration: configuration).sendSideChatInput(
+                id: id, content: trimmed, attachments: draft.attachments,
+                delivery: latest.isRunning ? "steer" : "next", clientMessageID: clientMessageID
+            )
+            mutateItem(id) { $0.status = "running"; $0.runId = result.runId; $0.clarification = nil; $0.expiresAt = nil }
+            var progress = runProgress(for: id)
+            progress.begin(result.runId)
+            runProgressByID[id] = progress
+            ensureRunStream(sideChatID: id, runID: result.runId, using: configuration)
+        } catch {
+            restoreFailedSend(id: id, draft: draft, clientMessageID: clientMessageID, error: error)
+        }
+    }
+
+    private func stageOptimisticSend(
+        id: String, current: SideChatView, trimmed: String, attachments: [MessageAttachment], clientMessageID: String
+    ) {
+        draftsByID[id] = SideChatDraft()
         errorByID.removeValue(forKey: id)
         sendInFlightByID[id, default: 0] += 1
         sendingIDs.insert(id)
-
-        freezeLiveAssistantText(for: id)
-        let optimistic = SideChatMessageRow(id: clientMessageID, role: "user", text: trimmed, timestamp: .now)
-        rowsByID[id, default: []].append(optimistic)
+        flushStream(for: id)
+        sealLiveAssistants(for: id)
+        rowsByID[id, default: []].append(TimelineMessage(
+            id: clientMessageID, role: "user", text: trimmed, isPending: false,
+            clientMessageID: clientMessageID, timestampMs: Int64(Date().timeIntervalSince1970 * 1000)
+        ))
         if (current.preview ?? "").isEmpty {
-            mutateItem(id) { $0.preview = String(trimmed.prefix(80)) }
-        }
-
-        let previousSlot = sendSlotByID[id]
-        let currentSlot = SideChatSendSlot()
-        sendSlotByID[id] = currentSlot
-        await previousSlot?.wait()
-        defer {
-            finishSendSlot(currentSlot, for: id)
-        }
-
-        guard let latest = item(for: id), endedByID[id] == nil else { return }
-        let isSteer = latest.isRunning
-        let client = GatewayClient(configuration: configuration)
-        do {
-            let result = try await client.sendSideChatInput(
-                id: id,
-                content: trimmed,
-                delivery: isSteer ? "steer" : "next",
-                clientMessageID: clientMessageID
-            )
-            mutateItem(id) {
-                $0.status = "running"
-                $0.runId = result.runId
-                $0.clarification = nil
-                $0.expiresAt = nil
+            let previewSource = trimmed.isEmpty ? (attachments.first?.name ?? "") : trimmed
+            if !previewSource.isEmpty {
+                mutateItem(id) { $0.preview = String(previewSource.prefix(80)) }
             }
-            ensureRunStream(sideChatID: id, runID: result.runId, using: configuration)
-        } catch {
-            let existing = draftsByID[id]?.text ?? ""
-            draftsByID[id] = SideChatDraft(text: existing.isEmpty ? draftText : "\(draftText)\n\(existing)")
-            rowsByID[id]?.removeAll { $0.id == clientMessageID }
-            handleMutationError(id, error: error)
         }
+    }
+
+    private func restoreFailedSend(id: String, draft: SideChatDraft, clientMessageID: String, error: Error) {
+        let existing = draftsByID[id] ?? SideChatDraft()
+        let restoredText = existing.text.isEmpty ? draft.text : "\(draft.text)\n\(existing.text)"
+        draftsByID[id] = SideChatDraft(text: restoredText, attachments: draft.attachments + existing.attachments)
+        rowsByID[id]?.removeAll { $0.id == clientMessageID }
+        handleMutationError(id, error: error)
+    }
+
+    private func sealLiveAssistants(for id: String) {
+        guard var current = rowsByID[id] else { return }
+        for index in current.indices where current[index].role == "assistant" && current[index].isPending && !current[index].text.isEmpty {
+            current[index].answerConfirmed = true
+            current[index].isPending = false
+        }
+        rowsByID[id] = current
     }
 
     private func finishSendSlot(_ slot: SideChatSendSlot, for id: String) {
@@ -414,12 +432,33 @@ extension SideChatStore {
             let (detail, wireMessages) = try await (detailTask, messagesTask)
             guard endedByID[id] == nil else { return }
             upsert(detail)
-            rowsByID[id] = convertWireMessages(wireMessages, sideChatID: id)
-            if !detail.isRunning {
-                liveTextByID.removeValue(forKey: id)
-            } else if let runID = detail.runId {
-                ensureRunStream(sideChatID: id, runID: runID, using: configuration)
+            flushStream(for: id)
+            let previous = rowsByID[id] ?? []
+            var saved = AssistantState.timeline(from: wireMessages, previous: previous)
+            let buffer = streamBuffer(for: id)
+            buffer.confirmSavedReplies(saved, visible: previous)
+            buffer.confirm(Set(saved.filter { !$0.isPending }.map(\.id)))
+            if detail.isRunning {
+                let savedIDs = Set(saved.flatMap { [$0.id, $0.scrollID] })
+                let retained = previous.filter { message in
+                    !savedIDs.contains(message.id) && !savedIDs.contains(message.scrollID)
+                        && (buffer.containsLive(message.id) || message.isPending)
+                }
+                saved.append(contentsOf: retained)
+                var progress = runProgress(for: id)
+                if let runID = detail.runId {
+                    progress.begin(runID)
+                    progress.restore(wireMessages)
+                    runProgressByID[id] = progress
+                    ensureRunStream(sideChatID: id, runID: runID, using: configuration)
+                }
+            } else {
+                streamBuffersByID.removeValue(forKey: id)
+                if runProgress(for: id).terminalStatus == nil {
+                    runProgressByID.removeValue(forKey: id)
+                }
             }
+            rowsByID[id] = saved
             errorByID.removeValue(forKey: id)
         } catch {
             handleMutationError(id, error: error)
@@ -448,7 +487,7 @@ private extension SideChatStore {
                 for try await event in client.streamRun(runID: runID) {
                     guard !Task.isCancelled else { return }
                     await MainActor.run { [weak self] in
-                        self?.applyStreamEvent(event, sideChatID: sideChatID, using: configuration)
+                        self?.applyStreamEvent(event, runID: runID, sideChatID: sideChatID, using: configuration)
                     }
                     if event.isTerminal {
                         break
@@ -458,7 +497,6 @@ private extension SideChatStore {
                 if Task.isCancelled {
                     return
                 }
-                // Reconcile on disconnect via refreshDetail below.
             }
             guard !Task.isCancelled else { return }
             await self?.refreshDetail(sideChatID, using: configuration)

@@ -366,6 +366,13 @@ class UiArchitectureGuardTest {
       sideChat.contains("(composerFocused && WindowInsets.isImeVisible) || draft.isNotEmpty()") &&
         sideChat.contains(".heightIn(min = COMPOSER_ACTION_TOUCH_HEIGHT)"),
     )
+    assertTrue(
+      "SideChat must align message rendering, live execution status, and composer actions with main chat",
+      sideChat.contains("ChatMessageCard(") &&
+        sideChat.contains("LiveExecutionStatusBar(") &&
+        sideChat.contains("SideChatAttachAction(") &&
+        sideChat.contains("ClarificationCard("),
+    )
   }
 
   @Test

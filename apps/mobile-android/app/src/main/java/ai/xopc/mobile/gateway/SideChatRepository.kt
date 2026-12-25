@@ -1,8 +1,12 @@
 package ai.xopc.mobile.gateway
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.time.Instant
+import java.util.Base64
 import java.util.UUID
 import kotlin.math.ceil
 import org.json.JSONArray
@@ -49,7 +53,34 @@ data class SideChatClarification(
   val kind: String,
   val question: String,
   val expiresAt: Long? = null,
-)
+  val rawJson: JSONObject? = null,
+) {
+  fun toClarificationRequest(sideChatId: String, clockOffsetMs: Long = 0L): ClarificationRequest? {
+    val source = rawJson ?: return null
+    val normalized = JSONObject(source.toString()).apply {
+      if (!has("id") && has("requestId")) put("id", optString("requestId"))
+      if (!has("version")) put("version", 1)
+      if (!has("interactionMode")) put("interactionMode", if (kind == "approval") "approval" else "text")
+    }
+    return runCatching { ClarificationRepository.parse(normalized, sideChatId, clockOffsetMs) }.getOrNull()
+  }
+}
+
+data class SideChatDraftAttachment(
+  val id: String,
+  val type: String,
+  val name: String,
+  val mimeType: String,
+  val size: Int,
+  val bytes: ByteArray,
+) {
+  fun toWireJson(): JSONObject = JSONObject()
+    .put("type", type)
+    .put("name", name)
+    .put("mimeType", mimeType)
+    .put("size", size)
+    .put("data", Base64.getEncoder().encodeToString(bytes))
+}
 
 data class SideChatView(
   val id: String,
@@ -237,6 +268,7 @@ class SideChatRepository(
           kind = it.optString("kind", "input"),
           question = it.optString("question"),
           expiresAt = if (it.has("expiresAt") && !it.isNull("expiresAt")) it.optLong("expiresAt") else null,
+          rawJson = JSONObject(it.toString()),
         )
       }
       return SideChatView(
@@ -264,40 +296,66 @@ class SideChatRepository(
       )
     }
 
-    internal fun parseMessages(arr: JSONArray, sideChatId: String): List<SideChatMessageRow> {
-      val rows = mutableListOf<SideChatMessageRow>()
-      for (i in 0 until arr.length()) {
-        val msg = arr.optJSONObject(i) ?: continue
-        if (msg.optBoolean("display", true) == false) continue
-        val metadata = msg.optJSONObject("metadata")
-        if (metadata?.optBoolean("hiddenFromClient", false) == true) continue
-        val role = msg.optString("role")
-        if (role != "user" && role != "assistant") continue
-        val content = msg.opt("content")
-        val text = when (content) {
-          is String -> content
-          is JSONArray -> buildString {
-            for (j in 0 until content.length()) {
-              val block = content.optJSONObject(j) ?: continue
-              if (block.optString("type") == "text") {
-                val part = block.optString("text")
-                if (part.isNotEmpty()) {
-                  if (isNotEmpty()) append('\n')
-                  append(part)
-                }
-              }
-            }
-          }
-          else -> ""
-        }.trim()
-        if (text.isEmpty()) continue
-        val id = metadata?.optString("clientMessageId")?.takeIf(String::isNotBlank)
-          ?: msg.optString("id").takeIf(String::isNotBlank)
-          ?: msg.optString("messageId").takeIf(String::isNotBlank)
-          ?: "$sideChatId:$i"
-        rows.add(SideChatMessageRow(id = id, role = role, text = text, timestampMs = msg.optLong("timestamp", System.currentTimeMillis())))
+    internal fun parseMessages(arr: JSONArray): List<ConversationMessage> =
+      ConversationRepository.parseMessages(arr)
+
+    internal fun importAttachment(context: Context, uri: Uri): SideChatDraftAttachment {
+      require(uri.scheme == "content") { "INVALID_ATTACHMENT_URI" }
+      val resolver = context.applicationContext.contentResolver
+      val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+      }?.substringAfterLast('/')?.substringAfterLast('\\')?.filter { it.code >= 32 }
+        ?.take(255)?.ifBlank { null } ?: "attachment"
+      val mime = resolver.getType(uri)?.takeIf { it.length <= 127 && it.contains('/') }
+        ?: guessMimeType(name)
+      val canOptimize = ImageUploadOptimizer.isOptimizableRasterImage(mime, name)
+      val readLimit = if (canOptimize) ImageUploadOptimizer.MAX_SOURCE_BYTES else ChatAttachmentStore.MAX_BYTES
+      val rawBytes = resolver.openInputStream(uri)?.use { stream ->
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (true) {
+          val n = stream.read(buf)
+          if (n < 0) break
+          require(out.size() + n <= readLimit) { "ATTACHMENT_LIMIT_20_MB" }
+          out.write(buf, 0, n)
+        }
+        out.toByteArray()
+      } ?: throw IllegalArgumentException("ATTACHMENT_UNAVAILABLE")
+      val prepared = if (canOptimize) {
+        ImageUploadOptimizer.optimizeUri(
+          resolver = resolver,
+          uri = uri,
+          name = name,
+          mimeType = mime,
+          rawBytes = rawBytes,
+          hardMaxBytes = ChatAttachmentStore.MAX_BYTES,
+        )
+      } else {
+        OptimizedImageUpload(name, mime, rawBytes, optimized = false)
       }
-      return rows
+      require(prepared.bytes.isNotEmpty()) { "EMPTY_ATTACHMENT" }
+      require(prepared.bytes.size <= ChatAttachmentStore.MAX_BYTES) { "ATTACHMENT_LIMIT_20_MB" }
+      return SideChatDraftAttachment(
+        id = UUID.randomUUID().toString(),
+        type = if (prepared.mimeType.startsWith("image/")) "image" else "document",
+        name = prepared.name,
+        mimeType = prepared.mimeType,
+        size = prepared.bytes.size,
+        bytes = prepared.bytes,
+      )
+    }
+
+    private fun guessMimeType(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+      "jpg", "jpeg" -> "image/jpeg"
+      "png" -> "image/png"
+      "gif" -> "image/gif"
+      "webp" -> "image/webp"
+      "pdf" -> "application/pdf"
+      "txt" -> "text/plain"
+      "md" -> "text/markdown"
+      "csv" -> "text/csv"
+      "json" -> "application/json"
+      else -> "application/octet-stream"
     }
   }
 
@@ -347,10 +405,10 @@ class SideChatRepository(
     return parseView(JSONObject(raw).getJSONObject("sideChat"))
   }
 
-  fun getMessages(sideChatId: String): List<SideChatMessageRow> {
+  fun getMessages(sideChatId: String): List<ConversationMessage> {
     val raw = session.request("/api/side-chats/${encode(sideChatId)}/messages", "GET", "", headers())
     val arr = JSONObject(raw).optJSONArray("messages") ?: JSONArray()
-    return parseMessages(arr, sideChatId)
+    return parseMessages(arr)
   }
 
   fun patchConfig(sideChatId: String, agentId: String? = null, modelRef: String? = null, thinkingLevel: String? = null): SideChatView {
@@ -372,17 +430,54 @@ class SideChatRepository(
     return parseView(JSONObject(raw).getJSONObject("sideChat"))
   }
 
-  fun sendInput(sideChatId: String, content: String, delivery: String, clientMessageId: String): SideChatInputResult {
+  fun sendInput(
+    sideChatId: String,
+    content: String,
+    delivery: String,
+    clientMessageId: String,
+    attachments: List<SideChatDraftAttachment> = emptyList(),
+  ): SideChatInputResult {
     val body = JSONObject()
       .put("clientInstanceId", clientInstanceId())
       .put("content", content)
       .put("delivery", delivery)
       .put("clientMessageId", clientMessageId)
+    if (attachments.isNotEmpty()) {
+      body.put("attachments", JSONArray().apply { attachments.forEach { put(it.toWireJson()) } })
+    }
     val raw = session.request("/api/side-chats/${encode(sideChatId)}/inputs", "POST", body.toString(), headers())
     val payload = JSONObject(raw).getJSONObject("payload")
     return SideChatInputResult(
       runId = payload.getString("runId"),
       delivery = payload.optString("delivery", "next"),
+    )
+  }
+
+  fun answerClarification(sideChatId: String, requestId: String, command: ClarificationCommand) {
+    val body = JSONObject().put("action", command.action)
+    if (command.schemaVersion == 2) {
+      body.put("schemaVersion", 2)
+      if (command.action == "answer" && !command.answers.isNullOrEmpty()) {
+        body.put("answers", JSONArray(command.answers.map { it.json() }))
+      }
+    } else if (command.action == "answer") {
+      if (command.decision != null) {
+        body.put("decision", command.decision)
+        command.text?.trim()?.takeIf(String::isNotEmpty)?.let {
+          body.put("response", JSONObject().put("text", it))
+        }
+      } else {
+        val response = JSONObject()
+        command.choiceId?.let { response.put("choiceId", it) }
+        command.text?.trim()?.takeIf(String::isNotEmpty)?.let { response.put("text", it) }
+        body.put("response", response)
+      }
+    }
+    session.request(
+      "/api/side-chats/${encode(sideChatId)}/clarify/${encode(requestId)}",
+      "POST",
+      body.toString(),
+      headers(),
     )
   }
 

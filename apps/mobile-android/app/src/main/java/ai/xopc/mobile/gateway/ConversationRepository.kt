@@ -2578,7 +2578,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         .toString()
     }.getOrNull()
 
-    private fun parseMessages(messages: JSONArray): List<ConversationMessage> {
+    internal fun parseMessages(messages: JSONArray): List<ConversationMessage> {
       val startsNewBubbleFlags = mutableListOf<Boolean>()
       val parsed = (0 until messages.length()).mapNotNull { index ->
         runCatching {
