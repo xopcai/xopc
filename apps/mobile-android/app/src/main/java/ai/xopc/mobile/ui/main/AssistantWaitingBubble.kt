@@ -207,9 +207,6 @@ internal fun LiveExecutionStatusBar(
     modifier = modifier
       .fillMaxWidth()
       .padding(vertical = 6.dp)
-      .animateContentSize(
-        animationSpec = if (motionAllowed) XopcMotionTokens.composerIntSizeSpring() else snap(),
-      )
       .testTag(if (isAssistantChat) "assistant-waiting" else "assistant-stages"),
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {

@@ -162,6 +162,10 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
             }
         }
         .privacySensitive()
+        .onDisappear {
+            takeoverPulseTask?.cancel()
+            takeoverPulseTask = nil
+        }
         .onChange(of: store.activeViewportPreset) { _, _ in
             resetZoomAndPan()
         }
@@ -406,7 +410,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                     .padding(.horizontal, 12)
                     .frame(minHeight: 32)
                     .background(mobileTheme.action, in: Capsule())
-                    .scaleEffect(takeoverPulse ? 1.08 : 1.0)
+                    .scaleEffect(takeoverPulse && !reduceMotion ? 1.08 : 1.0)
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isBusy || !store.hasControlFrame)
@@ -913,6 +917,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
 
     private func pulseTakeoverButton() {
         MobileHaptics.light()
+        guard !reduceMotion else { return }
         takeoverPulseTask?.cancel()
         takeoverPulse = true
         takeoverPulseTask = Task {

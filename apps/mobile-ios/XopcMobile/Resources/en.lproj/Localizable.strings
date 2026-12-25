@@ -1498,3 +1498,5 @@
 "问题内容" = "Prompt";
 "打开 xopc 对话" = "Open xopc Chats";
 "快速打开 xopc 最近对话。" = "Open recent xopc conversations.";
+"已展开" = "Expanded";
+"已折叠" = "Collapsed";

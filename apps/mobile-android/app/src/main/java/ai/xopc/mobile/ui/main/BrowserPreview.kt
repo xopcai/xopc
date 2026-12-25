@@ -2492,7 +2492,7 @@ private fun AndroidManagedBrowserPreview(
   val attention = LocalAttentionColors.current
   val statusColors = LocalStatusColors.current
   val view = LocalView.current
-  val handingBack = handbackClosing || (ownControl && busy)
+  val handingBack = handbackClosing
   val headerTitle = when {
     handingBack -> stringResource(R.string.browser_takeover_handing_back)
     ownControl -> stringResource(R.string.browser_takeover_in_control)

@@ -2384,7 +2384,9 @@ export struct XopcChatView {
       SymbolGlyph($r('sys.symbol.plus'))
         .fontSize(22).fontColor([this.colors.light && !this.panelOpen ? this.colors.secondary : this.colors.foreground])
         .rotate({ angle: this.panelOpen ? 45 : 0 })
-        .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion), curve: xopcComposerSpring() })
+        .animation(this.layout.reduceMotion
+          ? { duration: 0, curve: Curve.Linear }
+          : { duration: XOPC_MOTION_MICRO_MS, curve: xopcComposerSpring() })
     }.id('chat-composer-actions').width(COMPOSER_ADD_ACTION_SIZE_VP).height(COMPOSER_ADD_ACTION_SIZE_VP).padding(0)
       .backgroundColor(Color.Transparent).accessibilityText(this.panelOpen ? $r('app.string.close') : $r('app.string.add_attachment'))
       .clickEffect(xopcClickEffect())

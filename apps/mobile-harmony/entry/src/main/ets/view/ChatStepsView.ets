@@ -131,8 +131,11 @@ export struct XopcChatStepsView {
     return 'f:' + this.fallbackKey;
   }
 
+  private lastRowId: string = '';
+
   aboutToAppear(): void {
     this.mounted = true;
+    this.lastRowId = this.row.id;
     this.syncDisplayedText(true);
     this.syncCarousel();
     this.shimmerGlow = this.animateDots && this.isActivelyRunning;
@@ -151,9 +154,10 @@ export struct XopcChatStepsView {
 
   @Monitor('row')
   onRowIdentityChange(): void {
-    if (!this.canExpandDetails) {
+    if (this.row.id !== this.lastRowId || !this.canExpandDetails) {
       this.detailsExpanded = false;
     }
+    this.lastRowId = this.row.id;
   }
 
   @Monitor('animateDots', 'stageStatus')
@@ -396,7 +400,7 @@ export struct XopcChatStepsView {
               Circle()
                 .width(6)
                 .height(6)
-                .fill(tool.status === 'error' ? this.colors.danger
+                .fill((tool.status === 'failed' || tool.status === 'error') ? this.colors.danger
                   : (tool.status === 'running' ? this.colors.accent : this.colors.success))
               Text(this.toolDisplayLabel(tool))
                 .fontSize(12)
@@ -406,7 +410,7 @@ export struct XopcChatStepsView {
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
             }.width('100%').alignItems(VerticalAlign.Center)
-          }, (tool: XopcLiveActivityTool): string => tool.id)
+          }, (tool: XopcLiveActivityTool): string => `${tool.id}:${tool.status}:${tool.action ?? ''}`)
         }
         .id('chat-live-details')
         .width('calc(100% - 32vp)')

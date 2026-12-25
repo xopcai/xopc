@@ -2331,11 +2331,17 @@ struct AppRootView: View {
     private func drainPendingQuickAction() {
         let token = appState.gatewayConfiguration.token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty, let request = XopcQuickActionStore.shared.consume() else { return }
+        sidebarMenuConversationID = nil
         setSidebar(false)
         closeDockSearch()
         notesSearchOpen = false
         settingsPresented = false
+        tabEditorRequest = nil
+        messageLinks.destination = nil
         music.expanded = false
+        if realtimeVoiceCall.phase != .idle, realtimeVoiceCall.expanded {
+            realtimeVoiceCall.minimize()
+        }
         if browserLive.isFullScreen {
             browserLive.minimizeToPiP()
         }

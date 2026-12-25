@@ -196,8 +196,10 @@ export struct XopcMarkdownView {
   @Local tableViewport: number = 0;
   @Local copiedCodeBlockId: string = '';
   private copiedCodeTimer: number = -1;
-  aboutToAppear(): void { this.syncContent(); }
+  private mounted: boolean = false;
+  aboutToAppear(): void { this.mounted = true; this.syncContent(); }
   aboutToDisappear(): void {
+    this.mounted = false;
     if (this.copiedCodeTimer !== -1) {
       clearTimeout(this.copiedCodeTimer);
       this.copiedCodeTimer = -1;
@@ -338,9 +340,24 @@ export struct XopcMarkdownView {
     this.expandedBlocks = expanded;
   }
 
-  private async copyCode(text: string): Promise<void> {
-    try { await copyChatMessage(text); xopcToast(this.getUIContext(), $r('app.string.chat_copied')); }
-    catch (_) { xopcToast(this.getUIContext(), $r('app.string.chat_copy_failed')); }
+  private async copyCode(text: string, blockId: string = ''): Promise<void> {
+    try {
+      await copyChatMessage(text);
+      xopcHaptic('success');
+      if (blockId && this.mounted) {
+        this.copiedCodeBlockId = blockId;
+        if (this.copiedCodeTimer !== -1) {
+          clearTimeout(this.copiedCodeTimer);
+        }
+        this.copiedCodeTimer = setTimeout((): void => {
+          this.copiedCodeBlockId = '';
+          this.copiedCodeTimer = -1;
+        }, 1500);
+      }
+      xopcToast(this.getUIContext(), $r('app.string.chat_copied'));
+    } catch (_) {
+      xopcToast(this.getUIContext(), $r('app.string.chat_copy_failed'));
+    }
   }
 
   build() {
@@ -403,14 +420,7 @@ export struct XopcMarkdownView {
                 .fontColor(this.copiedCodeBlockId === item.item.id ? this.colors.success : this.colors.accent)
                 .clickEffect(xopcClickEffect())
                 .onClick((): void => {
-                  xopcHaptic('success');
-                  this.copiedCodeBlockId = item.item.id;
-                  clearTimeout(this.copiedCodeTimer);
-                  this.copiedCodeTimer = setTimeout((): void => {
-                    this.copiedCodeBlockId = '';
-                    this.copiedCodeTimer = -1;
-                  }, 1500);
-                  this.copyCode(item.item.text);
+                  void this.copyCode(item.item.text, item.item.id);
                 })
             }.width('100%')
             Scroll() {

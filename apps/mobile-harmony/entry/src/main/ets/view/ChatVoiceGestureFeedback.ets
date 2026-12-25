@@ -18,13 +18,31 @@ export struct XopcChatVoiceGestureFeedback {
   private waveTimer: number = -1;
 
   aboutToAppear(): void {
-    if (this.layout.reduceMotion) return;
-    this.waveTimer = setInterval((): void => {
-      this.waveTick = (this.waveTick + 1) % 36;
-    }, 90);
+    this.syncWaveTimer();
   }
 
   aboutToDisappear(): void {
+    this.stopWaveTimer();
+  }
+
+  @Monitor('layout.reduceMotion', 'layout.foreground')
+  onMotionPolicyChange(): void {
+    this.syncWaveTimer();
+  }
+
+  private syncWaveTimer(): void {
+    if (this.layout.reduceMotion || !this.layout.foreground) {
+      this.stopWaveTimer();
+      return;
+    }
+    if (this.waveTimer === -1) {
+      this.waveTimer = setInterval((): void => {
+        this.waveTick = (this.waveTick + 1) % 36;
+      }, 90);
+    }
+  }
+
+  private stopWaveTimer(): void {
     if (this.waveTimer !== -1) {
       clearInterval(this.waveTimer);
       this.waveTimer = -1;
@@ -34,8 +52,8 @@ export struct XopcChatVoiceGestureFeedback {
   private barHeight(index: number): number {
     if (this.layout.reduceMotion) return 10;
     const centerBias = 1 - Math.abs((index - 7.5) / 7.5) * 0.42;
-    const phase = (this.waveTick * 0.45) + (index * 0.65);
-    const wave = (Math.sin(phase) * 0.5 + 0.5) * 0.68 + (Math.sin(phase * 1.6 - index * 0.3) * 0.5 + 0.5) * 0.32;
+    const phase = (this.waveTick / 36) * Math.PI * 2 + (index * 0.65);
+    const wave = (Math.sin(phase) * 0.5 + 0.5) * 0.68 + (Math.sin(phase * 2 - index * 0.3) * 0.5 + 0.5) * 0.32;
     return Math.round(5 + wave * centerBias * 17);
   }
 
@@ -48,7 +66,9 @@ export struct XopcChatVoiceGestureFeedback {
         .backgroundColor(this.destination === 'cancel' ? this.colors.input : Color.Transparent)
         .scale({ x: this.destination === 'cancel' ? 1.12 : 1, y: this.destination === 'cancel' ? 1.12 : 1 })
         .opacity(this.destination === 'text' ? 0.38 : 1)
-        .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion), curve: xopcComposerSpring() })
+        .animation(this.layout.reduceMotion
+          ? { duration: 0, curve: Curve.Linear }
+          : { duration: XOPC_MOTION_MICRO_MS, curve: xopcComposerSpring() })
         .accessibilityText($r('app.string.voice_slide_cancel'))
       Column({ space: 6 }) {
         Row({ space: 3 }) {
@@ -61,7 +81,7 @@ export struct XopcChatVoiceGestureFeedback {
               .animation({ duration: xopcMotionDuration(80, this.layout.reduceMotion), curve: Curve.EaseOut })
           }, (index: number): string => index.toString())
         }.height(22).alignItems(VerticalAlign.Center)
-        Text(chatVoiceDurationText(this.seconds)).fontSize(11).fontWeight(FontWeight.SemiBold)
+        Text(chatVoiceDurationText(this.seconds)).fontSize(11).fontWeight(FontWeight.Medium)
           .fontColor(this.destination === 'cancel' ? this.colors.danger : this.colors.secondary)
       }.layoutWeight(1).alignItems(HorizontalAlign.Center)
       Stack() {
@@ -71,7 +91,9 @@ export struct XopcChatVoiceGestureFeedback {
         .backgroundColor(this.destination === 'text' ? this.colors.accentSoft : Color.Transparent)
         .scale({ x: this.destination === 'text' ? 1.12 : 1, y: this.destination === 'text' ? 1.12 : 1 })
         .opacity(this.destination === 'cancel' ? 0.38 : 1)
-        .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion), curve: xopcComposerSpring() })
+        .animation(this.layout.reduceMotion
+          ? { duration: 0, curve: Curve.Linear }
+          : { duration: XOPC_MOTION_MICRO_MS, curve: xopcComposerSpring() })
         .accessibilityText($r('app.string.voice_slide_text'))
     }.id('chat-voice-gesture-feedback').width('82%').constraintSize({ maxWidth: 340 }).height(80)
       .padding({ left: 16, right: 16 }).borderRadius(40)

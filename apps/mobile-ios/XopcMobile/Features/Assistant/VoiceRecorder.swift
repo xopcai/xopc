@@ -85,9 +85,10 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     }
 
     private func startDurationTimer(for recorder: AVAudioRecorder, maxDuration: TimeInterval) {
+        timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.recorder === recorder, self.isRecording, !self.isPaused else { return }
                 self.duration = recorder.currentTime
                 recorder.updateMeters()
                 let decibels = recorder.averagePower(forChannel: 0)
@@ -104,6 +105,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
                         ? AppLocalization.resolve("录音最长 120 秒，请完成录制")
                         : AppLocalization.resolve("单段录音已达上限，请完成当前片段后继续录制下一段")
                     self.timer?.invalidate()
+                    self.timer = nil
                 }
             }
         }

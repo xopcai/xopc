@@ -17,6 +17,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -93,9 +94,11 @@ internal fun ComposerPaletteSuggestions(value: TextFieldValue, focused: Boolean,
   val view = LocalView.current
   var lastToken by remember { mutableStateOf<ComposerSlashToken?>(null) }
   var lastSuggestions by remember { mutableStateOf<List<ComposerPaletteItem>>(emptyList()) }
-  if (token != null && suggestions.isNotEmpty()) {
-    lastToken = token
-    lastSuggestions = suggestions
+  SideEffect {
+    if (token != null && suggestions.isNotEmpty()) {
+      lastToken = token
+      lastSuggestions = suggestions
+    }
   }
   AnimatedVisibility(
     visible = token != null && suggestions.isNotEmpty(),
@@ -115,10 +118,12 @@ internal fun ComposerPaletteSuggestions(value: TextFieldValue, focused: Boolean,
         shownSuggestions.forEach { item ->
           Column(
             modifier = Modifier.fillMaxWidth()
-              .clickable {
+              .clickable(enabled = token != null) {
+                val current = token ?: return@clickable
+                if (current.start !in 0..current.caret || current.caret > value.text.length) return@clickable
                 XopcHaptics.selection(view)
-                val text = value.text.replaceRange(activeToken.start, activeToken.caret, item.insertion)
-                val nextCaret = activeToken.start + item.insertion.length
+                val text = value.text.replaceRange(current.start, current.caret, item.insertion)
+                val nextCaret = current.start + item.insertion.length
                 dismissed = if (item.insertion.endsWith(" ")) null else (text to nextCaret)
                 onChange(TextFieldValue(text, TextRange(nextCaret)))
               }

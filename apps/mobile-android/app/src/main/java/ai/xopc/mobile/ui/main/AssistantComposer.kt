@@ -234,7 +234,6 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
   val showVoicePad = voiceMode || voicePhase != "idle"
   val hasPayload = composerValue.text.isNotBlank() || connection.draftRefs.isNotEmpty() ||
     connection.draftAttachments.isNotEmpty()
-  val runActive = connection.activeRunId != null
   val expandedComposer = (composerFocused && WindowInsets.isImeVisible && !showVoicePad) ||
     (composerFocused && connection.draftReplyTo != null && !showVoicePad) ||
     composerValue.text.isNotEmpty() || connection.draftRefs.isNotEmpty() || connection.draftAttachments.isNotEmpty()
@@ -461,8 +460,8 @@ internal fun VoiceInputPad(modifier: Modifier, voiceHeld: Boolean, voiceBusy: Bo
   val currentVoiceMove by rememberUpdatedState(onVoiceMove)
   val currentVoiceFinish by rememberUpdatedState(onVoiceFinish)
   val currentVoiceCancel by rememberUpdatedState(onVoiceCancel)
-  val isCancel = voiceDestination == "cancel"
-  val isText = voiceDestination == "text"
+  val isCancel = voiceHeld && voiceDestination == "cancel"
+  val isText = voiceHeld && voiceDestination == "text"
   val ribbonColor by animateColorAsState(
     targetValue = if (isCancel) scheme.errorContainer else scheme.surfaceContainerHigh,
     animationSpec = tween(xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed)),
@@ -490,8 +489,8 @@ internal fun VoiceInputPad(modifier: Modifier, voiceHeld: Boolean, voiceBusy: Bo
   Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
     AnimatedVisibility(
       visible = voiceHeld,
-      enter = xopcExpandPanelEnter(motionAllowed, Alignment.Bottom),
-      exit = xopcExpandPanelExit(motionAllowed, Alignment.Bottom),
+      enter = fadeIn(tween(xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed), easing = XopcMotionTokens.StandardEasing)),
+      exit = fadeOut(tween(xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed), easing = XopcMotionTokens.StandardEasing)),
       label = "voice-recording-ribbon",
     ) {
       Row(
@@ -561,9 +560,6 @@ internal fun VoiceInputPad(modifier: Modifier, voiceHeld: Boolean, voiceBusy: Bo
       TextButton(onClick = { XopcHaptics.click(view); onVoiceRetry() }, modifier = Modifier.weight(1f)
         .testTag("assistant-voice-retry")) { Text(stringResource(R.string.voice_input_retry)) }
     } else Box(modifier = Modifier.fillMaxWidth().height(48.dp)
-      .clip(themedCorners(14))
-      .background(touchBg)
-      .scale(if (voiceHeld) 0.985f else 1f)
       .pointerInput(voiceBusy) {
         awaitEachGesture {
           val down = awaitFirstDown(requireUnconsumed = false)
@@ -593,7 +589,11 @@ internal fun VoiceInputPad(modifier: Modifier, voiceHeld: Boolean, voiceBusy: Bo
             currentVoiceCancel()
           }
         }
-      }.semantics { contentDescription = holdLabel }
+      }
+      .scale(if (voiceHeld) 0.985f else 1f)
+      .clip(themedCorners(14))
+      .background(touchBg)
+      .semantics { contentDescription = holdLabel }
       .testTag("assistant-voice-record"), contentAlignment = Alignment.Center) {
       Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -646,7 +646,7 @@ private fun VoiceWaveformBars(active: Boolean, tint: Color, barCount: Int = 18) 
     for (index in 0 until barCount) {
       val centerWeight = 1f - kotlin.math.abs((index - (barCount - 1) / 2f) / (barCount / 2f)) * 0.45f
       val wave = if (active) {
-        ((sin(phase + index * 0.62f) * 0.5 + 0.5) * 0.65 + (sin(phase * 1.7f - index * 0.35f) * 0.5 + 0.5) * 0.35).toFloat()
+        ((sin(phase + index * 0.62f) * 0.5 + 0.5) * 0.65 + (sin(phase * 2f - index * 0.35f) * 0.5 + 0.5) * 0.35).toFloat()
       } else {
         0.28f
       }

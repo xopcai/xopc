@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
 
   private fun captureShortcut(intent: Intent?): Boolean {
     if (intent?.action != XopcShortcutInbox.ACTION_SHORTCUT) return false
-    val target = runCatching { intent.getStringExtra(XopcShortcutInbox.EXTRA_TARGET) }.getOrNull()
+    val target = runCatching { intent.getStringExtra(XopcShortcutInbox.EXTRA_TARGET) }.getOrNull() ?: return false
     intent.removeExtra(XopcShortcutInbox.EXTRA_TARGET)
     XopcShortcutInbox.receive(target)
     return true
@@ -134,9 +134,7 @@ class MainActivity : ComponentActivity() {
     publishLauncherShortcuts()
     val handledShortcut = captureShortcut(intent)
     capturePush(intent)
-    if (!handledShortcut) {
-      captureExternalIntent(if (savedInstanceState == null) intent else null)
-    }
+    captureExternalIntent(if (savedInstanceState == null && !handledShortcut) intent else null)
     enableEdgeToEdge()
     setContent {
       var appearanceMode by remember { mutableStateOf(AppearancePreference.read(this)) }

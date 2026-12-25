@@ -824,7 +824,6 @@ export struct XopcAnimatedChatSkeleton {
       }.width('88%').alignItems(VerticalAlign.Top)
     }
       .width('100%')
-      .padding({ top: 16 + this.topClearance, left: 16, right: 16, bottom: 16 })
       .alignItems(HorizontalAlign.Start)
       .onAppear((): void => {
         if (this.shouldAnimate) this.pulsed = true;
@@ -836,6 +835,7 @@ export struct XopcAnimatedChatSkeleton {
         iterations: this.shouldAnimate ? -1 : 1,
         playMode: PlayMode.Alternate,
       })
+      .padding({ top: 16 + this.topClearance, left: 16, right: 16, bottom: 16 })
       .accessibilityText($r('app.string.loading'))
   }
 }
