@@ -2,9 +2,9 @@ import { PROACTIVE_MESSAGE_TYPE, ProactiveMessageSchema, type ProactiveProvenanc
 import type { ZodType } from 'zod';
 
 import { resolveModel } from '../providers/index.js';
-import { completeWithResolvedCredentials } from '../providers/model-call.js';
-import { extractAssistantText, getAssistantMessageErrorReason, stripCodeFences } from '../providers/model-response.js';
+import { stripCodeFences } from '../providers/model-response.js';
 import { appendTranscriptEntry } from '../storage/sqlite/transcript-repository.js';
+import { completeProactiveWithLoopGuard, runWithBoundedLoopRecovery } from './stream-loop-guard.js';
 
 export interface ProactiveModelCallOptions {
   operation: string;
@@ -52,20 +52,35 @@ export async function executeBoundedProactiveModelCall(options: ProactiveModelCa
       : (async () => {
           const modelRef = options.resolveModelRef();
           if (!modelRef) throw new Error('Personal model is unavailable');
-          const response = await completeWithResolvedCredentials(
-            resolveModel(modelRef),
-            { messages: [{ role: 'user', content: options.prompt, timestamp: options.now }] },
-            {
-              signal: controller.signal,
-              maxTokens: options.maxTokens,
-              ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
-            },
-            undefined,
-            { operation: options.operation, conversationId: options.conversationId },
+          const resolvedModel = resolveModel(modelRef);
+          return await runWithBoundedLoopRecovery(
+            () => completeProactiveWithLoopGuard(
+              resolvedModel,
+              { messages: [{ role: 'user', content: options.prompt, timestamp: options.now }] },
+              {
+                signal: controller.signal,
+                maxTokens: options.maxTokens,
+                ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
+              },
+              { operation: options.operation, conversationId: options.conversationId },
+            ),
+            () => completeProactiveWithLoopGuard(
+              resolvedModel,
+              {
+                messages: [{
+                  role: 'user',
+                  content: `${options.prompt}\n\n[RECOVERY] Your previous attempt was aborted due to repeated output. Reply immediately with concise, valid JSON only.`,
+                  timestamp: options.now,
+                }],
+              },
+              {
+                signal: controller.signal,
+                maxTokens: Math.max(256, Math.floor(options.maxTokens / 2)),
+                temperature: 0,
+              },
+              { operation: `${options.operation}.recover`, conversationId: options.conversationId },
+            ),
           );
-          const errorReason = getAssistantMessageErrorReason(response);
-          if (errorReason) throw new Error(errorReason);
-          return extractAssistantText(response.content);
         })();
 
     const aborted = new Promise<never>((_, reject) => {

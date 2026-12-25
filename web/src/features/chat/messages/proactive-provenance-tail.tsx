@@ -24,6 +24,10 @@ export function ProactiveProvenanceTail({ provenance }: { provenance: ProactiveP
   const [busy, setBusy] = useState(false);
   const [adjust, setAdjust] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [helpfulness, setHelpfulness] = useState<'yes' | 'partial' | 'no' | null>(null);
+  const [accuracy, setAccuracy] = useState<'yes' | 'no' | 'unsure' | null>(null);
+  const [timing, setTiming] = useState<'good' | 'bad' | null>(null);
+  const [rated, setRated] = useState(false);
   const labels = zh ? { follow_up: '跟进你交代的事情', discussion: '延续之前的讨论', change: '关注的事情有新进展', prepared: '之前的准备有了结果' }
     : { follow_up: 'Following up as requested', discussion: 'Continuing our discussion', change: 'An update on what matters', prepared: 'Your preparation is ready' };
   useEffect(() => {
@@ -59,6 +63,26 @@ export function ProactiveProvenanceTail({ provenance }: { provenance: ProactiveP
       });
       if (!response.ok) throw new Error(response.error ?? errors.undo);
       setAdjust(false); setRevision(value => value + 1);
+    } catch (cause) { setError(String(cause)); }
+    finally { setBusy(false); }
+  }
+  async function submitStructuredRating() {
+    if (!helpfulness || busy) return;
+    setBusy(true); setError('');
+    try {
+      const response = await fetchJson<Envelope>(apiUrl('/api/proactive/feedback'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          outreachId: provenance.outreachId,
+          source: `proactivity:${provenance.reasonKind}`,
+          helpfulness,
+          ...(accuracy && accuracy !== 'unsure' ? { accuracy } : {}),
+          ...(timing ? { timing } : {}),
+        }),
+      });
+      if (!response.ok) throw new Error(response.error ?? errors.save);
+      setRated(true);
     } catch (cause) { setError(String(cause)); }
     finally { setBusy(false); }
   }
@@ -120,6 +144,51 @@ export function ProactiveProvenanceTail({ provenance }: { provenance: ProactiveP
                 </li>)}</ul>
               </details>}
             </div>}
+            <div className="space-y-2 rounded-lg border border-edge bg-surface-1 p-3 text-xs">
+              <p className="font-medium text-fg">{zh ? '这次主动提醒怎么样？' : 'How was this proactive check-in?'}</p>
+              {rated ? (
+                <p className="text-fg-muted">{zh ? '已记录反馈，后续会自动优化提醒策略。' : 'Feedback saved. Future proactive timing will adapt.'}</p>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-fg-muted">{zh ? '有用性' : 'Helpful'}:</span>
+                    {(['yes', 'partial', 'no'] as const).map(val => (
+                      <button key={val} type="button" disabled={busy}
+                        onClick={() => setHelpfulness(val)}
+                        className={`rounded-full border px-2.5 py-0.5 ${helpfulness === val ? 'border-accent bg-accent/10 text-accent-fg' : 'border-edge text-fg-muted hover:text-fg'}`}>
+                        {zh ? { yes: '有用', partial: '一般', no: '无用' }[val] : { yes: 'Yes', partial: 'Somewhat', no: 'No' }[val]}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-fg-muted">{zh ? '准确度' : 'Accurate'}:</span>
+                    {(['yes', 'no', 'unsure'] as const).map(val => (
+                      <button key={val} type="button" disabled={busy}
+                        onClick={() => setAccuracy(val)}
+                        className={`rounded-full border px-2.5 py-0.5 ${accuracy === val ? 'border-accent bg-accent/10 text-accent-fg' : 'border-edge text-fg-muted hover:text-fg'}`}>
+                        {zh ? { yes: '准确', no: '不准', unsure: '不确定' }[val] : { yes: 'Yes', no: 'No', unsure: 'Unsure' }[val]}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-fg-muted">{zh ? '时机' : 'Timing'}:</span>
+                    {(['good', 'bad'] as const).map(val => (
+                      <button key={val} type="button" disabled={busy}
+                        onClick={() => setTiming(val)}
+                        className={`rounded-full border px-2.5 py-0.5 ${timing === val ? 'border-accent bg-accent/10 text-accent-fg' : 'border-edge text-fg-muted hover:text-fg'}`}>
+                        {zh ? { good: '合适', bad: '打扰了' }[val] : { good: 'Good', bad: 'Disruptive' }[val]}
+                      </button>
+                    ))}
+                  </div>
+                  {helpfulness ? (
+                    <button type="button" disabled={busy} onClick={() => void submitStructuredRating()}
+                      className="rounded border border-accent bg-accent/10 px-2.5 py-1 font-medium text-accent-fg hover:bg-accent/20 disabled:opacity-50">
+                      {zh ? '提交反馈' : 'Submit rating'}
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </div>
           </>}
           {error && <p role="alert" className="text-danger">{error}</p>}
         </div>
