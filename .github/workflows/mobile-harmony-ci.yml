@@ -44,10 +44,16 @@ on:
       - "packages/gateway-contract/**"
       - "src/**"
       - "package.json"
+      - "web/package.json"
+      - "patches/**"
       - "packages/markdown-math/**"
       - "packages/chart-spec/**"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".pnpmfile.cjs"
+      - "scripts/encrypted-release-file.mjs"
+      - "scripts/apps/mobile-native/native-ci-scope.mjs"
       - ".github/workflows/mobile-harmony-ci.yml"
   pull_request:
     branches: [main, master]
@@ -57,10 +63,16 @@ on:
       - "packages/gateway-contract/**"
       - "src/**"
       - "package.json"
+      - "web/package.json"
+      - "patches/**"
       - "packages/markdown-math/**"
       - "packages/chart-spec/**"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".pnpmfile.cjs"
+      - "scripts/encrypted-release-file.mjs"
+      - "scripts/apps/mobile-native/native-ci-scope.mjs"
       - ".github/workflows/mobile-harmony-ci.yml"
 
 permissions:
@@ -68,8 +80,8 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ inputs.prepare_only && 'mobile-harmony-candidate' || (github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none' && 'mobile-harmony-release') || format('mobile-harmony-ci-{0}', github.event.pull_request.number || github.ref) }}
-  cancel-in-progress: ${{ !inputs.prepare_only && (github.event_name != 'workflow_dispatch' || inputs.release_channel == 'none') }}
+  group: ${{ inputs.prepare_only && 'mobile-harmony-candidate' || (github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none' && 'mobile-harmony-release') || format('mobile-harmony-ci-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 jobs:
   host-checks:
@@ -78,11 +90,21 @@ jobs:
     timeout-minutes: 20
     outputs:
       sha: ${{ steps.source.outputs.sha }}
+      native: ${{ steps.native-scope.outputs.native }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 26.12.1
+      - name: Compare HarmonyOS build inputs
+        id: native-scope
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.prepare_only
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        shell: bash
+        run: |
+          native="$(node scripts/apps/mobile-native/native-ci-scope.mjs harmony "$BEFORE_SHA" "$GITHUB_SHA")" || native=true
+          echo "native=$native" >> "$GITHUB_OUTPUT"
       - name: Resolve trusted HarmonyOS source
         id: source
         env:
@@ -147,7 +169,12 @@ jobs:
     name: API 23+ HAP and APP (SDK 26)
     needs: host-checks
     # Vendor download credentials must never be exposed to pull-request code.
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.batch_candidate == ''
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      inputs.batch_candidate == '' && needs.host-checks.outputs.native != 'false'
+    concurrency:
+      group: mobile-harmony-native-${{ github.event_name == 'push' && 'main' || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'push' && !inputs.prepare_only }}
     runs-on: ${{ vars.HARMONY_LINUX_TOOLS_SHA256 != '' && 'ubuntu-latest' || 'macos-15' }}
     environment: harmony-testing
     timeout-minutes: 45

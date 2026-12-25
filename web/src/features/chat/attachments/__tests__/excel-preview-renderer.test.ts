@@ -3,7 +3,7 @@
 import * as XLSX from 'xlsx';
 import { describe, expect, it } from 'vitest';
 
-import { buildExcelSheetDomWithXlsx } from '../attachment-preview-renderer';
+import { buildExcelSheetDomWithXlsx, renderExcelInContainer } from '../attachment-preview-renderer';
 
 describe('Excel preview renderer', () => {
   it('preserves sheet geometry, merged cells, formatted values, and basic fills', () => {
@@ -80,5 +80,21 @@ describe('Excel preview renderer', () => {
     expect(rowHeaders[0]?.textContent).toBe('5');
     expect(rowHeaders.at(-1)?.textContent).toBe('504');
     expect(element.textContent).not.toContain('outside preview');
+  });
+
+  it('renders multi-sheet tab bar without a high z-index that could occlude preview header controls', async () => {
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['A'], [1]]), 'Sheet 1');
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['B'], [2]]), 'Sheet 2');
+    const bytes = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+    const host = document.createElement('div');
+    const { cleanup } = await renderExcelInContainer(host, bytes);
+    const tabButtons = [...host.querySelectorAll('button')];
+    expect(tabButtons.map((button) => button.textContent)).toEqual(['Sheet 1', 'Sheet 2']);
+    const tabBar = tabButtons[0]?.parentElement;
+    expect(tabBar).not.toBeNull();
+    expect(tabBar?.className).not.toMatch(/\bz-\d+\b/);
+    cleanup();
   });
 });

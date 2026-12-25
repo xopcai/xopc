@@ -61,6 +61,7 @@ export class PlaywrightLiveHandle implements ManagedBrowserLiveHandle {
     version: 1,
   };
   private readonly overlayListeners = new Set<(status: BrowserOverlayStatus) => void>();
+  private overlayConsumerCheck?: () => boolean;
   private cdpSession: CDPSession | null = null;
   private cdpPage: Page | null = null;
 
@@ -122,6 +123,15 @@ export class PlaywrightLiveHandle implements ManagedBrowserLiveHandle {
     return () => {
       this.overlayListeners.delete(listener);
     };
+  }
+
+  setOverlayConsumerCheck(check?: () => boolean): void {
+    this.overlayConsumerCheck = check;
+  }
+
+  hasActiveOverlayConsumer(): boolean {
+    if (this.overlayListeners.size === 0) return false;
+    return this.overlayConsumerCheck ? this.overlayConsumerCheck() : true;
   }
 
   hasInPageOverlay(): boolean {
@@ -319,6 +329,7 @@ export class PlaywrightLiveHandle implements ManagedBrowserLiveHandle {
       this.cdpPage = null;
     }
     this.overlayListeners.clear();
+    this.overlayConsumerCheck = undefined;
   }
 
   private async ensureCdpSession(): Promise<CDPSession> {

@@ -101,6 +101,8 @@ export interface ManagedBrowserLiveHandle {
   clearOverlay?(): Promise<void>;
   /** Subscribe to live overlay updates emitted by the driver for client-side vector rendering. */
   subscribeOverlay?(listener: (status: BrowserOverlayStatus) => void): () => void;
+  /** Optional predicate telling the driver whether any live viewer consumes detailed overlay rects. */
+  setOverlayConsumerCheck?(check?: () => boolean): void;
   /** Returns true while the captured frames already contain an in-page DOM agent overlay. */
   hasInPageOverlay?(): boolean;
   /** Capture a single clean JPEG thumbnail for post-run receipt cards when no fresh screencast frame was cached. */

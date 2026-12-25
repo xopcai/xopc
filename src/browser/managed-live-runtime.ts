@@ -325,7 +325,9 @@ export class ManagedBrowserLiveRuntime {
       if (runId) existing.runId = runId;
       if (existing.handle !== source.handle) {
         existing.overlayUnsub?.();
+        existing.handle.setOverlayConsumerCheck?.(undefined);
         existing.handle = source.handle;
+        source.handle.setOverlayConsumerCheck?.(() => this.hasActiveViewers(conversationId));
         existing.overlayUnsub = source.handle.subscribeOverlay?.((overlay) => {
           this.handleOverlayUpdate(existing, overlay);
         });
@@ -358,6 +360,7 @@ export class ManagedBrowserLiveRuntime {
       closed: false,
     };
     this.entries.set(conversationId, entry);
+    source.handle.setOverlayConsumerCheck?.(() => this.hasActiveViewers(conversationId));
     entry.overlayUnsub = source.handle.subscribeOverlay?.((overlay) => {
       this.handleOverlayUpdate(entry, overlay);
     });
@@ -476,6 +479,7 @@ export class ManagedBrowserLiveRuntime {
     this.entries.delete(conversationId);
     entry.overlayUnsub?.();
     entry.overlayUnsub = undefined;
+    entry.handle.setOverlayConsumerCheck?.(undefined);
     entry.latestOverlay = undefined;
     this.stopFocusProbe(entry);
     this.deps.setHumanControlled?.(conversationId, false);
@@ -523,6 +527,14 @@ export class ManagedBrowserLiveRuntime {
     const entry = this.entries.get(conversationId);
     if (!entry || entry.closed) return false;
     return Boolean(entry.controlOwner && entry.controlOwner.leaseExpiresAt > Date.now());
+  }
+
+  hasActiveViewers(conversationId: string): boolean {
+    const entry = this.entries.get(conversationId);
+    if (!entry || entry.closed || entry.stopped) return false;
+    return entry.webrtcViewers.size > 0
+      || entry.frameWaiters.size > 0
+      || (entry.lastFramePollAt > 0 && Date.now() - entry.lastFramePollAt <= 5_000);
   }
 
   available(conversationId: string): boolean {
@@ -675,6 +687,9 @@ export class ManagedBrowserLiveRuntime {
       } else if (entry.latestFrame) {
         publisher.pushFrame(entry.latestFrame);
       }
+      if (entry.controlOwner && !entry.focusProbeStop) {
+        this.startFocusProbe(entry);
+      }
       peer.send({ type: 'accepted', requestId, ice, mode: 'managed', dataChannel: true });
       peer.send({ type: 'lease', requestId });
       return true;
@@ -795,7 +810,9 @@ export class ManagedBrowserLiveRuntime {
       this.notifyPrivacyPauseToOthers(entry, actor.actorKey, actor.deviceName);
       this.clearLiveOverlay(entry);
       void entry.handle.clearOverlay?.().catch(() => {});
-      this.startFocusProbe(entry);
+      if (!options?.nativeView || entry.webrtcViewers.size > 0) {
+        this.startFocusProbe(entry);
+      }
     } finally {
       entry.takeoverPending = false;
       if (!entry.closed && !entry.stopped && !entry.controlOwner) {
