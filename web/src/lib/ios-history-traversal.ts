@@ -36,6 +36,30 @@ export function clearHistoryTraversal(): void {
   suppressRouteAnimationUntil = Number.NEGATIVE_INFINITY;
 }
 
+function attachHistoryTraversalListeners(browser: Window): () => void {
+  const navigation = (browser as Window & { navigation?: EventTarget }).navigation;
+
+  const handleNavigate = (event: Event) => {
+    const navigationType = (event as Event & { navigationType?: string }).navigationType;
+    if (navigationType === 'traverse') {
+      markHistoryTraversal(Date.now());
+    } else if (navigationType === 'push' || navigationType === 'replace') {
+      clearHistoryTraversal();
+    }
+  };
+
+  const handlePopState = () => {
+    markHistoryTraversal(Date.now());
+  };
+
+  navigation?.addEventListener('navigate', handleNavigate);
+  browser.addEventListener('popstate', handlePopState);
+  return () => {
+    navigation?.removeEventListener('navigate', handleNavigate);
+    browser.removeEventListener('popstate', handlePopState);
+  };
+}
+
 /** Binds iOS-only browser history traversal listeners once at the shell root. */
 export function useIosHistoryTraversalTracker(): void {
   useEffect(() => {
@@ -48,27 +72,7 @@ export function useIosHistoryTraversalTracker(): void {
 
     activeTrackerCount += 1;
     if (activeTrackerCount === 1) {
-      const navigation = (window as Window & { navigation?: EventTarget }).navigation;
-
-      const handleNavigate = (event: Event) => {
-        const navigationType = (event as Event & { navigationType?: string }).navigationType;
-        if (navigationType === 'traverse') {
-          markHistoryTraversal(Date.now());
-        } else if (navigationType === 'push' || navigationType === 'replace') {
-          clearHistoryTraversal();
-        }
-      };
-
-      const handlePopState = () => {
-        markHistoryTraversal(Date.now());
-      };
-
-      navigation?.addEventListener('navigate', handleNavigate);
-      window.addEventListener('popstate', handlePopState);
-      detachTrackers = () => {
-        navigation?.removeEventListener('navigate', handleNavigate);
-        window.removeEventListener('popstate', handlePopState);
-      };
+      detachTrackers = attachHistoryTraversalListeners(window);
     }
 
     return () => {
