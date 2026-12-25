@@ -119,9 +119,14 @@ struct AssistantView<Dock: View>: View {
     @State var stickyMusicHeight: CGFloat = 0
     @State var followingBottom = true
     @State var showJumpBottom = false
+    @State var unseenReplyCount = 0
+    @State var lastObservedAssistantMessageID: String?
+    @State var foregroundPushOwner = UUID()
     @State var bottomJumpID: UUID?
     @State var userScrollingMessages = false
     @State var highlightedMessageID: String?
+    @State var queuedSearchJumpID: String?
+    @State var pendingSearchJumpID: String?
     @State var highlightClearTask: Task<Void, Never>?
 
     @State var desktopChatTarget: DesktopChatTarget?

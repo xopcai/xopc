@@ -62,4 +62,41 @@ describe('mobile P0-P2 motion, haptics, composer, and browser polish contracts',
     expect(browserBanner).toContain("$r('app.string.browser_takeover_handback')");
     expect(browserBanner).toContain("$r('app.string.browser_takeover_view')");
   });
+
+  it('implements Wave 2-A search highlight, image lightbox dismiss, markdown syntax/table tools, and voice waveform contracts', async () => {
+    const {
+      markdownCodeHighlightTokens,
+      markdownTableToCsv,
+      markdownTableToTsv,
+    } = await import('../entry/src/main/ets/common/markdownLayout');
+    const searchSheet = readFileSync(new URL('../entry/src/main/ets/view/ChatMessageSearchSheet.ets', import.meta.url), 'utf8');
+    const imagePager = readFileSync(new URL('../entry/src/main/ets/view/ChatImagePager.ets', import.meta.url), 'utf8');
+    const markdownView = readFileSync(new URL('../entry/src/main/ets/view/MarkdownView.ets', import.meta.url), 'utf8');
+    const browserLiveHost = readFileSync(new URL('../entry/src/main/ets/view/BrowserLiveHost.ets', import.meta.url), 'utf8');
+    const chatMediaView = readFileSync(new URL('../entry/src/main/ets/view/ChatMediaView.ets', import.meta.url), 'utf8');
+
+    const tokens = markdownCodeHighlightTokens('const count = 42; // hi');
+    expect(tokens.some((t) => t.kind === 'keyword' && t.text === 'const')).toBe(true);
+    expect(tokens.some((t) => t.kind === 'number' && t.text === '42')).toBe(true);
+    expect(tokens.some((t) => t.kind === 'comment' && t.text === '// hi')).toBe(true);
+
+    const rows = [
+      { id: 'r0', header: true, cells: [{ id: 'c0', text: 'Name', align: 'left' }, { id: 'c1', text: 'Note', align: 'left' }] },
+      { id: 'r1', header: false, cells: [{ id: 'c2', text: 'Alice', align: 'left' }, { id: 'c3', text: 'A, "B"', align: 'left' }] },
+    ];
+    expect(markdownTableToTsv(rows)).toBe('Name\tNote\nAlice\tA, "B"');
+    expect(markdownTableToCsv(rows)).toBe('Name,Note\r\nAlice,"A, ""B"""');
+
+    expect(searchSheet).toContain('chatSearchHighlightSegments(');
+    expect(searchSheet).toContain("columnsTemplate('1fr 1fr 1fr')");
+    expect(searchSheet).toContain('XopcChatImageThumbnail');
+    expect(chatView).toContain('onSelectRow: (row: XopcChatRow): void => { this.jumpToQuotedMessage(row.id); }');
+    expect(imagePager).toContain('onActionCancel(');
+    expect(imagePager).toContain('export struct XopcChatImageThumbnail');
+    expect(markdownView).toContain('markdownCodeHighlightTokens(');
+    expect(markdownView).toContain("id('markdown-table-rotate')");
+    expect(browserLiveHost).toContain('pulseWatchTakeover()');
+    expect(chatMediaView).toContain('this.inlineVoiceBars()');
+    expect(chatMediaView).toContain('fontFeature(\'"tnum" 1\')');
+  });
 });

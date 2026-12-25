@@ -501,10 +501,24 @@ extension AssistantView {
                 showingSessionActions = true
             }
             .onChange(of: messageSearchRequest) { showingMessageSearch = true }
-            .fullScreenCover(isPresented: $showingMessageSearch) {
-                ChatMessageSearchView(messages: state.messages, configuration: configuration,
-                                      conversationID: conversation?.id, assistantState: state, readAloud: readAloud,
-                                      canReadAloud: realtimeVoiceCall.phase == .idle)
+            .fullScreenCover(isPresented: $showingMessageSearch, onDismiss: {
+                if let targetID = queuedSearchJumpID {
+                    queuedSearchJumpID = nil
+                    pendingSearchJumpID = targetID
+                }
+            }) {
+                ChatMessageSearchView(
+                    messages: state.messages,
+                    configuration: configuration,
+                    conversationID: conversation?.id,
+                    assistantState: state,
+                    readAloud: readAloud,
+                    canReadAloud: realtimeVoiceCall.phase == .idle,
+                    onJumpToMessage: { messageID in
+                        queuedSearchJumpID = messageID
+                        showingMessageSearch = false
+                    }
+                )
             }
             .sheet(isPresented: $showingAgentPicker, onDismiss: {
                 if let (project, agentID) = selectedPickerProjectAgent {

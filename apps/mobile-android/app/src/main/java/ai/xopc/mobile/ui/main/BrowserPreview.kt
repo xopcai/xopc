@@ -22,9 +22,12 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -3792,8 +3795,33 @@ internal fun BrowserPreviewWindow(
 ) {
   val safeRatio = aspectRatio.coerceIn(0.42f, 2.2f)
   val isPortrait = safeRatio < 1f
-  var dragX by remember(expanded, corner) { mutableFloatStateOf(0f) }
-  var dragY by remember(expanded, corner) { mutableFloatStateOf(0f) }
+  var dragX by remember(expanded) { mutableFloatStateOf(0f) }
+  var dragY by remember(expanded) { mutableFloatStateOf(0f) }
+  var snapJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+  var pulseJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+  var takeoverPulse by remember { mutableStateOf(false) }
+  var containerWidthPx by remember { mutableFloatStateOf(0f) }
+  var containerHeightPx by remember { mutableFloatStateOf(0f) }
+  var cardWidthPx by remember { mutableFloatStateOf(0f) }
+  var cardHeightPx by remember { mutableFloatStateOf(0f) }
+  val scope = rememberCoroutineScope()
+  val view = androidx.compose.ui.platform.LocalView.current
+  val motionAllowed = rememberMotionAllowed()
+  DisposableEffect(expanded) {
+    snapJob?.cancel()
+    snapJob = null
+    onDispose {
+      snapJob?.cancel()
+      snapJob = null
+      pulseJob?.cancel()
+      pulseJob = null
+    }
+  }
+  val pulseScale by animateFloatAsState(
+    targetValue = if (takeoverPulse && motionAllowed) 1.08f else 1f,
+    animationSpec = if (motionAllowed) XopcMotionTokens.composerSpring() else snap(),
+    label = "browser-preview-takeover-pulse",
+  )
 
   BackHandler(enabled = expanded, onBack = onClose)
 
@@ -3818,11 +3846,19 @@ internal fun BrowserPreviewWindow(
       .padding(
         if (expanded) PaddingValues(12.dp)
         else PaddingValues(start = 12.dp, top = 68.dp, end = 12.dp, bottom = 104.dp),
-      ),
+      )
+      .onSizeChanged {
+        containerWidthPx = it.width.toFloat()
+        containerHeightPx = it.height.toFloat()
+      },
   ) {
     Card(
       Modifier
         .align(if (expanded) Alignment.Center else corner)
+        .onSizeChanged {
+          cardWidthPx = it.width.toFloat()
+          cardHeightPx = it.height.toFloat()
+        }
         .then(
           if (expanded) {
             Modifier.clickable(
@@ -3846,21 +3882,72 @@ internal fun BrowserPreviewWindow(
           translationX = if (expanded) 0f else dragX
           translationY = if (expanded) 0f else dragY
         }
-        .pointerInput(expanded, corner) {
+        .pointerInput(expanded, corner, motionAllowed) {
           if (!expanded) {
             detectDragGestures(
-              onDragStart = { dragX = 0f; dragY = 0f },
-              onDragCancel = { dragX = 0f; dragY = 0f },
+              onDragStart = {
+                snapJob?.cancel()
+                snapJob = null
+              },
+              onDragCancel = {
+                val startX = dragX
+                val startY = dragY
+                if (!motionAllowed) {
+                  dragX = 0f; dragY = 0f
+                } else {
+                  snapJob?.cancel()
+                  snapJob = scope.launch {
+                    val progress = Animatable(0f)
+                    progress.animateTo(1f, XopcMotionTokens.composerSpring()) {
+                      dragX = startX * (1f - value)
+                      dragY = startY * (1f - value)
+                    }
+                  }
+                }
+              },
               onDragEnd = {
                 val threshold = 24.dp.toPx()
-                val atEnd = if (abs(dragX) > threshold) dragX > 0 else corner in setOf(Alignment.TopEnd, Alignment.BottomEnd)
-                val atBottom = if (abs(dragY) > threshold) dragY > 0 else corner in setOf(Alignment.BottomStart, Alignment.BottomEnd)
-                dragX = 0f
-                dragY = 0f
-                onMove(
-                  if (atBottom) if (atEnd) Alignment.BottomEnd else Alignment.BottomStart
-                  else if (atEnd) Alignment.TopEnd else Alignment.TopStart,
-                )
+                val oldEnd = corner in setOf(Alignment.TopEnd, Alignment.BottomEnd)
+                val oldBottom = corner in setOf(Alignment.BottomStart, Alignment.BottomEnd)
+                val atEnd = if (abs(dragX) > threshold) dragX > 0 else oldEnd
+                val atBottom = if (abs(dragY) > threshold) dragY > 0 else oldBottom
+                val nextCorner = if (atBottom) {
+                  if (atEnd) Alignment.BottomEnd else Alignment.BottomStart
+                } else {
+                  if (atEnd) Alignment.TopEnd else Alignment.TopStart
+                }
+                val travelX = (containerWidthPx - cardWidthPx).coerceAtLeast(0f)
+                val travelY = (containerHeightPx - cardHeightPx).coerceAtLeast(0f)
+                val shiftX = when {
+                  oldEnd && !atEnd -> travelX
+                  !oldEnd && atEnd -> -travelX
+                  else -> 0f
+                }
+                val shiftY = when {
+                  oldBottom && !atBottom -> travelY
+                  !oldBottom && atBottom -> -travelY
+                  else -> 0f
+                }
+                val startX = dragX + shiftX
+                val startY = dragY + shiftY
+                if (nextCorner != corner) {
+                  XopcHaptics.selection(view)
+                }
+                onMove(nextCorner)
+                if (!motionAllowed) {
+                  dragX = 0f; dragY = 0f
+                } else {
+                  dragX = startX
+                  dragY = startY
+                  snapJob?.cancel()
+                  snapJob = scope.launch {
+                    val progress = Animatable(0f)
+                    progress.animateTo(1f, XopcMotionTokens.composerSpring()) {
+                      dragX = startX * (1f - value)
+                      dragY = startY * (1f - value)
+                    }
+                  }
+                }
               },
             ) { change, delta -> change.consume(); dragX += delta.x; dragY += delta.y }
           }
@@ -3884,7 +3971,22 @@ internal fun BrowserPreviewWindow(
                 Modifier
               },
             )
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .pointerInput(expanded, primaryActionLabel, onPrimaryAction) {
+              if (expanded && primaryActionLabel != null && onPrimaryAction != null) {
+                detectTapGestures(
+                  onDoubleTap = {
+                    XopcHaptics.click(view)
+                    pulseJob?.cancel()
+                    takeoverPulse = true
+                    pulseJob = scope.launch {
+                      kotlinx.coroutines.delay(280L)
+                      takeoverPulse = false
+                    }
+                  },
+                )
+              }
+            },
           contentAlignment = Alignment.Center,
         ) {
           Box(
@@ -3925,7 +4027,10 @@ internal fun BrowserPreviewWindow(
           horizontalArrangement = Arrangement.End,
         ) {
           if (primaryActionLabel != null && onPrimaryAction != null) {
-            TextButton(onClick = onPrimaryAction) { Text(primaryActionLabel) }
+            TextButton(
+              onClick = onPrimaryAction,
+              modifier = Modifier.graphicsLayer { scaleX = pulseScale; scaleY = pulseScale },
+            ) { Text(primaryActionLabel) }
           }
           if (onRetry != null) {
             TextButton(onClick = onRetry) { Text(stringResource(R.string.browser_preview_retry)) }

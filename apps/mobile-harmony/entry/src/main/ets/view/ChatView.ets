@@ -840,6 +840,9 @@ export struct XopcChatView {
   }
   @Local atBottom: boolean = true;
   @Local showJumpBottom: boolean = false;
+  @Local unseenReplyCount: number = 0;
+  private lastObservedConversationId: string = '';
+  private lastObservedAssistantRowId: string = '';
   private scrolledTowardLatest: boolean = false;
   private jumpingToBottom: boolean = false;
   @Local bottomRegionHeight: number = 0;
@@ -1032,6 +1035,7 @@ export struct XopcChatView {
   @Monitor('chat.rows', 'chat.liveRow', 'chat.liveActivityRow', 'chat.streaming', 'chat.thinking', 'chat.tool', 'chat.loading', 'generatedMediaGroups', 'activePage')
   onMessageChange(): void {
     this.renderKeys.update(this.chat.selectedId, this.chat.rows, this.chat.liveRow);
+    this.trackUnseenAssistantReply();
     this.updateJumpButton();
     if (!this.visible || !this.activePage || (!this.atBottom && !this.initialScrollPending)
       || this.loadingOlder || (this.chat.loading && !this.chat.cachedHistory)) return;
@@ -1098,14 +1102,41 @@ export struct XopcChatView {
     const footer = this.messagesScroller.getItemRect(this.presentationRows.length + this.leadingListItems());
     return footer.height > 0 && footer.y + footer.height <= this.messageViewportHeight + 24;
   }
+  private trackUnseenAssistantReply(): void {
+    const selectedId = this.chat.selectedId || '';
+    if (selectedId !== this.lastObservedConversationId) {
+      this.lastObservedConversationId = selectedId;
+      this.lastObservedAssistantRowId = '';
+      this.unseenReplyCount = 0;
+    }
+    if (this.chat.loading || this.loadingOlder) return;
+    const rows: XopcChatRow[] = this.chat.rows ?? [];
+    let latestAssistantId = '';
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (rows[i].role === 'assistant') {
+        latestAssistantId = rows[i].id;
+        break;
+      }
+    }
+    if (this.lastObservedAssistantRowId && latestAssistantId && latestAssistantId !== this.lastObservedAssistantRowId
+      && !this.atBottom && !this.initialScrollPending) {
+      this.unseenReplyCount = Math.min(99, this.unseenReplyCount + 1);
+      this.showJumpBottom = true;
+    }
+    if (latestAssistantId) {
+      this.lastObservedAssistantRowId = latestAssistantId;
+    }
+  }
   private updateJumpButton(): void {
     if (!this.visible || !this.messageViewportHeight || this.initialScrollPending) return;
     if (this.atBottom || this.isLatestVisible()) {
       this.scrolledTowardLatest = false;
       this.showJumpBottom = false;
+      this.unseenReplyCount = 0;
       return;
     }
     this.showJumpBottom = this.scrolledTowardLatest === true;
+    if (this.unseenReplyCount > 0) this.showJumpBottom = true;
   }
   private pauseAutomaticScroll(): void {
     this.atBottom = false;
@@ -1120,6 +1151,7 @@ export struct XopcChatView {
     this.initialScrollPending = true; this.initialScrollAttempts = 0;
     this.timelineConcealed = conceal;
     this.atBottom = true; this.scrolledTowardLatest = false; this.showJumpBottom = false;
+    this.unseenReplyCount = 0;
     // A pending prepend may still update rows, but must not restore an obsolete reading anchor.
     this.olderGeneration++; this.loadingOlder = false; this.olderFailed = false;
   }
@@ -3219,34 +3251,50 @@ export struct XopcChatView {
         } else if (event.type === TouchType.Up && this.initialScrollPending) this.onMessageChange();
       })
     if (!this.atBottom && this.showJumpBottom) {
-      Button({ type: ButtonType.Circle }) {
-        if (this.chat.runId) {
-          XopcBrandLoading({ compact: true, reduceMotion: this.layout.reduceMotion })
-        } else {
-          SymbolGlyph($r('sys.symbol.arrow_down')).fontSize(17).fontColor([this.colors.secondary])
-        }
-      }.id('chat-jump-bottom').height(36).width(36).padding(0).margin({ bottom: this.bottomRegionHeight + 8 })
-        .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-        .clickEffect(xopcClickEffect())
-        .transition(xopcPopTransition(this.layout.reduceMotion))
-        .backgroundColor(this.colors.grouped).accessibilityText($r('app.string.chat_jump_bottom'))
-        .onClick((): void => {
-          if (this.jumpingToBottom) return;
-          xopcHaptic('light');
-          const animate = !this.layout.reduceMotion && !this.messagesScroller.isAtEnd();
-          if (!animate) {
-            this.resetMessagePosition(); this.saveReadingPosition(); this.onMessageChange();
-            return;
+      Stack({ alignContent: Alignment.TopEnd }) {
+        Button({ type: ButtonType.Circle }) {
+          if (this.chat.runId) {
+            XopcBrandLoading({ compact: true, reduceMotion: this.layout.reduceMotion })
+          } else {
+            SymbolGlyph($r('sys.symbol.arrow_down')).fontSize(17).fontColor([this.colors.secondary])
           }
-          clearTimeout(this.scrollTimer); this.scrollTimer = -1;
-          this.initialScrollPending = false;
-          this.olderGeneration++; this.loadingOlder = false; this.olderFailed = false;
-          this.jumpingToBottom = true;
-          this.scrolledTowardLatest = false;
-          this.showJumpBottom = false;
-          const last = this.presentationRows.length + this.leadingListItems();
-          this.messagesScroller.scrollToIndex(last, true, ScrollAlign.END);
-        })
+        }.id('chat-jump-bottom').height(36).width(36).padding(0)
+          .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+          .clickEffect(xopcClickEffect())
+          .backgroundColor(this.colors.grouped).accessibilityText($r('app.string.chat_jump_bottom'))
+          .onClick((): void => {
+            if (this.jumpingToBottom) return;
+            xopcHaptic('light');
+            this.unseenReplyCount = 0;
+            const animate = !this.layout.reduceMotion && !this.messagesScroller.isAtEnd();
+            if (!animate) {
+              this.resetMessagePosition(); this.saveReadingPosition(); this.onMessageChange();
+              return;
+            }
+            clearTimeout(this.scrollTimer); this.scrollTimer = -1;
+            this.initialScrollPending = false;
+            this.olderGeneration++; this.loadingOlder = false; this.olderFailed = false;
+            this.jumpingToBottom = true;
+            this.scrolledTowardLatest = false;
+            this.showJumpBottom = false;
+            const last = this.presentationRows.length + this.leadingListItems();
+            this.messagesScroller.scrollToIndex(last, true, ScrollAlign.END);
+          })
+        if (this.unseenReplyCount > 0 && !this.chat.runId) {
+          Text(this.unseenReplyCount >= 99 ? '99+' : this.unseenReplyCount.toString())
+            .id('chat-jump-unread-badge')
+            .fontSize(10).fontWeight(FontWeight.Bold).fontColor(this.colors.chat.onAction)
+            .fontFeature('"tnum" 1')
+            .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+            .constraintSize({ minWidth: 16, minHeight: 16 })
+            .textAlign(TextAlign.Center)
+            .backgroundColor(this.colors.chat.action)
+            .borderRadius(8)
+            .offset({ x: 6, y: -6 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+      }.margin({ bottom: this.bottomRegionHeight + 8 })
+        .transition(xopcPopTransition(this.layout.reduceMotion))
     }
     if (this.timelineConcealed) {
       Column() {
@@ -4254,12 +4302,13 @@ export struct XopcChatView {
   messageSearchSheet() {
     XopcChatMessageSearchSheet({
       rows: this.presentationRows,
+      conversationId: this.chat.selectedId,
       skillLabels: this.skillLabels,
       timestampNowMs: this.timestampNowMs,
       hasOlder: this.chat.hasOlder,
       loading: this.chat.loading,
       topInset: this.chatTopInset,
-      onSelectRow: (row: XopcChatRow): void => { this.openMessageDetail(row); },
+      onSelectRow: (row: XopcChatRow): void => { this.jumpToQuotedMessage(row.id); },
       onLoadOlder: (): void => { void this.chat.loadHistory(true); },
       onClose: (): void => { this.closeMessageSearch(); },
     })

@@ -1,5 +1,5 @@
 import { internalMessageLink } from './messageLink';
-import { markdownSpans, XopcMarkdownBlock, XopcMarkdownSpan, XopcMarkdownTableRow } from './markdown';
+import { markdownSpans, XopcMarkdownBlock, XopcMarkdownCell, XopcMarkdownSpan, XopcMarkdownTableRow } from './markdown';
 
 const compactTableValue = /^[+−-]?(?:[$€£¥￥]\s?|v)?[0-9]+(?:[.,:/\u00a0\u202f-][0-9]+)*(?:\s?(?:[%％‰]|[$€£¥￥]|ms|s|KB|MB|GB|TB))?$/i;
 export const MARKDOWN_TABLE_CELL_INSET: number = 6;
@@ -80,4 +80,60 @@ export function markdownReadingBlocks(blocks: XopcMarkdownBlock[]): XopcMarkdown
     const right = internalMessageLink(next.href || '')?.path || next.href;
     return left !== right;
   });
+}
+
+export type XopcCodeTokenKind = 'plain' | 'comment' | 'string' | 'keyword' | 'number' | 'type';
+
+export interface XopcCodeToken {
+  text: string;
+  kind: XopcCodeTokenKind;
+}
+
+const CODE_TOKEN_RE = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\b(function|const|let|var|return|if|else|switch|case|for|while|do|try|catch|throw|finally|async|await|class|struct|enum|interface|type|import|export|from|public|private|internal|override|def|fun|val|true|false|null|undefined|nil|none|self|this|super|new|in|is|as|select|where|order|group|by|join|insert|update|delete|create|table)\b|\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b|\b([A-Z][A-Za-z0-9_]{1,32})\b/g;
+
+export function markdownCodeHighlightTokens(code: string): XopcCodeToken[] {
+  if (!code || code.length > 12000) return [{ text: code, kind: 'plain' }];
+  const tokens: XopcCodeToken[] = [];
+  CODE_TOKEN_RE.lastIndex = 0;
+  let cursor = 0;
+  let match: RegExpExecArray | null = CODE_TOKEN_RE.exec(code);
+  while (match !== null) {
+    if (match.index > cursor) {
+      tokens.push({ text: code.slice(cursor, match.index), kind: 'plain' });
+    }
+    let kind: XopcCodeTokenKind = 'plain';
+    if (match[1] !== undefined) kind = 'comment';
+    else if (match[2] !== undefined) kind = 'string';
+    else if (match[3] !== undefined) kind = 'keyword';
+    else if (match[4] !== undefined) kind = 'number';
+    else if (match[5] !== undefined) kind = 'type';
+    tokens.push({ text: match[0], kind });
+    cursor = match.index + match[0].length;
+    if (tokens.length > 1200) break;
+    match = CODE_TOKEN_RE.exec(code);
+  }
+  if (cursor < code.length) {
+    tokens.push({ text: code.slice(cursor), kind: 'plain' });
+  }
+  return tokens.length ? tokens : [{ text: code, kind: 'plain' }];
+}
+
+export function markdownTableToTsv(rows: XopcMarkdownTableRow[]): string {
+  return rows.map((row: XopcMarkdownTableRow): string =>
+    row.cells.map((cell: XopcMarkdownCell): string =>
+      markdownSpans(cell.text).map((span: XopcMarkdownSpan): string => span.text).join('').replace(/\t|\r?\n/g, ' '),
+    ).join('\t'),
+  ).join('\n');
+}
+
+export function markdownTableToCsv(rows: XopcMarkdownTableRow[]): string {
+  return rows.map((row: XopcMarkdownTableRow): string =>
+    row.cells.map((cell: XopcMarkdownCell): string => {
+      const plain = markdownSpans(cell.text).map((span: XopcMarkdownSpan): string => span.text).join('');
+      if (/[",\r\n]/.test(plain)) {
+        return '"' + plain.replace(/"/g, '""') + '"';
+      }
+      return plain;
+    }).join(','),
+  ).join('\r\n');
 }

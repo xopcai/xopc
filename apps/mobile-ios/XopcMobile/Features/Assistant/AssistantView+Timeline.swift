@@ -65,53 +65,108 @@ extension AssistantView {
     func messageTimelineScrollView(cards: [String: [GeneratedMediaCard]], viewport: GeometryProxy) -> AnyView {
         let maximumMessageWidth = ChatAppearance.maximumMessageWidth(in: viewport.size.width)
         return AnyView(ScrollViewReader { scroller in
-            ScrollView {
-                timelineContent(cards: cards, maximumMessageWidth: maximumMessageWidth,
-                                viewportHeight: viewport.size.height, scroller: scroller)
-            }
-            .id(conversation?.id)
-            .modifier(ChatTimelineAlignment(commands: timelineScrollCommands) { finishBottomJump($0, scroller: scroller) })
-            .accessibilityIdentifier(isActive ? "chat-message-timeline" : "inactive-chat-message-timeline")
-            .contentMargins(.top, chatHeaderClearance, for: .scrollContent)
-            .contentMargins(.bottom, 24, for: .scrollContent)
-            .coordinateSpace(name: "chat-scroll")
-            .opacity(timelineRevealed ? 1 : 0)
-            .animation(
-                timelineRevealed ? MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion) : nil,
-                value: timelineRevealed
+            applyTimelineObservers(
+                to: ScrollView {
+                    timelineContent(cards: cards, maximumMessageWidth: maximumMessageWidth,
+                                    viewportHeight: viewport.size.height, scroller: scroller)
+                }
+                .id(conversation?.id)
+                .scrollDismissesKeyboard(.interactively)
+                .modifier(ChatTimelineAlignment(commands: timelineScrollCommands) { finishBottomJump($0, scroller: scroller) })
+                .accessibilityIdentifier(isActive ? "chat-message-timeline" : "inactive-chat-message-timeline")
+                .contentMargins(.top, chatHeaderClearance, for: .scrollContent)
+                .contentMargins(.bottom, 24, for: .scrollContent)
+                .coordinateSpace(name: "chat-scroll")
+                .opacity(timelineRevealed ? 1 : 0)
+                .animation(
+                    timelineRevealed ? MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion) : nil,
+                    value: timelineRevealed
+                ),
+                viewportHeight: viewport.size.height,
+                scroller: scroller
             )
-            .onDisappear { resetTimelineTasksOnDisappear() }
-            .onChange(of: state.isLoadingHistory, initial: true) { restoreTimeline(scroller) }
+            .modifier(timelineScrollInteraction())
+            .overlay(alignment: .bottom) {
+                jumpToBottomButton(scroller)
+                    .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: showJumpBottom)
+                    .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: unseenReplyCount)
+            }
+        })
+    }
+
+    private func applyTimelineObservers<Content: View>(
+        to content: Content,
+        viewportHeight: CGFloat,
+        scroller: ScrollViewProxy
+    ) -> some View {
+        content
+            .task(id: foregroundPushSyncKey) { syncForegroundPushState() }
+            .onDisappear {
+                MobilePush.shared.clearActiveForegroundChat(owner: foregroundPushOwner)
+                resetTimelineTasksOnDisappear()
+            }
+            .onChange(of: state.isLoadingHistory, initial: true) {
+                trackUnseenAssistantReply()
+                restoreTimeline(scroller)
+            }
             .onChange(of: state.messages.last) {
+                trackUnseenAssistantReply()
                 restoreTimeline(scroller)
                 scheduleBottomScroll(scroller)
             }
             .onChange(of: chatHeaderClearance) { scheduleBottomScroll(scroller) }
-            .onChange(of: followingBottom) { scheduleBottomScroll(scroller) }
+            .onChange(of: followingBottom) {
+                if followingBottom { unseenReplyCount = 0 }
+                scheduleBottomScroll(scroller)
+            }
             .onChange(of: sidebarOpen) { handleTimelineSidebarChange(scroller) }
-            .onChange(of: viewport.size.height, initial: true) { oldHeight, newHeight in
-                timelineHeight = newHeight
-                restoreTimeline(scroller)
-                if timelineRevealed, oldHeight > 0, newHeight < oldHeight,
-                   isActive, !sidebarOpen, followingBottom, !userScrollingMessages, bottomJumpID == nil
-                {
-                    readingHistory.bottomScrollTask?.cancel()
-                    readingHistory.bottomScrollTask = nil
-                    performImmediateBottomScroll(scroller, animated: true)
-                } else {
-                    scheduleBottomScroll(scroller)
-                }
+            .onChange(of: viewportHeight, initial: true) { oldHeight, newHeight in
+                handleTimelineViewportHeightChange(oldHeight: oldHeight, newHeight: newHeight, scroller: scroller)
             }
             .onChange(of: scrollToLatestToken) {
                 guard scrollToLatestToken > 0, isActive else { return }
                 scrollToLatestMessage(scroller)
             }
-            .modifier(timelineScrollInteraction())
-            .overlay(alignment: .bottom) {
-                jumpToBottomButton(scroller)
-                    .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: showJumpBottom)
+            .onChange(of: pendingSearchJumpID) {
+                handlePendingSearchJump(scroller: scroller)
             }
-        })
+    }
+
+    private var foregroundPushSyncKey: String {
+        "\(configuration.localIdentity ?? "")|\(conversation?.id ?? "")|\(isActive)|\(scenePhase == .active)"
+    }
+
+    private func syncForegroundPushState() {
+        guard isActive, scenePhase == .active, let conversationID = conversation?.id else {
+            MobilePush.shared.clearActiveForegroundChat(owner: foregroundPushOwner)
+            return
+        }
+        let gatewayID = configuration.localIdentity.flatMap { GatewayPairingService.shared.gatewayID(profileID: $0) }
+        MobilePush.shared.setActiveForegroundChat(
+            owner: foregroundPushOwner,
+            gatewayID: gatewayID,
+            conversationID: conversationID
+        )
+    }
+
+    private func handlePendingSearchJump(scroller: ScrollViewProxy) {
+        guard let targetID = pendingSearchJumpID else { return }
+        pendingSearchJumpID = nil
+        jumpToQuotedMessage(targetID, scroller: scroller)
+    }
+
+    private func handleTimelineViewportHeightChange(oldHeight: CGFloat, newHeight: CGFloat, scroller: ScrollViewProxy) {
+        timelineHeight = newHeight
+        restoreTimeline(scroller)
+        if timelineRevealed, oldHeight > 0, newHeight < oldHeight,
+           isActive, !sidebarOpen, followingBottom, !userScrollingMessages, bottomJumpID == nil
+        {
+            readingHistory.bottomScrollTask?.cancel()
+            readingHistory.bottomScrollTask = nil
+            performImmediateBottomScroll(scroller, animated: true)
+        } else {
+            scheduleBottomScroll(scroller)
+        }
     }
 
     func resetTimelineTasksOnDisappear() {
@@ -171,43 +226,36 @@ extension AssistantView {
         isAtBottom = atBottom
         if atBottom {
             showJumpBottom = false
+            unseenReplyCount = 0
+        }
+    }
+
+    func trackUnseenAssistantReply() {
+        guard !state.isLoadingHistory, isLoadedCurrentConversation else { return }
+        let latestKey = state.messages
+            .last(where: { $0.role == "assistant" && $0.isVisibleInTimeline && $0.answerConfirmed })
+            .map { $0.turnId ?? $0.id }
+        if let prior = lastObservedAssistantMessageID,
+           let latestKey,
+           latestKey != prior,
+           positionedTimeline,
+           !followingBottom,
+           !isAtBottom
+        {
+            unseenReplyCount = min(99, unseenReplyCount + 1)
+        }
+        if let latestKey {
+            lastObservedAssistantMessageID = latestKey
         }
     }
 
     @ViewBuilder
     func jumpToBottomButton(_ scroller: ScrollViewProxy) -> some View {
-        if positionedTimeline, !followingBottom, !isAtBottom, showJumpBottom {
+        if positionedTimeline, !followingBottom, !isAtBottom, showJumpBottom || unseenReplyCount > 0 {
             Button {
-                guard bottomJumpID == nil else { return }
-                showJumpBottom = false
-                readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
-                userScrollingMessages = false
-                followingBottom = true
-                if let scope = timelineReadingScope {
-                    readingHistory.removeAnchor(for: scope)
-                }
-                let jumpID = UUID()
-                bottomJumpID = jumpID
-                if #available(iOS 18, *) {
-                    timelineScrollCommands.scrollToBottom(jumpID: jumpID)
-                } else {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
-                        scroller.scrollTo("chat-bottom", anchor: .bottom)
-                    } completion: {
-                        finishBottomJump(jumpID, scroller: scroller)
-                    }
-                }
+                triggerJumpToBottom(scroller)
             } label: {
-                Group {
-                    if state.isRunActive {
-                        LoopiIcon(size: 20, active: true, compact: true, working: true)
-                    } else {
-                        Image(systemName: "arrow.down").font(.system(size: 18, weight: .medium))
-                    }
-                }
-                .frame(width: 36, height: 36)
-                .background(.regularMaterial, in: .circle)
-                .frame(width: 44, height: 44).contentShape(.circle)
+                jumpToBottomButtonLabel
             }
             .buttonStyle(.plain)
             .accessibilityLabel("回到最新消息")
@@ -218,6 +266,60 @@ extension AssistantView {
         }
     }
 
+    private func triggerJumpToBottom(_ scroller: ScrollViewProxy) {
+        guard bottomJumpID == nil else { return }
+        MobileHaptics.light()
+        showJumpBottom = false
+        unseenReplyCount = 0
+        readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
+        userScrollingMessages = false
+        followingBottom = true
+        if let scope = timelineReadingScope {
+            readingHistory.removeAnchor(for: scope)
+        }
+        let jumpID = UUID()
+        bottomJumpID = jumpID
+        if #available(iOS 18, *) {
+            timelineScrollCommands.scrollToBottom(jumpID: jumpID)
+        } else {
+            withAnimation(reduceMotion ? nil : MobileMotion.standardCurve(duration: MobileMotion.standardDuration)) {
+                scroller.scrollTo("chat-bottom", anchor: .bottom)
+            } completion: {
+                finishBottomJump(jumpID, scroller: scroller)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var jumpToBottomButtonLabel: some View {
+        if unseenReplyCount > 0, !state.isRunActive {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.down")
+                    .font(.system(size: 14, weight: .semibold))
+                Text(unseenReplyCount >= 99 ? "99+" : "\(unseenReplyCount)")
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(mobileTheme.onAction)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(mobileTheme.action, in: .capsule)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(.capsule)
+        } else {
+            Group {
+                if state.isRunActive {
+                    LoopiIcon(size: 20, active: true, compact: true, working: true)
+                } else {
+                    Image(systemName: "arrow.down").font(.system(size: 18, weight: .medium))
+                }
+            }
+            .frame(width: 36, height: 36)
+            .background(.regularMaterial, in: .circle)
+            .frame(width: 44, height: 44).contentShape(.circle)
+        }
+    }
+
     func scrollToLatestMessage(_ scroller: ScrollViewProxy) {
         MobileHaptics.light()
         readingHistory.bottomScrollTask?.cancel()
@@ -225,6 +327,7 @@ extension AssistantView {
         userScrollingMessages = false
         followingBottom = true
         showJumpBottom = false
+        unseenReplyCount = 0
         if let scope = timelineReadingScope {
             readingHistory.removeAnchor(for: scope)
         }
@@ -665,6 +768,8 @@ extension AssistantView {
         isAtBottom = true
         followingBottom = true
         showJumpBottom = false
+        unseenReplyCount = 0
+        lastObservedAssistantMessageID = nil
         readingHistory.towardLatest = false
         positionedTimeline = false
         timelineRevealed = false

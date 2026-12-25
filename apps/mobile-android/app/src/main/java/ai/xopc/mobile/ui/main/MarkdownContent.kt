@@ -4,10 +4,15 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.theme.LocalNoteSemanticColors
 import ai.xopc.mobile.theme.NoteSemanticColors
 import ai.xopc.mobile.theme.themedCorners
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
@@ -16,10 +21,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,6 +46,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -52,9 +62,20 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -796,12 +817,59 @@ private fun MarkdownInlineText(
   }
 }
 
+private val codeTokenRegex = Regex(
+  "(//[^\\n]*|/\\*[\\s\\S]*?\\*/|#[^\\n]*)|" +
+    "(\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|`(?:\\\\.|[^`\\\\])*`)|" +
+    "\\b(fun|val|var|class|struct|enum|interface|object|protocol|extension|import|export|from|return|if|else|when|switch|case|for|while|do|try|catch|throw|finally|async|await|const|let|function|def|public|private|internal|override|suspend|true|false|null|nil|none|self|this|super|new|in|is|as|type|select|where|order|group|by|join|insert|update|delete|create|table)\\b|" +
+    "\\b(0x[0-9a-fA-F]+|\\d+(?:\\.\\d+)?)\\b|" +
+    "\\b([A-Z][A-Za-z0-9_]{1,32})\\b",
+)
+
+private fun highlightCodeSnippet(
+  code: String,
+  commentColor: Color,
+  semanticColors: NoteSemanticColors,
+): AnnotatedString {
+  if (code.length > 20_000) return AnnotatedString(code)
+  val stringColor = semanticColors.mintFg
+  val keywordColor = semanticColors.coralFg
+  val numberColor = semanticColors.blueFg
+  val typeColor = semanticColors.purpleFg
+  return buildAnnotatedString {
+    append(code)
+    codeTokenRegex.findAll(code).take(1200).forEach { match ->
+      val style = when {
+        match.groups[1] != null -> SpanStyle(color = commentColor, fontStyle = FontStyle.Italic)
+        match.groups[2] != null -> SpanStyle(color = stringColor)
+        match.groups[3] != null -> SpanStyle(color = keywordColor, fontWeight = FontWeight.Medium)
+        match.groups[4] != null -> SpanStyle(color = numberColor)
+        match.groups[5] != null -> SpanStyle(color = typeColor)
+        else -> null
+      }
+      if (style != null) {
+        addStyle(style, match.range.first, match.range.last + 1)
+      }
+    }
+  }
+}
+
 @Composable
 private fun MarkdownCodeBlock(code: String, info: String, onCopyCode: ((String) -> Unit)?) {
   val language = info.substringBefore(' ').trim()
   var expanded by remember { mutableStateOf(false) }
+  var copied by remember { mutableStateOf(false) }
+  var copyJob by remember { mutableStateOf<Job?>(null) }
+  val scope = rememberCoroutineScope()
+  val view = LocalView.current
+  val streaming = LocalStreamingMarkdown.current
+  val commentColor = MaterialTheme.colorScheme.onSurfaceVariant
+  val semanticColors = LocalNoteSemanticColors.current
   val raw = code.trimEnd('\n', '\r')
   val preview = remember(raw) { markdownCodePreview(raw) }
+  val displayedText = if (expanded) raw else preview
+  val highlighted = remember(displayedText, streaming, commentColor, semanticColors) {
+    if (streaming) AnnotatedString(displayedText) else highlightCodeSnippet(displayedText, commentColor, semanticColors)
+  }
   val codeSurface = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f)
   val headerSurface = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f)
   Surface(
@@ -829,14 +897,23 @@ private fun MarkdownCodeBlock(code: String, info: String, onCopyCode: ((String) 
           )
           if (onCopyCode != null) {
             TextButton(
-              onClick = { onCopyCode(raw) },
+              onClick = {
+                XopcHaptics.confirm(view)
+                onCopyCode(raw)
+                copied = true
+                copyJob?.cancel()
+                copyJob = scope.launch {
+                  delay(1_500L)
+                  copied = false
+                }
+              },
               contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
               modifier = Modifier.heightIn(min = 30.dp),
             ) {
               Text(
-                text = stringResource(R.string.assistant_copy_code),
+                text = if (copied) "✓ ${stringResource(R.string.assistant_copied)}" else stringResource(R.string.assistant_copy_code),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
           }
@@ -845,7 +922,7 @@ private fun MarkdownCodeBlock(code: String, info: String, onCopyCode: ((String) 
       val codeScroll = rememberScrollState()
       MarkdownSelection {
         Text(
-          text = if (expanded) raw else preview,
+          text = highlighted,
           modifier = Modifier
             .fillMaxWidth()
             .claimSidebarRightSwipe(codeScroll.value > 0)
@@ -985,8 +1062,8 @@ private fun MarkdownTable(
   val headerSurface = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
   val rowDividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
   val rows = remember(node) { node.children().flatMap { it.children() } }
-  val visibleRows = remember(rows, expanded, streaming, linkColor, codeBackground, semanticColors, onOpenLink) {
-    val mapped = (if (expanded) rows else rows.take(40)).map { row ->
+  val allRows = remember(rows, streaming, linkColor, codeBackground, semanticColors, onOpenLink) {
+    val mapped = rows.map { row ->
       row.children().filterIsInstance<TableCell>().map { cell ->
         val content = buildAnnotatedString {
           cell.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath = true) }
@@ -1004,6 +1081,9 @@ private fun MarkdownTable(
     } else {
       mapped
     }
+  }
+  val visibleRows = remember(allRows, expanded) {
+    if (expanded) allRows else allRows.take(40)
   }
   val measure = rememberTextMeasurer()
   val density = LocalDensity.current
@@ -1040,7 +1120,66 @@ private fun MarkdownTable(
     val totalWidth = widths.fold(0.dp) { acc, w -> acc + w }
     val tableWidth = maxOf(maxWidth, totalWidth)
     val tableScroll = rememberScrollState()
+    var fullScreenOpen by remember { mutableStateOf(false) }
+    var tableCopied by remember { mutableStateOf(false) }
+    var tableCopyJob by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val view = LocalView.current
+    val isZh = context.resources.configuration.locales[0].language == "zh"
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      if (!streaming && allRows.isNotEmpty()) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.End,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          TextButton(
+            onClick = {
+              XopcHaptics.confirm(view)
+              copyMarkdownTableToClipboard(context, allRows)
+              tableCopied = true
+              tableCopyJob?.cancel()
+              tableCopyJob = scope.launch {
+                delay(1_500L)
+                tableCopied = false
+              }
+            },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            modifier = Modifier.heightIn(min = 30.dp).testTag("markdown-table-copy"),
+          ) {
+            Text(
+              text = if (tableCopied) "✓ ${stringResource(R.string.assistant_copied)}" else stringResource(R.string.assistant_copy),
+              style = MaterialTheme.typography.labelMedium,
+              color = if (tableCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          TextButton(
+            onClick = {
+              XopcHaptics.click(view)
+              scope.launch { shareMarkdownTableCsv(context, allRows) }
+            },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            modifier = Modifier.heightIn(min = 30.dp).testTag("markdown-table-csv"),
+          ) {
+            Text("CSV", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+          TextButton(
+            onClick = {
+              XopcHaptics.selection(view)
+              fullScreenOpen = true
+            },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            modifier = Modifier.heightIn(min = 30.dp).testTag("markdown-table-expand"),
+          ) {
+            Text(
+              text = if (isZh) "全屏" else "Expand",
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
       MarkdownSelection {
         Box(
           modifier = Modifier
@@ -1086,6 +1225,20 @@ private fun MarkdownTable(
             }
           }
         }
+      }
+      if (fullScreenOpen) {
+        MarkdownTableFullScreenDialog(
+          rows = allRows,
+          widths = widths,
+          style = style,
+          inset = inset,
+          headerSurface = headerSurface,
+          rowDividerColor = rowDividerColor,
+          isZh = isZh,
+          onCopy = { copyMarkdownTableToClipboard(context, allRows) },
+          onExportCsv = { scope.launch { shareMarkdownTableCsv(context, allRows) } },
+          onDismiss = { fullScreenOpen = false },
+        )
       }
       if (rows.size > 40) TextButton(onClick = { expanded = !expanded }) {
         Text(stringResource(if (expanded) R.string.message_collapse_content else R.string.assistant_view_more))
@@ -1269,3 +1422,186 @@ private fun Node.children(): List<Node> = buildList {
 }
 
 internal fun FencedCodeBlock.hasClosedChartFence(): Boolean = (closingFenceLength ?: 0) >= openingFenceLength
+
+private fun copyMarkdownTableToClipboard(context: Context, rows: List<List<MarkdownTableCell>>) {
+  val tsv = rows.joinToString("\n") { row ->
+    row.joinToString("\t") { it.content.text.replace('\t', ' ').replace("\r\n", " ").replace('\n', ' ') }
+  }
+  val html = buildString {
+    append("<table>")
+    rows.forEach { row ->
+      append("<tr>")
+      row.forEach { cell ->
+        val tag = if (cell.header) "th" else "td"
+        val escaped = cell.content.text
+          .replace("&", "&amp;")
+          .replace("<", "&lt;")
+          .replace(">", "&gt;")
+        append("<").append(tag).append(">").append(escaped).append("</").append(tag).append(">")
+      }
+      append("</tr>")
+    }
+    append("</table>")
+  }
+  val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+  manager.setPrimaryClip(ClipData.newHtmlText("table", tsv, html))
+}
+
+private suspend fun shareMarkdownTableCsv(context: Context, rows: List<List<MarkdownTableCell>>) {
+  val csv = rows.joinToString("\r\n") { row ->
+    row.joinToString(",") { cell ->
+      val text = cell.content.text
+      if (text.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
+        "\"${text.replace("\"", "\"\"")}\""
+      } else {
+        text
+      }
+    }
+  }
+  runCatching {
+    val file = withContext(Dispatchers.IO) {
+      val dir = File(context.cacheDir, "message-media").apply { mkdirs() }
+      dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(15)?.forEach { it.delete() }
+      File.createTempFile("table-", ".csv", dir).apply { writeText(csv, Charsets.UTF_8) }
+    }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.camera-capture", file)
+    val intent = Intent(Intent.ACTION_SEND)
+      .setType("text/csv")
+      .putExtra(Intent.EXTRA_STREAM, uri)
+      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(Intent.createChooser(intent, "table.csv"))
+  }.onFailure {
+    if (it is CancellationException) throw it
+    xopcShowToast(context, context.getString(R.string.message_preview_unavailable))
+  }
+}
+
+@Composable
+private fun MarkdownTableFullScreenDialog(
+  rows: List<List<MarkdownTableCell>>,
+  widths: List<androidx.compose.ui.unit.Dp>,
+  style: androidx.compose.ui.text.TextStyle,
+  inset: androidx.compose.ui.unit.Dp,
+  headerSurface: Color,
+  rowDividerColor: Color,
+  isZh: Boolean,
+  onCopy: () -> Unit,
+  onExportCsv: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var rotated by remember { mutableStateOf(false) }
+  var copied by remember { mutableStateOf(false) }
+  var copyJob by remember { mutableStateOf<Job?>(null) }
+  val scope = rememberCoroutineScope()
+  val view = LocalView.current
+  val hScroll = rememberScrollState()
+  val vScroll = rememberScrollState()
+  val totalWidth = widths.fold(0.dp) { acc, w -> acc + w }
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .background(MaterialTheme.colorScheme.surface)
+        .statusBarsPadding()
+        .navigationBarsPadding()
+        .testTag("markdown-table-fullscreen"),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        TextButton(onClick = {
+          XopcHaptics.selection(view)
+          rotated = !rotated
+        }, modifier = Modifier.testTag("markdown-table-rotate")) {
+          Text(if (rotated) (if (isZh) "竖排" else "Portrait") else (if (isZh) "横看 90°" else "Rotate 90°"))
+        }
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = {
+          XopcHaptics.confirm(view)
+          onCopy()
+          copied = true
+          copyJob?.cancel()
+          copyJob = scope.launch { delay(1_500L); copied = false }
+        }) {
+          Text(if (copied) "✓ ${stringResource(R.string.assistant_copied)}" else stringResource(R.string.assistant_copy))
+        }
+        TextButton(onClick = {
+          XopcHaptics.click(view)
+          onExportCsv()
+        }) {
+          Text("CSV")
+        }
+        TextButton(onClick = onDismiss, modifier = Modifier.testTag("markdown-table-fullscreen-close")) {
+          Text(stringResource(R.string.assistant_close))
+        }
+      }
+      HorizontalDivider(thickness = 0.5.dp, color = rowDividerColor)
+      Box(
+        modifier = Modifier.weight(1f).fillMaxWidth().padding(12.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        val rotationModifier = if (rotated) {
+          Modifier
+            .layout { measurable, constraints ->
+              val swapped = constraints.copy(
+                minWidth = constraints.minHeight,
+                maxWidth = constraints.maxHeight,
+                minHeight = constraints.minWidth,
+                maxHeight = constraints.maxWidth,
+              )
+              val placeable = measurable.measure(swapped)
+              layout(placeable.height, placeable.width) {
+                placeable.place(
+                  x = (placeable.height - placeable.width) / 2,
+                  y = (placeable.width - placeable.height) / 2,
+                )
+              }
+            }
+            .rotate(90f)
+        } else {
+          Modifier
+        }
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .then(rotationModifier)
+            .verticalScroll(vScroll)
+            .horizontalScroll(hScroll),
+        ) {
+          Column(modifier = Modifier.width(maxOf(totalWidth, 240.dp))) {
+            rows.forEachIndexed { rowIndex, row ->
+              val isHeaderRow = row.any { it.header }
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .background(if (isHeaderRow) headerSurface else Color.Transparent),
+                verticalAlignment = Alignment.Top,
+              ) {
+                row.forEachIndexed { column, cell ->
+                  Text(
+                    text = cell.content,
+                    modifier = Modifier
+                      .width(widths.getOrElse(column) { 96.dp })
+                      .padding(horizontal = inset, vertical = 10.dp),
+                    style = style,
+                    color = if (cell.header) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+                    textAlign = cell.alignment,
+                    fontWeight = cell.weight,
+                  )
+                }
+              }
+              if (rowIndex < rows.lastIndex) {
+                HorizontalDivider(thickness = 0.5.dp, color = rowDividerColor)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

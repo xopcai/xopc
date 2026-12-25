@@ -72,7 +72,7 @@ describe('chat image gallery preview', () => {
     expect(media).toContain(".id('chat-media-next-image')");
     expect(pager).toContain('Swiper()');
     expect(pager).toContain('.cachedCount(1)');
-    expect(pager).toContain('.disableSwipe(this.requestedZoom > 1.01)');
+    expect(pager).toContain('.disableSwipe(this.requestedZoom > 1.01 || this.dismissDragging)');
     expect(media).not.toContain('await this.openPreview();\n  }\n  private reset()');
     expect(media).toContain('saveChatMedia(context, this.activeFile(), this.conversationId)');
     expect(media).toContain('createChatMediaShare(this.activeFile(), this.conversationId)');

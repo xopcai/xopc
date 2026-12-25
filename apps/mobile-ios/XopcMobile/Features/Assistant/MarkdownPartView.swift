@@ -1,4 +1,6 @@
+// swiftlint:disable file_length
 import SwiftUI
+import UniformTypeIdentifiers
 import UIKit
 
 struct MarkdownPartView: View {
@@ -19,7 +21,12 @@ struct MarkdownPartView: View {
     let onBlockTap: ((Int) -> Void)?
     let onOpenAttachment: ((NoteAttachment) -> Void)?
 
+    @Environment(\.locale) private var locale
     @State private var expanded = false
+    @State private var copiedCode = false
+    @State private var copiedTable = false
+    @State private var showingFullScreenTable = false
+    @State private var copyResetTask: Task<Void, Never>?
     @State private var tableViewport: CGFloat = 0
     @ScaledMetric(relativeTo: .subheadline) private var tableFontSize: CGFloat = 14
     private let cellInset: CGFloat = 10
@@ -247,24 +254,16 @@ struct MarkdownPartView: View {
 private extension MarkdownPartView {
     func codeBlockView(_ text: String) -> some View {
         let radius = mobileTheme.corner(MobileDesignTokens.radiusSm)
+        let preview = codePreview(text)
+        let displayed = expanded ? text : preview
+        let detected = MarkdownCodeSyntax.inferLanguage(displayed)
+        let highlighted = streaming
+            ? AttributedString(displayed)
+            : MarkdownCodeSyntax.highlight(displayed, dark: colorScheme == .dark)
         return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Spacer()
-                Button {
-                    UIPasteboard.general.string = text
-                } label: {
-                    Label("复制代码", systemImage: "doc.on.doc")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(mobileTheme.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-            }
-            .background(Color.primary.opacity(0.04))
+            codeBlockHeader(text: text, languageLabel: detected)
             ScrollView(.horizontal) {
-                Text(expanded ? text : codePreview(text))
+                Text(highlighted)
                     .font(.system(.footnote, design: .monospaced))
                     .lineSpacing(3)
                     .chatTextSelection(textSelectable)
@@ -273,7 +272,7 @@ private extension MarkdownPartView {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("markdown-code")
-            if codePreview(text) != text {
+            if preview != text {
                 Button(expanded ? "收起" : "查看更多") { expanded.toggle() }
                     .font(.caption.weight(.medium))
                     .foregroundStyle(mobileTheme.action)
@@ -283,6 +282,40 @@ private extension MarkdownPartView {
         }
         .background(Color.primary.opacity(0.035), in: .rect(cornerRadius: radius))
         .clipShape(.rect(cornerRadius: radius))
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
+        }
+    }
+
+    private func codeBlockHeader(text: String, languageLabel: String) -> some View {
+        HStack(spacing: 8) {
+            Text(languageLabel)
+                .font(.caption.monospaced())
+                .foregroundStyle(mobileTheme.secondary)
+                .padding(.leading, 12)
+            Spacer()
+            Button {
+                UIPasteboard.general.string = text
+                MobileHaptics.success()
+                copiedCode = true
+                copyResetTask?.cancel()
+                copyResetTask = Task {
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    guard !Task.isCancelled else { return }
+                    copiedCode = false
+                }
+            } label: {
+                Label(copiedCode ? "已复制" : "复制代码", systemImage: copiedCode ? "checkmark" : "doc.on.doc")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(copiedCode ? mobileTheme.action : mobileTheme.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
+        .background(Color.primary.opacity(0.04))
     }
 
     func resolvedInlineAttachment(from text: String) -> ResolvedMarkdownAttachment? {
@@ -310,37 +343,11 @@ private extension MarkdownPartView {
         let safeViewport = tableViewport.isFinite ? max(0, tableViewport) : 0
         let tableWidth = max(safeViewport, totalWidth)
         return VStack(alignment: .leading, spacing: 4) {
+            if !streaming, !rows.isEmpty {
+                tableToolbar(rows: rows, alignments: alignments)
+            }
             ScrollView(.horizontal) {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(visibleRows.enumerated()), id: \.element.id) { rowIndex, row in
-                        HStack(alignment: .top, spacing: 0) {
-                            ForEach(Array(row.cells.enumerated()), id: \.element.id) { columnIndex, cell in
-                                let alignment = columnIndex < alignments.count ? alignments[columnIndex] : .leading
-                                let cellWidth: CGFloat? = widths.indices.contains(columnIndex)
-                                    ? max(16, widths[columnIndex] - 2 * cellInset) : nil
-                                inline(cell.text, fontSize: tableFontSize, animated: false)
-                                    .font(.system(size: tableFontSize))
-                                    .fontWeight(row.isHeader ? .semibold : .regular)
-                                    .foregroundStyle(row.isHeader ? mobileTheme.foreground : mobileTheme.foreground.opacity(0.92))
-                                    .multilineTextAlignment(textAlignment(alignment))
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(width: cellWidth, alignment: frameAlignment(alignment))
-                                    .padding(.horizontal, cellInset)
-                                    .padding(.vertical, 9)
-                            }
-                        }
-                        .frame(minWidth: tableWidth, alignment: .leading)
-                        .background(row.isHeader ? Color.primary.opacity(0.055) : Color.clear)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("markdown-table-row-\(rowIndex)")
-                        if rowIndex < visibleRows.count - 1 {
-                            Rectangle()
-                                .fill(mobileTheme.border.opacity(0.5))
-                                .frame(height: 0.5)
-                                .frame(minWidth: tableWidth)
-                        }
-                    }
-                }
+                tableGridContent(rows: Array(visibleRows), alignments: alignments, widths: widths, tableWidth: tableWidth)
             }
             .background(Color.primary.opacity(0.035), in: .rect(cornerRadius: radius))
             .clipShape(.rect(cornerRadius: radius))
@@ -348,6 +355,100 @@ private extension MarkdownPartView {
             .accessibilityIdentifier("markdown-table")
             if rows.count > 40 {
                 Button(expanded ? "收起" : "查看更多") { expanded.toggle() }.frame(minHeight: 44)
+            }
+        }
+        .sheet(isPresented: $showingFullScreenTable) {
+            MarkdownTableDetailView(
+                rows: rows,
+                alignments: alignments,
+                tableFontSize: tableFontSize,
+                cellInset: cellInset
+            )
+        }
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
+        }
+    }
+
+    private func tableToolbar(rows: [MarkdownTableRow], alignments: [MarkdownTableAlignment]) -> some View {
+        let isZh = locale.language.languageCode?.identifier == "zh"
+        let csv = MarkdownTableExport.csv(rows: rows)
+        return HStack(spacing: 10) {
+            Spacer()
+            Button {
+                MarkdownTableExport.copyRichTable(rows: rows, alignments: alignments)
+                MobileHaptics.success()
+                copiedTable = true
+                copyResetTask?.cancel()
+                copyResetTask = Task {
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    guard !Task.isCancelled else { return }
+                    copiedTable = false
+                }
+            } label: {
+                Label(copiedTable ? (isZh ? "已复制" : "Copied") : (isZh ? "复制" : "Copy"),
+                      systemImage: copiedTable ? "checkmark" : "doc.on.doc")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(copiedTable ? mobileTheme.action : mobileTheme.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("markdown-table-copy")
+            ShareLink(item: csv, preview: SharePreview("table.csv")) {
+                Label("CSV", systemImage: "square.and.arrow.up")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(mobileTheme.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("markdown-table-csv")
+            Button {
+                MobileHaptics.selection()
+                showingFullScreenTable = true
+            } label: {
+                Label(isZh ? "全屏" : "Expand", systemImage: "arrow.up.left.and.arrow.down.right")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(mobileTheme.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("markdown-table-expand")
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func tableGridContent(
+        rows: [MarkdownTableRow],
+        alignments: [MarkdownTableAlignment],
+        widths: [CGFloat],
+        tableWidth: CGFloat
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { rowIndex, row in
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(Array(row.cells.enumerated()), id: \.element.id) { columnIndex, cell in
+                        let alignment = columnIndex < alignments.count ? alignments[columnIndex] : .leading
+                        let cellWidth: CGFloat? = widths.indices.contains(columnIndex)
+                            ? max(16, widths[columnIndex] - 2 * cellInset) : nil
+                        inline(cell.text, fontSize: tableFontSize, animated: false)
+                            .font(.system(size: tableFontSize))
+                            .fontWeight(row.isHeader ? .semibold : .regular)
+                            .foregroundStyle(row.isHeader ? mobileTheme.foreground : mobileTheme.foreground.opacity(0.92))
+                            .multilineTextAlignment(textAlignment(alignment))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(width: cellWidth, alignment: frameAlignment(alignment))
+                            .padding(.horizontal, cellInset)
+                            .padding(.vertical, 9)
+                    }
+                }
+                .frame(minWidth: tableWidth, alignment: .leading)
+                .background(row.isHeader ? Color.primary.opacity(0.055) : Color.clear)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("markdown-table-row-\(rowIndex)")
+                if rowIndex < rows.count - 1 {
+                    Rectangle()
+                        .fill(mobileTheme.border.opacity(0.5))
+                        .frame(height: 0.5)
+                        .frame(minWidth: tableWidth)
+                }
             }
         }
     }
@@ -440,4 +541,222 @@ private struct ResolvedMarkdownAttachment {
     let attachment: NoteAttachment?
     let label: String
     let id: String
+}
+
+private enum MarkdownCodeSyntax {
+    private static let tokenPattern =
+        #"(//[^\n]*|/\*[\s\S]*?\*/|#[^\n]*)|"#
+        + #"("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|"#
+        + #"\b(func|let|var|struct|class|enum|protocol|extension|import|export|from|return|if|else|"#
+        + #"switch|case|for|while|guard|try|catch|throw|async|await|const|function|def|fun|val|"#
+        + #"public|private|internal|override|true|false|nil|null|none|self|this|super|in|is|as|"#
+        + #"type|select|where|order|group|by|join|insert|update|delete|create|table)\b|"#
+        + #"\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b|"#
+        + #"\b([A-Z][A-Za-z0-9_]{1,32})\b"#
+
+    private static let tokenRegex = try? NSRegularExpression(pattern: tokenPattern)
+
+    static func inferLanguage(_ source: String) -> String {
+        let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("["), trimmed.contains("\":") { return "JSON" }
+        if trimmed.contains("import SwiftUI") || trimmed.contains("func ") && trimmed.contains("->") { return "Swift" }
+        if trimmed.contains("fun ") && (trimmed.contains("val ") || trimmed.contains("@Composable")) { return "Kotlin" }
+        if trimmed.contains("def ") && trimmed.contains(":") { return "Python" }
+        if trimmed.contains("const ") || trimmed.contains("function ") || trimmed.contains("interface ") { return "TypeScript" }
+        if trimmed.uppercased().contains("SELECT ") && trimmed.uppercased().contains(" FROM ") { return "SQL" }
+        if trimmed.hasPrefix("#!/") || trimmed.hasPrefix("$ ") || trimmed.hasPrefix("git ") || trimmed.hasPrefix("pnpm ") { return "Shell" }
+        return "Code"
+    }
+
+    static func highlight(_ source: String, dark: Bool) -> AttributedString {
+        var result = AttributedString(source)
+        guard source.utf16.count <= 20_000, let regex = tokenRegex else { return result }
+        let commentColor = dark ? Color(red: 0.49, green: 0.52, blue: 0.56) : Color(red: 0.42, green: 0.45, blue: 0.49)
+        let stringColor = dark ? Color(red: 0.65, green: 0.84, blue: 1.0) : Color(red: 0.04, green: 0.19, blue: 0.41)
+        let keywordColor = dark ? Color(red: 1.0, green: 0.48, blue: 0.45) : Color(red: 0.81, green: 0.13, blue: 0.18)
+        let numberColor = dark ? Color(red: 0.47, green: 0.75, blue: 1.0) : Color(red: 0.02, green: 0.31, blue: 0.68)
+        let typeColor = dark ? Color(red: 0.82, green: 0.66, blue: 1.0) : Color(red: 0.51, green: 0.31, blue: 0.87)
+        let fullRange = NSRange(source.startIndex ..< source.endIndex, in: source)
+        let matches = regex.matches(in: source, range: fullRange)
+        for match in matches.prefix(1200) {
+            guard let swiftRange = Range(match.range, in: source),
+                  let attrRange = Range(swiftRange, in: result) else { continue }
+            if match.range(at: 1).location != NSNotFound {
+                result[attrRange].foregroundColor = commentColor
+            } else if match.range(at: 2).location != NSNotFound {
+                result[attrRange].foregroundColor = stringColor
+            } else if match.range(at: 3).location != NSNotFound {
+                result[attrRange].foregroundColor = keywordColor
+                result[attrRange].font = .system(.footnote, design: .monospaced).weight(.medium)
+            } else if match.range(at: 4).location != NSNotFound {
+                result[attrRange].foregroundColor = numberColor
+            } else if match.range(at: 5).location != NSNotFound {
+                result[attrRange].foregroundColor = typeColor
+            }
+        }
+        return result
+    }
+}
+
+private enum MarkdownTableExport {
+    static func plainText(_ raw: String) -> String {
+        if let parsed = try? AttributedString(markdown: raw, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            return String(parsed.characters)
+        }
+        return raw
+    }
+
+    static func tsv(rows: [MarkdownTableRow]) -> String {
+        rows.map { row in
+            row.cells.map { cell in
+                plainText(cell.text)
+                    .replacingOccurrences(of: "\t", with: " ")
+                    .replacingOccurrences(of: "\r\n", with: " ")
+                    .replacingOccurrences(of: "\n", with: " ")
+            }.joined(separator: "\t")
+        }.joined(separator: "\n")
+    }
+
+    static func csv(rows: [MarkdownTableRow]) -> String {
+        rows.map { row in
+            row.cells.map { cell in
+                let text = plainText(cell.text)
+                if text.contains(",") || text.contains("\"") || text.contains("\n") || text.contains("\r") {
+                    return "\"\(text.replacingOccurrences(of: "\"", with: "\"\""))\""
+                }
+                return text
+            }.joined(separator: ",")
+        }.joined(separator: "\r\n")
+    }
+
+    static func html(rows: [MarkdownTableRow], alignments: [MarkdownTableAlignment]) -> String {
+        var out = "<table>"
+        for row in rows {
+            out += "<tr>"
+            for (idx, cell) in row.cells.enumerated() {
+                let tag = row.isHeader ? "th" : "td"
+                let align: String = switch idx < alignments.count ? alignments[idx] : .leading {
+                case .leading: "left"
+                case .center: "center"
+                case .trailing: "right"
+                }
+                let escaped = plainText(cell.text)
+                    .replacingOccurrences(of: "&", with: "&amp;")
+                    .replacingOccurrences(of: "<", with: "&lt;")
+                    .replacingOccurrences(of: ">", with: "&gt;")
+                out += "<\(tag) style=\"text-align:\(align)\">\(escaped)</\(tag)>"
+            }
+            out += "</tr>"
+        }
+        return out + "</table>"
+    }
+
+    @MainActor
+    static func copyRichTable(rows: [MarkdownTableRow], alignments: [MarkdownTableAlignment]) {
+        let plain = tsv(rows: rows)
+        let htmlString = html(rows: rows, alignments: alignments)
+        var item: [String: Any] = [UTType.utf8PlainText.identifier: plain]
+        if let htmlData = htmlString.data(using: .utf8) {
+            item[UTType.html.identifier] = htmlData
+        }
+        UIPasteboard.general.setItems([item])
+    }
+}
+
+private struct MarkdownTableDetailView: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    let rows: [MarkdownTableRow]
+    let alignments: [MarkdownTableAlignment]
+    let tableFontSize: CGFloat
+    let cellInset: CGFloat
+    @State private var rotated = false
+    @State private var copied = false
+    @State private var copyResetTask: Task<Void, Never>?
+
+    private var isZh: Bool {
+        locale.language.languageCode?.identifier == "zh"
+    }
+
+    var body: some View {
+        NavigationStack {
+            GeometryReader { proxy in
+                let contentWidth = rotated ? proxy.size.height : proxy.size.width
+                let contentHeight = rotated ? proxy.size.width : proxy.size.height
+                ScrollView([.horizontal, .vertical]) {
+                    tableBody
+                        .padding(16)
+                }
+                .frame(width: contentWidth, height: contentHeight)
+                .rotationEffect(rotated ? .degrees(90) : .zero)
+                .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+            .background(mobileTheme.canvas.ignoresSafeArea())
+            .navigationTitle(isZh ? "表格视图" : "Table")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { detailToolbar }
+            .onDisappear {
+                copyResetTask?.cancel()
+                copyResetTask = nil
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var detailToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button {
+                MobileHaptics.selection()
+                rotated.toggle()
+            } label: {
+                Label(rotated ? (isZh ? "竖排" : "Portrait") : (isZh ? "横看" : "Rotate"),
+                      systemImage: "rotate.right")
+            }
+            .accessibilityIdentifier("markdown-table-rotate")
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button {
+                MarkdownTableExport.copyRichTable(rows: rows, alignments: alignments)
+                MobileHaptics.success()
+                copied = true
+                copyResetTask?.cancel()
+                copyResetTask = Task {
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    guard !Task.isCancelled else { return }
+                    copied = false
+                }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+            }
+            ShareLink(item: MarkdownTableExport.csv(rows: rows), preview: SharePreview("table.csv")) {
+                Image(systemName: "square.and.arrow.up")
+            }
+            Button(isZh ? "关闭" : "Close") { dismiss() }
+        }
+    }
+
+    private var tableBody: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { rowIndex, row in
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(Array(row.cells.enumerated()), id: \.element.id) { colIndex, cell in
+                        let alignment = colIndex < alignments.count ? alignments[colIndex] : .leading
+                        Text(StreamingMarkdownText.parseInlineAttributedString(cell.text))
+                            .font(.system(size: tableFontSize, weight: row.isHeader ? .semibold : .regular))
+                            .foregroundStyle(row.isHeader ? mobileTheme.foreground : mobileTheme.foreground.opacity(0.92))
+                            .multilineTextAlignment(alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)
+                            .frame(minWidth: 96, maxWidth: 260, alignment: alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)
+                            .padding(.horizontal, cellInset)
+                            .padding(.vertical, 10)
+                    }
+                }
+                .background(row.isHeader ? Color.primary.opacity(0.06) : Color.clear)
+                if rowIndex < rows.count - 1 {
+                    Rectangle().fill(mobileTheme.border.opacity(0.5)).frame(height: 0.5)
+                }
+            }
+        }
+        .background(Color.primary.opacity(0.035), in: .rect(cornerRadius: mobileTheme.corner(12)))
+    }
 }
