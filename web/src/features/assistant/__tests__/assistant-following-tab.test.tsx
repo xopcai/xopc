@@ -306,7 +306,8 @@ describe('AssistantTaskPanel 3-tab and chat-first Following flow', () => {
     const handled = [...panel.querySelectorAll('button')].find(button => button.textContent === 'Mark handled');
     await act(async () => handled!.click());
     expect(fetchJson).toHaveBeenCalledWith(expect.stringContaining('/api/proactive/inbox/pending-1/act'), expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ action: 'approve', idempotencyKey: 'ada-inbox:approve:pending-1' }),
+      method: 'POST',
+      body: expect.stringMatching(/^\{"action":"approve","idempotencyKey":"ada-inbox:approve:pending-1:\d+"\}$/),
     }));
     expect(panel.textContent).not.toContain('Review meeting notes');
     expect(container.querySelector('[aria-label="1 need attention"]')).toBeNull();
