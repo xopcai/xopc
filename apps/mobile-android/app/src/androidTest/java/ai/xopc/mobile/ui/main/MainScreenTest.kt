@@ -3661,7 +3661,8 @@ class MainScreenTest {
         onOpenLink = {}, onCopy = {})
     }
     for (tag in listOf("message-copy-answer-actions", "message-save-note-answer-actions",
-      "message-read-aloud-answer-actions", "message-more-answer-actions")) {
+      "message-read-aloud-answer-actions", "message-more-answer-actions",
+      "message-quick-copy-answer-actions", "message-quick-more-answer-actions")) {
       composeTestRule.onNodeWithTag(tag).assertDoesNotExist()
     }
     composeTestRule.onNodeWithTag("message-assistant-card-answer-actions")
