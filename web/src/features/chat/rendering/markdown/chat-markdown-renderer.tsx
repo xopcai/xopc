@@ -69,7 +69,12 @@ function ChatLink({ node, href = '', children, className, ...props }: ComponentP
       intent = { kind: 'internal-route', route: `${url.pathname}${url.search}` };
     }
   }
-  const target = !href.startsWith('#') && intent.kind !== 'internal-route' && environment.openFile ? parseWorkspaceFileLinkTarget(href) : null;
+  const mediaSource = !href.startsWith('#') && intent.kind !== 'internal-route' && environment.openFile
+    ? parseGatewayChatImageSource(href)
+    : null;
+  const target = !href.startsWith('#') && intent.kind !== 'internal-route' && environment.openFile
+    ? parseWorkspaceFileLinkTarget(href) ?? (mediaSource ? { path: mediaSource, kind: 'absolute' as const } : null)
+    : null;
   if (!fragment && !target && intent.kind === 'blocked') return <>{children}</>;
   const internalRoute = intent.kind === 'internal-route' ? intent.route : undefined;
   const internal = Boolean(internalRoute);

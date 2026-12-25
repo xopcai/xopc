@@ -5,7 +5,7 @@ const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock('@/lib/fetch', () => ({ apiFetch }));
 vi.mock('@/lib/url', () => ({ apiUrl: (path: string) => path }));
 
-import { clearWorkspaceSpaceCache, deleteWorkspaceFile, resolveWorkspaceFileReference, uploadWorkspaceFile } from '../workspace-api';
+import { clearWorkspaceSpaceCache, deleteWorkspaceFile, fetchWorkspaceFileBlob, resolveWorkspaceFileReference, uploadWorkspaceFile } from '../workspace-api';
 
 const space = {
   id: 'space-1', title: 'Project', kind: 'workspace', bindings: [{ kind: 'project', id: 'project one' }], writable: true,
@@ -93,6 +93,28 @@ describe('resolveWorkspaceFileReference', () => {
     expect(request[1].body).toBeInstanceOf(FormData);
     expect((request[1].body as FormData).get('directory')).toBe('nested');
     expect((request[1].body as FormData).get('file')).toBe(file);
+  });
+
+  it('still resolves local or library files when the context space is unavailable', async () => {
+    apiFetch
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'Unavailable' } }), { status: 409 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ resource })));
+
+    await expect(resolveWorkspaceFileReference('today-proactive-xopc-review.html', { conversationId: 'session' }))
+      .resolves.toMatchObject({ fileId: 'file-1', workspaceRelativePath: 'nested/file.html' });
+    expect(apiFetch).toHaveBeenNthCalledWith(2, '/api/files/resolve', {
+      method: 'POST',
+      body: JSON.stringify({ path: 'today-proactive-xopc-review.html', conversationId: 'session' }),
+    });
+  });
+
+  it('fetches binary blobs directly when a resolved file resource id is provided', async () => {
+    apiFetch.mockResolvedValueOnce(new Response('binary-bytes'));
+
+    const blob = await fetchWorkspaceFileBlob('report.pdf', { conversationId: 'session' }, { id: 'space-library.abc' });
+    expect(await blob.text()).toBe('binary-bytes');
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+    expect(apiFetch).toHaveBeenCalledWith('/api/files/space-library.abc/content', { headers: { Accept: '*/*' } });
   });
 
   it('deletes a managed file by its opaque resource id', async () => {

@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,14 +8,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigSchema } from '../../../../config/schema.js';
 import { seedTestAgentCatalog } from '../../../../agent-catalog/test-support.js';
-import { fileResourceId, fileSpaceId } from '../../../../files/file-service.js';
+import { fileResourceId, fileSpaceId, SPACE_LIBRARY_SPACE_ID } from '../../../../files/file-service.js';
+import { saveMediaBuffer } from '../../../../media/store.js';
 import { effectiveWorkspacePathForSession } from '../../../../session/session-workspace.js';
+import { archiveSpaceContent, spaceMarkdown } from '../../../../space/ingest.js';
+import { getSpaceItem } from '../../../../space/repository.js';
 import { getSessionConfig, setSessionConfig } from '../../../../storage/sqlite/config-repository.js';
 import { getProjectForSession } from '../../../../projects/workspace.js';
 import { ensureSessionRecord, patchSessionMetadata } from '../../../../storage/sqlite/session-repository.js';
 import { ProjectService } from '../../../../projects/index.js';
 import {
   closeXopcDatabase,
+  getSqliteDatabase,
   openXopcDatabase,
   resetXopcDatabaseSingletonForTest,
 } from '../../../../storage/sqlite/index.js';
@@ -496,5 +500,170 @@ describe('files routes', () => {
     const responses = await Promise.all([request('two'), request('three')]);
     expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
     expect(['two', 'three']).toContain(readFileSync(join(workspace, 'note.txt'), 'utf8'));
+  });
+
+  it('previews archived Library (Space) HTML and inline Markdown files by filename, URI, or deleted path', async () => {
+    const workspace = join(stateDir, 'workspace');
+    mkdirSync(workspace, { recursive: true });
+    const { app, project } = appFor(workspace);
+    const spaceId = fileSpaceId(realpathSync(workspace));
+    const convA = randomUUID();
+    const convB = randomUUID();
+    ensureSessionRecord(convA, workspace, { agentId: 'main' });
+    ensureSessionRecord(convB, workspace, { agentId: 'main' });
+
+    const htmlA = Buffer.from('<!doctype html><h1>Today Review A</h1>', 'utf8');
+    const htmlB = Buffer.from('<!doctype html><h1>Today Review B</h1>', 'utf8');
+    const mediaA = await saveMediaBuffer(htmlA, {
+      bucket: 'outbound',
+      contentType: 'text/html',
+      originalFilename: 'today-proactive-xopc-review.html',
+    });
+    const mediaB = await saveMediaBuffer(htmlB, {
+      bucket: 'outbound',
+      contentType: 'text/html',
+      originalFilename: 'today-proactive-xopc-review.html',
+    });
+
+    const db = getSqliteDatabase();
+    const itemA = archiveSpaceContent(db, {
+      key: `turn:${convA}:1`,
+      kind: 'chat',
+      conversationId: convA,
+      projectId: project.id,
+      createdAt: 1000,
+    }, `media:${mediaA.id}`, 'today-proactive-xopc-review.html', {
+      kind: 'site',
+      mediaId: mediaA.id,
+      fileName: 'today-proactive-xopc-review.html',
+      mimeType: 'text/html',
+      size: htmlA.length,
+      sha256: createHash('sha256').update(htmlA).digest('hex'),
+    })!;
+    const itemB = archiveSpaceContent(db, {
+      key: `turn:${convB}:1`,
+      kind: 'chat',
+      conversationId: convB,
+      createdAt: 2000,
+    }, `media:${mediaB.id}`, 'today-proactive-xopc-review.html', {
+      kind: 'site',
+      mediaId: mediaB.id,
+      fileName: 'today-proactive-xopc-review.html',
+      mimeType: 'text/html',
+      size: htmlB.length,
+      sha256: createHash('sha256').update(htmlB).digest('hex'),
+    })!;
+    const versionA = getSpaceItem(itemA)!.currentVersion.id;
+
+    // Conversation-scoped filename lookup prefers convA even though convB is newer.
+    const resolvedA = await app.request('/api/files/resolve', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ spaceId, path: 'today-proactive-xopc-review.html', conversationId: convA }),
+    });
+    expect(resolvedA.status).toBe(200);
+    const bodyA = await resolvedA.json() as { resource: { id: string; spaceId: string; name: string; relativePath: string; capabilities: string[]; revision: string } };
+    expect(bodyA.resource.spaceId).toBe(SPACE_LIBRARY_SPACE_ID);
+    expect(bodyA.resource.name).toBe('today-proactive-xopc-review.html');
+    expect(bodyA.resource.capabilities).toContain('preview');
+    expect(bodyA.resource.capabilities).not.toContain('edit');
+
+    const contentA = await app.request(`/api/files/${encodeURIComponent(bodyA.resource.id)}/content`);
+    expect(contentA.status).toBe(200);
+    expect(await contentA.text()).toBe('<!doctype html><h1>Today Review A</h1>');
+
+    const hostPathA = await app.request(`/api/files/${encodeURIComponent(bodyA.resource.id)}/host-path`);
+    expect(hostPathA.status).toBe(200);
+    expect((await hostPathA.json() as { absolutePath: string }).absolutePath).toBe(mediaA.path);
+
+    // Read-only protection for Library items.
+    expect((await app.request(`/api/files/${encodeURIComponent(bodyA.resource.id)}/content`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ content: 'mutated', revision: bodyA.resource.revision }),
+    })).status).toBe(403);
+    expect((await app.request(`/api/files/${encodeURIComponent(bodyA.resource.id)}`, { method: 'DELETE' })).status).toBe(403);
+
+    // Missing absolute path still falls back to archived Library copy, and direct URIs work without spaceId.
+    for (const candidatePath of [
+      '/tmp/deleted-worktree/today-proactive-xopc-review.html',
+      `xopc-space:${itemA}/${versionA}`,
+      `/api/spaces/items/${itemA}/versions/${versionA}/content`,
+      mediaA.uri,
+      bodyA.resource.relativePath,
+    ]) {
+      const res = await app.request('/api/files/resolve', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: candidatePath, conversationId: convA }),
+      });
+      expect(res.status, `expected ${candidatePath} to resolve`).toBe(200);
+      const data = await res.json() as { resource: { id: string } };
+      expect(await (await app.request(`/api/files/${encodeURIComponent(data.resource.id)}/content`)).text())
+        .toBe('<!doctype html><h1>Today Review A</h1>');
+    }
+
+    // Inline body-backed Library item (no disk media_id) also previews cleanly.
+    const bodyItem = archiveSpaceContent(db, {
+      key: `reply:${convB}`,
+      kind: 'chat',
+      conversationId: convB,
+      createdAt: 3000,
+    }, `reply:${convB}`, 'Architecture Summary', spaceMarkdown('Architecture Summary', '# Saved in Library'), true)!;
+    expect(bodyItem).toBeTruthy();
+    const resolvedBody = await app.request('/api/files/resolve', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ spaceId, path: 'Architecture Summary.md', conversationId: convB }),
+    });
+    expect(resolvedBody.status).toBe(200);
+    const bodyResource = (await resolvedBody.json() as { resource: { id: string } }).resource;
+    expect(await (await app.request(`/api/files/${encodeURIComponent(bodyResource.id)}/content`)).text())
+      .toBe('# Saved in Library');
+    expect((await app.request(`/api/files/${encodeURIComponent(bodyResource.id)}/host-path`)).status).toBe(404);
+    expect(await (await app.request(`/api/files/${encodeURIComponent(bodyResource.id)}/versions`)).json())
+      .toEqual({ versions: [] });
+    expect(itemB).toBeTruthy();
+  });
+
+  it('resolves local files across sibling workspaces, subdirectories, and xopc library directories', async () => {
+    const projectRoot = join(stateDir, 'project');
+    const coderRoot = join(stateDir, 'coder');
+    const notesDir = join(stateDir, 'notes');
+    const memoryDir = join(stateDir, 'memory', 'topics');
+    mkdirSync(join(projectRoot, 'docs'), { recursive: true });
+    mkdirSync(coderRoot, { recursive: true });
+    mkdirSync(notesDir, { recursive: true });
+    mkdirSync(memoryDir, { recursive: true });
+
+    writeFileSync(join(projectRoot, 'docs', 'nested-report.html'), '<h1>Nested</h1>');
+    writeFileSync(join(coderRoot, 'coder-output.html'), '<h1>Coder</h1>');
+    writeFileSync(join(notesDir, 'saved-note.html'), '<h1>Note</h1>');
+    writeFileSync(join(memoryDir, 'today.md'), '# Memory Topic');
+
+    const { app } = appFor(projectRoot, [
+      { id: 'main', workspace: projectRoot },
+      { id: 'coder', workspace: coderRoot },
+    ]);
+    const spaceId = fileSpaceId(realpathSync(projectRoot));
+
+    const checks: Array<[string, string]> = [
+      ['nested-report.html', '<h1>Nested</h1>'],
+      ['coder-output.html', '<h1>Coder</h1>'],
+      ['saved-note.html', '<h1>Note</h1>'],
+      ['topics/today.md', '# Memory Topic'],
+    ];
+
+    for (const [path, expected] of checks) {
+      const resolved = await app.request('/api/files/resolve', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ spaceId, path }),
+      });
+      expect(resolved.status, `expected ${path} to resolve`).toBe(200);
+      const { resource } = await resolved.json() as { resource: { id: string; capabilities: string[] } };
+      expect(resource.capabilities).toContain('preview');
+      expect(await (await app.request(`/api/files/${encodeURIComponent(resource.id)}/content`)).text()).toBe(expected);
+    }
   });
 });

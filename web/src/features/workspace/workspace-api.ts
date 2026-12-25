@@ -137,11 +137,24 @@ function toEntry(resource: FileResource): WorkspaceEntry {
   };
 }
 
+function buildResolvePayload(
+  path: string,
+  space: FileSpace | null,
+  options?: WorkspaceEditorRequestOptions,
+): Record<string, string> {
+  const payload: Record<string, string> = {};
+  if (space) payload.spaceId = space.id;
+  payload.path = path;
+  if (options?.taskRunId) payload.taskRunId = options.taskRunId;
+  if (options?.conversationId) payload.conversationId = options.conversationId;
+  return payload;
+}
+
 async function resolveResource(path: string, options?: WorkspaceEditorRequestOptions): Promise<FileResource> {
-  const space = await resolveSpace(options);
+  const space = await resolveSpace(options).catch(() => null);
   const body = await requestJson('/api/files/resolve', {
     method: 'POST',
-    body: JSON.stringify({ spaceId: space.id, path, taskRunId: options?.taskRunId }),
+    body: JSON.stringify(buildResolvePayload(path, space, options)),
   }) as { resource?: unknown };
   return FileResourceSchema.parse(body.resource);
 }
@@ -149,7 +162,16 @@ async function resolveResource(path: string, options?: WorkspaceEditorRequestOpt
 export async function resolveWorkspaceFileResource(
   path: string,
   options?: WorkspaceEditorRequestOptions,
+  resolved?: { id: string; mtimeMs?: number },
 ): Promise<FileResource> {
+  if (resolved) {
+    const response = await apiFetch(apiUrl(`/api/files/${encodeURIComponent(resolved.id)}`));
+    if (response.ok) {
+      const body = await response.json() as { resource?: unknown };
+      return FileResourceSchema.parse(body.resource);
+    }
+    if (response.status !== 404) throw await readApiError(response);
+  }
   return resolveResource(path, options);
 }
 
@@ -216,11 +238,10 @@ export async function resolveWorkspaceFileReference(
   path: string,
   options?: WorkspaceEditorRequestOptions,
 ): Promise<WorkspaceFileReference | null> {
-  let space: FileSpace;
-  try { space = await resolveSpace(options); } catch { return null; }
+  const space = await resolveSpace(options).catch(() => null);
   try {
     const body = await requestJson('/api/files/resolve', {
-      method: 'POST', body: JSON.stringify({ spaceId: space.id, path, taskRunId: options?.taskRunId }),
+      method: 'POST', body: JSON.stringify(buildResolvePayload(path, space, options)),
     }) as { resource?: unknown; absolutePath?: string };
     const resource = FileResourceSchema.parse(body.resource);
     return {
@@ -237,6 +258,7 @@ export async function resolveWorkspaceFileReference(
       mtimeMs: resource.modifiedAt,
     };
   } catch {
+    if (!space) return null;
     try {
       const body = await requestJson('/api/files/resolve-reference', {
         method: 'POST', body: JSON.stringify({ spaceId: space.id, path, conversationId: options?.conversationId }),
@@ -256,7 +278,16 @@ export async function resolveFileReferenceAction(
   }) as { absolutePath: string; isDirectory: boolean };
 }
 
-export async function fetchWorkspaceFileBlob(path: string, options?: WorkspaceEditorRequestOptions): Promise<Blob> {
+export async function fetchWorkspaceFileBlob(
+  path: string,
+  options?: WorkspaceEditorRequestOptions,
+  resolved?: { id: string; mtimeMs?: number },
+): Promise<Blob> {
+  if (resolved) {
+    const response = await apiFetch(apiUrl(`/api/files/${encodeURIComponent(resolved.id)}/content`), { headers: { Accept: '*/*' } });
+    if (response.ok) return response.blob();
+    if (response.status !== 404) throw await readApiError(response);
+  }
   const resource = await resolveResource(path, options);
   const response = await apiFetch(apiUrl(`/api/files/${encodeURIComponent(resource.id)}/content`), { headers: { Accept: '*/*' } });
   if (!response.ok) throw await readApiError(response);

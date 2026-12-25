@@ -124,4 +124,18 @@ describe('markdown internal links', () => {
     ]);
   });
 
+  it('recognizes home-relative mentions and explicit links with custom or extensionless names', () => {
+    expect(findWorkspaceRelativeFileMentions('查看 ~/Library/Caches/today-proactive-xopc-review.html')).toEqual([
+      { path: '~/Library/Caches/today-proactive-xopc-review.html', kind: 'absolute' },
+    ]);
+    expect(parseWorkspaceFileLinkTarget('xopc://workspace/file?path=Dockerfile')).toEqual({
+      path: 'Dockerfile',
+      kind: 'workspace-relative',
+    });
+    expect(parseWorkspaceFileLinkTarget('file:///Users/me/Library/Application%20Support/xopc/notes.custom')).toEqual({
+      path: '/Users/me/Library/Application Support/xopc/notes.custom',
+      kind: 'absolute',
+    });
+  });
+
 });
