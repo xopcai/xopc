@@ -17,7 +17,7 @@ import {
 } from '../../mcp/remote-config.js';
 import { resolveGatewayEffectiveHost } from '../../config/gateway-bind.js';
 import { createLogger } from '../../utils/logger.js';
-import { cloudCellActivityMiddleware } from '../cloud-cell-control.js';
+import { cloudCellActivityMiddleware, createCloudCellControlApp } from '../cloud-cell-control.js';
 import { EDGE_ASSERTION_HEADER, verifyCloudEdgeAssertion } from '../security/cloud-edge-assertion.js';
 import type { GatewayService } from '../service.js';
 import { resolveAllowedBrowserOrigins, resolveGatewayServiceListenPort } from '../host.js';
@@ -203,6 +203,9 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     if (c.req.method === 'GET' && c.req.path === '/health') {
       return next();
     }
+    if (c.req.path.startsWith('/internal/')) {
+      return next();
+    }
     const verified = verifyCloudEdgeAssertion({
       token: c.req.header(EDGE_ASSERTION_HEADER),
       remoteAddress: resolveRequestRemoteAddress(c),
@@ -221,6 +224,9 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     return next();
   });
   app.use(cloudCellActivityMiddleware());
+  if (service.getResolvedAuth().cloudEdge) {
+    app.route('/', createCloudCellControlApp());
+  }
 
   app.use(async (c, next) => {
     // Older frpc processes rewrite Host to the registered public hostname.
