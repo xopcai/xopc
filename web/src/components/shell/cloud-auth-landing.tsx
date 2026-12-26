@@ -230,9 +230,13 @@ export function CloudAuthLanding() {
               {zh ? '登录 XOPC Cloud' : 'Sign in to XOPC Cloud'}
             </h1>
             <p className="max-w-sm text-sm leading-relaxed text-fg-muted">
-              {zh
-                ? '注册或登录即可直接使用云端工作空间，无需本地配置。'
-                : 'Sign in or create an account to start immediately — zero local setup required.'}
+              {discovery?.accessMode === 'invite_only'
+                ? (zh
+                  ? '当前处于受邀内测阶段，登录后输入邀请码或白名单邮箱即可开启云端工作空间。'
+                  : 'Currently in invite-only beta. Sign in with a whitelisted email or enter an invite code to start.')
+                : (zh
+                  ? '注册或登录即可直接使用云端工作空间，无需本地配置。'
+                  : 'Sign in or create an account to start immediately — zero local setup required.')}
             </p>
           </div>
 

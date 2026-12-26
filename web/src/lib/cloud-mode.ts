@@ -2,6 +2,17 @@ export type CloudCellLifecycle = 'online' | 'wakeable' | 'waking' | 'hibernating
 
 export type CloudSocialProvider = 'google' | 'github' | 'apple' | 'oidc';
 
+export type CloudAccessMode = 'invite_only' | 'open';
+
+export interface CloudBootstrapAccess {
+  allowed: boolean;
+  mode: CloudAccessMode;
+  status: 'active' | 'invite_required' | 'revoked';
+  source?: string;
+  waitlistStatus?: 'none' | 'pending' | 'approved' | 'rejected';
+  reason?: string;
+}
+
 export interface CloudBootstrapResponse {
   ok: true;
   user: {
@@ -15,6 +26,7 @@ export interface CloudBootstrapResponse {
     principalId: string;
     roles: string[];
   };
+  access?: CloudBootstrapAccess;
   credits: {
     availableCreditMicro: string;
     reservedCreditMicro: string;
@@ -42,6 +54,7 @@ export interface CloudAuthProvidersResponse {
   emailOtp: boolean;
   passkey: boolean;
   providers: CloudSocialProvider[];
+  accessMode?: CloudAccessMode;
   appUrl?: string;
   consoleUrl: string;
 }
@@ -115,6 +128,53 @@ export async function fetchCloudAuthProviders(signal?: AbortSignal): Promise<Clo
   } catch {
     return null;
   }
+}
+
+export async function redeemCloudInviteCode(code: string): Promise<{
+  ok: boolean;
+  errorCode?: string;
+  message?: string;
+}> {
+  const res = await fetch('/api/cloud/access/redeem', {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: code.trim() }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const body = (await res.json().catch(() => null)) as
+    | { ok?: boolean; error?: { code?: string; message?: string } }
+    | null;
+  if (!res.ok || !body?.ok) {
+    return {
+      ok: false,
+      errorCode: body?.error?.code,
+      message: body?.error?.message,
+    };
+  }
+  return { ok: true };
+}
+
+export async function submitCloudWaitlist(note?: string): Promise<{
+  ok: boolean;
+  message?: string;
+}> {
+  const res = await fetch('/api/cloud/access/waitlist', {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...(note?.trim() ? { note: note.trim() } : {}) }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const body = (await res.json().catch(() => null)) as
+    | { ok?: boolean; error?: { message?: string } }
+    | null;
+  if (!res.ok || !body?.ok) {
+    return { ok: false, message: body?.error?.message };
+  }
+  return { ok: true };
 }
 
 let prewarmInFlight: Promise<void> | null = null;
