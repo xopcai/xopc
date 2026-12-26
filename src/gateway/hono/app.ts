@@ -225,7 +225,12 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   });
   app.use(cloudCellActivityMiddleware());
   if (service.getResolvedAuth().cloudEdge) {
-    app.route('/', createCloudCellControlApp());
+    app.route('/', createCloudCellControlApp({
+      hooks: {
+        getPinnedBrowserSessionsCount: () => service.getPinnedBrowserSessionsCount(),
+        onBeforeQuiesce: () => service.shutdownManagedBrowsersForQuiesce(),
+      },
+    }));
   }
 
   app.use(async (c, next) => {

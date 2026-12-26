@@ -539,6 +539,18 @@ export class ManagedBrowserLiveRuntime {
       || (entry.lastFramePollAt > 0 && Date.now() - entry.lastFramePollAt <= 5_000);
   }
 
+  /** Number of managed browser sessions actively pinned by human takeover, assistance waits, or live viewers. */
+  getPinnedSessionCount(): number {
+    let count = 0;
+    for (const [conversationId, entry] of this.entries.entries()) {
+      if (entry.closed || entry.stopped) continue;
+      if (this.isSessionPinned(conversationId) || this.hasActiveViewers(conversationId)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   available(conversationId: string): boolean {
     const entry = this.entries.get(conversationId);
     if (!entry || entry.closed || entry.stopped) return false;

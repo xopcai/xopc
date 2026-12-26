@@ -109,5 +109,17 @@ describe('managed-chrome binary discovery, profile lifecycle, and stealth launch
       windowMode: 'headless',
     });
     expect(headlessArgs).toContain('--headless=new');
+    expect(headlessArgs).not.toContain('--no-sandbox');
+
+    const cloudArgs = buildManagedChromeLaunchArgs({
+      userDataDir: '/tmp/profile-3',
+      windowMode: 'headless',
+      containerSafe: true,
+    });
+    expect(cloudArgs).toContain('--headless=new');
+    expect(cloudArgs).toContain('--no-sandbox');
+    expect(cloudArgs).toContain('--disable-setuid-sandbox');
+    expect(cloudArgs).toContain('--disable-dev-shm-usage');
+    expect(cloudArgs).toContain('--disable-gpu');
   });
 });

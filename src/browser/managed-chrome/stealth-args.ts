@@ -1,3 +1,5 @@
+import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
+
 export interface ManagedChromeLaunchArgsOptions {
   userDataDir: string;
   windowMode: 'headed' | 'headless';
@@ -7,6 +9,8 @@ export interface ManagedChromeLaunchArgsOptions {
   startMinimized?: boolean;
   /** Optional initial URL (defaults to `about:blank` so the initial target is committed immediately). */
   initialUrl?: string;
+  /** Add Linux container-safe Chromium flags (`--no-sandbox`, `--disable-dev-shm-usage`, `--disable-gpu`). Defaults to `true` in Linux Cloud Cell mode. */
+  containerSafe?: boolean;
 }
 
 /**
@@ -19,6 +23,7 @@ export interface ManagedChromeLaunchArgsOptions {
 export function buildManagedChromeLaunchArgs(options: ManagedChromeLaunchArgsOptions): string[] {
   const width = options.windowSize?.width ?? 1280;
   const height = options.windowSize?.height ?? 800;
+  const containerSafe = options.containerSafe ?? (process.platform === 'linux' && isCloudCellMode());
 
   const args: string[] = [
     '--remote-debugging-port=0',
@@ -40,6 +45,15 @@ export function buildManagedChromeLaunchArgs(options: ManagedChromeLaunchArgsOpt
 
   if (options.windowMode === 'headless') {
     args.push('--headless=new');
+  }
+
+  if (containerSafe) {
+    args.push(
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-gpu',
+    );
   }
 
   if (options.proxyServerUrl) {

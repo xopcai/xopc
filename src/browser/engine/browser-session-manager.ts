@@ -5,6 +5,7 @@ import type { BrowserActivityDriver } from '@xopcai/gateway-contract';
 import type { Config } from '../../config/schema.js';
 import { resolveStateDir } from '../../config/paths.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
+import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
 import { getBrowserTabBinding } from '../../storage/sqlite/browser-tab-binding-repository.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import type { BrowserActionApproval } from '../browser-approval.js';
@@ -301,17 +302,25 @@ export class BrowserSessionManager {
     await active.unified.close().catch(() => {});
   }
 
-  /** Reap idle browser sessions exceeding `config.limits.sessionTimeoutMs`. */
-  async reapIdleSessions(now = Date.now()): Promise<string[]> {
-    let timeoutMs = 900_000;
+  private resolveIdleTimeoutMs(): number {
+    const cloudDefaultMs = 180_000;
+    const defaultMs = isCloudCellMode() ? cloudDefaultMs : 900_000;
     try {
       const configured = this.options.getConfig().limits?.sessionTimeoutMs;
       if (typeof configured === 'number' && Number.isFinite(configured) && configured > 0) {
-        timeoutMs = configured;
+        // In Cloud Cell mode, tighten the schema default (900s) to 180s to reclaim Chromium RAM promptly.
+        if (isCloudCellMode() && configured === 900_000) return cloudDefaultMs;
+        return configured;
       }
     } catch {
       // Fallback to default timeout if config is temporarily unavailable.
     }
+    return defaultMs;
+  }
+
+  /** Reap idle browser sessions exceeding `config.limits.sessionTimeoutMs` (180s default in Cloud Cell mode). */
+  async reapIdleSessions(now = Date.now()): Promise<string[]> {
+    const timeoutMs = this.resolveIdleTimeoutMs();
 
     const expired: string[] = [];
     for (const [conversationId, entry] of this.sessions.entries()) {
@@ -336,15 +345,7 @@ export class BrowserSessionManager {
     if (this.idleSweepTimer) return;
     let intervalMs = this.options.idleSweepIntervalMs;
     if (intervalMs === undefined) {
-      let timeoutMs = 900_000;
-      try {
-        const configured = this.options.getConfig().limits?.sessionTimeoutMs;
-        if (typeof configured === 'number' && Number.isFinite(configured) && configured > 0) {
-          timeoutMs = configured;
-        }
-      } catch {
-        // Use default cadence.
-      }
+      const timeoutMs = this.resolveIdleTimeoutMs();
       intervalMs = Math.min(30_000, Math.max(5_000, Math.floor(timeoutMs / 4)));
     }
     this.idleSweepTimer = setInterval(() => {
@@ -415,7 +416,9 @@ export class BrowserSessionManager {
       createTab: async (url) => { await controller.createNewTab(url); },
       createWebRtcPublisher: unified.backendKind === 'playwright'
         || (unified.backendKind === 'managed_chrome' && !unified.hasNativeWindow)
-        ? (ice, callbacks) => createChromiumWebRtcPublisher(unified.browser, ice, callbacks)
+        ? (ice, callbacks) => createChromiumWebRtcPublisher(unified.browser, ice, callbacks, {
+            registerLoopbackPort: unified.registerInternalLoopbackPort,
+          })
         : undefined,
       screencastOptions: unified.driverKind === 'extension'
         ? { quality: 55, everyNthFrame: 2 }

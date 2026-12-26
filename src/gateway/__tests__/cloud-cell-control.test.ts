@@ -181,4 +181,53 @@ describe('Cloud Cell internal control plane & two-phase quiesce', () => {
       else process.env.XOPC_CLOUD_CELL = prevCell;
     }
   });
+
+  it('blocks non-forced quiesce while a managed browser session is pinned and flushes browsers before WAL checkpoint', async () => {
+    let pinnedBrowsers = 1;
+    const order: string[] = [];
+    const state = new CloudCellState(() => 20_000);
+    const control = createCloudCellControlApp({
+      state,
+      env: { XOPC_CLOUD_CELL: 'true', XOPC_CLOUD_CONTROL_TOKEN: 'ctrl-browser-tok' },
+      hooks: {
+        getActiveRunsCount: () => 0,
+        getPinnedBrowserSessionsCount: () => pinnedBrowsers,
+        onBeforeQuiesce: async () => {
+          order.push('close_browsers');
+        },
+        checkpointStorage: () => {
+          order.push('wal_checkpoint');
+          return true;
+        },
+      },
+    });
+    const authHeaders = { authorization: 'Bearer ctrl-browser-tok', 'content-type': 'application/json' };
+
+    const statusRes = await control.request('/internal/status', { headers: authHeaders });
+    expect(statusRes.status).toBe(200);
+    expect(await statusRes.json()).toMatchObject({ pinnedBrowserSessions: 1 });
+
+    const blocked = await control.request('/internal/quiesce', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ drainTimeoutMs: 50 }),
+    });
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({
+      ok: false,
+      quiesced: false,
+      reason: 'browser_session_pinned',
+      pinnedBrowserSessions: 1,
+    });
+    expect(order).toEqual([]);
+
+    pinnedBrowsers = 0;
+    const ok = await control.request('/internal/quiesce', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ drainTimeoutMs: 50, reason: 'idle_timeout' }),
+    });
+    expect(ok.status).toBe(200);
+    expect(order).toEqual(['close_browsers', 'wal_checkpoint']);
+  });
 });

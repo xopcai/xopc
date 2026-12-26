@@ -328,10 +328,16 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
  * Electron hidden BrowserWindow). Frames, SDP/ICE signaling, and DataChannel controls stream
  * over the authenticated loopback WebSocket.
  */
+export interface LoopbackWebRtcPublisherOptions {
+  /** Optional hook to temporarily allow the ephemeral 127.0.0.1 publisher port through a browser network guard proxy. */
+  registerLoopbackPort?: (port: number) => () => void;
+}
+
 export async function createLoopbackWebRtcPublisher(
   openPage: (pageUrl: string) => Promise<() => Promise<void>>,
   ice: BrowserPreviewIce,
   callbacks: ManagedWebRtcPublisherCallbacks,
+  options?: LoopbackWebRtcPublisherOptions,
 ): Promise<ChromiumPublisherSession> {
   const token = randomBytes(32).toString('hex');
   const tokenBuf = Buffer.from(token, 'utf8');
@@ -378,6 +384,7 @@ export async function createLoopbackWebRtcPublisher(
     httpServer.listen(0, '127.0.0.1');
   });
   const addr = httpServer.address() as AddressInfo;
+  const unregisterLoopbackPort = options?.registerLoopbackPort?.(addr.port);
   const wsUrl = `ws://127.0.0.1:${addr.port}`;
   const pageUrl = `http://127.0.0.1:${addr.port}/?token=${encodeURIComponent(token)}`;
   publisherHtml = buildPublisherHtml(wsUrl, token, ice);
@@ -487,6 +494,9 @@ export async function createLoopbackWebRtcPublisher(
       httpServer.close(() => resolve());
       httpServer.closeAllConnections();
     });
+    try {
+      unregisterLoopbackPort?.();
+    } catch {}
   };
 
   let readyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -541,6 +551,7 @@ export async function createChromiumWebRtcPublisher(
   browser: Browser,
   ice: BrowserPreviewIce,
   callbacks: ManagedWebRtcPublisherCallbacks,
+  options?: LoopbackWebRtcPublisherOptions,
 ): Promise<ChromiumPublisherSession> {
   return createLoopbackWebRtcPublisher(async (pageUrl) => {
     // Serving the ephemeral publisher from http://127.0.0.1 (a secure context) with microphone
@@ -567,5 +578,5 @@ export async function createChromiumWebRtcPublisher(
       page = undefined;
       context = undefined;
     };
-  }, ice, callbacks);
+  }, ice, callbacks, options);
 }

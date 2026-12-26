@@ -46,13 +46,17 @@ ENV CI=true \
     PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH
 
-RUN rm -rf node_modules .pnpm && \
+RUN cp -LR node_modules/playwright-core /tmp/xopc-playwright-core && \
+    rm -rf node_modules .pnpm && \
     find . -type d -name node_modules -prune -exec rm -rf '{}' + && \
     pnpm install --offline --prod --frozen-lockfile \
       --config.store-dir=/pnpm/store \
       --config.supportedArchitectures.os=linux \
       --config.supportedArchitectures.cpu="$(node -p 'process.arch')" \
       --config.supportedArchitectures.libc=glibc && \
+    mkdir -p node_modules/playwright-core && \
+    cp -R /tmp/xopc-playwright-core/. node_modules/playwright-core/ && \
+    rm -rf /tmp/xopc-playwright-core && \
     find dist -type f \( -name '*.map' -o -name '*.tsbuildinfo' \) -delete
 
 FROM ${XOPC_NODE_SLIM_IMAGE} AS runtime
@@ -78,6 +82,8 @@ ENV NODE_ENV=production \
     XOPC_CLOUD_CONTROL_HOST=0.0.0.0 \
     XOPC_CLOUD_CONTROL_PORT=18799 \
     NODE_COMPILE_CACHE=/home/node/.xopc/.cache/node-compile-cache \
+    NODE_OPTIONS=--max-old-space-size=1024 \
+    PLAYWRIGHT_BROWSERS_PATH=/home/node/.cache/ms-playwright \
     PORT=18790 \
     TERM=xterm-256color
 
@@ -115,6 +121,16 @@ RUN ln -sf /app/dist/src/cli/bin.js /usr/local/bin/xopc && \
       /home/node/.xopc/logs \
       /home/node/.config/xopc \
       /var/cache/node-compile-cache
+
+# Preinstall lazy-launched Playwright Chromium + CJK font for managed cloud browsing & WebRTC takeover.
+# Stored under /home/node/.cache/ms-playwright (outside the /home/node/.xopc volume mount) and never started at boot.
+RUN --mount=type=cache,id=xopc-bookworm-apt-cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=xopc-bookworm-apt-lists,target=/var/lib/apt,sharing=locked \
+    apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends fonts-wqy-zenhei && \
+    node /app/node_modules/playwright-core/cli.js install --with-deps chromium && \
+    chown -R node:node "$PLAYWRIGHT_BROWSERS_PATH" && \
+    rm -rf /var/lib/apt/lists/*
 
 RUN cat <<'EOF' > /usr/local/bin/cloud-cell-entrypoint.sh
 #!/bin/bash
