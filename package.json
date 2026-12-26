@@ -38,6 +38,7 @@
   "scripts": {
     "generate:device-tools": "tsx scripts/devices/generate-mobile-tools.mts",
     "check:device-tools": "tsx scripts/devices/generate-mobile-tools.mts --check",
+    "check:brain-boundaries": "node scripts/check-brain-boundaries.mjs",
     "generate:tokens": "tsx scripts/generate-design-tokens.mts",
     "check:tokens": "tsx scripts/generate-design-tokens.mts --check",
     "assets:brand": "node scripts/generate-brand-assets.mjs",

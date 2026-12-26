@@ -26,7 +26,7 @@ import { isXopcDatabaseOpen } from '../../storage/sqlite/index.js';
 import { getSessionMetadata } from '../../storage/sqlite/session-repository.js';
 import { continuesAfterTool, trackAiUsageStream } from '../../usage/recorder.js';
 import type { ContextualLogger } from '../../utils/logger.js';
-import type { RepositoryInstructions } from '../coding/repository-instructions.js';
+import type { ScopedInstructionReader } from '../../brain/context-source.js';
 import { getActiveTranscriptUserText } from '../inbound/attachment-pipeline.js';
 import type { ResolvedCompactionPolicy } from '../memory/compaction-policy.js';
 import { projectContextForModel } from '../memory/context-budget.js';
@@ -142,7 +142,8 @@ export interface TurnStreamPreflightDeps {
   workspaceDir: string;
   userMessage: AgentMessage;
   reused: boolean;
-  instructions: RepositoryInstructions;
+  instructions: ScopedInstructionReader;
+  sessionMetadata?: { agentId?: string; projectId?: string };
   promptCachePolicy: PromptCachePolicy;
   compactionPolicy: ResolvedCompactionPolicy;
   turnContextBlock: RunXopcEmbeddedTurnParams['turnContextBlock'];
@@ -168,6 +169,7 @@ export function createTurnStreamPreflight(deps: TurnStreamPreflightDeps): Agent[
     userMessage,
     reused,
     instructions,
+    sessionMetadata,
     promptCachePolicy,
     compactionPolicy,
     turnContextBlock,
@@ -181,7 +183,7 @@ export function createTurnStreamPreflight(deps: TurnStreamPreflightDeps): Agent[
   return (streamModel, context, options) => {
     const payloadStartedAt = latency.firstModelRequestAt === undefined ? performance.now() : undefined;
     instructions.acknowledge();
-    const memoryMetadata = isXopcDatabaseOpen() ? getSessionMetadata(conversationId) : undefined;
+    const memoryMetadata = sessionMetadata ?? (isXopcDatabaseOpen() ? getSessionMetadata(conversationId) : undefined);
     const historyContext = {
       conversationId,
       agentId: memoryMetadata?.agentId ?? '',

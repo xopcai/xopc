@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
-import type { AgentTool } from '@earendil-works/pi-agent-core';
+import type { Agent, AgentTool } from '@earendil-works/pi-agent-core';
 import type { ThinkingLevel } from '@earendil-works/pi-agent-core';
 import type { AgentSession, ExtensionAPI, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { Model, Api } from '@earendil-works/pi-ai';
@@ -158,6 +158,12 @@ export type AcquireEmbeddedSessionRunnerParams = {
   mcp?: NativeMcpConfig;
   executionToolPolicy?: ExecutionToolPolicy;
   promptCachePolicy?: PromptCachePolicy;
+  /** Skip local ~/.xopc disk access for stateless Cloud Brain workers (ADR 0004). */
+  diskless?: boolean;
+  /** Optional per-request provider API key resolver. */
+  resolveApiKey?: (providerId: string) => Promise<string | undefined>;
+  /** Optional custom LLM stream function override. */
+  streamFn?: Agent['streamFunction'];
 };
 
 export type AcquiredEmbeddedSessionRunner = {
@@ -261,6 +267,18 @@ export class EmbeddedSessionRunnerPool {
       mcp: executionToolPolicy.nativeMcp ? params.mcp : undefined,
       codemode: executionToolPolicy.codemode ? params.codemode : undefined };
 
+    const resolvedKey = params.resolveApiKey
+      ? await params.resolveApiKey(params.model.provider)
+      : undefined;
+    const credentialRevision = params.resolveApiKey
+      ? (resolvedKey ? createHash('sha256').update(resolvedKey).digest('base64url') : 'none')
+      : params.diskless
+        ? 'diskless'
+        : providerCredentialRevision(params.model.provider);
+    if (params.resolveApiKey) {
+      params = { ...params, resolveApiKey: async () => resolvedKey };
+    }
+
     const fingerprint = buildEmbeddedRunnerFingerprint({
       transcriptId: params.transcriptId,
       workspaceDir: params.workspaceDir,
@@ -270,7 +288,7 @@ export class EmbeddedSessionRunnerPool {
       toolContracts: params.tools.map(toolContract),
       systemPrompt: params.systemPrompt,
       thinkingLevel: params.thinkingLevel ?? 'medium',
-      credentialRevision: providerCredentialRevision(params.model.provider),
+      credentialRevision,
       codemode: params.codemode,
       mcp: params.mcp,
       executionToolPolicy,
@@ -303,7 +321,7 @@ export class EmbeddedSessionRunnerPool {
     }
 
     entry.session.agent.streamFunction = wrapStreamFnForXopcExtensions(
-      entry.baseStreamFn, params.promptCachePolicy, params.transcriptId,
+      params.streamFn ?? entry.baseStreamFn, params.promptCachePolicy, params.transcriptId,
     );
     entry.activeLeases++;
     let released = false;
@@ -384,7 +402,7 @@ export class EmbeddedSessionRunnerPool {
       import('./tool-search-extension.js'),
       import('../mcp/transport.js'),
     ]);
-    const agentDir = await getNativePiAgentDir();
+    const agentDir = params.diskless ? workspaceDir : await getNativePiAgentDir();
 
     const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
     settingsManager.setCompactionEnabled(false);
@@ -432,7 +450,13 @@ export class EmbeddedSessionRunnerPool {
     const { registry, nativeDiscovery, externalDiscovery, discovery } = resolveDiscovery(tools, params.executionToolPolicy?.discovery, hasMcp);
     if (discovery) toolNames.push('tool_search');
 
-    const modelRuntime = await createEmbeddedModelRuntime(model.provider);
+    const resolvedApiKey = params.resolveApiKey
+      ? await params.resolveApiKey(model.provider)
+      : undefined;
+    const modelRuntime = await createEmbeddedModelRuntime(model.provider, {
+      diskless: params.diskless,
+      resolveApiKey: params.resolveApiKey ? async () => resolvedApiKey : undefined,
+    });
     const mcpAppMetadata = new McpAppMetadataCapture();
     const createMcpTransport = createXopcMcpTransport({}, mcp?.assertPluginCallAccess);
 
@@ -566,7 +590,7 @@ export class EmbeddedSessionRunnerPool {
     session.setActiveToolsByName(toolNames);
     await session.bindExtensions({});
 
-    const baseStreamFn = session.agent.streamFunction;
+    const baseStreamFn = params.streamFn ?? session.agent.streamFunction;
 
     const fingerprint = buildEmbeddedRunnerFingerprint({
       transcriptId,
@@ -577,7 +601,11 @@ export class EmbeddedSessionRunnerPool {
       toolContracts: tools.map(toolContract),
       systemPrompt,
       thinkingLevel: thinkingLevel ?? 'medium',
-      credentialRevision: providerCredentialRevision(model.provider),
+      credentialRevision: params.resolveApiKey
+        ? (resolvedApiKey ? createHash('sha256').update(resolvedApiKey).digest('base64url') : 'none')
+        : params.diskless
+          ? 'diskless'
+          : providerCredentialRevision(model.provider),
       codemode: params.codemode,
       mcp: params.mcp,
       executionToolPolicy: params.executionToolPolicy,

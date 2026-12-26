@@ -24,8 +24,9 @@ import {
 } from '../../storage/sqlite/tool-execution-journal-repository.js';
 import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
+import type { ScopedInstructionReader, WorkspaceContextSource } from '../../brain/context-source.js';
+import type { BrainStorageProvider } from '../../brain/storage.types.js';
 import type { ContextualLogger } from '../../utils/logger.js';
-import type { RepositoryInstructions } from '../coding/repository-instructions.js';
 import { readWorkspaceRevision } from '../coding/workspace-revision.js';
 import { classifyToolSideEffect } from '../orchestration/tool-side-effect.js';
 import { isNestedCodemodePolicy } from './codemode-extension.js';
@@ -124,7 +125,10 @@ export interface InstallTurnToolHooksDeps {
   transcriptRuntime: NonNullable<RunXopcEmbeddedTurnParams['transcriptRuntime']>;
   turnPolicy: RunXopcEmbeddedTurnParams['turnPolicy'];
   recoveryReason: RunXopcEmbeddedTurnParams['recoveryReason'];
-  instructions: RepositoryInstructions;
+  instructions: ScopedInstructionReader;
+  brainStorage?: BrainStorageProvider;
+  workspaceContextSource?: WorkspaceContextSource;
+  diskless?: boolean;
   turnJournalSinceMs: number;
   runAbortSignal: AbortSignal;
   state: TurnExecutionState;
@@ -149,14 +153,21 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
     turnPolicy,
     recoveryReason,
     instructions,
+    brainStorage,
+    workspaceContextSource,
+    diskless,
     turnJournalSinceMs,
     runAbortSignal,
     state,
     log,
   } = deps;
 
-  const pauseForClarification = (toolCallId: string) => {
-    const wait = getActiveClarification(conversationId);
+  const journalEnabled = Boolean(brainStorage || isXopcDatabaseOpen()) && transcriptRuntime.persistent;
+
+  const pauseForClarification = async (toolCallId: string) => {
+    const wait = brainStorage
+      ? await brainStorage.turnState.getActiveClarification(conversationId)
+      : getActiveClarification(conversationId);
     const reason = wait?.kind === 'approval'
       ? 'Approval required. This operation has not executed.'
       : 'User input required. This operation has not executed.';
@@ -180,7 +191,10 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
     if (!allowsExecutionTool(executionToolPolicy, policyContext.toolCall.name)) {
       return { block: true, reason: 'Tool is outside this execution scope.' };
     }
-    const currentToolPolicy = resolveExecutionToolPolicy(toolPolicyConversationId);
+    const currentInteraction = brainStorage
+      ? await brainStorage.turnState.getInteractionPolicy(toolPolicyConversationId)
+      : undefined;
+    const currentToolPolicy = resolveExecutionToolPolicy(toolPolicyConversationId, currentInteraction);
     if (currentToolPolicy.revision !== executionToolPolicy.revision
       || currentToolPolicy.readOnly !== executionToolPolicy.readOnly
       || currentToolPolicy.assistantConversation !== executionToolPolicy.assistantConversation
@@ -226,7 +240,7 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
       }
     }
     if (state.connectionStopped) return { block: true, reason: 'Waiting for the user to connect an app.', terminate: true };
-    if (state.clarificationStopped) return pauseForClarification(context.toolCall.id);
+    if (state.clarificationStopped) return await pauseForClarification(context.toolCall.id);
     if (state.secretStopped) return pauseForSecret(context.toolCall.id);
     if (state.taskWaitStopped) return { block: true, reason: 'Waiting for owner response on task question.', terminate: true };
 
@@ -264,7 +278,7 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
         const firstClarify = assistantContent[firstClarifyIndex] as { type: 'toolCall'; id: string };
         if (context.toolCall.id !== firstClarify.id) {
           if (currentToolCallIndex > firstClarifyIndex) {
-            return pauseForClarification(context.toolCall.id);
+            return await pauseForClarification(context.toolCall.id);
           }
           return {
             block: true,
@@ -275,8 +289,14 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
     }
     const decision = await turnPolicy?.beforeToolCall(policyContext, signal);
     if (decision?.block) {
-      if (isClarificationSuspended(conversationId, runId)) return pauseForClarification(context.toolCall.id);
-      if (isSecretRequestSuspended(conversationId, runId)) return pauseForSecret(context.toolCall.id);
+      const clarificationPaused = brainStorage
+        ? await brainStorage.turnState.isClarificationSuspended(conversationId, runId)
+        : isClarificationSuspended(conversationId, runId);
+      if (clarificationPaused) return await pauseForClarification(context.toolCall.id);
+      const secretPaused = brainStorage
+        ? await brainStorage.turnState.isSecretRequestSuspended(conversationId, runId)
+        : isSecretRequestSuspended(conversationId, runId);
+      if (secretPaused) return pauseForSecret(context.toolCall.id);
       state.policyStopped ||= decision.terminate === true;
       if (decision.terminate) state.policyStopReason = decision.reason;
       return decision;
@@ -287,14 +307,22 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
     const readOnly = sideEffectLevel === 'read_only';
     const repairPublication = ['acceptance_repair', 'model_failure'].includes(recoveryReason ?? '')
       && context.toolCall.name === 'publish_artifacts';
-    if (state.recoveringModel && !readOnly && !repairPublication && isXopcDatabaseOpen() && transcriptRuntime.persistent) {
-      const recorded = findCompletedToolJournalEntry({
-        conversationId,
-        transcriptId: transcriptRuntime.transcriptId,
-        toolName: context.toolCall.name,
-        args: context.args,
-        sinceMs: turnJournalSinceMs,
-      });
+    if (state.recoveringModel && !readOnly && !repairPublication && journalEnabled) {
+      const recorded = brainStorage
+        ? await brainStorage.turnState.findCompletedToolJournalEntry({
+            conversationId,
+            transcriptId: transcriptRuntime.transcriptId,
+            toolName: context.toolCall.name,
+            args: context.args,
+            sinceMs: turnJournalSinceMs,
+          })
+        : findCompletedToolJournalEntry({
+            conversationId,
+            transcriptId: transcriptRuntime.transcriptId,
+            toolName: context.toolCall.name,
+            args: context.args,
+            sinceMs: turnJournalSinceMs,
+          });
       if (recorded) {
         return {
           block: true,
@@ -306,21 +334,38 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
       const scoped = await instructions.forTool(context.toolCall.name, context.args);
       if (scoped) return { block: true, reason: `${scoped}\n\nApply these instructions, then retry the operation.` };
     }
-    if (!decision?.block && isXopcDatabaseOpen() && transcriptRuntime.persistent) {
+    if (!decision?.block && journalEnabled) {
       const preWorkspaceRev = sideEffectLevel === 'reconcilable' || sideEffectLevel === 'irreversible'
-        ? await readWorkspaceRevision(workspaceDir).catch(() => undefined)
+        ? (workspaceContextSource?.readWorkspaceRevision
+            ? await workspaceContextSource.readWorkspaceRevision(workspaceDir).catch(() => undefined)
+            : diskless
+              ? undefined
+              : await readWorkspaceRevision(workspaceDir).catch(() => undefined))
         : undefined;
       try {
-        beginToolExecutionJournal({
-          conversationId,
-          transcriptId: transcriptRuntime.transcriptId,
-          runId,
-          toolCallId: context.toolCall.id,
-          toolName: context.toolCall.name,
-          args: context.args,
-          sideEffectLevel,
-          preWorkspaceRev,
-        });
+        if (brainStorage) {
+          await brainStorage.turnState.beginToolExecutionJournal({
+            conversationId,
+            transcriptId: transcriptRuntime.transcriptId,
+            runId,
+            toolCallId: context.toolCall.id,
+            toolName: context.toolCall.name,
+            args: context.args,
+            sideEffectLevel,
+            preWorkspaceRev,
+          });
+        } else {
+          beginToolExecutionJournal({
+            conversationId,
+            transcriptId: transcriptRuntime.transcriptId,
+            runId,
+            toolCallId: context.toolCall.id,
+            toolName: context.toolCall.name,
+            args: context.args,
+            sideEffectLevel,
+            preWorkspaceRev,
+          });
+        }
       } catch (err) {
         log.warn({ err, conversationId, runId, toolCallId: context.toolCall.id }, 'Failed to write tool execution journal start entry');
       }
@@ -391,11 +436,19 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
         if (details?.hostFacts?.finalUrl) state.lastBrowserUrl = details.hostFacts.finalUrl;
       }
     }
-    state.connectionStopped ||= isConnectionSuspended(conversationId, runId);
-    state.clarificationStopped ||= isClarificationSuspended(conversationId, runId);
-    state.secretStopped ||= isSecretRequestSuspended(conversationId, runId);
+    state.connectionStopped ||= brainStorage
+      ? await brainStorage.turnState.isConnectionSuspended(conversationId, runId)
+      : isConnectionSuspended(conversationId, runId);
+    state.clarificationStopped ||= brainStorage
+      ? await brainStorage.turnState.isClarificationSuspended(conversationId, runId)
+      : isClarificationSuspended(conversationId, runId);
+    state.secretStopped ||= brainStorage
+      ? await brainStorage.turnState.isSecretRequestSuspended(conversationId, runId)
+      : isSecretRequestSuspended(conversationId, runId);
     if (!context.isError && (context.toolCall.name === 'task_collaboration' || context.toolCall.name === 'xopc_use')) {
-      state.taskWaitStopped ||= isTaskCollaborationWaitSuspended(conversationId);
+      state.taskWaitStopped ||= brainStorage
+        ? await brainStorage.turnState.isTaskWaitSuspended(conversationId)
+        : isTaskCollaborationWaitSuspended(conversationId);
     }
     const effectiveSignal = signal?.aborted ? signal : runAbortSignal;
     const scoped = effectiveSignal.aborted
@@ -423,17 +476,22 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
         content: [...checked.result.content, { type: 'text', text: afterPolicyResult.appendText.trim() }],
       };
     }
-    if (isXopcDatabaseOpen() && transcriptRuntime.persistent) {
+    if (journalEnabled) {
       state.settledJournalToolCallIds.add(context.toolCall.id);
       try {
-        settleToolExecutionJournal({
+        const settlement = {
           conversationId,
           transcriptId: transcriptRuntime.transcriptId,
           toolCallId: context.toolCall.id,
-          status: checked.isError ? 'failed' : 'completed',
+          status: (checked.isError ? 'failed' : 'completed') as 'failed' | 'completed',
           result: checked.isError ? undefined : checked.result.content,
           error: checked.isError ? JSON.stringify(checked.result.content).slice(0, 2000) : undefined,
-        });
+        };
+        if (brainStorage) {
+          await brainStorage.turnState.settleToolExecutionJournal(settlement);
+        } else {
+          settleToolExecutionJournal(settlement);
+        }
       } catch (err) {
         log.warn({ err, conversationId, runId, toolCallId: context.toolCall.id }, 'Failed to settle tool execution journal entry');
       }

@@ -246,9 +246,11 @@ async function maybeRecoverInterruptedContext(params: {
 }
 
 export async function runXopcEmbeddedTurn(params: RunXopcEmbeddedTurnParams): Promise<RunXopcEmbeddedTurnResult> {
-  const limitCreditMicro = isXopcDatabaseOpen() && getSessionMetadata(params.conversationId)
-    ? resolveEffectiveAgentConfigForSession(params.conversationId).config.runtime.cloudCreditLimitPerRunMicro
-    : undefined;
+  const limitCreditMicro = params.brainStorage
+    ? (await params.brainStorage.agentConfig.resolveEffectiveRuntimeConfig(params.conversationId))?.cloudCreditLimitPerRunMicro
+    : (isXopcDatabaseOpen() && getSessionMetadata(params.conversationId)
+        ? resolveEffectiveAgentConfigForSession(params.conversationId).config.runtime.cloudCreditLimitPerRunMicro
+        : undefined);
   return withCloudCreditBudget({ conversationId: params.conversationId, runId: params.runId, limitCreditMicro }, () =>
     withToolLoopBreaker(async () => {
       try {
@@ -299,15 +301,26 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     onEvent,
   } = params;
 
+  const { brainStorage, workspaceContextSource, diskless, sessionRunnerPool } = params;
   const toolPolicyConversationId = params.toolPolicyConversationId ?? conversationId;
-  const executionToolPolicy = resolveExecutionToolPolicy(toolPolicyConversationId);
+  const interactionPolicy = brainStorage
+    ? await brainStorage.turnState.getInteractionPolicy(toolPolicyConversationId)
+    : undefined;
+  const executionToolPolicy = resolveExecutionToolPolicy(toolPolicyConversationId, interactionPolicy);
   const tools = traceTools(filterExecutionTools(executionToolPolicy, rawTools));
   const timeoutMs = params.timeoutMs || resolveAgentTurnTimeoutMs();
   const resolvedModel = requireEmbeddedModel(model, params.modelRef);
-  const configuredAgent = isXopcDatabaseOpen() && getSessionMetadata(conversationId)
+  const resolvedBrainAgentConfig = brainStorage
+    ? await brainStorage.agentConfig.resolveEffectiveRuntimeConfig(conversationId)
+    : undefined;
+  const configuredAgent = !brainStorage && isXopcDatabaseOpen() && getSessionMetadata(conversationId)
     ? resolveEffectiveAgentConfigForSession(conversationId).config
     : undefined;
-  const configuredThinking = configuredAgent?.runtime.thinkingLevel;
+  const configuredThinking = resolvedBrainAgentConfig?.thinkingLevel ?? configuredAgent?.runtime.thinkingLevel;
+  const isToolDenied = (toolName: string): boolean => (
+    resolvedBrainAgentConfig?.deniedTools?.has(toolName) === true
+    || configuredAgent?.tools[toolName]?.mode === 'deny'
+  );
   if (configuredThinking && !getModelThinking(resolvedModel).options.includes(configuredThinking)) {
     throw new Error(`Agent requires a model that supports thinking ${configuredThinking}`);
   }
@@ -335,6 +348,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
   let restoreToolHooks: (() => void) | undefined;
   let beforeCheckpointCaptured = false;
   let checkpointUserRoundIndex = -1;
+  const pendingJournalSettlements: Promise<void>[] = [];
 
   try {
     runLease = acquireEmbeddedRunLease({
@@ -347,18 +361,24 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       return { ok: false, retryable: false, terminationReason: resolveAgentAbortReason(reason), errorMessage: 'aborted' };
     }
     const instructionsStartedAt = performance.now();
-    const instructions = await RepositoryInstructions.open(workspaceDir, { isWorkspaceTrusted: params.isWorkspaceTrusted });
+    const instructions = workspaceContextSource
+      ? await workspaceContextSource.openInstructions(workspaceDir, { isWorkspaceTrusted: params.isWorkspaceTrusted })
+      : await RepositoryInstructions.open(workspaceDir, { isWorkspaceTrusted: params.isWorkspaceTrusted });
     const rootInstructions = await instructions.load('.', true);
     latency.preparationTimings.workspaceInstructionsMs = performance.now() - instructionsStartedAt;
+    const effectiveInteractionMode = interactionPolicy?.mode ?? getSessionInteractionPolicy(toolPolicyConversationId).mode;
     const stableTurnAddendum = [
       rootInstructions,
-      getSessionInteractionPolicy(toolPolicyConversationId).mode === 'plan' ? PLAN_MODE_INSTRUCTIONS : '',
+      effectiveInteractionMode === 'plan' ? PLAN_MODE_INSTRUCTIONS : '',
     ].filter(Boolean).join('\n\n');
     const effectiveTurnSystemPrompt = stableTurnAddendum
       ? appendStablePromptSection(systemPrompt, stableTurnAddendum)
       : systemPrompt;
     const runnerStartedAt = performance.now();
-    runner = await acquireEmbeddedSessionRunner({
+    const acquireRunner = sessionRunnerPool
+      ? (p: Parameters<typeof acquireEmbeddedSessionRunner>[0]) => sessionRunnerPool.acquire(p)
+      : acquireEmbeddedSessionRunner;
+    runner = await acquireRunner({
       runtimeId: transcriptRuntime.runtimeId,
       transcriptId: transcriptRuntime.transcriptId,
       workspaceDir,
@@ -372,6 +392,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       thinkingLevel: effectiveThinking,
       transcriptRuntime,
       promptCachePolicy,
+      diskless,
+      resolveApiKey: params.resolveApiKey,
+      streamFn: params.streamFn,
     });
 
     latency.preparationTimings.runnerAcquireMs = performance.now() - runnerStartedAt;
@@ -480,6 +503,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       }
     };
 
+    const sessionMetadata = brainStorage
+      ? await brainStorage.sessions.getMetadata(conversationId)
+      : undefined;
     session.agent.streamFunction = createTurnStreamPreflight({
       agent: session.agent,
       providerStreamFn: session.agent.streamFunction,
@@ -489,6 +515,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       userMessage,
       reused,
       instructions,
+      sessionMetadata,
       promptCachePolicy,
       compactionPolicy,
       turnContextBlock: params.turnContextBlock,
@@ -499,7 +526,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       log,
     });
     const turnStartedAtMs = Date.now();
-    const activeSessionInput = isXopcDatabaseOpen() ? findSessionInputByRunId(conversationId, runId) : undefined;
+    const activeSessionInput = brainStorage
+      ? await brainStorage.sessions.findSessionInputByRunId(conversationId, runId)
+      : (isXopcDatabaseOpen() ? findSessionInputByRunId(conversationId, runId) : undefined);
     const restartContinuation = activeSessionInput?.restartContinuation;
     const lastPersistedUserTimestamp = (() => {
       for (let i = session.agent.state.messages.length - 1; i >= 0; i -= 1) {
@@ -534,6 +563,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       turnPolicy: params.turnPolicy,
       recoveryReason: params.recoveryReason,
       instructions,
+      brainStorage,
+      workspaceContextSource,
+      diskless,
       turnJournalSinceMs,
       runAbortSignal,
       state,
@@ -630,21 +662,30 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         if (
           event.toolCallId
           && !state.settledJournalToolCallIds.has(event.toolCallId)
-          && isXopcDatabaseOpen()
+          && (brainStorage || isXopcDatabaseOpen())
           && transcriptRuntime.persistent
         ) {
           state.settledJournalToolCallIds.add(event.toolCallId);
-          try {
-            settleToolExecutionJournal({
-              conversationId,
-              transcriptId: transcriptRuntime.transcriptId,
-              toolCallId: event.toolCallId,
-              status: event.isError ? 'failed' : 'completed',
-              result: event.isError ? undefined : event.result?.content,
-              error: event.isError ? JSON.stringify(event.result?.content ?? event.result ?? 'Tool error').slice(0, 2000) : undefined,
-            });
-          } catch {
-            /* ignore settlement failure during shutdown */
+          const settlement = {
+            conversationId,
+            transcriptId: transcriptRuntime.transcriptId,
+            toolCallId: event.toolCallId,
+            status: (event.isError ? 'failed' : 'completed') as 'failed' | 'completed',
+            result: event.isError ? undefined : event.result?.content,
+            error: event.isError ? JSON.stringify(event.result?.content ?? event.result ?? 'Tool error').slice(0, 2000) : undefined,
+          };
+          if (brainStorage) {
+            pendingJournalSettlements.push(
+              brainStorage.turnState.settleToolExecutionJournal(settlement).catch(() => {
+                /* ignore settlement failure during shutdown */
+              }),
+            );
+          } else {
+            try {
+              settleToolExecutionJournal(settlement);
+            } catch {
+              /* ignore settlement failure during shutdown */
+            }
           }
         }
       }
@@ -701,7 +742,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       await runAgentTurnWithTimeout(
         session.agent,
         () => withDelegationScope({
-          tools: tools.filter(tool => configuredAgent?.tools[tool.name]?.mode !== 'deny'),
+          tools: tools.filter(tool => !isToolDenied(tool.name)),
           restrictToWorkspace: toolPolicyConversationId !== conversationId,
           getToolContext: () => {
             const message = session.agent.state.messages.findLast(item => item.role === 'assistant');
@@ -717,16 +758,18 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             completed: attempt, total: maxAttempts,
           });
           const messagesBeforeRequest = new Set(session.agent.state.messages);
-          const initialDispatcher = createTurnInitialDispatcher({
+          const initialDispatcher = await createTurnInitialDispatcher({
             session,
             conversationId,
             runId,
             userMessage,
             params,
             restartContinuation,
+            brainStorage,
           });
           const shouldCaptureWorkspaceCheckpoint = Boolean(
-            workspaceDir
+            !diskless
+            && workspaceDir
             && !transcriptRuntime.runtimeId.includes(':side-chat:')
             && !params.resumeLastUserMessage
             && !params.recoveryMessage,
@@ -765,8 +808,12 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               onRetry: () => { state.recoveringModel = true; },
             });
           }
-          state.clarificationStopped ||= isClarificationSuspended(conversationId, runId);
-          state.secretStopped ||= isSecretRequestSuspended(conversationId, runId);
+          state.clarificationStopped ||= brainStorage
+            ? await brainStorage.turnState.isClarificationSuspended(conversationId, runId)
+            : isClarificationSuspended(conversationId, runId);
+          state.secretStopped ||= brainStorage
+            ? await brainStorage.turnState.isSecretRequestSuspended(conversationId, runId)
+            : isSecretRequestSuspended(conversationId, runId);
           state.browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
           while (
             !runAbortSignal.aborted
@@ -776,8 +823,12 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           ) {
             await session.agent.continue();
             await session.agent.waitForIdle();
-            state.clarificationStopped ||= isClarificationSuspended(conversationId, runId);
-            state.secretStopped ||= isSecretRequestSuspended(conversationId, runId);
+            state.clarificationStopped ||= brainStorage
+              ? await brainStorage.turnState.isClarificationSuspended(conversationId, runId)
+              : isClarificationSuspended(conversationId, runId);
+            state.secretStopped ||= brainStorage
+              ? await brainStorage.turnState.isSecretRequestSuspended(conversationId, runId)
+              : isSecretRequestSuspended(conversationId, runId);
             state.browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
           }
           runLease?.setAcceptingSteers(false);
@@ -1019,7 +1070,14 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       ? quarantineReason
       : (turnState?.quarantineReason ?? quarantineReason);
     if (effectiveQuarantineReason) {
-      evictEmbeddedSessionRunner(transcriptRuntime.runtimeId, effectiveQuarantineReason);
+      if (sessionRunnerPool) {
+        sessionRunnerPool.evict(transcriptRuntime.runtimeId, effectiveQuarantineReason);
+      } else {
+        evictEmbeddedSessionRunner(transcriptRuntime.runtimeId, effectiveQuarantineReason);
+      }
+    }
+    if (pendingJournalSettlements.length > 0) {
+      await Promise.allSettled(pendingJournalSettlements);
     }
     runner?.release();
   }

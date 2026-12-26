@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentMessage, AgentToolResult, ThinkingLevel } from '@earendil-works/pi-agent-core';
+import type { Agent, AgentEvent, AgentMessage, AgentToolResult, ThinkingLevel } from '@earendil-works/pi-agent-core';
 import type {
   AssistantMessageEvent,
   Model,
@@ -7,7 +7,10 @@ import type {
 } from '@earendil-works/pi-ai';
 import type { AgentStreamUiSurfacePayload, TurnOutcome } from '@xopcai/gateway-contract';
 
+import type { BrainStorageProvider } from '../../brain/storage.types.js';
+import type { WorkspaceContextSource } from '../../brain/context-source.js';
 import type { SessionStore } from '../../session/store.js';
+import type { EmbeddedSessionRunnerPool } from './session-runner.js';
 import type { EmbeddedTranscriptRuntime } from './transcript-runtime.js';
 import type { AgentTurnPolicy } from '../orchestration/agent-turn-policy.js';
 
@@ -95,6 +98,18 @@ export type RunXopcEmbeddedTurnParams = {
   recoveryReason?: string;
   verifyChanges?: boolean;
   requireVisibleReply?: boolean;
+  /** Optional storage provider for stateless/diskless Cloud Brain execution (ADR 0004). */
+  brainStorage?: BrainStorageProvider;
+  /** Optional workspace instruction/revision provider (defaults to local FS RepositoryInstructions). */
+  workspaceContextSource?: WorkspaceContextSource;
+  /** Skip local ~/.xopc disk reads/writes and local git checkpointing (ADR 0004). */
+  diskless?: boolean;
+  /** Optional per-request API key resolver for multi-tenant Brain workers. */
+  resolveApiKey?: (providerId: string) => Promise<string | undefined>;
+  /** Optional custom LLM stream function override. */
+  streamFn?: Agent['streamFunction'];
+  /** Optional isolated session runner pool (defaults to process-wide pool). */
+  sessionRunnerPool?: EmbeddedSessionRunnerPool;
 };
 
 export type RunXopcEmbeddedTurnResult = {
