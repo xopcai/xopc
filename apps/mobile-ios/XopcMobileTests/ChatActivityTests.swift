@@ -1,5 +1,7 @@
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 @testable import XopcMobile
 
 struct ChatActivityTests {
@@ -80,5 +82,109 @@ struct ChatActivityTests {
         progress.apply(.init(name: "progress", sequence: 12, messageId: nil, delta: nil, offset: nil,
                              status: nil, errorMessage: nil, toolName: nil, stage: "narrator",
                              liveStatus: .init(seq: 3, phase: "verifying", source: "narrator", text: "正在核对关键细节", ambientText: "正在核对细节")))
+    }
+
+    @Test func timelineScrollMetricsFollowsBottomAndShiftsUpOnKeyboardShrink() {
+        let metrics = ChatTimelineScrollMetrics()
+        let initial = metrics.update(contentHeight: 1000, containerHeight: 730, topInset: 128, bottomInset: 24, offsetY: 294)
+        #expect(!initial.shrank)
+        #expect(metrics.wasAtBottom)
+        #expect(metrics.bottomOffsetYIfShort == nil)
+
+        let shrunk = metrics.update(contentHeight: 1000, containerHeight: 390, topInset: 128, bottomInset: 24, offsetY: 294)
+        #expect(shrunk.shrank)
+        #expect(shrunk.wasAtBottomBeforeUpdate)
+        #expect(metrics.maxOffsetY == 634)
+        #expect(metrics.bottomOffsetYIfShort == 634)
+        #expect(metrics.targetOffsetYOnShrink(result: shrunk, keepBottomAnchored: true, shiftWithKeyboard: true) == 634)
+
+        let midMetrics = ChatTimelineScrollMetrics()
+        _ = midMetrics.update(contentHeight: 1400, containerHeight: 730, topInset: 128, bottomInset: 24, offsetY: 100)
+        let midShrunk = midMetrics.update(contentHeight: 1400, containerHeight: 390, topInset: 128, bottomInset: 24, offsetY: 100)
+        #expect(midMetrics.targetOffsetYOnShrink(result: midShrunk, keepBottomAnchored: false, shiftWithKeyboard: true) == 440)
+        #expect(midMetrics.targetOffsetYOnShrink(result: midShrunk, keepBottomAnchored: false, shiftWithKeyboard: false) == nil)
+    }
+
+    @MainActor
+    @Test func chatTimelineScrollViewMovesMessagesUpWhenContainerShrinksForKeyboard() async {
+        let model = KeyboardScrollHarnessModel()
+        let commands = ChatTimelineScrollCommands()
+        let host = UIHostingController(rootView: KeyboardScrollHarnessView(model: model, commands: commands))
+        let window: UIWindow = if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+            UIWindow(windowScene: scene)
+        } else {
+            UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        }
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(200))
+
+        let scrollView = firstScrollView(in: host.view)
+        #expect(scrollView != nil)
+        let beforeBounds = scrollView?.bounds.height ?? 0
+        let beforeOffset = scrollView?.contentOffset.y ?? 0
+
+        // Simulate tapping composer + keyboard shrinking the ScrollView height by 340pt.
+        model.focused = true
+        model.height = 360
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(400))
+
+        let afterBounds = scrollView?.bounds.height ?? 0
+        let afterOffset = scrollView?.contentOffset.y ?? 0
+        let maxOffset = scrollView.map {
+            $0.contentSize.height + $0.adjustedContentInset.bottom - $0.bounds.height
+        } ?? 0
+        #expect(afterBounds < beforeBounds - 250,
+                "Expected ScrollView bounds to shrink (beforeBounds=\(beforeBounds), afterBounds=\(afterBounds))")
+        #expect(afterOffset > beforeOffset + 250,
+                "Expected messages to move up on keyboard shrink (before=\(beforeOffset), after=\(afterOffset), max=\(maxOffset))")
+        #expect(abs(afterOffset - maxOffset) < 20,
+                "Expected timeline anchored at bottom above keyboard (after=\(afterOffset), max=\(maxOffset))")
+        window.isHidden = true
+    }
+
+    @MainActor
+    private func firstScrollView(in view: UIView) -> UIScrollView? {
+        if let scroll = view as? UIScrollView { return scroll }
+        for child in view.subviews {
+            if let match = firstScrollView(in: child) { return match }
+        }
+        return nil
+    }
+}
+
+@MainActor
+private final class KeyboardScrollHarnessModel: ObservableObject {
+    @Published var height: CGFloat = 700
+    @Published var focused = false
+}
+
+private struct KeyboardScrollHarnessView: View {
+    @ObservedObject var model: KeyboardScrollHarnessModel
+    let commands: ChatTimelineScrollCommands
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                ForEach(0 ..< 25, id: \.self) { idx in
+                    Text("Message \(idx)")
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                }
+            }
+            .padding(16)
+        }
+        .contentMargins(.bottom, 24, for: .scrollContent)
+        .modifier(ChatTimelineAlignment(
+            commands: commands,
+            keepBottomAnchored: true,
+            shiftWithKeyboard: model.focused,
+            onJumpCompleted: { _ in }
+        ))
+        .frame(width: 390, height: model.height)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 }

@@ -72,7 +72,11 @@ extension AssistantView {
                 }
                 .id(conversation?.id)
                 .scrollDismissesKeyboard(.interactively)
-                .modifier(ChatTimelineAlignment(commands: timelineScrollCommands) { finishBottomJump($0, scroller: scroller) })
+                .modifier(ChatTimelineAlignment(
+                    commands: timelineScrollCommands,
+                    keepBottomAnchored: followingBottom && !userScrollingMessages,
+                    shiftWithKeyboard: composerFocused && !userScrollingMessages
+                ) { finishBottomJump($0, scroller: scroller) })
                 .accessibilityIdentifier(isActive ? "chat-message-timeline" : "inactive-chat-message-timeline")
                 .contentMargins(.top, chatHeaderClearance, for: .scrollContent)
                 .contentMargins(.bottom, 24, for: .scrollContent)
@@ -162,7 +166,7 @@ extension AssistantView {
         restoreTimeline(scroller)
         guard abs(newHeight - oldHeight) > 1 else { return }
         if timelineRevealed, oldHeight > 0, newHeight < oldHeight,
-           isActive, !sidebarOpen, followingBottom, !userScrollingMessages, bottomJumpID == nil
+           isActive, !sidebarOpen, followingBottom || isAtBottom, !userScrollingMessages, bottomJumpID == nil
         {
             readingHistory.bottomScrollTask?.cancel()
             readingHistory.bottomScrollTask = nil
@@ -212,7 +216,7 @@ extension AssistantView {
             }
         }, onEnd: {
             guard userScrollingMessages else { return }
-            followingBottom = readingHistory.towardLatest && isAtBottom
+            followingBottom = isAtBottom
             userScrollingMessages = false
             if followingBottom, let scope = timelineReadingScope {
                 readingHistory.removeAnchor(for: scope)
