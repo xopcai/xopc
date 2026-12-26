@@ -102,7 +102,7 @@ jobs:
   build:
     needs: prepare
     if: needs.prepare.outputs.candidate == ''
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 90
     env:
       IOS_VERSION: ${{ needs.prepare.outputs.version }}
