@@ -163,7 +163,7 @@ export function ChatComposerDock({
             running={running}
             hasNewMessages={hasNewMessages}
           />
-          <div className="absolute bottom-full left-0 z-20 mb-2 flex items-center rounded-full border border-edge-subtle bg-surface-overlay p-1 shadow-elevated backdrop-blur-sm empty:hidden xl:@min-[59rem]/chat-viewport:hidden">
+          <div className="absolute bottom-full right-0 z-20 mb-2 flex items-center rounded-full border border-edge-subtle bg-surface-overlay p-1 shadow-elevated backdrop-blur-sm empty:hidden xl:@min-[59rem]/chat-viewport:hidden">
             {!embedded || automationWorkspace ? (
               <ChatTimelinePanel
                 items={timelineItems}
