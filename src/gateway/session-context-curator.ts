@@ -206,7 +206,18 @@ export function readSessionContextCurationSnapshot(conversationId: string): Sess
     })),
   ].slice(0, 20);
 
-  const fullTextLower = messages.map((m) => m.text).join('\n').toLowerCase();
+  const decodedWorkspacePaths: string[] = [];
+  for (const msg of messages) {
+    for (const match of msg.text.matchAll(/xopc:\/\/workspace\/file\?[^\s[\]()<>"']*/gi)) {
+      try {
+        const parsedPath = new URL(match[0]).searchParams.get('path')?.trim();
+        if (parsedPath) decodedWorkspacePaths.push(parsedPath);
+      } catch {
+        // Ignore malformed workspace file links.
+      }
+    }
+  }
+  const fullTextLower = [...messages.map((m) => m.text), ...decodedWorkspacePaths].join('\n').toLowerCase();
 
   return {
     conversationId,
@@ -230,7 +241,7 @@ export function readSessionContextCurationSnapshot(conversationId: string): Sess
 function isGroundedFilePath(target: string, snapshot: SessionContextCurationSnapshot): boolean {
   const cleaned = target.trim().replace(/^`+|`+$/g, '').replace(/:\d+(?::\d+)?$/, '');
   if (!cleaned || cleaned.length < 2 || cleaned.length > 300) return false;
-  if (/^https?:\/\//i.test(cleaned) || /\s/.test(cleaned)) return false;
+  if (/^https?:\/\//i.test(cleaned) || /[\r\n\t]/.test(cleaned)) return false;
   if (!cleaned.includes('/') && !/\.[a-z0-9]{1,8}$/i.test(cleaned)) return false;
   const lower = cleaned.toLowerCase();
   if (snapshot.fullTextLower.includes(lower)) return true;

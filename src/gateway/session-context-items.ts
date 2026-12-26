@@ -386,6 +386,10 @@ export function upsertSessionContextItem(
 }
 
 export function removeSessionContextItem(conversationId: string, itemId: string): boolean {
+  if (itemId.startsWith('extracted:file:')) {
+    const rawTarget = itemId.slice('extracted:file:'.length);
+    return dismissSessionContextTarget(conversationId, 'file', rawTarget);
+  }
   if (itemId.startsWith('extracted:')) {
     const rawTarget = itemId.slice('extracted:'.length);
     return dismissSessionContextTarget(conversationId, 'link', rawTarget);
