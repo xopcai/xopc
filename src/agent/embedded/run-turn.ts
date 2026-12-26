@@ -1,4 +1,4 @@
-import { getSessionInteractionPolicy, PLAN_MODE_INSTRUCTIONS } from '../session/interaction-policy.js';
+import { getSessionInteractionPolicy, PLAN_MODE_INSTRUCTIONS } from '../session/interaction-policy-state.js';
 import { captureTurnCheckpoint } from '../external/checkpoint.js';
 import { countCanonicalUserRounds, recordTurnCheckpointIndex } from '../../tui/rewind-service.js';
 import { isBrowserAssistanceSuspended } from '../../browser/assistance.js';

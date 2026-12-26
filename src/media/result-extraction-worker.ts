@@ -10,8 +10,10 @@ export type Extraction = Awaited<ReturnType<typeof extractResult>>;
 
 /** Shared by Space indexing and interactive task result reads, with identical parser limits. */
 export function startResultExtraction(input: ResultExtractionInput, maxChars?: number) {
+  const bundle = new URL('./result-extraction.bundle.js', import.meta.url);
   const compiled = new URL('./result-extraction.js', import.meta.url);
-  const source = existsSync(fileURLToPath(compiled)) ? compiled.href : new URL('./result-extraction.ts', import.meta.url).href;
+  const source = [bundle, compiled].find((url) => existsSync(fileURLToPath(url)))?.href
+    ?? new URL('./result-extraction.ts', import.meta.url).href;
   const worker = new Worker(`
     const { workerData, parentPort } = require('node:worker_threads');
     (async () => {

@@ -8,7 +8,7 @@ import { getProjectForSession } from '../projects/workspace.js';
 import { isEmbeddedRunActive } from '../agent/embedded/runs.js';
 import { commandRegistry } from '../agent/commands/command-registry.js';
 import { listChildRuns } from '../agent/orchestration/child-run-monitor.js';
-import { getSessionInteractionPolicy } from '../agent/session/interaction-policy.js';
+import { getSessionInteractionPolicy } from '../agent/session/interaction-policy-state.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import type { Config } from '../config/schema.js';
 import { resolveMcpSetupConfig } from '../agent/mcp/effective-server.js';

@@ -66,6 +66,12 @@ export function resolvePlaywrightCoreRoot(): string {
     return envRoot;
   }
 
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath) {
+    const bundledRoot = join(resourcesPath, 'playwright-core');
+    if (existsSync(join(bundledRoot, 'package.json'))) return bundledRoot;
+  }
+
   try {
     const require = createRequire(fileURLToPath(import.meta.url));
     const pkgJson = require.resolve('playwright-core/package.json');
@@ -82,14 +88,9 @@ export function resolvePlaywrightCoreCliPath(): string {
 
 /** Load playwright-core (Electron extraResources or node_modules). */
 export async function loadPlaywrightCoreModule(): Promise<typeof import('playwright-core')> {
-  const envRoot = process.env.XOPC_PLAYWRIGHT_CORE_ROOT?.trim();
-  if (envRoot) {
-    const entry = join(envRoot, 'index.js');
-    const require = createRequire(import.meta.url);
-    return require(entry) as typeof import('playwright-core');
-  }
+  const entry = join(resolvePlaywrightCoreRoot(), 'index.js');
   try {
-    return await import('playwright-core');
+    return createRequire(import.meta.url)(entry) as typeof import('playwright-core');
   } catch (cause) {
     throw playwrightMissingError(cause);
   }
