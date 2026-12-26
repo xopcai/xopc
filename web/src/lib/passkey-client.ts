@@ -166,7 +166,14 @@ export async function registerUserPasskey(
   });
 
   if (!verifyRes.ok) {
-    const body = (await verifyRes.json().catch(() => null)) as { message?: string } | null;
+    const body = (await verifyRes.json().catch(() => null)) as { code?: string; message?: string } | null;
+    if (body?.code === 'SESSION_IS_NOT_FRESH' || /not fresh/i.test(body?.message ?? '')) {
+      throw new Error(
+        zh
+          ? '当前登录会话已超过安全验证时效，请退出重新登录后再绑定 Passkey。'
+          : 'Your session is no longer fresh. Please sign out and sign in again to add a Passkey.',
+      );
+    }
     throw new Error(body?.message || (zh ? 'Passkey 验证保存失败' : 'Failed to verify and save passkey'));
   }
 

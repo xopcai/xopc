@@ -125,6 +125,15 @@ describe('POST /api/backup/export', () => {
       expect(manifest.excluded).toEqual(
         expect.arrayContaining(['chrome-profiles', 'workspace/skip-link']),
       );
+
+      // Verify stream cleanup released the single-flight lock for a subsequent export
+      const res2 = await app.request('/api/backup/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passphrase }),
+      });
+      expect(res2.status).toBe(200);
+      await res2.arrayBuffer();
     } finally {
       liveDb.close();
       await rm(unpackDir, { recursive: true, force: true });

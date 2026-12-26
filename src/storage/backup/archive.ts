@@ -189,7 +189,7 @@ export async function createStateBackup(input: {
     assertDatabaseOffline(databasePath);
   }
   const { DatabaseSync, backup } = requireNodeSqlite();
-  const pathDb = new DatabaseSync(databasePath, { readOnly: true });
+  const pathDb = new DatabaseSync(databasePath, { readOnly: true, timeout: 5_000 });
   const configuredPaths = [...(input.configuredPaths ?? [])];
   const configPath = resolve(input.configPath ?? join(root, 'xopc.json'));
   try {
@@ -223,7 +223,7 @@ export async function createStateBackup(input: {
     archiveCreated = true;
     await mkdir(join(output, 'blobs'), { mode: 0o700 });
     const snapshot = join(scratch, 'xopc.db');
-    const source = new DatabaseSync(databasePath, { readOnly: true });
+    const source = new DatabaseSync(databasePath, { readOnly: true, timeout: 5_000 });
     try { await backup(source, snapshot); } finally { source.close(); }
     const checked = new DatabaseSync(snapshot, { readOnly: true });
     let schemaVersion = 0;

@@ -1,4 +1,6 @@
 import { getSessionMetadata } from '../../storage/sqlite/session-repository.js';
+import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
+import { resolveEffectiveAgentConfigForSession } from '../../config/agent-profile.js';
 import { getAutomationRunRequest, listAutomationRuns } from '../storage/index.js';
 import { withDeviceDelegation } from '../../endpoint-tools/delegation.js';
 import { withModelUsageOrigin } from '../../providers/model-usage.js';
@@ -366,7 +368,10 @@ export class AutomationActionExecutor {
       undefined,
       { signal, runId: run.id, deadlineAtMs },
     ));
-    const automationCreditLimit = resolveCloudAutomationCreditLimitMicro();
+    const explicitAgentCreditLimit = isXopcDatabaseOpen() && getSessionMetadata(conversationId)
+      ? resolveEffectiveAgentConfigForSession(conversationId).config.runtime.cloudCreditLimitPerRunMicro
+      : undefined;
+    const automationCreditLimit = explicitAgentCreditLimit ?? resolveCloudAutomationCreditLimitMicro();
     const process = () => withCloudCreditBudget(
       { conversationId, runId: run.id, limitCreditMicro: automationCreditLimit },
       runProcess,
