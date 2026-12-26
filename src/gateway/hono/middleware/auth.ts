@@ -177,7 +177,7 @@ export function auth(config?: AuthConfig) {
             `HTTP auth rejected: cloud-edge assertion failed (${result.reason})`,
           );
           return c.json(
-            { error: 'Unauthorized', code: 'invalid_edge_assertion', reason: result.reason },
+            { error: 'Unauthorized', code: 'invalid_edge_assertion' },
             401,
           );
         }

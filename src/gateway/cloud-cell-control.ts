@@ -111,6 +111,9 @@ export function cloudCellActivityMiddleware(
     if (!isCloudCellMode(env)) {
       return next();
     }
+    if (c.req.method === 'GET' && c.req.path === '/health') {
+      return next();
+    }
     if (state.isQuiescing) {
       return c.json(
         { error: 'Cell is quiescing for hibernation', code: 'cell_quiescing' },
@@ -176,17 +179,18 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
 
   const app = new Hono();
 
-  if (controlToken) {
-    app.use('/internal/*', async (c, next) => {
-      if (c.req.path === '/internal/liveness') return next();
-      const header = c.req.header('authorization');
-      const provided = header?.startsWith('Bearer ') ? header.slice(7).trim() : '';
-      if (!provided || !safeEqualSecret(provided, controlToken)) {
-        return c.json({ ok: false, error: 'Unauthorized' }, 401);
-      }
-      return next();
-    });
-  }
+  app.use('/internal/*', async (c, next) => {
+    if (c.req.path === '/internal/liveness') return next();
+    if (!controlToken) {
+      return c.json({ ok: false, error: 'Control token is not configured' }, 503);
+    }
+    const header = c.req.header('authorization');
+    const provided = header?.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    if (!provided || !safeEqualSecret(provided, controlToken)) {
+      return c.json({ ok: false, error: 'Unauthorized' }, 401);
+    }
+    return next();
+  });
 
   app.get('/internal/liveness', (c) =>
     c.json({ ok: true, pid: process.pid, uptimeSec: state.uptimeSec }),
@@ -283,9 +287,13 @@ export class CloudCellControlServer {
 
   async start(options: CreateCloudCellControlAppOptions & { host?: string; port?: number } = {}): Promise<{ host: string; port: number }> {
     const env = options.env ?? process.env;
+    const controlToken = (options.controlToken ?? env.XOPC_CLOUD_CONTROL_TOKEN ?? '').trim();
+    if (!controlToken) {
+      throw new Error('Cloud Cell control server requires XOPC_CLOUD_CONTROL_TOKEN');
+    }
     const host = options.host ?? env.XOPC_CLOUD_CONTROL_HOST?.trim() ?? '0.0.0.0';
     const port = options.port ?? Number.parseInt(env.XOPC_CLOUD_CONTROL_PORT ?? '18799', 10);
-    const app = createCloudCellControlApp(options);
+    const app = createCloudCellControlApp({ ...options, controlToken });
 
     return new Promise((resolve, reject) => {
       const server = serve(
