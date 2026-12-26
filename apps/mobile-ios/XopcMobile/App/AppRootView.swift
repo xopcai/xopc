@@ -517,7 +517,6 @@ struct AppRootView: View {
             }
             .modifier(ChatSidebarPresentation(isOpen: sidebarPresented && !linkedProjectChat, canOpenBySwipe: canDragSidebar,
                                               isMenuOpen: sidebarMenuConversationID != nil,
-                                              onPrepareOpen: { scheduleSidebarRefresh(immediate: true) },
                                               onSetOpen: setSidebar) { sidebar })
             .background(mobileTheme.canvas.ignoresSafeArea())
             .coordinateSpace(name: UnreadSwipeClearGeometry.coordinateSpaceName)
@@ -679,6 +678,11 @@ struct AppRootView: View {
                 }
                 .task(id: sidebarPresented) {
                     guard sidebarPresented else { return }
+                    // Keep list updates off the gesture and its settling animation.
+                    if !reduceMotion {
+                        do { try await Task.sleep(for: .seconds(MobileMotion.standardDuration)) } catch { return }
+                    }
+                    guard !Task.isCancelled else { return }
                     let configuration = appState.gatewayConfiguration
                     sidebarStore.configure(scope: ComposerDraftStore.accountScope(configuration))
                     guard configuration.isUsableForNetwork else { return }

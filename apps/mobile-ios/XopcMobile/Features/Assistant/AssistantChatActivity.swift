@@ -1,6 +1,7 @@
 import SwiftUI
 
 enum AssistantChatActivityPresentation {
+    static let namePillMaxWidth: CGFloat = 240
     static let pillMaxWidth: CGFloat = 180
     static let pillHeight: CGFloat = 32
     static let touchHeight: CGFloat = 44
@@ -27,6 +28,25 @@ enum AssistantChatActivityPresentation {
         guard items.count > 1 else { return items.first?.id ?? "" }
         let index = items.firstIndex(where: { $0.id == currentID }) ?? 0
         return items[(index + 1) % items.count].id
+    }
+}
+
+private struct MaxWidthContainer: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let capped = proposal.width.map { min($0, maxWidth) } ?? maxWidth
+        return subview.sizeThatFits(ProposedViewSize(width: capped, height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: CGPoint(x: bounds.midX, y: bounds.midY),
+            anchor: .center,
+            proposal: ProposedViewSize(width: min(bounds.width, maxWidth), height: bounds.height)
+        )
     }
 }
 
@@ -201,25 +221,41 @@ struct AssistantChatActivityBar: View {
                     compactAttentionBadge
                 }
             } else if attentionCount > 0 {
-                Button(action: onOpenAttention) {
-                    VStack(spacing: 2) {
-                        Text(verbatim: displayName).font(.headline).lineLimit(1)
-                        Label {
-                            Text("有 \(attentionCount) 项待你处理").lineLimit(1)
-                        } icon: { Circle().fill(mobileTheme.onAttention).frame(width: 6, height: 6) }
-                            .font(.caption).foregroundStyle(mobileTheme.onAttention)
+                MaxWidthContainer(maxWidth: AssistantChatActivityPresentation.namePillMaxWidth) {
+                    Button(action: onOpenAttention) {
+                        VStack(spacing: 2) {
+                            Text(verbatim: displayName)
+                                .font(.headline)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Label {
+                                Text("有 \(attentionCount) 项待你处理")
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            } icon: { Circle().fill(mobileTheme.onAttention).frame(width: 6, height: 6) }
+                                .font(.caption).foregroundStyle(mobileTheme.onAttention)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 4)
+                        .frame(minHeight: 44)
+                        .background(mobileTheme.attention, in: Capsule())
                     }
-                    .padding(.horizontal, 14).frame(minHeight: 44).frame(maxWidth: 240)
-                    .background(mobileTheme.attention, in: Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("chat-header-attention")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chat-header-attention")
             } else {
-                Text(verbatim: displayName).font(.headline).lineLimit(1)
-                    .foregroundStyle(mobileTheme.foreground)
-                    .padding(.horizontal, 14).padding(.vertical, 6)
-                    .frame(maxWidth: 240)
-                    .background(mobileTheme.panel, in: Capsule())
+                MaxWidthContainer(maxWidth: AssistantChatActivityPresentation.namePillMaxWidth) {
+                    Text(verbatim: displayName)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .foregroundStyle(mobileTheme.foreground)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 4)
+                        .background(mobileTheme.panel, in: Capsule())
+                        .accessibilityIdentifier("chat-assistant-name")
+                }
+                .allowsHitTesting(false)
             }
         }
         .onChange(of: working.map(\.id)) { _, _ in
