@@ -4,8 +4,11 @@
  * Supports three-tier storage: workspace, global, bundled
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import AdmZip from 'adm-zip';
+
+const execFileAsync = promisify(execFile);
 import semver from 'semver';
 import {
   existsSync,
@@ -26,6 +29,7 @@ import {
 import { PACKAGE_VERSION } from '../package-version.js';
 import { createLogger } from '../utils/logger.js';
 import { checkEngineCompatibility } from './engine-check.js';
+import { containedPath } from './agent-plugins/contained-path.js';
 import {
   checkExtensionApiCompatibility,
   EXTENSION_API_VERSION,
@@ -126,7 +130,9 @@ function truncateOutput(text: string, max = 4500): string {
  * default; set `XOPC_EXTENSION_NPM_INSTALL_SCRIPTS=allow` only for a reviewed extension that needs
  * them. Set `XOPC_EXTENSION_NPM_INSTALL=skip` to skip dependency installation entirely.
  */
-function installExtensionProdDependencies(extensionDir: string): { ok: true } | { ok: false; error: string } {
+async function installExtensionProdDependencies(
+  extensionDir: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
   if (NPM_INSTALL_ENV === 'skip' || NPM_INSTALL_ENV === '0' || NPM_INSTALL_ENV === 'false') {
     log.warn(
       { extensionDir, XOPC_EXTENSION_NPM_INSTALL: process.env.XOPC_EXTENSION_NPM_INSTALL },
@@ -139,7 +145,6 @@ function installExtensionProdDependencies(extensionDir: string): { ok: true } | 
     cwd: extensionDir,
     timeout: 300_000,
     encoding: 'utf-8' as const,
-    stdio: ['ignore', 'pipe', 'pipe'] as ('ignore' | 'pipe')[],
     maxBuffer: 20 * 1024 * 1024,
     env: process.env,
     ...(process.platform === 'win32'
@@ -147,13 +152,13 @@ function installExtensionProdDependencies(extensionDir: string): { ok: true } | 
       : {}),
   };
 
-  const run = (
+  const run = async (
     label: string,
     executable: string,
     args: string[],
-  ): { ok: true } | { ok: false; error: string } => {
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
     try {
-      execFileSync(executable, args, execOpts);
+      await execFileAsync(executable, args, execOpts);
       return { ok: true };
     } catch (err) {
       const out = truncateOutput(extractExecSyncOutput(err));
@@ -173,13 +178,13 @@ function installExtensionProdDependencies(extensionDir: string): { ok: true } | 
   const npmExecutable = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const pnpmExecutable = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
   if (usePnpm) {
-    const pnpm = run(
+    const pnpm = await run(
       'pnpm',
       pnpmExecutable,
       ['install', '--prod', '--no-frozen-lockfile', '--package-import-method=copy', ...scriptArgs],
     );
     if (pnpm.ok) return pnpm;
-    const npmFallback = run(
+    const npmFallback = await run(
       'npm',
       npmExecutable,
       ['install', '--omit=dev', '--no-audit', '--no-fund', ...scriptArgs],
@@ -191,7 +196,7 @@ function installExtensionProdDependencies(extensionDir: string): { ok: true } | 
     return npmFallback;
   }
 
-  return run(
+  return await run(
     'npm',
     npmExecutable,
     ['install', '--omit=dev', '--no-audit', '--no-fund', ...scriptArgs],
@@ -367,10 +372,20 @@ export function peekExtensionPackageJsonFromStoreZip(
 }
 
 /** Read `id` from the shallowest xopc.extension.json in a store zip (for --force / preflight). */
+const MAX_EXTENSION_ZIP_ENTRIES = 10_000;
+const MAX_EXTENSION_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024;
+
+export function isSafeExtensionId(id: string): boolean {
+  if (!id || id !== id.trim()) return false;
+  if (id === '.' || id === '..') return false;
+  if (id.includes('/') || id.includes('\\') || id.includes('\0') || id.includes('..')) return false;
+  return true;
+}
+
 export function peekExtensionIdFromStoreZip(buffer: Buffer): string | undefined {
   const m = readShallowestExtensionManifestFromZip(buffer) as { id?: string } | undefined;
   const id = typeof m?.id === 'string' ? m.id.trim() : '';
-  if (!id || id.includes('/') || id.includes('\\')) return undefined;
+  if (!isSafeExtensionId(id)) return undefined;
   return id;
 }
 
@@ -396,6 +411,12 @@ export async function installExtensionFromStoreZip(
   const safeEntries = entries.filter((e) => isSafeZipPath(e.entryName));
   if (safeEntries.length === 0) {
     return { ok: false, error: 'Zip is empty or invalid' };
+  }
+  if (safeEntries.length > MAX_EXTENSION_ZIP_ENTRIES) {
+    return {
+      ok: false,
+      error: `Extension zip exceeds maximum entry count (${MAX_EXTENSION_ZIP_ENTRIES})`,
+    };
   }
 
   const names = safeEntries.map((e) => e.entryName.replace(/\\/g, '/'));
@@ -426,6 +447,7 @@ export async function installExtensionFromStoreZip(
 
   const tmpRoot = mkdtempSync(join(tmpdir(), 'xopc-ext-zip-'));
   const destResolved = resolve(tmpRoot);
+  let totalUncompressedBytes = 0;
   try {
     for (const e of safeEntries) {
       const norm = e.entryName.replace(/\\/g, '/');
@@ -453,8 +475,22 @@ export async function installExtensionFromStoreZip(
           error: `Refusing unsafe zip path (possible traversal): ${e.entryName}`,
         };
       }
+      if (e.header.size > MAX_EXTENSION_ZIP_UNCOMPRESSED_BYTES) {
+        return {
+          ok: false,
+          error: `Extension zip exceeds maximum uncompressed size (${MAX_EXTENSION_ZIP_UNCOMPRESSED_BYTES} bytes)`,
+        };
+      }
+      const data = e.getData();
+      totalUncompressedBytes += data.length;
+      if (totalUncompressedBytes > MAX_EXTENSION_ZIP_UNCOMPRESSED_BYTES) {
+        return {
+          ok: false,
+          error: `Extension zip exceeds maximum uncompressed size (${MAX_EXTENSION_ZIP_UNCOMPRESSED_BYTES} bytes)`,
+        };
+      }
       mkdirSync(dirname(targetPath), { recursive: true });
-      writeFileSync(targetPath, e.getData());
+      writeFileSync(targetPath, data);
     }
 
     if (!existsSync(join(tmpRoot, 'xopc.extension.json'))) {
@@ -502,11 +538,11 @@ export async function installFromNpm(
   const tmpDir = mkdtempSync(join(tmpdir(), 'xopc-install-'));
 
   try {
-    console.log(`📦 Downloading ${packageSpec} from npm...`);
+    log.info({ packageSpec }, `Downloading ${packageSpec} from npm`);
 
     // Use npm pack to download package
     const npmExecutable = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    const result = execFileSync(npmExecutable, [
+    const { stdout: result } = await execFileAsync(npmExecutable, [
       'pack',
       packageSpec,
       '--pack-destination',
@@ -514,7 +550,7 @@ export async function installFromNpm(
     ], {
       timeout: timeoutMs,
       encoding: 'utf-8',
-      stdio: 'pipe',
+      maxBuffer: 10 * 1024 * 1024,
     });
 
     const packedFile = result.trim().split('\n').pop()?.trim();
@@ -531,10 +567,9 @@ export async function installFromNpm(
     }
 
     // Extract tarball
-    console.log(`📂 Extracting ${packedFile}...`);
-    execFileSync('tar', ['-xzf', archivePath, '-C', tmpDir], {
+    log.info({ packedFile }, `Extracting ${packedFile}`);
+    await execFileAsync('tar', ['-xzf', archivePath, '-C', tmpDir], {
       timeout: 30000,
-      stdio: 'pipe',
     });
 
     // npm pack extracts to 'package' directory
@@ -571,7 +606,7 @@ export async function installFromLocal(
     return { ok: false, error: `Directory not found: ${sourceDir}` };
   }
 
-  console.log(`📂 Installing from local directory: ${sourceDir}...`);
+  log.info({ sourceDir }, `Installing extension from local directory`);
 
   return await installFromDirectory(sourceDir, extensionsDir);
 }
@@ -633,13 +668,13 @@ async function installFromDirectory(
     };
   }
 
-  // Validate extension ID (no path separators)
-  if (extensionId.includes('/') || extensionId.includes('\\')) {
-    return { ok: false, error: 'Extension ID cannot contain path separators' };
+  // Validate extension ID (no path separators or traversal segments)
+  if (!isSafeExtensionId(extensionId)) {
+    return { ok: false, error: 'Extension ID contains invalid path characters' };
   }
 
   // Check if already exists
-  const targetDir = join(extensionsDir, extensionId);
+  const targetDir = containedPath(extensionsDir, join(extensionsDir, extensionId));
   if (existsSync(targetDir)) {
     return { ok: false, error: `Extension already exists at ${targetDir}. Use update instead.` };
   }
@@ -699,43 +734,45 @@ async function installFromDirectory(
     };
   }
 
-  // Validate main entry exists
+  // Validate main entry exists and stays inside the extension directory
   const mainFile = manifest.main;
-  const mainPath = join(sourceDir, mainFile);
+  if (isAbsolute(mainFile)) {
+    return { ok: false, error: `Extension main must be a relative path: ${mainFile}` };
+  }
+  let mainPath: string;
+  try {
+    mainPath = containedPath(sourceDir, resolve(sourceDir, mainFile));
+  } catch {
+    return { ok: false, error: `Main entry escapes extension directory: ${mainFile}` };
+  }
   if (!existsSync(mainPath)) {
     return { ok: false, error: `Main entry not found: ${mainFile}` };
   }
 
-  console.log(`📋 Extension: ${manifest?.name || extensionId} (${extensionId})`);
-  if (manifest?.version || packageJson?.version) {
-    console.log(`🔖 Version: ${manifest?.version || packageJson?.version}`);
-  }
+  log.info(
+    { extensionId, name: manifest?.name || extensionId, version: manifest?.version || packageJson?.version, targetDir },
+    `Installing extension ${extensionId}`,
+  );
 
   // Create target directory
   mkdirSync(targetDir, { recursive: true });
 
   // Copy files
-  console.log(`📂 Copying files to ${targetDir}...`);
   cpSync(sourceDir, targetDir, { recursive: true, force: true });
 
   // Install dependencies if package.json exists and has dependencies
   if (packageJson?.dependencies && Object.keys(packageJson.dependencies).length > 0) {
-    console.log(`📦 Installing dependencies...`);
-    const depResult = installExtensionProdDependencies(targetDir);
+    log.info({ extensionId, targetDir }, 'Installing extension production dependencies');
+    const depResult = await installExtensionProdDependencies(targetDir);
     if (depResult.ok === false) {
       rmSync(targetDir, { recursive: true, force: true });
       return { ok: false, error: depResult.error };
     }
   }
 
-  const origin = extensionsDir.includes('.xopc/extensions') ? 'global' : 'workspace';
+  const origin = resolve(extensionsDir) === resolve(resolveGlobalExtensionsDir()) ? 'global' : 'workspace';
 
-  console.log(`✅ Extension ${extensionId} installed successfully!`);
-  console.log(`\nTo enable the extension, add to your config:`);
-  console.log(`  extensions:`);
-  console.log(`    enabled: [${extensionId}]`);
-  console.log(`    ${extensionId}:`);
-  console.log(`      # your extension options here\n`);
+  log.info({ extensionId, targetDir, origin }, `Extension ${extensionId} installed successfully`);
 
   return { ok: true, extensionId, targetDir, origin };
 }
@@ -747,9 +784,13 @@ export function removeExtension(
   extensionId: string,
   workspaceDir: string,
 ): { ok: boolean; removedFrom?: string; error?: string } {
+  if (!isSafeExtensionId(extensionId)) {
+    return { ok: false, error: `Invalid extension ID: ${extensionId}` };
+  }
+
   // Try workspace first
   const workspaceDir_ = join(workspaceDir, '.extensions');
-  const workspaceExtension = join(workspaceDir_, extensionId);
+  const workspaceExtension = containedPath(workspaceDir_, join(workspaceDir_, extensionId));
 
   if (existsSync(workspaceExtension)) {
     try {
@@ -765,7 +806,7 @@ export function removeExtension(
 
   // Try global
   const globalDir = resolveGlobalExtensionsDir();
-  const globalExtension = join(globalDir, extensionId);
+  const globalExtension = containedPath(globalDir, join(globalDir, extensionId));
 
   if (existsSync(globalExtension)) {
     try {

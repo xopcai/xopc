@@ -2,6 +2,7 @@ import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, u
 import type { LocalAppResourceScopes } from '@xopcai/gateway-contract';
 
 import { uiPatchReducer } from '@/lib/settings-form-draft';
+import { Skeleton } from '@/components/ui/skeleton';
 
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -197,7 +198,7 @@ export function ExtensionIframeHost({
     });
     return () => {
       unsubscribe();
-      router.unregisterIframe(extensionId);
+      router.unregisterIframe(extensionId, el);
     };
   }, [allowed, extensionId, fixedHeight, maxHeight, minHeight, ui.grantedPermissions, ui.manifestDigest, ui.grantRevision, ui.localApp, router, reloadKey]);
 
@@ -239,7 +240,7 @@ export function ExtensionIframeHost({
     error={grantError} confirmDisabled={!(reviewGrant?.manifestDigest ?? ui.manifestDigest)} onConfirm={handleConfirmGrant} />;
 
   if (!grantResolved) {
-    return <div className={`${className ?? ''} min-h-32 animate-pulse rounded-lg bg-surface-inset`} />;
+    return <Skeleton className={`${className ?? ''} min-h-32 w-full rounded-lg`} />;
   }
 
   if (!allowed) {

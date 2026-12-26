@@ -12,7 +12,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { configureComposio, getComposioSetupStatus, selectComposioBackend, removeComposioBackend } from './connectors-api';
 
 function ConnectorServiceDescription() {
-  const zh = useLocaleStore(state => state.language) === 'zh';
+  const zh = useLocaleStore(state => state.language).startsWith('zh');
   return <>{zh ? '此设置决定新账号通过哪个服务连接。已有账号继续使用其原来的连接服务。' : 'Choose the service for new accounts. Existing accounts keep their original service.'}</>;
 }
 
@@ -27,7 +27,7 @@ export function ConnectorServiceDialog({
 } = {}) {
   const language = useLocaleStore(state => state.language);
   const t = messages(language).connectorsSettings;
-  const zh = language === 'zh';
+  const zh = language.startsWith('zh');
   return <Dialog.Root open={open} onOpenChange={onOpenChange}>
     {!hideTrigger ? <Dialog.Trigger asChild>
       <Button type="button" variant="secondary" className="shrink-0" aria-label={zh ? '应用连接服务' : 'Connection service'}>
@@ -58,7 +58,7 @@ export function ConnectorServiceDialog({
 function ConnectorServiceForm() {
   const language = useLocaleStore(state => state.language);
   const t = messages(language).connectorsSettings;
-  const zh = language === 'zh';
+  const zh = language.startsWith('zh');
   const { data, error, mutate } = useSWR('connector-service', getComposioSetupStatus);
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);

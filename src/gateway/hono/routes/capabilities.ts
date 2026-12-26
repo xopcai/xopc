@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 
 import type { Config } from '../../../config/schema.js';
 import { ConfigPersistenceError, persistConfigMutation } from '../../../config/config-mutation.js';
+import { withGatewayConfigWriteLock } from '../lib/config-write-lock.js';
 import type { ConnectorInstallInput } from '../../../connectors/types.js';
 import {
   getStoreConnectorInstallPlan,
@@ -89,20 +90,22 @@ export function registerCapabilityRoutes(authenticated: Hono, deps: Authenticate
     const input: ConnectorInstallInput = body && typeof body === 'object' && !Array.isArray(body)
       ? body as ConnectorInstallInput
       : {};
-    const config = service.currentConfig as Config;
     try {
-      const { instance, plan } = await persistConfigMutation({
-        config,
-        mutate: () => installStoreConnector(
+      const { instance, plan } = await withGatewayConfigWriteLock(service, () => {
+        const config = service.currentConfig as Config;
+        return persistConfigMutation({
           config,
-          c.req.param('name'),
-          input,
-          optionalVersion(body),
-          typeof (body as Record<string, unknown>).reviewHash === 'string'
-            ? (body as Record<string, unknown>).reviewHash as string
-            : undefined,
-        ),
-        save: () => service.saveConfig(config),
+          mutate: () => installStoreConnector(
+            config,
+            c.req.param('name'),
+            input,
+            optionalVersion(body),
+            typeof (body as Record<string, unknown>).reviewHash === 'string'
+              ? (body as Record<string, unknown>).reviewHash as string
+              : undefined,
+          ),
+          save: () => service.saveConfig(config),
+        });
       });
       return c.json({ ok: true, payload: { instance, plan } });
     } catch (error) {

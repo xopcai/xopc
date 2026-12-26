@@ -711,13 +711,36 @@ struct MemoryParsedDoc: Decodable, Identifiable, Sendable {
     }
 }
 
-struct MemoryReceipt: Decodable, Sendable {
+struct MemoryReceipt: Decodable, Equatable, Sendable {
     let status: String
     let revisionId: String?
     let docId: String
     let docTitle: String
     let summary: String
     let newContent: String?
+}
+
+struct TurnMemoryReference: Decodable, Equatable, Identifiable, Sendable {
+    let objectType: String
+    let objectId: String
+    let included: Bool
+    let content: String
+    let origin: String
+    let sourceLabel: String
+    let docId: String?
+    let docTitle: String?
+    let sectionTitle: String?
+    let entryKey: String?
+    let entryDate: String?
+    let sourceRef: String?
+
+    var id: String {
+        "\(objectType):\(objectId)"
+    }
+}
+
+struct TurnExecutionContextResponse: Decodable, Sendable {
+    let resolvedItems: [TurnMemoryReference]
 }
 
 struct MemoryRevision: Decodable, Identifiable, Sendable {
@@ -749,7 +772,7 @@ struct MemorySearchHit: Decodable, Identifiable, Sendable {
     let finalScore: Double
 
     var id: String {
-        entryKey
+        "\(docId):\(entryKey)"
     }
 }
 
@@ -766,6 +789,57 @@ struct MemoryConsolidationResult: Decodable, Sendable {
     let deduplicatedCount: Int
     let archivedTodoCount: Int
     let llmAppliedCount: Int
+}
+
+private struct MemoryReceiptEnvelope: Decodable {
+    let receipt: MemoryReceipt?
+    let memoryReceipt: MemoryReceipt?
+}
+
+extension WireMessage {
+    var memoryReceipts: [MemoryReceipt] {
+        let validStatuses: Set<String> = ["saved", "updated", "removed"]
+        var collected: [MemoryReceipt] = []
+        let decoder = JSONDecoder()
+
+        func tryDecode(name: String?, resultText: String?) {
+            guard let name else { return }
+            let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+                .replacingOccurrences(of: "-", with: "_")
+            guard normalized == "memory_write",
+                  let raw = resultText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  raw.hasPrefix("{"),
+                  let data = raw.data(using: .utf8)
+            else { return }
+            let direct = try? decoder.decode(MemoryReceipt.self, from: data)
+            let wrapped = try? decoder.decode(MemoryReceiptEnvelope.self, from: data)
+            guard let receipt = direct ?? wrapped?.memoryReceipt ?? wrapped?.receipt,
+                  validStatuses.contains(receipt.status),
+                  !receipt.docId.isEmpty
+            else { return }
+            collected.append(receipt)
+        }
+
+        for call in toolCalls ?? [] {
+            tryDecode(name: call.name, resultText: call.result)
+        }
+        let body: MessageContent = if case let .blocks(blocks)? = rawContent, !blocks.isEmpty {
+            .blocks(blocks)
+        } else {
+            content
+        }
+        if case let .blocks(blocks) = body {
+            for block in blocks where ["toolCall", "tool_use", "tool_call"].contains(block.type) {
+                tryDecode(name: block.name, resultText: block.result)
+            }
+        }
+        var seen = Set<String>()
+        return collected.filter { receipt in
+            let key = receipt.revisionId ?? "\(receipt.docId):\(receipt.summary)"
+            return seen.insert(key).inserted
+        }
+    }
 }
 
 struct MobileShare: Decodable, Identifiable, Sendable {

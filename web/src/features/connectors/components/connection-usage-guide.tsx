@@ -14,7 +14,7 @@ type Props = {
 };
 
 export function ConnectionUsageGuide({ target, preview = false, showAction = true, onStart }: Props) {
-  const zh = useLocaleStore(state => state.language) === 'zh';
+  const zh = useLocaleStore(state => state.language).startsWith('zh');
   return <section className="space-y-3 rounded-xl border border-edge bg-surface-base p-4" aria-label={zh ? '使用说明' : 'How to use'}>
     <div className="flex items-center gap-2">
       <Sparkles className="size-4 shrink-0 text-accent-fg" aria-hidden />

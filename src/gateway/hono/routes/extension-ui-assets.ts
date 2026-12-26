@@ -1,14 +1,15 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 
 import type { Hono } from 'hono';
 
+import type { ExtensionManifest } from '../../../extensions/types/manifest.js';
 import type { GatewayService } from '../../service.js';
 import { extensionAssetMimeType } from '../lib/extension-assets.js';
 
 const EXTENSION_ASSET_CSP =
   "default-src 'self'; " +
-  "script-src 'self' 'unsafe-inline'; " +
+  "script-src 'self'; " +
   "style-src 'self' 'unsafe-inline'; " +
   "img-src 'self' data: blob:; " +
   "connect-src 'none'; " +
@@ -16,14 +17,96 @@ const EXTENSION_ASSET_CSP =
   "frame-src 'none'; " +
   "base-uri 'none'; " +
   "object-src 'none'; " +
-  "form-action 'none'";
+  "form-action 'none'; " +
+  'sandbox allow-scripts allow-forms allow-popups';
 
-/** Sandboxed extension iframes send `Origin: null`; echo it (and real origins) so every status includes ACAO. */
-function extensionUiAssetCorsAllowOrigin(c: { req: { header: (name: string) => string | undefined } }): string {
+const BLOCKED_ASSET_BASENAMES = new Set([
+  'xopc.extension.json',
+  'package.json',
+  'package-lock.json',
+  'pnpm-lock.yaml',
+  'yarn.lock',
+  'tsconfig.json',
+]);
+
+/**
+ * Sandboxed extension iframes send `Origin: null`; only allow opaque sandbox origins
+ * and same-origin requests — never echo arbitrary third-party origins.
+ */
+function extensionUiAssetCorsHeaders(c: {
+  req: { header: (name: string) => string | undefined; url: string };
+}): Record<string, string> {
   const origin = c.req.header('origin');
-  if (origin === 'null') return 'null';
-  if (origin) return origin;
-  return '*';
+  if (origin === 'null') {
+    return { 'Access-Control-Allow-Origin': 'null', Vary: 'Origin' };
+  }
+  if (origin) {
+    try {
+      const requestOrigin = new URL(c.req.url).origin;
+      if (origin === requestOrigin) {
+        return { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' };
+      }
+    } catch {
+      // Ignore malformed request URLs and omit ACAO.
+    }
+    return { Vary: 'Origin' };
+  }
+  return {};
+}
+
+function normalizeRelativeAssetPath(value: string): string {
+  return value.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+}
+
+function isAllowedExtensionUiAssetPath(manifest: ExtensionManifest, relPath: string): boolean {
+  const normalized = normalizeRelativeAssetPath(relPath);
+  const segments = normalized.split('/').filter(Boolean);
+  if (segments.length === 0) return false;
+  if (segments.some((segment) => segment === 'node_modules' || segment.startsWith('.'))) {
+    return false;
+  }
+  const baseName = segments[segments.length - 1].toLowerCase();
+  if (BLOCKED_ASSET_BASENAMES.has(baseName)) {
+    return false;
+  }
+  if (manifest.main && normalizeRelativeAssetPath(manifest.main) === normalized) {
+    return false;
+  }
+
+  const declaredEntries: string[] = [];
+  if (manifest.ui?.main) declaredEntries.push(manifest.ui.main);
+  for (const panel of manifest.ui?.contributions?.settingsPanels ?? []) {
+    if (panel.entrypoint) declaredEntries.push(panel.entrypoint);
+  }
+  for (const widget of manifest.ui?.contributions?.chatWidgets ?? []) {
+    if (widget.entrypoint) declaredEntries.push(widget.entrypoint);
+  }
+  for (const page of manifest.ui?.contributions?.pages ?? []) {
+    if (page.entrypoint) declaredEntries.push(page.entrypoint);
+  }
+  for (const contribution of Object.values(manifest.channelContributions ?? {})) {
+    if (contribution?.ui?.icon) declaredEntries.push(contribution.ui.icon);
+  }
+
+  const allowedDirs = new Set<string>();
+  const allowedExact = new Set<string>();
+  for (const entry of declaredEntries) {
+    const clean = normalizeRelativeAssetPath(entry);
+    if (!clean || clean.includes('..')) continue;
+    allowedExact.add(clean);
+    const dir = dirname(clean).replace(/\\/g, '/');
+    if (dir && dir !== '.') {
+      allowedDirs.add(dir);
+    }
+  }
+
+  if (allowedExact.has(normalized)) return true;
+  for (const dir of allowedDirs) {
+    if (normalized === dir || normalized.startsWith(`${dir}/`)) return true;
+  }
+  // If all declared entrypoints live inside subdirectories, never serve files outside them.
+  if (allowedDirs.size > 0) return false;
+  return allowedExact.size > 0 && allowedExact.has(normalized);
 }
 
 function rewriteExtensionAssetHtml(html: string, extensionId: string, assetPath: string): string {
@@ -59,8 +142,7 @@ function rewriteExtensionAssetHtml(html: string, extensionId: string, assetPath:
  */
 export function registerPublicExtensionAssetRoutes(app: Hono, service: GatewayService): void {
   app.get('/api/extensions/:id/assets/*', async (c) => {
-    const acao = extensionUiAssetCorsAllowOrigin(c);
-    const corsHdr = { 'Access-Control-Allow-Origin': acao } as const;
+    const corsHdr = extensionUiAssetCorsHeaders(c);
 
     const extensionId = c.req.param('id');
     const loader = service.getExtensionLoader();
@@ -70,7 +152,7 @@ export function registerPublicExtensionAssetRoutes(app: Hono, service: GatewaySe
 
     const discovered = loader.discoverExtensions();
     const ext = discovered.find((e) => e.id === extensionId);
-    if (!ext || !ext.manifest.ui) {
+    if (!ext || (!ext.manifest.ui && !ext.manifest.channelContributions)) {
       return c.json({ error: 'Extension not found or has no UI' }, 404, corsHdr);
     }
 
@@ -83,7 +165,7 @@ export function registerPublicExtensionAssetRoutes(app: Hono, service: GatewaySe
       return c.json({ error: 'Invalid asset path' }, 400, corsHdr);
     }
 
-    if (!assetPath || assetPath.includes('..')) {
+    if (!assetPath || assetPath.includes('..') || assetPath.includes('\0')) {
       return c.json({ error: 'Invalid asset path' }, 400, corsHdr);
     }
 
@@ -95,8 +177,11 @@ export function registerPublicExtensionAssetRoutes(app: Hono, service: GatewaySe
     // Managed Local Apps are served from their release inventory, outside the discovery directory.
     const managed = localAsset !== undefined;
     const rel = relative(root, fullPath);
-    if (!managed && (rel.startsWith('..') || rel === '')) {
+    if (!managed && (rel.startsWith('..') || rel === '' || isAbsolute(rel))) {
       return c.json({ error: 'Path traversal denied' }, 403, corsHdr);
+    }
+    if (!managed && !isAllowedExtensionUiAssetPath(ext.manifest, rel)) {
+      return c.json({ error: 'Asset not declared in extension UI manifest' }, 403, corsHdr);
     }
 
     if (!existsSync(fullPath) || !statSync(fullPath).isFile()) {
@@ -121,7 +206,7 @@ export function registerPublicExtensionAssetRoutes(app: Hono, service: GatewaySe
         'Content-Security-Policy': managed ? localAppCsp : EXTENSION_ASSET_CSP,
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
-        'Access-Control-Allow-Origin': acao,
+        ...corsHdr,
       },
     });
   });

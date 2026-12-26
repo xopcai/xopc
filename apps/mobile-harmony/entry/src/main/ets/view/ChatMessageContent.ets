@@ -14,7 +14,10 @@ import { chatAnswerText, chatAnswerStarted, chatIsAnswerBlock, artifactMedia } f
 import { filePreviewKind } from '../common/filePreview';
 import { chatMessageNeedsPreview, chatMessagePreviewLines } from '../common/chatMessagePreview';
 import { CHAT_MESSAGE_TAP_SLOP_VP } from '../common/chatSidebarGesture';
-import { CHAT_USER_MEDIA_INSET_VP } from '../common/chatImageViewport';
+import {
+  CHAT_USER_MEDIA_INSET_VP,
+  CHAT_USER_MULTI_PHOTO_VERTICAL_PADDING_VP,
+} from '../common/chatImageViewport';
 
 @ComponentV2
 export struct XopcChatMessageContent {
@@ -82,6 +85,9 @@ export struct XopcChatMessageContent {
   }
   @Computed get userImageOnly(): boolean {
     return this.hasUserImages && !this.row.replyTo && !this.hasUserBodyBelowImages;
+  }
+  @Computed get userSingleStandalonePhoto(): boolean {
+    return this.userImageOnly && this.imageMedia.length === 1;
   }
   @Computed get displayedMedia(): XopcHistoryMedia[] { return this.mediaExpanded ? this.attachmentMedia : this.attachmentMedia.slice(0, 3); }
   @Computed get body(): XopcChatBlock[] {
@@ -181,7 +187,7 @@ export struct XopcChatMessageContent {
             this.replyQuoteCard(this.row.replyTo)
           }
             .width('100%')
-            .padding({ left: 12, right: 12, top: 10, bottom: 6 })
+            .padding({ left: 12, right: 12, top: 10, bottom: 8 })
         }
         Column() {
           XopcChatImageGrid({
@@ -189,19 +195,27 @@ export struct XopcChatMessageContent {
             gallery: this.galleryMedia,
             conversationId: this.conversationId,
             userPhotoMode: true,
-            fillWidth: true,
-            topRadius: this.userImageOnly ? 18 : (this.row.replyTo ? 10 : 15),
-            bottomRadius: this.userImageOnly ? 18 : (this.hasUserBodyBelowImages ? 10 : 15),
+            fillWidth: !this.userSingleStandalonePhoto,
+            topRadius: this.userImageOnly ? 18 : (this.row.replyTo ? 0 : 18),
+            bottomRadius: this.userImageOnly ? 18 : (this.hasUserBodyBelowImages ? 0 : 18),
           })
         }
           .width('100%')
-          .padding(this.userImageOnly ? 0 : {
+          .padding((this.userImageOnly || this.imageMedia.length === 1) ? 0 : {
             left: CHAT_USER_MEDIA_INSET_VP,
             right: CHAT_USER_MEDIA_INSET_VP,
-            top: this.row.replyTo ? 0 : CHAT_USER_MEDIA_INSET_VP,
-            bottom: this.hasUserBodyBelowImages ? 0 : CHAT_USER_MEDIA_INSET_VP,
+            top: this.row.replyTo ? 0 : CHAT_USER_MULTI_PHOTO_VERTICAL_PADDING_VP,
+            bottom: this.hasUserBodyBelowImages ? 0 : CHAT_USER_MULTI_PHOTO_VERTICAL_PADDING_VP,
           })
         if (this.hasUserBodyBelowImages) {
+          if (this.imageMedia.length === 1) {
+            Column() {}
+              .width('100%')
+              .height(0.5)
+              .backgroundColor(this.colors.border)
+              .opacity(0.6)
+              .accessibilityLevel('no')
+          }
           Column({ space: this.showPreview ? 2 : 8 }) {
             if (this.selectingText) {
               XopcChatSelectableText({ source: this.previewMarkdown, rowId: this.row.id,
@@ -249,7 +263,7 @@ export struct XopcChatMessageContent {
           }
             .width('100%')
             .alignItems(HorizontalAlign.End)
-            .padding({ left: 14, right: 14, top: 8, bottom: 11 })
+            .padding({ left: 14, right: 14, top: 10, bottom: 11 })
         }
       }.width('100%').alignItems(HorizontalAlign.End)
     } else {

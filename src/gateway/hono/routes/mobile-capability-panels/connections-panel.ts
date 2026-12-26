@@ -855,7 +855,7 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
       return {
         message: t('需先在电脑端配置连接服务。', 'Set up the connection service on your computer first.'),
         steps: [
-          t('在电脑端打开「设置 → 连接服务」，配置 Composio 或登录 XOPC Cloud。', 'Open Settings → Connection service on your computer and configure Composio or sign in to XOPC Cloud.'),
+          t('在电脑端打开「能力 → 连接 → 应用连接服务」，配置 Composio 或登录 XOPC Cloud。', 'Open Capabilities → Connections → Connection service on your computer and configure Composio or sign in to XOPC Cloud.'),
           t('完成后回到此处点击「连接账号」即可完成授权。', 'Return here and tap Connect account to authorize.'),
         ],
         actions: [{ id: 'authorize', label: t('连接账号', 'Connect account'), advanced: true }],

@@ -10,6 +10,7 @@ import { useSWRConfig } from 'swr';
 
 import { CapabilityIcon } from '@/features/capabilities/capability-icon';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PageTabs } from '@/components/ui/page-tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -157,12 +158,14 @@ export function ExtensionsPage({ embedded = false, onHeaderActionChange }: { emb
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content align="end" sideOffset={6} className="z-50 min-w-48 rounded-xl border border-edge bg-surface-overlay p-1 shadow-popover">
-            <DropdownMenu.Item
-              className={cn('touch-target flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-fg outline-none data-[highlighted]:bg-surface-hover', interaction.transition)}
-              onSelect={() => setInstallPlugin(true)}
-            >
-              <Plus className="size-4 text-fg-muted" aria-hidden />
-              {language.startsWith('zh') ? '安装插件' : 'Install plugin'}
+            <DropdownMenu.Item asChild>
+              <Link
+                to="/apps/new"
+                className={cn('touch-target flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-fg outline-none data-[highlighted]:bg-surface-hover', interaction.transition)}
+              >
+                <Plus className="size-4 text-fg-muted" aria-hidden />
+                {m.extensionsPage.createLocalApp}
+              </Link>
             </DropdownMenu.Item>
             <DropdownMenu.Item asChild>
               <Link
@@ -178,11 +181,9 @@ export function ExtensionsPage({ embedded = false, onHeaderActionChange }: { emb
       </DropdownMenu.Root>
     ),
     primary: (
-      <Button asChild variant="primary" className="h-9 shrink-0">
-        <Link to="/apps/new" aria-label={m.extensionsPage.createLocalApp}>
-          <Plus className="size-4" aria-hidden />
-          <span className="hidden sm:inline">{m.extensionsPage.createLocalApp}</span>
-        </Link>
+      <Button type="button" variant="primary" className="h-9 shrink-0" onClick={() => setInstallPlugin(true)} aria-label={language.startsWith('zh') ? '安装插件' : 'Install plugin'}>
+        <Plus className="size-4" aria-hidden />
+        <span className="hidden sm:inline">{language.startsWith('zh') ? '安装插件' : 'Install plugin'}</span>
       </Button>
     ),
   }), [language, m.capabilitiesHub.moreActions, m.extensionsPage, mainTab, search]);
@@ -367,8 +368,10 @@ function ExtensionDetailDialog({
     }
   }, [configuredOn, copy.extensionToggleFailed, ext.id, mutate]);
 
+  const [uninstallConfirmOpen, setUninstallConfirmOpen] = useState(false);
+
   const onUninstall = useCallback(async () => {
-    if (ext.source === 'bundled' || !window.confirm(copy.extensionUninstallConfirm)) return;
+    if (ext.source === 'bundled') return;
     setLifecycleErr(null);
     setRestartHint(false);
     setLifecycleBusy('uninstall');
@@ -381,7 +384,7 @@ function ExtensionDetailDialog({
       setLifecycleErr(e instanceof Error ? e.message : copy.marketplaceUninstallFailed);
       setLifecycleBusy(null);
     }
-  }, [copy.extensionUninstallConfirm, copy.marketplaceUninstallFailed, ext.id, ext.source, mutate, onClose]);
+  }, [copy.marketplaceUninstallFailed, ext.id, ext.source, mutate, onClose]);
 
   const pages = ext.ui?.contributions?.pages ?? [];
   const settingsPanels = ext.ui?.contributions?.settingsPanels ?? [];
@@ -400,7 +403,7 @@ function ExtensionDetailDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[130] bg-scrim" />
         <Dialog.Content
-          className="xopc-dialog-content fixed left-1/2 top-1/2 z-[131] flex max-h-[min(90vh,44rem)] w-[min(42rem,calc(100vw-1.5rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay"
+          className="xopc-dialog-content fixed left-1/2 top-1/2 z-[131] flex h-[min(90vh,44rem)] w-[min(42rem,calc(100vw-1.5rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay"
           onOpenAutoFocus={(e) => e.preventDefault()}
         >
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge px-4 py-3">
@@ -497,7 +500,7 @@ function ExtensionDetailDialog({
                     type="button"
                     variant="ghost"
                     disabled={lifecycleBusy !== null}
-                    onClick={() => void onUninstall()}
+                    onClick={() => setUninstallConfirmOpen(true)}
                     className="text-danger hover:bg-danger-soft hover:text-danger"
                   >
                     {lifecycleBusy === 'uninstall' ? (
@@ -569,6 +572,18 @@ function ExtensionDetailDialog({
           </div>
         </Dialog.Content>
       </Dialog.Portal>
+      <ConfirmDialog
+        open={uninstallConfirmOpen}
+        onCancel={() => setUninstallConfirmOpen(false)}
+        title={copy.marketplaceUninstall}
+        description={copy.extensionUninstallConfirm}
+        confirmLabel={copy.marketplaceUninstall}
+        destructive
+        onConfirm={() => {
+          setUninstallConfirmOpen(false);
+          void onUninstall();
+        }}
+      />
     </Dialog.Root>
   );
 }

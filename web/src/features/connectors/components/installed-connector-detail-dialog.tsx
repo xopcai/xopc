@@ -76,8 +76,7 @@ function StandardInstalledConnectorDetailDialog({
 
   const editableConfigFields = definition?.setup.config ?? [];
   const supportsConfigEdit = (instance.materialized.type === 'mcp' || instance.materialized.type === 'memorySource')
-    && editableConfigFields.length > 0
-    && (definition?.setup.secrets ?? []).length === 0;
+    && editableConfigFields.length > 0;
   const isMcp = instance.materialized.type === 'mcp';
   const isComposio = instance.materialized.type === 'composio';
   const isMemorySource = instance.materialized.type === 'memorySource';

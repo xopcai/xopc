@@ -170,7 +170,7 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
       if (url.includes('/api/memory/revisions')) {
         return new Response(JSON.stringify({ revisions: mockRevisions }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
-      if (url.includes('/api/user-model?view=about')) {
+      if (url.includes('/api/memory/settings')) {
         return new Response(JSON.stringify({ settings: { memoryEnabled: true, showMemoryReferences: true, sensitiveWritePolicy: 'confirm' } }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },

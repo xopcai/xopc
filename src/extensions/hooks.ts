@@ -446,7 +446,9 @@ export class ExtensionHookRunner {
         if (handlerResult && typeof handlerResult === 'object') {
           if (merge && result) {
             result = merge(result, handlerResult as R);
-          } else if (!result) {
+          } else if (result) {
+            result = { ...result, ...(handlerResult as R) };
+          } else {
             result = handlerResult as R;
           }
         }

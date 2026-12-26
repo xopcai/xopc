@@ -7,6 +7,7 @@ import { updateConnectorAccount } from '../../../storage/sqlite/connector-accoun
 import { getAuthorizationAttempt } from '../../../connectors/authorization-attempts.js';
 import { resumeApprovedConnectorAction } from '../../../connectors/approval-resume.js';
 import { ConfigPersistenceError, persistConfigMutation } from '../../../config/config-mutation.js';
+import { withGatewayConfigWriteLock } from '../lib/config-write-lock.js';
 import type { Config } from '../../../config/schema.js';
 import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
 import { startConnectorAuthorization } from '../../../connectors/auth-provider-registry.js';
@@ -34,10 +35,10 @@ import { activateComposioBackend, addComposioBackend, ensureComposioBackend, get
 import { inspectManagedComposioStatus } from '../../../connectors/composio-managed-client.js';
 import { appendComposioTriggerEvent, listComposioTriggerEvents } from '../../../connectors/composio-triggers.js';
 import { testConnectorInstance } from '../../../connectors/health.js';
-import { installConnector, installConnectorDefinition, uninstallConnector, updateConnectorConfig } from '../../../connectors/install.js';
+import { installConnector, uninstallConnector, updateConnectorConfig } from '../../../connectors/install.js';
 import { getConnectorInstance, getInstalledConnectorDefinition, listConnectorInstances } from '../../../connectors/instances.js';
 import { setConnectorEnabled } from '../../../connectors/lifecycle.js';
-import { projectComposioConnectionStatus } from '../../../connectors/runtime-status.js';
+import { listProjectedConnectorInstances } from '../../../connectors/status-projection.js';
 import { createConnectorSetupSecretRequest, submitConnectorSetupSecret } from '../../../connectors/setup-secrets.js';
 import { ingestLocalFolderSource } from '../../../connectors/connected-source-ingestion.js';
 import { getConnectorLearningPlan } from '../../../connectors/learning-recipes.js';
@@ -50,7 +51,6 @@ import {
 import {
   decideConnectorApproval,
   getConnectorAccount,
-  listConnectorAccounts,
   getConnectorSyncPolicy,
   getConnectorApproval,
   listConnectorConnections,
@@ -85,19 +85,11 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
     });
   });
 
-  authenticated.get('/api/connectors/installed', async (c) => {
+  authenticated.get('/api/connectors/installed', (c) => {
     const config = service.currentConfig as Config;
-    const instances = await Promise.all(listConnectorInstances(config).map(async (instance) => {
-      if (instance.enabled && instance.materialized.type === 'cli') {
-        const connected = listConnectorAccounts({ principalId: 'local-owner', connectorId: instance.connectorId }).some(account => account.enabled && account.currentConnectionId && listConnectorConnections({ principalId: 'local-owner', connectorId: instance.connectorId }).some(connection => connection.id === account.currentConnectionId && connection.status === 'active' && connection.provider === 'cli' && connection.metadata.runtimeInstanceId === instance.instanceId));
-        return { ...instance, status: connected ? 'connected' as const : 'installed' as const, authStatus: connected ? 'connected' as const : 'missing' as const, connectionStatus: connected ? 'connected' as const : 'disconnected' as const };
-      }
-      return instance;
-    }));
-    const connections = listConnectorConnections({ principalId: 'local-owner' });
     return c.json({
       ok: true,
-      payload: { instances: projectComposioConnectionStatus(instances, connections) },
+      payload: { instances: listProjectedConnectorInstances(config) },
     });
   });
 
@@ -137,7 +129,9 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
 
   authenticated.patch('/api/connectors/composio/accounts/:id', strictRateLimitMiddleware, async (c) => {
     const account = getConnectorAccount(c.req.param('id'));
-    if (!account || account.principalId !== 'local-owner') return c.json({ ok: false, error: 'Account not found.' }, 404);
+    if (!account || account.principalId !== 'local-owner' || !account.connectorId.startsWith('composio-')) {
+      return c.json({ ok: false, error: 'Account not found.' }, 404);
+    }
     const body = await c.req.json().catch(() => null);
     if (!body || typeof body !== 'object' || Array.isArray(body)
       || (body.label !== undefined && (typeof body.label !== 'string' || body.label.length > 120))
@@ -178,7 +172,9 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
 
   authenticated.delete('/api/connectors/composio/accounts/:id', strictRateLimitMiddleware, async (c) => {
     const account = getConnectorAccount(c.req.param('id'));
-    if (!account || account.principalId !== 'local-owner') return c.json({ ok: false, error: 'Account not found.' }, 404);
+    if (!account || account.principalId !== 'local-owner' || !account.connectorId.startsWith('composio-')) {
+      return c.json({ ok: false, error: 'Account not found.' }, 404);
+    }
     updateConnectorAccount(account.id, { enabled: false });
     try {
       for (const connection of listConnectorConnections({ principalId: account.principalId, connectorId: account.connectorId })) {
@@ -379,12 +375,14 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
     if (scope !== 'read' && scope !== 'write' && scope !== 'admin') {
       return c.json({ ok: false, error: 'Scope must be read, write, or admin.' }, 400);
     }
-    const config = service.currentConfig as Config;
     try {
-      await persistConfigMutation({
-        config,
-        mutate: () => setComposioToolkitScope(config, toolkit, scope as ComposioScope),
-        save: () => service.saveConfig(config),
+      await withGatewayConfigWriteLock(service, () => {
+        const config = service.currentConfig as Config;
+        return persistConfigMutation({
+          config,
+          mutate: () => setComposioToolkitScope(config, toolkit, scope as ComposioScope),
+          save: () => service.saveConfig(config),
+        });
       });
       return c.json({ ok: true, payload: { toolkit, scope } });
     } catch (error) {
@@ -479,10 +477,21 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
     const body = await c.req.json().catch(() => ({}));
     const row = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
     const rawConfirmationPolicy = row.confirmationPolicy;
-    if (rawConfirmationPolicy !== undefined && rawConfirmationPolicy !== 'never' && rawConfirmationPolicy !== 'writes' && rawConfirmationPolicy !== 'always') {
+    if (
+      rawConfirmationPolicy !== undefined
+      && rawConfirmationPolicy !== 'never'
+      && rawConfirmationPolicy !== 'writes'
+      && rawConfirmationPolicy !== 'admin'
+      && rawConfirmationPolicy !== 'always'
+    ) {
       return c.json({ ok: false, error: 'Invalid confirmation policy.' }, 400);
     }
-    const confirmationPolicy = rawConfirmationPolicy === 'never' || rawConfirmationPolicy === 'writes' || rawConfirmationPolicy === 'always'
+    const confirmationPolicy = (
+      rawConfirmationPolicy === 'never'
+      || rawConfirmationPolicy === 'writes'
+      || rawConfirmationPolicy === 'admin'
+      || rawConfirmationPolicy === 'always'
+    )
       ? rawConfirmationPolicy
       : undefined;
     const allowedAgentIds = Array.isArray(row.allowedAgentIds)
@@ -618,18 +627,19 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
   authenticated.post('/api/connectors/:id/install', strictRateLimitMiddleware, async (c) => {
     const connectorId = c.req.param('id');
     const body = await c.req.json().catch(() => ({}));
-    const input: ConnectorInstallInput = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
-    const registryDefinition = body && typeof body === 'object' && !Array.isArray(body) && body.definition && typeof body.definition === 'object' && !Array.isArray(body.definition)
-      ? body.definition as ConnectorDefinition
-      : undefined;
-    const config = service.currentConfig as Config;
+    const rawBody = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
+    // Never trust client-supplied ConnectorDefinition payloads; always resolve verified
+    // builtin or cached registry definitions server-side.
+    const { definition: _ignoredDefinition, ...rest } = rawBody;
+    const input: ConnectorInstallInput = rest as ConnectorInstallInput;
     try {
-      const instance = await persistConfigMutation({
-        config,
-        mutate: () => registryDefinition?.id === connectorId
-          ? installConnectorDefinition(config, registryDefinition, input)
-          : installConnector(config, connectorId, input),
-        save: () => service.saveConfig(config),
+      const instance = await withGatewayConfigWriteLock(service, () => {
+        const config = service.currentConfig as Config;
+        return persistConfigMutation({
+          config,
+          mutate: () => installConnector(config, connectorId, input),
+          save: () => service.saveConfig(config),
+        });
       });
       return c.json({ ok: true, payload: { instance } });
     } catch (error) {
@@ -649,10 +659,13 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
     }
     try {
       const result = await testConnectorInstance(config, instance.instanceId);
-      await persistConfigMutation({
-        config,
-        mutate: () => recordConnectorHealthUsage(config, instance.instanceId, result),
-        save: () => service.saveConfig(config),
+      await withGatewayConfigWriteLock(service, () => {
+        const latest = service.currentConfig as Config;
+        return persistConfigMutation({
+          config: latest,
+          mutate: () => recordConnectorHealthUsage(latest, instance.instanceId, result),
+          save: () => service.saveConfig(latest),
+        });
       });
       return c.json({ ok: true, payload: result });
     } catch (error) {
@@ -678,12 +691,14 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
     const instanceId = c.req.param('id');
     const body = await c.req.json().catch(() => ({}));
     const input: ConnectorInstallInput = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
-    const config = service.currentConfig as Config;
     try {
-      const instance = await persistConfigMutation({
-        config,
-        mutate: () => updateConnectorConfig(config, instanceId, input),
-        save: () => service.saveConfig(config),
+      const instance = await withGatewayConfigWriteLock(service, () => {
+        const config = service.currentConfig as Config;
+        return persistConfigMutation({
+          config,
+          mutate: () => updateConnectorConfig(config, instanceId, input),
+          save: () => service.saveConfig(config),
+        });
       });
       return c.json({ ok: true, payload: { instance } });
     } catch (error) {
@@ -693,12 +708,14 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
 
   authenticated.post('/api/connectors/:id/enable', strictRateLimitMiddleware, async (c) => {
     const instanceId = c.req.param('id');
-    const config = service.currentConfig as Config;
     try {
-      const instance = await persistConfigMutation({
-        config,
-        mutate: () => setConnectorEnabled(config, instanceId, true),
-        save: () => service.saveConfig(config),
+      const instance = await withGatewayConfigWriteLock(service, () => {
+        const config = service.currentConfig as Config;
+        return persistConfigMutation({
+          config,
+          mutate: () => setConnectorEnabled(config, instanceId, true),
+          save: () => service.saveConfig(config),
+        });
       });
       return c.json({ ok: true, payload: { instance } });
     } catch (error) {
@@ -708,12 +725,14 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
 
   authenticated.post('/api/connectors/:id/disable', strictRateLimitMiddleware, async (c) => {
     const instanceId = c.req.param('id');
-    const config = service.currentConfig as Config;
     try {
-      const instance = await persistConfigMutation({
-        config,
-        mutate: () => setConnectorEnabled(config, instanceId, false),
-        save: () => service.saveConfig(config),
+      const instance = await withGatewayConfigWriteLock(service, () => {
+        const config = service.currentConfig as Config;
+        return persistConfigMutation({
+          config,
+          mutate: () => setConnectorEnabled(config, instanceId, false),
+          save: () => service.saveConfig(config),
+        });
       });
       return c.json({ ok: true, payload: { instance } });
     } catch (error) {
@@ -723,12 +742,14 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
 
   authenticated.delete('/api/connectors/:id', strictRateLimitMiddleware, async (c) => {
     const instanceId = c.req.param('id');
-    const config = service.currentConfig as Config;
     try {
-      const instance = await persistConfigMutation({
-        config,
-        mutate: () => uninstallConnector(config, instanceId),
-        save: () => service.saveConfig(config),
+      const instance = await withGatewayConfigWriteLock(service, () => {
+        const config = service.currentConfig as Config;
+        return persistConfigMutation({
+          config,
+          mutate: () => uninstallConnector(config, instanceId),
+          save: () => service.saveConfig(config),
+        });
       });
       return c.json({ ok: true, payload: { instance } });
     } catch (error) {

@@ -1491,9 +1491,9 @@ class GatewaySessionTest {
           lastBearer = bearer
           "{\"status\":\"ok\"}"
         }
-        path == "/api/user-model?view=about" && method == "GET" ->
+        path == "/api/memory/settings" && method == "GET" ->
           """{"settings":{"memoryEnabled":true,"showMemoryReferences":false,"sensitiveWritePolicy":"deny"}}"""
-        path == "/api/user-model/settings" && method == "PATCH" -> {
+        path == "/api/memory/settings" && method == "PATCH" -> {
           settingsPatch = input
           """{"settings":{"memoryEnabled":false,"showMemoryReferences":false,"sensitiveWritePolicy":"deny"}}"""
         }

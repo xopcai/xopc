@@ -29,7 +29,7 @@ export function registerMcpRoutes(app: Hono, deps: AuthenticatedRouteDeps): void
       || body.value !== undefined && (body.action !== 'token' || typeof body.value !== 'string' && (!body.value || typeof body.value !== 'object' || Array.isArray(body.value) || Object.values(body.value).some(value => typeof value !== 'string')))) throw new McpDraftError(400, 'Invalid MCP setup action.');
     return deps.service.mcpSetup.interact(paramId(c), body.action, body.value, body.expectedVersion, getGatewayPrincipal(c).principalId);
   }));
-  const drafts = new McpConnectionDrafts({ readConfig: () => deps.service.currentConfig, saveConfig: (config, expected) => deps.service.saveConfig(config, expected) });
+  const drafts = deps.service.mcpDrafts ?? new McpConnectionDrafts({ readConfig: () => deps.service.currentConfig, saveConfig: (config, expected) => deps.service.saveConfig(config, expected) });
   const owner = (c: Context) => getGatewayPrincipal(c).principalId;
   const draftRoute = (handler: (c: Context) => Promise<unknown> | unknown) => async (c: Context) => {
     try { return c.json({ ok: true, payload: await handler(c) }); }

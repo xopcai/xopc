@@ -14,15 +14,39 @@ describe('Memory 2.0 Markdown HTTP routes (/api/memory/*)', () => {
   let prevStateDir: string | undefined;
   let app: Hono;
 
+  let currentConfig: {
+    userContext: {
+      enabled: boolean;
+      userModel: { enabled: boolean; showMemoryReferences: boolean; sensitiveWritePolicy: 'deny' | 'confirm' | 'allow' };
+      knowledgeMemory: { enabled: boolean };
+    };
+  };
+
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), 'xopc-memory-routes-'));
     prevStateDir = process.env.XOPC_STATE_DIR;
     process.env.XOPC_STATE_DIR = tempDir;
     resetMemoryFileStoreForTest();
     openXopcDatabase(join(tempDir, 'xopc.db'));
+    currentConfig = {
+      userContext: {
+        enabled: true,
+        userModel: { enabled: true, showMemoryReferences: true, sensitiveWritePolicy: 'confirm' },
+        knowledgeMemory: { enabled: true },
+      },
+    };
     app = new Hono();
     registerMemoryV2Routes(app, {
-      service: { getConfig: () => undefined } as unknown as AuthenticatedRouteDeps['service'],
+      service: {
+        getConfig: () => undefined,
+        get currentConfig() {
+          return currentConfig;
+        },
+        saveConfig: async (next: typeof currentConfig) => {
+          currentConfig = next;
+          return { saved: true };
+        },
+      } as unknown as AuthenticatedRouteDeps['service'],
     } as AuthenticatedRouteDeps);
   });
 
@@ -120,5 +144,30 @@ describe('Memory 2.0 Markdown HTTP routes (/api/memory/*)', () => {
     expect(dreamRes.status).toBe(200);
     const dreamBody = (await dreamRes.json()) as { batchId: string; summary: string };
     expect(dreamBody.batchId).toContain('dream-');
+  });
+
+  it('re-enables userContext.enabled when toggling memoryEnabled from false to true via /api/memory/settings', async () => {
+    currentConfig.userContext.enabled = false;
+    currentConfig.userContext.userModel.enabled = false;
+    currentConfig.userContext.knowledgeMemory.enabled = false;
+
+    const beforeRes = await app.request('/api/memory/settings');
+    expect(beforeRes.status).toBe(200);
+    expect(await beforeRes.json()).toEqual({
+      settings: { memoryEnabled: false, showMemoryReferences: true, sensitiveWritePolicy: 'confirm' },
+    });
+
+    const patchRes = await app.request('/api/memory/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ memoryEnabled: true, showMemoryReferences: false, sensitiveWritePolicy: 'deny' }),
+    });
+    expect(patchRes.status).toBe(200);
+    expect(await patchRes.json()).toEqual({
+      settings: { memoryEnabled: true, showMemoryReferences: false, sensitiveWritePolicy: 'deny' },
+    });
+    expect(currentConfig.userContext.enabled).toBe(true);
+    expect(currentConfig.userContext.userModel.enabled).toBe(true);
+    expect(currentConfig.userContext.knowledgeMemory.enabled).toBe(true);
   });
 });

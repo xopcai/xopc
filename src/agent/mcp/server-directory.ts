@@ -26,9 +26,19 @@ export type CachedServerSummary = {
   updatedAt: number;
 };
 
+const MAX_SERVER_SUMMARY_CACHE_ENTRIES = 256;
+
 export class McpServerSummaryCache {
   private readonly memory = new Map<string, CachedServerSummary>();
   private readonly durable = new DurableState<CachedServerSummary>('mcp.server_summary');
+
+  private putMemory(serverName: string, entry: CachedServerSummary): void {
+    if (this.memory.size >= MAX_SERVER_SUMMARY_CACHE_ENTRIES && !this.memory.has(serverName)) {
+      const oldest = this.memory.keys().next().value;
+      if (oldest !== undefined) this.memory.delete(oldest);
+    }
+    this.memory.set(serverName, entry);
+  }
 
   get(serverName: string): CachedServerSummary | undefined {
     const mem = this.memory.get(serverName);
@@ -37,7 +47,7 @@ export class McpServerSummaryCache {
     try {
       const persisted = this.durable.get(serverName);
       if (persisted) {
-        this.memory.set(serverName, persisted);
+        this.putMemory(serverName, persisted);
         return persisted;
       }
     } catch {
@@ -47,7 +57,7 @@ export class McpServerSummaryCache {
   }
 
   set(serverName: string, entry: CachedServerSummary): void {
-    this.memory.set(serverName, entry);
+    this.putMemory(serverName, entry);
     if (!isXopcDatabaseOpen()) return;
     try {
       this.durable.set(serverName, entry);

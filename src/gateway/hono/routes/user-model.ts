@@ -226,6 +226,9 @@ export function registerUserModelRoutes(authenticated: Hono, deps: Authenticated
     }
     const nextConfig = structuredClone(deps.service.currentConfig);
     if (typeof memoryEnabled === 'boolean') {
+      if (memoryEnabled) {
+        nextConfig.userContext.enabled = true;
+      }
       nextConfig.userContext.userModel.enabled = memoryEnabled;
       nextConfig.userContext.knowledgeMemory.enabled = memoryEnabled;
     }

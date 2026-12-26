@@ -5,7 +5,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 import type { ConnectorDefinition } from '../connectors-api';
 
 export function ConnectorSetupGuide({ setup }: { setup?: ConnectorDefinition['setup'] }) {
-  const zh = useLocaleStore(state => state.language) === 'zh';
+  const zh = useLocaleStore(state => state.language).startsWith('zh');
   const instructions = setup?.instructions;
   const copy = zh ? instructions?.['zh-CN'] ?? instructions?.en : instructions?.en ?? instructions?.['zh-CN'];
   const links = setup?.links ?? [];

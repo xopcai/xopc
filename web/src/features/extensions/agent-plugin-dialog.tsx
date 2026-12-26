@@ -328,7 +328,7 @@ export function AgentPluginDialog({
             <Button disabled={busy} onClick={() => void run(async () => { await request(base, 'DELETE', { removeData, removeCredentials }); await refresh(); (onUninstalled ?? onClose)(); })}>{zh ? '确认卸载' : 'Confirm uninstall'}</Button>
           </div>}
         </div> : null}
-        {error ? <p role="alert" className="break-words text-sm text-fg-muted">{error}</p> : null}
+        {error ? <p role="alert" className="break-words text-sm text-danger">{error}</p> : null}
       </div>
       {plan ? <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-edge p-4">
         <Button variant="ghost" disabled={busy} onClick={() => setPlan(null)}>{zh ? '取消' : 'Cancel'}</Button>

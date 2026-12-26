@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
 
+import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
+import { DurableState } from '../storage/sqlite/durable-state.js';
+
 import type { Config } from '../config/schema.js';
 import {
   claimConnectorWebhookDelivery,
@@ -41,9 +44,11 @@ function hasInstalledComposioToolkit(config: Config): boolean {
   });
 }
 
+const managedEventCursorState = new DurableState<number>('composio.managed-events-cursor');
+
 export class ManagedComposioEventPoller {
   private timer?: ReturnType<typeof setInterval>;
-  private cursor = 0;
+  private cursor: number;
   private syncing?: Promise<void>;
 
   constructor(private readonly input: {
@@ -54,7 +59,9 @@ export class ManagedComposioEventPoller {
     client?: ManagedEventClient;
     hasByok?: () => Promise<boolean>;
     intervalMs?: number;
-  }) {}
+  }) {
+    this.cursor = isXopcDatabaseOpen() ? (managedEventCursorState.get('default') ?? 0) : 0;
+  }
 
   start(): void {
     if (this.timer) return;
@@ -88,6 +95,13 @@ export class ManagedComposioEventPoller {
         const next = Math.max(this.cursor, response.nextCursor);
         if (next === this.cursor || response.items.length === 0) break;
         this.cursor = next;
+        if (isXopcDatabaseOpen()) {
+          try {
+            managedEventCursorState.set('default', this.cursor);
+          } catch {
+            // Best-effort persistence.
+          }
+        }
         if (response.items.length < 100) break;
       }
     } catch (error) {

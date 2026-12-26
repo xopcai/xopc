@@ -2,15 +2,18 @@ package ai.xopc.mobile.ui.main
 
 internal const val CHAT_IMAGE_MAX_VISIBLE = 9
 internal const val CHAT_IMAGE_COLLAGE_GAP_DP = 2f
-internal const val CHAT_USER_MEDIA_INSET_DP = 3f
-internal const val CHAT_USER_SINGLE_PHOTO_MIN_WIDTH_DP = 236f
+internal const val CHAT_USER_MEDIA_INSET_DP = 0f
+internal const val CHAT_USER_MULTI_PHOTO_VERTICAL_PADDING_DP = 8f
+internal const val CHAT_USER_SINGLE_PHOTO_MIN_WIDTH_DP = 216f
 internal const val CHAT_USER_MULTI_PHOTO_MIN_WIDTH_DP = 264f
-internal const val CHAT_USER_PHOTO_MAX_WIDTH_DP = 288f
-internal const val CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP = 320f
-internal const val CHAT_SINGLE_PHOTO_MIN_HEIGHT_DP = 120f
-internal const val CHAT_STANDALONE_PHOTO_MIN_WIDTH_DP = 168f
-internal const val CHAT_STANDALONE_PHOTO_MAX_WIDTH_DP = 276f
+internal const val CHAT_USER_PHOTO_MAX_WIDTH_DP = 268f
+internal const val CHAT_CAPTIONED_SINGLE_PHOTO_MAX_HEIGHT_DP = 220f
+internal const val CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP = 280f
+internal const val CHAT_SINGLE_PHOTO_MIN_HEIGHT_DP = 112f
+internal const val CHAT_STANDALONE_PHOTO_MIN_WIDTH_DP = 156f
+internal const val CHAT_STANDALONE_PHOTO_MAX_WIDTH_DP = 256f
 internal const val CHAT_DEFAULT_PHOTO_ASPECT_RATIO = 4f / 3f
+internal const val CHAT_TALL_PORTRAIT_ASPECT_THRESHOLD = 0.65f
 
 internal data class ChatImageSize(val width: Float, val height: Float)
 
@@ -54,6 +57,9 @@ internal fun computeUserPhotoBubbleWidth(
   return textWidth.coerceIn(minW, cappedMax)
 }
 
+internal fun prefersTopCropForChatPhoto(naturalRatio: Float?): Boolean =
+  naturalRatio != null && naturalRatio.isFinite() && naturalRatio > 0f && naturalRatio < CHAT_TALL_PORTRAIT_ASPECT_THRESHOLD
+
 internal fun computeSingleChatImageSize(
   availableWidth: Float,
   naturalRatio: Float?,
@@ -63,13 +69,13 @@ internal fun computeSingleChatImageSize(
   val validRatio = naturalRatio?.takeIf { it.isFinite() && it > 0f }
   if (fillWidth) {
     val clamped = (validRatio ?: CHAT_DEFAULT_PHOTO_ASPECT_RATIO).coerceIn(0.75f, 1.95f)
-    val height = (safeAvailable / clamped).coerceIn(CHAT_SINGLE_PHOTO_MIN_HEIGHT_DP, CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP)
+    val height = (safeAvailable / clamped).coerceIn(CHAT_SINGLE_PHOTO_MIN_HEIGHT_DP, CHAT_CAPTIONED_SINGLE_PHOTO_MAX_HEIGHT_DP)
     return ChatImageSize(width = safeAvailable, height = height)
   }
   val maxW = minOf(safeAvailable, CHAT_STANDALONE_PHOTO_MAX_WIDTH_DP)
   val minW = minOf(maxW, CHAT_STANDALONE_PHOTO_MIN_WIDTH_DP)
   if (validRatio == null) {
-    val width = minOf(maxW, 240f)
+    val width = minOf(maxW, 232f)
     val height = (width / CHAT_DEFAULT_PHOTO_ASPECT_RATIO).coerceIn(CHAT_SINGLE_PHOTO_MIN_HEIGHT_DP, CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP)
     return ChatImageSize(width = width, height = height)
   }
@@ -82,7 +88,7 @@ internal fun computeSingleChatImageSize(
       ChatImageSize(width = width, height = height)
     }
     clamped <= 1.15f -> {
-      val width = minOf(maxW, 248f)
+      val width = minOf(maxW, 228f)
       val height = (width / clamped).coerceIn(CHAT_SINGLE_PHOTO_MIN_HEIGHT_DP, CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP)
       ChatImageSize(width = width, height = height)
     }

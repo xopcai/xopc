@@ -21,14 +21,18 @@ export function chatImageGridHeight(count: number, viewport: number, gap: number
 
 export const CHAT_IMAGE_MAX_VISIBLE = 9;
 export const CHAT_IMAGE_COLLAGE_GAP_VP = 2;
-export const CHAT_USER_MEDIA_INSET_VP = 3;
-export const CHAT_USER_SINGLE_PHOTO_MIN_WIDTH_VP = 236;
+export const CHAT_USER_MEDIA_INSET_VP = 0;
+export const CHAT_USER_MULTI_PHOTO_VERTICAL_PADDING_VP = 8;
+export const CHAT_USER_SINGLE_PHOTO_MIN_WIDTH_VP = 216;
 export const CHAT_USER_MULTI_PHOTO_MIN_WIDTH_VP = 264;
-export const CHAT_USER_PHOTO_MAX_WIDTH_VP = 288;
-export const CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP = 320;
-export const CHAT_SINGLE_PHOTO_MIN_HEIGHT_VP = 120;
+export const CHAT_USER_PHOTO_MAX_WIDTH_VP = 268;
+export const CHAT_CAPTIONED_SINGLE_PHOTO_MAX_HEIGHT_VP = 220;
+export const CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP = 280;
+export const CHAT_SINGLE_PHOTO_MIN_HEIGHT_VP = 112;
+export const CHAT_STANDALONE_PHOTO_MIN_WIDTH_VP = 156;
 export const CHAT_STANDALONE_PHOTO_WIDTH_VP = 256;
 export const CHAT_DEFAULT_PHOTO_ASPECT_RATIO = 4 / 3;
+export const CHAT_TALL_PORTRAIT_ASPECT_THRESHOLD = 0.65;
 
 export interface XopcChatImageSize {
   width: number;
@@ -55,6 +59,10 @@ export function chatCollageOverflowCount(imageCount: number): number {
   return Math.max(0, imageCount - CHAT_IMAGE_MAX_VISIBLE);
 }
 
+export function prefersTopCropForChatPhoto(naturalRatio: number): boolean {
+  return Number.isFinite(naturalRatio) && naturalRatio > 0 && naturalRatio < CHAT_TALL_PORTRAIT_ASPECT_THRESHOLD;
+}
+
 export function computeSingleChatImageSize(
   availableWidth: number,
   naturalRatio: number,
@@ -65,15 +73,15 @@ export function computeSingleChatImageSize(
   if (fillWidth) {
     const clamped = Math.min(1.95, Math.max(0.75, validRatio || CHAT_DEFAULT_PHOTO_ASPECT_RATIO));
     const height = Math.min(
-      CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP,
+      CHAT_CAPTIONED_SINGLE_PHOTO_MAX_HEIGHT_VP,
       Math.max(CHAT_SINGLE_PHOTO_MIN_HEIGHT_VP, safeAvailable / clamped),
     );
     return { width: safeAvailable, height };
   }
-  const maxWidth = Math.min(safeAvailable, 276);
-  const minWidth = Math.min(maxWidth, 168);
+  const maxWidth = Math.min(safeAvailable, CHAT_STANDALONE_PHOTO_WIDTH_VP);
+  const minWidth = Math.min(maxWidth, CHAT_STANDALONE_PHOTO_MIN_WIDTH_VP);
   if (!validRatio) {
-    const width = Math.min(maxWidth, 240);
+    const width = Math.min(maxWidth, 232);
     const height = Math.min(
       CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP,
       Math.max(CHAT_SINGLE_PHOTO_MIN_HEIGHT_VP, width / CHAT_DEFAULT_PHOTO_ASPECT_RATIO),
@@ -91,7 +99,7 @@ export function computeSingleChatImageSize(
     return { width, height };
   }
   if (clamped <= 1.15) {
-    const width = Math.min(maxWidth, 248);
+    const width = Math.min(maxWidth, 228);
     const height = Math.min(
       CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP,
       Math.max(CHAT_SINGLE_PHOTO_MIN_HEIGHT_VP, width / clamped),

@@ -1,4 +1,4 @@
-import type { Hono } from 'hono';
+import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 
 import {
@@ -6,6 +6,7 @@ import {
   UiSurfaceIdSchema,
 } from '@xopcai/gateway-contract';
 
+import { getExternalConversationAgent } from '../../../agent/external/index.js';
 import { MCP_APPS_CLIENT_CAPABILITIES } from '../../../agent/mcp/app-metadata-transport.js';
 import {
   McpAppResourceValidationError,
@@ -17,12 +18,16 @@ import {
   type McpAppResourcePayloadInput,
 } from '../../../agent/mcp/mcp-apps.js';
 import { insertHiddenContext } from '../../../storage/sqlite/hidden-context-repository.js';
+import { getSessionMetadata } from '../../../storage/sqlite/session-read-repository.js';
 import {
   appendUiSurfaceDataPatches,
   getUiSurface,
   type PersistedUiSurface,
 } from '../../../storage/sqlite/ui-surface-repository.js';
 import { createLogger } from '../../../utils/logger.js';
+import { externalAgentAccessError } from '../../security/external-agent-access.js';
+import { getAssistantOwnerId, type GatewayPrincipal } from '../../security/gateway-principal.js';
+import { hasGatewayScope } from '../../security/gateway-scopes.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 const log = createLogger('Hono:McpApps');
@@ -187,23 +192,52 @@ function mergeWidgetStateIntoUiMeta(
  * xopc's native MCP config + hardened transport and `@earendil-works/pi-mcp` `McpClient`.
  */
 export function createDefaultMcpAppRuntimeBridge(deps: AuthenticatedRouteDeps): McpAppRuntimeBridge {
-  async function withMcpClient<T>(
-    params: { serverName: string; conversationId: string; signal?: AbortSignal },
-    run: (client: import('@earendil-works/pi-mcp').McpClient) => Promise<T>,
-  ): Promise<T> {
+  const CLIENT_IDLE_TTL_MS = 60_000;
+  const TOOLS_CACHE_TTL_MS = 30_000;
+  type PooledEntry = {
+    fingerprint: string;
+    client: import('@earendil-works/pi-mcp').McpClient;
+    idleTimer: ReturnType<typeof setTimeout>;
+    toolsCache?: { fetchedAt: number; tools: McpAppToolDescriptor[] };
+  };
+  const pool = new Map<string, PooledEntry>();
+  const pendingConnects = new Map<string, Promise<PooledEntry>>();
+
+  const evictPooled = (key: string) => {
+    const existing = pool.get(key);
+    if (!existing) return;
+    clearTimeout(existing.idleTimer);
+    pool.delete(key);
+    void existing.client.close().catch(() => undefined);
+  };
+
+  const touchIdleTimer = (key: string, pooled: PooledEntry) => {
+    clearTimeout(pooled.idleTimer);
+    pooled.idleTimer = setTimeout(() => evictPooled(key), CLIENT_IDLE_TTL_MS);
+    pooled.idleTimer.unref?.();
+  };
+
+  async function resolvePooledEntry(params: {
+    serverName: string;
+    conversationId: string;
+  }): Promise<{ key: string; pooled: PooledEntry }> {
     const [
       { McpClient },
+      { createHash },
       { getWorkspacePath },
       { getSessionMetadata },
       { resolveMcpSetupConfig },
-      { prepareNativeMcpConfig },
+      { getNativePiAgentDir, prepareNativeMcpConfig },
+      { createNativeMcpCredentials },
       { createXopcMcpTransport },
     ] = await Promise.all([
       import('@earendil-works/pi-mcp'),
+      import('node:crypto'),
       import('../../../config/workspace-path-helpers.js'),
       import('../../../storage/sqlite/session-read-repository.js'),
       import('../../../agent/mcp/effective-server.js'),
       import('../../../agent/mcp/native-mcp.js'),
+      import('../../../agent/mcp/credential-store.js'),
       import('../../../agent/mcp/transport.js'),
     ]);
 
@@ -227,30 +261,117 @@ export function createDefaultMcpAppRuntimeBridge(deps: AuthenticatedRouteDeps): 
       throw new Error(`MCP server "${params.serverName}" is disabled`);
     }
 
-    const serverUrl = 'url' in entry.config && typeof entry.config.url === 'string'
-      ? entry.config.url
-      : undefined;
-    const authProvider = serverUrl && loaded.credentials
-      ? {
-          token: async () => loaded.credentials?.tokens(entry.name, serverUrl)?.access_token,
-        }
-      : undefined;
+    const poolKey = `${normalizeServerId(entry.name)}::${workspaceDir}`;
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify({ config: entry.config, source: entry.source }))
+      .digest('hex');
 
-    const transportFactory = createXopcMcpTransport({ probe: true }, loaded.assertPluginCallAccess);
-    const transport = transportFactory(entry, workspaceDir, authProvider);
-    const client = new McpClient({
-      name: 'xopc-mcp-apps',
-      version: '1.0.0',
-      capabilities: MCP_APPS_CLIENT_CAPABILITIES,
-      requestTimeoutMs: MCP_APP_DEFAULT_REQUEST_TIMEOUT_MS,
-    });
-
-    try {
-      await client.connect(transport);
-      return await run(client);
-    } finally {
-      await client.close().catch(() => undefined);
+    const existing = pool.get(poolKey);
+    if (existing && existing.fingerprint === fingerprint) {
+      touchIdleTimer(poolKey, existing);
+      return { key: poolKey, pooled: existing };
     }
+    if (existing) {
+      evictPooled(poolKey);
+    }
+
+    const inFlight = pendingConnects.get(poolKey);
+    if (inFlight) {
+      const pooled = await inFlight;
+      if (pooled.fingerprint === fingerprint) {
+        touchIdleTimer(poolKey, pooled);
+        return { key: poolKey, pooled };
+      }
+    }
+
+    const connectPromise = (async (): Promise<PooledEntry> => {
+      const serverUrl = 'url' in entry.config && typeof entry.config.url === 'string'
+        ? entry.config.url
+        : undefined;
+      let credentials = loaded.credentials;
+      if (serverUrl && !credentials) {
+        await getNativePiAgentDir();
+        credentials = await createNativeMcpCredentials();
+      }
+      const authProvider = serverUrl && credentials
+        ? {
+            token: async () => credentials?.tokens(entry.name, serverUrl)?.access_token,
+            onUnauthorized: async () => {
+              // Reload credentials from disk in case another session or OAuth login refreshed tokens.
+              await getNativePiAgentDir();
+              const freshStore = await createNativeMcpCredentials();
+              credentials = freshStore;
+              const freshToken = freshStore.tokens(entry.name, serverUrl)?.access_token;
+              if (!freshToken) {
+                throw new Error(`MCP server "${entry.name}" requires re-authorization`);
+              }
+            },
+          }
+        : undefined;
+
+      const transportFactory = createXopcMcpTransport({ probe: true }, loaded.assertPluginCallAccess);
+      const transport = transportFactory(entry, workspaceDir, authProvider);
+      const client = new McpClient({
+        name: 'xopc-mcp-apps',
+        version: '1.0.0',
+        capabilities: MCP_APPS_CLIENT_CAPABILITIES,
+        requestTimeoutMs: MCP_APP_DEFAULT_REQUEST_TIMEOUT_MS,
+      });
+
+      await client.connect(transport);
+      const idleTimer = setTimeout(() => evictPooled(poolKey), CLIENT_IDLE_TTL_MS);
+      idleTimer.unref?.();
+      const pooled: PooledEntry = { fingerprint, client, idleTimer };
+      pool.set(poolKey, pooled);
+      return pooled;
+    })();
+
+    pendingConnects.set(poolKey, connectPromise);
+    try {
+      const pooled = await connectPromise;
+      return { key: poolKey, pooled };
+    } finally {
+      pendingConnects.delete(poolKey);
+    }
+  }
+
+  async function withMcpClient<T>(
+    params: { serverName: string; conversationId: string; signal?: AbortSignal },
+    run: (client: import('@earendil-works/pi-mcp').McpClient, pooled: PooledEntry) => Promise<T>,
+  ): Promise<T> {
+    const { key, pooled } = await resolvePooledEntry(params);
+    try {
+      const result = await run(pooled.client, pooled);
+      touchIdleTimer(key, pooled);
+      return result;
+    } catch (err) {
+      evictPooled(key);
+      throw err;
+    }
+  }
+
+  async function fetchToolsDescriptors(
+    client: import('@earendil-works/pi-mcp').McpClient,
+    pooled: PooledEntry,
+  ): Promise<McpAppToolDescriptor[]> {
+    const now = Date.now();
+    if (pooled.toolsCache && now - pooled.toolsCache.fetchedAt < TOOLS_CACHE_TTL_MS) {
+      return pooled.toolsCache.tools;
+    }
+    const tools = await client.listTools();
+    const mapped: McpAppToolDescriptor[] = tools.map((tool) => {
+      const raw = tool as unknown as Record<string, unknown>;
+      return {
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        readOnlyHint: tool.annotations?.readOnlyHint,
+        destructiveHint: tool.annotations?.destructiveHint,
+        ...(isRecord(raw._meta) ? { meta: raw._meta } : {}),
+      };
+    });
+    pooled.toolsCache = { fetchedAt: now, tools: mapped };
+    return mapped;
   }
 
   return {
@@ -282,39 +403,64 @@ export function createDefaultMcpAppRuntimeBridge(deps: AuthenticatedRouteDeps): 
     },
 
     async describeTool({ serverName, toolName, conversationId }) {
-      return withMcpClient({ serverName, conversationId }, async (client) => {
-        const tools = await client.listTools();
-        const match = tools.find(tool => tool.name === toolName);
-        if (!match) return null;
-        const raw = match as unknown as Record<string, unknown>;
-        return {
-          name: match.name,
-          description: match.description,
-          inputSchema: match.inputSchema,
-          readOnlyHint: match.annotations?.readOnlyHint,
-          destructiveHint: match.annotations?.destructiveHint,
-          ...(isRecord(raw._meta) ? { meta: raw._meta } : {}),
-        };
+      return withMcpClient({ serverName, conversationId }, async (client, pooled) => {
+        const tools = await fetchToolsDescriptors(client, pooled);
+        return tools.find(tool => tool.name === toolName) ?? null;
       });
     },
 
     async listTools({ serverName, conversationId, signal }) {
-      return withMcpClient({ serverName, conversationId, signal }, async (client) => {
-        const tools = await client.listTools();
-        return tools.map((tool) => {
-          const raw = tool as unknown as Record<string, unknown>;
-          return {
-            name: tool.name,
-            description: tool.description,
-            inputSchema: tool.inputSchema,
-            readOnlyHint: tool.annotations?.readOnlyHint,
-            destructiveHint: tool.annotations?.destructiveHint,
-            ...(isRecord(raw._meta) ? { meta: raw._meta } : {}),
-          };
-        });
+      return withMcpClient({ serverName, conversationId, signal }, async (client, pooled) => {
+        return fetchToolsDescriptors(client, pooled);
       });
     },
+
+    async authorizeMutatingTool({ serverName, toolName, conversationId }) {
+      const { listConnectorApprovals } = await import('../../../storage/sqlite/connector-repository.js');
+      const approvals = listConnectorApprovals({
+        principalId: 'local-owner',
+        conversationId,
+        status: 'approved',
+        limit: 50,
+      });
+      const targetServer = normalizeServerId(serverName);
+      return approvals.some(
+        (approval) =>
+          normalizeServerId(approval.connectorId) === targetServer
+          && (approval.actionId === toolName || approval.actionId === '*'),
+      );
+    },
   };
+}
+
+function authorizeMcpAppSurfaceAccess(
+  c: Context,
+  surface: PersistedUiSurface,
+  requireWrite: boolean,
+): Response | null {
+  const claimedConversationId = c.req.header('x-xopc-conversation-id')?.trim();
+  if (claimedConversationId && claimedConversationId !== surface.conversationId) {
+    return c.json({ ok: false, code: 'FORBIDDEN', error: 'Surface does not belong to this conversation' }, 403);
+  }
+  const principal = c.get('gatewayPrincipal') as GatewayPrincipal | undefined;
+  if (!principal) return null;
+
+  const requiredScope = requireWrite ? 'sessions.write' : 'sessions.read';
+  if (!hasGatewayScope(principal.scopes, requiredScope)) {
+    return c.json({ ok: false, code: 'FORBIDDEN', error: `Missing required scope: ${requiredScope}` }, 403);
+  }
+  const externalError = externalAgentAccessError(getExternalConversationAgent(surface.conversationId), principal);
+  if (externalError) {
+    return c.json({ ok: false, code: 'FORBIDDEN', error: externalError }, 403);
+  }
+  if (principal.kind === 'device' && !hasGatewayScope(principal.scopes, 'gateway.admin')) {
+    const ownerId = getAssistantOwnerId(c);
+    const session = getSessionMetadata(surface.conversationId);
+    if (ownerId !== 'local-owner' || !session) {
+      return c.json({ ok: false, code: 'FORBIDDEN', error: 'Surface is not accessible to this device principal' }, 403);
+    }
+  }
+  return null;
 }
 
 /**
@@ -327,8 +473,9 @@ export function registerMcpAppRoutes(
   runtimeBridge?: McpAppRuntimeBridge,
 ): void {
   const bridge = runtimeBridge ?? createDefaultMcpAppRuntimeBridge(deps);
+  const rateLimit: MiddlewareHandler = deps?.strictRateLimitMiddleware ?? (async (_c, next) => next());
 
-  authenticated.get(`${MCP_APPS_ROUTE_PREFIX}/:surfaceId/resource`, async (c) => {
+  authenticated.get(`${MCP_APPS_ROUTE_PREFIX}/:surfaceId/resource`, rateLimit, async (c) => {
     const parsedId = UiSurfaceIdSchema.safeParse(c.req.param('surfaceId'));
     if (!parsedId.success) {
       return c.json({ ok: false, error: 'Invalid surfaceId' }, 400);
@@ -341,6 +488,8 @@ export function registerMcpAppRoutes(
     if (surface.kind !== 'mcp_app') {
       return c.json({ ok: false, error: 'Surface is not an MCP App' }, 400);
     }
+    const denied = authorizeMcpAppSurfaceAccess(c, surface, false);
+    if (denied) return denied;
 
     const resourceUri = extractSurfaceResourceUri(surface);
     if (!resourceUri) {
@@ -410,7 +559,7 @@ export function registerMcpAppRoutes(
     });
   });
 
-  authenticated.post(`${MCP_APPS_ROUTE_PREFIX}/:surfaceId/tools/call`, async (c) => {
+  authenticated.post(`${MCP_APPS_ROUTE_PREFIX}/:surfaceId/tools/call`, rateLimit, async (c) => {
     const parsedId = UiSurfaceIdSchema.safeParse(c.req.param('surfaceId'));
     if (!parsedId.success) {
       return c.json({ ok: false, error: 'Invalid surfaceId' }, 400);
@@ -429,6 +578,8 @@ export function registerMcpAppRoutes(
     if (surface.kind !== 'mcp_app') {
       return c.json({ ok: false, error: 'Surface is not an MCP App' }, 400);
     }
+    const denied = authorizeMcpAppSurfaceAccess(c, surface, true);
+    if (denied) return denied;
     if (surface.status === 'closed') {
       return c.json({ ok: false, code: 'SURFACE_CLOSED', error: 'MCP App surface is closed' }, 409);
     }
@@ -586,7 +737,7 @@ export function registerMcpAppRoutes(
     });
   });
 
-  authenticated.post(`${MCP_APPS_ROUTE_PREFIX}/:surfaceId/context`, async (c) => {
+  authenticated.post(`${MCP_APPS_ROUTE_PREFIX}/:surfaceId/context`, rateLimit, async (c) => {
     const parsedId = UiSurfaceIdSchema.safeParse(c.req.param('surfaceId'));
     if (!parsedId.success) {
       return c.json({ ok: false, error: 'Invalid surfaceId' }, 400);
@@ -605,6 +756,8 @@ export function registerMcpAppRoutes(
     if (surface.kind !== 'mcp_app') {
       return c.json({ ok: false, error: 'Surface is not an MCP App' }, 400);
     }
+    const denied = authorizeMcpAppSurfaceAccess(c, surface, true);
+    if (denied) return denied;
     if (surface.status === 'closed') {
       return c.json({ ok: false, code: 'SURFACE_CLOSED', error: 'MCP App surface is closed' }, 409);
     }

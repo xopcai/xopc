@@ -55,10 +55,15 @@ export class XopcTransport {
         if (value !== undefined && value !== '') headers[key] = value;
       }
     }
+    const readTimeoutMs = path === '/api/realtime/tickets' || path === '/api/health'
+      ? 10000
+      : path === '/api/memory/consolidate' || path === '/api/memory/quick-correct'
+        ? 90000
+        : 30000;
     const options: http.HttpRequestOptions = {
       method: http.RequestMethod.GET, customMethod: method, header: headers,
       expectDataType: http.HttpDataType.STRING, connectTimeout: 8000,
-      readTimeout: path === '/api/realtime/tickets' || path === '/api/health' ? 10000 : 30000,
+      readTimeout: readTimeoutMs,
       maxRedirects: 0, usingCache: false, maxLimit: MAX_RESPONSE_BYTES
     };
     if (body) options.extraData = body;

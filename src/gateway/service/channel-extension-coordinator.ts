@@ -476,9 +476,27 @@ export class GatewayChannelExtensionCoordinator {
 
     const handler = registry.getGatewayMethod(method);
     if (!handler) {
-      throw new Error(`Gateway method not found: ${method}`);
+      throw Object.assign(new Error(`Gateway method not found: ${method}`), { code: 'METHOD_NOT_FOUND' });
     }
 
-    return await handler(params);
+    const GATEWAY_METHOD_TIMEOUT_MS = 30_000;
+    return await new Promise<unknown>((resolveMethod, rejectMethod) => {
+      const timer = setTimeout(() => {
+        rejectMethod(Object.assign(new Error(`Gateway method "${method}" timed out after ${GATEWAY_METHOD_TIMEOUT_MS}ms`), { code: 'ETIMEDOUT' }));
+      }, GATEWAY_METHOD_TIMEOUT_MS);
+      timer.unref?.();
+      Promise.resolve()
+        .then(() => handler(params))
+        .then(
+          (res) => {
+            clearTimeout(timer);
+            resolveMethod(res);
+          },
+          (err) => {
+            clearTimeout(timer);
+            rejectMethod(err);
+          },
+        );
+    });
   }
 }

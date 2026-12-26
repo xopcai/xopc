@@ -8,7 +8,7 @@
  */
 
 import { existsSync, lstatSync, readFileSync } from 'fs';
-import { basename, isAbsolute, join, resolve, sep } from 'path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LOCAL_APP_RUNTIME_ENTRY, LOCAL_APP_RUNTIME_SOURCE } from '../local-apps/runtime-entry.js';
 import { resolveDefaultAgentId } from '../agent/agent-scope.js';
@@ -43,6 +43,7 @@ import type { ExtensionMetadataSnapshot } from './extension-metadata-snapshot.js
 import { ManifestRegistry } from './manifest-registry.js';
 import { normalizeExtensionManifest } from './normalize-manifest.js';
 import { checkEngineCompatibility } from './engine-check.js';
+import { containedPath } from './agent-plugins/contained-path.js';
 import { PACKAGE_VERSION } from '../package-version.js';
 import { ExtensionApiImpl, createExtensionLogger, createPathResolver } from './api.js';
 import { validateSpeechProviderContracts } from './speech-provider-contracts.js';
@@ -480,9 +481,11 @@ export class ExtensionLoader {
 
       log.debug({ extensionId: config.id, extensionPath }, 'Resolved extension path');
 
-      //  Security check
+      // Security check: validate the extension directory against its parent tier root
+      // so a top-level symlink cannot escape outside the extensions root.
       const source = config.source || 'bundled';
-      const safetyResult = checkExtensionPathSafety(extensionPath, extensionPath, source);
+      const parentTierDir = dirname(resolve(extensionPath));
+      const safetyResult = checkExtensionPathSafety(extensionPath, parentTierDir, source);
 
       if (this.securityConfig.checkPermissions && !safetyResult.safe) {
         logSecurityIssue(config.id, safetyResult);
@@ -513,6 +516,9 @@ export class ExtensionLoader {
         !isExtensionAllowed(config.id, this.securityConfig) &&
         !this.isVerifiedLocalUiApp(extensionPath, config.id, source)
       ) {
+        if (this.extensionInstances.has(config.id)) {
+          await this.unloadExtension(config.id);
+        }
         this.diagnostics.error(config.id, 'Extension is not present in extensions.security.allow');
         log.error(
           { extensionId: config.id, source },
@@ -791,9 +797,21 @@ export class ExtensionLoader {
     source: ExtensionSourceOrigin,
   ): string[] {
     if (!manifest.main) return [];
-    const primary = isAbsolute(manifest.main) ? manifest.main : join(extensionPath, manifest.main);
-    if (source !== 'bundled' || isAbsolute(manifest.main)) {
-      return [primary];
+    if (isAbsolute(manifest.main)) {
+      log.warn({ extensionId: manifest.id, main: manifest.main }, 'Blocked absolute manifest.main path');
+      return [];
+    }
+    const primary = resolve(extensionPath, manifest.main);
+    if (source !== 'bundled') {
+      try {
+        return [containedPath(extensionPath, primary)];
+      } catch (error) {
+        log.warn(
+          { err: error, extensionId: manifest.id, main: manifest.main },
+          'Blocked manifest.main path escaping extension directory',
+        );
+        return [];
+      }
     }
     const extDirName = basename(extensionPath);
     const distFallback = resolve(extensionPath, '..', '..', 'dist', 'extensions', extDirName, manifest.main);

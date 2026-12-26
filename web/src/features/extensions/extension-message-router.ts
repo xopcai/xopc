@@ -65,7 +65,7 @@ type ExtensionHostMessage =
     };
 
 export class ExtensionMessageRouter {
-  private iframes = new Map<string, HTMLIFrameElement>();
+  private iframes = new Map<string, Set<HTMLIFrameElement>>();
   /** Incoming iframe → extensionId (handles contentWindow ready after first register; also disambiguates identity). */
   private byContentWindow = new WeakMap<
     Window,
@@ -90,12 +90,15 @@ export class ExtensionMessageRouter {
   private delegationControllers = new Map<string, AbortController>();
   private runSubscriptions = new Map<string, Map<string, AbortController>>();
   private attachmentRequests = new Set<string>();
+  private imagePickCleanups = new Map<string, () => void>();
   private unsubscribeGateway: () => void;
   private eventSubscribers = new Map<string, Set<(e: { event: string; data?: unknown }) => void>>();
   /** extensionId → conversationIds subscribed for agent stream forwarding */
   private agentStreamSubscriptions = new Map<string, Set<string>>();
   /** extensionId → (`${collection}\0${recordId}` → last forwarded signature) to deduplicate dual-topic realtime events */
   private forwardedRecordVersions = new Map<string, Map<string, string>>();
+  /** Single-flight deduplication for concurrent in-flight grant checks */
+  private inflightGrantChecks = new Map<string, Promise<void>>();
   private boundListener = (ev: MessageEvent) => {
     void this.onWindowMessage(ev);
   };
@@ -113,6 +116,8 @@ export class ExtensionMessageRouter {
   }
 
   dispose(): void {
+    for (const cleanup of this.imagePickCleanups.values()) cleanup();
+    this.imagePickCleanups.clear();
     for (const group of this.runSubscriptions.values()) for (const controller of group.values()) controller.abort();
     this.runSubscriptions.clear();
     this.unsubscribeGateway();
@@ -129,16 +134,18 @@ export class ExtensionMessageRouter {
     this.eventSubscribers.clear();
     this.agentStreamSubscriptions.clear();
     this.forwardedRecordVersions.clear();
+    this.inflightGrantChecks.clear();
   }
 
   registerIframe(extensionId: string, iframe: HTMLIFrameElement, permissions: string[], manifestDigest?: string, grantRevision?: string, localApp = false, previewSessionId?: string): void {
-    this.delegationControllers.get(extensionId)?.abort();
-    this.delegationControllers.set(extensionId, new AbortController());
-    const prev = this.iframes.get(extensionId);
-    if (prev && prev !== iframe && prev.contentWindow) {
-      this.byContentWindow.delete(prev.contentWindow);
+    let frames = this.iframes.get(extensionId);
+    if (!frames) {
+      frames = new Set();
+      this.iframes.set(extensionId, frames);
+      this.delegationControllers.get(extensionId)?.abort();
+      this.delegationControllers.set(extensionId, new AbortController());
     }
-    this.iframes.set(extensionId, iframe);
+    frames.add(iframe);
     this.extensionPermissions.set(extensionId, new Set(permissions));
     this.forwardedRecordVersions.delete(extensionId);
     const prevSessionId = this.releaseBindings.get(extensionId)?.previewSessionId;
@@ -154,15 +161,35 @@ export class ExtensionMessageRouter {
     this.rememberIframeWindow(extensionId, iframe);
   }
 
-  unregisterIframe(extensionId: string): void {
+  unregisterIframe(extensionId: string, targetIframe?: HTMLIFrameElement): void {
+    const frames = this.iframes.get(extensionId);
+    if (targetIframe && frames) {
+      if (frames.has(targetIframe)) {
+        targetIframe.contentWindow?.postMessage({ source: 'xopc-host', type: 'event', event: 'panel.dispose' }, '*');
+        if (targetIframe.contentWindow) {
+          this.byContentWindow.delete(targetIframe.contentWindow);
+        }
+        frames.delete(targetIframe);
+      }
+      if (frames.size > 0) return;
+    } else if (frames) {
+      this.sendEvent(extensionId, 'panel.dispose');
+      for (const frame of frames) {
+        if (frame.contentWindow) {
+          this.byContentWindow.delete(frame.contentWindow);
+        }
+      }
+    }
+    this.imagePickCleanups.get(extensionId)?.();
+    this.imagePickCleanups.delete(extensionId);
     for (const subscription of this.runSubscriptions.get(extensionId)?.values() ?? []) subscription.abort();
     this.runSubscriptions.delete(extensionId);
     this.delegationControllers.get(extensionId)?.abort();
     this.delegationControllers.delete(extensionId);
-    const iframe = this.iframes.get(extensionId);
-    this.sendEvent(extensionId, 'panel.dispose');
-    if (iframe?.contentWindow) {
-      this.byContentWindow.delete(iframe.contentWindow);
+    const prevSessionId = this.releaseBindings.get(extensionId)?.previewSessionId;
+    if (prevSessionId) {
+      this.previewRecords.delete(prevSessionId);
+      this.previewMutations.delete(prevSessionId);
     }
     this.iframes.delete(extensionId);
     this.extensionPermissions.delete(extensionId);
@@ -170,6 +197,19 @@ export class ExtensionMessageRouter {
     this.agentStreamSubscriptions.delete(extensionId);
     this.forwardedRecordVersions.delete(extensionId);
     this.requestBudgets.delete(extensionId);
+  }
+
+  isLocalApp(extensionId: string): boolean {
+    return Boolean(this.releaseBindings.get(extensionId)?.localApp);
+  }
+
+  registerImagePickCleanup(extensionId: string, cleanup: (() => void) | undefined): void {
+    if (cleanup) this.imagePickCleanups.set(extensionId, cleanup);
+    else this.imagePickCleanups.delete(extensionId);
+  }
+
+  hasActiveImagePick(extensionId: string): boolean {
+    return this.imagePickCleanups.has(extensionId);
   }
 
   private rememberIframeWindow(extensionId: string, iframe: HTMLIFrameElement): void {
@@ -237,6 +277,10 @@ export class ExtensionMessageRouter {
           const deletedAt = typeof rec.deletedAtMs === 'number' && Number.isFinite(rec.deletedAtMs) ? rec.deletedAtMs : '';
           const signature = `${rec.version}:${updatedAt}:${deletedAt}`;
           if (seen.get(key) === signature) continue;
+          if (seen.size >= 1000) {
+            const oldestKey = seen.keys().next().value;
+            if (oldestKey !== undefined) seen.delete(oldestKey);
+          }
           seen.set(key, signature);
         }
       }
@@ -510,15 +554,24 @@ export class ExtensionMessageRouter {
   private async assertGrantCurrent(extensionId: string): Promise<void> {
     const binding = this.releaseBindings.get(extensionId);
     if (!binding?.localApp) return;
-    if (binding.previewSessionId) {
-      const { session } = await fetchJson<{ session: { id: string; sourceHash: string } }>(apiUrl(`/api/local-app-previews/sessions/${encodeURIComponent(binding.previewSessionId)}`));
-      if (session.id !== binding.previewSessionId || session.sourceHash !== binding.digest) throw new Error('Preview authorization changed');
-      return;
-    }
-    const { grant } = await fetchJson<{ grant: { granted: boolean; manifestDigest: string; grantRevision: string } }>(apiUrl(`/api/extensions/${encodeURIComponent(extensionId)}/ui-grant`));
-    if (!grant.granted || grant.manifestDigest !== binding.digest || grant.grantRevision !== binding.grantRevision) {
-      throw new Error('Local app authorization changed; review permissions again');
-    }
+    const key = `${extensionId}:${binding.previewSessionId ?? binding.grantRevision ?? ''}:${binding.digest}`;
+    const existing = this.inflightGrantChecks.get(key);
+    if (existing) return existing;
+    const check = (async () => {
+      if (binding.previewSessionId) {
+        const { session } = await fetchJson<{ session: { id: string; sourceHash: string } }>(apiUrl(`/api/local-app-previews/sessions/${encodeURIComponent(binding.previewSessionId)}`));
+        if (session.id !== binding.previewSessionId || session.sourceHash !== binding.digest) throw new Error('Preview authorization changed');
+        return;
+      }
+      const { grant } = await fetchJson<{ grant: { granted: boolean; manifestDigest: string; grantRevision: string } }>(apiUrl(`/api/extensions/${encodeURIComponent(extensionId)}/ui-grant`));
+      if (!grant.granted || grant.manifestDigest !== binding.digest || grant.grantRevision !== binding.grantRevision) {
+        throw new Error('Local app authorization changed; review permissions again');
+      }
+    })().finally(() => {
+      if (this.inflightGrantChecks.get(key) === check) this.inflightGrantChecks.delete(key);
+    });
+    this.inflightGrantChecks.set(key, check);
+    return check;
   }
 
   subscribeExtensionEvents(
@@ -539,48 +592,40 @@ export class ExtensionMessageRouter {
     };
   }
 
-  sendInit(extensionId: string, theme: ThemeInfo, locale: string, environment?: HostEnvironmentInfo): void {
-    const iframe = this.iframes.get(extensionId);
-    if (!iframe?.contentWindow) return;
-    this.rememberIframeWindow(extensionId, iframe);
+  sendInit(extensionId: string, theme: ThemeInfo, locale: string, environment?: HostEnvironmentInfo, targetIframe?: HTMLIFrameElement): void {
+    const frames = targetIframe ? [targetIframe] : [...(this.iframes.get(extensionId) ?? [])];
+    if (frames.length === 0) return;
     const permissions = [...(this.extensionPermissions.get(extensionId) ?? [])];
-    iframe.contentWindow.postMessage(
-      {
-        source: 'xopc-host',
-        type: 'init',
-        extensionId,
-        permissions,
-        theme,
-        locale,
-        environment: environment ?? {
-          platform: 'web',
-          surface: 'fullscreen',
-          safeArea: { top: 0, bottom: 0 },
-          tabBarInset: 0,
-          connectivity: navigator.onLine ? 'online' : 'offline',
+    for (const iframe of frames) {
+      if (!iframe?.contentWindow) continue;
+      this.rememberIframeWindow(extensionId, iframe);
+      iframe.contentWindow.postMessage(
+        {
+          source: 'xopc-host',
+          type: 'init',
+          extensionId,
+          permissions,
+          theme,
+          locale,
+          environment: environment ?? {
+            platform: 'web',
+            surface: 'fullscreen',
+            safeArea: { top: 0, bottom: 0 },
+            tabBarInset: 0,
+            connectivity: navigator.onLine ? 'online' : 'offline',
+          },
         },
-      },
-      '*',
-    );
+        '*',
+      );
+    }
   }
 
   sendEvent(extensionId: string, event: string, data?: unknown): void {
-    const iframe = this.iframes.get(extensionId);
-    if (!iframe?.contentWindow) return;
-    iframe.contentWindow.postMessage(
-      {
-        source: 'xopc-host',
-        type: 'event',
-        event,
-        data,
-      },
-      '*',
-    );
-  }
-
-  broadcastEvent(event: string, data?: unknown): void {
-    for (const [, iframe] of this.iframes) {
-      iframe.contentWindow?.postMessage(
+    const frames = this.iframes.get(extensionId);
+    if (!frames || frames.size === 0) return;
+    for (const iframe of frames) {
+      if (!iframe?.contentWindow) continue;
+      iframe.contentWindow.postMessage(
         {
           source: 'xopc-host',
           type: 'event',
@@ -589,6 +634,22 @@ export class ExtensionMessageRouter {
         },
         '*',
       );
+    }
+  }
+
+  broadcastEvent(event: string, data?: unknown): void {
+    for (const [, frames] of this.iframes) {
+      for (const iframe of frames) {
+        iframe.contentWindow?.postMessage(
+          {
+            source: 'xopc-host',
+            type: 'event',
+            event,
+            data,
+          },
+          '*',
+        );
+      }
     }
   }
 
@@ -617,22 +678,22 @@ export class ExtensionMessageRouter {
     const msg = event.data as ExtensionHostMessage | undefined;
     if (!msg || msg.source !== 'xopc-extension') return;
 
+    // Sandboxed extension iframes always run with opaque origin `'null'`.
+    // Reject any non-opaque origin (e.g. navigated external pages) immediately.
+    if (event.origin && event.origin !== 'null') return;
+
     // Opaque origin does not establish identity. Never trust an iframe-supplied ID.
     if (!event.source) return;
     const registration = this.byContentWindow.get(event.source as Window);
     if (!registration) return;
     const { iframe, extensionId: effectiveExtensionId } = registration;
-    if (this.iframes.get(effectiveExtensionId) !== iframe || iframe.contentWindow !== event.source) return;
+    if (!this.iframes.get(effectiveExtensionId)?.has(iframe) || iframe.contentWindow !== event.source) return;
     try { if (JSON.stringify(msg).length > 2_100_000) return; } catch { return; }
-    const budget = this.requestBudgets.get(effectiveExtensionId) ?? { start: Date.now(), count: 0, pending: 0 };
-    this.requestBudgets.set(effectiveExtensionId, budget);
-    if (Date.now() - budget.start > 60_000) { budget.start = Date.now(); budget.count = 0; }
-    if (++budget.count > 120 || budget.pending >= 8) return;
 
     if (msg.type === 'event') {
       if (typeof msg.event !== 'string' || msg.event.length > 200) return;
       if (msg.event === 'ui.connect') {
-        this.sendInit(effectiveExtensionId, buildThemeInfo(useThemeStore.getState().resolved), useLocaleStore.getState().language);
+        this.sendInit(effectiveExtensionId, buildThemeInfo(useThemeStore.getState().resolved), useLocaleStore.getState().language, undefined, iframe);
         return;
       }
       if (this.releaseBindings.get(effectiveExtensionId)?.localApp && msg.event !== 'ui.resize') return;
@@ -655,6 +716,17 @@ export class ExtensionMessageRouter {
 
     const { requestId, method, params } = msg;
     if (typeof requestId !== 'string' || requestId.length > 200 || typeof method !== 'string' || method.length > 200) return;
+
+    const budget = this.requestBudgets.get(effectiveExtensionId) ?? { start: Date.now(), count: 0, pending: 0 };
+    this.requestBudgets.set(effectiveExtensionId, budget);
+    if (Date.now() - budget.start > 60_000) { budget.start = Date.now(); budget.count = 0; }
+    if (++budget.count > 120 || budget.pending >= 8) {
+      this.postResponse(iframe, event, requestId, undefined, {
+        code: ExtensionErrorCode.InternalError,
+        message: 'Extension request rate limit exceeded',
+      });
+      return;
+    }
 
     const handler = this.handlers.get(method);
     if (!handler) {
@@ -680,16 +752,20 @@ export class ExtensionMessageRouter {
     }
 
     const gateway = useGatewayStore.getState();
-    const isCurrent = () => this.iframes.get(effectiveExtensionId) === iframe
+    const isCurrent = () => Boolean(this.iframes.get(effectiveExtensionId)?.has(iframe))
       && iframe.contentWindow === event.source && this.extensionPermissions.get(effectiveExtensionId) === perms
       && useGatewayStore.getState().baseUrl === gateway.baseUrl
       && useGatewayStore.getState().conversationId === gateway.conversationId;
+    const skipGrantRecheck = msg.method === 'ui.reviewPermissions'
+      || msg.method === 'theme.get'
+      || msg.method === 'ui.showToast'
+      || msg.method === 'ui.setBadge';
     try {
       budget.pending++;
-      if (msg.method !== 'ui.reviewPermissions') await this.assertGrantCurrent(effectiveExtensionId);
+      if (!skipGrantRecheck) await this.assertGrantCurrent(effectiveExtensionId);
       if (!isCurrent()) return;
       const result = await handler(effectiveExtensionId, params);
-      if (msg.method !== 'ui.reviewPermissions') await this.assertGrantCurrent(effectiveExtensionId);
+      if (!skipGrantRecheck) await this.assertGrantCurrent(effectiveExtensionId);
       if (!isCurrent()) return;
       this.postResponse(iframe, event, requestId, result);
     } catch (e) {
@@ -758,14 +834,32 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
 
   router.registerMethod('ui.navigate', async (extensionId, params) => {
     if (router.isPreview(extensionId)) throw new Error('Host navigation is disabled in preview');
-    const path =
+    const rawPath =
       params && typeof params === 'object' && params !== null && 'path' in params
-        ? String((params as { path?: string }).path ?? '')
+        ? String((params as { path?: string }).path ?? '').trim()
         : '';
-    if (path) {
-      const normalized = path.startsWith('/') ? path : `/${path}`;
-      window.location.hash = `#${normalized}`;
+    if (!rawPath) return;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(rawPath) || rawPath.startsWith('//') || rawPath.includes('..')) {
+      throw new Error('Unsupported navigation target');
     }
+    const normalized = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+    const [pathname] = normalized.split(/[?#]/, 1);
+    const ownEncoded = encodeURIComponent(extensionId);
+    const allowedPrefix = [
+      '/chat',
+      '/notes',
+      '/tasks',
+      '/projects',
+      '/calendar',
+      `/extensions/${extensionId}`,
+      `/extensions/${ownEncoded}`,
+      `/apps/${extensionId}`,
+      `/apps/${ownEncoded}`,
+    ].some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+    if (!allowedPrefix) {
+      throw new Error(`Navigation target is not allowed for extension: ${pathname}`);
+    }
+    window.location.hash = `#${normalized}`;
   });
   router.registerMethod('ui.reviewPermissions', async extensionId => {
     if (router.isPreview(extensionId)) throw new Error('Permission review is unavailable in previews');
@@ -907,6 +1001,7 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
   });
 
   router.registerMethod('records.list', async (extensionId, params) => {
+    if (!router.isLocalApp(extensionId)) throw new Error('records.list is only available to Local Apps');
     const raw = (params && typeof params === 'object' ? params : {}) as {
       collection?: string;
       sinceMs?: number;
@@ -929,10 +1024,12 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
     const qs = query.toString();
     return fetchJson(
       apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/records/${encodeURIComponent(collection)}${qs ? `?${qs}` : ''}`),
+      { headers: router.storageHeaders(extensionId) },
     );
   });
 
   router.registerMethod('records.upsert', async (extensionId, params) => {
+    if (!router.isLocalApp(extensionId)) throw new Error('records.upsert is only available to Local Apps');
     const raw = (params && typeof params === 'object' ? params : {}) as {
       collection?: string;
       recordId?: string;
@@ -949,6 +1046,7 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
       apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/records/${encodeURIComponent(collection)}`),
       {
         method: 'POST',
+        headers: router.storageHeaders(extensionId),
         body: JSON.stringify({
           recordId: raw.recordId,
           data: raw.data ?? {},
@@ -960,6 +1058,7 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
   });
 
   router.registerMethod('records.delete', async (extensionId, params) => {
+    if (!router.isLocalApp(extensionId)) throw new Error('records.delete is only available to Local Apps');
     const raw = (params && typeof params === 'object' ? params : {}) as {
       collection?: string;
       recordId?: string;
@@ -981,11 +1080,12 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
     const qs = query.toString();
     return fetchJson(
       apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/records/${encodeURIComponent(collection)}/${encodeURIComponent(recordId)}${qs ? `?${qs}` : ''}`),
-      { method: 'DELETE' },
+      { method: 'DELETE', headers: router.storageHeaders(extensionId) },
     );
   });
 
   router.registerMethod('records.review', async (extensionId, params) => {
+    if (!router.isLocalApp(extensionId)) throw new Error('records.review is only available to Local Apps');
     const raw = (params && typeof params === 'object' ? params : {}) as {
       collection?: string;
       recordId?: string;
@@ -1006,6 +1106,7 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
       apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/records/${encodeURIComponent(collection)}/${encodeURIComponent(recordId)}/review`),
       {
         method: 'POST',
+        headers: router.storageHeaders(extensionId),
         body: JSON.stringify({
           decision: raw.decision,
           patchData: raw.patchData,
@@ -1017,13 +1118,17 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
   });
 
   router.registerMethod('context.getMemorySlice', async (extensionId, params) => {
+    if (!router.isLocalApp(extensionId)) throw new Error('context.getMemorySlice is only available to Local Apps');
     if (router.isPreview(extensionId)) {
       return { appId: extensionId, extensionId, grantedSlices: [], slices: {} };
     }
     const raw = (params && typeof params === 'object' ? params : {}) as { slices?: string[] };
     const list = Array.isArray(raw.slices) ? raw.slices.filter((s) => typeof s === 'string') : [];
     const qs = list.length ? `?slices=${encodeURIComponent(list.join(','))}` : '';
-    return fetchJson(apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/memory-slices${qs}`));
+    return fetchJson(
+      apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/memory-slices${qs}`),
+      { headers: router.storageHeaders(extensionId) },
+    );
   });
 
   router.registerMethod('connectivity.getState', async () => ({
@@ -1033,8 +1138,12 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
 
   router.registerMethod('device.haptics', async () => undefined);
 
-  router.registerMethod('media.pickImage', async (_extensionId, params) => {
+  router.registerMethod('media.pickImage', async (extensionId, params) => {
+    if (router.isPreview(extensionId)) throw new Error('Image picker is disabled in preview');
     if (typeof document === 'undefined') return null;
+    if (router.hasActiveImagePick(extensionId)) {
+      throw new Error('An image picker request is already in progress');
+    }
     const raw = (params && typeof params === 'object' ? params : {}) as { source?: string };
     return new Promise((resolve) => {
       const input = document.createElement('input');
@@ -1042,12 +1151,27 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
       input.accept = 'image/*';
       if (raw.source === 'camera') input.setAttribute('capture', 'environment');
       let settled = false;
+      let focusTimer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = setTimeout(() => finish(null), 120_000);
+      const onWindowFocus = () => {
+        focusTimer = setTimeout(() => {
+          if (!settled && (!input.files || input.files.length === 0)) {
+            finish(null);
+          }
+        }, 500);
+      };
       const finish = (value: { name: string; mimeType: string; size: number; encoding: 'base64'; content: string } | null) => {
         if (settled) return;
         settled = true;
+        clearTimeout(timeout);
+        if (focusTimer !== undefined) clearTimeout(focusTimer);
+        window.removeEventListener('focus', onWindowFocus);
+        router.registerImagePickCleanup(extensionId, undefined);
         input.remove();
         resolve(value);
       };
+      router.registerImagePickCleanup(extensionId, () => finish(null));
+      window.addEventListener('focus', onWindowFocus, { once: true });
       input.addEventListener('cancel', () => finish(null), { once: true });
       input.addEventListener('change', () => {
         const file = input.files?.[0];
@@ -1077,7 +1201,8 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
     });
   });
 
-  router.registerMethod('ui.share', async (_extensionId, params) => {
+  router.registerMethod('ui.share', async (extensionId, params) => {
+    if (router.isPreview(extensionId)) throw new Error('Share is disabled in preview');
     const raw = (params && typeof params === 'object' ? params : {}) as {
       title?: string;
       text?: string;
@@ -1086,14 +1211,11 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share(raw);
-        return;
+        return { shared: true };
       } catch {
-        // Fallback to clipboard when share sheet is cancelled or unavailable.
+        return { shared: false };
       }
     }
-    const text = [raw.title, raw.text, raw.url].filter(Boolean).join('\n');
-    if (text && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text).catch(() => {});
-    }
+    return { shared: false };
   });
 }

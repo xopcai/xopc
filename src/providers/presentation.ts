@@ -109,7 +109,7 @@ const PROVIDER_HINTS: Record<string, string> = {
   'zai-coding-cn': 'Zhipu GLM coding-plan China endpoint from pi-ai.',
   minimax: 'MiniMax text models; Anthropic-compatible endpoint is preferred for agent workflows.',
   'minimax-cn': 'MiniMax China endpoint for domestic access.',
-  'google-ai-ultra': 'Gemini 4 Hydrogen, Neon, Carbon and Gemini 3.5 Flash-Lite on your Google AI Ultra plan (OAuth).',
+  'google-ai-ultra': 'Gemini Helium, Gemini 4 Hydrogen, Neon, Carbon and Gemini 3.5 Flash-Lite on your Google AI Ultra plan (OAuth).',
   'google-gemini-cli': 'Gemini through Google Cloud Code Assist OAuth.',
 };
 
@@ -119,10 +119,10 @@ const RECOMMENDED_MODEL_PATTERNS: Record<string, RegExp[]> = {
   'qwen-token-plan-individual': [/^qwen4-max$/i, /^qwen3\.8-flash$/i, /^qwen3\.8-max$/i, /^qwen3\.7-plus$/i],
   'qwen-token-plan-individual-cn': [/^qwen4-max$/i, /^qwen3\.8-flash$/i, /^qwen3\.8-max$/i, /^qwen3\.7-plus$/i],
   openai: [/^gpt-6\.3-astra$/i, /^gpt-6\.2-sol$/i, /^gpt-6\.2-astra$/i, /^gpt-6-sol$/i, /^gpt-6-luna$/i, /^gpt-6-astra$/i, /^gpt-5\.6-sol$/i, /^gpt-5\.6-terra$/i, /^gpt-5\.6-luna$/i, /^gpt-5\.5$/i, /^gpt-5\.5-pro$/i],
-  anthropic: [/^claude-sonnet-5-5$/i, /^claude-opus-5-5$/i, /^claude-sonnet-5$/i, /^claude-opus-5$/i, /^claude-opus-4-8$/i, /^claude-fable-5$/i, /^claude-sonnet-4-6$/i],
-  google: [/^gemini-4-hydrogen$/i, /^gemini-4-neon$/i, /^gemini-4-carbon$/i, /^gemini-3\.5-flash$/i, /^gemini-3\.1-pro-preview$/i, /^gemini-3-flash-preview$/i, /^gemini-3-pro-preview$/i],
-  'google-ai-ultra': [/^gemini-4-hydrogen$/i, /^gemini-4-neon$/i, /^gemini-4-carbon$/i, /^gemini-3\.5-flash-lite$/i],
-  'google-vertex': [/^gemini-4-hydrogen$/i, /^gemini-4-neon$/i, /^gemini-4-carbon$/i, /^gemini-3\.5-flash$/i, /^gemini-3\.1-pro-preview$/i, /^gemini-3-flash-preview$/i, /^gemini-3-pro-preview$/i],
+  anthropic: [/^claude-sonnet-5-6$/i, /^claude-opus-5-6$/i, /^claude-sonnet-5-5$/i, /^claude-opus-5-5$/i, /^claude-sonnet-5$/i, /^claude-opus-5$/i, /^claude-opus-4-8$/i, /^claude-fable-5$/i, /^claude-sonnet-4-6$/i],
+  google: [/^gemini-helium$/i, /^gemini-4-hydrogen$/i, /^gemini-4-neon$/i, /^gemini-4-carbon$/i, /^gemini-3\.5-flash$/i, /^gemini-3\.1-pro-preview$/i, /^gemini-3-flash-preview$/i, /^gemini-3-pro-preview$/i],
+  'google-ai-ultra': [/^gemini-helium$/i, /^gemini-4-hydrogen$/i, /^gemini-4-neon$/i, /^gemini-4-carbon$/i, /^gemini-3\.5-flash-lite$/i],
+  'google-vertex': [/^gemini-helium$/i, /^gemini-4-hydrogen$/i, /^gemini-4-neon$/i, /^gemini-4-carbon$/i, /^gemini-3\.5-flash$/i, /^gemini-3\.1-pro-preview$/i, /^gemini-3-flash-preview$/i, /^gemini-3-pro-preview$/i],
   xai: [/^grok-4/i, /^grok-3/i, /^grok-code/i],
   dashscope: [/^qwen3\.7-plus$/i, /^qwen3\.7-max$/i, /^qwen3\.6-flash$/i],
   'dashscope-cn': [/^qwen3\.7-plus$/i, /^qwen3\.7-max$/i, /^qwen3\.6-flash$/i],

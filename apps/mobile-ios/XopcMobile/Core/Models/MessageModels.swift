@@ -295,6 +295,7 @@ struct MessageBlock: Decodable, Sendable {
     let name: String?
     let id: String?
     let status: String?
+    let result: String?
 }
 
 struct TimelineMessage: Equatable, Identifiable, Sendable {
@@ -313,6 +314,7 @@ struct TimelineMessage: Equatable, Identifiable, Sendable {
     var references: [ContextReference] = []
     var resultLinks: [HistoryResultLink] = []
     var unavailableOutputs: [String] = []
+    var memoryReceipts: [MemoryReceipt] = []
     var taskReceipts: [HistoryTaskReceipt] = []
     var productResults: [HistoryProductReference] = []
     var scheduleProposals: [ChatScheduleProposalPresentation] = []

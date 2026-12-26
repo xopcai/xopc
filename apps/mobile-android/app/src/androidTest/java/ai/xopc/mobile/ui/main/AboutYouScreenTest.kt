@@ -1,5 +1,6 @@
 package ai.xopc.mobile.ui.main
 
+import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.MemoryDocFrontmatter
 import ai.xopc.mobile.gateway.MemoryDocMeta
 import ai.xopc.mobile.gateway.MemoryParsedDoc
@@ -70,14 +71,14 @@ class AboutYouScreenTest {
       )
     }
     rule.onNodeWithTag("about-you-screen").assertExists()
-    rule.onNodeWithText("✦ AI 眼中的你").assertExists()
+    rule.onNodeWithText(rule.activity.getString(R.string.memory_portrait_title)).assertExists()
     rule.onNodeWithText("回答先给结论").assertExists()
     rule.onNodeWithTag("about-you-menu").performClick()
     rule.onNodeWithTag("about-you-tab-timeline").performClick()
     rule.onNodeWithText("更新沟通偏好").assertExists()
     rule.onNodeWithTag("about-you-menu").performClick()
     rule.onNodeWithTag("about-you-tab-settings").performClick()
-    rule.onNodeWithText("✦ 立即整理记忆").assertExists()
+    rule.onNodeWithText(rule.activity.getString(R.string.memory_consolidate_button)).assertExists()
   }
 
   @Test fun togglesGlobalSearchBar() {

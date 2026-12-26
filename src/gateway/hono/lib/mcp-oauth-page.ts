@@ -104,6 +104,7 @@ export function renderMcpOAuthConsentPage(params: {
   scopes: string[];
   needsOwnerSecret: boolean;
   projects: Array<{ id: string; name: string }>;
+  csrfToken?: string;
   selectedToolset?: string;
   selectedProjectId?: string;
   invalidOwnerSecret?: boolean;
@@ -131,6 +132,7 @@ export function renderMcpOAuthConsentPage(params: {
     code_challenge_method: 'S256',
     resource: params.resource,
     scope: scopeList,
+    ...(params.csrfToken ? { csrf_token: params.csrfToken } : {}),
   }).map(([name, value]) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}" />`).join('\n    ');
 
   // Enter in the credential field should approve, even though Deny is the first visible action.

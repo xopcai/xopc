@@ -65,6 +65,8 @@ struct MessageBubble: View {
     @State private var saveFeedback = ""
     @State private var displayedAssistantText: String?
     @State private var peakStreamingBubbleWidth: CGFloat = 0
+    @State private var isMemoryRefsPresented = false
+    @State private var inspectingMemoryDoc: MemoryReceipt?
 
     var body: some View {
         if !message.text.isEmpty || !message.references.isEmpty || !message.attachments.isEmpty
@@ -72,7 +74,7 @@ struct MessageBubble: View {
             || !message.taskReceipts.isEmpty || !message.productResults.isEmpty
             || !message.scheduleProposals.isEmpty || !message.a2uiSurfaces.isEmpty
             || !message.chatPreviews.isEmpty || !message.mcpAppSurfaces.isEmpty
-            || message.replyTo != nil
+            || !message.memoryReceipts.isEmpty || message.replyTo != nil
         {
             messageContent
         }
@@ -80,6 +82,16 @@ struct MessageBubble: View {
 
     private var messageContent: some View {
         VStack(alignment: message.role == "user" ? .trailing : .leading, spacing: 2) {
+            if message.role == "assistant", !message.memoryReceipts.isEmpty {
+                MemoryReceiptPillsView(
+                    configuration: configuration,
+                    receipts: message.memoryReceipts
+                ) { receipt in
+                    inspectingMemoryDoc = receipt
+                }
+                .frame(maxWidth: bubbleWidth, alignment: .leading)
+                .padding(.bottom, 4)
+            }
             Group {
                 if hasUserImages {
                     userImageBubbleBody
@@ -171,6 +183,21 @@ struct MessageBubble: View {
             if !pending, displayedAssistantText == nil || displayedAssistantText == message.text {
                 peakStreamingBubbleWidth = 0
             }
+        }
+        .sheet(isPresented: $isMemoryRefsPresented) {
+            if let turnId = message.turnId, !turnId.isEmpty {
+                MemoryReferencesSheet(configuration: configuration, turnId: turnId)
+                    .mobileSheetPreset(.medium)
+            }
+        }
+        .sheet(item: Binding(
+            get: { inspectingMemoryDoc.map { MemoryDocSheetTarget(docId: $0.docId, title: $0.docTitle) } },
+            set: { if $0 == nil { inspectingMemoryDoc = nil } }
+        )) { target in
+            NavigationStack {
+                MemoryDocumentDetailView(configuration: configuration, docId: target.docId, initialTitle: target.title)
+            }
+            .mobileSheetPreset(.large)
         }
         .sheet(isPresented: $isSelectingText) {
             ChatTextSelectionSheet(
@@ -536,6 +563,10 @@ struct MessageBubble: View {
             }
             ShareLink(item: message.text) { Label("分享", systemImage: "square.and.arrow.up") }
         }
+        if let turnId = message.turnId, !turnId.isEmpty {
+            Button("参考记忆", systemImage: "brain") { isMemoryRefsPresented = true }
+                .accessibilityIdentifier("chat-memory-refs-\(message.id)")
+        }
         Button("消息详情", systemImage: "info.circle") { isDetailPresented = true }
         if !codeBlocks.isEmpty {
             Button("复制代码", systemImage: "chevron.left.forwardslash.chevron.right") {
@@ -691,17 +722,19 @@ private extension MessageBubble {
 
     @ViewBuilder
     var userImageBubbleBody: some View {
-        let inset = isUserImageOnlyBubble ? 0 : ChatImageLayout.userMediaInset
+        let isSinglePhoto = imageAttachments.count == 1
+        let inset = (isUserImageOnlyBubble || isSinglePhoto) ? 0 : ChatImageLayout.userMediaInset
+        let verticalPad: CGFloat = (isUserImageOnlyBubble || isSinglePhoto) ? 0 : ChatImageLayout.userMultiPhotoVerticalPadding
         let outerWidth = bubbleWidth ?? ChatImageLayout.userPhotoMaxWidth
         let mediaWidth = max(1, outerWidth - inset * 2)
-        let topCorner = mobileTheme.corner(isUserImageOnlyBubble ? 18 : (message.replyTo != nil ? 10 : 15))
-        let bottomCorner = mobileTheme.corner(isUserImageOnlyBubble ? 18 : (hasUserBodyBelowImages ? 10 : 15))
+        let topCorner = mobileTheme.corner(isUserImageOnlyBubble ? 18 : (message.replyTo != nil ? 0 : 18))
+        let bottomCorner = mobileTheme.corner(isUserImageOnlyBubble ? 18 : (hasUserBodyBelowImages ? 0 : 18))
         VStack(alignment: .leading, spacing: 0) {
             if let replyTo = message.replyTo {
                 quotedMessageBlock(replyTo)
                     .padding(.horizontal, 12)
                     .padding(.top, 10)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 8)
             }
             ChatPhotoGalleryView(
                 images: imageAttachments,
@@ -714,9 +747,14 @@ private extension MessageBubble {
                 conversationID: conversationID
             )
             .padding(.horizontal, inset)
-            .padding(.top, message.replyTo != nil ? 0 : inset)
-            .padding(.bottom, hasUserBodyBelowImages ? 0 : inset)
+            .padding(.top, message.replyTo != nil ? 0 : verticalPad)
+            .padding(.bottom, hasUserBodyBelowImages ? 0 : verticalPad)
             if hasUserBodyBelowImages {
+                if isSinglePhoto {
+                    Rectangle()
+                        .fill(mobileTheme.border.opacity(0.6))
+                        .frame(height: 0.5)
+                }
                 VStack(alignment: .leading, spacing: 8) {
                     messageText
                     references
@@ -725,7 +763,7 @@ private extension MessageBubble {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, ChatAppearance.bubbleHorizontalPadding)
-                .padding(.top, 8)
+                .padding(.top, 10)
                 .padding(.bottom, 11)
             }
         }

@@ -77,7 +77,13 @@ describe('channel-webhook-bridge', () => {
       {},
       logger,
       (p) => p,
+      undefined,
+      { httpRoutes: ['/webhooks/custom-channel'] },
     );
+
+    expect(() =>
+      api.registerWebhookRoute('/webhooks/undeclared', async () => ({ status: 200 })),
+    ).toThrow(/contracts\.httpRoutes/);
 
     api.registerWebhookRoute('/webhooks/custom-channel', async (req) => ({
       status: 202,
