@@ -222,8 +222,8 @@ struct AssistantTests {
 }
 
 extension AssistantTests {
-    @Test func assistantNamePillAdaptsToShortNamesAndCapsAtMaxWidth() {
-        let config = GatewayConfiguration(baseURL: URL(string: "http://127.0.0.1:18791")!, token: "")
+    @Test func assistantNamePillAdaptsToShortNamesAndCapsAtMaxWidth() throws {
+        let config = try GatewayConfiguration(baseURL: #require(URL(string: "http://127.0.0.1:18791")), token: "")
         func measuredWidth(for name: String) -> CGFloat {
             let view = AssistantChatActivityBar(
                 configuration: config, conversationID: "", displayName: name,
@@ -240,8 +240,8 @@ extension AssistantTests {
         #expect(longWidth > shortWidth)
     }
 
-    @Test func composerReplyPreviewBarStaysCompactVertically() {
-        let config = GatewayConfiguration(baseURL: URL(string: "http://127.0.0.1:18791")!, token: "")
+    @Test func composerReplyPreviewBarStaysCompactVertically() throws {
+        let config = try GatewayConfiguration(baseURL: #require(URL(string: "http://127.0.0.1:18791")), token: "")
         func measuredHeight(replyTo: ComposerReplyDraft?) -> CGFloat {
             let view = AssistantComposer(
                 configuration: config,
@@ -279,8 +279,8 @@ extension AssistantTests {
         #expect(delta > 36 && delta < 76)
     }
 
-    @Test func noteRichCanvasStartsNearTopWithoutExcessGap() {
-        let config = GatewayConfiguration(baseURL: URL(string: "http://127.0.0.1:18791")!, token: "")
+    @Test func noteRichCanvasStartsNearTopWithoutExcessGap() throws {
+        let config = try GatewayConfiguration(baseURL: #require(URL(string: "http://127.0.0.1:18791")), token: "")
         let view = NavigationStack {
             NoteDetailView(
                 configuration: config,
@@ -297,9 +297,13 @@ extension AssistantTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
 
         func findFirstTextInput(in root: UIView) -> UIView? {
-            if root is UITextView || root is UITextField { return root }
+            if root is UITextView || root is UITextField {
+                return root
+            }
             for subview in root.subviews {
-                if let match = findFirstTextInput(in: subview) { return match }
+                if let match = findFirstTextInput(in: subview) {
+                    return match
+                }
             }
             return nil
         }

@@ -983,16 +983,15 @@ private struct ComposerCaretField: View {
                 }
             }
             .onChange(of: selection) {
-                let nextOffset: Int?
-                if draft.contains("/"),
-                   let selection, case let .selection(range) = selection.indices,
-                   range.isEmpty,
-                   range.upperBound <= draft.endIndex,
-                   range.upperBound.samePosition(in: draft.unicodeScalars) != nil
+                let nextOffset: Int? = if draft.contains("/"),
+                                          let selection, case let .selection(range) = selection.indices,
+                                          range.isEmpty,
+                                          range.upperBound <= draft.endIndex,
+                                          range.upperBound.samePosition(in: draft.unicodeScalars) != nil
                 {
-                    nextOffset = range.upperBound.utf16Offset(in: draft)
+                    range.upperBound.utf16Offset(in: draft)
                 } else {
-                    nextOffset = nil
+                    nil
                 }
                 if caretOffset != nextOffset {
                     caretOffset = nextOffset

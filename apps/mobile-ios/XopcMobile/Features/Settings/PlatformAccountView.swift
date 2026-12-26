@@ -45,14 +45,22 @@ private struct PlatformAccountView: View {
     }
 
     private var displayName: String? {
-        if let name = cloudStatus.bootstrap?.user.name, !name.isEmpty { return name }
-        if let name = session.account?.name, !name.isEmpty { return name }
+        if let name = cloudStatus.bootstrap?.user.name, !name.isEmpty {
+            return name
+        }
+        if let name = session.account?.name, !name.isEmpty {
+            return name
+        }
         return nil
     }
 
     private var displayEmail: String? {
-        if let email = cloudStatus.bootstrap?.user.email, !email.isEmpty { return email }
-        if let email = session.account?.email, !email.isEmpty { return email }
+        if let email = cloudStatus.bootstrap?.user.email, !email.isEmpty {
+            return email
+        }
+        if let email = session.account?.email, !email.isEmpty {
+            return email
+        }
         return nil
     }
 

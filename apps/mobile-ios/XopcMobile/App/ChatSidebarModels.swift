@@ -262,13 +262,12 @@ enum SidebarOrdering {
         if let cached = timestampCache.withLock({ $0[iso] }) {
             return cached
         }
-        let parsed: TimeInterval
-        if let date = try? Date(iso, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) {
-            parsed = date.timeIntervalSince1970
+        let parsed: TimeInterval = if let date = try? Date(iso, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) {
+            date.timeIntervalSince1970
         } else if let date = try? Date(iso, strategy: Date.ISO8601FormatStyle()) {
-            parsed = date.timeIntervalSince1970
+            date.timeIntervalSince1970
         } else {
-            parsed = 0
+            0
         }
         timestampCache.withLock { cache in
             if cache.count >= 512 {

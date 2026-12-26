@@ -32,9 +32,9 @@ struct PageBottomSearchBar: View {
         onCollapse: (() -> Void)? = nil,
         onClose: (() -> Void)? = nil
     ) {
-        self.placeholder = AppLocalization.string(title, locale: AppLocalization.selectedLocale)
-        self._expanded = expanded
-        self._query = query
+        placeholder = AppLocalization.string(title, locale: AppLocalization.selectedLocale)
+        _expanded = expanded
+        _query = query
         self.maxLength = maxLength
         self.openID = openID
         self.inputID = inputID
@@ -59,8 +59,8 @@ struct PageBottomSearchBar: View {
         onClose: (() -> Void)? = nil
     ) {
         self.placeholder = placeholder
-        self._expanded = expanded
-        self._query = query
+        _expanded = expanded
+        _query = query
         self.maxLength = maxLength
         self.openID = openID
         self.inputID = inputID

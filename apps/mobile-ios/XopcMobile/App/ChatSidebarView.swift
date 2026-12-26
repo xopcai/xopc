@@ -100,7 +100,10 @@ struct ChatSidebarView: View {
                 onClose()
             }
         }
-        .onChange(of: menuConversationExists) { _, exists in if !exists { menuConversationID = nil } }
+        .onChange(of: menuConversationExists) { _, exists in
+            guard !exists else { return }
+            menuConversationID = nil
+        }
     }
 
     private var topBar: some View {
@@ -461,14 +464,7 @@ private extension ChatSidebarView {
     }
 
     func row(_ title: LocalizedStringKey, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: symbol).font(.body.weight(.medium)).foregroundStyle(mobileTheme.secondary)
-                    .frame(width: 24, height: 24).accessibilityHidden(true)
-                Text(title).lineLimit(1)
-                Spacer(minLength: 0)
-            }.frame(minHeight: 44).padding(.horizontal, 10).contentShape(.rect)
-        }.buttonStyle(.plain)
+        SidebarActionRow(title: title, symbol: symbol, action: action)
     }
 
     func openConversationMenu(_ conversation: ConversationSummary, haptic: Bool) {

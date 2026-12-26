@@ -59,7 +59,7 @@ struct CloudAuthTests {
     }
 
     @Test func cloudAuthClientSendsAndVerifiesEmailOTP() async throws {
-        let client = CloudAuthClient(baseURL: URL(string: "https://cloud.test.invalid")!, session: makeMockSession())
+        let client = try CloudAuthClient(baseURL: #require(URL(string: "https://cloud.test.invalid")), session: makeMockSession())
         var seenPaths: [String] = []
         CloudMockURLProtocol.handler = { request in
             let path = request.url?.path ?? ""
@@ -84,7 +84,7 @@ struct CloudAuthTests {
     }
 
     @Test func cloudAuthClientFetchesBootstrapAndDeletesAccount() async throws {
-        let client = CloudAuthClient(baseURL: URL(string: "https://cloud.test.invalid")!, session: makeMockSession())
+        let client = try CloudAuthClient(baseURL: #require(URL(string: "https://cloud.test.invalid")), session: makeMockSession())
         var seenPaths: [String] = []
         CloudMockURLProtocol.handler = { request in
             let path = request.url?.path ?? ""
@@ -241,7 +241,9 @@ private extension CloudAuthTests {
     }
 
     func requestBodyData(_ request: URLRequest) -> Data? {
-        if let body = request.httpBody { return body }
+        if let body = request.httpBody {
+            return body
+        }
         guard let stream = request.httpBodyStream else { return nil }
         stream.open()
         defer { stream.close() }
@@ -249,7 +251,11 @@ private extension CloudAuthTests {
         var buffer = [UInt8](repeating: 0, count: 1024)
         while stream.hasBytesAvailable {
             let count = stream.read(&buffer, maxLength: buffer.count)
-            if count > 0 { data.append(buffer, count: count) } else { break }
+            if count > 0 {
+                data.append(buffer, count: count)
+            } else {
+                break
+            }
         }
         return data
     }
@@ -258,8 +264,13 @@ private extension CloudAuthTests {
 private final class CloudMockURLProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
 
-    override static func canInit(with request: URLRequest) -> Bool { true }
-    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override static func canInit(with _: URLRequest) -> Bool {
+        true
+    }
+
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
 
     override func startLoading() {
         guard let handler = Self.handler else {
@@ -283,9 +294,15 @@ private final class CloudMockURLProtocol: URLProtocol, @unchecked Sendable {
 private final class CloudTestTokenStore: GatewayTokenStoring {
     private var tokens: [String: String] = [:]
 
-    func load(account: String) -> String? { tokens[account] }
+    func load(account: String) -> String? {
+        tokens[account]
+    }
 
     func save(_ token: String, account: String) throws {
-        if token.isEmpty { tokens.removeValue(forKey: account) } else { tokens[account] = token }
+        if token.isEmpty {
+            tokens.removeValue(forKey: account)
+        } else {
+            tokens[account] = token
+        }
     }
 }

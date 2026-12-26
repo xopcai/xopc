@@ -491,51 +491,51 @@ struct AppRootView: View {
                         )
                     }
                     if let readyJob = appState.spaceBuildTracker.completedBannerJob {
-                    HStack(spacing: 10) {
-                        Text(readyJob.previewMeta.icon ?? "✨")
-                            .font(.body)
-                            .frame(width: 34, height: 34)
-                            .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(readyJob.stage == .permissionRequired
-                                ? "「\(readyJob.previewMeta.name)」待确认权限"
-                                : "「\(readyJob.previewMeta.name)」已做好")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(mobileTheme.foreground)
-                                .lineLimit(1)
-                            Text(readyJob.stage == .permissionRequired
-                                ? "点此确认权限后立即使用"
-                                : ((readyJob.seedRecordCount ?? 0) > 0 ? "含 \(readyJob.seedRecordCount ?? 0) 条示例记录，点此体验" : "点击立即打开你的专属应用"))
-                                .font(.caption)
-                                .foregroundStyle(mobileTheme.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 4)
-                        Button(readyJob.stage == .permissionRequired ? "去确认" : "立即打开") {
-                            appState.spaceBuildTracker.dismissCompletedBanner()
-                            appState.spaceBuildTracker.clearRecentlyReady(appID: readyJob.appId)
-                            Task {
-                                await appState.refreshSpaces()
-                                if readyJob.stage == .permissionRequired {
-                                    appState.openSidebarDestination(.spacesHub)
-                                } else {
-                                    appState.openSpace(extensionID: readyJob.extensionId)
+                        HStack(spacing: 10) {
+                            Text(readyJob.previewMeta.icon ?? "✨")
+                                .font(.body)
+                                .frame(width: 34, height: 34)
+                                .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(readyJob.stage == .permissionRequired
+                                    ? "「\(readyJob.previewMeta.name)」待确认权限"
+                                    : "「\(readyJob.previewMeta.name)」已做好")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(mobileTheme.foreground)
+                                    .lineLimit(1)
+                                Text(readyJob.stage == .permissionRequired
+                                    ? "点此确认权限后立即使用"
+                                    : ((readyJob.seedRecordCount ?? 0) > 0 ? "含 \(readyJob.seedRecordCount ?? 0) 条示例记录，点此体验" : "点击立即打开你的专属应用"))
+                                    .font(.caption)
+                                    .foregroundStyle(mobileTheme.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            Button(readyJob.stage == .permissionRequired ? "去确认" : "立即打开") {
+                                appState.spaceBuildTracker.dismissCompletedBanner()
+                                appState.spaceBuildTracker.clearRecentlyReady(appID: readyJob.appId)
+                                Task {
+                                    await appState.refreshSpaces()
+                                    if readyJob.stage == .permissionRequired {
+                                        appState.openSidebarDestination(.spacesHub)
+                                    } else {
+                                        appState.openSpace(extensionID: readyJob.extensionId)
+                                    }
                                 }
                             }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(mobileTheme.onAction)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: MobileDesignTokens.buttonHeightSm)
+                            .background(mobileTheme.action, in: Capsule())
+                            .buttonStyle(.plain)
                         }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(mobileTheme.onAction)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: MobileDesignTokens.buttonHeightSm)
-                        .background(mobileTheme.action, in: Capsule())
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous))
-                    .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous))
+                        .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     }
                 }
             }

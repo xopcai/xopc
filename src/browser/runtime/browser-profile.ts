@@ -1,6 +1,8 @@
 import type { BrowserTarget } from '@xopcai/browser-control-contract';
 import type { BrowserActivityDriver } from '@xopcai/gateway-contract';
 
+import type { BrowserDriverKind } from '../readiness.js';
+
 export type BrowserProfileDriverKind =
   | 'electron_managed'
   | 'chrome_extension'
@@ -39,7 +41,7 @@ export interface BrowserRuntimeProfile {
 export function resolveBrowserRuntimeProfile(params: {
   driverKind?: 'playwright' | 'extension' | 'desktop';
   activityDriver?: BrowserActivityDriver;
-  configuredDriver?: 'playwright' | 'extension' | 'cdp';
+  configuredDriver?: BrowserDriverKind;
   target?: BrowserTarget;
   attachedMode?: 'read' | 'act';
   supportsUserTakeover?: boolean;
@@ -73,7 +75,7 @@ export function resolveBrowserRuntimeProfile(params: {
     };
   }
 
-  if (params.configuredDriver === 'cdp' || params.activityDriver === 'cdp') {
+  if (params.configuredDriver === 'cdp' || params.configuredDriver === 'chrome_attach' || params.activityDriver === 'cdp') {
     return {
       driver: 'cdp',
       label: 'CDP browser',

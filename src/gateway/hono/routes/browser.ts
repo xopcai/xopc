@@ -865,7 +865,6 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
       extensionConnected,
       desktopManagedConnected,
       checkExtensionInstall: localManagementAvailable,
-      desktopManagedConnected: Boolean(findDesktopManagedBrowserEndpoint(service.endpointTools)),
     });
     const extensionProtocolDetail = config.driver.kind === 'extension'
       && driverStatus

@@ -37,7 +37,7 @@ const BrowserImageSchema = z.object({
 });
 
 const BrowserSetupHintSchema = z.object({
-  driver: z.enum(['extension', 'playwright', 'cdp']),
+  driver: z.enum(['extension', 'playwright', 'cdp', 'electron', 'managed_chrome', 'chrome_attach']),
   reason: z.enum(['extension_not_installed', 'extension_not_connected', 'chromium_missing', 'cdp_unreachable']),
   detail: z.string().optional(),
   deepLink: z.string(),

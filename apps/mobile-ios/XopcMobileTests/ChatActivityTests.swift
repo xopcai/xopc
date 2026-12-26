@@ -110,7 +110,7 @@ struct ChatActivityTests {
         let model = KeyboardScrollHarnessModel()
         let commands = ChatTimelineScrollCommands()
         let host = UIHostingController(rootView: KeyboardScrollHarnessView(model: model, commands: commands))
-        let window: UIWindow = if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+        let window = if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
             UIWindow(windowScene: scene)
         } else {
             UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -149,9 +149,13 @@ struct ChatActivityTests {
 
     @MainActor
     private func firstScrollView(in view: UIView) -> UIScrollView? {
-        if let scroll = view as? UIScrollView { return scroll }
+        if let scroll = view as? UIScrollView {
+            return scroll
+        }
         for child in view.subviews {
-            if let match = firstScrollView(in: child) { return match }
+            if let match = firstScrollView(in: child) {
+                return match
+            }
         }
         return nil
     }

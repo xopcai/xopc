@@ -182,15 +182,21 @@ extension GatewayClient {
         do {
             let (data, response) = try await session.data(for: request)
             guard let httpResponse = response as? HTTPURLResponse else {
-                if state.beganWake { await CloudRuntimeStatus.shared.endWake(succeeded: false) }
+                if state.beganWake {
+                    await CloudRuntimeStatus.shared.endWake(succeeded: false)
+                }
                 throw GatewayClientError.invalidResponse
             }
             return (data, httpResponse)
         } catch is CancellationError {
-            if state.beganWake { await CloudRuntimeStatus.shared.endWake(succeeded: false) }
+            if state.beganWake {
+                await CloudRuntimeStatus.shared.endWake(succeeded: false)
+            }
             throw CancellationError()
         } catch {
-            if state.beganWake { await CloudRuntimeStatus.shared.endWake(succeeded: false) }
+            if state.beganWake {
+                await CloudRuntimeStatus.shared.endWake(succeeded: false)
+            }
             throw GatewayClientError.transport
         }
     }
@@ -201,7 +207,9 @@ extension GatewayClient {
         state: inout CloudRequestLoopState
     ) async -> CloudRequestAction {
         if (200 ..< 300).contains(response.statusCode) {
-            if state.beganWake { await CloudRuntimeStatus.shared.endWake(succeeded: true) }
+            if state.beganWake {
+                await CloudRuntimeStatus.shared.endWake(succeeded: true)
+            }
             return .returnResponse
         }
         if response.statusCode == 401, !state.refreshedOnce, let profileID = configuration.localIdentity {
@@ -235,7 +243,9 @@ extension GatewayClient {
             }
             return .retryAfter(cloudWakeDelaySeconds(attempt: state.wakeAttempt, response: response))
         }
-        if state.beganWake { await CloudRuntimeStatus.shared.endWake(succeeded: false) }
+        if state.beganWake {
+            await CloudRuntimeStatus.shared.endWake(succeeded: false)
+        }
         return .returnResponse
     }
 

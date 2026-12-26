@@ -355,7 +355,7 @@ struct CloudAuthClient: Sendable {
             ?? (try? JSONDecoder().decode(GatewayErrorPayload.self, from: data))
         let message = parsed?.message?.trimmingCharacters(in: .whitespacesAndNewlines)
         let nonEmptyMessage = message?.isEmpty == false ? message : nil
-        if isOTPVerify && (statusCode == 400 || statusCode == 401) {
+        if isOTPVerify, statusCode == 400 || statusCode == 401 {
             return .invalidOTP(nonEmptyMessage)
         }
         if statusCode == 401 {
