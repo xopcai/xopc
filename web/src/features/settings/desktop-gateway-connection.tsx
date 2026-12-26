@@ -48,6 +48,12 @@ export function DesktopGatewayConnection() {
   const [cloudOtp, setCloudOtp] = useState('');
   const [cloudOtpSent, setCloudOtpSent] = useState(false);
   const [cloudOtpBusy, setCloudOtpBusy] = useState(false);
+  const [cloudInviteRequired, setCloudInviteRequired] = useState(false);
+  const [cloudInviteRevoked, setCloudInviteRevoked] = useState(false);
+  const [cloudInviteCode, setCloudInviteCode] = useState('');
+  const [cloudWaitlistPending, setCloudWaitlistPending] = useState(false);
+  const [cloudWaitlistNote, setCloudWaitlistNote] = useState('');
+  const [cloudInviteBusy, setCloudInviteBusy] = useState(false);
   const supportsCloudOtp = Boolean(api?.cloudSendOtp && api?.cloudVerifyOtp);
   const supportsCloudCompanion = Boolean(api?.discoverCloud && api?.connectCloud);
   const supportsCloud = supportsCloudOtp || supportsCloudCompanion;
@@ -89,6 +95,24 @@ export function DesktopGatewayConnection() {
     }
   }, [selected, supportsCloudCompanion]);
 
+  useEffect(() => {
+    if (selected !== 'cloud' || !data?.hasCloudSession || !api?.cloudBootstrap) return;
+    let cancelled = false;
+    void api.cloudBootstrap().then((res) => {
+      if (cancelled || !res.ok) return;
+      const access = res.bootstrap.access;
+      if (access && !access.allowed) {
+        setCloudInviteRequired(true);
+        setCloudInviteRevoked(access.status === 'revoked');
+        setCloudWaitlistPending(access.waitlistStatus === 'pending');
+      } else {
+        setCloudInviteRequired(false);
+        setCloudInviteRevoked(false);
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [selected, data?.hasCloudSession]);
+
   if (!api?.connection) return null;
   const address = origin ?? data?.remoteOrigin ?? '';
   const currentAddress = data?.origin || (data?.mode === 'remote' ? data.remoteOrigin : '');
@@ -107,6 +131,11 @@ export function DesktopGatewayConnection() {
     setCredential('');
     setCloudOtp('');
     setCloudOtpSent(false);
+    setCloudInviteRequired(false);
+    setCloudInviteRevoked(false);
+    setCloudInviteCode('');
+    setCloudWaitlistPending(false);
+    setCloudWaitlistNote('');
     setError('');
     setAddressError('');
     setCustomPlatformOpen(false);
@@ -140,6 +169,37 @@ export function DesktopGatewayConnection() {
       setBusy(false);
     }
   };
+  const redeemInvite = async () => {
+    if (!api.cloudRedeemInvite || !cloudInviteCode.trim()) return;
+    setCloudInviteBusy(true);
+    setError('');
+    try {
+      const res = await api.cloudRedeemInvite({ code: cloudInviteCode.trim() });
+      if (!res.ok) throw new Error(res.error || (zh ? '邀请码无效或已失效' : 'Invalid or expired invite code'));
+      setCloudInviteRequired(false);
+      setCloudInviteCode('');
+      await mutate();
+      reset();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : connectionError(cause, zh));
+    } finally {
+      setCloudInviteBusy(false);
+    }
+  };
+  const joinWaitlist = async () => {
+    if (!api.cloudJoinWaitlist) return;
+    setCloudInviteBusy(true);
+    setError('');
+    try {
+      const res = await api.cloudJoinWaitlist({ note: cloudWaitlistNote.trim() || undefined });
+      if (!res.ok) throw new Error(res.error || (zh ? '提交申请失败' : 'Failed to join waitlist'));
+      setCloudWaitlistPending(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : connectionError(cause, zh));
+    } finally {
+      setCloudInviteBusy(false);
+    }
+  };
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (selected === 'cloud') {
@@ -150,9 +210,25 @@ export function DesktopGatewayConnection() {
           if (cloudOtpSent && cloudOtp.trim()) {
             const res = await api.cloudVerifyOtp!({ email: cloudEmail.trim(), otp: cloudOtp.trim() });
             if (!res.ok) throw new Error(res.error);
+            if (res.inviteRequired) {
+              setCloudInviteRequired(true);
+              setCloudInviteRevoked(res.access?.status === 'revoked');
+              setCloudWaitlistPending(res.access?.waitlistStatus === 'pending');
+              setCloudOtp('');
+              setCloudOtpSent(false);
+              await mutate();
+              return;
+            }
           } else if (data?.hasCloudSession) {
-            const res = await api.switchConnection({ mode: 'cloud' });
-            if (!res.ok) throw new Error(res.error);
+            if (cloudInviteRequired && cloudInviteCode.trim() && api.cloudRedeemInvite) {
+              const redeemed = await api.cloudRedeemInvite({ code: cloudInviteCode.trim() });
+              if (!redeemed.ok) throw new Error(redeemed.error || (zh ? '邀请码无效' : 'Invalid invite code'));
+              setCloudInviteRequired(false);
+              setCloudInviteCode('');
+            } else {
+              const res = await api.switchConnection({ mode: 'cloud' });
+              if (!res.ok) throw new Error(res.error);
+            }
           } else {
             throw new Error(zh ? '请先输入邮箱并发送验证码登录 XOPC Cloud。' : 'Enter your email and verification code to sign in to XOPC Cloud.');
           }
@@ -248,15 +324,72 @@ export function DesktopGatewayConnection() {
               ) : null}
             </div>
             {data?.hasCloudSession ? (
-              <div className="rounded-lg bg-surface-panel px-3 py-2.5 text-xs">
-                <p className="flex items-center gap-1.5 font-medium text-success-fg">
-                  <Check className="size-3.5 shrink-0" aria-hidden />
-                  <span>
-                    {zh
-                      ? `已登录 ${data.cloudEmail || 'XOPC Cloud'}（${data.cloudOrigin || 'https://app.xopc.ai'}），可直接切换连接`
-                      : `Signed in as ${data.cloudEmail || 'XOPC Cloud'} (${data.cloudOrigin || 'https://app.xopc.ai'})`}
-                  </span>
-                </p>
+              <div className="space-y-3">
+                <div className="rounded-lg bg-surface-panel px-3 py-2.5 text-xs">
+                  <p className="flex items-center gap-1.5 font-medium text-success-fg">
+                    <Check className="size-3.5 shrink-0" aria-hidden />
+                    <span>
+                      {zh
+                        ? `已登录 ${data.cloudEmail || 'XOPC Cloud'}（${data.cloudOrigin || 'https://app.xopc.ai'}）`
+                        : `Signed in as ${data.cloudEmail || 'XOPC Cloud'} (${data.cloudOrigin || 'https://app.xopc.ai'})`}
+                    </span>
+                  </p>
+                </div>
+                {cloudInviteRequired ? (
+                  <div className="space-y-2.5 rounded-lg border border-edge bg-surface-panel p-3 text-xs" data-cloud-invite-gate>
+                    <p className="font-medium text-fg">
+                      {cloudInviteRevoked
+                        ? (zh ? '当前账号的云端访问已暂停' : 'Cloud access suspended')
+                        : (zh ? 'XOPC Cloud 邀请制内测：请输入邀请码激活' : 'XOPC Cloud Early Access: Enter an invite code')}
+                    </p>
+                    {!cloudInviteRevoked ? (
+                      <>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={cloudInviteCode}
+                            onChange={e => { setCloudInviteCode(e.target.value.toUpperCase()); setError(''); }}
+                            disabled={busy || cloudInviteBusy}
+                            placeholder="XOPC-XXXX-XXXX"
+                            className="h-9 flex-1 rounded-lg border border-edge bg-surface-inset px-3 font-mono text-xs tracking-wider text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          />
+                          <Button
+                            type="button"
+                            variant="primary"
+                            disabled={busy || cloudInviteBusy || !cloudInviteCode.trim()}
+                            onClick={() => void redeemInvite()}
+                          >
+                            {cloudInviteBusy ? (zh ? '激活中…' : 'Activating…') : (zh ? '激活' : 'Redeem')}
+                          </Button>
+                        </div>
+                        {cloudWaitlistPending ? (
+                          <p className="text-fg-muted">
+                            {zh ? '已加入内测候补队列，审核通过后可直接点击「连接并切换」。' : 'You are on the waitlist. Once approved, click Connect and switch.'}
+                          </p>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <input
+                              type="text"
+                              value={cloudWaitlistNote}
+                              onChange={e => setCloudWaitlistNote(e.target.value)}
+                              disabled={busy || cloudInviteBusy}
+                              placeholder={zh ? '没有邀请码？填写用途申请内测（选填）' : 'No invite? Add a short note to join waitlist (optional)'}
+                              className="h-8 flex-1 rounded-lg border border-edge bg-surface-inset px-2.5 text-xs text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            />
+                            <Button
+                              type="button"
+                              variant="tonal"
+                              disabled={busy || cloudInviteBusy}
+                              onClick={() => void joinWaitlist()}
+                            >
+                              {zh ? '申请内测' : 'Join waitlist'}
+                            </Button>
+                          </div>
+                        )}
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">

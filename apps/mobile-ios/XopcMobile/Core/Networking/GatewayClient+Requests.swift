@@ -216,6 +216,17 @@ extension GatewayClient {
             await CloudRuntimeStatus.shared.markInsufficientCredits(message: body?.message)
             return .returnResponse
         }
+        if response.statusCode == 403 {
+            let body = decodeGatewayError(from: data)
+            let code = body?.code?.lowercased() ?? ""
+            if code == "invite_required" || code == "access_revoked" {
+                await CloudRuntimeStatus.shared.markInviteRequired(
+                    revoked: code == "access_revoked",
+                    reason: body?.message
+                )
+                return .returnResponse
+            }
+        }
         if response.statusCode == 503, state.wakeAttempt < 10, isCloudWakingResponse(data: data, response: response) {
             state.wakeAttempt += 1
             if !state.beganWake {

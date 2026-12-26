@@ -23,6 +23,10 @@ export interface XopcCloudBootstrap {
   creditsBalance?: number;
   cellState?: string;
   cellReady: boolean;
+  accessAllowed?: boolean;
+  accessStatus?: string;
+  waitlistStatus?: string;
+  accessReason?: string;
 }
 
 export interface XopcCloudHttpResponse {
@@ -54,6 +58,10 @@ export class XopcCloudRuntimeStatus {
   isWaking: boolean = false;
   wakeStartedAtMs: number = 0;
   insufficientCredits: boolean = false;
+  inviteRequired: boolean = false;
+  accessRevoked: boolean = false;
+  waitlistStatus: string = 'none';
+  accessReason: string = '';
   creditsBalance: number = -1;
   email: string = '';
   cellState: string = '';
@@ -97,9 +105,29 @@ export class XopcCloudRuntimeStatus {
     this.notify();
   }
 
+  markInviteRequired(revoked: boolean = false, reason: string = ''): void {
+    this.isWaking = false;
+    this.wakeStartedAtMs = 0;
+    this.inviteRequired = true;
+    this.accessRevoked = revoked;
+    if (reason) this.accessReason = reason;
+    this.notify();
+  }
+
+  clearInviteRequired(): void {
+    this.inviteRequired = false;
+    this.accessRevoked = false;
+    this.accessReason = '';
+    this.notify();
+  }
+
   updateBootstrap(bootstrap: XopcCloudBootstrap): void {
     if (bootstrap.email) this.email = bootstrap.email;
     if (bootstrap.cellState) this.cellState = bootstrap.cellState;
+    this.inviteRequired = bootstrap.accessAllowed === false;
+    this.accessRevoked = bootstrap.accessStatus === 'revoked';
+    if (bootstrap.waitlistStatus) this.waitlistStatus = bootstrap.waitlistStatus;
+    this.accessReason = bootstrap.accessReason ?? '';
     if (typeof bootstrap.creditsBalance === 'number' && Number.isFinite(bootstrap.creditsBalance)) {
       this.creditsBalance = bootstrap.creditsBalance;
       if (bootstrap.creditsBalance > 0) this.insufficientCredits = false;
@@ -111,6 +139,10 @@ export class XopcCloudRuntimeStatus {
     this.isWaking = false;
     this.wakeStartedAtMs = 0;
     this.insufficientCredits = false;
+    this.inviteRequired = false;
+    this.accessRevoked = false;
+    this.waitlistStatus = 'none';
+    this.accessReason = '';
     this.creditsBalance = -1;
     this.email = '';
     this.cellState = '';
@@ -142,6 +174,12 @@ export function isInsufficientCreditsError(status: number, body: string): boolea
   return lower.length === 0 || lower.includes('insufficient_credits') || lower.includes('credits');
 }
 
+export function isCloudInviteRequiredError(status: number, body: string): boolean {
+  if (status !== 403) return false;
+  const lower = body.toLowerCase();
+  return lower.includes('invite_required') || lower.includes('access_revoked');
+}
+
 interface CloudErrorBody {
   error?: string | { code?: string; message?: string };
   code?: string;
@@ -160,9 +198,10 @@ interface CloudTokenPayload {
 
 interface CloudBootstrapPayload {
   user?: { id?: string; email?: string; name?: string };
+  access?: { allowed?: boolean; status?: string; waitlistStatus?: string; reason?: string };
   credits?: { balance?: number; available?: number };
   creditsBalance?: number;
-  cell?: { state?: string; status?: string; ready?: boolean };
+  cell?: { state?: string; status?: string; lifecycle?: string; ready?: boolean };
 }
 
 function normalizeEpochMs(raw: number): number {
@@ -304,15 +343,51 @@ export class XopcCloudAuthClient {
         : typeof data.creditsBalance === 'number'
           ? data.creditsBalance
           : undefined;
-    const cellState = data.cell?.state ?? data.cell?.status;
+    const cellState = data.cell?.state ?? data.cell?.status ?? data.cell?.lifecycle;
     return {
       userId: data.user?.id,
       email: data.user?.email,
       displayName: data.user?.name,
       creditsBalance: balance,
       cellState,
-      cellReady: data.cell?.ready === true || cellState === 'running',
+      cellReady: data.cell?.ready === true || cellState === 'running' || cellState === 'online',
+      accessAllowed: data.access?.allowed !== false,
+      accessStatus: data.access?.status,
+      waitlistStatus: data.access?.waitlistStatus,
+      accessReason: data.access?.reason,
     };
+  }
+
+  async redeemInviteCode(accessToken: string, code: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {
+    const cleaned = code.trim();
+    if (!cleaned) throw new Error('INVALID_INVITE_CODE');
+    const res = await this.transport(
+      secureOrigin(origin),
+      '/api/cloud/access/redeem',
+      'POST',
+      JSON.stringify({ code: cleaned }),
+      {
+        'Authorization': 'Bearer ' + accessToken,
+        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
+      },
+    );
+    if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
+  }
+
+  async joinWaitlist(accessToken: string, note: string = '', origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {
+    const cleanNote = note.trim().slice(0, 500);
+    const body = cleanNote ? JSON.stringify({ note: cleanNote }) : '{}';
+    const res = await this.transport(
+      secureOrigin(origin),
+      '/api/cloud/access/waitlist',
+      'POST',
+      body,
+      {
+        'Authorization': 'Bearer ' + accessToken,
+        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
+      },
+    );
+    if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
   }
 
   async prewarm(accessToken: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {

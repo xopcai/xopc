@@ -557,6 +557,11 @@ class GatewaySession internal constructor(
           CloudRuntimeStatus.markInsufficientCredits()
           throw error
         }
+        if (isCloudInviteRequiredResponse(error.status, error.code, error.body)) {
+          val revoked = error.code?.lowercase() == "access_revoked" || error.body?.lowercase()?.contains("access_revoked") == true
+          CloudRuntimeStatus.markInviteRequired(revoked = revoked)
+          throw error
+        }
         if (isCloudWakingResponse(error.status, error.code, error.body) && attempt < cloudWakeDelaysMs.size) {
           CloudRuntimeStatus.markWaking()
           val delayMs = cloudWakeDelaysMs[attempt++]
@@ -629,6 +634,28 @@ class GatewaySession internal constructor(
     }
     CloudRuntimeStatus.updateBootstrap(bootstrap)
     return bootstrap
+  }
+
+  fun redeemCloudInvite(code: String): CloudBootstrap? {
+    val active = synchronized(this) { profile } ?: throw IllegalStateException("NOT_PAIRED")
+    require(active.isCloud) { "NOT_CLOUD_PROFILE" }
+    val origin = cloudOriginFor(active)
+    val bearer = token()
+    cloudAuth.redeemInviteCode(origin, bearer, code)
+    CloudRuntimeStatus.clearInviteRequired()
+    val updated = refreshCloudBootstrap()
+    if (updated?.accessAllowed != false) {
+      cloudAuth.prewarm(origin, token())
+    }
+    return updated
+  }
+
+  fun joinCloudWaitlist(note: String? = null): CloudBootstrap? {
+    val active = synchronized(this) { profile } ?: throw IllegalStateException("NOT_PAIRED")
+    require(active.isCloud) { "NOT_CLOUD_PROFILE" }
+    val origin = cloudOriginFor(active)
+    cloudAuth.joinWaitlist(origin, token(), note)
+    return refreshCloudBootstrap()
   }
 
   fun deleteCloudAccount(gatewayId: String): GatewayProfile? {

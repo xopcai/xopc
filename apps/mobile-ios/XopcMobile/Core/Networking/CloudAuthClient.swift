@@ -91,10 +91,20 @@ struct CloudCellSummary: Codable, Equatable, Sendable {
     let wakeRequired: Bool
 }
 
+struct CloudAccessSummary: Codable, Equatable, Sendable {
+    let allowed: Bool
+    let mode: String?
+    let status: String
+    let source: String?
+    let waitlistStatus: String?
+    let reason: String?
+}
+
 struct CloudBootstrapPayload: Decodable, Equatable, Sendable {
     let ok: Bool
     let user: CloudUserSummary
     let tenant: CloudTenantSummary
+    let access: CloudAccessSummary?
     let credits: CloudCreditsSummary
     let cell: CloudCellSummary
     let consoleUrl: String?
@@ -260,6 +270,37 @@ struct CloudAuthClient: Sendable {
         let body = try JSONEncoder().encode(Payload(confirm: "DELETE"))
         var request = makeJSONRequest(path: "/api/cloud/account/delete", method: "POST", body: body)
         request.timeoutInterval = 30
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await perform(request)
+        guard (200 ..< 300).contains(response.statusCode) else {
+            throw mapError(statusCode: response.statusCode, data: data)
+        }
+    }
+
+    func redeemInviteCode(accessToken: String, code: String) async throws {
+        struct Payload: Encodable {
+            let code: String
+        }
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw CloudAuthError.server("Invite code is required")
+        }
+        let body = try JSONEncoder().encode(Payload(code: trimmed))
+        var request = makeJSONRequest(path: "/api/cloud/access/redeem", method: "POST", body: body)
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await perform(request)
+        guard (200 ..< 300).contains(response.statusCode) else {
+            throw mapError(statusCode: response.statusCode, data: data)
+        }
+    }
+
+    func joinWaitlist(accessToken: String, note: String? = nil) async throws {
+        struct Payload: Encodable {
+            let note: String?
+        }
+        let cleanNote = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = try JSONEncoder().encode(Payload(note: cleanNote?.isEmpty == false ? cleanNote : nil))
+        var request = makeJSONRequest(path: "/api/cloud/access/waitlist", method: "POST", body: body)
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await perform(request)
         guard (200 ..< 300).contains(response.statusCode) else {

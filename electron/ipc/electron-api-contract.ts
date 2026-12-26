@@ -327,13 +327,35 @@ export interface ElectronGatewayShellAPI {
     email: string;
     otp: string;
     baseUrl?: string;
-  }): Promise<{ ok: boolean; email?: string; origin?: string; error?: string }>;
+  }): Promise<{
+    ok: boolean;
+    email?: string;
+    origin?: string;
+    inviteRequired?: boolean;
+    access?: {
+      allowed: boolean;
+      mode: 'invite_only' | 'open';
+      status: 'active' | 'invite_required' | 'revoked';
+      waitlistStatus?: 'none' | 'pending' | 'approved' | 'rejected';
+      reason?: string;
+    };
+    error?: string;
+  }>;
+  cloudRedeemInvite?(input: { code: string }): Promise<{ ok: boolean; code?: string; error?: string }>;
+  cloudJoinWaitlist?(input?: { note?: string }): Promise<{ ok: boolean; error?: string }>;
   cloudSignOut?(): Promise<{ ok: boolean; error?: string }>;
   cloudBootstrap?(): Promise<
     | {
         ok: true;
         bootstrap: {
           user: { id: string; email: string | null; name: string | null };
+          access?: {
+            allowed: boolean;
+            mode: 'invite_only' | 'open';
+            status: 'active' | 'invite_required' | 'revoked';
+            waitlistStatus?: 'none' | 'pending' | 'approved' | 'rejected';
+            reason?: string;
+          };
           credits: {
             availableCreditMicro: string;
             reservedCreditMicro: string;

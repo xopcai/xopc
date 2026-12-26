@@ -732,7 +732,7 @@ internal fun MessageImageGrid(images: List<ConversationMedia>, load: (suspend (C
   )
 }
 
-private fun markdownImageToConversationMedia(source: String, alt: String, index: Int? = null): ConversationMedia {
+internal fun markdownImageToConversationMedia(source: String, alt: String, index: Int? = null): ConversationMedia {
   val target = messageLinkTarget(source)
   val id = if (index != null) "$source#$index" else source
   return ConversationMedia(

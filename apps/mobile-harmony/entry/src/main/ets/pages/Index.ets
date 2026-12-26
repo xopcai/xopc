@@ -36,6 +36,8 @@ struct XopcIndex {
   @Local cloudOtp: string = '';
   @Local cloudOtpSent: boolean = false;
   @Local cloudRuntime: XopcCloudRuntimeViewModel = cloudRuntimeModel;
+  @Local cloudInviteCode: string = '';
+  @Local cloudInviteError: string = '';
   @Local showHelp: boolean = false;
   @Local scanning: boolean = false;
   @Local contentHeight: number = 0;
@@ -325,7 +327,52 @@ struct XopcIndex {
         backgroundColor: this.colors.chat.canvas,
         onDisappear: (): void => { this.music.closePreview(); },
       }))
-    if (this.connection.connected && (this.cloudRuntime.isWaking || this.cloudRuntime.insufficientCredits)) {
+    if (this.connection.connected && this.cloudRuntime.inviteRequired) {
+      Column({ space: 8 }) {
+        Text(this.cloudRuntime.accessRevoked ? $r('app.string.cloud_access_revoked_title') : $r('app.string.cloud_invite_required_title'))
+          .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+        Text(this.cloudRuntime.accessRevoked ? $r('app.string.cloud_access_revoked_hint') : $r('app.string.cloud_invite_required_hint'))
+          .fontSize(12).fontColor(this.colors.secondary)
+        if (!this.cloudRuntime.accessRevoked) {
+          Row({ space: 8 }) {
+            TextInput({ placeholder: 'XOPC-XXXX-XXXX', text: this.cloudInviteCode })
+              .layoutWeight(1).height(38).fontSize(13)
+              .onChange((val: string): void => { this.cloudInviteCode = val.toUpperCase(); this.cloudInviteError = ''; })
+            Button($r('app.string.cloud_invite_redeem'), { type: ButtonType.Normal })
+              .height(38).padding({ left: 14, right: 14 }).fontSize(13)
+              .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+              .enabled(!this.connection.busy && this.cloudInviteCode.trim().length > 0)
+              .onClick((): void => {
+                void this.connection.redeemCloudInvite(this.cloudInviteCode)
+                  .then((): void => { this.cloudInviteCode = ''; this.cloudInviteError = ''; })
+                  .catch((err: Error): void => { this.cloudInviteError = err.message; });
+              })
+          }.width('100%')
+          Row({ space: 10 }) {
+            if (this.cloudRuntime.waitlistStatus === 'pending') {
+              Text($r('app.string.cloud_waitlist_pending')).fontSize(12).fontColor(this.colors.secondary).layoutWeight(1)
+              Button($r('app.string.cloud_waitlist_check'), { type: ButtonType.Normal })
+                .height(32).fontSize(12).backgroundColor(Color.Transparent).fontColor(this.colors.accent)
+                .onClick((): void => { void this.connection.refreshCloudBootstrap(); })
+            } else {
+              Button($r('app.string.cloud_waitlist_join'), { type: ButtonType.Normal })
+                .height(32).fontSize(12).backgroundColor(Color.Transparent).fontColor(this.colors.accent)
+                .enabled(!this.connection.busy)
+                .onClick((): void => {
+                  void this.connection.joinCloudWaitlist()
+                    .catch((err: Error): void => { this.cloudInviteError = err.message; });
+                })
+            }
+          }.width('100%')
+        }
+        if (this.cloudInviteError) {
+          Text(this.cloudInviteError).fontSize(12).fontColor(this.colors.danger)
+        }
+      }.id('cloud-invite-banner')
+        .width('100%').alignItems(HorizontalAlign.Start)
+        .padding({ left: 14, right: 14, top: 12, bottom: 12 }).margin({ left: 16, right: 16, top: 8 })
+        .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(14))
+    } else if (this.connection.connected && (this.cloudRuntime.isWaking || this.cloudRuntime.insufficientCredits)) {
       Row({ space: 10 }) {
         if (!this.cloudRuntime.insufficientCredits) {
           LoadingProgress().width(18).height(18).color(this.colors.accent)

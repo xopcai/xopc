@@ -55,6 +55,8 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
               sendOtp = gateway::sendCloudOtp,
               signInWithOtp = gateway::signInCloudWithOtp,
               refreshBootstrap = gateway::refreshCloudBootstrap,
+              redeemInvite = gateway::redeemCloudInvite,
+              joinWaitlist = gateway::joinCloudWaitlist,
               signOutCloud = gateway::removeGateway,
               deleteCloudAccount = gateway::deleteCloudAccount,
             ),

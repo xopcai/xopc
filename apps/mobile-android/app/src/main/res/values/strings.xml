@@ -1603,4 +1603,12 @@
   <string name="cloud_credits_exhausted_title">Credits balance depleted</string>
   <string name="cloud_credits_exhausted_hint">Top up credits in the web console to keep using cloud models.</string>
   <string name="cloud_open_console">Open Console</string>
+  <string name="cloud_invite_required_title">XOPC Cloud Early Access</string>
+  <string name="cloud_invite_required_hint">Enter an invite code to unlock your cloud workspace, or join the waitlist.</string>
+  <string name="cloud_invite_redeem">Redeem</string>
+  <string name="cloud_waitlist_join">Join waitlist</string>
+  <string name="cloud_waitlist_pending">Waitlist request pending approval</string>
+  <string name="cloud_waitlist_check">Check status</string>
+  <string name="cloud_access_revoked_title">Cloud access suspended</string>
+  <string name="cloud_access_revoked_hint">Your cloud workspace access has been suspended by an administrator.</string>
 </resources>

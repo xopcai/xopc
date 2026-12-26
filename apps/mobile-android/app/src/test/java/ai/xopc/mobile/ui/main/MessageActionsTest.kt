@@ -79,6 +79,47 @@ class MessageActionsTest {
     ).forEach { assertNull("Expected $it to be rejected", messageLinkTarget(it)) }
   }
 
+  @Test fun bareAbsoluteLocalPathsResolveForMarkdownImagesAndRejectUnsafeTargets() {
+    val imagePath = "/Users/micjoyce/.gemini/antigravity-cli/brain/conv-1/kitten_3_meadow_butterfly.jpg"
+    val target = messageLinkTarget(imagePath)
+    assertEquals("workspace_file", target?.kind)
+    assertEquals(imagePath, target?.id)
+    assertEquals("kitten_3_meadow_butterfly.jpg", target?.title)
+
+    val media = markdownImageToConversationMedia(imagePath, "花丛扑蝶的三花小猫")
+    assertEquals("", media.uri)
+    assertEquals(imagePath, media.workspaceRelativePath)
+    assertEquals("花丛扑蝶的三花小猫", media.name)
+    assertTrue(isValidResolvableFilePath(imagePath))
+
+    assertEquals("/Users/me/My Report.png", messageLinkTarget("/Users/me/My Report.png")?.id)
+    assertEquals("/Users/me/My Report.png", messageLinkTarget("</Users/me/My Report.png>")?.id)
+    assertEquals("/Users/me/My Report.png", messageLinkTarget("/Users/me/My%20Report.png")?.id)
+    assertEquals("C:/Users/me/My Report.webp", messageLinkTarget("C:/Users/me/My Report.webp")?.id)
+    assertEquals("~/Pictures/cat.avif", messageLinkTarget("~/Pictures/cat.avif")?.id)
+    assertTrue(isValidResolvableFilePath("~/Pictures/cat.avif"))
+    assertEquals("/Users/me/app.ts", messageLinkTarget("/Users/me/app.ts#L42")?.id)
+    assertEquals("/Users/me/app.ts", messageLinkTarget("/Users/me/app.ts:42")?.id)
+    assertEquals("note", messageLinkTarget("/notes/report.md")?.kind)
+
+    listOf(
+      "/etc/passwd",
+      "/private",
+      "/Users/me/../secret.jpg",
+      "/Users/me/./a.jpg",
+      "/Users/me//a.jpg",
+      "/api/files/a.jpg",
+      "/xopc/workspace/a.jpg",
+      "/Users/me/a.jpg?token=1",
+      "/Users/me/a.jpg#section",
+      "/Users/me/%ZZ.jpg",
+      "/Users/me/a.jpg/",
+      "#/Users/me/a.jpg",
+      "//evil.test/a.jpg",
+      "~/../secret.jpg",
+    ).forEach { assertNull("Expected $it to be rejected", messageLinkTarget(it)) }
+  }
+
   @Test fun messagePreviewThresholdsMatchHarmonyHistoryRules() {
     assertEquals(4, messagePreviewLineLimit("user"))
     assertEquals(8, messagePreviewLineLimit("assistant"))

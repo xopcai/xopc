@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +45,8 @@ internal data class CloudAuthActions(
   val sendOtp: suspend (String) -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
   val signInWithOtp: suspend (String, String) -> Result<Unit> = { _, _ -> Result.failure(UnsupportedOperationException()) },
   val refreshBootstrap: suspend () -> CloudBootstrap? = { null },
+  val redeemInvite: suspend (String) -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
+  val joinWaitlist: suspend () -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
   val signOutCloud: (String) -> Unit = {},
   val deleteCloudAccount: suspend (String) -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
 )
@@ -56,7 +60,18 @@ internal fun CloudRuntimeBanner(
 ) {
   if (!visible) return
   val runtime by CloudRuntimeStatus.state.collectAsStateWithLifecycle()
+  val actions = LocalCloudAuthActions.current
   val uriHandler = LocalUriHandler.current
+  if (runtime.inviteRequired) {
+    CloudInviteGateBanner(
+      revoked = runtime.accessRevoked,
+      waitlistPending = runtime.waitlistStatus == "pending",
+      reason = runtime.accessReason,
+      actions = actions,
+      modifier = modifier,
+    )
+    return
+  }
   if (!runtime.isWaking && !runtime.insufficientCredits) return
 
   val isCredits = runtime.insufficientCredits
@@ -110,6 +125,125 @@ internal fun CloudRuntimeBanner(
       TextButton(onClick = { runCatching { uriHandler.openUri(CLOUD_CONSOLE_BILLING_URL) } }) {
         Text(stringResource(R.string.cloud_open_console), color = contentColor)
       }
+    }
+  }
+}
+
+@Composable
+private fun CloudInviteGateBanner(
+  revoked: Boolean,
+  waitlistPending: Boolean,
+  reason: String?,
+  actions: CloudAuthActions,
+  modifier: Modifier = Modifier,
+) {
+  val scope = rememberCoroutineScope()
+  var inviteCode by remember { mutableStateOf("") }
+  var busy by remember { mutableStateOf(false) }
+  var errorText by remember { mutableStateOf<String?>(null) }
+
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp, vertical = 8.dp)
+      .clip(themedCorners(16))
+      .background(MaterialTheme.colorScheme.secondaryContainer)
+      .padding(horizontal = 14.dp, vertical = 12.dp)
+      .testTag("cloud-invite-banner"),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text(
+      text = stringResource(if (revoked) R.string.cloud_access_revoked_title else R.string.cloud_invite_required_title),
+      style = MaterialTheme.typography.labelLarge,
+      fontWeight = FontWeight.SemiBold,
+      color = MaterialTheme.colorScheme.onSecondaryContainer,
+    )
+    Text(
+      text = if (revoked && !reason.isNullOrBlank()) reason else stringResource(
+        if (revoked) R.string.cloud_access_revoked_hint else R.string.cloud_invite_required_hint,
+      ),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSecondaryContainer,
+    )
+    if (!revoked) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedTextField(
+          value = inviteCode,
+          onValueChange = { inviteCode = it.uppercase(); errorText = null },
+          enabled = !busy,
+          singleLine = true,
+          placeholder = { Text("XOPC-XXXX-XXXX") },
+          modifier = Modifier.weight(1f).testTag("cloud-invite-code-field"),
+        )
+        Button(
+          onClick = {
+            if (inviteCode.isBlank()) return@Button
+            busy = true
+            errorText = null
+            scope.launch {
+              val res = actions.redeemInvite(inviteCode.trim())
+              busy = false
+              res.onSuccess { inviteCode = "" }
+                .onFailure { errorText = it.message }
+            }
+          },
+          enabled = !busy && inviteCode.isNotBlank(),
+          modifier = Modifier.testTag("cloud-invite-redeem-button"),
+        ) {
+          Text(stringResource(R.string.cloud_invite_redeem))
+        }
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        if (waitlistPending) {
+          Text(
+            text = stringResource(R.string.cloud_waitlist_pending),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+          )
+          TextButton(
+            onClick = {
+              busy = true
+              scope.launch {
+                actions.refreshBootstrap()
+                busy = false
+              }
+            },
+            enabled = !busy,
+          ) {
+            Text(stringResource(R.string.cloud_waitlist_check))
+          }
+        } else {
+          TextButton(
+            onClick = {
+              busy = true
+              errorText = null
+              scope.launch {
+                val res = actions.joinWaitlist()
+                busy = false
+                res.onFailure { errorText = it.message }
+              }
+            },
+            enabled = !busy,
+          ) {
+            Text(stringResource(R.string.cloud_waitlist_join))
+          }
+        }
+      }
+    }
+    if (!errorText.isNullOrBlank()) {
+      Text(
+        text = errorText.orEmpty(),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+      )
     }
   }
 }

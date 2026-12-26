@@ -208,6 +208,34 @@ export class XopcConnectionViewModel {
     catch (_) { /* non-fatal */ }
   }
 
+  async redeemCloudInvite(code: string): Promise<void> {
+    if (this.busy) return;
+    this.busy = true; this.errorMessage = '';
+    try {
+      await gatewaySession.redeemCloudInvite(code);
+      realtimeClient.reset();
+      realtimeClient.start();
+    } catch (error) {
+      this.errorMessage = (error as Error).message;
+      throw error as Error;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async joinCloudWaitlist(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true; this.errorMessage = '';
+    try {
+      await gatewaySession.joinCloudWaitlist();
+    } catch (error) {
+      this.errorMessage = (error as Error).message;
+      throw error as Error;
+    } finally {
+      this.busy = false;
+    }
+  }
+
   async deleteCloudAccount(gatewayId: string): Promise<void> {
     if (this.busy || pushNotifications.busy) return;
     this.busy = true; this.errorMessage = '';

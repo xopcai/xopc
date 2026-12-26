@@ -30,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.caverock.androidsvg.PreserveAspectRatio
+import com.caverock.androidsvg.RenderOptions
 import com.caverock.androidsvg.SVG
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -40,6 +42,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 private const val LOGO_LIMIT = 512 * 1024L
+private const val SVG_RENDER_SIZE = 128
 private val logoCache = LruCache<String, Bitmap>(96)
 
 internal fun clearCapabilityLogoCache() {
@@ -73,6 +76,58 @@ private fun logoSource(reference: String?, origin: String?): String? {
     ?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }?.toString()
 }
 
+internal data class SvgCanvasPlan(
+  val syntheticViewBoxWidth: Float?,
+  val syntheticViewBoxHeight: Float?,
+  val documentWidth: Float,
+  val documentHeight: Float,
+  val applyDefaultPreserveAspectRatio: Boolean,
+)
+
+internal fun planSvgCanvas(
+  viewBoxWidth: Float?,
+  viewBoxHeight: Float?,
+  documentWidth: Float,
+  documentHeight: Float,
+  hasPreserveAspectRatio: Boolean,
+  targetSize: Int = SVG_RENDER_SIZE,
+): SvgCanvasPlan {
+  val hasValidViewBox = viewBoxWidth != null && viewBoxHeight != null &&
+    viewBoxWidth.isFinite() && viewBoxHeight.isFinite() &&
+    viewBoxWidth > 0f && viewBoxHeight > 0f
+  val synthesizeViewBox = !hasValidViewBox &&
+    documentWidth.isFinite() && documentHeight.isFinite() &&
+    documentWidth > 0f && documentHeight > 0f
+  val target = targetSize.toFloat()
+  return SvgCanvasPlan(
+    syntheticViewBoxWidth = if (synthesizeViewBox) documentWidth else null,
+    syntheticViewBoxHeight = if (synthesizeViewBox) documentHeight else null,
+    documentWidth = target,
+    documentHeight = target,
+    applyDefaultPreserveAspectRatio = !hasPreserveAspectRatio,
+  )
+}
+
+internal fun prepareSvgForCanvas(svg: SVG, targetSize: Int = SVG_RENDER_SIZE) {
+  val viewBox = svg.documentViewBox
+  val plan = planSvgCanvas(
+    viewBoxWidth = viewBox?.width(),
+    viewBoxHeight = viewBox?.height(),
+    documentWidth = svg.documentWidth,
+    documentHeight = svg.documentHeight,
+    hasPreserveAspectRatio = svg.documentPreserveAspectRatio != null,
+    targetSize = targetSize,
+  )
+  if (plan.syntheticViewBoxWidth != null && plan.syntheticViewBoxHeight != null) {
+    svg.setDocumentViewBox(0f, 0f, plan.syntheticViewBoxWidth, plan.syntheticViewBoxHeight)
+  }
+  svg.setDocumentWidth(plan.documentWidth)
+  svg.setDocumentHeight(plan.documentHeight)
+  if (plan.applyDefaultPreserveAspectRatio) {
+    svg.setDocumentPreserveAspectRatio(PreserveAspectRatio.LETTERBOX)
+  }
+}
+
 private fun loadLogo(source: String): Bitmap? {
   val bytes = if (source.startsWith("data:")) Base64.getDecoder().decode(source.substringAfter(','))
   else {
@@ -89,8 +144,10 @@ private fun loadLogo(source: String): Bitmap? {
   if (svgRoot.containsMatchIn(text)) {
     if (svgEntities.containsMatchIn(text)) return null
     val svg = SVG.getFromString(text)
-    val bitmap = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
-    Canvas(bitmap).drawPicture(svg.renderToPicture(128, 128))
+    prepareSvgForCanvas(svg, SVG_RENDER_SIZE)
+    val bitmap = Bitmap.createBitmap(SVG_RENDER_SIZE, SVG_RENDER_SIZE, Bitmap.Config.ARGB_8888)
+    val options = RenderOptions.create().viewPort(0f, 0f, SVG_RENDER_SIZE.toFloat(), SVG_RENDER_SIZE.toFloat())
+    svg.renderToCanvas(Canvas(bitmap), options)
     return bitmap
   }
   val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
