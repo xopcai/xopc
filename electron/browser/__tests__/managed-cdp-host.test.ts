@@ -47,7 +47,7 @@ function rpc(ws: WebSocket, payload: Record<string, unknown>): Promise<Record<st
 }
 
 describe('ElectronManagedCdpBridge network & lifecycle optimizations', () => {
-  it('preserves HTTP cache, narrows wildcard Fetch.enable to Document, caps Network.enable, filters noise, and detaches debugger on close', async () => {
+  it('caps Network.enable buffers, filters noise, isolates page-level Target.setAutoAttach, and detaches debugger cleanly on close', async () => {
     const { wc, dbg } = createMockWebContents();
     const bridge = new ElectronManagedCdpBridge();
     const endpoint = await bridge.getOrCreateEndpoint('sess-1', {
@@ -55,7 +55,6 @@ describe('ElectronManagedCdpBridge network & lifecycle optimizations', () => {
       createTab: async () => ({ tabId: 'tab-2', contents: wc }),
       activateTab: async () => {},
       closeTab: async () => {},
-      nativeSubresourceGuard: true,
     });
 
     const ws = new WebSocket(endpoint);
@@ -78,24 +77,19 @@ describe('ElectronManagedCdpBridge network & lifecycle optimizations', () => {
     const sessionId = attached?.params?.sessionId;
     expect(sessionId).toBeTruthy();
 
-    // 1. Network.setCacheDisabled({ cacheDisabled: true }) is swallowed to keep Chromium HTTP cache alive.
-    await rpc(ws, { id: 2, sessionId, method: 'Network.setCacheDisabled', params: { cacheDisabled: true } });
-    expect(dbg.sendCommand).not.toHaveBeenCalledWith('Network.setCacheDisabled', expect.anything());
-
-    // 2. Wildcard Fetch.enable is narrowed to resourceType: 'Document' when nativeSubresourceGuard is active.
+    // 1. Document-only Fetch.enable forwards cleanly and is torn down via Fetch.disable on close.
     await rpc(ws, {
-      id: 3,
+      id: 2,
       sessionId,
       method: 'Fetch.enable',
-      params: { handleAuthRequests: true, patterns: [{ urlPattern: '*', requestStage: 'Request' }] },
+      params: { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] },
     });
     expect(dbg.sendCommand).toHaveBeenCalledWith('Fetch.enable', {
-      handleAuthRequests: true,
       patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }],
     });
 
-    // 3. Network.enable receives bounded memory buffer caps.
-    await rpc(ws, { id: 4, sessionId, method: 'Network.enable', params: {} });
+    // 2. Network.enable receives bounded memory buffer caps.
+    await rpc(ws, { id: 3, sessionId, method: 'Network.enable', params: {} });
     expect(dbg.sendCommand).toHaveBeenCalledWith('Network.enable', expect.objectContaining({
       maxTotalBufferSize: expect.any(Number),
       maxResourceBufferSize: expect.any(Number),
@@ -110,7 +104,27 @@ describe('ElectronManagedCdpBridge network & lifecycle optimizations', () => {
     const after = receivedEvents.slice(countBefore).map((e) => e.method);
     expect(after).toEqual(['Network.responseReceived']);
 
-    // 5. Closing session disables Fetch and detaches webContents.debugger cleanly.
+    // 5. Page-level Target.setAutoAttach and Browser.getWindowForTarget are intercepted cleanly
+    // without forwarding waitForDebuggerOnStart: true to webContents.debugger (which would freeze Workers/OOPIFs).
+    const autoAttachRes = await rpc(ws, {
+      id: 5,
+      sessionId,
+      method: 'Target.setAutoAttach',
+      params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+    });
+    expect(autoAttachRes.result).toEqual({});
+    expect(dbg.sendCommand).not.toHaveBeenCalledWith('Target.setAutoAttach', expect.anything());
+
+    const winBoundsRes = await rpc(ws, {
+      id: 6,
+      sessionId,
+      method: 'Browser.getWindowForTarget',
+      params: {},
+    });
+    expect((winBoundsRes.result as { windowId?: number })?.windowId).toBe(1);
+    expect(dbg.sendCommand).not.toHaveBeenCalledWith('Browser.getWindowForTarget', expect.anything());
+
+    // 6. Closing session disables Fetch and detaches webContents.debugger cleanly.
     ws.close();
     await bridge.closeSession('sess-1');
     expect(dbg.sendCommand).toHaveBeenCalledWith('Fetch.disable', expect.anything());

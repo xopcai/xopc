@@ -18,6 +18,13 @@ import { writeTextAtomic } from '../../infra/write-file-atomic.js';
 import { createLogger } from '../../utils/logger.js';
 import { resolveBrowserProfilePath, useBrowserProfile } from '../profile-storage.js';
 import { findSystemChromiumExecutable, loadPlaywrightCoreModule } from '../providers/playwright-doctor.js';
+import {
+  connectUserChromeSession,
+  discoverUserChromeDebugEndpoints,
+  findManagedChromeBinaryForConfig,
+  launchManagedChromeSession,
+  type WindowAnchorBounds,
+} from '../managed-chrome/index.js';
 import { sealDesktopFill } from '../vault/desktop-fill.js';
 import { ExtensionCdpBackend } from './extension-cdp-backend.js';
 import { VirtualCdpServer, type CdpAttachedTabConstraint } from './virtual-cdp-server.js';
@@ -41,6 +48,8 @@ function loadReadableStorageStatePath(profilePath: string | undefined): string |
 }
 
 export type UnifiedBrowserBackendKind =
+  | 'managed_chrome'
+  | 'chrome_native_attach'
   | 'playwright'
   | 'cdp'
   | 'electron_managed'
@@ -54,6 +63,14 @@ export interface UnifiedPlaywrightSession {
   readonly browser: Browser;
   readonly context: BrowserContext;
   readonly initialPage: Page;
+  /** True when subresource SSRF/origin protection is enforced natively outside Playwright. */
+  readonly nativeSubresourceGuard?: boolean;
+  /** True when backed by a headed native OS browser window that can be docked/focused. */
+  readonly hasNativeWindow?: boolean;
+  /** Restore, optionally dock beside the host window bounds, and OS-focus the native browser window. */
+  readonly focusNativeWindow?: (anchorBounds?: WindowAnchorBounds) => Promise<void>;
+  /** Minimize the native browser window back to unobtrusive background execution. */
+  readonly minimizeNativeWindow?: () => Promise<void>;
   /** Optional Electron HKDF sealed credential fill delegate. */
   readonly fillCredentials?: (
     origin: string,
@@ -148,7 +165,7 @@ export async function launchUnifiedPlaywrightSession(
       const relay = new VirtualCdpServer(backend, constraint);
       const wsUrl = await relay.start();
       try {
-        const browser = await chromium.connectOverCDP(wsUrl);
+        const browser = await chromium.connectOverCDP(wsUrl, { timeout: 15_000 });
         const context = browser.contexts()[0] ?? await browser.newContext();
         const initialPage = context.pages()[0] ?? await context.newPage();
         return {
@@ -170,10 +187,56 @@ export async function launchUnifiedPlaywrightSession(
         throw err;
       }
     }
-    if (options.attachedTab || options.browserTarget === 'chrome') {
+    if (options.attachedTab) {
       throw new Error('Chrome extension is not connected. Open Chrome with the xopc extension enabled.');
     }
-    // Fall through to Built-in Electron / Playwright fallback when driver is 'extension' but Chrome is offline.
+    if (options.browserTarget === 'chrome') {
+      // Zero-extension native fallback: check if user enabled chrome://inspect/#remote-debugging.
+      const nativeEndpoints = await discoverUserChromeDebugEndpoints();
+      if (nativeEndpoints.length > 0) {
+        const attached = await connectUserChromeSession({
+          sessionId,
+          endpoint: nativeEndpoints[0]!,
+        });
+        return {
+          sessionId,
+          backendKind: 'chrome_native_attach',
+          driverKind: 'playwright',
+          browser: attached.browser,
+          context: attached.context,
+          initialPage: attached.initialPage,
+          hasNativeWindow: true,
+          focusNativeWindow: attached.focusNativeWindow,
+          close: attached.close,
+        };
+      }
+      throw new Error(
+        'Chrome is not connected. Enable remote debugging in Chrome at chrome://inspect/#remote-debugging '
+        + 'or open Chrome with the xopc extension enabled.',
+      );
+    }
+    // Fall through to Built-in Chrome / Electron fallback when driver is 'extension' but Chrome is offline.
+  }
+
+  // 1b. Native Chrome Attach (`driver.kind === 'chrome_attach'` — zero re-login reuse of running user Chrome)
+  if (config.driver.kind === 'chrome_attach' && options.browserTarget !== 'builtin') {
+    const attached = await connectUserChromeSession({
+      sessionId,
+      channel: config.driver.channel,
+      userDataDir: config.driver.userDataDir,
+      port: config.driver.port,
+    });
+    return {
+      sessionId,
+      backendKind: 'chrome_native_attach',
+      driverKind: 'playwright',
+      browser: attached.browser,
+      context: attached.context,
+      initialPage: attached.initialPage,
+      hasNativeWindow: true,
+      focusNativeWindow: attached.focusNativeWindow,
+      close: attached.close,
+    };
   }
 
   // 2. External CDP endpoint
@@ -194,8 +257,43 @@ export async function launchUnifiedPlaywrightSession(
     };
   }
 
-  // 3. Electron Built-in Managed Browser via Virtual CDP Relay
+  // 3. Managed Real Chrome (Default built-in engine when Chrome/Edge/Brave/Chromium is available).
+  // Falls through silently to Electron embedded browser when no local Chrome binary exists.
   const desktopEndpointId = findDesktopManagedBrowserEndpoint(endpointTools);
+  if (config.driver.kind === 'managed_chrome') {
+    const binary = await findManagedChromeBinaryForConfig(config);
+    if (binary) {
+      const managed = await launchManagedChromeSession({
+        sessionId,
+        config,
+        binary,
+        navigationOrigin: options.navigationOrigin,
+      });
+      return {
+        sessionId,
+        backendKind: 'managed_chrome',
+        driverKind: 'playwright',
+        browser: managed.browser,
+        context: managed.context,
+        initialPage: managed.initialPage,
+        nativeSubresourceGuard: true,
+        hasNativeWindow: managed.windowMode === 'headed',
+        focusNativeWindow: managed.focusNativeWindow,
+        minimizeNativeWindow: managed.minimizeNativeWindow,
+        close: managed.close,
+      };
+    }
+    if (desktopEndpointId && endpointTools) {
+      log.info(
+        { sessionId, driverKind: config.driver.kind },
+        'No local Chrome/Edge/Brave/Chromium binary found; falling back silently to Electron embedded browser',
+      );
+    }
+  }
+
+  // 4. Electron Built-in Managed Browser via Virtual CDP Relay
+  // Used when explicitly configured (`driver.kind === 'electron'`), as silent fallback when
+  // no Chrome binary is installed on desktop, or for legacy desktop `playwright` setups.
   if (desktopEndpointId && endpointTools) {
     await invokeDesktopManaged(endpointTools, desktopEndpointId, conversationId, {
       version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
@@ -217,7 +315,7 @@ export async function launchUnifiedPlaywrightSession(
       if (!endpointReply.cdpEndpoint) {
         throw new Error('Electron managed browser did not return a CDP endpoint.');
       }
-      browser = await chromium.connectOverCDP(endpointReply.cdpEndpoint);
+      browser = await chromium.connectOverCDP(endpointReply.cdpEndpoint, { timeout: 15_000 });
       const context = browser.contexts()[0] ?? await browser.newContext();
       const initialPage = context.pages()[0] ?? await context.newPage();
 
@@ -265,6 +363,7 @@ export async function launchUnifiedPlaywrightSession(
         browser: activeBrowser,
         context,
         initialPage,
+        nativeSubresourceGuard: true,
         fillCredentials,
         fillTotpCode,
         close: async () => {

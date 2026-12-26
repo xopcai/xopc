@@ -14,6 +14,8 @@ import {
   launchUnifiedPlaywrightSession,
 } from '../../../browser/cdp-relay/session-launcher.js';
 import { checkBrowserReadiness } from '../../../browser/readiness.js';
+import { discoverUserChromeDebugEndpoints } from '../../../browser/managed-chrome/index.js';
+import { getSharedSitePlaybookStore, toPlaybookSummary } from '../../../browser/playbooks/playbook-store.js';
 import { BrowserProfileBusy, clearBrowserProfileSite, defaultBrowserProfilePath, parseProfileOrigin, resolveBrowserProfilePath } from '../../../browser/profile-storage.js';
 import { isLoopbackClientIp } from '../../security/loopback.js';
 import { isRemoteIngress } from '../../security/tunnel-ingress.js';
@@ -619,6 +621,32 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     }
   });
 
+  authenticated.post('/api/browser/managed/:conversationId/focus-window', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canViewBrowserPreview(c) || !service.managedBrowserLive) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Focusing browser window is not authorized.' } }, 403);
+    }
+    const anchorBoundsSchema = z.object({
+      x: z.number().finite(),
+      y: z.number().finite(),
+      width: z.number().positive(),
+      height: z.number().positive(),
+    }).strict().optional();
+    const rawBody = await c.req.json().catch(() => ({}));
+    const parsed = z.object({ anchorBounds: anchorBoundsSchema }).strict().safeParse(rawBody ?? {});
+    if (!parsed.success) {
+      return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid focus-window payload.' } }, 400);
+    }
+    const focused = await service.managedBrowserLive.focusNativeWindow(
+      c.req.param('conversationId'),
+      parsed.data.anchorBounds,
+    );
+    if (!focused) {
+      return c.json({ ok: false, error: { code: 'UNAVAILABLE', message: 'No headed browser window is available for this session.' } }, 404);
+    }
+    return c.json({ ok: true });
+  });
+
   authenticated.post('/api/browser/managed/:conversationId/input', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
     c.header('Cache-Control', 'no-store');
     if (!canViewBrowserPreview(c) || !service.managedBrowserLive) return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Browser input is not authorized.' } }, 403);
@@ -662,6 +690,57 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     c.header('Content-Type', 'image/jpeg');
     c.header('X-Xopc-Preview-Frame', String(result.snapshot.version));
     return c.body(Uint8Array.from(result.snapshot.bytes));
+  });
+
+  authenticated.get('/api/browser/playbooks', (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canViewBrowserPreview(c)) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Browser playbooks access is not authorized.' } }, 403);
+    }
+    const rawOrigin = c.req.query('origin')?.trim();
+    try {
+      const store = getSharedSitePlaybookStore();
+      const items = store.list(rawOrigin || undefined).map(toPlaybookSummary);
+      return c.json({ ok: true, payload: { playbooks: items } });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Invalid origin query';
+      return c.json({ ok: false, error: { code: 'BAD_REQUEST', message } }, 400);
+    }
+  });
+
+  authenticated.delete('/api/browser/playbooks/:id', (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canViewBrowserPreview(c)) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Deleting browser playbooks is not authorized.' } }, 403);
+    }
+    const id = c.req.param('id').trim();
+    if (!id) {
+      return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Missing playbook id' } }, 400);
+    }
+    const deleted = getSharedSitePlaybookStore().delete(id);
+    if (!deleted) {
+      return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Playbook not found' } }, 404);
+    }
+    return c.json({ ok: true });
+  });
+
+  authenticated.get('/api/browser/chrome-attach/discover', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canViewBrowserPreview(c)) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Browser discovery is not authorized.' } }, 403);
+    }
+    const endpoints = await discoverUserChromeDebugEndpoints();
+    return c.json({
+      ok: true,
+      payload: {
+        available: endpoints.length > 0,
+        endpoints: endpoints.map((ep) => ({
+          brand: ep.brand,
+          port: ep.port,
+          source: ep.source,
+        })),
+      },
+    });
   });
 
   authenticated.get('/api/browser/tabs', (c) => {
@@ -752,17 +831,39 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     if (!config.enabled) {
       return c.json({ ok: true, payload: { enabled: false, driverKind: config.driver.kind, state: 'disabled' } });
     }
+    const desktopManagedConnected = Boolean(findDesktopManagedBrowserEndpoint(service.endpointTools));
     const driverStatus = config.driver.kind === 'extension'
       ? await extensionStatus(service, localManagementAvailable)
         .catch((error) => ({ error: error instanceof Error ? error.message : String(error) }))
       : config.driver.kind === 'playwright'
         ? await import('../../../browser/providers/playwright-doctor.js').then(({ playwrightChromiumDoctor }) => playwrightChromiumDoctor())
-        : undefined;
+        : config.driver.kind === 'managed_chrome'
+          ? await import('../../../browser/managed-chrome/index.js').then(async ({ findManagedChromeBinaryForConfig }) => {
+              const binary = await findManagedChromeBinaryForConfig(config);
+              return {
+                installed: Boolean(binary),
+                ...(binary ? { brand: binary.brand, executablePath: binary.executablePath, source: binary.source } : {}),
+                electronFallbackAvailable: desktopManagedConnected,
+              };
+            })
+          : config.driver.kind === 'chrome_attach'
+            ? await discoverUserChromeDebugEndpoints({
+                channel: config.driver.channel,
+                userDataDir: config.driver.userDataDir,
+                port: config.driver.port,
+              }).then((endpoints) => ({
+                available: endpoints.length > 0,
+                endpoints: endpoints.map((ep) => ({ brand: ep.brand, port: ep.port, source: ep.source })),
+              }))
+            : config.driver.kind === 'electron'
+              ? { connected: desktopManagedConnected }
+              : undefined;
     const extensionConnected = config.driver.kind === 'extension'
       ? (driverStatus as { connected?: boolean }).connected === true
       : true;
     const readiness = await checkBrowserReadiness(service.currentConfig, {
       extensionConnected,
+      desktopManagedConnected,
       checkExtensionInstall: localManagementAvailable,
       desktopManagedConnected: Boolean(findDesktopManagedBrowserEndpoint(service.endpointTools)),
     });

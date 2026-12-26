@@ -60,6 +60,7 @@ export interface ManagedBrowserStatus extends BrowserPreviewStatus {
   mode: 'managed';
   interactive: boolean;
   webrtcAvailable?: boolean;
+  nativeWindowAvailable?: boolean;
   vaultAvailable?: boolean;
   url: string;
   title: string;
@@ -125,6 +126,17 @@ export async function resumeManagedBrowserTask(conversationId: string, clientId:
 export async function focusChromeExtensionTab(conversationId: string): Promise<void> {
   await fetchJson(apiUrl(`/api/browser/extension/${encodeURIComponent(conversationId)}/focus`), {
     method: 'POST',
+  });
+}
+
+export async function focusManagedBrowserWindow(
+  conversationId: string,
+  anchorBounds?: { x: number; y: number; width: number; height: number },
+): Promise<void> {
+  await fetchJson(apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/focus-window`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(anchorBounds ? { anchorBounds } : {}),
   });
 }
 
@@ -222,9 +234,15 @@ export function openBrowserActivity(conversationId: string, preview: BrowserPrev
       return;
     }
   }
-  const native = preview.mode === 'managed' && window.electronAPI?.browser && nativeTabs.find(
-    tab => target && preview.browserTabId === tab.id && tab.managed?.sessionId === target && tab.managed.conversationId === conversationId
-      && tab.managed.status !== 'idle' && !tab.crashed,
+  const native = preview.mode === 'managed' && window.electronAPI?.browser && (
+    nativeTabs.find(
+      tab => target && preview.browserTabId === tab.id && tab.managed?.sessionId === target && tab.managed.conversationId === conversationId
+        && tab.managed.status !== 'idle' && !tab.crashed,
+    )
+    ?? nativeTabs.find(
+      tab => target && tab.managed?.sessionId === target && tab.managed.conversationId === conversationId
+        && tab.managed.status !== 'idle' && !tab.crashed,
+    )
   );
   const workspaceTabId = native ? native.workspaceTabId : `browser-preview:${conversationId}`;
   if (takeOver && target) {

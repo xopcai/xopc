@@ -10,13 +10,14 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
+import { BrowserPlaybooksPanel } from './browser-playbooks-panel';
 import { BrowserSettingsDisclosure } from './browser-settings-disclosure';
 import { BrowserStatusPanel } from './browser-status-panel';
 import { BrowserVaultPanel } from './browser-vault-panel';
 import { BrowserSettingsRouteLayout } from './browser-settings-route-layout';
 import { useBrowserSettingsForm } from './use-browser-settings-form';
 
-const driverKinds = ['playwright', 'extension', 'cdp'] as const;
+const driverKinds = ['managed_chrome', 'chrome_attach', 'extension', 'electron', 'playwright', 'cdp'] as const;
 
 export function AgentBrowserSettingsPage() {
   const language = useLocaleStore((state) => state.language);
@@ -36,8 +37,11 @@ export function AgentBrowserSettingsPage() {
   }, [form, searchParams, vm.update]);
 
   const driverOptions = [
-    { value: 'playwright', label: zh ? '内置浏览器（推荐）' : 'Built-in browser (recommended)' },
+    { value: 'managed_chrome', label: zh ? '受管真实 Chrome（推荐）' : 'Managed Real Chrome (recommended)' },
+    { value: 'chrome_attach', label: zh ? '附着本机 Chrome（零重登）' : 'Attach running Chrome (zero re-login)' },
     { value: 'extension', label: zh ? 'Chrome 扩展' : 'Chrome extension' },
+    { value: 'electron', label: zh ? 'Electron 内嵌浏览器' : 'Electron embedded browser' },
+    { value: 'playwright', label: zh ? 'Playwright Chromium（兼容模式）' : 'Playwright Chromium (legacy)' },
     { value: 'cdp', label: zh ? 'CDP 已有浏览器' : 'Existing browser over CDP' },
   ];
 
@@ -60,6 +64,99 @@ export function AgentBrowserSettingsPage() {
         <Section title={zh ? '连接方式' : 'Browser connection'}>
           <PopoverSelect ariaLabel={zh ? '浏览器连接' : 'Browser connection'} value={form.driverKind} options={driverOptions} placeholder={zh ? '选择连接方式' : 'Choose a connection'} allowEmpty={false} onChange={(driverKind) => vm.update({ driverKind: driverKind as typeof form.driverKind })} />
           <BrowserSettingsDisclosure name="connection-help" title={zh ? '了解此连接方式' : 'About this connection'} inset icon={<Info className="size-4" />}><DriverDescription kind={form.driverKind} zh={zh} /></BrowserSettingsDisclosure>
+
+          {form.driverKind === 'managed_chrome' ? <BrowserSettingsDisclosure name="managed-chrome-options" title={zh ? '运行选项' : 'Launch options'} summary={form.windowMode === 'headless' ? (zh ? '无头后台' : 'Headless') : form.startMinimized ? (zh ? '后台静默 · 接管贴靠' : 'Quiet · Dock on takeover') : (zh ? '始终显示窗口' : 'Visible window')} inset>
+            <Field label={zh ? '窗口模式' : 'Window mode'} description={zh ? '桌面端推荐使用真实窗口 + 启动最小化，后台执行不抢焦点，需要登录/扫码/支付时自动贴靠唤起。' : 'Headed with start-minimized stays unobtrusive while running and docks beside xopc on login/QR/payment takeover.'}>
+              <PopoverSelect
+                value={form.windowMode}
+                allowEmpty={false}
+                placeholder={zh ? '选择窗口模式' : 'Choose window mode'}
+                options={[
+                  { value: 'headed', label: zh ? '真实窗口（推荐）' : 'Real Chrome window (recommended)' },
+                  { value: 'headless', label: zh ? '无头后台（--headless=new）' : 'Headless (--headless=new)' },
+                ]}
+                onChange={(value) => vm.update({ windowMode: value as typeof form.windowMode })}
+              />
+            </Field>
+            {form.windowMode === 'headed' ? (
+              <Toggle
+                label={zh ? '后台静默启动（接管时贴靠唤起）' : 'Start minimized (dock on takeover)'}
+                description={zh ? '自主操作网页时不抢占焦点，右侧面板实时观看；需要人工接管或点击打开窗口时立即置顶。' : 'Avoids stealing focus during autonomous runs while streaming live preview; brings Chrome forward on takeover.'}
+                checked={form.startMinimized}
+                onChange={(startMinimized) => vm.update({ startMinimized })}
+              />
+            ) : null}
+            <Field label={zh ? '浏览器通道' : 'Browser channel'}>
+              <PopoverSelect
+                value={form.chromeChannel}
+                allowEmpty={false}
+                placeholder={zh ? '自动选择' : 'Auto detect'}
+                options={[
+                  { value: 'auto', label: zh ? '自动探测（Chrome → Edge → Brave → Chromium）' : 'Auto (Chrome → Edge → Brave → Chromium)' },
+                  { value: 'chrome', label: 'Google Chrome' },
+                  { value: 'edge', label: 'Microsoft Edge' },
+                  { value: 'brave', label: 'Brave Browser' },
+                  { value: 'chromium', label: 'Chromium' },
+                  { value: 'chrome-for-testing', label: 'Chrome for Testing (Playwright)' },
+                ]}
+                onChange={(value) => vm.update({ chromeChannel: value as typeof form.chromeChannel })}
+              />
+            </Field>
+            <TextField
+              label={zh ? '自定义浏览器路径（可选）' : 'Custom executable path (optional)'}
+              description={zh ? '留空时自动使用系统 Chrome / Edge / Brave，无本机浏览器时静默回退到 Electron。' : 'Leave empty for automatic system detection with silent Electron fallback.'}
+              value={form.executablePath}
+              onChange={(executablePath) => vm.update({ executablePath })}
+            />
+            <Field label={zh ? '独立登录态配置' : 'Persistent profile'}>
+              <PopoverSelect
+                value={form.profileStorage}
+                allowEmpty={false}
+                placeholder={zh ? '选择登录态策略' : 'Choose profile storage'}
+                options={[
+                  { value: 'existing', label: zh ? '持久化默认配置（记住登录态）' : 'Persistent default profile (keep sign-ins)' },
+                  { value: 'named', label: zh ? '命名独立配置' : 'Named persistent profile' },
+                  { value: 'temporary', label: zh ? '每次会话临时浏览' : 'Temporary per-session profile' },
+                ]}
+                onChange={(value) => vm.update({ profileStorage: value as typeof form.profileStorage })}
+              />
+            </Field>
+            {form.profileStorage === 'named' ? (
+              <TextField label={zh ? '配置名称' : 'Profile name'} value={form.profileName} onChange={(profileName) => vm.update({ profileName })} />
+            ) : null}
+          </BrowserSettingsDisclosure> : null}
+
+          {form.driverKind === 'chrome_attach' ? <BrowserSettingsDisclosure name="chrome-attach-options" title={zh ? '附着选项' : 'Attach options'} summary={form.attachPort.trim() ? `127.0.0.1:${form.attachPort.trim()}` : (zh ? '自动探测 DevToolsActivePort' : 'Auto-detect DevToolsActivePort')} inset>
+            <Field label={zh ? '目标浏览器' : 'Target browser'}>
+              <PopoverSelect
+                value={form.attachChannel}
+                allowEmpty={false}
+                placeholder={zh ? '自动探测' : 'Auto detect'}
+                options={[
+                  { value: 'auto', label: zh ? '自动探测（Chrome / Edge / Brave）' : 'Auto (Chrome / Edge / Brave)' },
+                  { value: 'chrome', label: 'Google Chrome' },
+                  { value: 'edge', label: 'Microsoft Edge' },
+                  { value: 'brave', label: 'Brave Browser' },
+                  { value: 'chromium', label: 'Chromium' },
+                ]}
+                onChange={(value) => vm.update({ attachChannel: value as typeof form.attachChannel })}
+              />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <TextField
+                label={zh ? '远程调试端口（可选）' : 'Debug port (optional)'}
+                description={zh ? '留空自动读取 DevToolsActivePort；也可填如 9222。' : 'Leave empty to auto-read DevToolsActivePort, or specify a port like 9222.'}
+                value={form.attachPort}
+                onChange={(attachPort) => vm.update({ attachPort })}
+              />
+              <TextField
+                label={zh ? '用户数据目录（可选）' : 'User data dir (optional)'}
+                description={zh ? '留空自动检测默认浏览器目录。' : 'Leave empty to scan default browser data directories.'}
+                value={form.attachUserDataDir}
+                onChange={(attachUserDataDir) => vm.update({ attachUserDataDir })}
+              />
+            </div>
+          </BrowserSettingsDisclosure> : null}
 
           {form.driverKind === 'playwright' ? <BrowserSettingsDisclosure name="playwright-options" title={zh ? '运行选项' : 'Launch options'} summary={form.headless ? (zh ? '后台运行' : 'Headless') : (zh ? '显示窗口' : 'Visible window')} inset>
             <Toggle label={zh ? '无头模式' : 'Headless mode'} description={zh ? '后台运行，不显示浏览器窗口。关闭后可观察智能体的操作过程。' : 'Run in the background without a visible window. Turn off to watch the agent work.'} checked={form.headless} onChange={(headless) => vm.update({ headless })} />
@@ -85,6 +182,8 @@ export function AgentBrowserSettingsPage() {
         <BrowserStatusPanel enabled={form.enabled} driverKind={form.driverKind} autosaveStatus={vm.autosaveStatus} zh={zh} />
 
         <BrowserVaultPanel zh={zh} />
+
+        <BrowserPlaybooksPanel zh={zh} />
 
         <BrowserSettingsDisclosure name="execution" title={zh ? "页面理解与执行限制" : "Observation & execution"} summary={zh ? "高级" : "Advanced"} icon={<Settings2 className="size-5" />}>
           <>
@@ -148,10 +247,25 @@ function ClearSiteSignIn({ zh, disabled }: { zh: boolean; disabled: boolean }) {
 }
 
 function DriverDescription({ kind, zh }: { kind: typeof driverKinds[number]; zh: boolean }) {
-  const copy = {
-    playwright: zh ? '内置浏览器模式；当检测到 Chrome 扩展已连接时，会自动优先使用你的 Chrome 扩展，扩展未连接或显式指定内置浏览器时使用隔离的内置浏览器（支持右侧实时预览、人工接管登录与自动记住登录态）。' : 'Uses the built-in browser with automatic preference for a connected Chrome extension; falls back to the isolated built-in browser when disconnected or when builtin is explicitly requested.',
-    extension: zh ? '优先操作已连接的 Chrome 扩展，保留现有登录状态和标签页；在桌面端未连接扩展时自动回退到内置浏览器。' : 'Prefers your connected Chrome extension with its signed-in state and existing tabs; falls back to the built-in browser on desktop when disconnected.',
-    cdp: zh ? '连接已开启远程调试的 Chrome 或 Chromium，适合自定义浏览器启动方式。' : 'Connect to Chrome or Chromium already running with remote debugging.',
+  const copy: Record<typeof driverKinds[number], string> = {
+    managed_chrome: zh
+      ? '启动受管的本机真实 Chrome（独立持久化 Profile + 零-MITM 防 SSRF 代理 + 原生 HTTP 缓存），完美支持跨站 iframe、Web Worker 与高风控站点；本机未安装 Chrome 时自动静默回退到 Electron 内嵌浏览器。'
+      : 'Launches a dedicated managed real Chrome with persistent profile, zero-MITM SSRF proxy, and native HTTP cache; falls back silently to Electron when no local Chrome is installed.',
+    chrome_attach: zh
+      ? '通过 Chrome 136+ 原生远程调试（chrome://inspect/#remote-debugging）无损附着到你正在使用的 Chrome，新开独立标签页执行任务，免装扩展、零重登且不干扰原有标签页。'
+      : 'Attaches non-destructively to your running Chrome via chrome://inspect/#remote-debugging in a dedicated tab, reusing existing sign-ins with zero extension required.',
+    electron: zh
+      ? '直接使用 xopc 桌面端内置的 Electron WebContentsView 标签页，同窗 60fps 渲染，适合轻量预览与简单网页任务。'
+      : 'Uses xopc desktop’s built-in Electron WebContentsView tabs for lightweight in-window 60fps browsing.',
+    playwright: zh
+      ? '兼容模式：使用 Playwright 启动 Chromium 并按 storage-state.json 持久化登录态。'
+      : 'Legacy compatibility mode launching Playwright Chromium with storage-state.json persistence.',
+    extension: zh
+      ? '优先操作已连接的 Chrome 扩展，保留现有登录状态和标签页；在桌面端未连接扩展时自动回退。'
+      : 'Prefers your connected Chrome extension with its signed-in state and existing tabs; falls back on desktop when disconnected.',
+    cdp: zh
+      ? '连接已开启远程调试的自定义 CDP 地址，适合自定义浏览器启动方式。'
+      : 'Connect to Chrome or Chromium already running at a custom CDP endpoint.',
   };
   return <p className="rounded-lg bg-surface-inset px-3 py-2 text-xs leading-5 text-fg-muted">{copy[kind]}</p>;
 }

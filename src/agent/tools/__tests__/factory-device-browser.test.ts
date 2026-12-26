@@ -65,7 +65,12 @@ it('registers single browser tool and reports attached Chrome tab & runtime prof
 
   let currentConv = defaultConv;
   const defaultConfig = ConfigSchema.parse(undefined);
-  expect(defaultConfig.browser.driver).toEqual({ kind: 'playwright', headless: true });
+  expect(defaultConfig.browser.driver).toEqual({
+    kind: 'managed_chrome',
+    windowMode: 'headed',
+    startMinimized: true,
+    channel: 'auto',
+  });
 
   const factory = new AgentToolsFactory({
     workspace: '/tmp/xopc-attached-tab-factory',

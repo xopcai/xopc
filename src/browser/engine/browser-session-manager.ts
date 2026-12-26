@@ -16,6 +16,8 @@ import {
 } from '../cdp-relay/session-launcher.js';
 import { BrowserHostFactsLedger, type BrowserHostFacts } from '../host-facts.js';
 import type { ManagedBrowserLiveHandle } from '../drivers/browser-driver.js';
+import { shutdownAllManagedChrome } from '../managed-chrome/index.js';
+import { getSharedSitePlaybookStore, type SitePlaybookStore } from '../playbooks/playbook-store.js';
 import {
   formatBrowserRuntimeContext,
   resolveBrowserRuntimeProfile,
@@ -59,6 +61,8 @@ export interface BrowserSessionManagerOptions {
   idleSweepIntervalMs?: number;
   requestApproval?: (conversationId: string, approval: BrowserActionApproval) => Promise<boolean>;
   requestCrossDomainApproval?: (conversationId: string, fromOrigin: string, toUrl: string) => Promise<boolean>;
+  /** Optional Site Playbook store override (defaults to shared `~/.xopc/browser-playbooks`). */
+  playbooks?: SitePlaybookStore;
 }
 
 interface ActiveManagedSession {
@@ -270,6 +274,9 @@ export class BrowserSessionManager {
 
     if (outcome.takeover) {
       this.options.liveSink?.notifyNeedsUser?.(conversationId);
+      if (active.unified.hasNativeWindow) {
+        void active.unified.focusNativeWindow?.().catch(() => {});
+      }
     }
 
     return {
@@ -322,6 +329,7 @@ export class BrowserSessionManager {
   async shutdown(): Promise<void> {
     this.stopIdleReaper();
     await Promise.all([...this.sessions.keys()].map((id) => this.closeTaskSession(id)));
+    await shutdownAllManagedChrome().catch(() => {});
   }
 
   private ensureIdleReaper(): void {
@@ -406,6 +414,7 @@ export class BrowserSessionManager {
       closeTab: (tabId) => controller.closeTabById(tabId),
       createTab: async (url) => { await controller.createNewTab(url); },
       createWebRtcPublisher: unified.backendKind === 'playwright'
+        || (unified.backendKind === 'managed_chrome' && !unified.hasNativeWindow)
         ? (ice, callbacks) => createChromiumWebRtcPublisher(unified.browser, ice, callbacks)
         : undefined,
       screencastOptions: unified.driverKind === 'extension'
@@ -413,12 +422,15 @@ export class BrowserSessionManager {
         : undefined,
       fillCredentials: unified.fillCredentials,
       fillTotpCode: unified.fillTotpCode,
+      hasNativeWindow: unified.hasNativeWindow,
+      focusNativeWindow: unified.focusNativeWindow,
     });
 
     controller = new GuardedPageController({
       taskKey: conversationId,
       sessionId,
       driverKind: unified.driverKind,
+      nativeSubresourceGuard: unified.nativeSubresourceGuard,
       context: unified.context,
       initialPage: unified.initialPage,
       config,
@@ -438,6 +450,7 @@ export class BrowserSessionManager {
       attachedTabConstraint: binding
         ? { readOnly: binding.mode !== 'act', allowedOrigin: binding.urlOrigin }
         : undefined,
+      playbooks: this.options.playbooks ?? getSharedSitePlaybookStore(),
     });
     await controller.installRouteGuard();
 
@@ -479,15 +492,15 @@ export class BrowserSessionManager {
 }
 
 function targetGroupFor(kind: UnifiedBrowserBackendKind): 'builtin' | 'chrome' | 'cdp' {
-  if (kind === 'chrome_extension' || kind === 'chrome_attached_tab') return 'chrome';
+  if (kind === 'chrome_extension' || kind === 'chrome_attached_tab' || kind === 'chrome_native_attach') return 'chrome';
   if (kind === 'cdp') return 'cdp';
   return 'builtin';
 }
 
 function toActivityDriver(kind: UnifiedBrowserBackendKind): BrowserActivityDriver {
   if (kind === 'chrome_extension' || kind === 'chrome_attached_tab') return 'extension';
+  if (kind === 'chrome_native_attach' || kind === 'cdp') return 'cdp';
   if (kind === 'electron_managed') return 'desktop';
-  if (kind === 'cdp') return 'cdp';
   return 'playwright';
 }
 
@@ -503,6 +516,9 @@ function profileFromBackendKind(
   }
   if (kind === 'chrome_extension') {
     return resolveBrowserRuntimeProfile({ driverKind: 'extension' });
+  }
+  if (kind === 'chrome_native_attach') {
+    return resolveBrowserRuntimeProfile({ configuredDriver: 'chrome_attach', activityDriver: 'cdp' });
   }
   if (kind === 'electron_managed') {
     return resolveBrowserRuntimeProfile({ driverKind: 'desktop', isElectronManaged: true });

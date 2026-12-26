@@ -7,17 +7,51 @@ import {
 } from '../config-api';
 
 describe('browser config API', () => {
-  it('defaults to built-in headless Playwright while keeping a usable CDP endpoint', () => {
+  it('defaults to Managed Real Chrome (headed + startMinimized) while keeping a usable CDP endpoint', () => {
     const state = parseBrowserSettings({});
 
-    expect(state.driverKind).toBe('playwright');
-    expect(state.headless).toBe(true);
+    expect(state.driverKind).toBe('managed_chrome');
+    expect(state.windowMode).toBe('headed');
+    expect(state.startMinimized).toBe(true);
+    expect(state.chromeChannel).toBe('auto');
     expect(state.cdpEndpoint).toBe('http://127.0.0.1:9222');
     expect(validateBrowserSettings(state)).toBeNull();
   });
 
-  it('builds only the Browser Control v2 configuration shape', () => {
-    const state = parseBrowserSettings({
+  it('builds managed_chrome, chrome_attach, electron, and cdp configuration shapes cleanly', () => {
+    const managed = parseBrowserSettings({
+      browser: {
+        enabled: true,
+        driver: { kind: 'managed_chrome', windowMode: 'headless', startMinimized: false, channel: 'edge' },
+        profile: { storage: 'named', name: 'work' },
+      },
+    });
+    expect(buildBrowserConfig(managed)).toMatchObject({
+      enabled: true,
+      driver: { kind: 'managed_chrome', windowMode: 'headless', startMinimized: false, channel: 'edge' },
+      profile: { storage: 'named', name: 'work' },
+    });
+
+    const attach = parseBrowserSettings({
+      browser: {
+        enabled: true,
+        driver: { kind: 'chrome_attach', channel: 'chrome', port: 9222, userDataDir: '/tmp/chrome' },
+      },
+    });
+    expect(buildBrowserConfig(attach)).toMatchObject({
+      enabled: true,
+      driver: { kind: 'chrome_attach', channel: 'chrome', port: 9222, userDataDir: '/tmp/chrome' },
+    });
+
+    const electron = parseBrowserSettings({
+      browser: { enabled: true, driver: { kind: 'electron' } },
+    });
+    expect(buildBrowserConfig(electron)).toMatchObject({
+      enabled: true,
+      driver: { kind: 'electron' },
+    });
+
+    const cdp = parseBrowserSettings({
       browser: {
         enabled: true,
         driver: { kind: 'cdp', endpoint: 'http://127.0.0.1:9333' },
@@ -32,7 +66,7 @@ describe('browser config API', () => {
       },
     });
 
-    expect(buildBrowserConfig(state)).toEqual({
+    expect(buildBrowserConfig(cdp)).toEqual({
       enabled: true,
       driver: { kind: 'cdp', endpoint: 'http://127.0.0.1:9333' },
       observation: { maxNodes: 240, maxCharacters: 16_000, visualFallback: false },
@@ -47,9 +81,10 @@ describe('browser config API', () => {
     });
   });
 
-  it('rejects invalid URLs and out-of-range observation limits before autosave', () => {
+  it('rejects invalid URLs, invalid attach ports, and out-of-range observation limits before autosave', () => {
     const state = parseBrowserSettings({});
     expect(validateBrowserSettings({ ...state, driverKind: 'cdp', cdpEndpoint: 'not a URL' })).toMatch(/valid CDP/i);
+    expect(validateBrowserSettings({ ...state, driverKind: 'chrome_attach', attachPort: '99999' })).toMatch(/Attach port/i);
     expect(validateBrowserSettings({ ...state, maxNodes: 501 })).toMatch(/Max nodes/i);
   });
 });

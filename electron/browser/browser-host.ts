@@ -683,7 +683,7 @@ export class EmbeddedBrowserHost {
     });
 
     wc.on('will-navigate', (event, url) => {
-      if (tab.state.managed && url === 'about:blank') return;
+      if (url === 'about:blank') return;
       let safeUrl: string;
       try {
         safeUrl = browserHttpUrl(url);
@@ -726,9 +726,11 @@ export class EmbeddedBrowserHost {
         if (!inPlace) {
           tab.navigating = true;
           try {
-            tab.requested = browserHttpUrl(url);
+            const safeUrl = browserHttpUrl(url);
+            tab.requested = safeUrl;
+            this.update(tab, { error: undefined, crashed: false, url: safeUrl, loading: true });
           } catch {
-            /* Unsupported navigations are blocked separately. */
+            /* Unsupported navigations (e.g. about:blank bootstrap) are handled separately. */
           }
         }
       }
@@ -770,6 +772,12 @@ export class EmbeddedBrowserHost {
       this.update(tab, { crashed: true, loading: false, error: 'This page stopped responding. Reload to recover.' });
     });
     wc.on('will-prevent-unload', (event) => {
+      // Never block Electron's main thread + CDP with a synchronous OS modal dialog
+      // on managed automation tabs (e.g. pages with `beforeunload` handlers).
+      if (tab.state.managed) {
+        event.preventDefault();
+        return;
+      }
       const leave =
         dialog.showMessageBoxSync(this.win, {
           type: 'question',
@@ -1285,10 +1293,20 @@ export class EmbeddedBrowserHost {
       workspaceTabId,
       scope,
       title: tab.state.title || 'Browser',
-      url: tab.state.url || undefined,
+      url: tab.state.url && tab.state.url !== 'about:blank' ? tab.state.url : undefined,
     });
     this.update(tab);
     return { session, tab };
+  }
+
+  private async ensureTabDocumentCommitted(tab: Entry): Promise<void> {
+    if (tab.contents.isDestroyed()) return;
+    const currentUrl = tab.contents.getURL();
+    if (currentUrl) return;
+    // Electron WebContentsView starts without a committed renderer document (getURL() === '').
+    // Playwright's connectOverCDP treats an empty frameTree URL as ":" (isInitialEmptyPage)
+    // and waits indefinitely for a first navigation unless about:blank is committed first.
+    await tab.contents.loadURL('about:blank').catch(() => {});
   }
 
   async executeManagedCommand(
@@ -1321,12 +1339,14 @@ export class EmbeddedBrowserHost {
       }
 
       if (request.op === 'createSession') {
-        const { session } = this.ensureManagedSessionTab(request.sessionId, request.conversationId, request.policy);
+        const { session, tab } = this.ensureManagedSessionTab(request.sessionId, request.conversationId, request.policy);
+        await this.ensureTabDocumentCommitted(tab);
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, tabs: this.buildManagedTabList(session) };
       }
 
       if (request.op === 'getCdpEndpoint') {
-        const { session } = this.ensureManagedSessionTab(request.sessionId);
+        const { session, tab } = this.ensureManagedSessionTab(request.sessionId);
+        await this.ensureTabDocumentCommitted(tab);
         const cdpEndpoint = await this.managedCdpBridge.getOrCreateEndpoint(request.sessionId, {
           listTabs: () => session.tabIds
             .map((id) => this.tabs.get(id))
@@ -1341,10 +1361,12 @@ export class EmbeddedBrowserHost {
             session.activeTabId = newTab.state.id;
             this.registerManagedWebContentsPolicy(newTab, session.policy);
             newTab.state.managed = { sessionId: session.sessionId, conversationId: session.conversationId, status: session.status };
-            this.emit({ kind: 'open-managed-tab', workspaceTabId: newWorkspaceTabId, scope: session.conversationId, title: 'Browser', url: rawUrl });
-            if (rawUrl && rawUrl !== 'about:blank') {
-              const safeUrl = browserHttpUrl(rawUrl);
-              if (safeUrl) await newTab.contents.loadURL(safeUrl).catch(() => {});
+            const httpUrl = rawUrl && rawUrl !== 'about:blank' ? browserHttpUrl(rawUrl) : undefined;
+            this.emit({ kind: 'open-managed-tab', workspaceTabId: newWorkspaceTabId, scope: session.conversationId, title: 'Browser', url: httpUrl });
+            if (httpUrl) {
+              await newTab.contents.loadURL(httpUrl).catch(() => {});
+            } else {
+              await this.ensureTabDocumentCommitted(newTab);
             }
             return { tabId: newTab.state.id, contents: newTab.contents };
           },
@@ -1372,7 +1394,6 @@ export class EmbeddedBrowserHost {
             }
           },
           canDetachDebugger: (tabId: string) => !this.activePickers.has(tabId),
-          nativeSubresourceGuard: true,
         });
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, cdpEndpoint, tabs: this.buildManagedTabList(session) };
       }

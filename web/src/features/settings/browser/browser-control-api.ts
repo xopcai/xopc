@@ -1,7 +1,13 @@
 import { apiFetch, fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
-export type BrowserDriverKind = 'extension' | 'playwright' | 'cdp';
+export type BrowserDriverKind =
+  | 'managed_chrome'
+  | 'chrome_attach'
+  | 'extension'
+  | 'electron'
+  | 'playwright'
+  | 'cdp';
 
 export type BrowserExtensionArtifacts = {
   installed: boolean;
@@ -46,6 +52,42 @@ export type PlaywrightDoctorStatus = {
   reason?: string;
 };
 
+export type ManagedChromeDoctorStatus = {
+  installed: boolean;
+  brand?: string;
+  executablePath?: string;
+  source?: 'explicit' | 'system' | 'playwright';
+  electronFallbackAvailable?: boolean;
+};
+
+export type ChromeAttachDiscoverStatus = {
+  available: boolean;
+  endpoints: Array<{
+    brand: string;
+    port: number;
+    source: 'devtools_active_port' | 'http_json_version';
+  }>;
+};
+
+export type ElectronDriverStatus = {
+  connected: boolean;
+};
+
+export type SitePlaybookSummary = {
+  id: string;
+  origin: string;
+  name: string;
+  description: string;
+  entryUrl?: string;
+  hints: string[];
+  hasRecipe: boolean;
+  drifted: boolean;
+  version: number;
+  successCount: number;
+  failureCount: number;
+  updatedAt: number;
+};
+
 export type BrowserStatus = {
   enabled: boolean;
   driverKind: BrowserDriverKind;
@@ -53,7 +95,13 @@ export type BrowserStatus = {
   reason?: string;
   detail?: string;
   localManagementAvailable?: boolean;
-  driverStatus?: BrowserExtensionStatus | PlaywrightDoctorStatus | { error: string };
+  driverStatus?:
+    | BrowserExtensionStatus
+    | PlaywrightDoctorStatus
+    | ManagedChromeDoctorStatus
+    | ChromeAttachDiscoverStatus
+    | ElectronDriverStatus
+    | { error: string };
 };
 
 type ApiResult<T> = { ok: true; payload: T };
@@ -64,6 +112,19 @@ export function fetchBrowserStatus(): Promise<ApiResult<BrowserStatus>> {
 
 export function fetchBrowserExtensionStatus(): Promise<BrowserExtensionStatus> {
   return fetchJson(apiUrl('/api/browser/extension-status'));
+}
+
+export function fetchBrowserPlaybooks(origin?: string): Promise<ApiResult<{ playbooks: SitePlaybookSummary[] }>> {
+  const qs = origin?.trim() ? `?origin=${encodeURIComponent(origin.trim())}` : '';
+  return fetchJson(apiUrl(`/api/browser/playbooks${qs}`));
+}
+
+export function deleteBrowserPlaybook(id: string): Promise<{ ok: true }> {
+  return fetchJson(apiUrl(`/api/browser/playbooks/${encodeURIComponent(id)}`), { method: 'DELETE' });
+}
+
+export function discoverChromeAttach(): Promise<ApiResult<ChromeAttachDiscoverStatus>> {
+  return fetchJson(apiUrl('/api/browser/chrome-attach/discover'));
 }
 
 export function testBrowserConnection(): Promise<ApiResult<{ driverKind: BrowserDriverKind; durationMs: number }>> {

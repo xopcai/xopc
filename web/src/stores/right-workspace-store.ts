@@ -238,14 +238,15 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
       get().remove(id, scope);
     },
     openManagedBrowserTab: (workspaceTabId, scope, title = 'Browser', initialUrl, focus = true) => {
+      const safeInitialUrl = initialUrl && /^https?:\/\//i.test(initialUrl.trim()) ? initialUrl.trim() : undefined;
       commit(scope, (pane) => {
         const filtered = focus ? pane.tabs.filter((tab) => tab.id !== `browser-preview:${scope}`) : pane.tabs;
         const exists = filtered.some((tab) => tab.id === workspaceTabId);
         const tabs = exists
           ? filtered.map((tab) => (tab.id === workspaceTabId && tab.kind === 'browser'
-              ? { ...tab, title: title || tab.title, ...(initialUrl && !tab.initialUrl ? { initialUrl } : {}), visitedAt: Date.now() }
+              ? { ...tab, title: title || tab.title, ...(safeInitialUrl && !tab.initialUrl ? { initialUrl: safeInitialUrl } : {}), visitedAt: Date.now() }
               : tab))
-          : [...filtered, { id: workspaceTabId, kind: 'browser' as const, title, initialUrl, visitedAt: Date.now() }];
+          : [...filtered, { id: workspaceTabId, kind: 'browser' as const, title, ...(safeInitialUrl ? { initialUrl: safeInitialUrl } : {}), visitedAt: Date.now() }];
         return {
           ...pane,
           open: focus || pane.open,
@@ -256,10 +257,11 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
       });
     },
     openBrowser: (initialUrl, scope = get().scope, returnTo) => {
+      const safeInitialUrl = initialUrl && /^https?:\/\//i.test(initialUrl.trim()) ? initialUrl.trim() : undefined;
       const pane = get().panes[scope] ?? EMPTY_WORKSPACE_PANE;
       const home = pane.tabs.find(t => t.id === pane.activeId && t.kind === 'home');
       const id = home?.id ?? crypto.randomUUID();
-      const tab: BrowserTab = { id, kind: 'browser', title: 'Browser', initialUrl, visitedAt: Date.now(), returnTo: returnTo ?? pane.activeId ?? undefined };
+      const tab: BrowserTab = { id, kind: 'browser', title: 'Browser', ...(safeInitialUrl ? { initialUrl: safeInitialUrl } : {}), visitedAt: Date.now(), returnTo: returnTo ?? pane.activeId ?? undefined };
       commit(scope, p => {
         const tabs = [...p.tabs];
         const at = tabs.findIndex(t => t.id === id);

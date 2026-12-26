@@ -228,7 +228,7 @@ describe('launchUnifiedPlaywrightSession Electron cleanup on startup failure', (
       launchUnifiedPlaywrightSession({
         sessionId: 'bs_cleanup_test',
         conversationId: 'conv-cleanup',
-        config: BrowserConfigSchema.parse({ enabled: true }),
+        config: BrowserConfigSchema.parse({ enabled: true, driver: { kind: 'electron' } }),
         endpointTools,
       }),
     ).rejects.toThrow('Simulated getCdpEndpoint failure');
