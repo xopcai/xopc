@@ -8,6 +8,7 @@ struct FilesView: View {
     @State private var spaces: [FileSpace] = []
     @State private var items: [FileResource] = []
     @State private var search = ""
+    @State private var searchOpen = false
     @State private var loadedQuery: String?
     @State private var isLoading = true
     @State private var loadRevision = 0
@@ -27,7 +28,13 @@ struct FilesView: View {
                             FileFolderView(configuration: configuration, spaceID: space.id, path: "",
                                            title: space.title, writable: space.writable)
                         } label: {
-                            Label(space.title, systemImage: "folder")
+                            HStack(spacing: 12) {
+                                MobileListGlyph(systemImage: "folder")
+                                Text(space.title)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(mobileTheme.foreground)
+                                    .lineLimit(1)
+                            }
                         }
                         .accessibilityIdentifier("file-space-\(space.id)")
                     }
@@ -71,7 +78,22 @@ struct FilesView: View {
                 .mobileTransparentToolbarItem()
             }
         }
-        .searchable(text: $search, prompt: "搜索文件")
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            PageBottomSearchBar(
+                "搜索文件",
+                expanded: $searchOpen,
+                query: $search,
+                maxLength: 200,
+                openID: "files-open-search",
+                inputID: "files-search",
+                clearID: "files-search-clear",
+                closeID: "files-open-search-close"
+            )
+        }
+        .mobileSearchBack(searchOpen || !query.isEmpty) {
+            searchOpen = false
+            search = ""
+        }
         .refreshable { await load(query) }
         .task(id: configuration) {
             if initialSpace == nil,
@@ -198,23 +220,44 @@ struct FileFolderView: View {
 }
 
 private struct FileRow: View {
+    @Environment(\.mobileTheme) private var theme
     let file: FileResource
 
+    private var iconName: String {
+        if file.kind == "directory" {
+            return "folder"
+        }
+        let mime = file.mimeType.lowercased()
+        if mime.hasPrefix("image/") {
+            return "photo"
+        }
+        if mime.hasPrefix("video/") {
+            return "film"
+        }
+        if mime.hasPrefix("audio/") {
+            return "music.note"
+        }
+        return "doc.text"
+    }
+
     var body: some View {
-        Label {
+        HStack(spacing: 12) {
+            MobileListGlyph(systemImage: iconName)
             VStack(alignment: .leading, spacing: 3) {
-                Text(file.name).lineLimit(1)
-                HStack {
+                Text(file.name)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(theme.foreground)
+                    .lineLimit(1)
+                HStack(spacing: 4) {
                     Text(file.kind == "directory"
                         ? AppLocalization.string("文件夹", locale: AppLocalization.selectedLocale)
                         : ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))
+                    Text("·")
                     Text(file.modifiedAt.millisecondsDate, format: .dateTime.month().day())
                 }
-                .mobileTextStyle(.caption).foregroundStyle(.secondary)
+                .mobileTextStyle(.caption)
+                .foregroundStyle(theme.secondary)
             }
-        } icon: {
-            Image(systemName: file.kind == "directory" ? "folder.fill" : file.mimeType.hasPrefix("image/") ? "photo" : "doc.text")
-                .foregroundStyle(file.kind == "directory" ? .blue : .secondary)
         }
         .accessibilityElement(children: .combine)
     }

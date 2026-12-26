@@ -9,14 +9,15 @@ import { managedFileMedia } from '../viewmodel/fileDocumentViewModel';
 import { XopcFilesViewModel } from '../viewmodel/filesViewModel';
 import { XopcChatMediaView } from './ChatMediaView';
 import {
+  XOPC_BOTTOM_SEARCH_CLEARANCE_VP,
   XOPC_PAGE_HEADER_HEIGHT_VP,
   XopcBrandLoading,
   XopcEmptyHint,
   XopcErrorState,
   XopcHubRow,
   XopcInlineBanner,
+  XopcPageBottomSearchBar,
   XopcPageHeader,
-  XopcPageSearchField,
 } from './MobileComponents';
 import { XopcShareResultView } from './ShareResultView';
 
@@ -44,6 +45,12 @@ export struct XopcFilesView {
   }
   aboutToDisappear(): void { this.model.dispose(); }
 
+  private collapseSearch(): void {
+    this.getUIContext().getFocusController().clearFocus();
+    if (!this.search.trim()) this.search = '';
+    this.searchOpen = false;
+  }
+
   private closeSearch(): void {
     if (!this.model.clearSearch()) return;
     this.getUIContext().getFocusController().clearFocus();
@@ -51,13 +58,8 @@ export struct XopcFilesView {
     this.search = '';
   }
 
-  private toggleSearch(): void {
-    if (this.searchOpen) this.closeSearch();
-    else this.searchOpen = true;
-  }
-
   private async goBack(): Promise<void> {
-    if (this.searchOpen) { this.closeSearch(); return; }
+    if (this.searchOpen || this.search.trim().length > 0) { this.closeSearch(); return; }
     if (this.model.busy) return;
     try {
       if (this.conversationId && !this.model.directory && !this.model.selected) this.onExit();
@@ -139,14 +141,6 @@ export struct XopcFilesView {
   @Builder
   fileList() {
     Column({ space: 0 }) {
-      if (this.searchOpen) {
-        Column() {
-          XopcPageSearchField({ searchId: 'files-search', text: this.search, placeholder: $r('app.string.search'),
-            onChange: (query: string): void => { this.search = query; },
-            onSubmit: (): void => { void this.model.load(this.search); } })
-        }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 10 })
-      }
-
       Row({ space: 6 }) {
         if (this.model.space) {
           SymbolGlyph($r('sys.symbol.folder')).fontSize(15).fontColor([this.colors.secondary])
@@ -188,15 +182,16 @@ export struct XopcFilesView {
               XopcEmptyHint({ message: $r('app.string.no_files'), centered: true })
             }
           }
-        }.layoutWeight(1).width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X }).scrollBar(BarState.Off)
+          ListItem() {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.info_circle')).fontSize(13).fontColor([this.colors.tertiary])
+              Text($r('app.string.transfer_limits')).fontSize(11).fontColor(this.colors.tertiary)
+            }.height(36).width('100%').justifyContent(FlexAlign.Center)
+          }
+        }.layoutWeight(1).width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X })
+          .contentEndOffset(XOPC_BOTTOM_SEARCH_CLEARANCE_VP).scrollBar(BarState.Off)
       }.layoutWeight(1).width('100%').pullToRefresh(!this.model.busy)
         .onRefreshing((): void => { void this.model.load(this.search); })
-
-      Row({ space: 6 }) {
-        SymbolGlyph($r('sys.symbol.info_circle')).fontSize(13).fontColor([this.colors.tertiary])
-        Text($r('app.string.transfer_limits')).fontSize(11).fontColor(this.colors.tertiary)
-      }.height(36).width('100%').justifyContent(FlexAlign.Center)
-        .backgroundColor(this.colors.grouped)
     }.layoutWeight(1).width('100%')
   }
 
@@ -229,9 +224,6 @@ export struct XopcFilesView {
           backId: 'files-back',
           backEnabled: this.searchOpen || !this.model.busy,
           onBack: (): void => { void this.goBack(); },
-          searchId: !this.model.selected ? 'files-open-search' : '',
-          searchOpen: this.searchOpen,
-          onSearch: (): void => { this.toggleSearch(); },
           actionLabel: this.model.space?.writable && !this.model.selected ? $r('app.string.upload') : '',
           actionIcon: $r('sys.symbol.plus'),
           actionTone: 'accent',
@@ -241,6 +233,24 @@ export struct XopcFilesView {
             if (context) void this.model.upload(context);
           },
         })
+        if (!this.model.selected) {
+          Column() {
+            XopcPageBottomSearchBar({
+              searchLabel: $r('app.string.search'),
+              expanded: this.searchOpen,
+              query: this.search,
+              openId: 'files-open-search',
+              inputId: 'files-search',
+              clearId: 'files-search-clear',
+              closeId: 'files-open-search-close',
+              onOpen: (): void => { this.searchOpen = true; },
+              onChange: (query: string): void => { this.search = query; },
+              onSubmit: (): void => { void this.model.load(this.search); },
+              onCollapse: (): void => { this.collapseSearch(); },
+              onClose: (): void => { this.closeSearch(); },
+            })
+          }.width('100%').position({ x: 0, y: '100%' }).markAnchor({ x: 0, y: '100%' }).hitTestBehavior(HitTestMode.None)
+        }
       }.height('100%').width('100%').backgroundColor(this.colors.surface)
         .bindSheet($$this.shareOpen, this.shareSheet, xopcSheetOptions('immersive', { backgroundColor: this.colors.panel }))
     }.hideTitleBar(true).backgroundColor(this.colors.surface).onBackPressed((): boolean => {

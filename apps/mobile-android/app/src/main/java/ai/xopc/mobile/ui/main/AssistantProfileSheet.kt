@@ -160,8 +160,13 @@ internal fun AssistantProfileSheet(state: MeUiState, onDismiss: () -> Unit,
     val model = selection?.models?.firstOrNull { it.id == selection.selectedId }
     if (modelPickerOpen) {
       ChatOptionsPanel(stringResource(R.string.assistant_model), height = 576.dp, onClose = closePicker) {
-        OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(),
-          label = { Text(stringResource(R.string.assistant_model_search)) }, singleLine = true)
+        XopcPageSearchField(
+          query = query,
+          onQueryChange = { query = it },
+          placeholder = stringResource(R.string.assistant_model_search),
+          tag = "assistant-model-search",
+          autoFocus = false,
+        )
         if (modelError) {
           Text(stringResource(R.string.assistant_model_error), color = MaterialTheme.colorScheme.error)
           TextButton(onClick = { scope.launch { reloadModels() } }, enabled = !modelSaving) {

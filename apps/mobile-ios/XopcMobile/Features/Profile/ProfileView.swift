@@ -84,7 +84,6 @@ struct UserUnderstandingView: View {
     @State private var searchHits: [MemorySearchHit] = []
     @State private var searching = false
     @State private var searchError = false
-    @FocusState private var searchFocused: Bool
 
     // Sheets
     @State private var createKind: String?
@@ -114,19 +113,21 @@ struct UserUnderstandingView: View {
                 SegmentOption(id: 2, title: "设置", accessibilityID: "about-you-tab-settings")
             ], selected: section, identifier: "about-you-menu", onSelect: selectSection)
         }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                PageSearchButton("搜索全部记忆", isOpen: $searchOpen, query: $searchQuery,
-                                 accessibilityID: "about-you-search-toggle")
-            }
-            .mobileTransparentToolbarItem()
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            PageBottomSearchBar(
+                "搜索全部记忆本",
+                expanded: $searchOpen,
+                query: $searchQuery,
+                maxLength: 100,
+                openID: "about-you-search-toggle",
+                inputID: "about-you-search",
+                clearID: "about-you-search-clear",
+                closeID: "about-you-search-toggle-close"
+            )
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if searchOpen {
-                PageSearchField("搜索全部记忆本", text: $searchQuery, focused: $searchFocused,
-                                accessibilityID: "about-you-search")
-                    .padding(.horizontal, 20).padding(.bottom, 8)
-            }
+        .mobileSearchBack(searchOpen || !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+            searchOpen = false
+            searchQuery = ""
         }
         .task(id: configuration) {
             if !appliedInitialParams {
@@ -207,7 +208,7 @@ struct UserUnderstandingView: View {
 
     private func memoryPage(_ page: Int) -> some View {
         List {
-            if searchOpen, !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 searchResultsSection
             } else {
                 if let toastText {

@@ -15,11 +15,12 @@ import {
 } from '../model/userUnderstanding';
 import { XopcUserUnderstandingViewModel } from '../viewmodel/userUnderstandingViewModel';
 import {
+  XOPC_BOTTOM_SEARCH_CLEARANCE_VP,
   XOPC_PAGE_HEADER_HEIGHT_VP,
   XopcBrandLoading,
   XopcListSkeleton,
+  XopcPageBottomSearchBar,
   XopcPageHeader,
-  XopcPageSearchField,
   XopcSectionLabel,
   XopcSheetHeader
 } from './MobileComponents';
@@ -68,6 +69,11 @@ export struct XopcAboutYouView {
     if (this.initialId && this.initialId !== 'profile') {
       await this.model.openDoc(this.initialId);
     }
+  }
+
+  private collapseSearch(): void {
+    if (this.searchOpen) this.getUIContext().getFocusController().clearFocus();
+    this.searchOpen = false;
   }
 
   private closeSearch(): void {
@@ -231,10 +237,10 @@ export struct XopcAboutYouView {
       titleMenuId: 'about-you-menu',
       onSelectTitle: (key: string): void => { this.selectSection(key); },
       backVisible: true,
-      onBack: (): void => { if (this.searchOpen) this.closeSearch(); else this.onExit(); },
-      searchId: 'about-you-search-open',
-      searchOpen: this.searchOpen,
-      onSearch: (): void => { if (this.searchOpen) this.closeSearch(); else this.searchOpen = true; }
+      onBack: (): void => {
+        if (this.searchOpen || this.model.query.trim().length > 0) this.closeSearch();
+        else this.onExit();
+      },
     })
   }
 
@@ -294,7 +300,7 @@ export struct XopcAboutYouView {
               })
           }, (hit: XopcMemorySearchHit): string => hit.docId + ':' + hit.entryKey)
         }
-      }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 60, bottom: 28 })
+      }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: XOPC_BOTTOM_SEARCH_CLEARANCE_VP + 12 })
     }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
       .backgroundColor(this.colors.surface)
   }
@@ -496,7 +502,7 @@ export struct XopcAboutYouView {
             }, (doc: XopcMemoryDocMeta): string => doc.docId)
           }
         }
-      }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 32 })
+      }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: XOPC_BOTTOM_SEARCH_CLEARANCE_VP + 12 })
         .alignItems(HorizontalAlign.Start)
     }.id('privacy-memory-overview').width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
   }
@@ -558,7 +564,7 @@ export struct XopcAboutYouView {
             }.width('100%').padding(14).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
           }, (rev: XopcMemoryRevision): string => rev.revisionId)
         }
-      }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 32 })
+      }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: XOPC_BOTTOM_SEARCH_CLEARANCE_VP + 12 })
         .alignItems(HorizontalAlign.Start)
     }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
   }
@@ -653,7 +659,7 @@ export struct XopcAboutYouView {
           }.width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
             .alignItems(HorizontalAlign.Start)
         }
-      }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 32 })
+      }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: XOPC_BOTTOM_SEARCH_CLEARANCE_VP + 12 })
         .alignItems(HorizontalAlign.Start)
     }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
   }
@@ -700,7 +706,7 @@ export struct XopcAboutYouView {
             .backgroundColor(this.colors.dangerSoft).fontColor(this.colors.danger)
             .enabled(!this.model.saving)
             .onClick((): void => { void this.confirmDeleteDoc(doc); })
-        }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 32 })
+        }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: XOPC_BOTTOM_SEARCH_CLEARANCE_VP + 12 })
           .alignItems(HorizontalAlign.Start)
       }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
 
@@ -834,22 +840,31 @@ export struct XopcAboutYouView {
             .onChange((index: number): void => { this.commitSection(index); })
             .width('100%').height('100%')
 
-          if (this.searchOpen) {
+          if (this.searchOpen || this.model.query.trim().length > 0) {
             this.searchOverlay()
           }
 
           Column() {
             this.mainHeader()
-            if (this.searchOpen) {
-              XopcPageSearchField({
-                text: this.model.query,
-                placeholder: $r('app.string.memory_search_placeholder'),
-                searchId: 'about-you-search',
-                onChange: (query: string): void => { this.model.search(query); },
-                onSubmit: (): void => { this.getUIContext().getFocusController().clearFocus(); }
-              }).margin({ left: 20, right: 20, bottom: 8 }).hitTestBehavior(HitTestMode.Default)
-            }
           }.width('100%').backgroundColor(Color.Transparent).hitTestBehavior(HitTestMode.None)
+
+          Column() {
+            XopcPageBottomSearchBar({
+              searchLabel: $r('app.string.memory_search_placeholder'),
+              expanded: this.searchOpen,
+              query: this.model.query,
+              maxLength: 100,
+              openId: 'about-you-search-open',
+              inputId: 'about-you-search',
+              clearId: 'about-you-search-clear',
+              closeId: 'about-you-search-open-close',
+              onOpen: (): void => { this.searchOpen = true; },
+              onChange: (query: string): void => { this.model.search(query); },
+              onSubmit: (): void => { this.getUIContext().getFocusController().clearFocus(); },
+              onCollapse: (): void => { this.collapseSearch(); },
+              onClose: (): void => { this.closeSearch(); },
+            })
+          }.width('100%').position({ x: 0, y: '100%' }).markAnchor({ x: 0, y: '100%' }).hitTestBehavior(HitTestMode.None)
         }.width('100%').height('100%')
       }
     }.hideTitleBar(true).backgroundColor(this.colors.surface)
@@ -859,7 +874,7 @@ export struct XopcAboutYouView {
           this.model.closeDoc();
           return true;
         }
-        if (this.searchOpen) {
+        if (this.searchOpen || this.model.query.trim().length > 0) {
           this.closeSearch();
           return true;
         }

@@ -102,11 +102,15 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   var localQuery by rememberSaveable(profile.gatewayId, profile.deviceId) { mutableStateOf("") }
   val isLibraryRoot = onOpenSidebar != null
   var searchOpen by rememberSaveable(profile.gatewayId, profile.deviceId) { mutableStateOf(false) }
-  fun toggleSearch() {
-    searchOpen = !searchOpen
-    if (!searchOpen) localQuery = ""
+  fun collapseSearch() {
+    if (localQuery.isBlank()) localQuery = ""
+    searchOpen = false
   }
-  BackHandler(enabled = !isLibraryRoot && searchOpen && selected == null, onBack = ::toggleSearch)
+  fun closeSearch() {
+    localQuery = ""
+    searchOpen = false
+  }
+  BackHandler(enabled = !isLibraryRoot && (searchOpen || localQuery.isNotBlank()) && selected == null, onBack = ::closeSearch)
   val query = dockSearchQuery ?: localQuery
   var kind by rememberSaveable(profile.gatewayId, profile.deviceId) {
     mutableStateOf(navigation.selection("library-kind", fileKinds, ""))
@@ -224,21 +228,14 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
       Column(Modifier.fillMaxWidth()) {
         XopcPageHeader(
           backTag = "library-back",
-          onBack = { if (searchOpen) toggleSearch() else onExit() },
+          onBack = { if (!isLibraryRoot && (searchOpen || localQuery.isNotBlank())) closeSearch() else onExit() },
           showBack = !isLibraryRoot,
           title = if (isLibraryRoot) null else stringResource(R.string.library_title),
           plainTitle = !isLibraryRoot,
           leadingContent = if (isLibraryRoot) ({ PageSidebarButton("library-sidebar", onOpenSidebar) }) else null,
           titleContent = if (isLibraryRoot) ({ PageTitleMenu(scopes, view, "space-scope-menu", onSelect = ::selectScope) }) else null,
         ) {
-          if (!isLibraryRoot) PageSearchButton(searchOpen, R.string.library_search, "space-open-search", ::toggleSearch)
           fileTypeFilter()
-        }
-        if (!isLibraryRoot && searchOpen) {
-          XopcPageSearchField(query = query, onQueryChange = { localQuery = it },
-            placeholder = t("搜索资料", "Search files"), tag = "space-search", autoFocus = true,
-            modifier = Modifier.padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, bottom = 8.dp),
-          )
         }
         if (!isLibraryRoot) {
           SegmentedTabs(
@@ -256,6 +253,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
       }
     },
   ) { headerTopPadding ->
+    Box(Modifier.fillMaxSize()) {
     androidx.compose.foundation.pager.HorizontalPager(
       state = scopePager,
       modifier = Modifier.fillMaxSize(),
@@ -281,7 +279,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
         start = XopcDesignTokens.PagePaddingX,
         end = XopcDesignTokens.PagePaddingX,
         top = headerTopPadding,
-        bottom = if (isLibraryRoot) bottomChromeInset + 24.dp else 16.dp,
+        bottom = if (isLibraryRoot) bottomChromeInset + 24.dp else BOTTOM_SEARCH_CLEARANCE,
       ),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -344,13 +342,32 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
           }
         },
         enabled = !undoBusy,
-        modifier = Modifier.padding(
-          start = XopcDesignTokens.PagePaddingX,
-          end = XopcDesignTokens.PagePaddingX,
-          top = 8.dp,
-          bottom = if (isLibraryRoot) bottomChromeInset + 8.dp else 8.dp,
-        ),
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .padding(
+            start = XopcDesignTokens.PagePaddingX,
+            end = XopcDesignTokens.PagePaddingX,
+            top = 8.dp,
+            bottom = if (isLibraryRoot) bottomChromeInset + 8.dp else BOTTOM_SEARCH_CLEARANCE,
+          ),
       )
+    }
+    if (!isLibraryRoot) {
+      PageBottomSearchBar(
+        label = t("搜索资料", "Search files"),
+        expanded = searchOpen,
+        query = query,
+        onOpen = { searchOpen = true },
+        onChange = { localQuery = it },
+        onCollapse = ::collapseSearch,
+        onClose = ::closeSearch,
+        openTag = "space-open-search",
+        inputTag = "space-search",
+        clearTag = "space-search-clear",
+        closeTag = "space-open-search-close",
+        modifier = Modifier.align(Alignment.BottomCenter),
+      )
+    }
     }
   }
   if (activeID != null) {

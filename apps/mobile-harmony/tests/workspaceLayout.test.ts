@@ -7,19 +7,20 @@ const files = readFileSync(new URL('../entry/src/main/ets/view/FilesView.ets', i
 const notes = readFileSync(new URL('../entry/src/main/ets/view/NotesView.ets', import.meta.url), 'utf8');
 
 describe('workspace list loading layout', () => {
-  it('keeps collapsible search controls above the initial loading skeleton', () => {
-    const searchIndex = workspace.indexOf('XopcPageSearchField({');
+  it('keeps bottom-docked collapsible search controls alongside the initial loading skeleton', () => {
+    const searchIndex = workspace.indexOf('XopcPageBottomSearchBar({');
     expect(searchIndex).toBeGreaterThan(-1);
-    expect(searchIndex).toBeLessThan(
-      workspace.indexOf('if (this.model.busy && !this.model.items.length)'),
-    );
+    expect(workspace).not.toContain('XopcPageSearchField({');
     expect(workspace).not.toContain("if (this.section === 'tasks') {\n        Row({ space: 8 })");
     expect(home).toContain('XopcDockSearchBar({');
   });
 
-  it('keeps file search above navigable rows without adding a loading row', () => {
+  it('docks file search at the bottom below navigable rows without adding a loading row', () => {
     const listStart = files.indexOf('List({ space: 0 })');
-    expect(listStart).toBeGreaterThan(files.indexOf("placeholder: $r('app.string.search')"));
+    const bottomSearch = files.indexOf('XopcPageBottomSearchBar({');
+    expect(listStart).toBeGreaterThan(-1);
+    expect(bottomSearch).toBeGreaterThan(listStart);
+    expect(files).toContain("searchLabel: $r('app.string.search')");
     expect(files.slice(listStart)).not.toContain('XopcListSkeleton');
   });
 

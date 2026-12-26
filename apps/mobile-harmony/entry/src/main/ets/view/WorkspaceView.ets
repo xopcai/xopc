@@ -19,6 +19,7 @@ import { XopcTaskExternalAction, XopcWorkspaceRepository } from '../repository/w
 import { XopcWorkspaceViewModel } from '../viewmodel/workspaceViewModel';
 import { XopcMarkdownView } from './MarkdownView';
 import {
+  XOPC_BOTTOM_SEARCH_CLEARANCE_VP,
   XOPC_PAGE_HEADER_HEIGHT_VP,
   XopcBrandLoading,
   XopcEmptyHint,
@@ -26,8 +27,8 @@ import {
   XopcHubRow,
   XopcInlineBanner,
   XopcListSkeleton,
+  XopcPageBottomSearchBar,
   XopcPageHeader,
-  XopcPageSearchField,
   XopcPaginationFooter,
 } from './MobileComponents';
 import { automationCronLabel } from '../common/workspaceProtocol';
@@ -244,17 +245,21 @@ export struct XopcWorkspaceView {
       .backgroundColor(this.colors.panel).alignItems(HorizontalAlign.Start)
   }
 
-  private toggleSearch(): void {
-    this.searchOpen = !this.searchOpen;
-    if (!this.searchOpen) {
-      this.getUIContext().getFocusController().clearFocus();
-      this.resetSearchOnClose();
-    }
+  private collapseSearch(): void {
+    this.getUIContext().getFocusController().clearFocus();
+    if (!this.search.trim()) this.search = '';
+    this.searchOpen = false;
+  }
+
+  private closeSearch(): void {
+    this.searchOpen = false;
+    this.getUIContext().getFocusController().clearFocus();
+    this.resetSearchOnClose();
   }
 
   private async goBack(): Promise<void> {
-    if (!this.model.selected && !this.model.openingId && this.searchOpen) {
-      this.toggleSearch();
+    if (!this.model.selected && !this.model.openingId && (this.searchOpen || this.search.trim().length > 0)) {
+      this.closeSearch();
       return;
     }
     if (this.model.openingId) {
@@ -433,7 +438,7 @@ export struct XopcWorkspaceView {
 
   private clearListFilters(): void {
     this.selectFilter('all');
-    if (this.searchOpen) this.toggleSearch();
+    if (this.searchOpen || this.search.trim().length > 0) this.closeSearch();
     else this.resetSearchOnClose();
   }
 
@@ -941,24 +946,6 @@ export struct XopcWorkspaceView {
   @Builder
   list() {
     Column({ space: 12 }) {
-      if (this.searchOpen) {
-        XopcPageSearchField({
-          searchId: this.section + '-search',
-          text: this.search,
-          placeholder: this.searchLabel(),
-          onChange: (text: string): void => {
-            this.search = text;
-            if (this.section === 'tasks') this.scheduleTaskSearch(text);
-          },
-          onSubmit: (): void => {
-            this.getUIContext().getFocusController().clearFocus();
-            if (this.section === 'tasks') {
-              this.clearSearchTimer();
-              void this.model.list(this.search);
-            }
-          },
-        })
-      }
       XopcSegmentedTabs({ options: this.filterOptions(), selectedKey: this.filter, pagerProgress: this.pagerProgress,
         segmentMin: 56, swipeToSelect: true,
         onSelect: (key: string): void => { this.selectFilter(key); } })
@@ -1029,7 +1016,9 @@ export struct XopcWorkspaceView {
             onLoad: (): void => { void this.model.list(this.model.loadedSearch, true); } })
         }
       }
-    }.height('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X }).contentEndOffset(this.bottomChromeInset + 20).width('100%').scrollBar(BarState.Off)
+    }.height('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X })
+      .contentEndOffset(Math.max(this.bottomChromeInset + 20, XOPC_BOTTOM_SEARCH_CLEARANCE_VP))
+      .width('100%').scrollBar(BarState.Off)
       .accessibilityLevel(pageFilter === this.filter ? 'auto' : 'no-hide-descendants')
   }
 
@@ -1873,10 +1862,8 @@ export struct XopcWorkspaceView {
     if (!this.model.selected && !this.model.openingId && !(this.section === 'tasks' && this.initialId)) {
       XopcPageHeader({
         heading: this.heading, showStaticTitle: true, plainTitle: true,
-        backVisible: true, backEnabled: !this.model.busy || this.searchOpen,
+        backVisible: true, backEnabled: !this.model.busy || this.searchOpen || this.search.trim().length > 0,
         onBack: (): void => { this.goBack(); },
-        searchId: this.section + '-open-search', searchOpen: this.searchOpen, searchLabel: this.searchLabel(),
-        onSearch: (): void => { this.toggleSearch(); },
         actionId: this.section === 'automations' ? 'automation-create' : this.section + '-create',
         actionLabel: this.createLabel(), actionIcon: $r('sys.symbol.plus'), actionTone: 'accent',
         actionEnabled: !this.model.busy, onAction: (): void => { this.openCreate(); },
@@ -1937,6 +1924,34 @@ export struct XopcWorkspaceView {
         else { this.list() }
       }.height('100%').width('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
       this.header()
+      if (!this.model.selected && !this.model.openingId && !(this.section === 'tasks' && this.initialId)) {
+        Column() {
+          XopcPageBottomSearchBar({
+            searchLabel: this.searchLabel(),
+            expanded: this.searchOpen,
+            query: this.search,
+            bottomInset: this.bottomChromeInset,
+            openId: this.section + '-open-search',
+            inputId: this.section + '-search',
+            clearId: this.section + '-search-clear',
+            closeId: this.section + '-open-search-close',
+            onOpen: (): void => { this.searchOpen = true; },
+            onChange: (text: string): void => {
+              this.search = text;
+              if (this.section === 'tasks') this.scheduleTaskSearch(text);
+            },
+            onSubmit: (): void => {
+              this.getUIContext().getFocusController().clearFocus();
+              if (this.section === 'tasks') {
+                this.clearSearchTimer();
+                void this.model.list(this.search);
+              }
+            },
+            onCollapse: (): void => { this.collapseSearch(); },
+            onClose: (): void => { this.closeSearch(); },
+          })
+        }.width('100%').position({ x: 0, y: '100%' }).markAnchor({ x: 0, y: '100%' }).hitTestBehavior(HitTestMode.None)
+      }
     }.height('100%').width('100%').backgroundColor(this.colors.surface)
       .bindSheet($$this.sheetOpen, this.workspaceSheet, xopcSheetOptions('medium', {
         showClose: true,
@@ -1950,7 +1965,7 @@ export struct XopcWorkspaceView {
     }.hideTitleBar(true).backgroundColor(this.colors.surface).onShown((): void => {
       if (this.section === 'automations' && !this.model.selected && !this.model.openingId) void this.model.list('');
     }).onBackPressed((): boolean => {
-      if (!this.model.busy || !!this.model.openingId || (!this.model.selected && this.searchOpen)) this.goBack();
+      if (!this.model.busy || !!this.model.openingId || (!this.model.selected && (this.searchOpen || this.search.trim().length > 0))) this.goBack();
       return true;
     })
   }

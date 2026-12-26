@@ -14,14 +14,15 @@ const zhStrings = JSON.parse(readFileSync(new URL('../entry/src/main/resources/z
 };
 
 describe('about you memory 2.0 layout', () => {
-  it('uses a 3-tab pager with floating header and global search across all notebooks', () => {
+  it('uses a 3-tab pager with floating header and bottom-docked global search across all notebooks', () => {
     const buildStart = aboutYou.indexOf('  build()');
     const build = aboutYou.slice(buildStart);
-    const search = build.indexOf("searchId: 'about-you-search'");
+    const search = build.indexOf("inputId: 'about-you-search'");
     const pager = build.indexOf('Swiper(this.pager)');
 
     expect(aboutYou).toContain("titleMenuId: 'about-you-menu'");
-    expect(aboutYou).toContain("searchId: 'about-you-search-open'");
+    expect(aboutYou).toContain("openId: 'about-you-search-open'");
+    expect(build).toContain('XopcPageBottomSearchBar({');
     expect(build).toContain('Stack({ alignContent: Alignment.Top })');
     expect(build.indexOf('this.mainHeader()')).toBeGreaterThan(-1);
     expect(search).toBeGreaterThan(build.indexOf('this.mainHeader()'));

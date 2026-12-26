@@ -20,7 +20,6 @@ struct AutomationsView: View {
     @State private var workingID: String?
     @State private var isLoading = true
     @State private var error: String?
-    @FocusState private var isSearchFocused: Bool
 
     var body: some View {
         MobilePagePager(pages: filterOptions.map(\.id), selection: $filter, progress: pagerProgress) { page in
@@ -29,40 +28,40 @@ struct AutomationsView: View {
         .accessibilityIdentifier("automations-pager")
         .background(mobileTheme.canvas)
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 8) {
-                if searchOpen {
-                    PageSearchField("搜索自动化", text: $searchText, focused: $isSearchFocused,
-                                    accessibilityID: "automation-search")
-                }
-                SegmentedTabs(options: filterOptions, selected: filter, label: "筛选", minimumSegmentWidth: 56,
-                              swipeToSelect: true, pagerProgress: pagerProgress)
-                { next in
-                    MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = next }
-                }
-                .accessibilityIdentifier("automation-filter-tabs")
+            SegmentedTabs(options: filterOptions, selected: filter, label: "筛选", minimumSegmentWidth: 56,
+                          swipeToSelect: true, pagerProgress: pagerProgress)
+            { next in
+                MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = next }
             }
+            .accessibilityIdentifier("automation-filter-tabs")
             .padding(.horizontal, MobileDesignTokens.pagePaddingX).padding(.bottom, 8)
             .background(mobileTheme.canvas)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            PageBottomSearchBar(
+                "搜索自动化",
+                expanded: $searchOpen,
+                query: $searchText,
+                openID: "automation-open-search",
+                inputID: "automation-search",
+                clearID: "automation-search-clear",
+                closeID: "automation-open-search-close"
+            )
+        }
         .task { await load() }
         .mobilePlainPageTitle(Text("自动化"))
-        .mobileSearchBack(searchOpen) {
-            isSearchFocused = false
+        .mobileSearchBack(searchOpen || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
             searchOpen = false
             searchText = ""
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 8) {
-                    PageSearchButton("搜索自动化", isOpen: $searchOpen, query: $searchText,
-                                     accessibilityID: "automation-open-search")
-                    MobileHeaderIconButton("新建自动化", systemImage: "plus", tone: .accent) {
-                        isSearchFocused = false
-                        setupPrompt = ""
-                    }
-                    .disabled(setupPrompt != nil)
-                    .accessibilityIdentifier("automation-create-in-chat")
+                MobileHeaderIconButton("新建自动化", systemImage: "plus", tone: .accent) {
+                    searchOpen = false
+                    setupPrompt = ""
                 }
+                .disabled(setupPrompt != nil)
+                .accessibilityIdentifier("automation-create-in-chat")
             }
             .mobileTransparentToolbarItem()
         }

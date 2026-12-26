@@ -18,13 +18,14 @@ import { XopcCapabilityLogo } from './CapabilityLogo';
 import { capabilityDrawerHeight, XopcCapabilityPanelView } from './CapabilityPanelView';
 import { XopcDeviceConnectionsView } from './DeviceConnectionsView';
 import {
+  XOPC_BOTTOM_SEARCH_CLEARANCE_VP,
   XOPC_PAGE_HEADER_HEIGHT_VP,
   XopcEmptyHint,
   XopcErrorState,
   XopcInlineBanner,
   XopcListSkeleton,
+  XopcPageBottomSearchBar,
   XopcPageHeader,
-  XopcPageSearchField,
 } from './MobileComponents';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 
@@ -58,8 +59,8 @@ export struct XopcCapabilitiesView {
   private active: boolean = false;
   private generation: number = 0;
 
-  @Computed get hasSearchButton(): boolean {
-    return this.category !== 'devices' && this.category !== 'skills';
+  @Computed get supportsSearch(): boolean {
+    return this.category !== 'devices';
   }
 
   aboutToAppear(): void {
@@ -91,15 +92,16 @@ export struct XopcCapabilitiesView {
     }
   }
 
+  private collapseSearch(): void {
+    if (this.searchOpen) this.getUIContext().getFocusController().clearFocus();
+    if (!this.query.trim()) this.updateQuery('');
+    this.searchOpen = false;
+  }
+
   private closeSearch(): void {
     if (this.searchOpen) this.getUIContext().getFocusController().clearFocus();
     this.searchOpen = false;
     if (this.query) this.updateQuery('');
-  }
-
-  private toggleSearch(): void {
-    if (this.searchOpen) this.closeSearch();
-    else this.searchOpen = true;
   }
 
   private updateQuery(value: string): void {
@@ -325,10 +327,10 @@ export struct XopcCapabilitiesView {
       showStaticTitle: true,
       backVisible: true,
       backId: 'capability-back',
-      onBack: (): void => { if (this.hasSearchButton && this.searchOpen) this.closeSearch(); else this.onExit(); },
-      searchId: this.hasSearchButton ? 'capability-open-search' : '',
-      searchOpen: this.searchOpen,
-      onSearch: (): void => { this.toggleSearch(); },
+      onBack: (): void => {
+        if (this.supportsSearch && (this.searchOpen || this.query.trim().length > 0)) this.closeSearch();
+        else this.onExit();
+      },
       secondaryActionLabel: this.category === 'skills' ? $r('app.string.cap_native_skill') : '',
       secondaryActionIcon: $r('sys.symbol.square_grid_2x2'),
       secondaryActionId: 'cap-native-open-skills',
@@ -343,7 +345,7 @@ export struct XopcCapabilitiesView {
   }
 
   private headerClearance(): number {
-    return XOPC_PAGE_HEADER_HEIGHT_VP + (this.category === 'skills' || (this.hasSearchButton && this.searchOpen) ? 54 : 0);
+    return XOPC_PAGE_HEADER_HEIGHT_VP;
   }
 
   build() {
@@ -368,21 +370,26 @@ export struct XopcCapabilitiesView {
         .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X })
       Column() {
         this.header()
-        if (this.category === 'skills' || (this.hasSearchButton && this.searchOpen)) {
-          Column() {
-            XopcPageSearchField({
-              searchId: 'capability-search',
-              text: this.query,
-              placeholder: this.category === 'skills' ? $r('app.string.capability_search_installed_skills')
-                : $r('app.string.capability_search', this.getLabel(this.title(this.category))),
-              autoFocus: this.hasSearchButton,
-              onChange: (value: string): void => { this.updateQuery(value); },
-              onSubmit: (): void => { this.getUIContext().getFocusController().clearFocus(); },
-            })
-          }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
-            .hitTestBehavior(HitTestMode.Default)
-        }
       }.width('100%').backgroundColor(Color.Transparent).hitTestBehavior(HitTestMode.None)
+      if (this.supportsSearch) {
+        Column() {
+          XopcPageBottomSearchBar({
+            searchLabel: this.category === 'skills' ? $r('app.string.capability_search_installed_skills')
+              : $r('app.string.capability_search', this.getLabel(this.title(this.category))),
+            expanded: this.searchOpen,
+            query: this.query,
+            openId: 'capability-open-search',
+            inputId: 'capability-search',
+            clearId: 'capability-search-clear',
+            closeId: 'capability-open-search-close',
+            onOpen: (): void => { this.searchOpen = true; },
+            onChange: (value: string): void => { this.updateQuery(value); },
+            onSubmit: (): void => { this.getUIContext().getFocusController().clearFocus(); },
+            onCollapse: (): void => { this.collapseSearch(); },
+            onClose: (): void => { this.closeSearch(); },
+          })
+        }.width('100%').position({ x: 0, y: '100%' }).markAnchor({ x: 0, y: '100%' }).hitTestBehavior(HitTestMode.None)
+      }
     }.width('100%').height('100%').backgroundColor(this.colors.surface)
       .bindSheet($$this.detailOpen, this.detailSheet, xopcSheetOptions('large', {
         height: capabilityDrawerHeight(this.detailExpanded),
@@ -440,6 +447,7 @@ export struct XopcCapabilitiesView {
         }, (group: string): string => group)
       }.width('100%').height('100%').scrollBar(BarState.Off)
         .contentStartOffset(this.headerClearance() + 4)
+        .contentEndOffset(XOPC_BOTTOM_SEARCH_CLEARANCE_VP)
     }.width('100%').layoutWeight(1).pullToRefresh(!this.loading).onRefreshing((): void => { void this.load(true); })
   }
 }
