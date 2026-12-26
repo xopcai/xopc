@@ -140,3 +140,88 @@ extension View {
         modifier(MobileShimmerModifier(active: active))
     }
 }
+
+/// Animatable vertical reveal layout that keeps its child anchored to the top edge while
+/// interpolating height in-place (`0 -> naturalHeight`) so disclosures unfold directly below
+/// their trigger without sliding in from an ancestor container's top edge.
+struct MobileVerticalRevealLayout: Layout {
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else {
+            return CGSize(width: proposal.width ?? 0, height: 0)
+        }
+        let natural = subview.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        let clamped = max(0, min(1, progress))
+        return CGSize(width: natural.width, height: natural.height * clamped)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        let natural = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        subview.place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: natural.height)
+        )
+    }
+}
+
+/// In-place top-anchored disclosure reveal aligned with HarmonyOS/Android motion tokens
+/// (`standardDuration` 220ms expand, `exitDuration` 180ms collapse, cubic-bezier `0.32, 0.72, 0, 1`).
+struct MobileDisclosureReveal<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let isExpanded: Bool
+    private let content: () -> Content
+
+    @State private var isMounted: Bool
+    @State private var revealProgress: CGFloat
+
+    init(isExpanded: Bool, @ViewBuilder content: @escaping () -> Content) {
+        self.isExpanded = isExpanded
+        self.content = content
+        _isMounted = State(initialValue: isExpanded)
+        _revealProgress = State(initialValue: isExpanded ? 1 : 0)
+    }
+
+    var body: some View {
+        MobileVerticalRevealLayout(progress: revealProgress) {
+            if isMounted {
+                content()
+                    .transition(.identity)
+            }
+        }
+        .opacity(revealProgress)
+        .clipped()
+        .allowsHitTesting(isExpanded)
+        .accessibilityHidden(!isExpanded)
+        .onChange(of: isExpanded) { _, expanded in
+            if expanded {
+                isMounted = true
+                if let animation = MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                    withAnimation(animation) {
+                        revealProgress = 1
+                    }
+                } else {
+                    revealProgress = 1
+                }
+            } else if let animation = MobileMotion.animation(MobileMotion.exitDuration, reduceMotion: reduceMotion) {
+                withAnimation(animation, completionCriteria: .logicallyComplete) {
+                    revealProgress = 0
+                } completion: {
+                    if !isExpanded {
+                        isMounted = false
+                    }
+                }
+            } else {
+                revealProgress = 0
+                isMounted = false
+            }
+        }
+    }
+}

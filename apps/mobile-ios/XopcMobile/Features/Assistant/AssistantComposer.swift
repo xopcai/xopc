@@ -10,7 +10,7 @@ struct ChatComposerContextDock<Chips: View, Composer: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsCollar {
+            MobileDisclosureReveal(isExpanded: showsCollar) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         chips()
@@ -253,11 +253,9 @@ struct AssistantComposer: View {
                 input: { inputArea },
                 trailing: { rootTrailingActions }
             )
-            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: replyTo)
-            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: attachments.isEmpty)
-            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: expanded)
-            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: hasPayload)
-            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: showsStopAction)
+            .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: expanded)
+            .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: replyTo)
+            .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: attachments.isEmpty)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 composerHeader
@@ -310,56 +308,55 @@ struct AssistantComposer: View {
     }
 
     private func replyPreviewBar(_ target: ComposerReplyDraft) -> some View {
-        HStack(spacing: 8) {
-            Capsule()
-                .fill(mobileTheme.action)
-                .frame(width: 3)
-                .padding(.vertical, 2)
-                .accessibilityHidden(true)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Capsule()
+                    .fill(mobileTheme.action)
+                    .frame(width: 3, height: 34)
+                    .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrowshape.turn.up.left.fill")
-                        .font(.caption2)
-                        .foregroundStyle(mobileTheme.action)
-                        .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(replyHeaderTitle(for: target))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(mobileTheme.action)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(mobileTheme.foreground)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(replyPreviewText(for: target))
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                Text(replyPreviewText(for: target))
-                    .font(.caption)
-                    .foregroundStyle(mobileTheme.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button {
-                MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
-                    replyTo = nil
+                Button {
+                    MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                        replyTo = nil
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(mobileTheme.panel, in: Circle())
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
                 }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(mobileTheme.secondary)
-                    .frame(width: 24, height: 24)
-                    .background(mobileTheme.panel, in: Circle())
-                    .frame(width: 32, height: 32)
-                    .contentShape(Circle())
+                .buttonStyle(.plain)
+                .accessibilityLabel(AppLocalization.string("取消引用", locale: locale))
+                .accessibilityIdentifier("assistant-reply-dismiss")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(AppLocalization.string("取消引用", locale: locale))
-            .accessibilityIdentifier("assistant-reply-dismiss")
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 14)
+            .padding(.trailing, 10)
+            .padding(.vertical, 9)
+
+            mobileTheme.border
+                .frame(height: 0.5)
+                .accessibilityHidden(true)
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .padding(.vertical, 7)
-        .background(mobileTheme.input, in: RoundedRectangle(cornerRadius: mobileTheme.corner(14), style: .continuous))
-        .padding(.horizontal, 8)
-        .padding(.top, 8)
-        .padding(.bottom, 2)
+        .frame(maxWidth: .infinity)
+        .background(mobileTheme.grouped)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("assistant-reply-bar")
     }
@@ -410,6 +407,8 @@ struct AssistantComposer: View {
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.78).combined(with: .opacity))
             }
         }
+        .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: hasPayload)
+        .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: showsStopAction)
     }
 
     private var voiceToggle: some View {
@@ -601,6 +600,86 @@ struct AssistantComposer: View {
     }
 }
 
+/// Single-pass adaptive layout for `ChatComposerShell` that keeps `leading`, `input`, and `trailing`
+/// as three stable subviews across collapsed (1-row) and expanded (2-row) states so focusing the
+/// composer never tears down or recreates controls mid-keyboard animation.
+struct ComposerShellLayout: Layout {
+    let expanded: Bool
+    var spacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        guard subviews.count == 3 else {
+            return subviews.first?.sizeThatFits(proposal) ?? .zero
+        }
+        let proposedWidth = proposal.width
+        let leadingSize = subviews[0].sizeThatFits(.unspecified)
+        let trailingSize = subviews[2].sizeThatFits(.unspecified)
+
+        if expanded {
+            let inputSize = subviews[1].sizeThatFits(ProposedViewSize(width: proposedWidth, height: nil))
+            let controlsHeight = max(leadingSize.height, trailingSize.height)
+            let width = proposedWidth ?? max(inputSize.width, leadingSize.width + spacing + trailingSize.width)
+            return CGSize(width: width, height: inputSize.height + spacing + controlsHeight)
+        }
+        let inputWidth = proposedWidth.map { max(0, $0 - leadingSize.width - trailingSize.width - spacing * 2) }
+        let inputSize = subviews[1].sizeThatFits(ProposedViewSize(width: inputWidth, height: nil))
+        let width = proposedWidth ?? (leadingSize.width + inputSize.width + trailingSize.width + spacing * 2)
+        return CGSize(width: width, height: max(leadingSize.height, inputSize.height, trailingSize.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        guard subviews.count == 3 else {
+            subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+            return
+        }
+        let leading = subviews[0]
+        let input = subviews[1]
+        let trailing = subviews[2]
+        let leadingSize = leading.sizeThatFits(.unspecified)
+        let trailingSize = trailing.sizeThatFits(.unspecified)
+
+        if expanded {
+            let inputSize = input.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            let controlsHeight = max(leadingSize.height, trailingSize.height)
+            let controlsMidY = bounds.minY + inputSize.height + spacing + controlsHeight / 2
+            input.place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: bounds.width, height: inputSize.height)
+            )
+            leading.place(
+                at: CGPoint(x: bounds.minX, y: controlsMidY),
+                anchor: .leading,
+                proposal: ProposedViewSize(leadingSize)
+            )
+            trailing.place(
+                at: CGPoint(x: bounds.maxX, y: controlsMidY),
+                anchor: .trailing,
+                proposal: ProposedViewSize(trailingSize)
+            )
+        } else {
+            let inputWidth = max(0, bounds.width - leadingSize.width - trailingSize.width - spacing * 2)
+            let inputSize = input.sizeThatFits(ProposedViewSize(width: inputWidth, height: nil))
+            let midY = bounds.midY
+            leading.place(
+                at: CGPoint(x: bounds.minX, y: midY),
+                anchor: .leading,
+                proposal: ProposedViewSize(leadingSize)
+            )
+            input.place(
+                at: CGPoint(x: bounds.minX + leadingSize.width + spacing, y: midY),
+                anchor: .leading,
+                proposal: ProposedViewSize(width: inputWidth, height: inputSize.height)
+            )
+            trailing.place(
+                at: CGPoint(x: bounds.maxX, y: midY),
+                anchor: .trailing,
+                proposal: ProposedViewSize(trailingSize)
+            )
+        }
+    }
+}
+
 /// Shared adaptive composer pill shell reused by main chat and side chat.
 struct ChatComposerShell<Header: View, Leading: View, Input: View, Trailing: View>: View {
     @Environment(\.mobileTheme) private var mobileTheme
@@ -613,27 +692,13 @@ struct ChatComposerShell<Header: View, Leading: View, Input: View, Trailing: Vie
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
-        let layout = expanded
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 4))
         VStack(alignment: .leading, spacing: 0) {
             header()
-            layout {
-                if !expanded {
-                    leading()
-                }
+            ComposerShellLayout(expanded: expanded, spacing: 4) {
+                HStack(spacing: 0) { leading() }
                 input()
                     .frame(minHeight: 40)
-                    .layoutPriority(1)
-                if expanded {
-                    HStack(spacing: 4) {
-                        leading()
-                        Spacer(minLength: 0)
-                        trailing()
-                    }
-                } else {
-                    trailing()
-                }
+                HStack(spacing: 0) { trailing() }
             }
             .foregroundStyle(mobileTheme.action)
             .padding(.horizontal, 8)
@@ -913,20 +978,25 @@ private struct ComposerCaretField: View {
         TextField(placeholder, text: $draft, selection: $selection, prompt: prompt, axis: .vertical)
             .focused($focused)
             .onChange(of: draft) {
-                if draft.isEmpty {
+                if !draft.contains("/"), caretOffset != nil {
                     caretOffset = nil
                 }
             }
             .onChange(of: selection) {
-                guard let selection, case let .selection(range) = selection.indices,
-                      range.isEmpty,
-                      range.upperBound <= draft.endIndex,
-                      range.upperBound.samePosition(in: draft.unicodeScalars) != nil
-                else {
-                    caretOffset = nil
-                    return
+                let nextOffset: Int?
+                if draft.contains("/"),
+                   let selection, case let .selection(range) = selection.indices,
+                   range.isEmpty,
+                   range.upperBound <= draft.endIndex,
+                   range.upperBound.samePosition(in: draft.unicodeScalars) != nil
+                {
+                    nextOffset = range.upperBound.utf16Offset(in: draft)
+                } else {
+                    nextOffset = nil
                 }
-                caretOffset = range.upperBound.utf16Offset(in: draft)
+                if caretOffset != nextOffset {
+                    caretOffset = nextOffset
+                }
             }
             .onChange(of: request, initial: true) {
                 guard let request else { return }

@@ -515,6 +515,7 @@ private extension SideChatSheetView {
                     }
                 }
             )
+            .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: expanded)
         }
         .padding(.horizontal, MobileDockLayout.horizontalPadding)
         .padding(.top, MobileDockLayout.topPadding)

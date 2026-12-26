@@ -413,7 +413,6 @@ extension AssistantView {
                             bottomDock(makeComposer())
                         }
                         .padding(.bottom, bottomComposerSpacing)
-                        .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: showCollar)
                     }
                 }
             }

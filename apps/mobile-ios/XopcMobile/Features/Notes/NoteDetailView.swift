@@ -169,9 +169,11 @@ struct NoteDetailView: View {
                 }
             }
         }
-        .background(mobileTheme.canvas)
+        .background(mobileTheme.canvas.ignoresSafeArea())
         .navigationTitle(isEditing && activeNoteID == nil ? LocalizedStringResource("新建笔记") : LocalizedStringResource("笔记"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileTransparentHeaderScrollEdge()
         .toolbar { toolbarContent }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
             recordingCapture.handleAudioInterruption(notification)

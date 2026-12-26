@@ -430,4 +430,42 @@ extension UIArchitectureGuardTests {
         #expect(composerAttachmentRange.lowerBound > composerHeaderRange.lowerBound,
                 "AssistantComposer must host ComposerAttachmentStrip inside composerHeader, not above the shell")
     }
+
+    @Test func liveExecutionDrawerRevealsInPlaceWithoutTopEdgeSlide() throws {
+        let activity = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/AssistantActivityView.swift"),
+            encoding: .utf8
+        )
+        #expect(activity.contains("MobileDisclosureReveal("),
+                "LiveExecutionStatusBar must expand LiveExecutionDetailDrawer via MobileDisclosureReveal")
+        #expect(!activity.contains(".move(edge: .top)"),
+                "LiveExecutionDetailDrawer must not use .move(edge: .top), which slides in from the enclosing container's top")
+    }
+
+    @Test func chatComposerFocusPathAvoidsTimelineRebuildAndControlTeardown() throws {
+        let composer = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/AssistantComposer.swift"),
+            encoding: .utf8
+        )
+        #expect(composer.contains("ComposerShellLayout("),
+                "ChatComposerShell must use ComposerShellLayout to keep leading/input/trailing identities stable across focus")
+        #expect(!composer.contains("AnyLayout(VStackLayout"),
+                "ChatComposerShell must not tear down and recreate controls via AnyLayout + conditional branches on focus")
+
+        let timeline = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/AssistantView+Timeline.swift"),
+            encoding: .utf8
+        )
+        #expect(timeline.contains("TimelineMessageBubbleHost"),
+                "Timeline must guard MessageBubble behind an Equatable host to skip unchanged rows on composer focus")
+        #expect(timeline.contains(".equatable()"),
+                "TimelineMessageBubbleHost must be wrapped with .equatable()")
+
+        let assistantView = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/AssistantView.swift"),
+            encoding: .utf8
+        )
+        #expect(!assistantView.contains("@State var timelineHeight"),
+                "timelineHeight must live in ChatReadingHistory instead of @State to avoid full timeline rebuilds on keyboard resize")
+    }
 }

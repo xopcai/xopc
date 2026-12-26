@@ -107,7 +107,6 @@ struct AssistantView<Dock: View>: View {
     @State var pendingHandoffAgentID: String?
     @State var handoffSubmitting = false
     @State var handoffError: String?
-    @State var timelineHeight: CGFloat = 0
     @State var chatTopInset: CGFloat = 0
     @State var assistantHeaderHeight: CGFloat = 0
     @State var ordinaryHeaderHeight: CGFloat = 0

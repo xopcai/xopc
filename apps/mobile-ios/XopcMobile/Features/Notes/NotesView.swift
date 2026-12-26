@@ -10,6 +10,7 @@ struct NotesView: View {
     var tabBarClearance: CGFloat = 0
     var dockSearchQuery: String?
     var onSearchOpenChange: ((Bool) -> Void)?
+    var onDetailPresentedChange: ((Bool) -> Void)?
 
     @State private var notes: [NoteSummary] = []
     @State private var search = ""
@@ -164,7 +165,13 @@ extension NotesView {
             .padding(.bottom, tabBarClearance)
         }
         .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
-        .onDisappear { onSearchOpenChange?(false) }
+        .onChange(of: pushedDestination) { _, destination in onDetailPresentedChange?(destination != nil) }
+        .onDisappear {
+            onSearchOpenChange?(false)
+            if pushedDestination == nil {
+                onDetailPresentedChange?(false)
+            }
+        }
         .mobilePageTitle(Text(onOpenSidebar == nil ? LocalizedStringResource("笔记") : selectedStatusTitle)) {
             if onOpenSidebar == nil {
                 Text("笔记").font(.system(.headline, weight: .medium)).accessibilityAddTraits(.isHeader)
