@@ -152,7 +152,7 @@ struct MobileVerticalRevealLayout: Layout {
         set { progress = newValue }
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         guard let subview = subviews.first else {
             return CGSize(width: proposal.width ?? 0, height: 0)
         }
@@ -161,7 +161,7 @@ struct MobileVerticalRevealLayout: Layout {
         return CGSize(width: natural.width, height: natural.height * clamped)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         guard let subview = subviews.first else { return }
         let natural = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
         subview.place(

@@ -1399,7 +1399,7 @@ export class GuardedPageController {
     await this.evaluateInteractionPolicy(meta, label, ripple);
   }
 
-  private async guardElementHandleInteraction(el: ElementHandle<Element>, label: string, ripple: boolean): Promise<void> {
+  private async guardElementHandleInteraction(el: ElementHandle, label: string, ripple: boolean): Promise<void> {
     const meta = await el.evaluate((node: unknown) => {
       const htmlEl = node as {
         innerText?: string;
@@ -1421,7 +1421,7 @@ export class GuardedPageController {
     await this.evaluateInteractionPolicy(meta, label, ripple);
   }
 
-  private async emitOverlayForElementHandle(el: ElementHandle<Element>, label: string, ripple: boolean): Promise<void> {
+  private async emitOverlayForElementHandle(el: ElementHandle, label: string, ripple: boolean): Promise<void> {
     if (!this.options.liveHandle.hasActiveOverlayConsumer()) {
       this.options.liveHandle.emitOverlay({ phase: 'acting', label, targetRect: null, ripple });
       return;

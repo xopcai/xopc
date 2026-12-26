@@ -565,7 +565,7 @@ export async function captureSomScreenshot(
 export async function resolveElementRefHandle(
   page: Page,
   rawRefId: string,
-): Promise<ElementHandle<Element>> {
+): Promise<ElementHandle> {
   const refId = normalizeElementRefId(rawRefId);
   const jsHandle = await page.evaluateHandle(
     ({ symbolKey, id }: { symbolKey: string; id: string }) => {
@@ -578,7 +578,7 @@ export async function resolveElementRefHandle(
     { symbolKey: XOPC_PAGE_REFS_SYMBOL_KEY, id: refId },
   );
 
-  const element = jsHandle.asElement() as ElementHandle<Element> | null;
+  const element = jsHandle.asElement() as ElementHandle | null;
   if (!element) {
     await jsHandle.dispose().catch(() => {});
     throw new Error(`Element ref "${refId}" is stale or no longer attached to the DOM. Call await page.observe() to refresh refs.`);

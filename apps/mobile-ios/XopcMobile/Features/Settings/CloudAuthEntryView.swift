@@ -182,7 +182,9 @@ private extension CloudAuthEntryView {
                     .foregroundStyle(mobileTheme.foreground)
                     .accessibilityIdentifier("cloud-auth-email-field")
                     .onChange(of: email) { _, _ in
-                        if errorMessage != nil { errorMessage = nil }
+                        if errorMessage != nil {
+                            errorMessage = nil
+                        }
                     }
 
                 if codeSent {
@@ -197,7 +199,9 @@ private extension CloudAuthEntryView {
                         .foregroundStyle(mobileTheme.foreground)
                         .accessibilityIdentifier("cloud-auth-otp-field")
                         .onChange(of: otpCode) { _, _ in
-                            if errorMessage != nil { errorMessage = nil }
+                            if errorMessage != nil {
+                                errorMessage = nil
+                            }
                         }
 
                     Button {

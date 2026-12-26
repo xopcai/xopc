@@ -222,7 +222,7 @@ struct UserUnderstandingView: View {
                             }
                             Button {
                                 self.toastText = nil
-                                self.toastRevertId = nil
+                                toastRevertId = nil
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.caption.weight(.semibold))
@@ -278,11 +278,11 @@ private extension UserUnderstandingView {
         }
         let client = GatewayClient(configuration: configuration)
         async let revResult: Result<[MemoryRevision], Error> = {
-            do { return .success(try await client.fetchMemoryRevisions(limit: 40)) }
+            do { return try await .success(client.fetchMemoryRevisions(limit: 40)) }
             catch { return .failure(error) }
         }()
         async let settingsResult: Result<MobileUserSettings, Error> = {
-            do { return .success(try await client.fetchMemorySettings()) }
+            do { return try await .success(client.fetchMemorySettings()) }
             catch { return .failure(error) }
         }()
 
@@ -296,7 +296,9 @@ private extension UserUnderstandingView {
         } catch is CancellationError {
             return
         } catch {
-            if !silent { loadError = true }
+            if !silent {
+                loadError = true
+            }
         }
 
         await applySecondaryRefresh(revisions: revResult, settings: settingsResult)
@@ -312,7 +314,9 @@ private extension UserUnderstandingView {
             revisionsLoaded = true
             revisionsError = false
         case let .failure(error):
-            if !(error is CancellationError) { revisionsError = true }
+            if !(error is CancellationError) {
+                revisionsError = true
+            }
         }
 
         switch settingsResult {
@@ -320,7 +324,9 @@ private extension UserUnderstandingView {
             settings = fetchedSettings
             settingsError = false
         case let .failure(error):
-            if !(error is CancellationError) { settingsError = true }
+            if !(error is CancellationError) {
+                settingsError = true
+            }
         }
     }
 
@@ -383,7 +389,9 @@ private extension UserUnderstandingView {
         do {
             let res = try await GatewayClient(configuration: configuration)
                 .patchMemoryDoc(docId: docId, patch: MemoryPatchRequest(action: "remove", entryKey: entry.entryKey))
-            if docId == "profile" { profileDoc = res.doc }
+            if docId == "profile" {
+                profileDoc = res.doc
+            }
             toastText = "已遗忘该条记忆"
             toastRevertId = res.receipt.revisionId
             await refreshAll(silent: true)
@@ -398,7 +406,9 @@ private extension UserUnderstandingView {
         do {
             let res = try await GatewayClient(configuration: configuration)
                 .patchMemoryDoc(docId: docId, patch: MemoryPatchRequest(action: "toggle_pin", entryKey: entry.entryKey))
-            if docId == "profile" { profileDoc = res.doc }
+            if docId == "profile" {
+                profileDoc = res.doc
+            }
             await refreshAll(silent: true)
         } catch is CancellationError {
         } catch {
@@ -411,7 +421,9 @@ private extension UserUnderstandingView {
         do {
             let res = try await GatewayClient(configuration: configuration)
                 .patchMemoryDoc(docId: docId, patch: MemoryPatchRequest(action: "toggle_check", entryKey: entry.entryKey))
-            if docId == "profile" { profileDoc = res.doc }
+            if docId == "profile" {
+                profileDoc = res.doc
+            }
         } catch is CancellationError {
         } catch {
             toastText = "操作失败，请重试"
@@ -488,7 +500,9 @@ private extension UserUnderstandingView {
                 Text("搜索失败，请稍后重试").foregroundStyle(.secondary)
                 Button("重试") {
                     let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmedQuery.isEmpty { Task { await performSearch(trimmedQuery) } }
+                    if !trimmedQuery.isEmpty {
+                        Task { await performSearch(trimmedQuery) }
+                    }
                 }
             } else if searchHits.isEmpty {
                 Text("未找到相关记忆").foregroundStyle(.secondary)
@@ -1351,7 +1365,9 @@ private func actorDisplayName(_ actor: String) -> String {
 struct MemoryDocSheetTarget: Identifiable {
     let docId: String
     let title: String
-    var id: String { docId }
+    var id: String {
+        docId
+    }
 }
 
 struct MemoryReceiptPillsView: View {
@@ -1480,7 +1496,7 @@ struct MemoryReferencesSheet: View {
         let isMarked = markedIds.contains(item.id)
         let isBusy = busyId == item.id
         return VStack(alignment: .leading, spacing: 6) {
-            let header = [item.docTitle ?? item.sourceLabel, item.sectionTitle].compactMap { $0 }.joined(separator: " · ")
+            let header = [item.docTitle ?? item.sourceLabel, item.sectionTitle].compactMap(\.self).joined(separator: " · ")
             Text(header).font(.caption.weight(.medium)).foregroundStyle(.secondary)
             Text(item.content).font(.subheadline)
             HStack(spacing: 14) {
