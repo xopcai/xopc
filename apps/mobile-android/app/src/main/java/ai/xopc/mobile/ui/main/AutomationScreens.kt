@@ -62,8 +62,18 @@ import java.util.UUID
 internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
   onRefresh: () -> Unit, onOpen: (String) -> Unit, searchOpen: Boolean, filter: String = "all", onFilter: (String) -> Unit = {},
   onEdit: (String) -> Unit = {}, onToggle: (String, String) -> Unit = { _, _ -> },
-  onDelete: (String, String) -> Unit = { _, _ -> }, onSchedule: (String) -> Unit = {}) {
-  var search by rememberSaveable(gatewayId, searchOpen) { mutableStateOf("") }
+  onDelete: (String, String) -> Unit = { _, _ -> },
+  onSearchOpenChange: (Boolean) -> Unit = {},
+  searchResetRevision: Int = 0,
+  onSearchActiveChange: (Boolean) -> Unit = {},
+  onSchedule: (String) -> Unit = {}) {
+  var search by rememberSaveable(gatewayId) { mutableStateOf("") }
+  LaunchedEffect(searchResetRevision) {
+    if (searchResetRevision > 0) search = ""
+  }
+  LaunchedEffect(search) {
+    onSearchActiveChange(search.isNotBlank())
+  }
   val query = search.trim()
   var ideasOpen by rememberSaveable(gatewayId) { mutableStateOf(false) }
   val filterOptions = listOf(
@@ -102,21 +112,13 @@ internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
     }
   }
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
-  Column(modifier = Modifier.fillMaxSize().padding(top = headerTopPadding),
-    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    androidx.compose.animation.AnimatedVisibility(
-      visible = searchOpen,
-      enter = xopcExpandPanelEnter(motionAllowed, Alignment.Top),
-      exit = xopcExpandPanelExit(motionAllowed, Alignment.Top),
-    ) {
-      XopcPageSearchField(
-        query = search,
-        onQueryChange = { search = it },
-        placeholder = stringResource(R.string.automation_search),
-        tag = "automation-search",
-        autoFocus = true,
-      )
-    }
+  Box(modifier = Modifier.fillMaxSize()) {
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = headerTopPadding),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
     SegmentedTabs(
       filterOptions, filter, ::selectFilter, minimumSegmentWidth = 56.dp, swipeToSelect = true, pager = pager,
     )
@@ -138,7 +140,7 @@ internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
       val accessibility = if (pageIndex == pager.settledPage) Modifier
         else Modifier.clearAndSetSemantics { hideFromAccessibility() }
       LazyColumn(modifier = accessibility.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(bottom = 12.dp)) {
+        contentPadding = PaddingValues(bottom = BOTTOM_SEARCH_CLEARANCE)) {
         if (state.listLoading && state.items.isEmpty()) item {
           XopcListSkeleton(modifier = Modifier.testTag("automation-list-loading"), rows = 4)
         }
@@ -175,6 +177,27 @@ internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
         }
       }
     }
+  }
+  PageBottomSearchBar(
+    label = stringResource(R.string.automation_search),
+    expanded = searchOpen,
+    query = search,
+    onOpen = { onSearchOpenChange(true) },
+    onChange = { search = it },
+    onCollapse = {
+      if (search.isBlank()) search = ""
+      onSearchOpenChange(false)
+    },
+    onClose = {
+      search = ""
+      onSearchOpenChange(false)
+    },
+    openTag = "automation-open-search",
+    inputTag = "automation-search",
+    clearTag = "automation-search-clear",
+    closeTag = "automation-open-search-close",
+    modifier = Modifier.align(Alignment.BottomCenter),
+  )
   }
 }
 

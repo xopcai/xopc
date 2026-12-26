@@ -133,9 +133,12 @@ internal fun MobileMoreScreen(
   val preferences = remember(context) { context.getSharedPreferences("more-layout", android.content.Context.MODE_PRIVATE) }
   var savedOrder by remember(preferences) { mutableStateOf(readMoreOrder(preferences.getString("card-order", null))) }
   var draftOrder by remember { mutableStateOf<List<MoreEntry>?>(null) }
+  var localQuery by remember { mutableStateOf("") }
+  var localSearchOpen by remember { mutableStateOf(false) }
   val editing = draftOrder != null
   val order = draftOrder ?: savedOrder
-  val keyword = dockSearchQuery.trim()
+  val activeQuery = if (asDestination) localQuery else dockSearchQuery
+  val keyword = activeQuery.trim()
   val matchingEntries = order.filter { stringResource(it.label).contains(keyword, ignoreCase = true) }
   val functionEntries = matchingEntries.filter { !it.profile }
   val profileEntries = matchingEntries.filter { it.profile }
@@ -177,7 +180,13 @@ internal fun MobileMoreScreen(
     cancelEditing()
   }
 
-  BackHandler(enabled = editing, onBack = ::cancelEditing)
+  BackHandler(enabled = editing || (asDestination && (localSearchOpen || localQuery.isNotBlank()))) {
+    if (editing) cancelEditing()
+    else {
+      localSearchOpen = false
+      localQuery = ""
+    }
+  }
   val renderCard: @Composable (MoreEntry, Modifier) -> Unit = { entry, itemModifier ->
     val (icon, route) = when (entry) {
       MoreEntry.Workshop -> R.drawable.more_workshop to MobileRoute.SpacesHub
@@ -280,14 +289,24 @@ internal fun MobileMoreScreen(
     }
   }
 
-  Column(
+  Box(
     Modifier.fillMaxSize().padding(insets).background(scheme.background)
       .then(if (editing) Modifier else sidebarGesture),
+  ) {
+  Column(
+    Modifier.fillMaxSize(),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     XopcPageHeader(
       backTag = "more-back",
-      onBack = onSidebar,
+      onBack = {
+        if (asDestination && (localSearchOpen || localQuery.isNotBlank())) {
+          localSearchOpen = false
+          localQuery = ""
+        } else {
+          onSidebar()
+        }
+      },
       title = stringResource(if (editing) R.string.more_reorder else R.string.tab_more),
       leadingContent = when {
         editing -> { { MoreHeaderButton(R.drawable.action_close, R.string.progress_cancel, "more-reorder-cancel", ::cancelEditing) } }
@@ -307,7 +326,12 @@ internal fun MobileMoreScreen(
     LazyVerticalGrid(
       columns = GridCells.Fixed(2),
       modifier = Modifier.widthIn(max = 592.dp).fillMaxWidth().weight(1f).testTag("more-list"),
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomInset + 16.dp),
+      contentPadding = PaddingValues(
+        start = 16.dp,
+        end = 16.dp,
+        top = 12.dp,
+        bottom = if (asDestination && !editing) BOTTOM_SEARCH_CLEARANCE else bottomInset + 16.dp,
+      ),
       verticalArrangement = Arrangement.spacedBy(12.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -332,6 +356,29 @@ internal fun MobileMoreScreen(
           style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
       }
     }
+  }
+  if (asDestination && !editing) {
+    PageBottomSearchBar(
+      label = stringResource(R.string.dock_search_hint),
+      expanded = localSearchOpen,
+      query = localQuery,
+      onOpen = { localSearchOpen = true },
+      onChange = { localQuery = it },
+      onCollapse = {
+        if (localQuery.isBlank()) localQuery = ""
+        localSearchOpen = false
+      },
+      onClose = {
+        localQuery = ""
+        localSearchOpen = false
+      },
+      openTag = "more-open-search",
+      inputTag = "more-search",
+      clearTag = "more-search-clear",
+      closeTag = "more-open-search-close",
+      modifier = Modifier.align(Alignment.BottomCenter),
+    )
+  }
   }
 }
 

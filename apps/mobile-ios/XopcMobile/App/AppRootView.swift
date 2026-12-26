@@ -2602,6 +2602,17 @@ private struct DockSearchInput: View {
                         query = String(value.prefix(160))
                     }
                 }
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(theme.tertiary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
+            }
         }
         .task {
             await Task.yield()

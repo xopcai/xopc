@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.PersistableBundle
 import android.provider.MediaStore
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -211,18 +212,17 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
   var loading by remember(deviceScope, category) { mutableStateOf(false) }
   var failed by remember(deviceScope, category) { mutableStateOf(false) }
   var query by remember(deviceScope, category) { mutableStateOf("") }
+  var searchOpen by remember(deviceScope, category) { mutableStateOf(false) }
   var loadJob by remember(deviceScope, category) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
   val listState = remember(deviceScope, category) { LazyListState() }
   var detail by remember(deviceScope, category) { mutableStateOf<CapabilityItem?>(null) }
   val keyboard = LocalSoftwareKeyboardController.current
   val focus = LocalFocusManager.current
-  val searchFocus = remember { FocusRequester() }
   val colors = MaterialTheme.colorScheme
   val origin = catalog?.origin
   val skills = category == CapabilityCategory.Skills
   val agents = category == CapabilityCategory.Agents
   val connections = category == CapabilityCategory.Connections
-  val plugins = category == CapabilityCategory.Plugins
   val skillMarketTitle = stringResource(R.string.capability_skill_market)
   val contactsToolPrompt = stringResource(R.string.device_tool_contacts_prompt)
   val calendarToolPrompt = stringResource(R.string.device_tool_calendar_prompt)
@@ -257,6 +257,24 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
     listState.requestScrollToItem(0)
   }
 
+  fun collapseSearch() {
+    focus.clearFocus()
+    keyboard?.hide()
+    if (query.isBlank()) query = ""
+    searchOpen = false
+  }
+
+  fun closeSearch() {
+    focus.clearFocus()
+    keyboard?.hide()
+    updateQuery("")
+    searchOpen = false
+  }
+
+  BackHandler(enabled = category != CapabilityCategory.Devices && (searchOpen || query.isNotBlank())) {
+    closeSearch()
+  }
+
   LaunchedEffect(deviceScope, category) {
     load()
   }
@@ -264,63 +282,50 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
   XopcFloatingHeaderScaffold(
     modifier = Modifier.fillMaxSize().background(colors.background).padding(insets).imePadding(),
     header = {
-      Column(Modifier.fillMaxWidth()) {
-        XopcPageHeader(
-          backTag = "capability-back",
-          onBack = onExit,
-          title = stringResource(category.title),
-        ) {
-          if (skills) {
-            XopcHeaderIconButton(onClick = {
-              focus.clearFocus()
-              keyboard?.hide()
-              detail = CapabilityItem("marketplace:search", skillMarketTitle, group = "available")
-            }, accent = true, modifier = Modifier.testTag("capability-add-skills")) {
-              ActionIcon(R.drawable.action_capabilities, color = colors.primary, contentDescription = skillMarketTitle)
-            }
-          } else if (plugins) {
-            XopcHeaderIconButton(onClick = {
-              runCatching { searchFocus.requestFocus() }
-              keyboard?.show()
-            }, accent = true, modifier = Modifier.testTag("capability-add-plugins")) {
-              ActionIcon(R.drawable.action_search, color = colors.primary, contentDescription = stringResource(R.string.capability_search_plugins))
-            }
-          }
-          if (skills || agents || connections) {
-            val label = stringResource(when {
-              agents -> R.string.capability_create_agent
-              skills -> R.string.capability_create_skill
-              else -> R.string.capability_add_mcp
-            })
-            val prompt = stringResource(if (agents) R.string.capability_agent_setup_prompt else R.string.capability_skill_setup_prompt)
-            XopcHeaderIconButton(onClick = {
-              focus.clearFocus()
-              keyboard?.hide()
-              if (connections) detail = CapabilityItem("mcp:setup", label, group = "available")
-              else onSetupChat(prompt, agents)
-            }, accent = true, modifier = Modifier.testTag(if (connections) "capability-add-mcp" else "capability-chat-setup-${category.key}")) {
-              ActionIcon(R.drawable.action_add, color = colors.primary, contentDescription = label)
-            }
+      XopcPageHeader(
+        backTag = "capability-back",
+        onBack = {
+          if (category != CapabilityCategory.Devices && (searchOpen || query.isNotBlank())) closeSearch()
+          else onExit()
+        },
+        title = stringResource(category.title),
+      ) {
+        if (skills) {
+          XopcHeaderIconButton(onClick = {
+            focus.clearFocus()
+            keyboard?.hide()
+            detail = CapabilityItem("marketplace:search", skillMarketTitle, group = "available")
+          }, accent = true, modifier = Modifier.testTag("capability-add-skills")) {
+            ActionIcon(R.drawable.action_capabilities, color = colors.primary, contentDescription = skillMarketTitle)
           }
         }
-        if (category != CapabilityCategory.Devices) {
-          XopcPageSearchField(
-            query = query,
-            onQueryChange = { updateQuery(it) },
-            placeholder = if (skills) stringResource(R.string.capability_search_installed_skills)
-              else stringResource(R.string.capability_search, stringResource(category.title)),
-            tag = "capability-search",
-            autoFocus = false,
-            focusRequester = searchFocus,
-            modifier = Modifier.padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, bottom = 8.dp),
-          )
+        if (skills || agents || connections) {
+          val label = stringResource(when {
+            agents -> R.string.capability_create_agent
+            skills -> R.string.capability_create_skill
+            else -> R.string.capability_add_mcp
+          })
+          val prompt = stringResource(if (agents) R.string.capability_agent_setup_prompt else R.string.capability_skill_setup_prompt)
+          XopcHeaderIconButton(onClick = {
+            focus.clearFocus()
+            keyboard?.hide()
+            if (connections) detail = CapabilityItem("mcp:setup", label, group = "available")
+            else onSetupChat(prompt, agents)
+          }, accent = true, modifier = Modifier.testTag(if (connections) "capability-add-mcp" else "capability-chat-setup-${category.key}")) {
+            ActionIcon(R.drawable.action_add, color = colors.primary, contentDescription = label)
+          }
         }
       }
     },
   ) { headerTopPadding ->
-    Box(Modifier.fillMaxSize().padding(horizontal = XopcDesignTokens.PagePaddingX)) {
+    Box(Modifier.fillMaxSize()) {
       if (category == CapabilityCategory.Devices) {
-        Box(Modifier.fillMaxSize().padding(top = headerTopPadding).testTag("capability-catalog-${category.key}")) {
+        Box(
+          Modifier
+            .fillMaxSize()
+            .padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = headerTopPadding)
+            .testTag("capability-catalog-${category.key}"),
+        ) {
           androidx.compose.runtime.key(deviceScope) {
             DeviceConnectionsScreen(onLoadDevices, onUseComputer, onShareDeviceFile, { tool ->
               val prompt = when (tool) {
@@ -341,9 +346,17 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
           onRefresh = { load(refresh = true) },
           modifier = Modifier.fillMaxSize(),
         ) {
-          LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("capability-catalog-${category.key}"),
-            contentPadding = PaddingValues(top = headerTopPadding + 4.dp, bottom = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize().testTag("capability-catalog-${category.key}"),
+            contentPadding = PaddingValues(
+              start = XopcDesignTokens.PagePaddingX,
+              end = XopcDesignTokens.PagePaddingX,
+              top = headerTopPadding + 4.dp,
+              bottom = BOTTOM_SEARCH_CLEARANCE,
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
             if (pending && catalog == null) item { CapabilityListSkeleton() }
             if (failed || catalog?.incomplete == true) item {
               XopcInlineBanner(
@@ -401,6 +414,21 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
             }
           }
         }
+        PageBottomSearchBar(
+          label = if (skills) stringResource(R.string.capability_search_installed_skills)
+            else stringResource(R.string.capability_search, stringResource(category.title)),
+          expanded = searchOpen,
+          query = query,
+          onOpen = { searchOpen = true },
+          onChange = ::updateQuery,
+          onCollapse = ::collapseSearch,
+          onClose = ::closeSearch,
+          openTag = "capability-open-search",
+          inputTag = "capability-search",
+          clearTag = "capability-search-clear",
+          closeTag = "capability-search-close",
+          modifier = Modifier.align(Alignment.BottomCenter),
+        )
       }
     }
   }

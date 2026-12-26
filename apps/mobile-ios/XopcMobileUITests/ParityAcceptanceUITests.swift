@@ -3512,8 +3512,9 @@ final class MobileLayoutParityUITests: XCTestCase {
         tab("capabilities")
         let plugin = app.buttons["capability-row-meeting-plugin"]
         XCTAssertTrue(plugin.waitForExistence(timeout: 5))
+        app.buttons["capability-open-search"].tap()
         let search = app.textFields["capability-search"]
-        search.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
         search.typeText("Meeting")
         app.scrollViews["capability-catalog-plugins"].swipeUp()
         XCTAssertFalse(plugin.isHittable, "The long filtered list should scroll past its first row")
@@ -3665,13 +3666,14 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(plugin.waitForExistence(timeout: 5))
         XCTAssertTrue(header.exists)
         XCTAssertEqual(app.buttons.matching(identifier: "capability-refresh").count, 0)
-        XCTAssertGreaterThan(app.buttons["capability-add-plugins"].frame.midX, app.frame.midX)
+        XCTAssertTrue(app.buttons["capability-open-search"].exists)
         capture("capability-plugins")
         plugin.tap()
         XCTAssertTrue(app.buttons["capability-panel-start"].waitForExistence(timeout: 5))
         close.tap()
+        app.buttons["capability-open-search"].tap()
         let search = app.textFields["capability-search"]
-        search.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
         search.typeText("Meeting")
         XCTAssertTrue(plugin.exists)
         XCTAssertFalse(app.buttons["capability-row-meeting-skill"].exists)

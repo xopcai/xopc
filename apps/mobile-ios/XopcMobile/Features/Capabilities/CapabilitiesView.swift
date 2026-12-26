@@ -151,13 +151,13 @@ struct CapabilitiesView: View {
     @Environment(\.locale) private var locale
     private let category: CapabilityCategory
     @State private var query = ""
+    @State private var searchOpen = false
     @State private var scrollPosition: String?
     @State private var page: CapabilityCatalogPage?
     @State private var failed = false
     @State private var request: Task<Void, Never>?
     @State private var detail: CapabilityCatalogItem?
     @State private var pendingChatPrompt: String?
-    @FocusState private var searchFocused: Bool
 
     init(
         configuration: GatewayConfiguration,
@@ -194,10 +194,22 @@ struct CapabilitiesView: View {
             }
         }
         .background(mobileTheme.canvas)
-        .safeAreaInset(edge: .top, spacing: 0) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if category != .devices {
-                searchField
+                PageBottomSearchBar(
+                    verbatim: searchPlaceholder,
+                    expanded: $searchOpen,
+                    query: $query,
+                    openID: "capability-open-search",
+                    inputID: "capability-search",
+                    clearID: "capability-search-clear",
+                    closeID: "capability-search-close"
+                )
             }
+        }
+        .mobileSearchBack(category != .devices && (searchOpen || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) {
+            searchOpen = false
+            query = ""
         }
         .mobilePageTitle(Text(category.title))
         .toolbar {
@@ -206,9 +218,6 @@ struct CapabilitiesView: View {
                     if category == .skills {
                         MobileHeaderIconButton("capability_skill_market", systemImage: "square.grid.2x2", tone: .accent) { openSkillMarket() }
                             .accessibilityIdentifier("capability-add-skills")
-                    } else if category == .plugins {
-                        MobileHeaderIconButton("capability_search_plugins", systemImage: "magnifyingglass", tone: .accent) { searchFocused = true }
-                            .accessibilityIdentifier("capability-add-plugins")
                     }
                     if category == .skills || category == .agents || category == .connections {
                         MobileHeaderIconButton(setupLabel, systemImage: "plus", tone: .accent) { startSetup() }
@@ -250,13 +259,13 @@ struct CapabilitiesView: View {
     }
 
     private func openSkillMarket() {
-        searchFocused = false
+        searchOpen = false
         detail = CapabilityCatalogItem(id: "marketplace:search", name: AppLocalization.string("capability_skill_market", locale: locale),
                                        description: nil, group: "available", avatar: nil)
     }
 
     private func startSetup() {
-        searchFocused = false
+        searchOpen = false
         if category == .connections {
             detail = CapabilityCatalogItem(id: "mcp:setup", name: AppLocalization.string("capability_add_mcp", locale: locale),
                                            description: nil, group: "available", avatar: nil)
@@ -267,8 +276,11 @@ struct CapabilitiesView: View {
                     category == .agents ? (locale.identifier.hasPrefix("zh") ? "zh-CN" : "en") : nil)
     }
 
-    private var queryBinding: Binding<String> {
-        Binding(get: { query }, set: { query = String($0.prefix(160)) })
+    private var searchPlaceholder: String {
+        let localizedCategory = AppLocalization.string("capability_\(category.id)", locale: locale)
+        return category == .skills
+            ? AppLocalization.string("capability_search_installed_skills", locale: locale)
+            : String(format: AppLocalization.string("capability_search", locale: locale), localizedCategory)
     }
 
     private var catalogPage: some View {
@@ -361,48 +373,15 @@ struct CapabilitiesView: View {
         }
     }
 
-    private var searchField: some View {
-        let localizedCategory = AppLocalization.string("capability_\(category.id)", locale: locale)
-        let placeholder = category == .skills
-            ? AppLocalization.string("capability_search_installed_skills", locale: locale)
-            : String(format: AppLocalization.string("capability_search", locale: locale), localizedCategory)
-        return HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField(placeholder, text: queryBinding)
-                .focused($searchFocused)
-                .submitLabel(.search)
-                .onSubmit { searchFocused = false }
-                .accessibilityIdentifier("capability-search")
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Label("capability_clear", systemImage: "xmark.circle.fill")
-                        .labelStyle(.iconOnly)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.circle)
-                        .hoverEffect(.highlight)
-                }
-                .buttonStyle(MobilePressStyle(radius: 22))
-                .accessibilityIdentifier("capability-search-clear")
-            }
-        }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 50)
-        .background(mobileTheme.input, in: .capsule)
-        .padding(.horizontal, 18)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
-        .background(mobileTheme.canvas)
-    }
-
     private func openDetails(_ item: CapabilityCatalogItem) {
-        searchFocused = false
+        searchOpen = false
         detail = item
     }
 
     private func catalogRow(_ item: CapabilityCatalogItem) -> some View {
         HStack(spacing: 0) {
             Button {
-                searchFocused = false
+                searchOpen = false
                 if category == .agents {
                     onOpenAgent(item.id, assistant?.agentId == item.id)
                 } else {

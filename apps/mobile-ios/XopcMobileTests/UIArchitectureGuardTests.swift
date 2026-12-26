@@ -147,13 +147,13 @@ struct UIArchitectureGuardTests {
         #expect(offenders.isEmpty, "Use \"ellipsis.circle\" instead of bare \"ellipsis\" in: \(offenders)")
     }
 
-    @Test func capabilitiesPlacesSearchAtTopWithDistinctSkillMarketIcon() throws {
+    @Test func capabilitiesPlacesSearchAtBottomWithDistinctSkillMarketIcon() throws {
         let url = Self.iosSourceRoot.appendingPathComponent("Features/Capabilities/CapabilitiesView.swift")
         let source = try String(contentsOf: url, encoding: .utf8)
-        let topSearchPattern = try Regex(#"\.safeAreaInset\(edge:\s*\.top,\s*spacing:\s*0\)\s*\{[\s\S]{0,120}searchField"#)
-        let bottomSearchPattern = try Regex(#"\.safeAreaInset\(edge:\s*\.bottom,\s*spacing:\s*0\)\s*\{[\s\S]{0,120}searchField"#)
-        #expect(source.contains(topSearchPattern), "CapabilitiesView search must be anchored at top")
-        #expect(!source.contains(bottomSearchPattern), "CapabilitiesView must not pin search at bottom")
+        let topSearchPattern = try Regex(#"\.safeAreaInset\(edge:\s*\.top,\s*spacing:\s*0\)\s*\{[\s\S]{0,120}(?:searchField|PageBottomSearchBar)"#)
+        let bottomSearchPattern = try Regex(#"\.safeAreaInset\(edge:\s*\.bottom,\s*spacing:\s*0\)\s*\{[\s\S]{0,160}PageBottomSearchBar"#)
+        #expect(!source.contains(topSearchPattern), "CapabilitiesView must not pin search at top")
+        #expect(source.contains(bottomSearchPattern), "CapabilitiesView search must be anchored at bottom via PageBottomSearchBar")
         #expect(!source.contains("MobilePageTitleMenu("), "CapabilitiesView must use a static header title without category menu switching")
         #expect(!source.contains(".tabViewStyle(.page"), "CapabilitiesView must not use horizontal swipe paging across categories")
         #expect(source.contains("systemImage: \"square.grid.2x2\""), "CapabilitiesView skill market must use grid icon")
@@ -319,8 +319,6 @@ extension UIArchitectureGuardTests {
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Progress/ProgressView.swift"),
             encoding: .utf8
         )
-        #expect(progress.contains("accessibilityID: \"tasks-open-search\""), "TasksView must collapse search into top-right PageSearchButton")
-        #expect(!progress.contains("accessibilityID: \"tasks-search\", autoFocus: false"), "TasksView must not keep search field permanently expanded")
         #expect(progress.contains("accessibilityIdentifier(\"tasks-pager\")"), "TasksView must support horizontal swipe tab switching")
         #expect(progress.contains("accessibilityIdentifier(\"projects-pager\")"), "ProjectsView must support horizontal swipe tab switching")
 
@@ -335,6 +333,22 @@ extension UIArchitectureGuardTests {
             encoding: .utf8
         )
         #expect(schedule.contains("accessibilityIdentifier(\"chat-schedule-pager\")"), "ChatScheduleSheetView must support horizontal swipe tab switching")
+    }
+
+    @Test func subPagesAdoptPageBottomSearchBar() throws {
+        for rel in [
+            "Features/Profile/FilesView.swift",
+            "Features/Capabilities/CapabilitiesView.swift",
+            "Features/Profile/SpaceLibraryView.swift",
+            "Features/Progress/ProgressView.swift",
+            "Features/Progress/AutomationsView.swift",
+            "Features/Profile/ProfileView.swift"
+        ] {
+            let text = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent(rel), encoding: .utf8)
+            #expect(text.contains("PageBottomSearchBar("), "\(rel) must adopt bottom PageBottomSearchBar")
+            #expect(!text.contains("PageSearchField("), "\(rel) must not render top PageSearchField")
+            #expect(!text.contains("PageSearchButton("), "\(rel) must not render top PageSearchButton")
+        }
     }
 
     @Test func notesAndConversationsAdoptBottomActionSearchBar() throws {
