@@ -71,3 +71,49 @@ export {
   type VirtualSkillDocument,
   type VirtualSkillsPayload,
 } from '../agent/skills/skill-store.js';
+
+export {
+  createBrainRunner,
+  createBrainTranscriptRuntime,
+  DisklessWorkspaceContextSource,
+  hydrateInMemorySessionManager,
+  InMemoryBrainStorageProvider,
+  type BrainActiveClarification,
+  type BrainAgentConfigStore,
+  type BrainAgentRuntimeConfig,
+  type BrainAutomationFireClaim,
+  type BrainAutomationStore,
+  type BrainInteractionPolicy,
+  type BrainMemoryItem,
+  type BrainMemoryStore,
+  type BrainResumeInput,
+  type BrainRunner,
+  type BrainRunTurnParams,
+  type BrainSessionInputSnapshot,
+  type BrainSessionMetadata,
+  type BrainSessionStore,
+  type BrainStorageProvider,
+  type BrainToolJournalEntry,
+  type BrainToolJournalStatus,
+  type BrainToolSideEffectLevel,
+  type BrainTranscriptRuntime,
+  type BrainTurnStateStore,
+  type CreateBrainRunnerOptions,
+  type CreateBrainTranscriptRuntimeParams,
+  type DisklessWorkspaceContextOptions,
+  type InMemoryBrainStorageOptions,
+  type ScopedInstructionReader,
+  type WorkspaceContextSource,
+} from '../brain/index.js';
+
+export {
+  EmbeddedSessionRunnerPool,
+  type EmbeddedSessionRunnerPoolOptions,
+  type EmbeddedSessionRunnerPoolStats,
+} from '../agent/embedded/session-runner.js';
+
+export type {
+  EmbeddedStreamEvent,
+  RunXopcEmbeddedTurnParams,
+  RunXopcEmbeddedTurnResult,
+} from '../agent/embedded/types.js';

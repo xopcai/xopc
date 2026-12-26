@@ -1,21 +1,11 @@
-import { SessionManager, type FileEntry } from '@earendil-works/pi-coding-agent';
+import type { SessionManager } from '@earendil-works/pi-coding-agent';
 
+import { hydrateInMemorySessionManager } from '../../brain/transcript-hydrator.js';
 import {
   ensureSessionRecord,
   loadTranscriptRowsForSession,
   requireXopcDatabase,
 } from '../../storage/sqlite/index.js';
-import { storedRowsToFileEntries } from '../../session/stored-rows-to-file-entries.js';
-
-type SessionManagerHydrationTarget = {
-  fileEntries: FileEntry[];
-  sessionId: string;
-  flushed: boolean;
-  byId: Map<string, unknown>;
-  labelsById: Map<string, unknown>;
-  leafId: string | null;
-  _buildIndex: () => void;
-};
 
 /**
  * Open an in-memory pi SessionManager hydrated from the SQLite transcript.
@@ -30,17 +20,9 @@ export function openSqliteHydratingSessionManager(params: {
 
   ensureSessionRecord(params.conversationId, params.cwd);
   const rows = loadTranscriptRowsForSession(params.conversationId);
-  const sm = SessionManager.inMemory(params.cwd);
-  const entries = storedRowsToFileEntries({
+  return hydrateInMemorySessionManager({
     transcriptId: params.transcriptId,
     cwd: params.cwd,
     rows,
   });
-
-  const internal = sm as unknown as SessionManagerHydrationTarget;
-  internal.fileEntries = entries;
-  internal.sessionId = params.transcriptId;
-  internal.flushed = true;
-  internal._buildIndex();
-  return sm;
 }

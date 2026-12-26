@@ -1,5 +1,6 @@
 import type { Agent, AgentMessage } from '@earendil-works/pi-agent-core';
 
+import type { BrainStorageProvider } from '../../brain/storage.types.js';
 import { getBrowserResumeInput } from '../../browser/assistance.js';
 import { isNaturalVoiceDelegation, VOICE_AGENT_INSTRUCTION_TYPE } from '../../session/voice-transcript.js';
 import { getClarificationResumeInput } from '../../storage/sqlite/clarification-wait-repository.js';
@@ -49,7 +50,7 @@ export interface TurnInitialDispatcher {
  * restart continuation, resumeLastUserMessage, natural voice delegation,
  * or standard user prompt).
  */
-export function createTurnInitialDispatcher(deps: {
+export async function createTurnInitialDispatcher(deps: {
   session: DispatchableSession;
   conversationId: string;
   runId: string;
@@ -59,11 +60,18 @@ export function createTurnInitialDispatcher(deps: {
     'images' | 'recoveryMessage' | 'recoveryReason' | 'resumeLastUserMessage'
   >;
   restartContinuation?: { recoveryNote?: string };
-}): TurnInitialDispatcher {
-  const { session, conversationId, runId, userMessage, params, restartContinuation } = deps;
-  const connectionResume = getConnectionResumeInput(conversationId, runId) ?? getMcpSetupResumeInput(conversationId, runId);
-  const clarificationResume = getClarificationResumeInput(conversationId, runId);
-  const secretResume = getSecretResumeInput(conversationId, runId);
+  brainStorage?: BrainStorageProvider;
+}): Promise<TurnInitialDispatcher> {
+  const { session, conversationId, runId, userMessage, params, restartContinuation, brainStorage } = deps;
+  const connectionResume = (brainStorage
+    ? await brainStorage.turnState.getConnectionResumeInput(conversationId, runId)
+    : getConnectionResumeInput(conversationId, runId)) ?? getMcpSetupResumeInput(conversationId, runId);
+  const clarificationResume = brainStorage
+    ? await brainStorage.turnState.getClarificationResumeInput(conversationId, runId)
+    : getClarificationResumeInput(conversationId, runId);
+  const secretResume = brainStorage
+    ? await brainStorage.turnState.getSecretResumeInput(conversationId, runId)
+    : getSecretResumeInput(conversationId, runId);
   const browserResume = getBrowserResumeInput(conversationId, runId);
   const hasResumeInput = Boolean(
     params.resumeLastUserMessage
@@ -111,9 +119,13 @@ export function createTurnInitialDispatcher(deps: {
     } else {
       const text = userMessageToPromptText(userMessage);
       const images = params.images ?? [];
-      const input = isXopcDatabaseOpen()
-        ? findSessionInputByRunId(conversationId, runId) : undefined;
-      if (isNaturalVoiceDelegation(input)) {
+      const input = brainStorage
+        ? await brainStorage.sessions.findSessionInputByRunId(conversationId, runId)
+        : (isXopcDatabaseOpen() ? findSessionInputByRunId(conversationId, runId) : undefined);
+      const voiceInput = input && input.clientMessageId && input.origin
+        ? { clientMessageId: input.clientMessageId, origin: input.origin }
+        : undefined;
+      if (isNaturalVoiceDelegation(voiceInput)) {
         await session.sendCustomMessage({ customType: VOICE_AGENT_INSTRUCTION_TYPE, content: text, display: false }, { triggerTurn: true });
       } else {
         await session.prompt(text, images.length > 0 ? { images } : undefined);

@@ -1,5 +1,6 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
+import type { BrainInteractionPolicy } from '../../brain/storage.types.js';
 import { getSessionInteractionPolicy, isReadOnlySessionTool } from '../session/interaction-policy.js';
 import { getExecutionAuthority } from '../../infra/execution-authority.js';
 import { isAssistantConversation } from '../../assistant/repository.js';
@@ -31,10 +32,13 @@ export type ExecutionToolPolicy = Readonly<{
 }>;
 
 /** Resolve from persisted execution identity, never from tool names or model input. */
-export function resolveExecutionToolPolicy(conversationId: string): ExecutionToolPolicy {
+export function resolveExecutionToolPolicy(
+  conversationId: string,
+  interactionOverride?: BrainInteractionPolicy,
+): ExecutionToolPolicy {
   const assistantConversation = isAssistantConversation(conversationId);
   const authority = getExecutionAuthority();
-  const interaction = getSessionInteractionPolicy(conversationId);
+  const interaction = interactionOverride ?? getSessionInteractionPolicy(conversationId);
   const readOnly = interaction.mode === 'plan' || interaction.access === 'read-only';
   const taskSession = isXopcDatabaseOpen() ? new TaskConversationRepository().resolveActiveExecutionSession(conversationId) : undefined;
   const taskRun = taskSession?.runId ? new TaskRunRepository().get(taskSession.runId) : undefined;
