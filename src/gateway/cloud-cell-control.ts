@@ -34,6 +34,9 @@ export interface CloudCellStatusSnapshot {
   lastActivityAtMs: number;
   nextWakeAtMs: number | null;
   uptimeSec: number;
+  cpuPercent: number;
+  rssMb: number;
+  cpuAnomaly: boolean;
 }
 
 export class CloudCellState {
@@ -232,6 +235,40 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
   const onBeforeQuiesce = hooks.onBeforeQuiesce;
   const checkpointStorage = hooks.checkpointStorage ?? defaultCheckpointStorage;
 
+  let lastCpuUsage = process.cpuUsage();
+  let lastCpuSampleMs = Date.now();
+  let lastCpuPercent = 0;
+  let idleHighCpuStreak = 0;
+
+  const sampleResourceUsage = (activeRuns: number, inflightRequests: number): {
+    cpuPercent: number;
+    rssMb: number;
+    cpuAnomaly: boolean;
+  } => {
+    const nowMs = Date.now();
+    const elapsedMs = nowMs - lastCpuSampleMs;
+    if (elapsedMs >= 500) {
+      const delta = process.cpuUsage(lastCpuUsage);
+      lastCpuUsage = process.cpuUsage();
+      lastCpuSampleMs = nowMs;
+      const totalCpuMs = (delta.user + delta.system) / 1000;
+      lastCpuPercent = Math.round(Math.min(1000, (totalCpuMs / elapsedMs) * 100) * 10) / 10;
+      if (activeRuns === 0 && inflightRequests === 0 && lastCpuPercent >= 85) {
+        idleHighCpuStreak += 1;
+        if (idleHighCpuStreak === 3) {
+          log.warn(
+            { tenantId, instanceId, cpuPercent: lastCpuPercent, idleHighCpuStreak },
+            'Cloud Cell sustained high CPU while idle (possible runaway or crypto-miner)',
+          );
+        }
+      } else {
+        idleHighCpuStreak = 0;
+      }
+    }
+    const rssMb = Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10;
+    return { cpuPercent: lastCpuPercent, rssMb, cpuAnomaly: idleHighCpuStreak >= 3 };
+  };
+
   const app = new Hono();
 
   app.use('/internal/*', async (c, next) => {
@@ -259,6 +296,8 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
   });
 
   app.get('/internal/status', (c) => {
+    const activeRuns = getActiveRuns();
+    const resources = sampleResourceUsage(activeRuns, state.inflight);
     const snapshot: CloudCellStatusSnapshot = {
       ok: true,
       tenantId,
@@ -267,12 +306,15 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
       quiescing: state.isQuiescing,
       quiescedAtMs: state.quiescedAt,
       inflightRequests: state.inflight,
-      activeRuns: getActiveRuns(),
+      activeRuns,
       activeConnections: getActiveConnections(),
       pinnedBrowserSessions: getPinnedBrowserSessions(),
       lastActivityAtMs: state.lastActivity,
       nextWakeAtMs: getNextWakeAtMs(),
       uptimeSec: state.uptimeSec,
+      cpuPercent: resources.cpuPercent,
+      rssMb: resources.rssMb,
+      cpuAnomaly: resources.cpuAnomaly,
     };
     return c.json(snapshot);
   });

@@ -36,6 +36,12 @@ it('loads the media playback ticket issuer through the media bundle', () => {
   expect(findAuthenticatedLazyRouteBundle('/api/media-playback/playback-ticket')?.id).not.toBe('media');
 });
 
+it('routes encrypted backup export without capturing neighboring paths', () => {
+  expect(findAuthenticatedLazyRouteBundle('/api/backup/export')?.id).toBe('backup');
+  expect(findAuthenticatedLazyRouteBundle('/api/backup/restore')?.id).not.toBe('backup');
+  expect(findAuthenticatedLazyRouteBundle('/api/backup')?.id).not.toBe('backup');
+});
+
 it('routes desktop-power endpoints without capturing neighboring desktop-host routes', () => {
   for (const path of [
     '/api/desktop/power-state',

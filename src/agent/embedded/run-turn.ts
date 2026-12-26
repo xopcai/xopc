@@ -68,6 +68,7 @@ import { NO_REPLY } from '../messaging/no-reply.js';
 import { ACCEPTANCE_REPAIR_READ_TOOLS, canResumeAfterModelFailure } from '../orchestration/turn-recovery.js';
 import { settleToolExecutionJournal } from '../../storage/sqlite/tool-execution-journal-repository.js';
 import { withCloudCreditBudget, reportCloudCreditError, isCloudCreditBudgetExhausted, cloudCreditBudgetStopMessage } from '../../providers/xopc-cloud-credit-budget.js';
+import { withToolLoopBreaker } from '../tools/tool-loop-breaker.js';
 import {
   createTurnStreamPreflight,
   type TurnLatencyTracker,
@@ -248,31 +249,33 @@ export async function runXopcEmbeddedTurn(params: RunXopcEmbeddedTurnParams): Pr
   const limitCreditMicro = isXopcDatabaseOpen() && getSessionMetadata(params.conversationId)
     ? resolveEffectiveAgentConfigForSession(params.conversationId).config.runtime.cloudCreditLimitPerRunMicro
     : undefined;
-  return withCloudCreditBudget({ conversationId: params.conversationId, runId: params.runId, limitCreditMicro }, async () => {
-    try {
-      const result = await traceRun('agent.run', { conversationId: params.conversationId, runId: params.runId },
-        () => runWithEmbeddedExecutionSession(params.conversationId, () => runXopcEmbeddedTurnInner(params), params.runId, {
-          secretConversationId: params.toolPolicyConversationId ?? params.conversationId,
-          onUiSurfaceUpdate: payload => params.onEvent?.({ type: 'ui_surface', runId: params.runId, payload }),
-        }), params.userMessage);
-      if (result.errorMessage?.includes('provider_usage_scope_denied')) return { ...result, ok: false, retryable: false };
-      const stopped = cloudCreditBudgetStopMessage();
-      if (stopped) return { ...result, ok: false, retryable: false, errorMessage: stopped };
-      if (result.errorMessage && isCloudCreditBudgetExhausted(result.errorMessage)) {
-        reportCloudCreditError(result.errorMessage);
-        return { ...result, retryable: false };
+  return withCloudCreditBudget({ conversationId: params.conversationId, runId: params.runId, limitCreditMicro }, () =>
+    withToolLoopBreaker(async () => {
+      try {
+        const result = await traceRun('agent.run', { conversationId: params.conversationId, runId: params.runId },
+          () => runWithEmbeddedExecutionSession(params.conversationId, () => runXopcEmbeddedTurnInner(params), params.runId, {
+            secretConversationId: params.toolPolicyConversationId ?? params.conversationId,
+            onUiSurfaceUpdate: payload => params.onEvent?.({ type: 'ui_surface', runId: params.runId, payload }),
+          }), params.userMessage);
+        if (result.errorMessage?.includes('provider_usage_scope_denied')) return { ...result, ok: false, retryable: false };
+        const stopped = cloudCreditBudgetStopMessage();
+        if (stopped) return { ...result, ok: false, retryable: false, errorMessage: stopped };
+        if (result.errorMessage && isCloudCreditBudgetExhausted(result.errorMessage)) {
+          reportCloudCreditError(result.errorMessage);
+          return { ...result, retryable: false };
+        }
+        return result;
+      } catch (error) {
+        if (error instanceof ProviderUsageScopeError) return { ok: false, retryable: false, errorMessage: error.message };
+        const message = error instanceof Error ? error.message : String(error);
+        if (isCloudCreditBudgetExhausted(message)) {
+          reportCloudCreditError(message);
+          return { ok: false, retryable: false, errorMessage: message };
+        }
+        throw error;
       }
-      return result;
-    } catch (error) {
-      if (error instanceof ProviderUsageScopeError) return { ok: false, retryable: false, errorMessage: error.message };
-      const message = error instanceof Error ? error.message : String(error);
-      if (isCloudCreditBudgetExhausted(message)) {
-        reportCloudCreditError(message);
-        return { ok: false, retryable: false, errorMessage: message };
-      }
-      throw error;
-    }
-  });
+    }),
+  );
 }
 
 async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Promise<RunXopcEmbeddedTurnResult> {

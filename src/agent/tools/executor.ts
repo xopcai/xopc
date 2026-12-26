@@ -44,6 +44,12 @@ import { withRetry } from '../../infra/retry.js';
 import type { XopcToolMetadata } from './metadata.js';
 import { ToolConcurrencyController, resolveToolLockMode } from './concurrency.js';
 import type { ToolConcurrencyController as ToolConcurrencyControllerType } from './concurrency.js';
+import {
+  checkToolLoopBeforeExecute,
+  recordToolLoopFailure,
+  recordToolLoopSuccess,
+  ToolLoopCircuitOpenError,
+} from './tool-loop-breaker.js';
 
 const log = createLogger('ToolExecutor');
 
@@ -529,6 +535,8 @@ export async function executeToolWithProtection<TDetails>(
   const toolName = tool.name;
   const hints = readToolHints(tool);
 
+  checkToolLoopBeforeExecute(toolName, params);
+
   const startTime = Date.now();
   try {
     const result = await executeWithSecretProtection(
@@ -593,6 +601,7 @@ export async function executeToolWithProtection<TDetails>(
         getSecretConversationId: fullConfig.getSecretConversationId,
       },
     );
+    recordToolLoopSuccess(toolName, params);
     log.debug(
       { tool: toolName, durationMs: Date.now() - startTime, success: true },
       'Tool execution completed',
@@ -601,12 +610,17 @@ export async function executeToolWithProtection<TDetails>(
   } catch (error) {
     const durationMs = Date.now() - startTime;
 
+    if (error instanceof ToolLoopCircuitOpenError) {
+      throw error;
+    }
+
     if (error instanceof TimeoutError) {
       log.error(
         { tool: toolName, timeoutMs: error.timeoutMs, durationMs },
         'Tool execution timed out',
       );
-      throw new Error(`Tool '${toolName}' timed out after ${error.timeoutMs}ms`, { cause: error });
+      const timeoutErr = new Error(`Tool '${toolName}' timed out after ${error.timeoutMs}ms`, { cause: error });
+      throw recordToolLoopFailure(toolName, params, timeoutErr);
     }
 
     const errorMessage = error instanceof Error ? error.message : String(error);
@@ -614,7 +628,8 @@ export async function executeToolWithProtection<TDetails>(
       { tool: toolName, error: errorMessage, durationMs },
       'Tool execution failed',
     );
-    throw error instanceof Error ? error : new Error(errorMessage);
+    const wrappedErr = error instanceof Error ? error : new Error(errorMessage);
+    throw recordToolLoopFailure(toolName, params, wrappedErr);
   }
 }
 

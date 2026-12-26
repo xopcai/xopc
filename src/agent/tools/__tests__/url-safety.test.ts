@@ -110,6 +110,19 @@ describe('checkUrlSafety', () => {
   it('blocks .local and .internal hostnames', () => {
     expect(checkUrlSafety('http://myhost.local/').safe).toBe(false);
     expect(checkUrlSafety('http://service.internal/').safe).toBe(false);
+    expect(checkUrlSafety('http://app.flycast/').safe).toBe(false);
+  });
+
+  it('blocks SMTP and restricted non-HTTP egress ports', () => {
+    expect(checkUrlSafety('http://mail.example.com:25/').safe).toBe(false);
+    expect(checkUrlSafety('https://mail.example.com:465/').safe).toBe(false);
+    expect(checkUrlSafety('http://mail.example.com:587/').safe).toBe(false);
+    expect(checkUrlSafety('http://db.example.com:6379/').safe).toBe(false);
+    expect(checkUrlSafety('https://example.com:8443/api').safe).toBe(true);
+  });
+
+  it('blocks Fly.io 6PN IPv6 ULA addresses (fdaa::)', () => {
+    expect(checkUrlSafety('http://[fdaa:0:1234::1]:18799/internal/status').safe).toBe(false);
   });
 
   it('blocks IPv6 loopback', () => {

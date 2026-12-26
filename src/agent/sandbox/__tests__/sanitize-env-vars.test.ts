@@ -51,3 +51,34 @@ it('preserves explicitly allowed credential data while still validating its stru
   const token = 'A'.repeat(100);
   expect(prepareSafeToolEnv({ CUSTOM_TOKEN: token }, { allowedVars: ['CUSTOM_TOKEN'] }).CUSTOM_TOKEN).toBe(token);
 });
+
+it('strips Cloud Cell, Litestream, Fly, and TURN credentials from tool subprocesses', () => {
+  const r = sanitizeEnvVars({
+    LITESTREAM_S3_BUCKET: 'xopc-cell-backups',
+    LITESTREAM_ACCESS_KEY_ID: 'tid_abc123',
+    LITESTREAM_SECRET_ACCESS_KEY: 'tsec_xyz789',
+    XOPC_CLOUD_CONTROL_TOKEN: 'ctrl-secret',
+    XOPC_CLOUD_EDGE_PUBLIC_KEY_PEM: 'pem-key',
+    XOPC_CLOUD_TENANT_ID: 'ws_personal_1',
+    XOPC_BROWSER_PREVIEW_TURN_SECRET: 'turn-secret',
+    XOPC_BROWSER_PREVIEW_TURN_URLS: 'turns:relay.xopc.ai:5349',
+    CLOUD_CELL_LITESTREAM_ENDPOINT: 'https://fly.storage.tigris.dev',
+    FLY_MACHINE_ID: 'mach-123',
+    AWS_ACCESS_KEY_ID: 'AKIAEXAMPLE',
+    PATH: '/usr/bin',
+  });
+  expect(r.safe).toEqual({ PATH: '/usr/bin' });
+  expect(r.blocked).toEqual(expect.arrayContaining([
+    'LITESTREAM_S3_BUCKET',
+    'LITESTREAM_ACCESS_KEY_ID',
+    'LITESTREAM_SECRET_ACCESS_KEY',
+    'XOPC_CLOUD_CONTROL_TOKEN',
+    'XOPC_CLOUD_EDGE_PUBLIC_KEY_PEM',
+    'XOPC_CLOUD_TENANT_ID',
+    'XOPC_BROWSER_PREVIEW_TURN_SECRET',
+    'XOPC_BROWSER_PREVIEW_TURN_URLS',
+    'CLOUD_CELL_LITESTREAM_ENDPOINT',
+    'FLY_MACHINE_ID',
+    'AWS_ACCESS_KEY_ID',
+  ]));
+});
