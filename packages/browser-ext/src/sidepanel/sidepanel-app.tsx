@@ -87,6 +87,13 @@ export function SidePanelApp({ initialLocale, initialTheme }: SidePanelAppProps)
   const [invitation, setInvitation] = useState('');
   const [confirmationCode, setConfirmationCode] = useState('');
   const [state, setState] = useState<'loading' | 'unpaired' | 'pairing' | 'online' | 'offline'>('loading');
+  const [cloudStatus, setCloudStatus] = useState<{
+    standbyConnected: boolean;
+    cellAttached: boolean;
+    cellLifecycle: string;
+    cloudOrigin: string;
+    displayName: string;
+  } | null>(null);
   const [error, setError] = useState('');
   const [localInvitation, setLocalInvitation] = useState('');
   const [nextOrigin, setNextOrigin] = useState<string>();
@@ -100,6 +107,35 @@ export function SidePanelApp({ initialLocale, initialTheme }: SidePanelAppProps)
 
   const connect = useCallback(async (value: string, origin?: string) => {
     if (pairingStarted.current) return;
+    const trimmed = value.trim();
+    if (trimmed.startsWith('xopc_chp_')) {
+      pairingStarted.current = true;
+      setState('pairing');
+      setError('');
+      try {
+        const res = await chrome.runtime.sendMessage({
+          type: 'browser/cloud-companion-enroll',
+          cloudOrigin: origin || 'https://app.xopc.ai',
+          pairingCode: trimmed,
+        }) as { ok?: boolean; error?: string; displayName?: string };
+        if (!res?.ok) {
+          throw new Error(res?.error || 'Cloud pairing failed');
+        }
+        const statusRes = await chrome.runtime.sendMessage({ type: 'browser/cloud-companion-status' }) as {
+          ok?: boolean;
+          cloud?: typeof cloudStatus;
+        };
+        setCloudStatus(statusRes?.cloud ?? null);
+        setInvitation('');
+        setState('unpaired');
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        setState('unpaired');
+      } finally {
+        pairingStarted.current = false;
+      }
+      return;
+    }
     pairingStarted.current = true;
     setState('pairing');
     setError('');
@@ -195,6 +231,19 @@ export function SidePanelApp({ initialLocale, initialTheme }: SidePanelAppProps)
   async function changeLocale(nextLocale: ExtensionLocale) {
     await saveExtensionLocalePreference(nextLocale);
     setLocale(nextLocale);
+  }
+
+  useEffect(() => {
+    void chrome.runtime.sendMessage({ type: 'browser/cloud-companion-status' })
+      .then((res: { ok?: boolean; cloud?: typeof cloudStatus } | undefined) => {
+        if (res?.ok && res.cloud) setCloudStatus(res.cloud);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  async function disconnectCloudCompanion() {
+    await chrome.runtime.sendMessage({ type: 'browser/cloud-companion-disconnect' }).catch(() => undefined);
+    setCloudStatus(null);
   }
 
   async function disconnect() {
@@ -392,9 +441,24 @@ export function SidePanelApp({ initialLocale, initialTheme }: SidePanelAppProps)
                   <div className="pairing-divider">{t('pairingLinkDivider')}</div>
                 </>
               )}
+              {cloudStatus ? (
+                <div className="pairing-divider">
+                  <span>
+                    XOPC Cloud ({cloudStatus.displayName}) · {cloudStatus.cellAttached ? 'Cell Attached' : cloudStatus.standbyConnected ? 'Standby' : 'Reconnecting'}
+                  </span>
+                  <button
+                    type="button"
+                    className="secondary"
+                    style={{ marginLeft: 8 }}
+                    onClick={() => void disconnectCloudCompanion()}
+                  >
+                    {t('disconnect')}
+                  </button>
+                </div>
+              ) : null}
               <label className="field">
                 {t('pairingLink')}
-                <textarea rows={4} value={invitation} onChange={(event) => setInvitation(event.target.value)} disabled={state === 'pairing'} />
+                <textarea rows={4} value={invitation} onChange={(event) => setInvitation(event.target.value)} disabled={state === 'pairing'} placeholder="xopc-browser:... or xopc_chp_..." />
               </label>
               {confirmationCode ? (
                 <>

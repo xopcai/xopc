@@ -1,4 +1,6 @@
+import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
+import { dirname, join } from 'node:path';
 
 import { browserPairingInvitationPayloadSchema, formatBrowserPairingInvitation } from '@xopcai/gateway-contract';
 
@@ -151,6 +153,69 @@ async function readOneNativeMessage(input: NodeJS.ReadableStream): Promise<Buffe
   });
 }
 
+interface CloudChromeBridgeHint {
+  version: number;
+  pid: number;
+  port: number;
+  bridgeSecret: string;
+  startedAt: number;
+}
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function tryBootstrapCloudChromeBridge(
+  configPath: string,
+  request: Omit<BrowserNativeBootstrap, 'type'>,
+): Promise<BrowserNativeBootstrapResult | null> {
+  const hintPath = join(dirname(configPath), 'cloud-chrome-bridge.json');
+  if (!existsSync(hintPath)) return null;
+  let hint: CloudChromeBridgeHint;
+  try {
+    hint = JSON.parse(readFileSync(hintPath, 'utf8')) as CloudChromeBridgeHint;
+  } catch {
+    return null;
+  }
+  if (!hint || hint.version !== 1 || !isProcessAlive(hint.pid) || !hint.port || !hint.bridgeSecret) {
+    return null;
+  }
+  try {
+    const response = await fetch(`http://127.0.0.1:${hint.port}/internal/bootstrap`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${hint.bridgeSecret}`,
+      },
+      body: JSON.stringify({
+        extensionId: request.extensionId,
+        publicKeyThumbprint: request.publicKeyThumbprint,
+        nonce: request.nonce,
+      }),
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as Partial<BrowserNativeBootstrapResult>;
+    if (data.ok === true && typeof data.gatewayUrl === 'string' && typeof data.invitation === 'string' && typeof data.expiresAt === 'number') {
+      return {
+        ok: true,
+        gatewayUrl: data.gatewayUrl,
+        invitation: data.invitation,
+        expiresAt: data.expiresAt,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function runBrowserNativeMessagingHost(configPath: string): Promise<void> {
   try {
     const request = decodeNativeMessage(await readOneNativeMessage(process.stdin));
@@ -158,16 +223,24 @@ export async function runBrowserNativeMessagingHost(configPath: string): Promise
       throw new Error('Unsupported native messaging request');
     }
     const bootstrap = request as BrowserNativeBootstrap;
-    process.stdout.write(encodeNativeMessage(createBrowserNativeBootstrap(configPath, {
+    const expectedExtensionId = resolveBrowserExtensionId();
+    if (bootstrap.extensionId !== expectedExtensionId) {
+      throw new Error('Browser extension identity is not trusted');
+    }
+    const cloudBridge = await tryBootstrapCloudChromeBridge(configPath, bootstrap);
+    const result = cloudBridge ?? createBrowserNativeBootstrap(configPath, {
       extensionId: bootstrap.extensionId,
       publicKeyJwk: bootstrap.publicKeyJwk,
       publicKeyThumbprint: bootstrap.publicKeyThumbprint,
       nonce: bootstrap.nonce,
-    })));
+    });
+    process.stdout.write(encodeNativeMessage(result));
   } catch (error) {
-    process.stdout.write(encodeNativeMessage({
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    }));
+    process.stdout.write(
+      encodeNativeMessage({
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
   }
 }

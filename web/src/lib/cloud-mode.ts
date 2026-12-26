@@ -13,6 +13,45 @@ export interface CloudBootstrapAccess {
   reason?: string;
 }
 
+export interface CloudCompanionProjectSummary {
+  id: string;
+  label: string;
+  tier: 'read_only' | 'code_edit' | 'dev_exec';
+  gitBranch?: string;
+  summary?: string;
+}
+
+export interface CloudCompanionDevice {
+  deviceId: string;
+  principalId?: string;
+  kind: 'desktop' | 'browser_extension';
+  displayName: string;
+  platform: string;
+  paused: boolean;
+  chromeConnected: boolean;
+  chromeTabsCount: number;
+  projects: CloudCompanionProjectSummary[];
+  capabilities: string[];
+  connectedAt: number;
+  lastHeartbeatAt: number;
+}
+
+export interface PairedCloudChromeDevice {
+  deviceId: string;
+  displayName: string;
+  kind: 'desktop' | 'browser_extension';
+  createdAt: number;
+  lastSeenAt: number;
+}
+
+export interface CloudCompanionDevicesResponse {
+  ok: true;
+  workspaceId: string;
+  cellLifecycle: CloudCellLifecycle | string;
+  online: CloudCompanionDevice[];
+  pairedChromeDevices: PairedCloudChromeDevice[];
+}
+
 export interface CloudBootstrapResponse {
   ok: true;
   user: {
@@ -46,6 +85,7 @@ export interface CloudBootstrapResponse {
     nextWakeAtMs: number | null;
     wakeRequired: boolean;
   };
+  companionDevices?: CloudCompanionDevice[];
   consoleUrl: string;
 }
 
@@ -56,6 +96,7 @@ export interface CloudAuthProvidersResponse {
   providers: CloudSocialProvider[];
   accessMode?: CloudAccessMode;
   appUrl?: string;
+  companionDevices?: CloudCompanionDevice[];
   consoleUrl: string;
 }
 
@@ -199,4 +240,54 @@ export function triggerCloudPrewarm(wait = false): Promise<void> {
       prewarmInFlight = null;
     });
   return prewarmInFlight;
+}
+
+export async function fetchCloudCompanionDevices(
+  signal?: AbortSignal,
+): Promise<CloudCompanionDevicesResponse | null> {
+  try {
+    const res = await fetch('/api/cloud/companion/devices', {
+      method: 'GET',
+      credentials: 'same-origin',
+      redirect: 'error',
+      signal: signal ?? AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as CloudCompanionDevicesResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function issueCloudChromePairingToken(label?: string): Promise<{
+  ok: boolean;
+  pairingCode?: string;
+  expiresAt?: number;
+  message?: string;
+}> {
+  const res = await fetch('/api/cloud/companion/chrome/pairing-token', {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...(label?.trim() ? { label: label.trim() } : {}) }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const body = (await res.json().catch(() => null)) as
+    | { ok?: boolean; pairingCode?: string; expiresAt?: number; error?: { message?: string } }
+    | null;
+  if (!res.ok || !body?.ok || !body.pairingCode) {
+    return { ok: false, message: body?.error?.message };
+  }
+  return { ok: true, pairingCode: body.pairingCode, expiresAt: body.expiresAt };
+}
+
+export async function revokePairedCloudChromeDevice(deviceId: string): Promise<boolean> {
+  const res = await fetch(`/api/cloud/companion/chrome/devices/${encodeURIComponent(deviceId)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+  });
+  return res.ok;
 }

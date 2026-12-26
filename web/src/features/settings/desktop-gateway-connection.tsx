@@ -6,6 +6,7 @@ import { Select, SelectOption } from '@/components/ui/popover-select';
 import { SecretInput } from '@/components/ui/secret-input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useDesktopGatewayConnection } from '@/features/gateway/use-desktop-gateway-connection';
+import { CloudCompanionBridgePanel } from '@/features/settings/cloud-companion-bridge-panel';
 import { settingsFormSectionClassName } from '@/features/settings/settings-form-section.utils';
 import { openExternalHttpLink } from '@/lib/app-link';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -545,5 +546,6 @@ export function DesktopGatewayConnection() {
       </div>
     </form> : null}
     {loadError && !expanded ? <div className="mt-4"><p role="alert" className="text-sm text-danger-fg">{connectionError(loadError, zh)}</p><Button variant="tonal" className="mt-3" onClick={() => void mutate()}>{zh ? '重试' : 'Retry'}</Button></div> : null}
+    <CloudCompanionBridgePanel isCloudMode={data?.mode === 'cloud'} />
   </section>;
 }

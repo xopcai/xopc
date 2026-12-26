@@ -93,6 +93,10 @@ export const BrowserConfigSchema = z
       actionTimeoutMs: z.number().int().min(1_000).max(120_000).default(30_000),
       sessionTimeoutMs: z.number().int().min(60_000).max(3_600_000).default(900_000),
     }).strict().prefault({}),
+    routing: z.object({
+      /** Domains (exact host or `*.example.com`) that prefer the user's connected local Chrome bridge over Cloud headless Chromium. */
+      localChromeDomains: z.array(BrowserDomainRuleSchema).default([]),
+    }).strict().prefault({}),
     security: z.object({
       privateNetworks: z.literal('deny').default('deny'),
       allowedPrivateHosts: z.array(BrowserHostnameSchema).default([]),

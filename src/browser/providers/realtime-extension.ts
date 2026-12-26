@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import {
   BROWSER_CONTROL_ENDPOINT_TOOL_NAME,
   BROWSER_EXTENSION_PROTOCOL_VERSION,
+  DESKTOP_CHROME_CONTROL_TOOL_NAME,
   type BrowserActionInput,
   type BrowserWireResult,
 } from '@xopcai/browser-control-contract';
@@ -67,7 +68,8 @@ export class RealtimeExtensionBrowserProvider {
       }
       throw new Error('Extension not connected to this Gateway. Open the xopc Chrome extension and connect it first.');
     }
-    const tool = this.runtime.registry.getTool(endpoint.endpointId, BROWSER_CONTROL_ENDPOINT_TOOL_NAME);
+    const tool = this.runtime.registry.getTool(endpoint.endpointId, BROWSER_CONTROL_ENDPOINT_TOOL_NAME)
+      ?? this.runtime.registry.getTool(endpoint.endpointId, DESKTOP_CHROME_CONTROL_TOOL_NAME);
     if (!tool) throw new Error('Connected browser extension does not support authenticated Realtime browser control. Reload or update the extension.');
     const id = crypto.randomUUID();
     const controller = new AbortController();
@@ -135,8 +137,7 @@ export class RealtimeExtensionBrowserProvider {
     }
     if (input.target?.kind === 'endpoint') {
       const endpoint = this.runtime.registry.get(input.target.endpointId);
-      if (!endpoint || endpoint.kind !== 'browser'
-        || !endpoint.tools.some((tool) => tool.descriptor.name === BROWSER_CONTROL_ENDPOINT_TOOL_NAME)) {
+      if (!endpoint || !this.isChromeCapableEndpoint(endpoint)) {
         return undefined;
       }
       return endpoint;
@@ -149,10 +150,19 @@ export class RealtimeExtensionBrowserProvider {
     return endpoints.length === 1 ? endpoints[0] : undefined;
   }
 
+  private isChromeCapableEndpoint(endpoint: { kind: string; tools: ReadonlyArray<{ descriptor: { name: string } }> }): boolean {
+    if (endpoint.kind === 'browser') {
+      return endpoint.tools.some((tool) => tool.descriptor.name === BROWSER_CONTROL_ENDPOINT_TOOL_NAME);
+    }
+    if (endpoint.kind === 'desktop') {
+      return endpoint.tools.some((tool) => tool.descriptor.name === DESKTOP_CHROME_CONTROL_TOOL_NAME);
+    }
+    return false;
+  }
+
   private browserEndpoints() {
     return this.runtime.registry.list()
-      .filter((endpoint) => endpoint.kind === 'browser'
-        && endpoint.tools.some((tool) => tool.descriptor.name === BROWSER_CONTROL_ENDPOINT_TOOL_NAME))
+      .filter((endpoint) => this.isChromeCapableEndpoint(endpoint))
       .sort((left, right) => right.lastHeartbeatAt - left.lastHeartbeatAt);
   }
 }

@@ -1,12 +1,15 @@
 import {
+  dialog,
   powerMonitor,
   type BrowserWindow,
   type IpcMain,
   type IpcMainInvokeEvent,
 } from 'electron';
 
+import type { DesktopProjectPermissionTier } from '@xopcai/endpoint-tools-protocol';
 import type { DesktopEndpointHost } from '../endpoint/desktop-host.js';
 import type { ExternalIntakeQueue } from '../external-intake.js';
+import type { ProjectMountStore } from '../files/project-mount-store.js';
 import { assertTrustedRenderer } from './trusted-renderer.js';
 
 export function registerEndpointHostSystemHooks(
@@ -24,6 +27,7 @@ export interface EndpointAndIntakeIpcDeps {
   getMainWindow: () => BrowserWindow | null;
   assertMainRenderer: (event: IpcMainInvokeEvent) => void;
   getEndpointHost: () => DesktopEndpointHost | undefined;
+  getProjectMountStore?: () => ProjectMountStore;
   externalIntake: ExternalIntakeQueue;
 }
 
@@ -55,6 +59,43 @@ export function registerEndpointAndIntakeIpc(
     deps.assertMainRenderer(event);
     await deps.getEndpointHost()?.reenroll();
     return deps.getEndpointHost()?.snapshot();
+  });
+  ipcMain.handle('desktop-endpoint:set-paused', (event, paused: unknown) => {
+    deps.assertMainRenderer(event);
+    deps.getEndpointHost()?.setPaused(Boolean(paused));
+    return deps.getEndpointHost()?.snapshot();
+  });
+
+  ipcMain.handle('project-mounts:list', async (event) => {
+    deps.assertMainRenderer(event);
+    const store = deps.getProjectMountStore?.();
+    if (!store) return [];
+    return store.listRecords();
+  });
+  ipcMain.handle('project-mounts:add', async (event, input?: { tier?: DesktopProjectPermissionTier }) => {
+    deps.assertMainRenderer(event);
+    const store = deps.getProjectMountStore?.();
+    const win = deps.getMainWindow();
+    if (!store || !win) return null;
+    const selection = await dialog.showOpenDialog(win, {
+      title: 'Choose a local project folder for Cloud Companion access',
+      buttonLabel: 'Authorize Project',
+      properties: ['openDirectory'],
+    });
+    if (selection.canceled || !selection.filePaths[0]) return null;
+    return store.addProject(selection.filePaths[0], input?.tier ?? 'read_only');
+  });
+  ipcMain.handle('project-mounts:update-tier', async (event, input: { projectId: string; tier: DesktopProjectPermissionTier }) => {
+    deps.assertMainRenderer(event);
+    const store = deps.getProjectMountStore?.();
+    if (!store) throw new Error('PROJECT_MOUNT_STORE_UNAVAILABLE');
+    return store.updateProjectTier(input.projectId, input.tier);
+  });
+  ipcMain.handle('project-mounts:remove', async (event, projectId: string) => {
+    deps.assertMainRenderer(event);
+    const store = deps.getProjectMountStore?.();
+    if (!store) return false;
+    return store.removeProject(projectId);
   });
 
   const intakeGuard = (event: IpcMainInvokeEvent) => {

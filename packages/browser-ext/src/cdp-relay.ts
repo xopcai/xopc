@@ -31,6 +31,9 @@ const eventQueue: ExtensionCdpEvent[] = [];
 /** Coalesced latest `Page.screencastFrame` per tab so screencast frames never evict control events. */
 const pendingScreencastFrames = new Map<number, ExtensionCdpEvent>();
 const subscribedTabs = new Map<number, () => void>();
+/** Tabs created by XOPC CDP relay, automatically grouped into an isolated `XOPC` Chrome Tab Group. */
+const managedRelayTabIds = new Set<number>();
+let xopcTabGroupId: number | undefined;
 const waiters = new Set<() => void>();
 const registeredTabRemovedEvents = new WeakSet<object>();
 const registeredDebuggerDetachEvents = new WeakSet<object>();
@@ -41,6 +44,7 @@ function notifyWaiters(): void {
 }
 
 function enqueueTabClosed(tabId: number, reason: string): void {
+  managedRelayTabIds.delete(tabId);
   const unsub = subscribedTabs.get(tabId);
   if (!unsub) return;
   unsub();
@@ -147,9 +151,38 @@ export async function detachAllRelayTabs(): Promise<void> {
     unsub();
     subscribedTabs.delete(tabId);
   }
+  managedRelayTabIds.clear();
+  xopcTabGroupId = undefined;
   eventQueue.length = 0;
   pendingScreencastFrames.clear();
   await Promise.all(tabIds.map((id) => detach(id).catch(() => {})));
+}
+
+async function placeTabInXopcGroup(tabId: number): Promise<void> {
+  const groupFn = (chrome.tabs as unknown as { group?: (opts: { tabIds: number[]; groupId?: number }) => Promise<number> })?.group;
+  if (typeof groupFn !== 'function') return;
+  try {
+    let groupId: number;
+    if (typeof xopcTabGroupId === 'number') {
+      try {
+        groupId = await groupFn({ tabIds: [tabId], groupId: xopcTabGroupId });
+      } catch {
+        xopcTabGroupId = undefined;
+        groupId = await groupFn({ tabIds: [tabId] });
+      }
+    } else {
+      groupId = await groupFn({ tabIds: [tabId] });
+    }
+    xopcTabGroupId = groupId;
+    const updateGroup = (chrome as unknown as {
+      tabGroups?: { update?: (id: number, props: { title?: string; color?: string }) => Promise<unknown> };
+    }).tabGroups?.update;
+    if (typeof updateGroup === 'function') {
+      await updateGroup(groupId, { title: 'XOPC', color: 'blue' }).catch(() => {});
+    }
+  } catch {
+    // Tab groups may be unsupported in headless or non-Chrome Chromium shells.
+  }
 }
 
 /**
@@ -207,6 +240,8 @@ async function handleCdpRelay(
     case 'create_tab': {
       const tab = await chrome.tabs.create({ url: input.url || 'about:blank', active: false });
       if (typeof tab.id !== 'number') throw new Error('Chrome failed to create tab.');
+      managedRelayTabIds.add(tab.id);
+      await placeTabInXopcGroup(tab.id);
       await ensureAttached(tab.id);
       ensureTabEventSubscription(tab.id);
       return {
