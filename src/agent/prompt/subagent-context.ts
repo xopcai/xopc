@@ -141,9 +141,11 @@ export function buildSubagentSystemPrompt(params: {
           '- This tab is read-only. Inspect and extract from the attached document using `page.ariaSnapshot()`, `page.locator(...).innerText()`, or `page.evaluate(...)`. Ask for control if interaction is needed.',
         ]
       : [
-          '- Write concise async Playwright JavaScript inside `browser({ code })` using `page`, `vault`, `user`, and `state`. Compose multi-step form fills, pagination, filtering, and extraction in one call.',
-          '- On unfamiliar pages, inspect `await page.ariaSnapshot()` first and prefer semantic locators (`page.getByRole`, `page.getByLabel`, `page.getByText`).',
-          ...(params.modelSupportsVision ? ['- When layout or visual cues matter, call `await page.screenshot()` to inspect the page visually.'] : []),
+          '- Write concise async Playwright JavaScript inside `browser({ code })` using `page`, `playbooks`, `vault`, `user`, and `state`. Compose multi-step form fills, pagination, filtering, and extraction in one call.',
+          '- On unfamiliar pages, call `await page.observe()` first to get compact viewport-prioritized interactive refs (`e1`..`eN`), scroll state, active dialogs/alerts, and iframe summaries; interact using `await page.ref("e1").click()` / `.fill(...)` or semantic locators (`page.getByRole`, `page.getByLabel`, `page.getByText`).',
+          '- Prefer `await page.waitForSettled()` after triggering async UI updates instead of fixed `waitForTimeout(...)` delays, and check the automatic `[Delta: ...]` receipt in tool results for URL changes, dialogs, failed API calls, or matching site playbooks.',
+          '- When `[Delta: Playbooks: ...]` shows saved site playbooks, inspect `await playbooks.get(id)` to reuse proven hints/recipes; report replay outcomes via `await playbooks.report(id, { ok })`, and if a site UI drifted, fall back to `page.observe({ som: true })` and update the secret-free playbook via `await playbooks.save(...)`.',
+          ...(params.modelSupportsVision ? ['- When layout, Canvas, custom date pickers, or icon-only controls are unclear, call `await page.observe({ som: true })` to capture a numbered Set-of-Mark screenshot aligned with `e1`..`eN`.'] : []),
           ...(attached ? ['- Bound to a single user Chrome tab: stay on the current origin and do not open or close tabs.'] : []),
         ];
     const stablePrefix = [

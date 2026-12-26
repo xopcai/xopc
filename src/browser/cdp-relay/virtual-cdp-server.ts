@@ -441,15 +441,21 @@ export class VirtualCdpServer {
       }
     }
 
-    // Intercept Target.setAutoAttach inside a page session so tab-level debuggers
-    // (which do not support nested OOPIF browser target commands on some shells)
-    // do not fail Playwright's initialization sequence.
+    // Browser-domain methods sent by Playwright on a page sessionId are unsupported by
+    // tab-scoped debuggers (webContents.debugger / chrome.debugger); answer them directly.
+    if (method === 'Browser.getWindowForTarget') {
+      return { windowId: 1, bounds: { left: 0, top: 0, width: 1280, height: 800, windowState: 'normal' } };
+    }
+    if (method === 'Browser.setDownloadBehavior') {
+      return {};
+    }
+
+    // Never forward page-level Target.setAutoAttach (which Playwright sends with
+    // waitForDebuggerOnStart: true) to a tab-scoped debugger that does not multiplex
+    // child CDP sessionIds; doing so freezes every Web Worker, Service Worker, and
+    // cross-origin iframe waiting for Runtime.runIfWaitingForDebugger.
     if (method === 'Target.setAutoAttach') {
-      try {
-        return await this.backend.sendCommand(tabId, method, params);
-      } catch {
-        return {};
-      }
+      return {};
     }
 
     this.trackSessionSubscription(tabId, sessionId, method);

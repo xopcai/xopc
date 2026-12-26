@@ -6,6 +6,7 @@ import {
 } from '@earendil-works/pi-codemode';
 import { redactBrowserUrl } from '@xopcai/browser-control-contract';
 
+import { formatBrowserActionDeltaLine, type BrowserActionDelta } from './action-delta.js';
 import {
   GuardedBrowserInterrupt,
   type BrowserTakeoverRequest,
@@ -105,8 +106,8 @@ export class BrowserCodeEngine {
         store: initialStore,
       });
 
-      const { interrupt, requestedClose } = controller.endScriptExecution();
-      const { header: factsHeader, url: finalUrl, title: finalTitle } = await buildFactsHeader(controller, options.driverLabel);
+      const { interrupt, requestedClose, delta } = controller.endScriptExecution();
+      const { header: factsHeader, url: finalUrl, title: finalTitle } = await buildFactsHeader(controller, options.driverLabel, delta);
 
       const allImages = [...capturedImages, ...extractImages(result.output)];
 
@@ -163,8 +164,8 @@ export class BrowserCodeEngine {
         requestedClose,
       };
     } catch (err) {
-      const { interrupt, requestedClose } = controller.endScriptExecution();
-      const { header: factsHeader, url: finalUrl, title: finalTitle } = await buildFactsHeader(controller, options.driverLabel);
+      const { interrupt, requestedClose, delta } = controller.endScriptExecution();
+      const { header: factsHeader, url: finalUrl, title: finalTitle } = await buildFactsHeader(controller, options.driverLabel, delta);
       const activeInterrupt = interrupt ?? (err instanceof GuardedBrowserInterrupt ? err : undefined);
       if (activeInterrupt) {
         return {
@@ -217,14 +218,17 @@ export class BrowserCodeEngine {
 async function buildFactsHeader(
   controller: GuardedPageController,
   driverLabel?: string,
+  delta?: BrowserActionDelta,
 ): Promise<{ header: string; url: string; title: string }> {
   const rawUrl = controller.safePageUrl();
   const url = redactBrowserUrl(rawUrl);
   const title = await controller.safePageTitle();
   const tabs = controller.getTabsSummary();
   const driverPart = driverLabel ? ` | Driver: ${driverLabel}` : '';
+  const baseLine = `[Browser${driverPart} | Tabs: ${tabs.length} | URL: ${url}${title ? ` | Title: ${title}` : ''}]`;
+  const deltaLine = delta ? formatBrowserActionDeltaLine(delta) : undefined;
   return {
-    header: `[Browser${driverPart} | Tabs: ${tabs.length} | URL: ${url}${title ? ` | Title: ${title}` : ''}]`,
+    header: deltaLine ? `${baseLine}\n${deltaLine}` : baseLine,
     url: rawUrl,
     title,
   };

@@ -107,6 +107,10 @@ export interface ManagedBrowserLiveHandle {
   hasInPageOverlay?(): boolean;
   /** Capture a single clean JPEG thumbnail for post-run receipt cards when no fresh screencast frame was cached. */
   captureThumbnail?(): Promise<Uint8Array | undefined>;
+  /** True when backed by a headed native OS browser window (e.g. Managed Real Chrome) that can be docked/focused. */
+  hasNativeWindow?(): boolean;
+  /** Restore, optionally dock beside the host window bounds, and OS-focus the native browser window. */
+  focusNativeWindow?(anchorBounds?: { x: number; y: number; width: number; height: number }): Promise<void>;
   invalidateRefs(): void;
 }
 

@@ -33,6 +33,7 @@ describe('BrowserSessionManager lifecycle & profile persistence', () => {
   it('reaps idle sessions exceeding limits.sessionTimeoutMs while preserving pinned and human-controlled sessions', async () => {
     const config = BrowserConfigSchema.parse({
       enabled: true,
+      profile: { storage: 'temporary' },
       limits: { sessionTimeoutMs: 60_000 },
       security: { allowedPrivateHosts: ['127.0.0.1'] },
     });
@@ -74,6 +75,7 @@ describe('BrowserSessionManager lifecycle & profile persistence', () => {
     const profileDir = join(tempDir, 'profiles');
     const config = BrowserConfigSchema.parse({
       enabled: true,
+      driver: { kind: 'playwright', headless: true },
       profile: {
         storage: 'named',
         name: 'work-test',
@@ -127,6 +129,7 @@ describe('BrowserSessionManager lifecycle & profile persistence', () => {
 
     const config = BrowserConfigSchema.parse({
       enabled: true,
+      driver: { kind: 'playwright', headless: true },
       profile: {
         storage: 'named',
         name: 'broken',

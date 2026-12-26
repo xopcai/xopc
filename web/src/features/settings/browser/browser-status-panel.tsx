@@ -23,14 +23,20 @@ import {
   testBrowserConnection,
   type BrowserDriverKind,
   type BrowserExtensionStatus,
+  type ChromeAttachDiscoverStatus,
+  type ElectronDriverStatus,
+  type ManagedChromeDoctorStatus,
   type PlaywrightDoctorStatus,
 } from './browser-control-api';
 import { BrowserSettingsDisclosure } from './browser-settings-disclosure';
 import { usePlaywrightInstall } from './use-playwright-install';
 
 const driverNames: Record<BrowserDriverKind, string> = {
-  playwright: 'Built-in browser (Playwright)',
+  managed_chrome: 'Managed Real Chrome (recommended)',
+  chrome_attach: 'Attach running Chrome (zero re-login)',
   extension: 'Chrome extension',
+  electron: 'Electron embedded browser',
+  playwright: 'Built-in browser (Playwright)',
   cdp: 'CDP',
 };
 
@@ -136,6 +142,15 @@ export function BrowserStatusPanel(props: {
           onConnectRemote={() => navigate('/settings/devices?startDevicePairing=browser')}
         />
       ) : null}
+      {enabled && driverKind === 'managed_chrome' && isCurrent ? (
+        <ManagedChromeSetup status={payload?.driverStatus as ManagedChromeDoctorStatus | undefined} zh={zh} />
+      ) : null}
+      {enabled && driverKind === 'chrome_attach' && isCurrent ? (
+        <ChromeAttachSetup status={payload?.driverStatus as ChromeAttachDiscoverStatus | undefined} zh={zh} />
+      ) : null}
+      {enabled && driverKind === 'electron' && isCurrent ? (
+        <ElectronSetup status={payload?.driverStatus as ElectronDriverStatus | undefined} zh={zh} />
+      ) : null}
       {enabled && driverKind === 'playwright' && isCurrent ? (
         <PlaywrightSetup
           status={payload?.driverStatus as PlaywrightDoctorStatus | undefined}
@@ -150,6 +165,85 @@ export function BrowserStatusPanel(props: {
       ) : null}
       </BrowserSettingsDisclosure>}
     </section>
+  );
+}
+
+function ManagedChromeSetup({ status, zh }: { status?: ManagedChromeDoctorStatus; zh: boolean }) {
+  const ready = status?.installed === true;
+  const fallback = !ready && status?.electronFallbackAvailable === true;
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-2 sm:grid-cols-2">
+        <StatusItem
+          label={zh ? '本机 Chrome / Chromium' : 'Local Chrome / Chromium'}
+          ok={ready}
+          value={ready
+            ? `${status?.brand ?? 'chrome'} (${status?.source ?? 'system'})`
+            : fallback
+              ? (zh ? '未检测到（自动回退 Electron）' : 'Not found (Electron fallback active)')
+              : (zh ? '未安装' : 'Not found')}
+        />
+        <StatusItem
+          label={zh ? '安全网络护栏' : 'Network security guard'}
+          ok={true}
+          value={zh ? '零-MITM 本地代理 + 原生 HTTP 缓存' : 'Zero-MITM local proxy + native HTTP cache'}
+        />
+      </div>
+      {status?.executablePath ? (
+        <p className="break-all text-xs text-fg-subtle">{status.executablePath}</p>
+      ) : fallback ? (
+        <p className="rounded-lg bg-surface-inset px-3 py-2 text-xs leading-5 text-fg-muted">
+          {zh
+            ? '未在本机检测到 Chrome / Edge / Brave，已自动静默回退到 Electron 内嵌浏览器。安装 Chrome 可获得完整反风控与高性能体验。'
+            : 'No local Chrome, Edge, or Brave binary was detected; xopc automatically falls back to the Electron embedded browser. Install Chrome for full anti-bot fidelity.'}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function ChromeAttachSetup({ status, zh }: { status?: ChromeAttachDiscoverStatus; zh: boolean }) {
+  const endpoints = status?.endpoints ?? [];
+  const available = status?.available === true && endpoints.length > 0;
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-2 sm:grid-cols-2">
+        <StatusItem
+          label={zh ? '本机 Chrome 远程调试' : 'Local Chrome remote debugging'}
+          ok={available}
+          value={available
+            ? (zh ? `已发现 ${endpoints.length} 个实例` : `${endpoints.length} instance(s) discovered`)
+            : (zh ? '未检测到开启的 Chrome' : 'No debuggable Chrome found')}
+        />
+        {endpoints[0] ? (
+          <StatusItem
+            label={zh ? '目标浏览器' : 'Target browser'}
+            ok={true}
+            value={`${endpoints[0].brand} (127.0.0.1:${endpoints[0].port})`}
+          />
+        ) : null}
+      </div>
+      {!available ? (
+        <p className="rounded-lg bg-surface-inset px-3 py-2 text-xs leading-5 text-fg-muted">
+          {zh
+            ? '在你的日常 Chrome 地址栏打开 chrome://inspect/#remote-debugging 并开启「允许对此浏览器进行远程调试」，即可免装扩展、零重登复用现有登录态。'
+            : 'Open chrome://inspect/#remote-debugging in your daily Chrome and enable "Allow remote debugging for this browser" to reuse your existing sign-ins with zero extension install.'}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function ElectronSetup({ status, zh }: { status?: ElectronDriverStatus; zh: boolean }) {
+  const connected = status?.connected === true;
+  return (
+    <div className="space-y-3">
+      <StatusItem
+        label={zh ? 'Electron 内嵌浏览器' : 'Electron embedded browser'}
+        ok={connected}
+        value={connected ? (zh ? '桌面端已连接' : 'Desktop connected') : (zh ? '未连接桌面端' : 'Desktop not connected')}
+      />
+    </div>
   );
 }
 

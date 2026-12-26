@@ -854,6 +854,9 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     samplePaths: [
       '/api/browser/status',
       '/api/browser/profile/clear-site',
+      '/api/browser/playbooks',
+      '/api/browser/playbooks/pb-1',
+      '/api/browser/chrome-attach/discover',
       '/api/browser/vault',
       '/api/browser/vault/audit',
       '/api/browser/vault/providers',
@@ -863,6 +866,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
       '/api/browser/preview/conv-1/outcome-thumbnail',
       '/api/browser/managed/conv-1/viewport',
       '/api/browser/managed/conv-1/stop',
+      '/api/browser/managed/conv-1/focus-window',
       '/api/browser/managed/conv-1/vault-fill',
       '/api/browser/managed/conv-1/vault-totp',
       '/api/browser/managed/conv-1/vault-save',
