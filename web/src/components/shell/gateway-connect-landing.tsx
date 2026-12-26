@@ -4,6 +4,7 @@ import { ChevronDown, ExternalLink } from 'lucide-react';
 import { APP_CHROME_DRAG_CLASS, APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { BrandLogo } from '@/components/shell/brand-logo';
 import { CloudAuthLanding } from '@/components/shell/cloud-auth-landing';
+import { CloudInviteGate } from '@/components/shell/cloud-invite-gate';
 import { GatewayTokenForm } from '@/components/shell/gateway-token-form';
 import { Button } from '@/components/ui/button';
 import { PreferenceSelectFields } from '@/components/shell/preference-select-fields';
@@ -22,12 +23,19 @@ export function GatewayConnectLanding() {
   const credentialModeKnown = useGatewayStore((s) => s.credentialModeKnown);
   const setBrowserSession = useGatewayStore((s) => s.setBrowserSession);
 
+  const cloudBootstrap = useGatewayStore((s) => s.cloudBootstrap);
+
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
   const l = m.gatewayLanding;
   const appearanceLabel = m.appearanceSettings.pageTitle;
 
-  if (isCloudModeEnabled()) return <CloudAuthLanding />;
+  if (isCloudModeEnabled()) {
+    if (cloudBootstrap?.access && !cloudBootstrap.access.allowed) {
+      return <CloudInviteGate />;
+    }
+    return <CloudAuthLanding />;
+  }
   if (typeof window !== 'undefined' && window.electronAPI?.gateway?.connection) return <div className="flex min-h-full flex-col justify-center p-6"><div className="mx-auto w-full max-w-2xl"><DesktopGatewayConnection /></div></div>;
 
   return (

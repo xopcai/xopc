@@ -170,4 +170,49 @@ describe('xopc web Cloud Mode (VITE_XOPC_CLOUD_MODE)', () => {
     expect(useGatewayStore.getState().cloudInsufficientCredits).toBe(false);
     expect(calls).toContain('/api/cloud/prewarm?wait=false');
   });
+
+  it('holds uninvited users at CloudInviteGate without prewarming until access is allowed', async () => {
+    const calls: string[] = [];
+    let allowed = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        calls.push(url);
+        if (url === '/api/cloud/bootstrap') {
+          return Response.json({
+            ok: true,
+            user: { id: 'u-2', name: 'Bob', email: 'bob@example.com' },
+            tenant: { organizationId: 'org-2', workspaceId: 'ws-2', principalId: 'p-2', roles: ['owner'] },
+            access: allowed
+              ? { allowed: true, mode: 'invite_only', status: 'active', source: 'invite_code' }
+              : { allowed: false, mode: 'invite_only', status: 'invite_required', waitlistStatus: 'none' },
+            credits: { availableCreditMicro: allowed ? '5000000' : '0', reservedCreditMicro: '0', minWakeCreditMicro: '30000' },
+            cell: {
+              endpointId: 'cw_ws-2:cell',
+              lifecycle: 'wakeable',
+              activeGeneration: 0,
+              onlineSince: null,
+              hibernatedAt: null,
+              nextWakeAtMs: null,
+              wakeRequired: allowed,
+            },
+            consoleUrl: 'https://console.xopc.ai',
+          });
+        }
+        return Response.json({ ok: true, status: 'waking' }, { status: 202 });
+      }),
+    );
+
+    await initGatewayFromWindow();
+    expect(useGatewayStore.getState().conversationId).toBeUndefined();
+    expect(useGatewayStore.getState().cloudBootstrap?.access?.allowed).toBe(false);
+    expect(calls).not.toContain('/api/cloud/prewarm?wait=false');
+
+    // Once invite is redeemed / waitlist approved, refreshCloudBootstrap unlocks session and prewarms
+    allowed = true;
+    await useGatewayStore.getState().refreshCloudBootstrap();
+    expect(useGatewayStore.getState().conversationId).toBe('cw_ws-2:cell');
+    expect(calls).toContain('/api/cloud/prewarm?wait=false');
+  });
 });

@@ -166,15 +166,31 @@ export const useGatewayStore = create<GatewayState>((set) => ({
       const response = await fetchCloudBootstrap();
       if (!response.ok) return null;
       const bootstrap = (await response.json()) as CloudBootstrapResponse;
+      if (bootstrap.access && !bootstrap.access.allowed) {
+        set({
+          cloudBootstrap: bootstrap,
+          conversationId: undefined,
+          realtimeCursors: undefined,
+          cloudWaking: false,
+          cloudWakeRetryAfterMs: null,
+        });
+        return bootstrap;
+      }
       const available = BigInt(bootstrap.credits.availableCreditMicro || '0');
       const minWake = BigInt(bootstrap.credits.minWakeCreditMicro || '0');
-      const hadInsufficient = useGatewayStore.getState().cloudInsufficientCredits;
+      const prevState = useGatewayStore.getState();
+      const hadInsufficient = prevState.cloudInsufficientCredits;
       const recovered = hadInsufficient && available >= minWake;
       set({
         cloudBootstrap: bootstrap,
         ...(recovered ? { cloudInsufficientCredits: false } : {}),
       });
-      if (recovered) {
+      if (!prevState.conversationId) {
+        useGatewayStore.getState().setBrowserSession(bootstrap.cell.endpointId);
+        if (bootstrap.cell.wakeRequired) {
+          void triggerCloudPrewarm(false);
+        }
+      } else if (recovered) {
         if (bootstrap.cell.wakeRequired) {
           void triggerCloudPrewarm(false);
         }
@@ -245,6 +261,18 @@ export async function initGatewayFromWindow(): Promise<void> {
       const response = await fetchCloudBootstrap();
       if (response.ok) {
         const bootstrap = (await response.json()) as CloudBootstrapResponse;
+        if (bootstrap.access && !bootstrap.access.allowed) {
+          useGatewayStore.setState({
+            cloudMode: true,
+            cloudBootstrap: bootstrap,
+            conversationId: undefined,
+            realtimeCursors: undefined,
+            credentialModeKnown: true,
+            cloudWaking: false,
+            cloudWakeRetryAfterMs: null,
+          });
+          return;
+        }
         useGatewayStore.setState({
           cloudMode: true,
           cloudBootstrap: bootstrap,
