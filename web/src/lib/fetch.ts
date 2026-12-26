@@ -40,7 +40,7 @@ export function __resetAuthBarrierForTests(): void {
   releaseAuthBarrier();
 }
 
-const MAX_CLOUD_WAKE_RETRIES = 4;
+const MAX_CLOUD_WAKE_RETRIES = 10;
 
 async function sleepWithAbort(ms: number, signal?: AbortSignal | null): Promise<void> {
   if (ms <= 0) return;
@@ -101,7 +101,7 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
             : Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
               ? retryAfterHeader * 1_000
               : 1_500;
-        const waitMs = Math.min(6_000, Math.round(baseDelay * Math.pow(1.4, attempt - 1)));
+        const waitMs = Math.min(4_000, Math.round(baseDelay * Math.pow(1.25, attempt - 1)));
         useGatewayStore.getState().setCloudWaking(true, waitMs);
         await sleepWithAbort(waitMs, init?.signal);
         continue;

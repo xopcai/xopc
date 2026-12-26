@@ -91,9 +91,9 @@ describe('xopc web Cloud Mode (VITE_XOPC_CLOUD_MODE)', () => {
       'fetch',
       vi.fn(async () => {
         attempts += 1;
-        if (attempts === 1) {
+        if (attempts <= 6) {
           return Response.json(
-            { ok: false, error: { code: 'instance_waking', retryAfterMs: 10 } },
+            { ok: false, error: { code: 'instance_waking', retryAfterMs: 1 } },
             { status: 503 },
           );
         }
@@ -104,7 +104,7 @@ describe('xopc web Cloud Mode (VITE_XOPC_CLOUD_MODE)', () => {
 
     const res = await apiFetch('/api/sessions');
     expect(res.status).toBe(200);
-    expect(attempts).toBe(2);
+    expect(attempts).toBe(7);
     expect(seenWakingStates).toEqual([true]);
     expect(useGatewayStore.getState().cloudWaking).toBe(false);
   });
