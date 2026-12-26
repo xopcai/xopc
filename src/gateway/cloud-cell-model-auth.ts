@@ -12,6 +12,9 @@ export interface CloudCellInjectedModelToken {
 
 let injectedModelToken: CloudCellInjectedModelToken | null = null;
 let inflightCatalogWarm: Promise<void> | null = null;
+let capabilitySetupRunner: (() => Promise<boolean>) | null = null;
+let inflightCapabilitySetup: Promise<void> | null = null;
+let capabilitiesConfigured = false;
 
 function decodeJwtExpMs(token: string): number | undefined {
   const parts = token.split('.');
@@ -102,33 +105,74 @@ export function getCloudCellModelRouterUrl(): string | undefined {
 }
 
 /**
+ * Registers the Gateway-owned capability auto-setup callback invoked once in
+ * Hosted Cloud Cell mode after the `xopc-cloud` catalog becomes ready.
+ */
+export function registerCloudCellCapabilitySetupRunner(runner: (() => Promise<boolean>) | null): void {
+  capabilitySetupRunner = runner;
+  capabilitiesConfigured = false;
+  inflightCapabilitySetup = null;
+}
+
+async function ensureCloudCellCapabilitiesConfigured(): Promise<void> {
+  if (!isCloudCellMode()) return;
+  if (capabilitiesConfigured || !capabilitySetupRunner) return;
+  if (inflightCapabilitySetup) {
+    await inflightCapabilitySetup;
+    return;
+  }
+  const runner = capabilitySetupRunner;
+  inflightCapabilitySetup = runner()
+    .then((configured) => {
+      if (configured) capabilitiesConfigured = true;
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      inflightCapabilitySetup = null;
+    });
+  await inflightCapabilitySetup;
+}
+
+/**
  * Triggers a singleflight `xopc-cloud` model catalog refresh once the Cell receives
- * its first edge-injected tenant token so `xopc-cloud/auto` is immediately callable.
+ * its first edge-injected tenant token so `xopc-cloud/auto`, web search, image
+ * generation, and voice capabilities are immediately callable with zero setup.
  */
 export async function ensureCloudCellCatalogWarm(): Promise<void> {
   if (!isCloudCellMode()) return;
   if (!getCloudCellOAuthTokenRecord()) return;
   if (inflightCatalogWarm) {
     await inflightCatalogWarm;
+    await ensureCloudCellCapabilitiesConfigured();
     return;
   }
-  const { getXopcCloudCatalogCoordinator } = await import('../providers/xopc-cloud-catalog-coordinator.js');
-  const coordinator = getXopcCloudCatalogCoordinator();
-  const snap = coordinator.snapshot();
-  if (snap.state === 'ready' && snap.modelCount > 0) return;
 
-  inflightCatalogWarm = coordinator
-    .ensure({ reason: 'oauth', network: 'if-empty', timeoutMs: 10_000 })
-    .then(() => undefined)
-    .catch(() => undefined)
-    .finally(() => {
-      inflightCatalogWarm = null;
-    });
+  inflightCatalogWarm = (async () => {
+    const { getXopcCloudCatalogCoordinator } = await import('../providers/xopc-cloud-catalog-coordinator.js');
+    const coordinator = getXopcCloudCatalogCoordinator();
+    const snap = coordinator.snapshot();
+    if (snap.state === 'ready' && snap.modelCount > 0) {
+      return;
+    }
+    await coordinator.ensure({ reason: 'oauth', network: 'if-empty', timeoutMs: 10_000 }).catch(() => undefined);
+  })().finally(() => {
+    inflightCatalogWarm = null;
+  });
+
   await inflightCatalogWarm;
+
+  const { getXopcCloudCatalogCoordinator } = await import('../providers/xopc-cloud-catalog-coordinator.js');
+  const after = getXopcCloudCatalogCoordinator().snapshot();
+  if (after.state === 'ready' && after.modelCount > 0) {
+    await ensureCloudCellCapabilitiesConfigured();
+  }
 }
 
 /** Test-only reset helper. */
 export function __resetCloudCellModelAuthForTests(): void {
   injectedModelToken = null;
   inflightCatalogWarm = null;
+  capabilitySetupRunner = null;
+  inflightCapabilitySetup = null;
+  capabilitiesConfigured = false;
 }

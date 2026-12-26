@@ -87,7 +87,9 @@ function selectedVoice(model: CatalogModel, mode: VoiceModeCapability): string {
   const voices = model.voice?.voices.filter(voice => voiceSupportsMode(voice, mode)) ?? [];
   return voices.find((voice) => voice.id === 'Cherry')?.id
     ?? voices.find((voice) => voice.id === model.voice?.defaultVoice)?.id
-    ?? voices[0].id;
+    ?? voices[0]?.id
+    ?? model.voice?.defaultVoice
+    ?? 'default';
 }
 
 export function selectXopcCloudCapabilities(
@@ -284,7 +286,7 @@ export async function applyXopcCloudCapabilitySetup(service: {
   const realtimeStt = recommendedVoiceModel(source, 'transcription.stream');
   const realtimeOmni = recommendedVoiceModel(source, 'conversation');
 
-  if (chat && currentDefaults.models.chat.primary === DEFAULT_AGENT_MODEL_REF
+  if (chat && (!currentDefaults.models.chat.primary || currentDefaults.models.chat.primary === DEFAULT_AGENT_MODEL_REF)
     && currentDefaults.models.chat.fallbacks.length === 0) {
     nextDefaults.models.chat = { primary: `xopc-cloud/${chat.id}`, fallbacks: [] };
   }
