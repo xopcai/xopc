@@ -2456,8 +2456,8 @@
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				XOPC_APNS_ENTITLEMENT = production;
-				XOPC_APNS_ENVIRONMENT = disabled;
-				XOPC_APP_ENTITLEMENTS = XopcMobile/XopcMobileApple.entitlements;
+				XOPC_APNS_ENVIRONMENT = production;
+				XOPC_APP_ENTITLEMENTS = XopcMobile/XopcMobilePush.entitlements;
 				XOPC_APP_GROUP_ID = group.ai.xopc.xopc;
 				XOPC_URL_SCHEME = xopc;
 			};

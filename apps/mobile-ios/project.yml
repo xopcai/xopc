@@ -105,6 +105,8 @@ targets:
           XOPC_URL_SCHEME: xopc-dev
           XOPC_APNS_ENTITLEMENT: development
         Release:
+          XOPC_APP_ENTITLEMENTS: XopcMobile/XopcMobilePush.entitlements
+          XOPC_APNS_ENVIRONMENT: production
           "CODE_SIGN_STYLE[sdk=iphoneos*]": $(XOPC_IOS_CODE_SIGN_STYLE)
           "CODE_SIGN_IDENTITY[sdk=iphoneos*]": $(XOPC_IOS_CODE_SIGN_IDENTITY)
           "DEVELOPMENT_TEAM[sdk=iphoneos*]": $(XOPC_IOS_DEVELOPMENT_TEAM)
