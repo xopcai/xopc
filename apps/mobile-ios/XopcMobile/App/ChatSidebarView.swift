@@ -100,11 +100,7 @@ struct ChatSidebarView: View {
                 onClose()
             }
         }
-        .onChange(of: allVisibleConversations.map(\.id)) { _, ids in
-            if let menuConversationID, !ids.contains(menuConversationID) {
-                self.menuConversationID = nil
-            }
-        }
+        .onChange(of: menuConversationExists) { _, exists in if !exists { menuConversationID = nil } }
     }
 
     private var topBar: some View {
@@ -149,8 +145,9 @@ struct ChatSidebarView: View {
 
     @ViewBuilder
     private var recentContent: some View {
-        let pinned = filteredRecentConversations.filter { $0.status == "pinned" }
-        let unpinned = filteredRecentConversations.filter { $0.status != "pinned" }
+        let visible = filteredRecentConversations
+        let pinned = visible.filter { $0.status == "pinned" }
+        let unpinned = visible.filter { $0.status != "pinned" }
         if !pinned.isEmpty {
             pinnedSection(pinned)
         }
@@ -165,7 +162,7 @@ struct ChatSidebarView: View {
                 }
             }
         }
-        paginationFooter
+        paginationFooter(isEmpty: visible.isEmpty)
     }
 
     @ViewBuilder
@@ -239,7 +236,7 @@ struct ChatSidebarView: View {
     }
 
     @ViewBuilder
-    private var paginationFooter: some View {
+    private func paginationFooter(isEmpty: Bool) -> some View {
         if isLoading {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 44).accessibilityIdentifier("chat-sidebar-loading")
         } else if hasError {
@@ -253,7 +250,7 @@ struct ChatSidebarView: View {
                     }
                 }
                 .id(nextOffset)
-        } else if filteredRecentConversations.isEmpty {
+        } else if isEmpty {
             Text("暂无对话").font(.subheadline).foregroundStyle(mobileTheme.secondary).padding(.horizontal, 10).padding(.vertical, 12)
         }
     }
@@ -267,6 +264,10 @@ struct ChatSidebarView: View {
 }
 
 private extension ChatSidebarView {
+    var menuConversationExists: Bool {
+        menuConversationID.map { id in allVisibleConversations.contains { $0.id == id } } ?? true
+    }
+
     @ViewBuilder
     func pinnedSection(_ pinned: [ConversationSummary]) -> some View {
         let slice = SidebarPreferencesStore.resolvePinnedVisibility(
@@ -367,7 +368,7 @@ private extension ChatSidebarView {
             )
         }
         .buttonStyle(SidebarConversationButtonStyle { openConversationMenu(conversation, haptic: true) })
-        .background { SidebarSecondaryClick(enabled: menuConversationID == nil && !menuClosing) { openConversationMenu(conversation, haptic: false) } }
+        .background { SidebarSecondaryClick(enabled: isPresented && menuConversationID == nil && !menuClosing) { openConversationMenu(conversation, haptic: false) } }
         .anchorPreference(key: SidebarConversationMenuAnchor.self, value: .bounds) { menuTarget ? $0 : nil }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityValue(count > 0 ? Text("\(count) 条未读消息") : Text(verbatim: ""))
@@ -483,8 +484,7 @@ private extension ChatSidebarView {
         guard menuConversationID != nil, !menuClosing else { return }
         menuClosing = true
         withAnimation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion)) { menuConversationID = nil } completion: {
-            menuClosing = false
-            action?()
+            menuClosing = false; action?()
         }
     }
 

@@ -118,9 +118,6 @@ struct AssistantComposer: View {
             if !references.isEmpty {
                 referenceStrip
             }
-            if !attachments.isEmpty {
-                ComposerAttachmentStrip(attachments: $attachments)
-            }
             if importingPhotos {
                 ProgressView()
                     .controlSize(.small)
@@ -251,18 +248,19 @@ struct AssistantComposer: View {
             ChatComposerShell(
                 expanded: expanded,
                 elevated: !isActionPanelExpanded,
-                header: { replyHeader },
+                header: { composerHeader },
                 leading: { addAction },
                 input: { inputArea },
                 trailing: { rootTrailingActions }
             )
             .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: replyTo)
+            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: attachments.isEmpty)
             .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: expanded)
             .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: hasPayload)
             .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: showsStopAction)
         } else {
             VStack(alignment: .leading, spacing: 0) {
-                replyHeader
+                composerHeader
                 HStack(spacing: 8) {
                     voiceToggle
                     inputArea
@@ -281,9 +279,18 @@ struct AssistantComposer: View {
             }
             .clipped()
             .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: replyTo)
+            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: attachments.isEmpty)
             .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: hasPayload)
             .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: showsStopAction)
             .mobileDockControlSurface(mobileTheme, elevated: false)
+        }
+    }
+
+    @ViewBuilder
+    private var composerHeader: some View {
+        replyHeader
+        if !attachments.isEmpty {
+            ComposerAttachmentStrip(attachments: $attachments)
         }
     }
 
@@ -705,6 +712,9 @@ struct ComposerAttachmentStrip: View {
                     }
                 }
             }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
         }
         .scrollIndicators(.hidden)
         .sheet(item: $previewAttachment) { attachment in

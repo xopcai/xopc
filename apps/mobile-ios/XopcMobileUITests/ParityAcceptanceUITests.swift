@@ -3056,6 +3056,10 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
         close.tap()
         XCTAssertTrue(header.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        inside.press(forDuration: 0.05, thenDragTo: start)
+        XCTAssertTrue(header.wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
 
     func testMoreCardSwipeOpensSidebarWithoutOpeningTheCard() {

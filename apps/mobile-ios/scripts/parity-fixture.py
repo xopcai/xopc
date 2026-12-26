@@ -287,13 +287,13 @@ class Handler(BaseHTTPRequestHandler):
   elif approval is not None and path.startswith('/api/proactive/inbox/') and self.command=='POST':
    item_id=path.split('/')[4]
    decision=json.loads(body)
-   row=next((item for item in approval['pending'] if item['id']==item_id),None)
-   if row is None or decision.get('action') not in ('approve','move_to_digest') or not decision.get('idempotencyKey'):
+   pending_item=next((item for item in approval['pending'] if item['id']==item_id),None)
+   if pending_item is None or decision.get('action') not in ('approve','move_to_digest') or not decision.get('idempotencyKey'):
     status=409; data={'ok':False,'error':'Expected an idempotent test inbox decision'}
    else:
-    approval['pending'].remove(row)
+    approval['pending'].remove(pending_item)
     approval['resolved'][item_id]=decision['action']
-    data=envelope(row)
+    data=envelope(pending_item)
   elif suggestion_fixture and path=='/fixture/submissions':
    data={'count':suggestion_sent.get((suggestion_scope[0],assistant),0)}
   elif path=='/fixture/space-reset' and self.command=='POST':
