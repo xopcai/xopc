@@ -1,0 +1,60 @@
+name: Build Cloud Cell Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Extra image tag (in addition to latest and sha-<short>)"
+        required: false
+        default: ""
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile.cloud-cell"
+      - "src/gateway/**"
+      - "src/auth/**"
+      - "src/providers/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute tags
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::10}"
+          TAGS="ghcr.io/xopcai/xopc-cloud-cell:latest,ghcr.io/xopcai/xopc-cloud-cell:sha-${SHORT_SHA}"
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAGS="${TAGS},ghcr.io/xopcai/xopc-cloud-cell:${{ github.event.inputs.tag }}"
+          fi
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push linux/amd64 Cloud Cell image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.cloud-cell
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

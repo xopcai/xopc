@@ -7,6 +7,7 @@ import { matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { VoiceCallProvider } from '@/features/voice/realtime/voice-call-provider';
 
 import { GatewayConnectLanding } from '@/components/shell/gateway-connect-landing';
+import { CloudWakingBanner } from '@/components/shell/cloud-waking-banner';
 import { PrimaryAppHeader } from '@/components/shell/primary-app-header';
 import { SecondaryRouteFallback } from '@/components/shell/route-fallbacks';
 import { SidebarColumn } from '@/components/shell/sidebar-column';
@@ -322,6 +323,7 @@ function AppShellContent() {
       <div className="app-chrome-shell flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <WindowsTitlebar />
         <TopBannerStack>
+          <CloudWakingBanner />
           <ElectronGatewayExitBanner />
           <UpdateReminderBar reminder={updateReminder} />
           <GatewayRestartBanner />

@@ -1,3 +1,4 @@
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { formatApiHttpError } from '@/lib/http-error-message';
 import { useGatewayStore } from '@/stores/gateway-store';
 
@@ -39,6 +40,27 @@ export function __resetAuthBarrierForTests(): void {
   releaseAuthBarrier();
 }
 
+const MAX_CLOUD_WAKE_RETRIES = 4;
+
+async function sleepWithAbort(ms: number, signal?: AbortSignal | null): Promise<void> {
+  if (ms <= 0) return;
+  await new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   if (authBarrier) {
     await authBarrier;
@@ -52,14 +74,60 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(input, { ...init, credentials: 'same-origin', redirect: 'error', headers });
+  const cloudMode = isCloudModeEnabled();
+  let attempt = 0;
 
-  if (res.status === 401) {
-    engageAuthBarrier();
-    useGatewayStore.getState().onUnauthorized();
+  for (;;) {
+    const res = await fetch(input, { ...init, credentials: 'same-origin', redirect: 'error', headers });
+
+    if (res.status === 401) {
+      engageAuthBarrier();
+      useGatewayStore.getState().onUnauthorized();
+      return res;
+    }
+
+    if (cloudMode && res.status === 503 && attempt < MAX_CLOUD_WAKE_RETRIES) {
+      const payload = (await res.clone().json().catch(() => null)) as {
+        error?: { code?: string; retryAfterMs?: number };
+        code?: string;
+      } | null;
+      const code = payload?.error?.code ?? payload?.code;
+      if (code === 'instance_waking' || code === 'cell_quiescing') {
+        attempt += 1;
+        const retryAfterHeader = Number(res.headers.get('Retry-After'));
+        const baseDelay =
+          typeof payload?.error?.retryAfterMs === 'number' && payload.error.retryAfterMs > 0
+            ? payload.error.retryAfterMs
+            : Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
+              ? retryAfterHeader * 1_000
+              : 1_500;
+        const waitMs = Math.min(6_000, Math.round(baseDelay * Math.pow(1.4, attempt - 1)));
+        useGatewayStore.getState().setCloudWaking(true, waitMs);
+        await sleepWithAbort(waitMs, init?.signal);
+        continue;
+      }
+    }
+
+    if (cloudMode && res.status === 402) {
+      const payload = (await res.clone().json().catch(() => null)) as {
+        error?: { code?: string };
+        code?: string;
+      } | null;
+      const code = payload?.error?.code ?? payload?.code;
+      if (code === 'insufficient_credits') {
+        useGatewayStore.getState().setCloudInsufficientCredits(true);
+      }
+      return res;
+    }
+
+    if (cloudMode && res.ok) {
+      const state = useGatewayStore.getState();
+      if (state.cloudWaking) state.setCloudWaking(false);
+      if (state.cloudInsufficientCredits) state.setCloudInsufficientCredits(false);
+    }
+
+    return res;
   }
-
-  return res;
 }
 
 export async function fetchJson<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
