@@ -241,6 +241,13 @@ export function SidebarAppMenu({
           target="_blank"
           rel="noopener noreferrer"
           className={rowClass}
+          title={
+            cloudBootstrap
+              ? language === 'zh'
+                ? `免费额度 ${formatCloudCredits(cloudBootstrap.credits.grantedCreditMicro)} · 充值余额 ${formatCloudCredits(cloudBootstrap.credits.purchasedCreditMicro)}（充值永不过期）`
+                : `Free ${formatCloudCredits(cloudBootstrap.credits.grantedCreditMicro)} · Purchased ${formatCloudCredits(cloudBootstrap.credits.purchasedCreditMicro)} (never expires)`
+              : undefined
+          }
           onMouseEnter={() => setOpenFlyout(null)}
           onFocus={() => setOpenFlyout(null)}
         >

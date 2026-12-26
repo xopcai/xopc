@@ -1,15 +1,28 @@
 import { useEffect, useState } from 'react';
-import { Coins, ExternalLink, Loader2, X } from 'lucide-react';
+import { Coins, ExternalLink, Loader2, Sparkles, X } from 'lucide-react';
 
-import { buildCloudBillingUrl } from '@/lib/cloud-mode';
+import { buildCloudBillingUrl, formatCloudCredits } from '@/lib/cloud-mode';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
+const CLOUD_WELCOME_DISMISSED_KEY = 'xopc-cloud-welcome-dismissed-v1';
+
+function readWelcomeDismissed(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(CLOUD_WELCOME_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Top status banner shown in Cloud Mode while a hibernated Hosted Cell is waking up
- * (`503 instance_waking`) or when the user's Credits balance is depleted (`402 insufficient_credits`).
+ * (`503 instance_waking`), when Credits are depleted (`402 insufficient_credits`),
+ * or as a lightweight dismissible welcome strip on first entry.
  */
 export function CloudWakingBanner() {
+  const cloudMode = useGatewayStore((s) => s.cloudMode);
+  const cloudBootstrap = useGatewayStore((s) => s.cloudBootstrap);
   const cloudWaking = useGatewayStore((s) => s.cloudWaking);
   const cloudInsufficientCredits = useGatewayStore((s) => s.cloudInsufficientCredits);
   const setCloudInsufficientCredits = useGatewayStore((s) => s.setCloudInsufficientCredits);
@@ -17,6 +30,7 @@ export function CloudWakingBanner() {
   const language = useLocaleStore((s) => s.language);
   const zh = language === 'zh';
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [welcomeDismissed, setWelcomeDismissed] = useState(readWelcomeDismissed);
 
   useEffect(() => {
     if (!cloudWaking) {
@@ -63,25 +77,60 @@ export function CloudWakingBanner() {
     );
   }
 
-  if (!cloudWaking) return null;
+  if (cloudWaking) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex items-center justify-center gap-2 border-b border-edge-subtle bg-surface-subtle px-4 py-2 text-xs font-medium text-fg-secondary"
+      >
+        <Loader2 className="size-3.5 animate-spin text-accent" aria-hidden />
+        <span>
+          {zh
+            ? '正在唤醒你的云端工作空间，通常只需几秒…'
+            : 'Waking your cloud workspace…'}
+        </span>
+        {elapsedSeconds >= 2 ? (
+          <span className="tabular-nums text-fg-muted">{elapsedSeconds}s</span>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (!cloudMode || !cloudBootstrap || welcomeDismissed) return null;
+
+  const available = formatCloudCredits(cloudBootstrap.credits.availableCreditMicro);
+  const monthlyMicro = Number(cloudBootstrap.credits.monthlyFreeCreditMicro ?? 0);
+  const monthlyText = monthlyMicro > 0 ? formatCloudCredits(monthlyMicro) : null;
+
+  const dismissWelcome = () => {
+    setWelcomeDismissed(true);
+    try {
+      globalThis.localStorage?.setItem(CLOUD_WELCOME_DISMISSED_KEY, '1');
+    } catch {
+      /* ignore storage restrictions */
+    }
+  };
 
   return (
     <div
       role="status"
-      aria-live="polite"
-      className="flex items-center justify-center gap-2 border-b border-edge-subtle bg-surface-subtle px-4 py-2 text-xs font-medium text-fg-secondary"
+      className="flex flex-wrap items-center justify-center gap-2 border-b border-edge-subtle bg-surface-subtle/70 px-4 py-1.5 text-xs text-fg-secondary"
     >
-      <Loader2 className="size-3.5 animate-spin text-accent" aria-hidden />
+      <Sparkles className="size-3.5 shrink-0 text-accent" aria-hidden />
       <span>
         {zh
-          ? '正在唤醒你的云端工作空间，通常只需几秒…'
-          : 'Waking your cloud workspace…'}
+          ? `已到账 ${available} 体验 Credits${monthlyText ? `（含每月 ${monthlyText} 免费刷新）` : ''}，云端模型、联网搜索与生图已就绪`
+          : `${available} Credits ready${monthlyText ? ` (includes ${monthlyText}/mo free refresh)` : ''} — cloud models, web search & image generation are active`}
       </span>
-      {elapsedSeconds >= 2 ? (
-        <span className="tabular-nums text-fg-muted">
-          {zh ? `${elapsedSeconds}s` : `${elapsedSeconds}s`}
-        </span>
-      ) : null}
+      <button
+        type="button"
+        onClick={dismissWelcome}
+        aria-label={zh ? '关闭欢迎提示' : 'Dismiss welcome banner'}
+        className="rounded p-0.5 text-fg-muted hover:bg-surface-hover hover:text-fg"
+      >
+        <X className="size-3.5" aria-hidden />
+      </button>
     </div>
   );
 }
