@@ -1,6 +1,7 @@
 import type {
   DesktopCapabilitySnapshot,
   DesktopDeviceCapabilityGrant,
+  DesktopProjectPermissionTier,
   DeviceFolderChange,
   DeviceFolderSnapshot,
 } from '@xopcai/endpoint-tools-protocol';
@@ -168,11 +169,36 @@ export interface ElectronDesktopEndpointStatus {
   claim?: { type: 'endpoint'; endpointId: string; token: string };
   error?: string;
   reenrollmentRequired?: boolean;
+  isCloud?: boolean;
+  standbyConnected?: boolean;
+  cellLifecycle?: string;
+  paused?: boolean;
+  activeToolLabel?: string;
+  chromeConnected?: boolean;
+  chromeTabsCount?: number;
 }
 
 export interface ElectronDesktopEndpointAPI {
   status(): Promise<ElectronDesktopEndpointStatus | undefined>;
   reenroll(): Promise<ElectronDesktopEndpointStatus | undefined>;
+  setPaused(paused: boolean): Promise<ElectronDesktopEndpointStatus | undefined>;
+  onCompanionStateChanged?(callback: (state: Partial<ElectronDesktopEndpointStatus>) => void): () => void;
+}
+
+export interface ElectronMountedProject {
+  id: string;
+  label: string;
+  path: string;
+  identity: string;
+  tier: DesktopProjectPermissionTier;
+  addedAt: number;
+}
+
+export interface ElectronProjectMountsAPI {
+  list(): Promise<ElectronMountedProject[]>;
+  add(input?: { tier?: DesktopProjectPermissionTier }): Promise<ElectronMountedProject | null>;
+  updateTier(input: { projectId: string; tier: DesktopProjectPermissionTier }): Promise<ElectronMountedProject>;
+  remove(projectId: string): Promise<boolean>;
 }
 
 export interface ElectronDeviceFoldersAPI {
@@ -792,6 +818,7 @@ export interface ElectronAPI {
   intake?: ElectronIntakeAPI;
   browser?: EmbeddedBrowserAPI;
   desktopEndpoint?: ElectronDesktopEndpointAPI;
+  projectMounts?: ElectronProjectMountsAPI;
   deviceFolders?: ElectronDeviceFoldersAPI;
   deviceCapabilities?: ElectronDeviceCapabilitiesAPI;
   clipboard?: ElectronClipboardAPI;

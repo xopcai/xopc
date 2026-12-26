@@ -1,0 +1,390 @@
+import {
+  Check,
+  Copy,
+  FolderGit2,
+  FolderPlus,
+  Globe,
+  KeyRound,
+  Loader2,
+  Pause,
+  Play,
+  ShieldAlert,
+  Trash2,
+} from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Select, SelectOption } from '@/components/ui/popover-select';
+import {
+  fetchCloudCompanionDevices,
+  issueCloudChromePairingToken,
+  revokePairedCloudChromeDevice,
+  type PairedCloudChromeDevice,
+} from '@/lib/cloud-mode';
+import { useLocaleStore } from '@/stores/locale-store';
+import type { ElectronDesktopEndpointStatus, ElectronMountedProject } from '@/types/electron';
+
+type ProjectTier = 'read_only' | 'code_edit' | 'dev_exec';
+
+export function CloudCompanionBridgePanel({ isCloudMode }: { isCloudMode: boolean }) {
+  const zh = useLocaleStore((s) => s.language) === 'zh';
+  const endpointApi = window.electronAPI?.desktopEndpoint;
+  const projectApi = window.electronAPI?.projectMounts;
+
+  const [status, setStatus] = useState<ElectronDesktopEndpointStatus | undefined>();
+  const [projects, setProjects] = useState<ElectronMountedProject[]>([]);
+  const [pairedChrome, setPairedChrome] = useState<PairedCloudChromeDevice[]>([]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [addingProject, setAddingProject] = useState(false);
+  const [pairingCode, setPairingCode] = useState<string | null>(null);
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [error, setError] = useState('');
+
+  const refresh = useCallback(async () => {
+    try {
+      if (endpointApi) {
+        const s = await endpointApi.status();
+        setStatus(s);
+      }
+      if (projectApi) {
+        const list = await projectApi.list();
+        setProjects(list ?? []);
+      }
+      if (isCloudMode) {
+        const remote = await fetchCloudCompanionDevices();
+        if (remote?.ok) {
+          setPairedChrome(remote.pairedChromeDevices ?? []);
+        }
+      }
+    } catch {
+      /* ignore non-fatal refresh errors */
+    }
+  }, [endpointApi, projectApi, isCloudMode]);
+
+  useEffect(() => {
+    void refresh();
+    const unsub = endpointApi?.onCompanionStateChanged?.((patch) => {
+      setStatus((prev) => (prev ? { ...prev, ...patch } : (patch as ElectronDesktopEndpointStatus)));
+    });
+    return () => {
+      unsub?.();
+    };
+  }, [endpointApi, refresh]);
+
+  if (!isCloudMode) return null;
+
+  const togglePaused = async () => {
+    if (!endpointApi?.setPaused) return;
+    setError('');
+    try {
+      const next = await endpointApi.setPaused(!status?.paused);
+      if (next) setStatus(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleAddProject = async () => {
+    if (!projectApi) return;
+    setAddingProject(true);
+    setError('');
+    try {
+      const added = await projectApi.add({ tier: 'read_only' });
+      if (added) await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAddingProject(false);
+    }
+  };
+
+  const handleTierChange = async (projectId: string, tier: ProjectTier) => {
+    if (!projectApi) return;
+    setBusyId(projectId);
+    setError('');
+    try {
+      await projectApi.updateTier({ projectId, tier });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRemoveProject = async (projectId: string) => {
+    if (!projectApi) return;
+    setBusyId(projectId);
+    setError('');
+    try {
+      await projectApi.remove(projectId);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleGenerateChromeCode = async () => {
+    setPairingBusy(true);
+    setError('');
+    setCopiedCode(false);
+    try {
+      const res = await issueCloudChromePairingToken();
+      if (!res.ok || !res.pairingCode) {
+        throw new Error(res.message || (zh ? '生成配对码失败' : 'Failed to generate pairing code'));
+      }
+      setPairingCode(res.pairingCode);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPairingBusy(false);
+    }
+  };
+
+  const handleCopyCode = async () => {
+    if (!pairingCode) return;
+    await navigator.clipboard.writeText(pairingCode).catch(() => {});
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2_000);
+  };
+
+  const handleRevokeChrome = async (deviceId: string) => {
+    setBusyId(deviceId);
+    try {
+      await revokePairedCloudChromeDevice(deviceId);
+      await refresh();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const bridgeLabel = status?.paused
+    ? zh ? '已暂停（Kill Switch）' : 'Paused (Kill Switch)'
+    : status?.connected
+      ? zh ? '已挂载至云端 Cell' : 'Attached to Cloud Cell'
+      : status?.standbyConnected
+        ? zh ? '云端待命（休眠 0 算力）' : 'Standby ($0 idle compute)'
+        : zh ? '正在连接伴侣通道…' : 'Connecting companion…';
+
+  return (
+    <div className="mt-5 space-y-4 rounded-xl border border-edge bg-surface-inset/50 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span
+              className={`size-2 shrink-0 rounded-full ${
+                status?.paused
+                  ? 'bg-warning-fg'
+                  : status?.connected || status?.standbyConnected
+                    ? 'bg-success-fg'
+                    : 'bg-fg-subtle'
+              }`}
+            />
+            <h3 className="text-sm font-medium text-fg">
+              {zh ? 'Cloud Companion 本机桥接' : 'Cloud Companion Local Bridge'}
+            </h3>
+            <span className="rounded-full border border-edge bg-surface-panel px-2 py-0.5 text-[11px] text-fg-muted">
+              {bridgeLabel}
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-fg-muted">
+            {zh
+              ? '连着 XOPC Cloud 的同时，安全授权本机项目文件夹和已登录 Chrome 给云端 Agent 调用；所有权限与敏感文件屏蔽均在本机强制裁决。'
+              : 'Expose selected local project folders and your logged-in Chrome to Cloud Agent while keeping full edge permission enforcement on this computer.'}
+          </p>
+        </div>
+        {endpointApi?.setPaused ? (
+          <Button
+            type="button"
+            variant={status?.paused ? 'primary' : 'tonal'}
+            className="h-8 px-2.5 text-xs"
+            onClick={() => void togglePaused()}
+          >
+            {status?.paused ? (
+              <>
+                <Play className="mr-1.5 size-3.5" aria-hidden />
+                {zh ? '恢复桥接' : 'Resume bridge'}
+              </>
+            ) : (
+              <>
+                <Pause className="mr-1.5 size-3.5" aria-hidden />
+                {zh ? '暂停本机桥接' : 'Pause bridge'}
+              </>
+            )}
+          </Button>
+        ) : null}
+      </div>
+
+      {status?.activeToolLabel ? (
+        <div className="flex items-center gap-2 rounded-lg border border-accent/30 bg-accent-soft/20 px-3 py-2 text-xs text-fg">
+          <Loader2 className="size-3.5 animate-spin text-accent-fg" aria-hidden />
+          <span>
+            {zh ? `云端正在执行本机能力：${status.activeToolLabel}` : `Cloud Agent invoking: ${status.activeToolLabel}`}
+          </span>
+        </div>
+      ) : null}
+
+      {/* Phase 2: Authorized Local Projects */}
+      {projectApi ? (
+        <div className="space-y-2.5 border-t border-edge/70 pt-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-fg">
+              <FolderGit2 className="size-3.5 text-fg-muted" aria-hidden />
+              <span>{zh ? '已授权本地项目文件夹' : 'Authorized local project folders'}</span>
+            </div>
+            <Button
+              type="button"
+              variant="tonal"
+              className="h-8 px-2.5 text-xs"
+              disabled={addingProject}
+              onClick={() => void handleAddProject()}
+            >
+              {addingProject ? (
+                <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden />
+              ) : (
+                <FolderPlus className="mr-1.5 size-3.5" aria-hidden />
+              )}
+              {zh ? '授权项目目录' : 'Authorize project'}
+            </Button>
+          </div>
+
+          {projects.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-edge px-3 py-2.5 text-xs text-fg-muted">
+              {zh
+                ? '尚未授权任何本地项目。授权后，在手机或网页版对话中即可直接阅读、修改代码或运行单测（自动屏蔽 .env 与私钥文件）。'
+                : 'No local projects authorized yet. Once added, Cloud Agent can read, patch, or test code from web or mobile (.env and key files are always blocked).'}
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {projects.map((proj) => (
+                <li
+                  key={proj.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-edge bg-surface-panel px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-medium text-fg">{proj.label}</div>
+                    <div className="truncate text-[11px] text-fg-subtle">{proj.path}</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Select
+                      value={proj.tier}
+                      disabled={busyId === proj.id}
+                      onChange={(event) => void handleTierChange(proj.id, event.target.value as ProjectTier)}
+                      aria-label={zh ? '项目权限级别' : 'Project permission tier'}
+                      className="h-8 min-w-[132px] text-xs"
+                    >
+                      <SelectOption value="read_only">{zh ? '只读检索' : 'Read only'}</SelectOption>
+                      <SelectOption value="code_edit">{zh ? '代码读写' : 'Code edit'}</SelectOption>
+                      <SelectOption value="dev_exec">{zh ? '读写 + 跑命令' : 'Edit + Exec'}</SelectOption>
+                    </Select>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="h-8 px-2 text-xs"
+                      disabled={busyId === proj.id}
+                      onClick={() => void handleRemoveProject(proj.id)}
+                      aria-label={zh ? '移除项目授权' : 'Remove project authorization'}
+                    >
+                      <Trash2 className="size-3.5 text-fg-muted hover:text-danger-fg" aria-hidden />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
+
+      {/* Phase 3 & 4: Local Chrome Extension Bridge */}
+      <div className="space-y-2.5 border-t border-edge/70 pt-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-fg">
+            <Globe className="size-3.5 text-fg-muted" aria-hidden />
+            <span>{zh ? '本机已登录 Chrome 扩展桥接' : 'Local logged-in Chrome extension bridge'}</span>
+            {endpointApi ? (
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] ${
+                  status?.chromeConnected
+                    ? 'bg-success-soft text-success-fg'
+                    : 'bg-surface-panel text-fg-subtle'
+                }`}
+              >
+                {status?.chromeConnected
+                  ? zh ? '桌面伴侣已自动连上 Chrome' : 'Auto-bridged via Desktop'
+                  : zh ? '等待本机 Chrome 扩展' : 'Waiting for Chrome ext'}
+              </span>
+            ) : null}
+          </div>
+          <Button
+            type="button"
+            variant="tonal"
+            className="h-8 px-2.5 text-xs"
+            disabled={pairingBusy}
+            onClick={() => void handleGenerateChromeCode()}
+          >
+            {pairingBusy ? (
+              <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden />
+            ) : (
+              <KeyRound className="mr-1.5 size-3.5" aria-hidden />
+            )}
+            {zh ? '生成独立 Chrome 配对码' : 'Pair Chrome directly'}
+          </Button>
+        </div>
+
+        <p className="text-xs text-fg-muted">
+          {zh
+            ? '当云端浏览器遇到强风控或需要已登录态时，可自动或一键切换至你本机的 Chrome（独立 XOPC 标签页组隔离，不碰其他隐私标签页）。'
+            : 'Automatically or on-demand route anti-bot or authenticated sites to your real Chrome inside an isolated XOPC tab group.'}
+        </p>
+
+        {pairingCode ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/30 bg-surface-panel px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] text-fg-muted">
+                {zh ? '5 分钟一次性云端 Chrome 配对码（粘贴到扩展侧边栏即可直连，无需桌面端）：' : 'One-time 5-minute Chrome pairing code (paste in extension side panel):'}
+              </div>
+              <code className="mt-0.5 block truncate font-mono text-xs text-fg">{pairingCode}</code>
+            </div>
+            <Button type="button" variant="tonal" className="h-8 px-2.5 text-xs" onClick={() => void handleCopyCode()}>
+              {copiedCode ? <Check className="mr-1 size-3.5" aria-hidden /> : <Copy className="mr-1 size-3.5" aria-hidden />}
+              {copiedCode ? (zh ? '已复制' : 'Copied') : (zh ? '复制' : 'Copy')}
+            </Button>
+          </div>
+        ) : null}
+
+        {pairedChrome.length > 0 ? (
+          <ul className="space-y-1.5">
+            {pairedChrome.map((dev) => (
+              <li
+                key={dev.deviceId}
+                className="flex items-center justify-between gap-2 rounded-lg border border-edge bg-surface-panel px-3 py-1.5 text-xs"
+              >
+                <span className="truncate text-fg">{dev.displayName}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  disabled={busyId === dev.deviceId}
+                  onClick={() => void handleRevokeChrome(dev.deviceId)}
+                >
+                  <Trash2 className="mr-1 size-3 text-fg-muted" aria-hidden />
+                  {zh ? '吊销' : 'Revoke'}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+
+      {error ? (
+        <p role="alert" className="flex items-center gap-1.5 text-xs text-danger-fg">
+          <ShieldAlert className="size-3.5 shrink-0" aria-hidden />
+          <span>{error}</span>
+        </p>
+      ) : null}
+    </div>
+  );
+}

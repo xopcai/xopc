@@ -62,6 +62,16 @@ export const BROWSER_CONTROL_ENDPOINT_DESCRIPTOR = {
   resultKinds: ['json'],
 } as const;
 
+export const DESKTOP_CHROME_CONTROL_TOOL_NAME = 'desktop.chrome.control';
+
+export const DESKTOP_CHROME_CONTROL_DESCRIPTOR = {
+  ...BROWSER_CONTROL_ENDPOINT_DESCRIPTOR,
+  name: DESKTOP_CHROME_CONTROL_TOOL_NAME,
+  title: 'Desktop-bridged Chrome control transport',
+  description:
+    'Internal authenticated transport relaying xopc Chrome Extension CDP actions through the Desktop Cloud Companion.',
+} as const;
+
 export interface BrowserExpectation {
   urlIncludes?: string;
   titleIncludes?: string;

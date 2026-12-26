@@ -35,6 +35,11 @@ import { createLogger } from '../../src/utils/logger.js';
 import { DesktopFolderStore } from '../files/device-folders.js';
 import { localGatewayOrigin } from '../gateway/local-connection.js';
 import type { DesktopGatewayTarget } from '../gateway/desktop-transport.js';
+import {
+  CloudStandbyClient,
+  CLOUD_CELL_HIBERNATED_CLOSE_CODE,
+  type CloudStandbyProjectSummary,
+} from './cloud-standby-client.js';
 import { DesktopCapabilityStore } from './device-capability-store.js';
 import { uploadDesktopFrame } from './frame-upload.js';
 import { getDesktopEndpointMessages } from './messages.js';
@@ -44,11 +49,15 @@ const log = createLogger('DesktopEndpointHost');
 
 export class DesktopEndpointHost {
   private client?: RealtimeClient;
+  private standbyClient?: CloudStandbyClient;
   private controller?: EndpointToolHostController;
   private claim?: EndpointTurnClaim;
   private retry?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private connecting = false;
+  private paused = false;
+  private cellHibernated = false;
+  private activeToolLabel?: string;
   private error?: string;
   private reenrollmentRequired = false;
   private reenrolling = false;
@@ -66,6 +75,16 @@ export class DesktopEndpointHost {
     window(): BrowserWindow | null;
     embeddedBrowser?: EmbeddedBrowserService;
     launchSecret?: () => string | undefined;
+    extraTools?: () => import('@xopcai/endpoint-tools-client').EndpointToolDefinition[];
+    getStandbyProjects?: () => Promise<CloudStandbyProjectSummary[]>;
+    getChromeBridgeStatus?: () => { connected: boolean; tabsCount: number };
+    onCompanionStateChange?: (state: {
+      standbyConnected: boolean;
+      cellAttached: boolean;
+      paused: boolean;
+      activeToolLabel?: string;
+      cellLifecycle?: string;
+    }) => void;
   }) {}
 
   private visible(): boolean {
@@ -74,13 +93,83 @@ export class DesktopEndpointHost {
   }
 
   snapshot() {
+    const conn = this.options.connection();
+    const isCloud = Boolean(conn && 'isCloud' in conn && conn.isCloud);
+    const chrome = this.options.getChromeBridgeStatus?.() ?? { connected: false, tabsCount: 0 };
     return {
       connected: !!this.claim,
       claim: this.claim,
       error: this.error,
       reenrollmentRequired: this.reenrollmentRequired,
       platform: process.platform,
+      isCloud,
+      standbyConnected: this.standbyClient?.isConnected() ?? false,
+      cellLifecycle: this.standbyClient?.getCellLifecycle(),
+      paused: this.paused,
+      activeToolLabel: this.activeToolLabel,
+      chromeConnected: chrome.connected,
+      chromeTabsCount: chrome.tabsCount,
     };
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      this.disconnectCellSession('companion_paused');
+    } else if (!this.stopped) {
+      const conn = this.options.connection();
+      const isCloud = Boolean(conn && 'isCloud' in conn && conn.isCloud);
+      if (!isCloud || this.standbyClient?.getCellLifecycle() === 'online') {
+        void this.attachCell();
+      }
+    }
+    void this.standbyClient?.publishUpdate();
+    this.emitCompanionState();
+  }
+
+  notifyStandbyMetadataChanged(): void {
+    void this.standbyClient?.publishUpdate();
+  }
+
+  /**
+   * Re-registers endpoint tools with an already-attached Gateway/Cell when dynamic local bridges
+   * (such as the local Chrome extension) connect or disconnect. Never wakes a hibernated Cloud Cell.
+   */
+  refreshAttachedCapabilities(): void {
+    void this.standbyClient?.publishUpdate();
+    if (this.stopped || this.paused || !this.claim) return;
+    this.disconnectCellSession('capabilities_changed');
+    void this.attachCell();
+  }
+
+  private emitCompanionState(): void {
+    this.options.onCompanionStateChange?.({
+      standbyConnected: this.standbyClient?.isConnected() ?? false,
+      cellAttached: Boolean(this.claim),
+      paused: this.paused,
+      activeToolLabel: this.activeToolLabel,
+      cellLifecycle: this.standbyClient?.getCellLifecycle(),
+    });
+  }
+
+  private disconnectCellSession(reason: string): void {
+    clearTimeout(this.retry);
+    this.claim = undefined;
+    this.activeToolLabel = undefined;
+    this.publishFolders = undefined;
+    this.changeCapability = undefined;
+    this.options.embeddedBrowser?.revokeAllGrants(reason);
+    const current = this.client;
+    this.client = undefined;
+    current?.disconnect();
+    this.controller?.disconnect();
+    this.controller = undefined;
+    this.emitCompanionState();
   }
 
   async deviceFolders() {
@@ -160,7 +249,61 @@ export class DesktopEndpointHost {
   }
 
   async start(): Promise<void> {
-    if (this.stopped || this.connecting || this.client || this.reenrollmentRequired) return;
+    if (this.stopped || this.reenrollmentRequired) return;
+    const connection = this.options.connection();
+    const isCloud = Boolean(connection && 'isCloud' in connection && connection.isCloud);
+
+    if (isCloud) {
+      // In Cloud mode, connect to the zero-wake Edge Standby Hub first.
+      // Only attach the passive Cell Endpoint WS when Edge reports the Cell is online/awake!
+      if (!this.standbyClient) {
+        this.standbyClient = new CloudStandbyClient({
+          getTarget: () => {
+            const current = this.options.connection();
+            return current && 'isCloud' in current && current.isCloud ? current : undefined;
+          },
+          getPayload: async () => {
+            const identity = await this.identity();
+            const projects = (await this.options.getStandbyProjects?.().catch(() => [])) ?? [];
+            const chrome = this.options.getChromeBridgeStatus?.() ?? { connected: false, tabsCount: 0 };
+            const capabilities = ['desktop.folders', 'desktop.workspace'];
+            if (chrome.connected) capabilities.push('browser.control');
+            return {
+              deviceId: identity.data.principalId,
+              principalId: identity.data.principalId,
+              displayName: identity.data.displayName ?? 'xopc Desktop',
+              platform: process.platform,
+              paused: this.paused,
+              chromeConnected: chrome.connected,
+              chromeTabsCount: chrome.tabsCount,
+              projects,
+              capabilities,
+            };
+          },
+          onCellAwake: () => {
+            this.cellHibernated = false;
+            if (!this.paused && !this.stopped) {
+              void this.attachCell();
+            }
+          },
+          onCellHibernated: () => {
+            this.cellHibernated = true;
+            this.disconnectCellSession('cell_hibernated');
+          },
+          onStateChange: () => {
+            this.emitCompanionState();
+          },
+        });
+        this.standbyClient.start();
+      }
+      return;
+    }
+
+    await this.attachCell();
+  }
+
+  async attachCell(): Promise<void> {
+    if (this.stopped || this.paused || this.connecting || this.client || this.reenrollmentRequired) return;
     clearTimeout(this.retry);
     this.connecting = true;
     try {
@@ -172,8 +315,16 @@ export class DesktopEndpointHost {
           ? getDesktopEndpointMessages(getElectronShellLanguage()).protocolIncompatible
           : 'Desktop endpoint is not ready. Check the selected Gateway and keychain.';
       }
-      if (!this.stopped && !this.reenrollmentRequired && !(error instanceof RealtimeConnectionError && !error.retryable)) {
-        this.retry = setTimeout(() => { void this.start(); }, 2000);
+      const conn = this.options.connection();
+      const isCloud = Boolean(conn && 'isCloud' in conn && conn.isCloud);
+      // In Cloud mode, never retry blindly if the Cell is hibernated (wait for standby `cell.awake`)
+      const shouldRetry = !this.stopped
+        && !this.paused
+        && !this.reenrollmentRequired
+        && !(isCloud && this.cellHibernated)
+        && !(error instanceof RealtimeConnectionError && !error.retryable);
+      if (shouldRetry) {
+        this.retry = setTimeout(() => { void this.attachCell(); }, isCloud ? 5_000 : 2_000);
       }
     } finally {
       this.connecting = false;
@@ -257,14 +408,34 @@ export class DesktopEndpointHost {
   }
 
   private async connect(): Promise<void> {
-    const connection = this.options.connection();
-    if (!connection) throw new Error('Gateway unavailable');
-    const base = 'origin' in connection ? connection.origin : localGatewayOrigin(connection);
-    const headers = { Authorization: `Bearer ${connection.token}`, 'Content-Type': 'application/json' };
+    const initialConnection = this.options.connection();
+    if (!initialConnection) throw new Error('Gateway unavailable');
+    const getLiveConnection = () => this.options.connection() ?? initialConnection;
+    const isCloudConnection = (conn: DesktopGatewayTarget | { port: number; token: string }): conn is DesktopGatewayTarget =>
+      'isCloud' in conn && Boolean(conn.isCloud);
+    const base = 'origin' in initialConnection ? initialConnection.origin : localGatewayOrigin(initialConnection);
+    const buildHeaders = (includeJson = true): Record<string, string> => {
+      const live = getLiveConnection();
+      return {
+        Authorization: `Bearer ${live.token}`,
+        ...(includeJson ? { 'Content-Type': 'application/json' } : {}),
+        ...(isCloudConnection(live) ? { 'x-xopc-client-kind': 'electron' } : {}),
+      };
+    };
+    const fetchWithCloudRefresh = async (path: string, init: RequestInit): Promise<Response> => {
+      let response = await fetch(base + path, { ...init, headers: { ...buildHeaders(init.method === 'POST'), ...(init.headers as Record<string, string> | undefined) } });
+      const live = getLiveConnection();
+      if (response.status === 401 && isCloudConnection(live) && live.onCloudUnauthorized) {
+        const refreshed = await live.onCloudUnauthorized();
+        if (refreshed) {
+          response = await fetch(base + path, { ...init, headers: { ...buildHeaders(init.method === 'POST'), ...(init.headers as Record<string, string> | undefined) } });
+        }
+      }
+      return response;
+    };
     const request = async (path: string, body: unknown, signal?: AbortSignal) => {
-      const result = await fetch(base + path, {
+      const result = await fetchWithCloudRefresh(path, {
         method: 'POST',
-        headers,
         body: JSON.stringify(body),
         redirect: 'error',
         signal: AbortSignal.any([this.lifetime.signal, signal ?? AbortSignal.timeout(10_000)]),
@@ -282,7 +453,7 @@ export class DesktopEndpointHost {
     const identityDirectory = dirname(this.identityPath());
     const displayName = identity.data.displayName ?? 'xopc Desktop';
     const registerIdentity = async () => {
-      await assertGatewayCompatibility(connection, this.lifetime.signal);
+      await assertGatewayCompatibility(getLiveConnection(), this.lifetime.signal);
       return request('/api/endpoint-tools/principals', {
         principalId: identity.data.principalId,
         publicKey: identity.data.publicKey,
@@ -292,9 +463,9 @@ export class DesktopEndpointHost {
       });
     };
     await registerIdentity();
-    if (this.stopped) return;
-    const compatibilityResponse = await fetch(base + '/api/endpoint-tools/compatibility', {
-      headers,
+    if (this.stopped || this.paused) return;
+    const compatibilityResponse = await fetchWithCloudRefresh('/api/endpoint-tools/compatibility', {
+      method: 'GET',
       redirect: 'error',
       signal: this.lifetime.signal,
     });
@@ -405,6 +576,7 @@ export class DesktopEndpointHost {
           return { content: [{ type: 'json' as const, value: reply }] };
         },
       }] satisfies import('@xopcai/endpoint-tools-client').EndpointToolDefinition[] : []),
+      ...(this.options.extraTools?.() ?? []),
     ]);
     const capabilityGrantPath = ({ descriptor: { name, effect, requiredPermissions } }: EndpointToolApprovalRequest) => {
       if (!gatewayScope) return;
@@ -416,6 +588,12 @@ export class DesktopEndpointHost {
       getAvailability,
       createMessageId: randomUUID,
       authorize: async request => {
+        if (this.paused) {
+          throw new EndpointToolClientError('PERMISSION_DENIED', 'Desktop Companion bridge is currently paused by the user');
+        }
+        if (this.screenLocked) {
+          throw new EndpointToolClientError('PERMISSION_DENIED', 'Desktop Companion bridge is locked while screen is locked');
+        }
         if (request.gatewayCapabilityAuthorized && !await capabilityStore?.allows(request.descriptor.name)) {
           throw new EndpointToolClientError('PERMISSION_DENIED', 'This computer did not grant the capability to Gateway');
         }
@@ -460,7 +638,7 @@ export class DesktopEndpointHost {
       },
       uploadFile: (grant, file, context) => uploadDesktopFrame({
         base,
-        token: connection.token,
+        token: getLiveConnection().token,
         endpointId,
         grant,
         file,
@@ -484,8 +662,31 @@ export class DesktopEndpointHost {
         clientKind: 'desktop',
         protocolVersion: REALTIME_PROTOCOL_VERSION,
       }, signal)).payload,
-      getWebSocketUrl: () => base.replace(/^http/, 'ws') + '/api/realtime/v1/ws',
-      createWebSocket: (url) => new WebSocket(url) as unknown as RealtimeWebSocket,
+      getWebSocketUrl: () => {
+        const live = getLiveConnection();
+        const wsBase = base.replace(/^http/, 'ws') + '/api/realtime/v1/ws';
+        return isCloudConnection(live) ? `${wsBase}?wsRole=companion-endpoint` : wsBase;
+      },
+      createWebSocket: (url) => {
+        const live = getLiveConnection();
+        const socket = isCloudConnection(live)
+          ? new WebSocket(url, {
+              headers: {
+                Authorization: `Bearer ${live.token}`,
+                'x-xopc-client-kind': 'electron',
+                'x-xopc-ws-role': 'companion-endpoint',
+              },
+            })
+          : new WebSocket(url);
+        socket.once('close', (code) => {
+          if (code === CLOUD_CELL_HIBERNATED_CLOSE_CODE && isCloudConnection(live)) {
+            // Cell hibernated cleanly; drop back to zero-cost Edge Standby without re-waking Cell.
+            this.cellHibernated = true;
+            this.disconnectCellSession('cell_hibernated');
+          }
+        });
+        return socket as unknown as RealtimeWebSocket;
+      },
     });
     let latestConnectionInstanceId = '';
     realtime.setEndpoint({
@@ -522,6 +723,7 @@ export class DesktopEndpointHost {
         const claim: EndpointTurnClaim = { type: 'endpoint', endpointId, token: turnToken };
         this.claim = claim;
         controller.connect(message => realtime.sendEndpointMessage(message));
+        this.emitCompanionState();
         if (capabilityStore) {
           const publish = async (snapshot: DesktopCapabilitySnapshot) => {
             if (this.claim !== claim) throw new Error('DESKTOP_CAPABILITY_CONNECTION_CHANGED');
@@ -571,13 +773,26 @@ export class DesktopEndpointHost {
           });
         }
       },
-      onMessage: message => { void controller.handleMessage(message); },
+      onMessage: message => {
+        if (message && typeof message === 'object' && message.type === 'tool.invoke') {
+          this.activeToolLabel = message.payload.toolName;
+          this.emitCompanionState();
+        }
+        void controller.handleMessage(message).finally(() => {
+          if (this.activeToolLabel) {
+            this.activeToolLabel = undefined;
+            this.emitCompanionState();
+          }
+        });
+      },
       onDisconnected: () => {
         this.claim = undefined;
+        this.activeToolLabel = undefined;
         this.options.embeddedBrowser?.revokeAllGrants('endpoint_disconnected');
         this.publishFolders = undefined;
         this.changeCapability = undefined;
         controller.disconnect();
+        this.emitCompanionState();
       },
     });
     this.client = realtime;
@@ -593,6 +808,8 @@ export class DesktopEndpointHost {
     this.stopped = true;
     this.lifetime.abort();
     clearTimeout(this.retry);
+    this.standbyClient?.close();
+    this.standbyClient = undefined;
     this.options.embeddedBrowser?.revokeAllGrants('host_closed');
     this.client?.disconnect();
     this.controller?.disconnect();

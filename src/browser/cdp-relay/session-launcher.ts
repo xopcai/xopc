@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import {
   BROWSER_CONTROL_ENDPOINT_TOOL_NAME,
+  DESKTOP_CHROME_CONTROL_TOOL_NAME,
 } from '@xopcai/browser-control-contract';
 import {
   DESKTOP_MANAGED_BROWSER_TOOL,
@@ -107,10 +108,67 @@ export function findDesktopManagedBrowserEndpoint(endpointTools?: EndpointToolRu
   )?.endpointId;
 }
 
+export interface ResolvedChromeBrowserEndpoint {
+  endpointId: string;
+  toolName: typeof BROWSER_CONTROL_ENDPOINT_TOOL_NAME | typeof DESKTOP_CHROME_CONTROL_TOOL_NAME;
+}
+
+export function findChromeBrowserEndpointWithTool(
+  endpointTools?: EndpointToolRuntime,
+  preferredEndpointId?: string,
+): ResolvedChromeBrowserEndpoint | undefined {
+  const endpoints = endpointTools?.registry.list() ?? [];
+  const check = (ep: (typeof endpoints)[number]): ResolvedChromeBrowserEndpoint | undefined => {
+    if (ep.kind === 'browser' && ep.tools.some((t) => t.descriptor.name === BROWSER_CONTROL_ENDPOINT_TOOL_NAME)) {
+      return { endpointId: ep.endpointId, toolName: BROWSER_CONTROL_ENDPOINT_TOOL_NAME };
+    }
+    if (ep.kind === 'desktop' && ep.tools.some((t) => t.descriptor.name === DESKTOP_CHROME_CONTROL_TOOL_NAME)) {
+      return { endpointId: ep.endpointId, toolName: DESKTOP_CHROME_CONTROL_TOOL_NAME };
+    }
+    return undefined;
+  };
+  if (preferredEndpointId) {
+    const explicit = endpoints.find((ep) => ep.endpointId === preferredEndpointId);
+    return explicit ? check(explicit) : undefined;
+  }
+  for (const ep of endpoints) {
+    const match = check(ep);
+    if (match) return match;
+  }
+  return undefined;
+}
+
 export function findChromeBrowserEndpoint(endpointTools?: EndpointToolRuntime): string | undefined {
-  return endpointTools?.registry.list().find((ep) =>
-    ep.kind === 'browser' && ep.tools.some((t) => t.descriptor.name === BROWSER_CONTROL_ENDPOINT_TOOL_NAME),
-  )?.endpointId;
+  return findChromeBrowserEndpointWithTool(endpointTools)?.endpointId;
+}
+
+/**
+ * Checks whether a target URL/origin matches a user-configured `localChromeDomains` preference rule
+ * (exact host or `*.example.com` wildcard) for Cloud-to-Local hybrid Chrome routing.
+ */
+export function matchesLocalChromeDomainPreference(
+  navigationOrigin: string | undefined,
+  localChromeDomains: readonly string[] | undefined,
+): boolean {
+  if (!navigationOrigin || !localChromeDomains?.length) return false;
+  let hostname = '';
+  try {
+    hostname = new URL(navigationOrigin).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (!hostname) return false;
+  for (const rawRule of localChromeDomains) {
+    const rule = rawRule.trim().toLowerCase();
+    if (!rule) continue;
+    if (rule.startsWith('*.')) {
+      const suffix = rule.slice(2);
+      if (hostname === suffix || hostname.endsWith(`.${suffix}`)) return true;
+    } else if (hostname === rule) {
+      return true;
+    }
+  }
+  return false;
 }
 
 async function invokeDesktopManaged(
@@ -149,14 +207,19 @@ export async function launchUnifiedPlaywrightSession(
   const { sessionId, conversationId, config, endpointTools } = options;
   const { chromium } = await loadPlaywrightCoreModule();
 
-  // 1. Attached Chrome Tab or explicit Chrome target
+  // 1. Attached Chrome Tab, explicit Chrome target, or user-configured localChromeDomains preference
+  const prefersLocalChromeByDomain =
+    options.browserTarget !== 'builtin'
+    && matchesLocalChromeDomainPreference(options.navigationOrigin, config.routing?.localChromeDomains);
   const wantChrome = Boolean(options.attachedTab)
     || options.browserTarget === 'chrome'
+    || prefersLocalChromeByDomain
     || (options.browserTarget !== 'builtin' && config.driver.kind === 'extension');
 
   if (wantChrome) {
-    const endpointId = options.attachedTab?.endpointId ?? options.chromeEndpointId ?? findChromeBrowserEndpoint(endpointTools);
-    if (endpointId && endpointTools) {
+    const preferredEndpointId = options.attachedTab?.endpointId ?? options.chromeEndpointId;
+    const resolvedChrome = findChromeBrowserEndpointWithTool(endpointTools, preferredEndpointId);
+    if (resolvedChrome && endpointTools) {
       const constraint: CdpAttachedTabConstraint | undefined = options.attachedTab
         ? {
             singleTabId: options.attachedTab.tabId,
@@ -164,7 +227,12 @@ export async function launchUnifiedPlaywrightSession(
             readOnly: options.attachedTab.readOnly,
           }
         : undefined;
-      const backend = new ExtensionCdpBackend(endpointTools, endpointId, conversationId);
+      const backend = new ExtensionCdpBackend(
+        endpointTools,
+        resolvedChrome.endpointId,
+        conversationId,
+        resolvedChrome.toolName,
+      );
       const relay = new VirtualCdpServer(backend, constraint);
       const wsUrl = await relay.start();
       try {
@@ -192,6 +260,12 @@ export async function launchUnifiedPlaywrightSession(
     }
     if (options.attachedTab) {
       throw new Error('Chrome extension is not connected. Open Chrome with the xopc extension enabled.');
+    }
+    if (prefersLocalChromeByDomain) {
+      throw new Error(
+        `Site "${options.navigationOrigin}" is configured to open in your local Chrome (browser.routing.localChromeDomains), `
+        + 'but your desktop Chrome bridge is currently offline. Open XOPC Desktop or the Chrome extension to continue.',
+      );
     }
     if (options.browserTarget === 'chrome') {
       // Zero-extension native fallback: check if user enabled chrome://inspect/#remote-debugging.

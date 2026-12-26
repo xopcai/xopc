@@ -11,9 +11,12 @@ import {
   BROWSER_CONTROL_ENDPOINT_DESCRIPTOR,
   BROWSER_CONTROL_ENDPOINT_INPUT_SCHEMA,
   BROWSER_CONTROL_ENDPOINT_OUTPUT_SCHEMA,
+  DESKTOP_CHROME_CONTROL_TOOL_NAME,
 } from '@xopcai/browser-control-contract';
 import {
   ARTIFACT_CAPABLE_ENDPOINT_KINDS,
+  DESKTOP_PROJECT_READ_POLICY_ID,
+  DESKTOP_PROJECT_WRITE_POLICY_ID,
   ENDPOINT_MAX_CONCURRENT_INVOCATIONS,
   ENDPOINT_PRIVATE_MAX_TIMEOUT_MS,
   ENDPOINT_SANDBOX_MAX_CONCURRENT_INVOCATIONS,
@@ -23,6 +26,7 @@ import {
   locationDescriptor,
   deviceFolderDescriptors,
   desktopCommandDescriptor,
+  desktopProjectDescriptors,
   desktopTerminalDescriptors,
   endpointArtifactExportDescriptor,
   endpointArtifactImportDescriptor,
@@ -92,6 +96,8 @@ const POLICY_BY_TOOL: Readonly<Record<string, TrustedToolContract>> = {
   [REMOTE_BROWSER_CONTROL_TOOL]: contract(REMOTE_BROWSER_DESCRIPTOR.policyId, REMOTE_BROWSER_DESCRIPTOR.outputSchema, ['json', 'file'], ['browser-control'], REMOTE_BROWSER_DESCRIPTOR.inputSchema),
   ...Object.fromEntries(deviceFolderDescriptors().map(descriptor => [descriptor.name,
     contract(descriptor.policyId, descriptor.outputSchema, descriptor.resultKinds, descriptor.requiredPermissions, descriptor.inputSchema)])),
+  ...Object.fromEntries(desktopProjectDescriptors().map(descriptor => [descriptor.name,
+    contract(descriptor.policyId, descriptor.outputSchema, descriptor.resultKinds, descriptor.requiredPermissions, descriptor.inputSchema)])),
   ...Object.fromEntries(desktopTerminalDescriptors().map(descriptor => [descriptor.name,
     contract(descriptor.policyId, descriptor.outputSchema, descriptor.resultKinds, descriptor.requiredPermissions, descriptor.inputSchema)])),
   'desktop.command.run': (() => {
@@ -154,6 +160,7 @@ const POLICY_BY_TOOL: Readonly<Record<string, TrustedToolContract>> = {
   'mobile.clipboard.write': contract('user.foreground-write', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], ['clipboard-write']),
   'mobile.app.open_url': contract('user.foreground-write', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], ['open-external-url']),
   'browser.control': contract('browser.control', BROWSER_CONTROL_ENDPOINT_OUTPUT_SCHEMA, ['json'], ['browser-control'], BROWSER_CONTROL_ENDPOINT_INPUT_SCHEMA),
+  [DESKTOP_CHROME_CONTROL_TOOL_NAME]: contract('browser.control', BROWSER_CONTROL_ENDPOINT_OUTPUT_SCHEMA, ['json'], ['browser-control'], BROWSER_CONTROL_ENDPOINT_INPUT_SCHEMA),
 };
 
 export class EndpointToolPolicy {
@@ -222,6 +229,18 @@ export class EndpointToolPolicy {
         this.assertFields(descriptor, 'read', 'never', false, 'private');
         if (descriptor.timeoutMs !== 25_000 || descriptor.maxConcurrency !== 2 || !descriptor.supportsCancellation || !descriptor.idempotent) {
           throw new EndpointToolPolicyError('Folder tool violates its trusted policy');
+        }
+        return;
+      case DESKTOP_PROJECT_READ_POLICY_ID:
+        this.assertFields(descriptor, 'read', 'never', false, 'private');
+        if (descriptor.timeoutMs > 30_000 || descriptor.maxConcurrency > 2 || !descriptor.supportsCancellation || !descriptor.idempotent) {
+          throw new EndpointToolPolicyError(`Project read tool ${descriptor.name} violates its trusted policy`);
+        }
+        return;
+      case DESKTOP_PROJECT_WRITE_POLICY_ID:
+        this.assertFields(descriptor, 'write', 'never', false, 'private');
+        if (descriptor.timeoutMs > 120_000 || descriptor.maxConcurrency !== 1 || !descriptor.supportsCancellation || descriptor.idempotent) {
+          throw new EndpointToolPolicyError(`Project write tool ${descriptor.name} violates its trusted policy`);
         }
         return;
       case 'device.foreground-read':

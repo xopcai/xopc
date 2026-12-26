@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 
 import {
   app,
@@ -13,7 +13,9 @@ import {
 import { getProviderAuthService } from '../../src/providers/provider-auth-service.js';
 import type { EmbeddedOutboundProxyConfig } from '../browser/profile-store.js';
 import type { EmbeddedBrowserService } from '../browser/browser-host.js';
+import { ChromeBridgeRelay } from '../browser/chrome-bridge-relay.js';
 import { DesktopEndpointHost } from '../endpoint/desktop-host.js';
+import { ProjectMountStore } from '../files/project-mount-store.js';
 import {
   ensureGatewayConfigForElectron,
   getElectronUserPaths,
@@ -132,6 +134,29 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
   let desktopGatewayData: DesktopGatewaySettingsData | undefined;
   let activeGateway: DesktopGatewayTarget | undefined;
   let desktopEndpointHost: DesktopEndpointHost | undefined;
+  let chromeBridgeRelay: ChromeBridgeRelay | undefined;
+  const projectMountStore = new ProjectMountStore({
+    settingsPath: () => join(app.getPath('userData'), 'cloud-project-mounts.json'),
+    confirmCommand: async (req, signal) => {
+      const win = deps.getMainWindow();
+      if (!win || win.isDestroyed() || signal.aborted) return false;
+      const answer = await dialog.showMessageBox(win, {
+        type: 'warning',
+        title: 'Confirm Local Command Execution',
+        message: `Allow Cloud Agent to run a command in "${req.projectLabel}"?`,
+        detail: `Command: ${req.argv.join(' ')}\nDirectory: ${req.cwd}\n\n${req.reason}`,
+        buttons: ['Deny', 'Allow Once'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        signal,
+      });
+      return !signal.aborted && answer.response === 1;
+    },
+    onChanged: () => {
+      desktopEndpointHost?.notifyStandbyMetadataChanged();
+    },
+  });
   let cachedVerifiedGatewayId: string | undefined;
   let cachedOutboundProxy: EmbeddedOutboundProxyConfig | undefined;
   let gatewayConnectionError: string | undefined;
@@ -155,7 +180,47 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
       window: deps.getMainWindow,
       embeddedBrowser: deps.embeddedBrowser,
       launchSecret: () => (activeGateway?.scope === 'local' ? getEmbeddedGatewayLaunchSecret() : undefined),
+      extraTools: () => [
+        ...projectMountStore.definitions(),
+        ...(chromeBridgeRelay?.getStatus().connected ? [chromeBridgeRelay.toolDefinition()] : []),
+      ],
+      getStandbyProjects: () => projectMountStore.collectSummaries(),
+      getChromeBridgeStatus: () => {
+        const status = chromeBridgeRelay?.getStatus();
+        return status ? { connected: status.connected, tabsCount: status.tabsCount } : { connected: false, tabsCount: 0 };
+      },
+      onCompanionStateChange: (state) => {
+        const win = deps.getMainWindow();
+        if (win && !win.isDestroyed()) {
+          win.webContents.send('desktop-endpoint:companion-state', state);
+        }
+      },
     });
+  }
+
+  async function syncChromeBridgeRelay(isCloudMode: boolean): Promise<void> {
+    if (!isCloudMode) {
+      if (chromeBridgeRelay) {
+        await chromeBridgeRelay.close().catch(() => {});
+        chromeBridgeRelay = undefined;
+      }
+      return;
+    }
+    if (!chromeBridgeRelay) {
+      const paths = getElectronUserPaths();
+      chromeBridgeRelay = new ChromeBridgeRelay({
+        hintFilePath: join(dirname(paths.configPath), 'cloud-chrome-bridge.json'),
+        isBlocked: () => (desktopEndpointHost?.isPaused() ? 'Desktop Companion bridge is paused by user.' : null),
+        onStatusChange: () => {
+          desktopEndpointHost?.refreshAttachedCapabilities();
+          const win = deps.getMainWindow();
+          if (win && !win.isDestroyed()) {
+            win.webContents.send('desktop-endpoint:companion-state', desktopEndpointHost?.snapshot());
+          }
+        },
+      });
+      await chromeBridgeRelay.start().catch(() => {});
+    }
   }
 
   function getVerifiedGatewayId(): string | undefined {
@@ -452,6 +517,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     desktopGatewayData = data;
     gatewayRevision += 1;
     await desktopSettings.write(data);
+    await syncChromeBridgeRelay(data.mode === 'cloud');
     desktopEndpointHost = createEndpointHostInstance();
     void desktopEndpointHost.start();
     gatewayConnectionError = undefined;
@@ -944,6 +1010,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     resolveWindowLoad,
     getActiveGateway: () => activeGateway,
     getDesktopEndpointHost: () => desktopEndpointHost,
+    getProjectMountStore: () => projectMountStore,
     getVerifiedGatewayId,
     getOutboundProxy,
     getDesktopFileRoots: () => desktopFileRoots,
@@ -958,7 +1025,9 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
         // stopping that exact process in parallel so a DELETE request would only race/timeout.
         desktopPowerBridge.detach({ notifyDisconnect: !isEmbeddedGatewayRegistered() }),
         desktopEndpointHost?.close(),
+        chromeBridgeRelay?.close(),
       ]);
+      chromeBridgeRelay = undefined;
     },
     closeTransport: () => desktopTransport?.close(),
   };

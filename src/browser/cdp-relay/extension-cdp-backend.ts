@@ -35,6 +35,7 @@ export class ExtensionCdpBackend implements CdpTabBackend {
     private readonly endpointTools: EndpointToolRuntime,
     private readonly endpointId: string,
     private readonly conversationId: string,
+    private readonly controlToolName: string = BROWSER_CONTROL_ENDPOINT_TOOL_NAME,
   ) {}
 
   async listTabs(): Promise<CdpRelayTabInfo[]> {
@@ -164,14 +165,14 @@ export class ExtensionCdpBackend implements CdpTabBackend {
   }
 
   private async invoke(input: BrowserCdpRelayInput, signal?: AbortSignal): Promise<RelayPayload> {
-    const tool = this.endpointTools.registry.getTool(this.endpointId, BROWSER_CONTROL_ENDPOINT_TOOL_NAME);
+    const tool = this.endpointTools.registry.getTool(this.endpointId, this.controlToolName);
     if (!tool) {
       throw new Error(`Chrome extension endpoint "${this.endpointId}" is no longer connected.`);
     }
     const raw = await this.endpointTools.invocations.invoke({
       endpointId: this.endpointId,
       toolCallId: `cdp-relay:${this.conversationId}:${Date.now()}:${this.nextCallSeq++}`,
-      toolName: BROWSER_CONTROL_ENDPOINT_TOOL_NAME,
+      toolName: this.controlToolName,
       descriptorRevision: tool.revision,
       arguments: { input, timeoutMs: 30_000, visualFallback: false },
       signal,

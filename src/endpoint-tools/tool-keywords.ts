@@ -1,4 +1,4 @@
-import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
+import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME, DESKTOP_CHROME_CONTROL_TOOL_NAME } from '@xopcai/browser-control-contract';
 import { DESKTOP_MANAGED_BROWSER_TOOL, EMBEDDED_BROWSER_CONTROL_TOOL } from '@xopcai/browser-control-contract/embedded';
 import { REMOTE_BROWSER_CONTROL_TOOL } from '@xopcai/browser-control-contract/remote';
 import type { EndpointKind } from '@xopcai/endpoint-tools-protocol';
@@ -7,6 +7,7 @@ import type { EndpointConnectionSnapshot } from './registry.js';
 
 const INTERNAL_CONTROL_TOOLS = new Set<string>([
   BROWSER_CONTROL_ENDPOINT_TOOL_NAME,
+  DESKTOP_CHROME_CONTROL_TOOL_NAME,
   EMBEDDED_BROWSER_CONTROL_TOOL,
   DESKTOP_MANAGED_BROWSER_TOOL,
   REMOTE_BROWSER_CONTROL_TOOL,
@@ -43,6 +44,7 @@ const TOOL_KEYWORD_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\.clipboard\.(?:read|write)$/, 'clipboard copy paste text 剪贴板 复制 粘贴'],
   [/\.notification\.show$/, 'notification alert remind 通知 提醒'],
   [/^desktop\.folder\./, 'folder files directory local workspace 文件夹 本地文件 目录'],
+  [/^desktop\.project\./, 'project repo code files read write patch grep git test run command 项目 仓库 代码 读写 修改 补丁 搜索 运行命令 测试 本地项目'],
   [/^desktop\.(?:command\.run|terminal\.)/, 'command terminal shell run 终端 命令'],
   [/^sandbox\.workspace\./, 'sandbox workspace files read write list 云端文件 工作区 读写 目录'],
   [/^sandbox\.command\.run$/, 'sandbox command shell python node git 云端命令 脚本 运行 沙箱'],

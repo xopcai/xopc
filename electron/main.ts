@@ -825,6 +825,7 @@ app.whenReady().then(async () => {
     getMainWindow: () => mainWindow,
     assertMainRenderer,
     getEndpointHost: () => gatewayCoordinator.getDesktopEndpointHost(),
+    getProjectMountStore: () => gatewayCoordinator.getProjectMountStore(),
     externalIntake,
   });
 

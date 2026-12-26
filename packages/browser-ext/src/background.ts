@@ -14,6 +14,13 @@ import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 
 import { isControlPaused, isTabControlPaused, pauseControl, pauseTabControl, resumeControl, resumeTabControl } from './cdp';
 import { executeExtensionRelayInput, wrapRelayResult } from './cdp-relay';
+import {
+  clearCloudCompanionProfile,
+  CLOUD_COMPANION_STORAGE_KEY,
+  CloudExtensionStandbyBridge,
+  enrollCloudCompanion,
+  readCloudCompanionProfile,
+} from './cloud-companion';
 import { t } from './i18n';
 import { createLogger } from './logger';
 import { fitBrowserControlResultToFrame } from './result-budget';
@@ -47,7 +54,24 @@ let connectTask: Promise<void> | undefined;
 let connectionGeneration = 0;
 let startupRetry: ReturnType<typeof setTimeout> | undefined;
 let startupRetryDelay = STARTUP_RETRY_MIN_MS;
+let cloudCompanionBridge: CloudExtensionStandbyBridge | undefined;
 const panels = new Map<chrome.runtime.Port, boolean>();
+
+async function syncCloudCompanionBridge(): Promise<void> {
+  const profile = await readCloudCompanionProfile().catch(() => null);
+  if (!profile) {
+    cloudCompanionBridge?.close();
+    cloudCompanionBridge = undefined;
+    return;
+  }
+  const current = cloudCompanionBridge?.getStatus();
+  if (current && current.deviceId === profile.deviceId && current.cloudOrigin === profile.cloudOrigin) {
+    return;
+  }
+  cloudCompanionBridge?.close();
+  cloudCompanionBridge = new CloudExtensionStandbyBridge({ profile });
+  cloudCompanionBridge.start();
+}
 
 function hasActiveViewer(): boolean {
   return [...panels.values()].some(Boolean);
@@ -242,6 +266,9 @@ type BrowserRuntimeMessage = {
   operation?: string;
   tabId?: number;
   requestId?: string;
+  cloudOrigin?: string;
+  pairingCode?: string;
+  displayName?: string;
 };
 
 chrome.runtime.onConnect.addListener(port => {
@@ -291,7 +318,36 @@ chrome.runtime.onMessage.addListener((message: BrowserRuntimeMessage, sender, se
   } else if (message.type === 'browser/reconnect') {
     if (realtime) realtime.reconnect();
     else connectWithLogging();
+    void syncCloudCompanionBridge();
     sendResponse({ ok: true });
+  } else if (message.type === 'browser/cloud-companion-status') {
+    sendResponse({ ok: true, cloud: cloudCompanionBridge?.getStatus() ?? null });
+  } else if (message.type === 'browser/cloud-companion-enroll') {
+    if (sender.url?.split('?')[0] !== chrome.runtime.getURL('dist/sidepanel.html')) {
+      sendResponse({ ok: false, error: 'Enrollment must be initiated from the extension side panel.' });
+      return true;
+    }
+    void enrollCloudCompanion({
+      cloudOrigin: message.cloudOrigin || 'https://app.xopc.ai',
+      pairingCode: message.pairingCode || '',
+      displayName: message.displayName,
+    })
+      .then(async (profile) => {
+        await syncCloudCompanionBridge();
+        sendResponse({ ok: true, deviceId: profile.deviceId, displayName: profile.displayName });
+      })
+      .catch((err) => sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+  } else if (message.type === 'browser/cloud-companion-disconnect') {
+    if (sender.url?.split('?')[0] !== chrome.runtime.getURL('dist/sidepanel.html')) {
+      sendResponse({ ok: false, error: 'Disconnect must be initiated from the extension side panel.' });
+      return true;
+    }
+    void clearCloudCompanionProfile()
+      .then(async () => {
+        await syncCloudCompanionBridge();
+        sendResponse({ ok: true });
+      })
+      .catch((err) => sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }));
   } else {
     sendResponse({ ok: false, error: `Unknown message: ${message.type}` });
   }
@@ -431,6 +487,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
     else clearReconnectAlarm();
   }
   if (area === 'local' && changes['xopc.browser.auto-connect']) connectWithLogging();
+  if (area === 'local' && changes[CLOUD_COMPANION_STORAGE_KEY]) void syncCloudCompanionBridge();
 });
 void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 connectWithLogging();
+void syncCloudCompanionBridge();

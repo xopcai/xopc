@@ -113,6 +113,18 @@ const electronApi = {
   desktopEndpoint: {
     status: () => ipcRenderer.invoke('desktop-endpoint:status'),
     reenroll: () => ipcRenderer.invoke('desktop-endpoint:reenroll'),
+    setPaused: (paused: boolean) => ipcRenderer.invoke('desktop-endpoint:set-paused', paused),
+    onCompanionStateChanged: (callback: (state: Record<string, unknown>) => void) => {
+      const listener = (_event: unknown, state: Record<string, unknown>) => callback(state);
+      ipcRenderer.on('desktop-endpoint:companion-state', listener);
+      return () => ipcRenderer.removeListener('desktop-endpoint:companion-state', listener);
+    },
+  },
+  projectMounts: {
+    list: () => ipcRenderer.invoke('project-mounts:list'),
+    add: (input?: { tier?: string }) => ipcRenderer.invoke('project-mounts:add', input),
+    updateTier: (input: { projectId: string; tier: string }) => ipcRenderer.invoke('project-mounts:update-tier', input),
+    remove: (projectId: string) => ipcRenderer.invoke('project-mounts:remove', projectId),
   },
   clipboard: {
     writeText: (text: string) =>

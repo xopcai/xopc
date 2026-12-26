@@ -11,6 +11,7 @@ import { providerCatalogSchema, providerStateSchema } from './providers.js';
 export * from './providers.js';
 export * from './execution.js';
 export * from './folders.js';
+export * from './project-mount.js';
 export { canonicalJson } from './canonical-json.js';
 export { ENDPOINT_FILE_OUTPUT_SCHEMA, ENDPOINT_CONTACT_RECORD_SCHEMA, ENDPOINT_CONTACT_OUTPUT_SCHEMA, ENDPOINT_CONTACT_LIST_OUTPUT_SCHEMA, DEVICE_EMPTY_INPUT_SCHEMA } from './shared-schemas.js';
 
