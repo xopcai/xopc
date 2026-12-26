@@ -179,7 +179,11 @@ protocol GatewayTokenStoring {
 
 @MainActor
 struct SystemGatewayTokenStore: GatewayTokenStoring {
-    private let keychainService = "\(Bundle.main.bundleIdentifier ?? "ai.xopc.xopc").gateway"
+    private let keychainService: String
+
+    init(service: String = "gateway") {
+        keychainService = "\(Bundle.main.bundleIdentifier ?? "ai.xopc.xopc").\(service)"
+    }
 
     func load(account: String) -> String? {
         var query = keychainIdentity(account: account)

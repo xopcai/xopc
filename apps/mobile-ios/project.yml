@@ -67,7 +67,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: ai.xopc.xopc
         PROVISIONING_PROFILE_SPECIFIER: $(XOPC_MAIN_PROFILE_UUID)
         CODE_SIGN_ENTITLEMENTS: $(XOPC_APP_ENTITLEMENTS)
-        XOPC_APP_ENTITLEMENTS: XopcMobile/XopcMobile.entitlements
+        XOPC_APP_ENTITLEMENTS: XopcMobile/XopcMobileApple.entitlements
         XOPC_APP_GROUP_ID: group.ai.xopc.xopc
         XOPC_URL_SCHEME: xopc
         XOPC_APNS_ENTITLEMENT: production
@@ -99,6 +99,7 @@ targets:
           XOPC_APNS_ENTITLEMENT: development
         Dev:
           PRODUCT_BUNDLE_IDENTIFIER: ai.xopc.xopc.dev
+          XOPC_APP_ENTITLEMENTS: XopcMobile/XopcMobile.entitlements
           INFOPLIST_KEY_CFBundleDisplayName: xopc Dev
           XOPC_APP_GROUP_ID: group.ai.xopc.xopc.dev
           XOPC_URL_SCHEME: xopc-dev

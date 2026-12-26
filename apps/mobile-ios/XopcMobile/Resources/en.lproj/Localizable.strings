@@ -1591,3 +1591,11 @@
 "记忆本" = "Memory Notebook";
 "主题" = "Topic";
 "日志" = "Journal";
+"platform_account_title" = "XOPC account";
+"platform_account_description" = "Use your XOPC Console account on this device. Gateway pairing is managed separately.";
+"platform_account_signed_in" = "Signed in as";
+"platform_account_sign_out" = "Sign out";
+"platform_account_sign_in_failed" = "Apple sign-in failed. Please try again.";
+"platform_account_rate_limited" = "Too many sign-in attempts. Wait a moment and try again.";
+"platform_account_session_failed" = "Could not check your XOPC session. Reopen this page to try again.";
+"platform_account_sign_out_failed" = "Could not sign out. Please try again.";
