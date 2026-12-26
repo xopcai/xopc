@@ -11,7 +11,13 @@ import { NOTE_RECORDING_LIVE_WS_PATH, NOTE_RECORDING_LIVE_WS_PROTOCOL } from '@x
 
 import { HTML_PREVIEW_HEADERS, HTML_PREVIEW_PATH, HTML_PREVIEW_SHELL } from '../../src/gateway/html-preview-shell.js';
 
-export type DesktopGatewayTarget = { origin: string; token: string; scope: string };
+export type DesktopGatewayTarget = {
+  origin: string;
+  token: string;
+  scope: string;
+  isCloud?: boolean;
+  onCloudUnauthorized?: () => Promise<string | null>;
+};
 const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf' };
 const equal = (a: string, b: string) => Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -108,7 +114,15 @@ export class DesktopGatewayTransport {
       if (liveRecording && (
         protocols.length !== 2 || protocols[0] !== NOTE_RECORDING_LIVE_WS_PROTOCOL || !/^[\w-]{43}$/.test(protocols[1]!)
       )) { socket.destroy(); return; }
-      const remote = new WebSocket(target.origin.replace(/^http/, 'ws') + req.url, protocols, { origin: target.origin, handshakeTimeout: 15_000, maxPayload: 32 * 1024 * 1024 });
+      const wsHeaders: Record<string, string> = target.isCloud
+        ? { Authorization: `Bearer ${target.token}`, 'x-xopc-client-kind': 'electron' }
+        : {};
+      const remote = new WebSocket(target.origin.replace(/^http/, 'ws') + req.url, protocols, {
+        origin: target.origin,
+        ...(target.isCloud ? { headers: wsHeaders } : {}),
+        handshakeTimeout: 15_000,
+        maxPayload: 32 * 1024 * 1024,
+      });
       this.sockets.add(remote);
       const stop = () => { remote.terminate(); socket.destroy(); this.sockets.delete(remote); };
       socket.once('close', stop); remote.once('error', stop);
@@ -135,6 +149,10 @@ export class DesktopGatewayTransport {
     this.sockets.clear();
     this.cookie = randomBytes(32).toString('base64url');
     this.target = Object.freeze({ ...target });
+  }
+  updateTargetToken(token: string): void {
+    if (!this.target) return;
+    this.target = Object.freeze({ ...this.target, token });
   }
   private allowed(req: IncomingMessage, uiAssetScope: SandboxedUiAssetScope | null = null): boolean {
     if (req.headers.host !== new URL(this.origin).host) return false;
@@ -186,6 +204,12 @@ export class DesktopGatewayTransport {
           fail(401, 'Desktop credential required', req.headers.authorization ? 'invalid_credential' : 'missing_credential');
           return;
         }
+        if (target.isCloud) {
+          res.setHeader('Set-Cookie', `${this.cookieName}=${this.cookie}; HttpOnly; SameSite=Strict; Path=/`);
+          res.setHeader('Content-Type', 'application/json');
+          res.end('{"ok":true}');
+          return;
+        }
       } else if (!uiAssetScope && !isAuthenticated) {
         const hasDesktopCookie = (req.headers.cookie ?? '').split(';').some(value => value.trim().startsWith(`${this.cookieName}=`));
         fail(401, 'Desktop session required', hasDesktopCookie ? 'browser_session_expired' : 'missing_credential');
@@ -201,36 +225,65 @@ export class DesktopGatewayTransport {
       const abort = () => { if (!res.writableFinished) controller.abort(); };
       req.once('aborted', abort); res.once('close', abort);
       try {
-        const headers: Record<string, string> = {
-          ...(isAuthenticated || !uiAssetScope ? { Authorization: `Bearer ${target.token}` } : {}),
-          Origin: uiAssetScope && req.headers.origin === 'null' ? 'null' : target.origin,
-          'Accept-Encoding': 'identity',
+        const buildHeaders = (token: string): Record<string, string> => {
+          const out: Record<string, string> = {
+            ...(isAuthenticated || !uiAssetScope ? { Authorization: `Bearer ${token}` } : {}),
+            ...(target.isCloud ? { 'x-xopc-client-kind': 'electron' } : {}),
+            Origin: uiAssetScope && req.headers.origin === 'null' ? 'null' : target.origin,
+            'Accept-Encoding': 'identity',
+          };
+          for (const name of [
+            'content-type',
+            'content-length',
+            'range',
+            'if-match',
+            'if-none-match',
+            'last-event-id',
+            'accept',
+            'accept-language',
+            'idempotency-key',
+            'x-audio-sha256',
+            'x-xopc-client-instance-id',
+            'x-xopc-locale',
+            'x-xopc-expected-session-key',
+            'x-xopc-extension-manifest',
+            'x-xopc-extension-grant',
+          ]) {
+            const value = req.headers[name];
+            if (typeof value === 'string' && !(browserSession && name === 'content-length')) out[name] = value;
+          }
+          return out;
         };
-        for (const name of [
-          'content-type',
-          'content-length',
-          'range',
-          'if-match',
-          'if-none-match',
-          'last-event-id',
-          'accept',
-          'accept-language',
-          'idempotency-key',
-          'x-audio-sha256',
-          'x-xopc-client-instance-id',
-          'x-xopc-locale',
-          'x-xopc-expected-session-key',
-          'x-xopc-extension-manifest',
-          'x-xopc-extension-grant',
-        ]) {
-          const value = req.headers[name]; if (typeof value === 'string' && !(browserSession && name === 'content-length')) headers[name] = value;
-        }
         const url = new URL(browserSession ? '/api/browser-session' : req.url, target.origin);
-        const outgoing = (url.protocol === 'https:' ? https : http).request(url, { method: browserSession ? 'GET' : req.method, headers, signal: controller.signal });
-        const pending = new Promise<IncomingMessage>((resolve, reject) => { outgoing.once('response', resolve); outgoing.once('error', reject); });
-        if (browserSession) outgoing.end(); else req.pipe(outgoing);
-        const response = await pending;
-        if (this.target !== target) { response.destroy(); fail(409, 'Gateway changed'); return; }
+        const sendUpstream = (token: string, pipeReq: boolean): Promise<IncomingMessage> => {
+          const outgoing = (url.protocol === 'https:' ? https : http).request(url, {
+            method: browserSession ? 'GET' : req.method,
+            headers: buildHeaders(token),
+            signal: controller.signal,
+          });
+          const pending = new Promise<IncomingMessage>((resolve, reject) => {
+            outgoing.once('response', resolve);
+            outgoing.once('error', reject);
+          });
+          if (browserSession || !pipeReq) outgoing.end();
+          else req.pipe(outgoing);
+          return pending;
+        };
+        const canRetryUnauthorized = Boolean(
+          target.isCloud
+          && target.onCloudUnauthorized
+          && (req.method === 'GET' || req.method === 'HEAD' || req.method === 'DELETE'),
+        );
+        let response = await sendUpstream(target.token, !canRetryUnauthorized);
+        if (response.statusCode === 401 && canRetryUnauthorized) {
+          response.resume();
+          const refreshedToken = await target.onCloudUnauthorized!();
+          if (refreshedToken && this.target?.scope === target.scope) {
+            this.updateTargetToken(refreshedToken);
+            response = await sendUpstream(refreshedToken, false);
+          }
+        }
+        if (this.target !== target && !(target.isCloud && this.target?.scope === target.scope)) { response.destroy(); fail(409, 'Gateway changed'); return; }
         const status = response.statusCode ?? 502;
         if (status >= 300 && status < 400 && status !== 304) { response.destroy(); fail(502, 'Gateway redirect rejected'); return; }
         res.statusCode = status;

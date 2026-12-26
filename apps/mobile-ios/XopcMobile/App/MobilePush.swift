@@ -51,6 +51,7 @@ private struct MobilePushRegistration: Encodable {
 
 private struct MobilePushResponse: Decodable {
     let ok: Bool
+    let gatewayId: String?
     let target: MobilePushTarget?
 }
 
@@ -77,6 +78,20 @@ private struct MobilePushResponse: Decodable {
 
     private func preference(_ scope: String) -> String {
         "push.enabled." + scope
+    }
+
+    private func gatewayIDKey(_ scope: String) -> String {
+        "push.gatewayId." + scope
+    }
+
+    func gatewayID(forProfileID scope: String) -> String? {
+        defaults.string(forKey: gatewayIDKey(scope))
+    }
+
+    private func recordGatewayID(_ gatewayID: String?, for scope: String) {
+        if let gatewayID, MobilePushClick.validID(gatewayID) {
+            defaults.set(gatewayID, forKey: gatewayIDKey(scope))
+        }
     }
 
     func restore(_ configuration: GatewayConfiguration) async {
@@ -186,7 +201,7 @@ private struct MobilePushResponse: Decodable {
         do {
             let locale = AppLocalization.selectedLocale.identifier.hasPrefix("zh") ? "zh" : "en"
             let payload = MobilePushRegistration(pushToken: token, locale: locale, environment: environment)
-            let _: MobilePushResponse = try await GatewayClient(configuration: configuration)
+            let response: MobilePushResponse = try await GatewayClient(configuration: configuration)
                 .request(path: "/api/devices/me/push", method: "PUT", body: JSONEncoder().encode(payload), timeout: 15,
                          mapHTTPError: { _, error in
                              switch error?.code {
@@ -195,6 +210,7 @@ private struct MobilePushResponse: Decodable {
                              default: nil
                              }
                          })
+            recordGatewayID(response.gatewayId, for: scope)
             registration[scope] = (token, .now)
             enabled.insert(scope)
             errors[scope] = nil

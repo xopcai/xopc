@@ -76,7 +76,7 @@ internal class NoteRecordingLiveStream(
   override suspend fun connect() {
     if (committed || closed) return
     try {
-      val (ticket, origin) = runInterruptible(Dispatchers.IO) {
+      val ticketAndOrigin = runInterruptible(Dispatchers.IO) {
         gateway.withActiveGateway(gatewayId) {
           val body = JSONObject().apply {
             language?.trim()?.takeIf(String::isNotEmpty)?.let { put("language", it) }
@@ -88,15 +88,22 @@ internal class NoteRecordingLiveStream(
           )
           val parsed = parseNoteRecordingStreamTicket(JSONObject(raw))
           val auth = gateway.voiceAuth()
-          parsed to auth.origin
+          Triple(parsed, auth.origin, if (gateway.currentProfile()?.isCloud == true) auth.bearer else null)
         }
       }
+      val (ticket, origin, cloudBearer) = ticketAndOrigin
       if (!ticket.capabilities.streaming) return
 
       val events = Channel<String>(64)
       val request = runInterruptible(Dispatchers.IO) {
         XopcLinkLoopback.socketRequest(origin, ticket.wsPath)
           .header("Sec-WebSocket-Protocol", "${ticket.protocol}, ${ticket.ticket}")
+          .apply {
+            if (!cloudBearer.isNullOrBlank()) {
+              header("Authorization", "Bearer $cloudBearer")
+              header("x-xopc-client-kind", CLOUD_CLIENT_KIND)
+            }
+          }
           .build()
       }
       val listener = object : WebSocketListener() {

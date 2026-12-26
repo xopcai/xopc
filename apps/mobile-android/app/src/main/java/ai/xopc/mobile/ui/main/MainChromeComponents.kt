@@ -607,18 +607,21 @@ internal fun MainMobilePushHandler(
     val inbox = ai.xopc.mobile.gateway.MobilePushInbox
     val route = inbox.pending(context).firstOrNull() ?: return@LaunchedEffect
     val click = ai.xopc.mobile.gateway.MobilePushClick.decode(route)
-    if (click == null || connection.gatewayProfiles.none { it.gatewayId == click.gatewayId } &&
-      click.gatewayId != gatewayId) {
+    val targetProfileGatewayId = click?.let {
+      mobilePush.resolveTargetProfileGatewayId(it.gatewayId, connection.gatewayProfiles)
+        ?: if (it.gatewayId == gatewayId) gatewayId else null
+    }
+    if (click == null || targetProfileGatewayId == null) {
       inbox.forget(context, route)
       return@LaunchedEffect
     }
-    if (click.gatewayId != gatewayId) {
-      onActivateGateway(click.gatewayId)
+    if (targetProfileGatewayId != gatewayId) {
+      onActivateGateway(targetProfileGatewayId)
       return@LaunchedEffect
     }
     while (true) {
       try {
-        val target = mobilePush.acknowledge(click)
+        val target = mobilePush.acknowledge(click, expectedProfileGatewayId = targetProfileGatewayId)
         onCloseSidebar()
         when (target?.optString("kind")) {
           "task" -> {

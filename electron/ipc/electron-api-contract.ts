@@ -307,18 +307,47 @@ export interface ElectronCloudCompanionDiscovery {
 
 export interface ElectronGatewayShellAPI {
   connection(): Promise<{
-    mode: 'local' | 'remote';
+    mode: 'local' | 'remote' | 'cloud';
     origin?: string;
     remoteOrigin: string;
     hasCredential: boolean;
+    cloudOrigin?: string;
+    cloudEmail?: string;
+    hasCloudSession?: boolean;
     endpointConnected: boolean;
     error?: string;
   }>;
   switchConnection(input: {
-    mode: 'local' | 'remote';
+    mode: 'local' | 'remote' | 'cloud';
     origin?: string;
     credential?: string;
   }): Promise<{ ok: boolean; error?: string }>;
+  cloudSendOtp?(input: { email: string; baseUrl?: string }): Promise<{ ok: boolean; error?: string }>;
+  cloudVerifyOtp?(input: {
+    email: string;
+    otp: string;
+    baseUrl?: string;
+  }): Promise<{ ok: boolean; email?: string; origin?: string; error?: string }>;
+  cloudSignOut?(): Promise<{ ok: boolean; error?: string }>;
+  cloudBootstrap?(): Promise<
+    | {
+        ok: true;
+        bootstrap: {
+          user: { id: string; email: string | null; name: string | null };
+          credits: {
+            availableCreditMicro: string;
+            reservedCreditMicro: string;
+            grantedCreditMicro?: string;
+            purchasedCreditMicro?: string;
+            monthlyFreeCreditMicro?: string;
+            isPaid?: boolean;
+          };
+          cell: { endpointId: string; lifecycle: string; wakeRequired: boolean };
+          consoleUrl?: string;
+        };
+      }
+    | { ok: false; error: string }
+  >;
   discoverCloud?(input?: { platformUrl?: string }): Promise<
     | { ok: true; discovery: ElectronCloudCompanionDiscovery }
     | { ok: false; error: string }

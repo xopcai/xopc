@@ -20,11 +20,28 @@ export class XopcNotificationNavigation {
   consume(): void {
     const profile = gatewaySession.currentProfile();
     if (!profile || !this.onTarget || !this.pending) return;
-    const route = notificationRoute(this.pending, profile.gatewayId); this.pending = '';
-    if (!route) return;
-    // The link selects an authenticated read-only screen; it cannot switch Gateways or perform actions.
-    this.onTarget(route);
-    this.flush(route.eventId);
+    const direct = notificationRoute(this.pending, profile.gatewayId);
+    if (direct) {
+      this.pending = '';
+      // The link selects an authenticated read-only screen; it cannot switch Gateways or perform actions.
+      this.onTarget(direct);
+      this.flush(direct.eventId);
+      return;
+    }
+    if (profile.kind === 'cloud') {
+      const payload = this.pending;
+      void this.store.read('cloud-cell-gw.' + profile.gatewayId).then((cloudCellGatewayId: string | undefined): void => {
+        const current = gatewaySession.currentProfile();
+        if (!current || current.gatewayId !== profile.gatewayId || !this.onTarget) return;
+        const resolved = cloudCellGatewayId ? notificationRoute(payload, cloudCellGatewayId) : undefined;
+        this.pending = '';
+        if (!resolved) return;
+        this.onTarget(resolved);
+        this.flush(resolved.eventId);
+      });
+      return;
+    }
+    this.pending = '';
   }
 
   flush(eventId: string = ''): void {

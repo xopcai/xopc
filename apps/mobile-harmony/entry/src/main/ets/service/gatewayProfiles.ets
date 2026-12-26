@@ -37,8 +37,9 @@ export class XopcGatewayProfiles {
   }
 
   private validate(profile: XopcProfile): void {
+    const isCloud = profile?.kind === 'cloud';
     if (!profile || typeof profile.gatewayId !== 'string' || !profile.gatewayId || !profile.deviceId
-      || !profile.gatewayPublicKey || typeof profile.name !== 'string') throw new Error('INVALID_PROFILE');
+      || (!isCloud && !profile.gatewayPublicKey) || typeof profile.name !== 'string') throw new Error('INVALID_PROFILE');
     profile.routes = validateRoutes(profile.routes, true);
     if (!profile.routes.some((route): boolean => route.id === profile.activeRouteId)) throw new Error('INVALID_PROFILE');
   }
@@ -50,13 +51,15 @@ export class XopcGatewayProfiles {
 
   async save(profile: XopcProfile): Promise<void> {
     this.validate(profile);
-    const pinKey = gatewayCredentialKey(profile.gatewayId, 'identity');
-    const pin = await this.store.read(pinKey);
-    const previous = this.catalog.profiles.find((item: XopcProfile): boolean => item.gatewayId === profile.gatewayId);
-    if ((pin && pin !== profile.gatewayPublicKey) || (previous && previous.gatewayPublicKey !== profile.gatewayPublicKey)) {
-      throw new Error('GATEWAY_IDENTITY_MISMATCH');
+    if (profile.kind !== 'cloud') {
+      const pinKey = gatewayCredentialKey(profile.gatewayId, 'identity');
+      const pin = await this.store.read(pinKey);
+      const previous = this.catalog.profiles.find((item: XopcProfile): boolean => item.gatewayId === profile.gatewayId);
+      if ((pin && pin !== profile.gatewayPublicKey) || (previous && previous.gatewayPublicKey !== profile.gatewayPublicKey)) {
+        throw new Error('GATEWAY_IDENTITY_MISMATCH');
+      }
+      await this.store.write(pinKey, profile.gatewayPublicKey);
     }
-    await this.store.write(pinKey, profile.gatewayPublicKey);
     await this.commit({ profiles: [profile, ...this.catalog.profiles.filter((item: XopcProfile): boolean => item.gatewayId !== profile.gatewayId)],
       activeGatewayId: profile.gatewayId });
   }
@@ -73,7 +76,8 @@ export class XopcGatewayProfiles {
     const selected: XopcProfile = {
       gatewayId: current.gatewayId, name: current.name, gatewayPublicKey: current.gatewayPublicKey,
       deviceId: current.deviceId, routes: current.routes, activeRouteId: routeId,
-      pinnedRoute: pinnedRoute !== undefined ? pinnedRoute : current.pinnedRoute
+      pinnedRoute: pinnedRoute !== undefined ? pinnedRoute : current.pinnedRoute,
+      kind: current.kind, cloudEmail: current.cloudEmail
     };
     await this.commit({ profiles: this.catalog.profiles.map((profile: XopcProfile): XopcProfile =>
       profile.gatewayId === gatewayId ? selected : profile), activeGatewayId: gatewayId });
@@ -95,7 +99,7 @@ export class XopcGatewayProfiles {
     const profiles = this.catalog.profiles.filter((item: XopcProfile): boolean => item.gatewayId !== gatewayId);
     await this.commit({ profiles, activeGatewayId: this.catalog.activeGatewayId === gatewayId ? (profiles[0]?.gatewayId ?? '') : this.catalog.activeGatewayId });
     // Keep the identity pin, including after a local removal.
-    for (const kind of ['refresh', 'refresh-attempt']) {
+    for (const kind of ['refresh', 'refresh-attempt', 'access', 'access-exp']) {
       try { await this.store.remove(gatewayCredentialKey(gatewayId, kind)); }
       catch (_) { /* The committed catalog already prevents use of an orphaned encrypted credential. */ }
     }

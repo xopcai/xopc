@@ -34,6 +34,50 @@ export class XopcHttpError extends Error {
   }
 }
 
+export interface XopcRawHttpResponse {
+  status: number;
+  body: string;
+}
+
+export async function rawHttpRequest(
+  origin: string,
+  path: string,
+  method: string,
+  body: string | undefined,
+  headers: Record<string, string>,
+): Promise<XopcRawHttpResponse> {
+  const connection = http.createHttp();
+  const requestHeaders: Record<string, string> = { 'Accept': 'application/json' };
+  const keys = Object.keys(headers);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (headers[k] !== undefined && headers[k] !== '') requestHeaders[k] = headers[k];
+  }
+  if (body !== undefined && method !== 'GET' && method !== 'HEAD') {
+    requestHeaders['Content-Type'] = 'application/json';
+  }
+  const options: http.HttpRequestOptions = {
+    method: http.RequestMethod.GET,
+    customMethod: method,
+    header: requestHeaders,
+    expectDataType: http.HttpDataType.STRING,
+    connectTimeout: 10000,
+    readTimeout: 20000,
+    maxRedirects: 0,
+    usingCache: false,
+  };
+  if (body !== undefined) options.extraData = body;
+  try {
+    const res = await connection.request(secureOrigin(origin) + path, options);
+    return {
+      status: res.responseCode,
+      body: typeof res.result === 'string' ? res.result : '',
+    };
+  } finally {
+    connection.destroy();
+  }
+}
+
 export class XopcTransport {
   async request(origin: string, path: string, method: string = 'GET', body: string = '', token: string = '',
     idempotencyKey: string = '', extraHeaders?: Record<string, string>): Promise<string> {

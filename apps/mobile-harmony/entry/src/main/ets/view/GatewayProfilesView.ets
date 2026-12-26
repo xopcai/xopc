@@ -175,12 +175,22 @@ export struct XopcGatewayProfilesView {
             .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(12))
             .accessibilityLevel('no-hide-descendants')
           Column({ space: 3 }) {
-            Text(profile.name).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+            Row({ space: 6 }) {
+              Text(profile.name).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              if (profile.kind === 'cloud') {
+                Text($r('app.string.cloud_badge')).fontSize(11).fontWeight(FontWeight.Medium)
+                  .fontColor(this.colors.accent).padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                  .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(6)).maxLines(1)
+              }
+            }
+            Text(profile.kind === 'cloud' && profile.cloudEmail ? profile.cloudEmail : this.origin(profile))
+              .fontSize(13).fontColor(this.colors.secondary)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(this.origin(profile)).fontSize(13).fontColor(this.colors.secondary)
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text($r('app.string.gateways_server_version',
-              this.connection.probeState(profile.gatewayId)?.result?.version || '—'))
+            Text(profile.kind === 'cloud'
+              ? this.origin(profile)
+              : $r('app.string.gateways_server_version',
+                  this.connection.probeState(profile.gatewayId)?.result?.version || '—'))
               .id('gateway-version-' + profile.gatewayId).fontSize(12).fontColor(this.colors.secondary)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)

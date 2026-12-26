@@ -1353,6 +1353,26 @@
     {"name":"chat_memory_receipt_reverted","value":"Undone"},
     {"name":"chat_memory_receipt_undo_failed","value":"Could not undo memory change. Try again."},
     {"name":"chat_memory_feedback_failed","value":"Could not submit feedback. Try again."},
-    {"name":"chat_memory_forget_failed","value":"Could not forget memory. Try again."}
+    {"name":"chat_memory_forget_failed","value":"Could not forget memory. Try again."},
+    {"name":"cloud_badge","value":"Cloud"},
+    {"name":"cloud_signin_cta","value":"Sign in with XOPC Cloud"},
+    {"name":"cloud_signin_title","value":"Sign in to XOPC Cloud"},
+    {"name":"cloud_signin_hint","value":"Zero setup — enter your email to receive a 6-digit verification code and start immediately."},
+    {"name":"cloud_email_placeholder","value":"Email address"},
+    {"name":"cloud_otp_placeholder","value":"6-digit verification code"},
+    {"name":"cloud_send_otp","value":"Send verification code"},
+    {"name":"cloud_verify_and_start","value":"Sign in & Start"},
+    {"name":"cloud_change_email","value":"Use another email"},
+    {"name":"cloud_account_section","value":"XOPC Cloud Account"},
+    {"name":"cloud_credits_value","value":"%s Credits"},
+    {"name":"cloud_sign_out","value":"Sign out"},
+    {"name":"cloud_delete_account","value":"Delete account"},
+    {"name":"cloud_deleting_account","value":"Deleting…"},
+    {"name":"cloud_delete_account_confirm","value":"This permanently deletes your XOPC Cloud account, workspace, and cloud data. This cannot be undone."},
+    {"name":"cloud_waking_title","value":"Waking cloud workspace…"},
+    {"name":"cloud_waking_hint","value":"Your personal cloud instance is resuming. Usually ready in a few seconds."},
+    {"name":"cloud_credits_exhausted_title","value":"Credits balance depleted"},
+    {"name":"cloud_credits_exhausted_hint","value":"Top up credits in the web console to keep using cloud models."},
+    {"name":"cloud_open_console","value":"Open Console"}
   ]
 }

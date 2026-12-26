@@ -107,6 +107,8 @@ class GatewayTransport : GatewayHttp {
             value.matches(Regex("[0-9a-fA-F-]{36}"))
           "x-xopc-client-instance-id" ->
             value.matches(Regex("[A-Za-z0-9._-]{8,128}"))
+          "x-xopc-client-kind" ->
+            value in setOf("android", "ios", "harmony", "electron")
           else -> false
         }) { "INVALID_REQUEST_HEADER" }
         connection.setRequestProperty(name, value)
@@ -131,9 +133,14 @@ class GatewayTransport : GatewayHttp {
         val rawBody = connection.errorStream?.use { input ->
           runCatching { readBounded(input).toString(Charsets.UTF_8) }.getOrNull()
         }
-        val error = rawBody?.let { runCatching { JSONObject(it).optJSONObject("error") }.getOrNull() }
-        val code = error?.optString("code")?.takeIf { it.matches(Regex("[A-Z_]{1,80}")) }
+        val parsedJson = rawBody?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val error = parsedJson?.optJSONObject("error")
+        val rawCode = error?.optString("code")?.takeIf(String::isNotBlank)
+          ?: parsedJson?.optString("code")?.takeIf(String::isNotBlank)
+          ?: (parsedJson?.opt("error") as? String)?.takeIf(String::isNotBlank)
+        val code = rawCode?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,80}")) }
         val detail = error?.optString("message")?.takeIf { it.isNotBlank() }?.take(240)
+          ?: parsedJson?.optString("message")?.takeIf { it.isNotBlank() }?.take(240)
         throw GatewayHttpException(status, code, detail, rawBody)
       }
       return connection.inputStream.use { input -> readBounded(input).toString(Charsets.UTF_8) }

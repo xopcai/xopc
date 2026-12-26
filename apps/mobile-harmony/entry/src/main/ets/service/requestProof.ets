@@ -5,6 +5,17 @@ import { xopcLinkTransport } from './xopcLinkNative';
 interface ProofBinding { gatewayId: string; crypto: XopcDeviceCrypto; offsetMs: number; }
 const tokenBindings: Map<string, ProofBinding> = new Map<string, ProofBinding>();
 const originBindings: Map<string, ProofBinding> = new Map<string, ProofBinding>();
+const cloudOriginTokens: Map<string, string> = new Map<string, string>();
+
+export function registerCloudConnectionAuth(origin: string, accessToken: string): void {
+  const normalized = origin.replace(/^ws(s?):/, 'http$1:').replace(/\/$/, '');
+  cloudOriginTokens.set(normalized, accessToken);
+}
+
+export function unregisterCloudConnectionAuth(origin: string): void {
+  const normalized = origin.replace(/^ws(s?):/, 'http$1:').replace(/\/$/, '');
+  cloudOriginTokens.delete(normalized);
+}
 
 export function registerRequestProof(token: string, gatewayId: string, origins: string[], crypto: XopcDeviceCrypto, offsetMs: number = 0): void {
   const binding: ProofBinding = { gatewayId, crypto, offsetMs };
@@ -34,6 +45,13 @@ async function makeProof(binding: ProofBinding, credential: string, method: stri
 
 export async function connectionProof(url: string, ticket: string): Promise<Record<string, string>> {
   const origin = url.replace(/^ws(s?):/, 'http$1:').split('/').slice(0, 3).join('/');
+  const cloudToken = cloudOriginTokens.get(origin);
+  if (cloudToken) {
+    return {
+      'Authorization': 'Bearer ' + cloudToken,
+      'x-xopc-client-kind': 'harmony',
+    };
+  }
   const binding = originBindings.get(origin);
   if (!binding) throw new Error('DEVICE_PROOF_CONTEXT_MISSING');
   const path = '/' + url.split('/').slice(3).join('/');

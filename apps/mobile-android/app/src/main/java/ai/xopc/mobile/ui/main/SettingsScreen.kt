@@ -239,6 +239,9 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
         } else if (currentSection == "about") {
           AboutAppContent(version, appUpdateState, appUpdateActions)
         } else {
+          if (profile != null && profile.isCloud) {
+            CloudAccountSettingsSection(profile, LocalCloudAuthActions.current)
+          }
           if (profile != null) {
             SettingsSectionLabel(R.string.settings_personalization)
             assistantSettings()

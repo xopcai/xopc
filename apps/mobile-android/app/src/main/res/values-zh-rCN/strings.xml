@@ -1575,4 +1575,26 @@
   <string name="memory_refs_irrelevant">不相关</string>
   <string name="memory_refs_marked">已标记</string>
   <string name="memory_refs_close">关闭</string>
+  <string name="cloud_badge">云端</string>
+  <string name="cloud_signin_cta">使用 XOPC Cloud 账号登录</string>
+  <string name="cloud_signin_title">登录 XOPC Cloud</string>
+  <string name="cloud_signin_hint">无需部署本地网关，输入邮箱获取 6 位验证码即可直接使用。</string>
+  <string name="cloud_email_placeholder">输入邮箱地址</string>
+  <string name="cloud_otp_placeholder">输入 6 位验证码</string>
+  <string name="cloud_send_otp">发送验证码</string>
+  <string name="cloud_sending_otp">发送中…</string>
+  <string name="cloud_verify_and_start">登录并开始使用</string>
+  <string name="cloud_signing_in">正在登录…</string>
+  <string name="cloud_change_email">更换邮箱</string>
+  <string name="cloud_account_section">XOPC Cloud 云端账号</string>
+  <string name="cloud_credits_value">%1$d 积分</string>
+  <string name="cloud_sign_out">退出登录</string>
+  <string name="cloud_delete_account">注销账号</string>
+  <string name="cloud_deleting_account">正在注销…</string>
+  <string name="cloud_delete_account_confirm">注销后将永久删除你的 XOPC Cloud 账号、云端工作空间与全部数据，且无法恢复。</string>
+  <string name="cloud_waking_title">正在唤醒云端实例…</string>
+  <string name="cloud_waking_hint">你的专属云端空间正在恢复运行，通常几秒内就绪。</string>
+  <string name="cloud_credits_exhausted_title">云端积分不足</string>
+  <string name="cloud_credits_exhausted_hint">请前往网页控制台充值积分后继续使用云端模型。</string>
+  <string name="cloud_open_console">前往控制台</string>
 </resources>

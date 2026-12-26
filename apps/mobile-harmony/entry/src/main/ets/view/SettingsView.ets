@@ -14,6 +14,8 @@ import { common } from '@kit.AbilityKit';
 import { pushNotifications, XopcPushNotifications } from '../service/pushNotifications';
 import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader, XopcHubRow, XopcSectionLabel } from './MobileComponents';
 import { connectionModel } from '../viewmodel/connectionViewModel';
+import { cloudRuntimeModel, XopcCloudRuntimeViewModel } from '../viewmodel/cloudRuntimeViewModel';
+import { xopcConfirmDialog } from '../common/dialogActions';
 import { XopcMobileRoute } from '../model/home';
 import { XopcAssistantRecord } from '../model/assistant';
 import { XopcAssistantAvatar } from './AssistantAvatar';
@@ -62,12 +64,17 @@ export struct XopcSettingsView {
   @Local error: string = '';
   @Local push: XopcPushNotifications = pushNotifications;
   @Local cache: XopcMobileCacheService = mobileCacheService;
+  @Local cloudRuntime: XopcCloudRuntimeViewModel = cloudRuntimeModel;
+  @Local deletingCloudAccount: boolean = false;
   aboutToAppear(): void {
     this.selectedLanguage = this.preferences.language;
     this.selectedTheme = this.preferences.theme;
     this.selectedScheme = this.preferences.colorScheme;
     if (this.section === 'notifications') void this.push.restore();
     if (!this.section) {
+      if (gatewaySession.currentProfile()?.kind === 'cloud') {
+        void connectionModel.refreshCloudBootstrap();
+      }
       const context = this.getUIContext().getHostContext();
       if (context) void this.cache.refresh(context).catch((): void => {});
     }
@@ -231,8 +238,66 @@ export struct XopcSettingsView {
       onOpen: (): void => { void this.openAboutLink('/terms'); } }).id('settings-about-terms')
   }
 
+  private async confirmDeleteCloudAccount(gatewayId: string): Promise<void> {
+    if (this.deletingCloudAccount) return;
+    const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+      title: $r('app.string.cloud_delete_account'),
+      message: $r('app.string.cloud_delete_account_confirm'),
+      confirmLabel: $r('app.string.cloud_delete_account'),
+      destructive: true,
+    });
+    if (!confirmed) return;
+    this.deletingCloudAccount = true;
+    try {
+      await connectionModel.deleteCloudAccount(gatewayId);
+    } catch (error) {
+      this.error = (error as Error).message;
+    } finally {
+      this.deletingCloudAccount = false;
+    }
+  }
+
   @Builder
   rootSettings() {
+    if (gatewaySession.currentProfile()?.kind === 'cloud') {
+      XopcSectionLabel({ heading: $r('app.string.cloud_account_section') })
+      Column({ space: 10 }) {
+        Row({ space: 12 }) {
+          Column({ space: 2 }) {
+            Text('XOPC Cloud').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+            if (gatewaySession.currentProfile()?.cloudEmail || this.cloudRuntime.email) {
+              Text(gatewaySession.currentProfile()?.cloudEmail || this.cloudRuntime.email)
+                .fontSize(13).fontColor(this.colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text(this.cloudRuntime.creditsBalance >= 0
+            ? $r('app.string.cloud_credits_value', this.cloudRuntime.creditsBalance.toString())
+            : '—')
+            .id('cloud-credits-balance').fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+        }.width('100%')
+        Row() {
+          Button($r('app.string.cloud_sign_out'), { type: ButtonType.Normal })
+            .id('cloud-sign-out').height(40).padding({ left: 0, right: 12 })
+            .backgroundColor(Color.Transparent).fontColor(this.colors.accent).fontSize(14)
+            .enabled(!this.deletingCloudAccount)
+            .onClick((): void => {
+              const id = gatewaySession.currentProfile()?.gatewayId;
+              if (id) void connectionModel.remove(id);
+            })
+          Blank().layoutWeight(1)
+          Button(this.deletingCloudAccount ? $r('app.string.cloud_deleting_account') : $r('app.string.cloud_delete_account'),
+            { type: ButtonType.Normal })
+            .id('cloud-delete-account').height(40).padding({ left: 12, right: 0 })
+            .backgroundColor(Color.Transparent).fontColor(this.colors.danger).fontSize(14)
+            .enabled(!this.deletingCloudAccount)
+            .onClick((): void => {
+              const id = gatewaySession.currentProfile()?.gatewayId;
+              if (id) void this.confirmDeleteCloudAccount(id);
+            })
+        }.width('100%')
+      }.id('cloud-account-section').width('100%').padding(16).margin({ bottom: 8 })
+        .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+    }
     if (gatewaySession.currentProfile()) {
       XopcSectionLabel({ heading: $r('app.string.personalization') })
       Button({ type: ButtonType.Normal }) {

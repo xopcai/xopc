@@ -153,6 +153,7 @@ describe('cloud-edge-assertion', () => {
         kind: 'owner',
         principalId: 'user_alpha',
         accessSessionId: 'sess_123',
+        clientKind: 'web',
         scopes: ['gateway.admin'],
       },
       assistantOwnerId: 'local-owner',

@@ -36,6 +36,15 @@ import {
   waitForGatewayReady,
   type GatewayProcessOptions,
 } from '../gateway-process.js';
+import {
+  DEFAULT_CLOUD_APP_URL,
+  fetchCloudBootstrap,
+  logoutCloudSession,
+  prewarmCloudCell,
+  refreshCloudSession,
+  sendCloudEmailOtp,
+  verifyCloudEmailOtp,
+} from '../gateway/cloud-auth.js';
 import { discoverCloudCompanionTarget } from '../gateway/cloud-companion-discovery.js';
 import {
   DesktopGatewaySettings,
@@ -127,6 +136,8 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
   let gatewaySwitching = false;
   let gatewayRevision = 0;
   let gatewayExitedUnexpectedly = false;
+  let cloudRefreshTimer: NodeJS.Timeout | null = null;
+  let cloudRefreshInFlight: Promise<string | null> | null = null;
   const desktopFileRoots: string[] = [];
   const desktopPowerBridge = new DesktopPowerBridge({
     getReport: () => getDesktopPowerReport(),
@@ -284,13 +295,119 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     return { kind: 'file', path: join(import.meta.dirname, '../renderer/index.html') };
   }
 
+  function clearCloudRefreshTimer(): void {
+    if (cloudRefreshTimer) {
+      clearTimeout(cloudRefreshTimer);
+      cloudRefreshTimer = null;
+    }
+  }
+
+  async function refreshActiveCloudToken(): Promise<string | null> {
+    if (cloudRefreshInFlight) return cloudRefreshInFlight;
+    cloudRefreshInFlight = (async () => {
+      try {
+        const currentData = desktopGatewayData ?? (await desktopSettings.read());
+        if (!currentData.cloud) return null;
+        const creds = await desktopSettings.cloud(currentData);
+        const rotated = await refreshCloudSession({
+          refreshToken: creds.refreshToken,
+          baseUrl: creds.origin,
+        });
+        const expiresAt = Date.now() + rotated.expiresIn * 1000;
+        const nextData = await desktopSettings.configureCloud({
+          origin: rotated.baseUrl || creds.origin,
+          accessToken: rotated.accessToken,
+          refreshToken: rotated.refreshToken,
+          accessTokenExpiresAt: expiresAt,
+          ...(creds.email ? { email: creds.email } : {}),
+          ...(creds.displayName ? { displayName: creds.displayName } : {}),
+        });
+        const preservedModeData: DesktopGatewaySettingsData = {
+          ...nextData,
+          mode: currentData.mode,
+        };
+        await desktopSettings.write(preservedModeData);
+        desktopGatewayData = preservedModeData;
+        if (activeGateway?.isCloud) {
+          activeGateway = { ...activeGateway, token: rotated.accessToken };
+          desktopTransport?.updateTargetToken(rotated.accessToken);
+          setSelectedDesktopGateway(activeGateway);
+          scheduleCloudTokenRefresh(expiresAt);
+        }
+        return rotated.accessToken;
+      } catch {
+        return null;
+      } finally {
+        cloudRefreshInFlight = null;
+      }
+    })();
+    return cloudRefreshInFlight;
+  }
+
+  function scheduleCloudTokenRefresh(expiresAt?: number): void {
+    clearCloudRefreshTimer();
+    const delayMs = expiresAt
+      ? Math.max(30_000, expiresAt - Date.now() - 5 * 60_000)
+      : 45 * 60_000;
+    cloudRefreshTimer = setTimeout(() => {
+      void refreshActiveCloudToken();
+    }, delayMs);
+    cloudRefreshTimer.unref?.();
+  }
+
   async function selectDesktopGateway(
     data: DesktopGatewaySettingsData,
     reportProgress: StartupProgressReporter = () => {},
   ): Promise<void> {
     let target: DesktopGatewayTarget;
     let localRoots: string[] | undefined;
-    if (data.mode === 'remote') {
+    clearCloudRefreshTimer();
+    if (data.mode === 'cloud') {
+      let creds = await desktopSettings.cloud(data);
+      const needsRefresh =
+        !creds.accessToken
+        || (creds.accessTokenExpiresAt !== undefined && creds.accessTokenExpiresAt <= Date.now() + 5 * 60_000);
+      if (needsRefresh) {
+        const rotated = await refreshCloudSession({
+          refreshToken: creds.refreshToken,
+          baseUrl: creds.origin,
+        });
+        const expiresAt = Date.now() + rotated.expiresIn * 1000;
+        data = await desktopSettings.configureCloud({
+          origin: rotated.baseUrl || creds.origin,
+          accessToken: rotated.accessToken,
+          refreshToken: rotated.refreshToken,
+          accessTokenExpiresAt: expiresAt,
+          ...(creds.email ? { email: creds.email } : {}),
+          ...(creds.displayName ? { displayName: creds.displayName } : {}),
+        });
+        creds = await desktopSettings.cloud(data);
+      }
+      // Zero-Cell bootstrap verifies session without blocking on cold Fly Machine wake.
+      const bootstrap = await fetchCloudBootstrap({
+        accessToken: creds.accessToken,
+        baseUrl: creds.origin,
+      });
+      if (bootstrap.user.email && bootstrap.user.email !== creds.email) {
+        data = {
+          ...data,
+          cloud: {
+            ...data.cloud!,
+            email: bootstrap.user.email,
+            ...(bootstrap.user.name ? { displayName: bootstrap.user.name } : {}),
+          },
+        };
+      }
+      void prewarmCloudCell({ accessToken: creds.accessToken, baseUrl: creds.origin });
+      target = {
+        origin: creds.origin,
+        token: creds.accessToken,
+        scope: `cloud:${creds.origin}`,
+        isCloud: true,
+        onCloudUnauthorized: () => refreshActiveCloudToken(),
+      };
+      scheduleCloudTokenRefresh(creds.accessTokenExpiresAt);
+    } else if (data.mode === 'remote') {
       const remote = await desktopSettings.remote(data);
       const upstream = new RemoteGatewayUpstream({
         ...remote,
@@ -320,7 +437,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     // Stop every native invocation and old realtime connection before changing authority.
     deps.embeddedBrowser?.revokeAllGrants('gateway_switched');
     await desktopEndpointHost?.close();
-    if (data.mode === 'remote') {
+    if (data.mode === 'remote' || data.mode === 'cloud') {
       stopTunnelStatusPolling();
       await stopGatewayProcessAndWait();
     }
@@ -346,12 +463,18 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
       try {
         await selectDesktopGateway(desktopGatewayData!, reportProgress);
       } catch (error) {
-        if (desktopGatewayData?.mode !== 'remote') throw error;
+        if (desktopGatewayData?.mode !== 'remote' && desktopGatewayData?.mode !== 'cloud') throw error;
         gatewayConnectionError = error instanceof Error ? error.message : String(error);
       }
     }
     const devUrl = process.env['ELECTRON_RENDERER_URL'];
-    if (devUrl && !app.isPackaged && !shouldEmbedGateway() && desktopGatewayData?.mode !== 'remote') {
+    if (
+      devUrl
+      && !app.isPackaged
+      && !shouldEmbedGateway()
+      && desktopGatewayData?.mode !== 'remote'
+      && desktopGatewayData?.mode !== 'cloud'
+    ) {
       try {
         setTrustedDesktopOrigin(new URL(devUrl).origin);
       } catch {
@@ -376,7 +499,13 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
       const mainWindow = deps.getMainWindow();
       if (mainWindow && !mainWindow.isDestroyed() && desktopTransport) {
         const devUrl = process.env['ELECTRON_RENDERER_URL'];
-        if (devUrl && !app.isPackaged && !shouldEmbedGateway() && desktopGatewayData?.mode !== 'remote') {
+        if (
+          devUrl
+          && !app.isPackaged
+          && !shouldEmbedGateway()
+          && desktopGatewayData?.mode !== 'remote'
+          && desktopGatewayData?.mode !== 'cloud'
+        ) {
           try {
             setTrustedDesktopOrigin(new URL(devUrl).origin);
           } catch {
@@ -397,7 +526,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
   function registerGatewayIpc(ipcMain: IpcMain): void {
     ipcMain.handle('gateway:restart', async (event) => {
       assertTrustedRenderer(event);
-      if (!shouldEmbedGateway() || desktopGatewayData?.mode === 'remote') {
+      if (!shouldEmbedGateway() || desktopGatewayData?.mode === 'remote' || desktopGatewayData?.mode === 'cloud') {
         return { ok: false, message: 'The selected Gateway is managed on its server.' };
       }
       try {
@@ -434,6 +563,9 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
         origin: activeGateway?.origin,
         remoteOrigin: desktopGatewayData?.remote?.origin ?? '',
         hasCredential: !!desktopGatewayData?.remote,
+        cloudOrigin: desktopGatewayData?.cloud?.origin ?? DEFAULT_CLOUD_APP_URL,
+        cloudEmail: desktopGatewayData?.cloud?.email,
+        hasCloudSession: !!desktopGatewayData?.cloud,
         endpointConnected: desktopEndpointHost?.snapshot().connected ?? false,
         error: gatewayConnectionError,
       };
@@ -447,7 +579,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
         const value = input as { mode?: unknown; origin?: unknown; credential?: unknown };
         if (
           !value
-          || !['local', 'remote'].includes(String(value.mode))
+          || !['local', 'remote', 'cloud'].includes(String(value.mode))
           || Object.keys(value).some((key) => !['mode', 'origin', 'credential'].includes(key))
         ) {
           throw new Error('Invalid Gateway configuration');
@@ -459,13 +591,21 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
         ) {
           throw new Error('Invalid Gateway configuration');
         }
-        const next =
-          value.mode === 'local'
-            ? { ...(await desktopSettings.read()), mode: 'local' as const }
-            : await desktopSettings.configure(
-                value.origin as string,
-                value.credential as string | undefined,
-              );
+        let next: DesktopGatewaySettingsData;
+        if (value.mode === 'local') {
+          next = { ...(await desktopSettings.read()), mode: 'local' as const };
+        } else if (value.mode === 'cloud') {
+          const current = await desktopSettings.read();
+          if (!current.cloud) {
+            throw new Error('Sign in to XOPC Cloud first');
+          }
+          next = { ...current, mode: 'cloud' as const };
+        } else {
+          next = await desktopSettings.configure(
+            value.origin as string,
+            value.credential as string | undefined,
+          );
+        }
         await selectDesktopGateway(next);
         // Reload this same window to discard old Gateway caches and transient UI state.
         scheduleMainWindowReload();
@@ -474,6 +614,131 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       } finally {
         gatewaySwitching = false;
+      }
+    });
+
+    ipcMain.handle('gateway:cloud-send-otp', async (event, input: unknown) => {
+      deps.assertMainRenderer(event);
+      try {
+        const value = (input && typeof input === 'object' ? input : {}) as {
+          email?: unknown;
+          baseUrl?: unknown;
+        };
+        if (typeof value.email !== 'string') {
+          throw new Error('Enter a valid email address');
+        }
+        if (value.baseUrl !== undefined && typeof value.baseUrl !== 'string') {
+          throw new Error('Invalid Cloud URL');
+        }
+        await sendCloudEmailOtp({
+          email: value.email,
+          ...(typeof value.baseUrl === 'string' && value.baseUrl.trim() ? { baseUrl: value.baseUrl } : {}),
+        });
+        return { ok: true as const };
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
+      }
+    });
+
+    ipcMain.handle('gateway:cloud-verify-otp', async (event, input: unknown) => {
+      deps.assertMainRenderer(event);
+      if (gatewaySwitching) {
+        return { ok: false as const, error: 'Gateway switch already in progress' };
+      }
+      gatewaySwitching = true;
+      try {
+        const value = (input && typeof input === 'object' ? input : {}) as {
+          email?: unknown;
+          otp?: unknown;
+          baseUrl?: unknown;
+        };
+        if (typeof value.email !== 'string' || typeof value.otp !== 'string') {
+          throw new Error('Email and verification code are required');
+        }
+        const tokens = await verifyCloudEmailOtp({
+          email: value.email,
+          otp: value.otp,
+          ...(typeof value.baseUrl === 'string' && value.baseUrl.trim() ? { baseUrl: value.baseUrl } : {}),
+        });
+        const next = await desktopSettings.configureCloud({
+          origin: tokens.baseUrl || DEFAULT_CLOUD_APP_URL,
+          accessToken: tokens.accessToken,
+          refreshToken: tokens.refreshToken,
+          accessTokenExpiresAt: Date.now() + tokens.expiresIn * 1000,
+          email: tokens.user?.email ?? value.email.trim().toLowerCase(),
+          ...(tokens.user?.name ? { displayName: tokens.user.name } : {}),
+        });
+        await selectDesktopGateway(next);
+        scheduleMainWindowReload();
+        return {
+          ok: true as const,
+          email: tokens.user?.email ?? value.email.trim().toLowerCase(),
+          origin: tokens.baseUrl || DEFAULT_CLOUD_APP_URL,
+        };
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
+      } finally {
+        gatewaySwitching = false;
+      }
+    });
+
+    ipcMain.handle('gateway:cloud-sign-out', async (event) => {
+      deps.assertMainRenderer(event);
+      if (gatewaySwitching) {
+        return { ok: false as const, error: 'Gateway switch already in progress' };
+      }
+      gatewaySwitching = true;
+      try {
+        const current = await desktopSettings.read();
+        if (current.cloud) {
+          try {
+            const creds = await desktopSettings.cloud(current);
+            await logoutCloudSession({
+              accessToken: creds.accessToken,
+              refreshToken: creds.refreshToken,
+              baseUrl: creds.origin,
+            });
+          } catch {
+            // Best-effort remote revoke.
+          }
+        }
+        const next = await desktopSettings.clearCloud('local');
+        await selectDesktopGateway(next);
+        scheduleMainWindowReload();
+        return { ok: true as const };
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
+      } finally {
+        gatewaySwitching = false;
+      }
+    });
+
+    ipcMain.handle('gateway:cloud-bootstrap', async (event) => {
+      deps.assertMainRenderer(event);
+      try {
+        const current = desktopGatewayData ?? (await desktopSettings.read());
+        if (!current.cloud) {
+          return { ok: false as const, error: 'Not signed in to XOPC Cloud' };
+        }
+        let creds = await desktopSettings.cloud(current);
+        try {
+          const bootstrap = await fetchCloudBootstrap({
+            accessToken: creds.accessToken,
+            baseUrl: creds.origin,
+          });
+          return { ok: true as const, bootstrap };
+        } catch {
+          const refreshed = await refreshActiveCloudToken();
+          if (!refreshed) throw new Error('Cloud session expired');
+          creds = await desktopSettings.cloud(desktopGatewayData ?? (await desktopSettings.read()));
+          const bootstrap = await fetchCloudBootstrap({
+            accessToken: refreshed,
+            baseUrl: creds.origin,
+          });
+          return { ok: true as const, bootstrap };
+        }
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
       }
     });
 
@@ -604,6 +869,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     hasGatewayExitedUnexpectedly: () => gatewayExitedUnexpectedly,
     registerGatewayIpc,
     closeEndpointHost: async () => {
+      clearCloudRefreshTimer();
       unsubscribeDesktopPower?.();
       unsubscribeDesktopPower = null;
       await Promise.allSettled([

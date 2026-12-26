@@ -50,6 +50,14 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
           CompositionLocalProvider(
             LocalChatA2uiRequest provides gateway::requestA2uiSurface,
             LocalMotionAllowed provides motionAllowed,
+            LocalCloudAuthActions provides CloudAuthActions(
+              enabled = true,
+              sendOtp = gateway::sendCloudOtp,
+              signInWithOtp = gateway::signInCloudWithOtp,
+              refreshBootstrap = gateway::refreshCloudBootstrap,
+              signOutCloud = gateway::removeGateway,
+              deleteCloudAccount = gateway::deleteCloudAccount,
+            ),
           ) {
           MainScreen(browserPreviewAccess = gateway.browserPreview,
             mobilePush = gateway.mobilePush, connection = connection, onPair = gateway::pair,

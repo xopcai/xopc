@@ -44,7 +44,13 @@ export function DesktopGatewayConnection() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [addressError, setAddressError] = useState('');
+  const [cloudEmail, setCloudEmail] = useState('');
+  const [cloudOtp, setCloudOtp] = useState('');
+  const [cloudOtpSent, setCloudOtpSent] = useState(false);
+  const [cloudOtpBusy, setCloudOtpBusy] = useState(false);
+  const supportsCloudOtp = Boolean(api?.cloudSendOtp && api?.cloudVerifyOtp);
   const supportsCloudCompanion = Boolean(api?.discoverCloud && api?.connectCloud);
+  const supportsCloud = supportsCloudOtp || supportsCloudCompanion;
 
   const selected = mode ?? data?.mode ?? 'local';
 
@@ -89,20 +95,76 @@ export function DesktopGatewayConnection() {
   const expanded = editing || Boolean(data && (!data.origin || data.error));
   const savedCredential = data?.hasCredential && address.trim().replace(/\/$/, '') === data.remoteOrigin;
   const changed = selected === 'cloud'
-    ? Boolean(cloudDiscovery?.managedRuntime && (cloudDiscovery.hasSavedCloudToken || credential.trim()))
+    ? Boolean(
+      (supportsCloudOtp && (data?.hasCloudSession || (cloudOtpSent && cloudOtp.trim().length >= 4)))
+      || (cloudDiscovery?.managedRuntime && (cloudDiscovery.hasSavedCloudToken || credential.trim())),
+    )
     : selected !== data?.mode || selected === 'remote' && (address.trim().replace(/\/$/, '') !== data?.remoteOrigin || !!credential.trim());
   const reset = () => {
     setEditing(false);
     setMode(null);
     setOrigin(null);
     setCredential('');
+    setCloudOtp('');
+    setCloudOtpSent(false);
     setError('');
     setAddressError('');
     setCustomPlatformOpen(false);
   };
+  const sendOtp = async () => {
+    if (!api.cloudSendOtp || !cloudEmail.trim()) return;
+    setCloudOtpBusy(true);
+    setError('');
+    try {
+      const res = await api.cloudSendOtp({ email: cloudEmail.trim() });
+      if (!res.ok) throw new Error(res.error);
+      setCloudOtpSent(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : connectionError(cause, zh));
+    } finally {
+      setCloudOtpBusy(false);
+    }
+  };
+  const signOutCloud = async () => {
+    if (!api.cloudSignOut) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.cloudSignOut();
+      if (!res.ok) throw new Error(res.error);
+      await mutate();
+      reset();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : connectionError(cause, zh));
+    } finally {
+      setBusy(false);
+    }
+  };
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (selected === 'cloud') {
+      if (supportsCloudOtp && !customPlatformOpen) {
+        setBusy(true);
+        setError('');
+        try {
+          if (cloudOtpSent && cloudOtp.trim()) {
+            const res = await api.cloudVerifyOtp!({ email: cloudEmail.trim(), otp: cloudOtp.trim() });
+            if (!res.ok) throw new Error(res.error);
+          } else if (data?.hasCloudSession) {
+            const res = await api.switchConnection({ mode: 'cloud' });
+            if (!res.ok) throw new Error(res.error);
+          } else {
+            throw new Error(zh ? '请先输入邮箱并发送验证码登录 XOPC Cloud。' : 'Enter your email and verification code to sign in to XOPC Cloud.');
+          }
+          await mutate();
+          reset();
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : connectionError(cause, zh));
+        } finally {
+          setBusy(false);
+        }
+        return;
+      }
       if (!api.connectCloud) return;
       const validation = originError(platformUrl, zh);
       setAddressError(validation);
@@ -143,7 +205,7 @@ export function DesktopGatewayConnection() {
     } catch (cause) { setError(connectionError(cause, zh)); }
     finally { setBusy(false); }
   };
-  const Icon = data?.mode === 'remote' ? Cloud : Monitor;
+  const Icon = data?.mode === 'remote' || data?.mode === 'cloud' ? Cloud : Monitor;
   return <section className={settingsFormSectionClassName()} aria-label={zh ? '桌面 Gateway 连接' : 'Desktop Gateway connection'}>
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
       <div className="flex min-w-0 flex-1 basis-52 gap-2.5">
@@ -151,7 +213,7 @@ export function DesktopGatewayConnection() {
         <div className="min-w-0 flex-1">
           <p className="mb-1 text-xs font-medium text-fg-muted">{zh ? '当前连接' : 'Current connection'}</p>
           {!data && !loadError ? <Skeleton className="h-5 w-48 max-w-full" /> : <>
-            <div className="flex flex-wrap items-center gap-2"><h2 className="text-sm font-semibold text-fg [overflow-wrap:anywhere]">{data?.mode === 'remote' ? hostLabel(currentAddress) || (zh ? '远端 Gateway' : 'Remote Gateway') : (zh ? '本地 Gateway' : 'Local Gateway')}</h2><span className="text-xs text-fg-muted">{data?.mode === 'remote' ? (zh ? '远端' : 'Remote') : (zh ? '此电脑' : 'This computer')}</span></div>
+            <div className="flex flex-wrap items-center gap-2"><h2 className="text-sm font-semibold text-fg [overflow-wrap:anywhere]">{data?.mode === 'cloud' ? 'XOPC Cloud' : data?.mode === 'remote' ? hostLabel(currentAddress) || (zh ? '远端 Gateway' : 'Remote Gateway') : (zh ? '本地 Gateway' : 'Local Gateway')}</h2><span className="text-xs text-fg-muted">{data?.mode === 'cloud' ? (data.cloudEmail || (zh ? '云端托管' : 'Hosted Cloud')) : data?.mode === 'remote' ? (zh ? '远端' : 'Remote') : (zh ? '此电脑' : 'This computer')}</span></div>
             {currentAddress && <p className="mt-1 font-mono text-xs text-fg-muted [overflow-wrap:anywhere]">{currentAddress}</p>}
           </>}
         </div>
@@ -164,8 +226,77 @@ export function DesktopGatewayConnection() {
     </div>
     {expanded ? <form onSubmit={event => void save(event)} className="mt-4 space-y-5 border-t border-edge-subtle pt-4">
       <div><h3 className="text-sm font-semibold text-fg">{zh ? '更改 Gateway 连接' : 'Change Gateway connection'}</h3><p className="mt-1 text-xs leading-relaxed text-fg-muted">{zh ? '连接后，聊天和工作数据来自所选服务；本机授权保持不变。' : 'Chats and work come from the selected server. Your local permissions stay in place.'}</p></div>
-      <div className="max-w-xs"><label htmlFor={id + '-mode'} className="mb-2 block text-sm font-medium text-fg">{zh ? '连接到' : 'Connect to'}</label><Select id={id + '-mode'} aria-label={zh ? '连接到' : 'Connect to'} value={selected} onChange={event => { setMode(event.target.value as 'local' | 'remote' | 'cloud'); setError(''); setAddressError(''); }} disabled={busy}><SelectOption value="local">{zh ? '本地 Gateway' : 'Local Gateway'}</SelectOption>{supportsCloudCompanion ? <SelectOption value="cloud">{zh ? 'XOPC Cloud 云端大脑（伴侣模式）' : 'XOPC Cloud Brain (Companion)'}</SelectOption> : null}<SelectOption value="remote">{zh ? '远端 Gateway' : 'Remote Gateway'}</SelectOption></Select></div>
+      <div className="max-w-xs"><label htmlFor={id + '-mode'} className="mb-2 block text-sm font-medium text-fg">{zh ? '连接到' : 'Connect to'}</label><Select id={id + '-mode'} aria-label={zh ? '连接到' : 'Connect to'} value={selected} onChange={event => { setMode(event.target.value as 'local' | 'remote' | 'cloud'); setError(''); setAddressError(''); }} disabled={busy}><SelectOption value="local">{zh ? '本地 Gateway' : 'Local Gateway'}</SelectOption>{supportsCloud ? <SelectOption value="cloud">{zh ? 'XOPC Cloud 云端大脑（伴侣模式）' : 'XOPC Cloud Brain (Companion)'}</SelectOption> : null}<SelectOption value="remote">{zh ? '远端 Gateway' : 'Remote Gateway'}</SelectOption></Select></div>
       {selected === 'cloud' ? (
+        supportsCloudOtp && !customPlatformOpen ? (
+          <div className="space-y-4 rounded-lg bg-surface-panel/70 p-4" data-cloud-account-wizard>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-medium text-fg">
+                  {zh ? 'XOPC Cloud 云端账号直连' : 'XOPC Cloud Account'}
+                </p>
+                <p className="mt-0.5 text-xs text-fg-muted">
+                  {zh
+                    ? '无需本地运行后台 Gateway，使用邮箱验证码一键直连 app.xopc.ai（每月赠送体验额度）。'
+                    : 'Zero local gateway setup — sign in with email code to connect directly to app.xopc.ai.'}
+                </p>
+              </div>
+              {data?.hasCloudSession && api.cloudSignOut ? (
+                <Button type="button" variant="ghost" disabled={busy} onClick={() => void signOutCloud()}>
+                  {zh ? '退出云账号' : 'Sign out'}
+                </Button>
+              ) : null}
+            </div>
+            {data?.hasCloudSession ? (
+              <div className="rounded-lg bg-surface-panel px-3 py-2.5 text-xs">
+                <p className="flex items-center gap-1.5 font-medium text-success-fg">
+                  <Check className="size-3.5 shrink-0" aria-hidden />
+                  <span>
+                    {zh
+                      ? `已登录 ${data.cloudEmail || 'XOPC Cloud'}（${data.cloudOrigin || 'https://app.xopc.ai'}），可直接切换连接`
+                      : `Signed in as ${data.cloudEmail || 'XOPC Cloud'} (${data.cloudOrigin || 'https://app.xopc.ai'})`}
+                  </span>
+                </p>
+              </div>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+                <input
+                  type="email"
+                  value={cloudEmail}
+                  onChange={e => { setCloudEmail(e.target.value); setError(''); }}
+                  disabled={busy || cloudOtpBusy || cloudOtpSent}
+                  placeholder={zh ? '输入邮箱地址' : 'Email address'}
+                  className="h-9 w-full rounded-lg border border-edge bg-surface-inset px-3 text-xs text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                />
+                <Button type="button" variant="tonal" disabled={busy || cloudOtpBusy || !cloudEmail.includes('@') || cloudOtpSent} onClick={() => void sendOtp()}>
+                  {cloudOtpBusy ? (zh ? '发送中…' : 'Sending…') : cloudOtpSent ? (zh ? '已发送' : 'Code sent') : (zh ? '发送验证码' : 'Send code')}
+                </Button>
+                {cloudOtpSent ? (
+                  <div className="sm:col-span-2">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={cloudOtp}
+                      onChange={e => { setCloudOtp(e.target.value); setError(''); }}
+                      disabled={busy}
+                      placeholder={zh ? '输入 6 位邮箱验证码，然后点击下方「连接并切换」' : 'Enter 6-digit code, then click Connect and switch'}
+                      className="h-9 w-full rounded-lg border border-edge bg-surface-inset px-3 text-xs text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    />
+                  </div>
+                ) : null}
+              </div>
+            )}
+            {supportsCloudCompanion ? (
+              <button
+                type="button"
+                onClick={() => setCustomPlatformOpen(true)}
+                className="inline-flex cursor-pointer items-center text-xs text-fg-muted hover:text-fg hover:underline"
+              >
+                {zh ? '使用私有部署企业平台地址…' : 'Use self-hosted enterprise platform URL…'}
+              </button>
+            ) : null}
+          </div>
+        ) : (
         <div className="space-y-4 rounded-lg bg-surface-panel/70 p-4" data-cloud-companion-wizard>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -269,6 +400,7 @@ export function DesktopGatewayConnection() {
             ) : null}
           </div>
         </div>
+        )
       ) : selected === 'remote' ? <div className="grid gap-5 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div><label htmlFor={id + '-origin'} className="mb-2 block text-sm font-medium text-fg">{zh ? '服务地址' : 'Server address'}</label><input id={id + '-origin'} aria-invalid={!!addressError} aria-describedby={id + '-origin-help'} value={address} onBlur={() => setAddressError(originError(address, zh))} onChange={event => { setOrigin(event.target.value); setAddressError(''); }} disabled={busy} placeholder="https://gateway.example.com" autoComplete="url" spellCheck={false} className="h-10 w-full rounded-lg border border-edge bg-surface-inset px-3 text-sm text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent" /><p id={id + '-origin-help'} className={`mt-2 text-xs leading-relaxed ${addressError ? 'text-danger-fg' : 'text-fg-subtle'}`}>{addressError || (zh ? '使用 HTTPS 地址；SSH 转发可填写本机地址。' : 'Use HTTPS, or a loopback address for an SSH tunnel.')}</p></div>
         <div><label htmlFor={id + '-token'} className="mb-2 block text-sm font-medium text-fg">{zh ? '访问令牌' : 'Access token'}</label><SecretInput id={id + '-token'} value={credential} onChange={setCredential} disabled={busy} hideCopy autoComplete="new-password" placeholder={savedCredential ? (zh ? '已保存，留空继续使用' : 'Saved; leave empty to keep') : (zh ? '输入服务访问令牌' : 'Enter the server access token')} labels={zh ? { show: '显示令牌', hide: '隐藏令牌', copy: '复制', copied: '已复制' } : { show: 'Show token', hide: 'Hide token', copy: 'Copy', copied: 'Copied' }} /><p className="mt-2 flex items-center gap-1.5 text-xs text-fg-subtle"><KeyRound className="size-3" aria-hidden />{zh ? '使用此电脑的系统密钥链加密保存' : 'Encrypted with this computer’s system keychain'}</p></div>

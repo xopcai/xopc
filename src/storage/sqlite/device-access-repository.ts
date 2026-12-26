@@ -124,6 +124,37 @@ export function createDevice(input: {
   return getDevice(id)!;
 }
 
+export function ensureCloudMobileDevice(input: {
+  id: string;
+  platform: 'ios' | 'android' | 'harmonyos';
+  displayName?: string;
+  now?: number;
+}): DeviceRecord {
+  const existing = getDevice(input.id);
+  const now = input.now ?? Date.now();
+  if (existing) {
+    if (existing.revokedAt !== undefined || existing.platform !== input.platform) {
+      runSqliteWriteTransaction((db) => {
+        db.prepare(
+          `UPDATE devices
+           SET platform = ?, revoked_at = NULL, last_seen_at = ?
+           WHERE device_id = ?`,
+        ).run(input.platform, now, input.id);
+      });
+    }
+    return getDevice(input.id)!;
+  }
+  const label = input.displayName ?? `XOPC Cloud (${input.platform})`;
+  runSqliteWriteTransaction((db) => {
+    db.prepare(`
+      INSERT OR IGNORE INTO devices (
+        device_id, display_name, platform, extension_id, public_key_jwk, scopes_json, created_at, last_seen_at, request_proof_version
+      ) VALUES (?, ?, ?, NULL, '{}', ?, ?, ?, 1)
+    `).run(input.id, label, input.platform, JSON.stringify(['notifications.self']), now, now);
+  });
+  return getDevice(input.id)!;
+}
+
 export function getDevice(deviceId: string): DeviceRecord | undefined {
   const row = getSqliteDatabase().prepare('SELECT * FROM devices WHERE device_id = ?')
     .get(deviceId) as DeviceRow | undefined;

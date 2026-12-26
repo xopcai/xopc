@@ -37,7 +37,8 @@ final class GatewayConfigurationStore {
             let profile = GatewayProfile(
                 id: UUID().uuidString.lowercased(),
                 name: configuration.baseURL.host ?? "Gateway",
-                baseURL: configuration.baseURL
+                baseURL: configuration.baseURL,
+                kind: configuration.kind
             )
             profiles.insert(profile, at: 0)
             try persist(profiles)
@@ -77,11 +78,11 @@ final class GatewayConfigurationStore {
     func saveProfile(name: String, configuration: GatewayConfiguration) throws -> GatewayProfile {
         var profiles = loadProfiles()
         let profile: GatewayProfile
-        if let index = profiles.firstIndex(where: { $0.baseURL == configuration.baseURL }) {
-            profile = GatewayProfile(id: profiles[index].id, name: name, baseURL: configuration.baseURL)
+        if let index = profiles.firstIndex(where: { $0.baseURL == configuration.baseURL && $0.kind == configuration.kind }) {
+            profile = GatewayProfile(id: profiles[index].id, name: name, baseURL: configuration.baseURL, kind: configuration.kind)
             profiles[index] = profile
         } else {
-            profile = GatewayProfile(id: UUID().uuidString.lowercased(), name: name, baseURL: configuration.baseURL)
+            profile = GatewayProfile(id: UUID().uuidString.lowercased(), name: name, baseURL: configuration.baseURL, kind: configuration.kind)
             profiles.insert(profile, at: 0)
         }
         try saveToken(configuration.token, account: profileTokenAccount(profile.id))
@@ -89,12 +90,42 @@ final class GatewayConfigurationStore {
         return profile
     }
 
+    func saveCloudProfile(
+        name: String = "XOPC Cloud",
+        baseURL: URL,
+        accessToken: String,
+        refreshToken: String
+    ) throws -> GatewayProfile {
+        var profiles = loadProfiles()
+        let profile: GatewayProfile
+        if let index = profiles.firstIndex(where: { $0.kind == .cloud || $0.baseURL == baseURL }) {
+            profile = GatewayProfile(id: profiles[index].id, name: name, baseURL: baseURL, kind: .cloud)
+            profiles[index] = profile
+        } else {
+            profile = GatewayProfile(id: UUID().uuidString.lowercased(), name: name, baseURL: baseURL, kind: .cloud)
+            profiles.insert(profile, at: 0)
+        }
+        try saveToken(accessToken, account: profileTokenAccount(profile.id))
+        try saveToken(refreshToken, account: profileRefreshTokenAccount(profile.id))
+        try persist(profiles)
+        return profile
+    }
+
+    func cloudRefreshToken(profileID: String) -> String? {
+        loadToken(account: profileRefreshTokenAccount(profileID))
+    }
+
+    func saveCloudRefreshToken(_ token: String, profileID: String) throws {
+        try saveToken(token, account: profileRefreshTokenAccount(profileID))
+    }
+
     func updateProfile(id: String, name: String, configuration: GatewayConfiguration) throws -> GatewayProfile {
         var profiles = loadProfiles()
         guard let index = profiles.firstIndex(where: { $0.id == id }) else {
             throw GatewayConfigurationStoreError.profileNotFound
         }
-        let profile = GatewayProfile(id: id, name: name, baseURL: configuration.baseURL)
+        let kind = profiles[index].kind
+        let profile = GatewayProfile(id: id, name: name, baseURL: configuration.baseURL, kind: kind)
         try saveToken(configuration.token, account: profileTokenAccount(id))
         profiles[index] = profile
         try persist(profiles)
@@ -124,7 +155,8 @@ final class GatewayConfigurationStore {
         profiles[index] = GatewayProfile(
             id: profiles[index].id,
             name: name,
-            baseURL: profiles[index].baseURL
+            baseURL: profiles[index].baseURL,
+            kind: profiles[index].kind
         )
         try persist(profiles)
     }
@@ -140,6 +172,7 @@ final class GatewayConfigurationStore {
             _ = try activateProfile(id: next.id)
         }
         try saveToken("", account: profileTokenAccount(id))
+        try saveToken("", account: profileRefreshTokenAccount(id))
         if profiles.isEmpty {
             try saveToken("")
         }
@@ -150,7 +183,8 @@ final class GatewayConfigurationStore {
         return GatewayConfiguration(
             baseURL: profile.baseURL,
             token: profileToken ?? "",
-            localIdentity: profile.id
+            localIdentity: profile.id,
+            kind: profile.kind
         )
     }
 
@@ -160,6 +194,10 @@ final class GatewayConfigurationStore {
 
     private func profileTokenAccount(_ id: String) -> String {
         "profile-\(id)"
+    }
+
+    private func profileRefreshTokenAccount(_ id: String) -> String {
+        "profile-refresh-\(id)"
     }
 
     private func loadToken(account: String? = nil) -> String? {
@@ -259,8 +297,33 @@ enum GatewayConfigurationStoreError: LocalizedError {
     }
 }
 
+enum GatewayProfileKind: String, Codable, Hashable, Sendable {
+    case selfHosted
+    case cloud
+}
+
 struct GatewayProfile: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let name: String
     let baseURL: URL
+    let kind: GatewayProfileKind
+
+    var isCloud: Bool {
+        kind == .cloud
+    }
+
+    init(id: String, name: String, baseURL: URL, kind: GatewayProfileKind = .selfHosted) {
+        self.id = id
+        self.name = name
+        self.baseURL = baseURL
+        self.kind = kind
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        baseURL = try container.decode(URL.self, forKey: .baseURL)
+        kind = try container.decodeIfPresent(GatewayProfileKind.self, forKey: .kind) ?? .selfHosted
+    }
 }

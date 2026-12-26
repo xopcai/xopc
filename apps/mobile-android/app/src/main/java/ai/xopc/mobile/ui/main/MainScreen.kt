@@ -3712,12 +3712,16 @@ private class MainContentScope(
     },
     overlays = { sidebarWidth ->
       val onAboutScreen = (topRoute as? MobileRoute.Settings)?.section == "about"
-      AppUpdateBanner(
-        state = appUpdateState,
-        actions = appUpdateActions,
-        visible = !sidebar.open && !onAboutScreen,
-        modifier = Modifier.align(Alignment.TopCenter),
-      )
+      Column(modifier = Modifier.align(Alignment.TopCenter)) {
+        AppUpdateBanner(
+          state = appUpdateState,
+          actions = appUpdateActions,
+          visible = !sidebar.open && !onAboutScreen,
+        )
+        CloudRuntimeBanner(
+          visible = isPaired && !sidebar.open && connection.profile.isCloud,
+        )
+      }
       linkedMcp?.let { target ->
         target.summary?.let { address ->
           val origin = connection.profile?.let { current ->

@@ -7,18 +7,20 @@ struct PlatformAccountLink: View {
     @Environment(\.locale) private var locale
 
     static var isAvailable: Bool {
+        true
+    }
+
+    static var supportsAppleSignIn: Bool {
         Bundle.main.bundleIdentifier == "ai.xopc.xopc"
     }
 
     var body: some View {
-        if Self.isAvailable {
-            NavigationLink {
-                PlatformAccountView()
-            } label: {
-                Label(AppLocalization.string("platform_account_title", locale: locale), systemImage: "person.crop.circle")
-            }
-            .accessibilityIdentifier("settings-platform-account")
+        NavigationLink {
+            PlatformAccountView()
+        } label: {
+            Label(AppLocalization.string("platform_account_title", locale: locale), systemImage: "person.crop.circle")
         }
+        .accessibilityIdentifier("settings-platform-account")
     }
 }
 
@@ -26,43 +28,189 @@ private struct PlatformAccountView: View {
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(PlatformAccountSession.self) private var session
+    @Environment(AppState.self) private var appState
     @State private var nonce: String?
+    @State private var showingCloudSignIn = false
+    @State private var confirmingDeleteAccount = false
+    @State private var deleteBusy = false
+    @State private var refreshCreditsBusy = false
+    @State private var actionError: String?
+
+    private var cloudStatus: CloudRuntimeStatus {
+        CloudRuntimeStatus.shared
+    }
+
+    private var hasCloudProfile: Bool {
+        appState.cloudProfile != nil
+    }
+
+    private var displayName: String? {
+        if let name = cloudStatus.bootstrap?.user.name, !name.isEmpty { return name }
+        if let name = session.account?.name, !name.isEmpty { return name }
+        return nil
+    }
+
+    private var displayEmail: String? {
+        if let email = cloudStatus.bootstrap?.user.email, !email.isEmpty { return email }
+        if let email = session.account?.email, !email.isEmpty { return email }
+        return nil
+    }
 
     var body: some View {
         List {
             Section {
-                if let account = session.account {
+                if hasCloudProfile || session.account != nil {
                     LabeledContent(localized("platform_account_signed_in")) {
-                        Text(verbatim: account.name.isEmpty ? account.email : account.name)
+                        Text(verbatim: displayName ?? displayEmail ?? "XOPC Cloud")
                     }
-                    if !account.name.isEmpty {
-                        Text(verbatim: account.email).foregroundStyle(.secondary)
+                    if displayName != nil, let displayEmail {
+                        Text(verbatim: displayEmail).foregroundStyle(.secondary)
+                    }
+                    if let cell = cloudStatus.bootstrap?.cell {
+                        LabeledContent(localized("cloud_account_instance_status")) {
+                            Text(localized(cell.lifecycle == "online" ? "cloud_instance_online" : "cloud_instance_standby"))
+                                .foregroundStyle(cell.lifecycle == "online" ? .green : .secondary)
+                        }
                     }
                     Button(localized("platform_account_sign_out"), role: .destructive) {
-                        Task { await session.signOut() }
+                        Task { await signOutAll() }
                     }
-                    .disabled(session.busy)
+                    .disabled(session.busy || deleteBusy)
                 } else if session.busy {
                     ProgressView()
                 } else {
-                    SignInWithAppleButton(.signIn, onRequest: configure, onCompletion: complete)
-                        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-                        .frame(height: 46)
-                        .disabled(nonce != nil)
-                        .accessibilityIdentifier("platform-account-apple-sign-in")
+                    if PlatformAccountLink.supportsAppleSignIn {
+                        SignInWithAppleButton(.signIn, onRequest: configure, onCompletion: complete)
+                            .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                            .frame(height: 46)
+                            .disabled(nonce != nil)
+                            .accessibilityIdentifier("platform-account-apple-sign-in")
+                    }
+                    Button {
+                        showingCloudSignIn = true
+                    } label: {
+                        Label(localized("cloud_auth_sign_in_with_email"), systemImage: "envelope")
+                    }
+                    .accessibilityIdentifier("platform-account-email-sign-in")
                 }
             } footer: {
                 Text(verbatim: localized("platform_account_description"))
             }
-            if let errorKey = session.errorKey {
-                Text(verbatim: localized(errorKey))
-                    .foregroundStyle(Color.red)
-                    .accessibilityIdentifier("platform-account-error")
+
+            if hasCloudProfile {
+                Section {
+                    if let credits = cloudStatus.bootstrap?.credits {
+                        LabeledContent(localized("cloud_credits_available")) {
+                            Text(verbatim: "\(credits.availableFormatted) Credits")
+                                .monospacedDigit()
+                                .fontWeight(.semibold)
+                        }
+                        LabeledContent(localized("cloud_credits_monthly_granted")) {
+                            Text(verbatim: "\(credits.grantedFormatted) Credits")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        LabeledContent(localized("cloud_credits_purchased")) {
+                            Text(verbatim: "\(credits.purchasedFormatted) Credits")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if refreshCreditsBusy {
+                        ProgressView()
+                    }
+                    Button {
+                        Task { await refreshCredits() }
+                    } label: {
+                        Label(localized("cloud_credits_refresh"), systemImage: "arrow.clockwise")
+                    }
+                    .disabled(refreshCreditsBusy)
+                } header: {
+                    Text(localized("cloud_credits_section_title"))
+                } footer: {
+                    Text(verbatim: localized("cloud_credits_section_footer"))
+                }
+
+                Section {
+                    Button(role: .destructive) {
+                        confirmingDeleteAccount = true
+                    } label: {
+                        HStack {
+                            Label(localized("cloud_account_delete_button"), systemImage: "trash")
+                            if deleteBusy {
+                                Spacer()
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(deleteBusy || session.busy)
+                    .accessibilityIdentifier("platform-account-delete-button")
+                } footer: {
+                    Text(verbatim: localized("cloud_account_delete_footer"))
+                }
+            }
+
+            if let errorMessage = actionError ?? session.errorKey.map(localized) {
+                Section {
+                    Text(verbatim: errorMessage)
+                        .foregroundStyle(Color.red)
+                        .accessibilityIdentifier("platform-account-error")
+                }
             }
         }
         .mobilePageTitle(Text(verbatim: localized("platform_account_title")))
-        .task { await session.restore() }
-        .interactiveDismissDisabled(session.busy || nonce != nil)
+        .task {
+            if PlatformAccountLink.supportsAppleSignIn {
+                await session.restore()
+            }
+            if hasCloudProfile {
+                await refreshCredits()
+            }
+        }
+        .sheet(isPresented: $showingCloudSignIn) {
+            CloudAuthEntryView(appState: appState, canCancel: true, showSelfHostedOption: false)
+                .mobileSheetPreset(.large)
+        }
+        .confirmationDialog(
+            localized("cloud_account_delete_confirm_title"),
+            isPresented: $confirmingDeleteAccount,
+            titleVisibility: .visible
+        ) {
+            Button(localized("cloud_account_delete_confirm_action"), role: .destructive) {
+                Task { await performDeleteAccount() }
+            }
+            Button(localized("取消"), role: .cancel) {}
+        } message: {
+            Text(localized("cloud_account_delete_confirm_message"))
+        }
+        .interactiveDismissDisabled(session.busy || deleteBusy || nonce != nil)
+    }
+
+    private func refreshCredits() async {
+        guard !refreshCreditsBusy else { return }
+        refreshCreditsBusy = true
+        defer { refreshCreditsBusy = false }
+        _ = await appState.refreshCloudBootstrap()
+    }
+
+    private func signOutAll() async {
+        actionError = nil
+        await appState.signOutCloudProfile()
+        if session.account != nil {
+            await session.signOut()
+        }
+    }
+
+    private func performDeleteAccount() async {
+        guard !deleteBusy else { return }
+        deleteBusy = true
+        actionError = nil
+        defer { deleteBusy = false }
+        do {
+            try await appState.deleteCloudAccount()
+            await session.clearLocalSession()
+        } catch {
+            actionError = error.localizedDescription
+        }
     }
 
     private func localized(_ key: String) -> String {
@@ -73,6 +221,7 @@ private struct PlatformAccountView: View {
         let nonce = UUID().uuidString + UUID().uuidString
         self.nonce = nonce
         session.errorKey = nil
+        actionError = nil
         request.nonce = SHA256.hash(data: Data(nonce.utf8)).map { String(format: "%02x", $0) }.joined()
         request.requestedScopes = [.email, .fullName]
     }
@@ -93,7 +242,17 @@ private struct PlatformAccountView: View {
             let user = credential.fullName.map {
                 PlatformAuthClient.AppleUser(name: .init(firstName: $0.givenName, lastName: $0.familyName))
             }
-            Task { await session.signIn(with: .init(token: token, nonce: pendingNonce, user: user)) }
+            Task {
+                do {
+                    let tokens = try await session.signInAndExchangeForCloud(
+                        with: .init(token: token, nonce: pendingNonce, user: user),
+                        deviceName: CloudAuthClient.currentDeviceName()
+                    )
+                    try appState.activateCloudSession(tokens: tokens)
+                } catch {
+                    actionError = error.localizedDescription
+                }
+            }
         case let .failure(error):
             if (error as? ASAuthorizationError)?.code != .canceled {
                 session.errorKey = "platform_account_sign_in_failed"
@@ -110,6 +269,7 @@ final class PlatformAccountSession {
     var errorKey: String?
 
     private let client = PlatformAuthClient()
+    private let cloudClient = CloudAuthClient()
     private let tokenStore = SystemGatewayTokenStore(service: "platform")
     private let cookieAccount = "console-session"
     private let logger = Logger(subsystem: "ai.xopc.xopc", category: "PlatformAccount")
@@ -130,6 +290,34 @@ final class PlatformAccountSession {
             errorKey = "platform_account_rate_limited"
         } catch {
             errorKey = "platform_account_sign_in_failed"
+        }
+    }
+
+    func signInAndExchangeForCloud(
+        with identity: PlatformAuthClient.AppleIdentity,
+        deviceName: String?
+    ) async throws -> CloudMobileTokenResponse {
+        guard !busy else { throw CloudAuthError.invalidResponse }
+        busy = true
+        errorKey = nil
+        defer { busy = false }
+        do {
+            let cookie = try await client.signIn(with: identity)
+            let verifiedSession = try await client.session(cookie: cookie)
+            let effectiveCookie = verifiedSession?.cookie ?? cookie
+            try tokenStore.save(effectiveCookie, account: cookieAccount)
+            account = verifiedSession?.account
+            let tokens = try await cloudClient.exchangeSessionCookie(effectiveCookie, deviceName: deviceName)
+            logger.notice("Apple sign-in exchanged for XOPC Cloud mobile tokens")
+            return tokens
+        } catch PlatformAuthClient.Failure.rateLimited {
+            errorKey = "platform_account_rate_limited"
+            throw CloudAuthError.rateLimited
+        } catch let cloudError as CloudAuthError {
+            throw cloudError
+        } catch {
+            errorKey = "platform_account_sign_in_failed"
+            throw CloudAuthError.server(AppLocalization.resolve("platform_account_sign_in_failed"))
         }
     }
 
@@ -167,5 +355,11 @@ final class PlatformAccountSession {
         } catch {
             errorKey = "platform_account_sign_out_failed"
         }
+    }
+
+    func clearLocalSession() async {
+        try? tokenStore.save("", account: cookieAccount)
+        account = nil
+        errorKey = nil
     }
 }

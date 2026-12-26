@@ -25,22 +25,22 @@ final class AppState {
     var externalIntakeError: String?
     var assistantDraftHandoff: AssistantDraftHandoff?
 
-    private(set) var gatewayConfiguration: GatewayConfiguration {
+    var gatewayConfiguration: GatewayConfiguration {
         didSet { handleGatewayScopeChangeIfNeeded() }
     }
 
     private var selectionScope = ""
-    private(set) var connectionStorageError: String?
-    private(set) var gatewayProfiles: [GatewayProfile]
-    private(set) var activeGatewayProfileID: String?
-    private let configurationStore: GatewayConfigurationStore
+    var connectionStorageError: String?
+    var gatewayProfiles: [GatewayProfile]
+    var activeGatewayProfileID: String?
+    let configurationStore: GatewayConfigurationStore
     let newSessionPreferences: NewSessionPreferencesStore
-    private var gatewayRefreshTask: Task<Void, Never>?
+    var gatewayRefreshTask: Task<Void, Never>?
     private var routeEvaluationTask: Task<Void, Never>?
     private var lastNetworkEnvironment: NetworkEnvironment = .other
-    private var gatewayTokenExpiry: Date?
-    private var gatewayTokenExpiries: [String: Date] = [:]
-    private var resolvedGatewayConfigurations: [String: GatewayConfiguration] = [:]
+    var gatewayTokenExpiry: Date?
+    var gatewayTokenExpiries: [String: Date] = [:]
+    var resolvedGatewayConfigurations: [String: GatewayConfiguration] = [:]
     private nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
 
     init(
@@ -65,6 +65,7 @@ final class AppState {
         selectedTab = initialStartupTab()
         registerLifecycleObservers()
         registerRouteSelectionHandlers()
+        registerCloudTokenRefreshHandler()
     }
 
     deinit {
@@ -140,6 +141,9 @@ final class AppState {
         requiredOrigin: URL?,
         pinManualSelection: Bool = false
     ) async throws -> GatewayConfiguration {
+        if let profile = gatewayProfiles.first(where: { $0.id == id }), profile.isCloud {
+            return try await refreshCloudProfile(id: id, force: false)
+        }
         guard let connection = try await GatewayPairingService.shared.refresh(
             profileID: id,
             requiredOrigin: requiredOrigin,
@@ -180,7 +184,7 @@ final class AppState {
         return resolved
     }
 
-    private func refreshActiveGateway() async {
+    func refreshActiveGateway() async {
         guard let activeGatewayProfileID else { return }
         do {
             _ = try await refreshGatewayProfile(id: activeGatewayProfileID)
@@ -190,7 +194,7 @@ final class AppState {
         }
     }
 
-    private func scheduleGatewayRefresh(expiry: Date) {
+    func scheduleGatewayRefresh(expiry: Date) {
         gatewayTokenExpiry = expiry
         gatewayRefreshTask?.cancel()
         gatewayRefreshTask = Task {
@@ -208,12 +212,9 @@ final class AppState {
             gatewayConfiguration = reusableResolvedConfiguration(for: id) ?? stored
             activeGatewayProfileID = id
             connectionStorageError = nil
+            CloudRuntimeStatus.shared.dismissInsufficientCredits()
             clearAllStacksForGatewaySwitch()
-            if let expiry = gatewayTokenExpiries[id], gatewayConfiguration.isUsableForNetwork {
-                scheduleGatewayRefresh(expiry: expiry)
-            } else {
-                Task { await refreshActiveGateway() }
-            }
+            scheduleRefreshAfterActivation(id: id)
             return true
         } catch {
             connectionStorageError = error.localizedDescription
@@ -223,6 +224,7 @@ final class AppState {
 
     func removeGatewayProfile(id: String) {
         let wasActive = activeGatewayProfileID == id
+        let cloudCleanup = prepareCloudLogoutCleanup(profileID: id)
         do {
             if wasActive {
                 gatewayRefreshTask?.cancel()
@@ -230,6 +232,7 @@ final class AppState {
             }
             let scope = ComposerDraftStore.accountScope(identity: id)
             try configurationStore.removeProfile(id: id)
+            cloudCleanup?()
             MobileListCache.shared.remove(scope: scope)
             ChatModelOptionsCache.shared.remove(scope: scope)
             newSessionPreferences.remove(scope: scope)
@@ -240,25 +243,14 @@ final class AppState {
             GatewayPairingService.shared.remove(profileID: id)
             gatewayTokenExpiries.removeValue(forKey: id)
             resolvedGatewayConfigurations.removeValue(forKey: id)
-            gatewayProfiles = configurationStore.loadProfiles()
-            activeGatewayProfileID = configurationStore.activeProfileID()
-            gatewayConfiguration = activeGatewayProfileID.flatMap(reusableResolvedConfiguration(for:)) ?? configurationStore.load()
-            if wasActive {
-                clearAllStacksForGatewaySwitch()
-            }
-            connectionStorageError = nil
+            reloadActiveGatewaySnapshot(wasActive: wasActive, clearError: true)
             Task { await refreshActiveGateway() }
         } catch {
-            gatewayProfiles = configurationStore.loadProfiles()
-            activeGatewayProfileID = configurationStore.activeProfileID()
-            gatewayConfiguration = activeGatewayProfileID.flatMap(reusableResolvedConfiguration(for:)) ?? configurationStore.load()
+            reloadActiveGatewaySnapshot(wasActive: wasActive, clearError: false)
             if !gatewayProfiles.contains(where: { $0.id == id }) {
                 GatewayPairingService.shared.remove(profileID: id)
                 gatewayTokenExpiries.removeValue(forKey: id)
                 resolvedGatewayConfigurations.removeValue(forKey: id)
-            }
-            if wasActive {
-                clearAllStacksForGatewaySwitch()
             }
             connectionStorageError = error.localizedDescription
         }
@@ -327,6 +319,10 @@ extension AppState {
     func refreshGatewayOnForeground() async {
         await GatewayPairingService.shared.handleSceneWillEnterForeground()
         guard let activeGatewayProfileID else { return }
+        if gatewayConfiguration.isCloud {
+            await refreshCloudOnForeground(profileID: activeGatewayProfileID)
+            return
+        }
         if gatewayConfiguration.isUsableForNetwork,
            let gatewayTokenExpiry, gatewayTokenExpiry > Date().addingTimeInterval(120)
         {
@@ -382,7 +378,7 @@ private extension AppState {
         forceFailover: Bool
     ) {
         lastNetworkEnvironment = environment
-        guard profileID == activeGatewayProfileID else { return }
+        guard profileID == activeGatewayProfileID, !gatewayConfiguration.isCloud else { return }
         routeEvaluationTask?.cancel()
         routeEvaluationTask = Task { [weak self] in
             if !forceFailover {
@@ -402,7 +398,7 @@ private extension AppState {
         environment: NetworkEnvironment,
         forceFailover: Bool
     ) async {
-        guard profileID == activeGatewayProfileID, let next = await GatewayPairingService.shared.evaluateBestRoute(
+        guard !gatewayConfiguration.isCloud, profileID == activeGatewayProfileID, let next = await GatewayPairingService.shared.evaluateBestRoute(
                   profileID: profileID,
                   networkEnvironment: environment,
                   forceFailover: forceFailover
@@ -425,6 +421,18 @@ private extension AppState {
                 }
             ]
         #endif
+    }
+
+    func reloadActiveGatewaySnapshot(wasActive: Bool, clearError: Bool) {
+        gatewayProfiles = configurationStore.loadProfiles()
+        activeGatewayProfileID = configurationStore.activeProfileID()
+        gatewayConfiguration = activeGatewayProfileID.flatMap(reusableResolvedConfiguration(for:)) ?? configurationStore.load()
+        if wasActive {
+            clearAllStacksForGatewaySwitch()
+        }
+        if clearError {
+            connectionStorageError = nil
+        }
     }
 
     func reusableResolvedConfiguration(for profileID: String) -> GatewayConfiguration? {

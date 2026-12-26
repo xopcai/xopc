@@ -133,14 +133,34 @@ internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValu
                 ),
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-              Text(profile.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-              Text(gatewayOrigin(profile), style = MaterialTheme.typography.bodySmall,
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(profile.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
+                  maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (profile.isCloud) {
+                  Text(
+                    stringResource(R.string.cloud_badge),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                      .clip(themedCorners(6))
+                      .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                      .padding(horizontal = 6.dp, vertical = 2.dp),
+                  )
+                }
+              }
+              Text(
+                if (profile.isCloud && !profile.cloudEmail.isNullOrBlank()) profile.cloudEmail
+                else gatewayOrigin(profile),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-              Text(stringResource(R.string.gateways_server_version, probe?.result?.version ?: "—"),
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                if (profile.isCloud) gatewayOrigin(profile)
+                else stringResource(R.string.gateways_server_version, probe?.result?.version ?: "—"),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+              )
             }
             if (active) Text(stringResource(R.string.gateways_current),
               color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)

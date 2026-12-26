@@ -1581,4 +1581,26 @@
   <string name="memory_refs_irrelevant">Irrelevant</string>
   <string name="memory_refs_marked">Marked</string>
   <string name="memory_refs_close">Close</string>
+  <string name="cloud_badge">Cloud</string>
+  <string name="cloud_signin_cta">Sign in with XOPC Cloud</string>
+  <string name="cloud_signin_title">Sign in to XOPC Cloud</string>
+  <string name="cloud_signin_hint">Zero setup — enter your email to receive a 6-digit verification code and start immediately.</string>
+  <string name="cloud_email_placeholder">Email address</string>
+  <string name="cloud_otp_placeholder">6-digit verification code</string>
+  <string name="cloud_send_otp">Send verification code</string>
+  <string name="cloud_sending_otp">Sending code…</string>
+  <string name="cloud_verify_and_start">Sign in &amp; Start</string>
+  <string name="cloud_signing_in">Signing in…</string>
+  <string name="cloud_change_email">Use another email</string>
+  <string name="cloud_account_section">XOPC Cloud Account</string>
+  <string name="cloud_credits_value">%1$d Credits</string>
+  <string name="cloud_sign_out">Sign out</string>
+  <string name="cloud_delete_account">Delete account</string>
+  <string name="cloud_deleting_account">Deleting…</string>
+  <string name="cloud_delete_account_confirm">This permanently deletes your XOPC Cloud account, workspace, and cloud data. This cannot be undone.</string>
+  <string name="cloud_waking_title">Waking cloud workspace…</string>
+  <string name="cloud_waking_hint">Your personal cloud instance is resuming. Usually ready in a few seconds.</string>
+  <string name="cloud_credits_exhausted_title">Credits balance depleted</string>
+  <string name="cloud_credits_exhausted_hint">Top up credits in the web console to keep using cloud models.</string>
+  <string name="cloud_open_console">Open Console</string>
 </resources>

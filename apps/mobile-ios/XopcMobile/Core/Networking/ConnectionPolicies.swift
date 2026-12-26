@@ -334,6 +334,8 @@ enum ConnectionFailureClassification: Equatable, Sendable {
                 return .blocked(reason: .unsupported, detail: message)
             }
             return .transient(message)
+        case let .insufficientCredits(message):
+            return .blocked(reason: .authentication, detail: message ?? "INSUFFICIENT_CREDITS")
         case .invalidURL, .invalidResponse, .invalidPayload, .voiceSessionConflict, .transport:
             return .transient(clientError.localizedDescription)
         }

@@ -68,8 +68,13 @@ actor RealtimeVoiceTransport {
     private var liveness = RealtimeVoiceLiveness(now: 0)
     private var streamEpoch = 0
 
+    struct SocketAuth: Sendable {
+        let token: String?
+        let isCloud: Bool
+    }
+
     func connect(origin: URL, session: RealtimeVoiceSession, networkSession: URLSession,
-                 preferProxy: Bool = false) throws -> AsyncThrowingStream<RealtimeVoiceIncoming, Error>
+                 preferProxy: Bool = false, authorizationToken: String? = nil, isCloud: Bool = false) throws -> AsyncThrowingStream<RealtimeVoiceIncoming, Error>
     {
         guard session.supportsNativePCM else { throw RealtimeVoiceTransportError.protocolMismatch }
         let availableRoutes = try Self.webSocketRoutes(origin: origin, session: session)
@@ -89,9 +94,12 @@ actor RealtimeVoiceTransport {
         inputEpoch += 1
         inputMuted = false
         closed = false
+        let auth = SocketAuth(token: authorizationToken, isCloud: isCloud)
         return AsyncThrowingStream<RealtimeVoiceIncoming, Error> { continuation in
             self.continuation = continuation
-            self.receiveTask = Task { await self.run(routes: routes, session: session, networkSession: networkSession, epoch: currentEpoch) }
+            self.receiveTask = Task {
+                await self.run(routes: routes, session: session, networkSession: networkSession, epoch: currentEpoch, auth: auth)
+            }
             continuation.onTermination = { @Sendable _ in
                 Task { await self.close(ifEpoch: currentEpoch) }
             }
@@ -203,11 +211,17 @@ actor RealtimeVoiceTransport {
         close()
     }
 
-    private func run(routes: [URL], session: RealtimeVoiceSession, networkSession: URLSession, epoch: Int) async {
+    private func run(
+        routes: [URL],
+        session: RealtimeVoiceSession,
+        networkSession: URLSession,
+        epoch: Int,
+        auth: SocketAuth
+    ) async {
         for route in routes {
             guard !Task.isCancelled, !closed, streamEpoch == epoch else { return }
             do {
-                try await receive(route: route, session: session, networkSession: networkSession, epoch: epoch)
+                try await receive(route: route, session: session, networkSession: networkSession, epoch: epoch, auth: auth)
                 guard streamEpoch == epoch else { return }
                 close()
                 return
@@ -229,10 +243,28 @@ actor RealtimeVoiceTransport {
         }
     }
 
-    private func receive(route: URL, session: RealtimeVoiceSession, networkSession: URLSession, epoch: Int) async throws {
+    private func makeSocketRequest(route: URL, ticket: String, auth: SocketAuth) async throws -> URLRequest {
         var request = URLRequest(url: route)
         request.timeoutInterval = 15
-        request = try await GatewayPairingService.shared.signedSocketRequest(request, ticket: session.ticket)
+        guard auth.isCloud else {
+            return try await GatewayPairingService.shared.signedSocketRequest(request, ticket: ticket)
+        }
+        request.httpShouldHandleCookies = false
+        if let token = auth.token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        request.setValue(CloudAuthClient.clientKindValue, forHTTPHeaderField: CloudAuthClient.clientKindHeader)
+        return request
+    }
+
+    private func receive(
+        route: URL,
+        session: RealtimeVoiceSession,
+        networkSession: URLSession,
+        epoch: Int,
+        auth: SocketAuth
+    ) async throws {
+        let request = try await makeSocketRequest(route: route, ticket: session.ticket, auth: auth)
         guard streamEpoch == epoch, !closed else { throw CancellationError() }
         let socket = networkSession.webSocketTask(with: request)
         self.socket = socket

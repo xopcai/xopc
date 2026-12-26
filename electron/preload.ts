@@ -294,10 +294,16 @@ const electronApi = {
   gateway: {
     connection: () => ipcRenderer.invoke('gateway:connection'),
     switchConnection: (input: {
-      mode: 'local' | 'remote';
+      mode: 'local' | 'remote' | 'cloud';
       origin?: string;
       credential?: string;
     }) => ipcRenderer.invoke('gateway:switch', input),
+    cloudSendOtp: (input: { email: string; baseUrl?: string }) =>
+      ipcRenderer.invoke('gateway:cloud-send-otp', input),
+    cloudVerifyOtp: (input: { email: string; otp: string; baseUrl?: string }) =>
+      ipcRenderer.invoke('gateway:cloud-verify-otp', input),
+    cloudSignOut: () => ipcRenderer.invoke('gateway:cloud-sign-out'),
+    cloudBootstrap: () => ipcRenderer.invoke('gateway:cloud-bootstrap'),
     discoverCloud: (input?: { platformUrl?: string }) =>
       ipcRenderer.invoke('gateway:discover-cloud', input),
     connectCloud: (input?: { platformUrl?: string; credential?: string }) =>

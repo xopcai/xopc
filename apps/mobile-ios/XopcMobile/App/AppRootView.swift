@@ -29,6 +29,7 @@ struct AppRootView: View {
     @State private var assistantWorking = false
     @State private var settingsPresented = false
     @State private var pairingSettingsPresented = false
+    @State private var cloudAuthPresented = false
     @State private var tabEditorRequest: BottomTabEditorRequest?
     @State private var sidebarOpen = false
     @StateObject private var sidebarStore = ChatSidebarStore()
@@ -142,8 +143,9 @@ struct AppRootView: View {
             .environment(realtimeVoiceCall)
             .environment(browserLive)
             .environment(platformAccount)
+            .environment(appState)
             .task {
-                if PlatformAccountLink.isAvailable {
+                if PlatformAccountLink.supportsAppleSignIn {
                     await platformAccount.restore()
                 }
             }
@@ -157,9 +159,10 @@ struct AppRootView: View {
         AnyView(
             Group {
                 if appState.gatewayConfiguration.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    GatewayProfileEditor(
-                        onPair: appState.pairGateway,
+                    CloudAuthEntryView(
+                        appState: appState,
                         canCancel: false,
+                        showSelfHostedOption: true,
                         onOpenSettings: { pairingSettingsPresented = true }
                     )
                 } else {
@@ -225,7 +228,19 @@ struct AppRootView: View {
                         onRoutes: appState.gatewayRoutes,
                         onSelectRoute: appState.selectGatewayRoute,
                         onRename: appState.renameGatewayProfile,
-                        onRemove: appState.removeGatewayProfile
+                        onRemove: appState.removeGatewayProfile,
+                        onAddCloud: {
+                            settingsPresented = false
+                            cloudAuthPresented = true
+                        }
+                    )
+                    .mobileSheetPreset(.large)
+                }
+                .sheet(isPresented: $cloudAuthPresented) {
+                    CloudAuthEntryView(
+                        appState: appState,
+                        canCancel: true,
+                        showSelfHostedOption: false
                     )
                     .mobileSheetPreset(.large)
                 }
@@ -310,6 +325,7 @@ struct AppRootView: View {
 
     private var fullScreenOverlayActive: Bool {
         settingsPresented
+            || cloudAuthPresented
             || tabEditorRequest != nil
             || messageLinks.destination != nil
             || music.expanded
@@ -465,7 +481,11 @@ struct AppRootView: View {
                 }
             }
             .overlay(alignment: .top) {
-                if let readyJob = appState.spaceBuildTracker.completedBannerJob {
+                VStack(spacing: 6) {
+                    if appState.isUsingCloudGateway {
+                        CloudStatusBanner(status: CloudRuntimeStatus.shared)
+                    }
+                    if let readyJob = appState.spaceBuildTracker.completedBannerJob {
                     HStack(spacing: 10) {
                         Text(readyJob.previewMeta.icon ?? "✨")
                             .font(.body)
@@ -511,6 +531,7 @@ struct AppRootView: View {
                     .padding(.horizontal, MobileDesignTokens.pagePaddingX)
                     .padding(.top, 8)
                     .transition(.move(edge: .top).combined(with: .opacity))
+                    }
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
@@ -2344,6 +2365,9 @@ struct AppRootView: View {
         guard let click = MobilePushClick.decode(route),
               let profile = appState.gatewayProfiles.first(where: {
                   GatewayPairingService.shared.gatewayID(profileID: $0.id) == click.gatewayId
+                      || push.gatewayID(forProfileID: $0.id) == click.gatewayId
+              }) ?? appState.gatewayProfiles.first(where: {
+                  $0.isCloud && push.gatewayID(forProfileID: $0.id) == nil
               }) else { push.forget(route); return }
         if appState.activeGatewayProfileID != profile.id {
             guard appState.activateGatewayProfile(id: profile.id) else { return }

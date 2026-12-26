@@ -200,9 +200,14 @@ final class RealtimeVoiceCall {
             }
             self.session = session
             supportedTimingMetrics = Set(session.timingMetrics ?? [])
-            let stream = try await transport.connect(origin: gateway.configuration.baseURL, session: session,
-                                                     networkSession: gateway.session,
-                                                     preferProxy: recovering && reconnectAttempt % 2 == 1)
+            let stream = try await transport.connect(
+                origin: gateway.configuration.baseURL,
+                session: session,
+                networkSession: gateway.session,
+                preferProxy: recovering && reconnectAttempt % 2 == 1,
+                authorizationToken: gateway.configuration.isCloud ? gateway.configuration.token : nil,
+                isCloud: gateway.configuration.isCloud
+            )
             guard generation == current else {
                 await transport.close(sessionID: session.sessionId)
                 return

@@ -1,4 +1,18 @@
-import { registerRequestProof } from './requestProof';
+import { registerCloudConnectionAuth, registerRequestProof, unregisterCloudConnectionAuth } from './requestProof';
+import {
+  CLOUD_CLIENT_KIND,
+  cloudProfileGatewayId,
+  cloudRuntimeStatus,
+  DEFAULT_CLOUD_ORIGIN,
+  isCloudProfile,
+  isCloudWakingError,
+  isInsufficientCreditsError,
+  XopcCloudAuthClient,
+  XopcCloudAuthError,
+  XopcCloudBootstrap,
+  XopcCloudTokens,
+} from './cloudAuth';
+import { secureOrigin } from '../common/protocol';
 import { XopcDeviceCrypto } from './deviceCrypto';
 import { chatHistoryCache } from './chatHistoryCache';
 import { chatModelCache } from './chatModelCache';
@@ -22,6 +36,7 @@ export const HAPPY_EYEBALLS_WIFI_DELAY_MS: number = 1500;
 export const HAPPY_EYEBALLS_CELLULAR_DELAY_MS: number = 700;
 const RECOVERY_FALLBACK_DELAY_MS: number = 350;
 const PROACTIVE_ROUTE_SWITCH_COOLDOWN_MS: number = 10000;
+export const CLOUD_WAKE_BACKOFF_MS: number[] = [1500, 2000, 2500, 3000, 3500, 4000, 4500, 4500, 5000, 5000];
 
 // Refresh tokens rotate one-shot; any two sessions of the same Gateway (active + isolated probe/activation
 // candidates) must never present the same token concurrently, or the Gateway revokes the device.
@@ -148,6 +163,8 @@ export class XopcGatewaySession {
   private networkEnvironment: XopcNetworkEnvironment = 'other';
   private lastProactiveEvaluationMs: number = 0;
   private evaluatingBestRoute: boolean = false;
+  readonly cloudAuth: XopcCloudAuthClient;
+  private cloudWakeDelaysMs: number[];
 
   updateNetworkEnvironment(environment: XopcNetworkEnvironment): void {
     this.networkEnvironment = environment;
@@ -286,9 +303,159 @@ export class XopcGatewaySession {
   }
 
   constructor(store: XopcSecureStore = new XopcSecureStore(), crypto: XopcDeviceCrypto = new XopcDeviceCrypto(),
-    transport: XopcTransport = new XopcTransport()) {
+    transport: XopcTransport = new XopcTransport(),
+    cloudAuth: XopcCloudAuthClient = new XopcCloudAuthClient(),
+    cloudWakeDelaysMs: number[] = CLOUD_WAKE_BACKOFF_MS) {
     this.store = store; this.crypto = crypto; this.transport = transport;
+    this.cloudAuth = cloudAuth;
+    this.cloudWakeDelaysMs = cloudWakeDelaysMs;
     this.profiles = new XopcGatewayProfiles(store);
+  }
+
+  private cloudOriginFor(profile: XopcProfile): string {
+    const active = profile.routes.find((route: XopcRoute): boolean => route.id === profile.activeRouteId) ?? profile.routes[0];
+    return secureOrigin(active?.url ?? DEFAULT_CLOUD_ORIGIN);
+  }
+
+  private withCloudHeaders(profile: XopcProfile, extraHeaders?: Record<string, string>): Record<string, string> | undefined {
+    if (!isCloudProfile(profile)) return extraHeaders;
+    const merged: Record<string, string> = {};
+    if (extraHeaders) {
+      const keys = Object.keys(extraHeaders);
+      for (let i = 0; i < keys.length; i++) {
+        merged[keys[i]] = extraHeaders[keys[i]];
+      }
+    }
+    merged['x-xopc-client-kind'] = CLOUD_CLIENT_KIND;
+    return merged;
+  }
+
+  private async executeCloudAwareRequest(
+    profile: XopcProfile,
+    generation: number,
+    call: () => Promise<string>,
+  ): Promise<string> {
+    if (!isCloudProfile(profile)) return call();
+    let attempt = 0;
+    while (true) {
+      try {
+        const res = await call();
+        cloudRuntimeStatus.clearWaking();
+        cloudRuntimeStatus.clearInsufficientCredits();
+        return res;
+      } catch (error) {
+        this.assertGeneration(generation);
+        if (error instanceof XopcHttpError) {
+          if (isInsufficientCreditsError(error.status, error.body)) {
+            cloudRuntimeStatus.markInsufficientCredits();
+            throw error;
+          }
+          if (isCloudWakingError(error.status, error.body) && attempt < this.cloudWakeDelaysMs.length) {
+            cloudRuntimeStatus.markWaking();
+            const delayMs = this.cloudWakeDelaysMs[attempt++];
+            if (delayMs > 0) {
+              await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, delayMs); });
+            }
+            this.assertGeneration(generation);
+            continue;
+          }
+        }
+        throw error as Error;
+      }
+    }
+  }
+
+  async activateCloudSession(
+    tokens: XopcCloudTokens,
+    email: string,
+    origin: string = DEFAULT_CLOUD_ORIGIN,
+    displayName?: string,
+  ): Promise<XopcProfile> {
+    if (this.changing || this.switching || this.pairingTask) throw new Error('GATEWAY_OPERATION_BUSY');
+    this.changing = true;
+    const generation = ++this.generation;
+    try {
+      if (this.refreshTask) { try { await this.refreshTask; } catch (_) {} }
+      this.assertGeneration(generation);
+      const normalizedOrigin = secureOrigin(origin);
+      const gatewayId = cloudProfileGatewayId(normalizedOrigin);
+      const normalizedEmail = email.trim().toLowerCase();
+      const name = (displayName ?? tokens.displayName ?? '').trim() || 'XOPC Cloud';
+      const route: XopcRoute = { id: 'cloud', kind: 'cloud', url: normalizedOrigin };
+      const profile: XopcProfile = {
+        gatewayId,
+        name,
+        gatewayPublicKey: '',
+        deviceId: 'cloud-harmony',
+        routes: [route],
+        activeRouteId: route.id,
+        kind: 'cloud',
+        cloudEmail: normalizedEmail,
+      };
+      await this.store.write(gatewayCredentialKey(gatewayId, 'access'), tokens.accessToken);
+      await this.store.write(gatewayCredentialKey(gatewayId, 'access-exp'), tokens.accessTokenExpiresAt.toString());
+      await this.store.write(gatewayCredentialKey(gatewayId, 'refresh'), tokens.refreshToken);
+      await this.profiles.save(profile);
+      this.assertGeneration(generation);
+      this.profile = profile;
+      this.tokens = {
+        accessToken: tokens.accessToken,
+        accessTokenExpiresAt: tokens.accessTokenExpiresAt,
+        refreshToken: tokens.refreshToken,
+        refreshTokenExpiresAt: tokens.refreshTokenExpiresAt,
+      };
+      this.verifiedUntil.clear();
+      registerCloudConnectionAuth(normalizedOrigin, tokens.accessToken);
+      cloudRuntimeStatus.reset();
+      cloudRuntimeStatus.email = normalizedEmail;
+      void this.cloudAuth.prewarm(tokens.accessToken, normalizedOrigin);
+      return profile;
+    } finally {
+      this.changing = false;
+    }
+  }
+
+  async refreshCloudBootstrap(): Promise<XopcCloudBootstrap | null> {
+    const current = this.profile;
+    if (!current || !isCloudProfile(current)) return null;
+    const origin = this.cloudOriginFor(current);
+    let bearer = await this.accessToken();
+    try {
+      const boot = await this.cloudAuth.bootstrap(bearer, origin);
+      cloudRuntimeStatus.updateBootstrap(boot);
+      return boot;
+    } catch (error) {
+      if (!(error instanceof XopcCloudAuthError) || error.status !== 401) throw error as Error;
+      this.tokens = undefined;
+      await this.store.remove(gatewayCredentialKey(current.gatewayId, 'access'));
+      await this.store.remove(gatewayCredentialKey(current.gatewayId, 'access-exp'));
+      bearer = await this.accessToken();
+      const boot = await this.cloudAuth.bootstrap(bearer, origin);
+      cloudRuntimeStatus.updateBootstrap(boot);
+      return boot;
+    }
+  }
+
+  async deleteCloudAccount(gatewayId: string): Promise<void> {
+    const target = this.profiles.list().find((item: XopcProfile): boolean => item.gatewayId === gatewayId);
+    if (!target) throw new Error('NOT_PAIRED');
+    if (!isCloudProfile(target)) throw new Error('NOT_CLOUD_PROFILE');
+    const origin = this.cloudOriginFor(target);
+    let bearer: string;
+    if (this.profile?.gatewayId === gatewayId) {
+      bearer = await this.accessToken();
+    } else {
+      const storedAccess = await this.store.read(gatewayCredentialKey(gatewayId, 'access'));
+      if (storedAccess) {
+        bearer = storedAccess;
+      } else {
+        const storedRefresh = await this.store.read(gatewayCredentialKey(gatewayId, 'refresh'));
+        if (!storedRefresh) throw new Error('DEVICE_CREDENTIALS_MISSING');
+        bearer = (await this.cloudAuth.refresh(storedRefresh, origin)).accessToken;
+      }
+    }
+    await this.cloudAuth.deleteAccount(bearer, origin);
+    await this.removeProfile(gatewayId, true);
   }
 
   setForeground(value: boolean): void { this.foreground = value; }
@@ -299,6 +466,21 @@ export class XopcGatewaySession {
     await this.profiles.restore();
     this.assertGeneration(generation);
     this.profile = this.profiles.active();
+    if (this.profile && isCloudProfile(this.profile)) {
+      const savedAccess = await this.store.read(gatewayCredentialKey(this.profile.gatewayId, 'access'));
+      const savedExp = Number(await this.store.read(gatewayCredentialKey(this.profile.gatewayId, 'access-exp')) ?? '0');
+      const savedRefresh = await this.store.read(gatewayCredentialKey(this.profile.gatewayId, 'refresh')) ?? '';
+      if (savedAccess && savedExp > Date.now() + 30000) {
+        this.tokens = {
+          accessToken: savedAccess,
+          accessTokenExpiresAt: savedExp,
+          refreshToken: savedRefresh,
+          refreshTokenExpiresAt: savedExp + 86400000,
+        };
+        registerCloudConnectionAuth(this.cloudOriginFor(this.profile), savedAccess);
+      }
+      if (this.profile.cloudEmail) cloudRuntimeStatus.email = this.profile.cloudEmail;
+    }
     const pending = await this.store.read('pairing');
     this.assertGeneration(generation);
     if (pending) {
@@ -346,12 +528,24 @@ export class XopcGatewaySession {
   private async probeProfileOnce(gatewayId: string): Promise<XopcGatewayProbe> {
     const target = this.profiles.list().find((item: XopcProfile): boolean => item.gatewayId === gatewayId);
     if (!target) throw new Error('NOT_PAIRED');
-    const session = this.profile?.gatewayId === gatewayId ? this : new XopcGatewaySession(this.store, this.crypto, this.transport);
+    const session = this.profile?.gatewayId === gatewayId
+      ? this
+      : new XopcGatewaySession(this.store, this.crypto, this.transport, this.cloudAuth, this.cloudWakeDelaysMs);
     if (session !== this) session.profile = {
       gatewayId: target.gatewayId, name: target.name, gatewayPublicKey: target.gatewayPublicKey,
-      deviceId: target.deviceId, routes: target.routes.slice(), activeRouteId: target.activeRouteId
+      deviceId: target.deviceId, routes: target.routes.slice(), activeRouteId: target.activeRouteId,
+      kind: target.kind, cloudEmail: target.cloudEmail
     };
     const started = Date.now();
+    if (isCloudProfile(target)) {
+      const origin = session.cloudOriginFor(target);
+      const boot = await session.refreshCloudBootstrap();
+      if (boot) cloudRuntimeStatus.updateBootstrap(boot);
+      return {
+        gatewayId, status: 'ok', latencyMs: Math.max(0, Date.now() - started),
+        routeUrl: origin, checkedAt: Date.now(), version: 'cloud'
+      };
+    }
     const raw = await session.request('/api/status');
     const payload = JSON.parse(raw) as XopcStatusPayload;
     if (typeof payload.status !== 'string') throw new Error('INVALID_GATEWAY_STATUS');
@@ -370,16 +564,27 @@ export class XopcGatewaySession {
     this.switching = true;
     try {
       // Verify in an isolated session. Failed switches never publish the candidate profile or token.
-      const candidate = new XopcGatewaySession(this.store, this.crypto, this.transport);
+      const candidate = new XopcGatewaySession(this.store, this.crypto, this.transport, this.cloudAuth, this.cloudWakeDelaysMs);
       candidate.profile = {
         gatewayId: target.gatewayId, name: target.name, gatewayPublicKey: target.gatewayPublicKey,
-        deviceId: target.deviceId, routes: target.routes.slice(), activeRouteId: target.activeRouteId
+        deviceId: target.deviceId, routes: target.routes.slice(), activeRouteId: target.activeRouteId,
+        kind: target.kind, cloudEmail: target.cloudEmail
       };
-      await candidate.request('/api/status');
+      if (isCloudProfile(target)) {
+        await candidate.refreshCloudBootstrap();
+        if (candidate.tokens?.accessToken) {
+          void this.cloudAuth.prewarm(candidate.tokens.accessToken, candidate.cloudOriginFor(target));
+        }
+      } else {
+        await candidate.request('/api/status');
+      }
       if (this.refreshTask) { try { await this.refreshTask; } catch (_) {} }
       this.changing = true; ++this.generation;
       await this.profiles.activate(gatewayId);
       this.profile = candidate.profile; this.tokens = candidate.tokens; this.clockOffsetMs = candidate.clockOffsetMs; this.verifiedUntil.clear();
+      if (isCloudProfile(target) && candidate.tokens?.accessToken) {
+        registerCloudConnectionAuth(candidate.cloudOriginFor(target), candidate.tokens.accessToken);
+      }
     } finally { this.changing = false; this.switching = false; }
   }
 
@@ -434,12 +639,23 @@ export class XopcGatewaySession {
     finally { this.changing = false; }
   }
 
-  async removeProfile(gatewayId: string): Promise<void> {
+  async removeProfile(gatewayId: string, skipCloudLogout: boolean = false): Promise<void> {
     if (this.changing || this.switching || this.pairingTask) throw new Error('GATEWAY_OPERATION_BUSY');
     this.changing = true; ++this.generation;
     try {
       if (this.refreshTask) { try { await this.refreshTask; } catch (_) {} }
+      const removed = this.profiles.list().find((item: XopcProfile): boolean => item.gatewayId === gatewayId);
       const active = this.profile?.gatewayId === gatewayId;
+      if (removed && isCloudProfile(removed)) {
+        const origin = this.cloudOriginFor(removed);
+        const access = await this.store.read(gatewayCredentialKey(gatewayId, 'access'));
+        const refresh = await this.store.read(gatewayCredentialKey(gatewayId, 'refresh'));
+        unregisterCloudConnectionAuth(origin);
+        if (!skipCloudLogout) {
+          void this.cloudAuth.logout(access ?? undefined, refresh ?? undefined, origin);
+        }
+        if (active) cloudRuntimeStatus.reset();
+      }
       await chatHistoryCache.remove(gatewayId);
       await chatModelCache.remove(gatewayId);
       await chatSessionCache.remove(gatewayId);
@@ -628,6 +844,10 @@ export class XopcGatewaySession {
   }
 
   private bindRequestProof(token: string, profile: XopcProfile, origin: string): void {
+    if (isCloudProfile(profile)) {
+      registerCloudConnectionAuth(origin, token);
+      return;
+    }
     registerRequestProof(token, profile.gatewayId, [origin], this.crypto, this.clockOffsetMs);
   }
 
@@ -661,6 +881,7 @@ export class XopcGatewaySession {
   }
 
   async verifyRoute(profile: XopcProfile, origin: string): Promise<void> {
+    if (isCloudProfile(profile)) return;
     const cacheKey = profile.gatewayId + ':' + origin;
     if ((this.verifiedUntil.get(cacheKey) ?? 0) > Date.now()) return;
     const body: XopcNonceBody = { nonce: await this.crypto.nonce() };
@@ -793,6 +1014,45 @@ export class XopcGatewaySession {
     const profile = this.profile;
     const generation = this.generation;
     if (!profile) throw new Error('NOT_PAIRED');
+    if (isCloudProfile(profile)) {
+      const origin = this.cloudOriginFor(profile);
+      const savedAccess = await this.store.read(gatewayCredentialKey(profile.gatewayId, 'access'));
+      const savedExp = Number(await this.store.read(gatewayCredentialKey(profile.gatewayId, 'access-exp')) ?? '0');
+      const refreshKey = gatewayCredentialKey(profile.gatewayId, 'refresh');
+      const savedRefresh = await this.store.read(refreshKey);
+      if (savedAccess && savedExp > Date.now() + 30000) {
+        this.tokens = {
+          accessToken: savedAccess,
+          accessTokenExpiresAt: savedExp,
+          refreshToken: savedRefresh ?? '',
+          refreshTokenExpiresAt: savedExp + 86400000,
+        };
+        registerCloudConnectionAuth(origin, savedAccess);
+        return savedAccess;
+      }
+      if (!savedRefresh) throw new Error('DEVICE_CREDENTIALS_MISSING');
+      try {
+        const refreshed = await this.cloudAuth.refresh(savedRefresh, origin);
+        this.assertGeneration(generation);
+        await this.store.write(gatewayCredentialKey(profile.gatewayId, 'access'), refreshed.accessToken);
+        await this.store.write(gatewayCredentialKey(profile.gatewayId, 'access-exp'), refreshed.accessTokenExpiresAt.toString());
+        await this.store.write(refreshKey, refreshed.refreshToken);
+        this.assertGeneration(generation);
+        this.tokens = {
+          accessToken: refreshed.accessToken,
+          accessTokenExpiresAt: refreshed.accessTokenExpiresAt,
+          refreshToken: refreshed.refreshToken,
+          refreshTokenExpiresAt: refreshed.refreshTokenExpiresAt,
+        };
+        registerCloudConnectionAuth(origin, refreshed.accessToken);
+        return refreshed.accessToken;
+      } catch (error) {
+        if (error instanceof XopcCloudAuthError && [401, 403].includes(error.status)) {
+          throw new Error('DEVICE_AUTH_DENIED');
+        }
+        throw error as Error;
+      }
+    }
     const refreshKey = gatewayCredentialKey(profile.gatewayId, 'refresh');
     const attemptKey = gatewayCredentialKey(profile.gatewayId, 'refresh-attempt');
     const refreshToken = await this.store.read(refreshKey);
@@ -937,23 +1197,32 @@ export class XopcGatewaySession {
         this.assertGeneration(generation);
         if (isCancelled()) throw new Error('OPERATION_CANCELLED');
         this.bindRequestProof(token, profile, origin);
+        const reqHeaders = this.withCloudHeaders(profile, extraHeaders);
         let result: string;
         sendState.sent = true;
-        try { result = await this.transport.request(origin, path, method, body, token, idempotencyKey, extraHeaders); }
-        catch (error) {
-          this.assertGeneration(generation);
-          if (!(error instanceof XopcHttpError) || error.status !== 401) throw error as Error;
-          this.tokens = undefined; token = await this.accessToken();
-          this.assertGeneration(generation);
-          if (isCancelled()) throw new Error('OPERATION_CANCELLED');
-          const retryOrigin = await this.resolveRoute(route);
-          await this.verifyRoute(profile, retryOrigin);
-          this.assertGeneration(generation);
-          if (isCancelled()) throw new Error('OPERATION_CANCELLED');
-          this.bindRequestProof(token, profile, retryOrigin);
-          origin = retryOrigin;
-          result = await this.transport.request(origin, path, method, body, token, idempotencyKey, extraHeaders);
-        }
+        result = await this.executeCloudAwareRequest(profile, generation, async (): Promise<string> => {
+          try {
+            return await this.transport.request(origin, path, method, body, token, idempotencyKey, reqHeaders);
+          } catch (error) {
+            this.assertGeneration(generation);
+            if (!(error instanceof XopcHttpError) || error.status !== 401) throw error as Error;
+            this.tokens = undefined;
+            if (isCloudProfile(profile)) {
+              await this.store.remove(gatewayCredentialKey(profile.gatewayId, 'access'));
+              await this.store.remove(gatewayCredentialKey(profile.gatewayId, 'access-exp'));
+            }
+            token = await this.accessToken();
+            this.assertGeneration(generation);
+            if (isCancelled()) throw new Error('OPERATION_CANCELLED');
+            const retryOrigin = await this.resolveRoute(route);
+            await this.verifyRoute(profile, retryOrigin);
+            this.assertGeneration(generation);
+            if (isCancelled()) throw new Error('OPERATION_CANCELLED');
+            this.bindRequestProof(token, profile, retryOrigin);
+            origin = retryOrigin;
+            return await this.transport.request(origin, path, method, body, token, idempotencyKey, reqHeaders);
+          }
+        });
         this.assertGeneration(generation);
         if (isCancelled()) throw new Error('OPERATION_CANCELLED');
         return { route, origin, result };

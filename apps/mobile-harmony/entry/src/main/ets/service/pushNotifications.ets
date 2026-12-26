@@ -82,8 +82,18 @@ export class XopcPushNotifications {
       const body: PushRegistration = { platform: 'harmonyos', pushToken: token,
         permissions: granted ? 'granted' : 'denied', locale: appSettings.effectiveLanguage().startsWith('zh') ? 'zh' : 'en', appVersion: xopcAppVersion() };
       phase = 'registration';
-      await gatewaySession.request('/api/devices/me/push', 'PUT', JSON.stringify(body));
+      const raw = await gatewaySession.request('/api/devices/me/push', 'PUT', JSON.stringify(body));
       if (generation !== this.generation) return;
+      if (profile.kind === 'cloud') {
+        try {
+          const parsed = JSON.parse(raw) as { gatewayId?: string };
+          if (parsed.gatewayId) {
+            await this.store.write('cloud-cell-gw.' + profile.gatewayId, parsed.gatewayId);
+          }
+        } catch (_) {
+          // Optional gatewayId field
+        }
+      }
       phase = 'storage';
       if (persist) await this.store.write('push.' + profile.deviceId, 'enabled');
       this.deviceId = profile.deviceId; this.enabled = true; this.registered = granted; this.renewedAt = Date.now();
