@@ -1,6 +1,9 @@
+import OSLog
 import SwiftUI
 import UIKit
 import UserNotifications
+
+private let mobilePushLog = Logger(subsystem: "ai.xopc.xopc", category: "MobilePush")
 
 struct MobilePushClick: Decodable {
     let gatewayId: String
@@ -214,6 +217,7 @@ private struct MobilePushResponse: Decodable {
             registration[scope] = (token, .now)
             enabled.insert(scope)
             errors[scope] = nil
+            mobilePushLog.notice("Registered iOS push notifications with Gateway")
         } catch let error as GatewayClientError {
             errors[scope] = error.localizedDescription
         } catch {
@@ -272,6 +276,9 @@ final class MobilePushDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         _: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
+        if notification.request.trigger is UNPushNotificationTrigger {
+            mobilePushLog.notice("Received an APNs notification in the foreground")
+        }
         let payload = MobilePushForegroundNotification(userInfo: notification.request.content.userInfo)
         let suppressed = await MainActor.run {
             MobilePush.shared.shouldSuppressForegroundNotification(payload)
