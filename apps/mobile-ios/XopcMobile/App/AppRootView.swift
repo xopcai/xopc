@@ -51,6 +51,7 @@ struct AppRootView: View {
     @State private var dockSearchOpen = false
     @State private var dockSearchQuery = ""
     @State private var notesSearchOpen = false
+    @State private var notesDetailOpen = false
     @AppStorage("more.cardOrder") private var storedMoreOrder = ""
     @State private var moreMenu: MoreCardMenuSelection?
     @State private var moreEditingPage: String?
@@ -105,11 +106,11 @@ struct AppRootView: View {
                     music.checkpoint()
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                keyboardVisible = true
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { notification in
+                handleKeyboardVisibilityChange(true, notification: notification)
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-                keyboardVisible = false
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { notification in
+                handleKeyboardVisibilityChange(false, notification: notification)
             }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notification in
                 if notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ==
@@ -345,7 +346,7 @@ struct AppRootView: View {
     private var showBottomTabBar: Bool {
         appState.activeStack.isEmpty
             && !dockSearchOpen
-            && !(appState.selectedTab == .notes && notesSearchOpen)
+            && !(appState.selectedTab == .notes && (notesSearchOpen || notesDetailOpen))
             && !composerFocused
             && !keyboardVisible
             && !actionPanelVisible
@@ -446,6 +447,7 @@ struct AppRootView: View {
                                 swipeClearController: unreadSwipeController,
                                 onClearUnread: handleSwipeClearUnread
                             )
+                            .transition(.opacity)
                         }
                     }
                     .background {
@@ -511,7 +513,10 @@ struct AppRootView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeAreaInset = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
+                guard !keyboardVisible, !composerFocused, inset < 100, abs(inset - bottomSafeAreaInset) > 0.5 else { return }
+                bottomSafeAreaInset = inset
+            }
             .onChange(of: showBottomTabBar) { _, visible in
                 if !visible {
                     unreadSwipeController.cancel()
@@ -784,9 +789,7 @@ struct AppRootView: View {
             },
             onOpenSettings: { settingsPresented = true },
             onInputFocusChanged: { focused in
-                if isAdaRootActive || !focused {
-                    composerFocused = focused
-                }
+                updateChatComposerFocus(focused, root: true, active: isAdaRootActive)
             },
             rootChat: true,
             bottomComposerSpacing: rootComposerBottomSpacing,
@@ -1408,7 +1411,8 @@ struct AppRootView: View {
             onOpenSidebar: { setSidebar(true) },
             retapToken: appState.retapRevision(for: .notes),
             tabBarClearance: showBottomTabBar ? max(0, rootComposerBottomSpacing - MobileDockLayout.searchTabPadding) : 0,
-            onSearchOpenChange: { notesSearchOpen = $0 }
+            onSearchOpenChange: { notesSearchOpen = $0 },
+            onDetailPresentedChange: { notesDetailOpen = $0 }
         )
     }
 
@@ -1757,9 +1761,27 @@ struct AppRootView: View {
         scheduleSidebarRefresh(immediate: false)
     }
 
+    private func handleKeyboardVisibilityChange(_ visible: Bool, notification: Notification) {
+        guard keyboardVisible != visible else { return }
+        let duration = (notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double)
+            ?? MobileMotion.standardDuration
+        let clamped = min(0.32, max(0.16, duration))
+        let animation: Animation? = (reduceMotion || duration <= 0)
+            ? nil
+            : MobileMotion.standardCurve(duration: clamped)
+        withAnimation(animation) {
+            keyboardVisible = visible
+        }
+    }
+
     private func updateChatComposerFocus(_ focused: Bool, root: Bool, active: Bool) {
-        if root, active || !focused {
+        guard root, active || !focused, composerFocused != focused else { return }
+        if keyboardVisible {
             composerFocused = focused
+        } else {
+            MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                composerFocused = focused
+            }
         }
     }
 
@@ -2484,6 +2506,7 @@ struct AppRootView: View {
 
     private var canDragSidebar: Bool {
         appState.activeStack.isEmpty
+            && !(appState.selectedTab == .notes && notesDetailOpen)
             && !sidebarOpen
             && !composerFocused
             && !keyboardVisible

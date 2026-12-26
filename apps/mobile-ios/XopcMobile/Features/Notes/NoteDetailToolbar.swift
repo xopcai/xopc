@@ -21,6 +21,15 @@ extension NoteDetailView {
             .mobileTransparentToolbarItem()
         }
 
+        if isEditing {
+            ToolbarItem(placement: .principal) {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .accessibilityHidden(true)
+            }
+            .mobileTransparentToolbarItem()
+        }
+
         ToolbarItem(placement: .topBarTrailing) {
             HStack(spacing: 6) {
                 if syncState != .clean {
@@ -54,6 +63,8 @@ extension NoteDetailView {
                     MobileHeaderIconButton("AI 编辑", systemImage: "sparkles", size: 36) {
                         aiEditOpen = true
                     }
+                    .tint(mobileTheme.action)
+                    .foregroundStyle(mobileTheme.action)
                     .accessibilityIdentifier("note-toolbar-ai")
 
                     Button {

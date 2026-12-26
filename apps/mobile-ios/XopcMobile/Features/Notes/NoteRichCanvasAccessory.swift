@@ -12,20 +12,23 @@ extension NoteRichCanvasView {
                 fiveSlotAccessoryCapsule
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .frame(maxWidth: 520)
+        .padding(.horizontal, 20)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
     }
 
     private var fiveSlotAccessoryCapsule: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             // Slot 1: Aa (tap opens half-sheet, long press quick-style menu)
             Button {
                 formatSheetOpen = true
             } label: {
                 Text("Aa")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(mobileTheme.foreground)
-                    .frame(minWidth: 44, minHeight: 38)
+                    .foregroundStyle(formatSheetOpen ? mobileTheme.action : mobileTheme.foreground)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .background(formatSheetOpen ? mobileTheme.accentSoft : .clear, in: .capsule)
                     .contentShape(.capsule)
             }
             .buttonStyle(.plain)
@@ -51,10 +54,11 @@ extension NoteRichCanvasView {
                 generator.impactOccurred()
                 toggleTodoOnActiveBlock()
             } label: {
-                Image(systemName: activeBlock?.kind == .todo ? "checkmark.circle.fill" : "checklist")
+                Image(systemName: activeBlock?.kind == .todo ? "checkmark.circle.fill" : "checkmark.circle")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(activeBlock?.kind == .todo ? mobileTheme.action : mobileTheme.foreground)
-                    .frame(minWidth: 44, minHeight: 38)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .background(activeBlock?.kind == .todo ? mobileTheme.accentSoft : .clear, in: .capsule)
                     .contentShape(.capsule)
             }
             .buttonStyle(.plain)
@@ -68,7 +72,7 @@ extension NoteRichCanvasView {
                 Image(systemName: "tablecells")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(mobileTheme.foreground)
-                    .frame(minWidth: 44, minHeight: 38)
+                    .frame(maxWidth: .infinity, minHeight: 40)
                     .contentShape(.capsule)
             }
             .buttonStyle(.plain)
@@ -99,68 +103,75 @@ extension NoteRichCanvasView {
             } label: {
                 Image(systemName: "plus")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(mobileTheme.action)
-                    .frame(minWidth: 44, minHeight: 38)
-                    .background(mobileTheme.active, in: .circle)
+                    .foregroundStyle(mobileTheme.foreground)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .contentShape(.capsule)
             }
             .accessibilityLabel("插入内容")
             .accessibilityIdentifier("note-accessory-insert")
 
-            Rectangle()
-                .fill(mobileTheme.tertiary.opacity(0.35))
-                .frame(width: 1, height: 20)
-                .padding(.horizontal, 4)
-
-            // Slot 5: ⌨↓ Dismiss keyboard & exit editing
+            // Slot 5: Dismiss keyboard & exit editing (matches HarmonyOS 40x40 circular chevron_down)
             Button {
                 focusedField = nil
                 onDismissEditing()
             } label: {
-                Image(systemName: "keyboard.chevron.compact.down")
+                Image(systemName: "chevron.down")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(mobileTheme.secondary)
-                    .frame(minWidth: 44, minHeight: 38)
-                    .contentShape(.capsule)
+                    .frame(width: 40, height: 40)
+                    .background(mobileTheme.grouped, in: .circle)
+                    .contentShape(.circle)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("收起键盘")
             .accessibilityIdentifier("note-accessory-dismiss")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(.ultraThinMaterial, in: .capsule)
+        .padding(.leading, 8)
+        .padding(.trailing, 4)
+        .frame(height: 48)
+        .background {
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay { Capsule().fill(mobileTheme.panel.opacity(0.84)) }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("note-accessory-capsule")
     }
 
     private var tableContextCapsule: some View {
-        HStack(spacing: 4) {
-            tableActionButton("+行") { mutateActiveTable { addTableRow(&$0) } }
-            tableActionButton("+列") { mutateActiveTable { addTableColumn(&$0) } }
-            tableActionButton("-行") { mutateActiveTable { removeTableRow(&$0) } }
-            tableActionButton("-列") { mutateActiveTable { removeTableColumn(&$0) } }
-            tableActionButton("删表", destructive: true) { deleteBlock(at: activeBlockIndex) }
-
-            Rectangle()
-                .fill(mobileTheme.tertiary.opacity(0.35))
-                .frame(width: 1, height: 20)
-                .padding(.horizontal, 2)
+        HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    tableActionButton("+行") { mutateActiveTable { addTableRow(&$0) } }
+                    tableActionButton("+列") { mutateActiveTable { addTableColumn(&$0) } }
+                    tableActionButton("-行") { mutateActiveTable { removeTableRow(&$0) } }
+                    tableActionButton("-列") { mutateActiveTable { removeTableColumn(&$0) } }
+                    tableActionButton("删表", destructive: true) { deleteBlock(at: activeBlockIndex) }
+                }
+            }
 
             Button {
                 focusedField = nil
                 onDismissEditing()
             } label: {
-                Image(systemName: "keyboard.chevron.compact.down")
+                Image(systemName: "chevron.down")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(mobileTheme.secondary)
-                    .frame(minWidth: 36, minHeight: 36)
+                    .frame(width: 40, height: 40)
+                    .background(mobileTheme.grouped, in: .circle)
+                    .contentShape(.circle)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("收起键盘")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(.ultraThinMaterial, in: .capsule)
+        .padding(.leading, 8)
+        .padding(.trailing, 4)
+        .frame(height: 48)
+        .background {
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay { Capsule().fill(mobileTheme.panel.opacity(0.84)) }
+        }
         .accessibilityIdentifier("note-table-context-capsule")
     }
 

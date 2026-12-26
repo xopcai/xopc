@@ -81,7 +81,7 @@ struct LiveExecutionStatusBar: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 HStack(spacing: 10) {
                     avatarView
@@ -110,22 +110,14 @@ struct LiveExecutionStatusBar: View {
                 .contentShape(.hoverEffect, .capsule)
                 .hoverEffect(.highlight, isEnabled: canExpandDetails)
                 .onTapGesture {
-                    guard canExpandDetails else { return }
-                    MobileHaptics.selection()
-                    MobileMotion.performSpring(MobileMotion.composerSpring(reduceMotion: reduceMotion)) {
-                        detailsExpanded.toggle()
-                    }
+                    toggleDetails()
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(displayedText.isEmpty ? targetPrimaryLine : displayedText)
                 .accessibilityValue(canExpandDetails ? AppLocalization.string(detailsExpanded ? "已展开" : "已折叠", locale: locale) : "")
                 .accessibilityAddTraits(canExpandDetails ? .isButton : [])
                 .accessibilityAction {
-                    guard canExpandDetails else { return }
-                    MobileHaptics.selection()
-                    MobileMotion.performSpring(MobileMotion.composerSpring(reduceMotion: reduceMotion)) {
-                        detailsExpanded.toggle()
-                    }
+                    toggleDetails()
                 }
 
                 if isActivelyRunning, let onStop {
@@ -153,18 +145,11 @@ struct LiveExecutionStatusBar: View {
                 }
             }
 
-            if detailsExpanded, canExpandDetails {
+            MobileDisclosureReveal(isExpanded: detailsExpanded && canExpandDetails) {
                 LiveExecutionDetailDrawer(
                     rows: drawerRows
                 )
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .asymmetric(
-                            insertion: .move(edge: .top).combined(with: .opacity),
-                            removal: .opacity
-                        )
-                )
+                .padding(.top, 4)
             }
         }
         .padding(.vertical, 4)
@@ -206,6 +191,12 @@ struct LiveExecutionStatusBar: View {
                 await applyTargetLine(nextLine, immediate: false, markServerStatus: progress.liveStatus != nil)
             }
         }
+    }
+
+    private func toggleDetails() {
+        guard canExpandDetails else { return }
+        MobileHaptics.selection()
+        detailsExpanded.toggle()
     }
 
     @ViewBuilder

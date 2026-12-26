@@ -59,6 +59,7 @@ extension NoteDetailView {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     var newRecordingCanvasSurface: some View {

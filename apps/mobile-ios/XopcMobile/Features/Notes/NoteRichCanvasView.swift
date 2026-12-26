@@ -49,64 +49,69 @@ struct NoteRichCanvasView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    TextField("标题", text: $title, axis: .vertical)
-                        .font(.title.bold())
-                        .foregroundStyle(mobileTheme.foreground)
-                        .focused($focusedField, equals: .title)
-                        .submitLabel(.next)
-                        .accessibilityIdentifier("note-canvas-title")
-                        .onChange(of: title) { _, newValue in
-                            if newValue.contains("\n") {
-                                title = newValue.replacingOccurrences(of: "\n", with: "")
-                                focusBlock(at: 0)
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        TextField("标题", text: $title, axis: .vertical)
+                            .font(.title.bold())
+                            .foregroundStyle(mobileTheme.foreground)
+                            .focused($focusedField, equals: .title)
+                            .submitLabel(.next)
+                            .accessibilityIdentifier("note-canvas-title")
+                            .onChange(of: title) { _, newValue in
+                                if newValue.contains("\n") {
+                                    title = newValue.replacingOccurrences(of: "\n", with: "")
+                                    focusBlock(at: 0)
+                                }
                             }
+
+                        ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
+                            blockRow(block: block, index: index)
+                                .id(block.id)
                         }
 
-                    ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
-                        blockRow(block: block, index: index)
-                            .id(block.id)
+                        // Tap canvas bottom whitespace to focus/create trailing paragraph
+                        Color.clear
+                            .frame(maxWidth: .infinity, minHeight: 140)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                focusOrAppendTrailingParagraph()
+                            }
                     }
-
-                    // Tap canvas bottom whitespace to focus/create trailing paragraph
-                    Color.clear
-                        .frame(maxWidth: .infinity, minHeight: 140)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            focusOrAppendTrailingParagraph()
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: 740, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                }
+                .contentMargins(.top, 0, for: .scrollContent)
+                .defaultScrollAnchor(.top)
+                .scrollDismissesKeyboard(.interactively)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .onChange(of: focusedField) { _, focus in
+                    if focus != nil {
+                        pendingBlockFocus = nil
+                    }
+                    if case let .block(id) = focus, let index = blocks.firstIndex(where: { $0.id == id }) {
+                        activeBlockIndex = index
+                    }
+                }
+                .onChange(of: activeBlockIndex) { _, newIndex in
+                    onActiveBlockChange(newIndex)
+                    if newIndex > 0, blocks.indices.contains(newIndex) {
+                        let id = blocks[newIndex].id
+                        MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                            proxy.scrollTo(id, anchor: .center)
                         }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 10)
-                .padding(.bottom, 32)
-                .frame(maxWidth: 740, alignment: .leading)
-                .frame(maxWidth: .infinity)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: focusedField) { _, focus in
-                if focus != nil {
-                    pendingBlockFocus = nil
-                }
-                if case let .block(id) = focus, let index = blocks.firstIndex(where: { $0.id == id }) {
-                    activeBlockIndex = index
-                }
-            }
-            .onChange(of: activeBlockIndex) { _, newIndex in
-                onActiveBlockChange(newIndex)
-                if blocks.indices.contains(newIndex) {
-                    let id = blocks[newIndex].id
-                    MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
-                        proxy.scrollTo(id, anchor: .center)
                     }
                 }
             }
-        }
-        .background(mobileTheme.canvas)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+
             floatingAccessoryCapsule
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(mobileTheme.canvas)
         .sheet(isPresented: $formatSheetOpen) {
             NoteFormatHalfSheet(
                 activeBlock: activeBlock,

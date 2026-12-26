@@ -158,8 +158,9 @@ extension AssistantView {
     }
 
     private func handleTimelineViewportHeightChange(oldHeight: CGFloat, newHeight: CGFloat, scroller: ScrollViewProxy) {
-        timelineHeight = newHeight
+        readingHistory.timelineHeight = newHeight
         restoreTimeline(scroller)
+        guard abs(newHeight - oldHeight) > 1 else { return }
         if timelineRevealed, oldHeight > 0, newHeight < oldHeight,
            isActive, !sidebarOpen, followingBottom, !userScrollingMessages, bottomJumpID == nil
         {
@@ -355,8 +356,9 @@ extension AssistantView {
     func timelineContent(cards: [String: [GeneratedMediaCard]], maximumMessageWidth: CGFloat,
                          viewportHeight: CGFloat, scroller: ScrollViewProxy) -> some View
     {
+        syncTimelineRowActions(scroller: scroller)
         // Lazy height estimates can leave SwiftUI in a layout loop on long Markdown rows.
-        VStack(spacing: ChatAppearance.messageSpacing) {
+        return VStack(spacing: ChatAppearance.messageSpacing) {
             timelineRows(cards: cards, maximumMessageWidth: maximumMessageWidth,
                          viewportHeight: viewportHeight, scroller: scroller)
         }
@@ -567,8 +569,30 @@ extension AssistantView {
         }
     }
 
-    func timelineMessageBubble(_ message: TimelineMessage, maximumWidth: CGFloat, scroller: ScrollViewProxy) -> some View {
-        MessageBubble(
+    private func syncTimelineRowActions(scroller: ScrollViewProxy) {
+        readingHistory.onReuseUserText = { draft = $0 }
+        readingHistory.onReading = {
+            followingBottom = false
+            showJumpBottom = false
+            readingHistory.bottomScrollTask?.cancel()
+            readingHistory.bottomScrollTask = nil
+        }
+        readingHistory.onEditScheduleProposal = { proposal in
+            composerFocused = false
+            scheduleSheetPresentation = ChatScheduleSheetPresentation(proposal: proposal)
+        }
+        readingHistory.onAskInSideChat = { snippet, sourceMessageID in
+            askInSideChat(snippet, sourceMessageID: sourceMessageID)
+        }
+        readingHistory.onReply = { beginReply(to: $0) }
+        readingHistory.onJumpToMessage = { jumpToQuotedMessage($0, scroller: scroller) }
+        readingHistory.onStopRun = {
+            Task { await state.stop(using: GatewayClient(configuration: configuration)) }
+        }
+    }
+
+    func timelineMessageBubble(_ message: TimelineMessage, maximumWidth: CGFloat, scroller _: ScrollViewProxy) -> some View {
+        TimelineMessageBubbleHost(
             message: message,
             configuration: configuration,
             conversationID: conversation?.isDraft == false ? conversation?.id : nil,
@@ -580,29 +604,16 @@ extension AssistantView {
                 latestMessageID: state.messages.last?.id,
                 collapseLongMessages: collapseLongMessages
             ),
-            onReuseUserText: { draft = $0 },
             maximumWidth: maximumWidth,
             animateStreaming: followingBottom && !sidebarOpen && !userScrollingMessages,
-            onReading: {
-                followingBottom = false
-                showJumpBottom = false
-                readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
-            },
-            onEditScheduleProposal: { proposal in
-                composerFocused = false
-                scheduleSheetPresentation = ChatScheduleSheetPresentation(proposal: proposal)
-            },
-            onAskInSideChat: canOpenSideChat ? { askInSideChat($0, sourceMessageID: message.id) } : nil,
-            onReply: { beginReply(to: $0) },
-            onJumpToMessage: { jumpToQuotedMessage($0, scroller: scroller) },
+            canAskInSideChat: canOpenSideChat,
             isHighlighted: highlightedMessageID == message.scrollID,
             canSwipeToReply: isActive && !sidebarOpen,
             canStopRun: state.isRunActive && message.role == "assistant" && message.turnId == state.runID,
             isStoppingRun: state.isStopping,
-            onStopRun: {
-                Task { await state.stop(using: GatewayClient(configuration: configuration)) }
-            }
+            actions: readingHistory
         )
+        .equatable()
     }
 
     func jumpToQuotedMessage(_ targetID: String, scroller: ScrollViewProxy) {
@@ -728,39 +739,10 @@ extension AssistantView {
         }
     }
 
-    struct ChatReadingAnchor {
-        let id: String
-        let offset: CGFloat
-        let rowHeight: CGFloat
-    }
-
     var timelineReadingScope: String? {
         guard let id = conversation?.id else { return nil }
         let transcript = state.historyTranscriptID(for: conversation) ?? ""
         return "\(ComposerDraftStore.accountScope(configuration))|\(id)|\(transcript)"
-    }
-
-    /// Scroll callbacks update this cache without invalidating the message hierarchy.
-    final class ChatReadingHistory {
-        var towardLatest = false
-        var bottomScrollTask: Task<Void, Never>?
-        var revealTask: Task<Void, Never>?
-        private var anchors: [String: ChatReadingAnchor] = [:]
-
-        func anchor(for scope: String) -> ChatReadingAnchor? {
-            anchors[scope]
-        }
-
-        func removeAnchor(for scope: String) {
-            anchors.removeValue(forKey: scope)
-        }
-
-        func saveAnchor(_ anchor: ChatReadingAnchor, for scope: String) {
-            if anchors[scope] == nil, anchors.count >= 50, let key = anchors.keys.first {
-                anchors.removeValue(forKey: key)
-            }
-            anchors[scope] = anchor
-        }
     }
 
     func resetTimelineIfNeeded() {
@@ -818,14 +800,14 @@ extension AssistantView {
             timelineRevealed = true
             return
         }
-        guard timelineHeight > 0 else { return }
+        guard readingHistory.timelineHeight > 0 else { return }
         positionedTimeline = true
         let draftScope = "\(ComposerDraftStore.accountScope(configuration))|\(id)|"
         if let scope = timelineReadingScope, let saved = readingHistory.anchor(for: scope) ?? readingHistory.anchor(for: draftScope),
            state.messages.contains(where: { $0.scrollID == saved.id })
         {
             followingBottom = false
-            let travel = timelineHeight - chatHeaderClearance - 24 - saved.rowHeight
+            let travel = readingHistory.timelineHeight - chatHeaderClearance - 24 - saved.rowHeight
             let rawAlignment = travel.isFinite && abs(travel) > 1 && saved.offset.isFinite ? saved.offset / travel : 0
             let alignment = rawAlignment.isFinite ? min(2, max(-2, rawAlignment)) : 0
             var transaction = Transaction()
@@ -850,6 +832,106 @@ extension AssistantView {
         if let scope = timelineReadingScope {
             readingHistory.removeAnchor(for: scope)
         }
+    }
+}
+
+struct ChatReadingAnchor {
+    let id: String
+    let offset: CGFloat
+    let rowHeight: CGFloat
+}
+
+/// Scroll callbacks and row action closures update this cache without invalidating the message hierarchy.
+@MainActor
+final class ChatReadingHistory {
+    var towardLatest = false
+    var timelineHeight: CGFloat = 0
+    var bottomScrollTask: Task<Void, Never>?
+    var revealTask: Task<Void, Never>?
+    var onReuseUserText: (String) -> Void = { _ in }
+    var onReading: () -> Void = {}
+    var onEditScheduleProposal: (ChatScheduleProposalPresentation) -> Void = { _ in }
+    var onAskInSideChat: (String, String) -> Void = { _, _ in }
+    var onReply: (TimelineMessage) -> Void = { _ in }
+    var onJumpToMessage: (String) -> Void = { _ in }
+    var onStopRun: () -> Void = {}
+    private var anchors: [String: ChatReadingAnchor] = [:]
+
+    func anchor(for scope: String) -> ChatReadingAnchor? {
+        anchors[scope]
+    }
+
+    func removeAnchor(for scope: String) {
+        anchors.removeValue(forKey: scope)
+    }
+
+    func saveAnchor(_ anchor: ChatReadingAnchor, for scope: String) {
+        if anchors[scope] == nil, anchors.count >= 50, let key = anchors.keys.first {
+            anchors.removeValue(forKey: key)
+        }
+        anchors[scope] = anchor
+    }
+}
+
+/// Equatable barrier around `MessageBubble` so composer focus, keyboard transitions,
+/// and draft typing skip re-evaluating unchanged bubbles in the non-lazy timeline `VStack`.
+private struct TimelineMessageBubbleHost: View, Equatable {
+    let message: TimelineMessage
+    let configuration: GatewayConfiguration
+    let conversationID: String?
+    let assistantState: AssistantState?
+    let readAloud: ChatReadAloud
+    let canReadAloud: Bool
+    let previewEligible: Bool
+    let maximumWidth: CGFloat
+    let animateStreaming: Bool
+    let canAskInSideChat: Bool
+    let isHighlighted: Bool
+    let canSwipeToReply: Bool
+    let canStopRun: Bool
+    let isStoppingRun: Bool
+    let actions: ChatReadingHistory
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.message == rhs.message
+            && lhs.configuration == rhs.configuration
+            && lhs.conversationID == rhs.conversationID
+            && lhs.assistantState === rhs.assistantState
+            && lhs.readAloud === rhs.readAloud
+            && lhs.canReadAloud == rhs.canReadAloud
+            && lhs.previewEligible == rhs.previewEligible
+            && lhs.maximumWidth == rhs.maximumWidth
+            && lhs.animateStreaming == rhs.animateStreaming
+            && lhs.canAskInSideChat == rhs.canAskInSideChat
+            && lhs.isHighlighted == rhs.isHighlighted
+            && lhs.canSwipeToReply == rhs.canSwipeToReply
+            && lhs.canStopRun == rhs.canStopRun
+            && lhs.isStoppingRun == rhs.isStoppingRun
+    }
+
+    var body: some View {
+        MessageBubble(
+            message: message,
+            configuration: configuration,
+            conversationID: conversationID,
+            assistantState: assistantState,
+            readAloud: readAloud,
+            canReadAloud: canReadAloud,
+            previewEligible: previewEligible,
+            onReuseUserText: { actions.onReuseUserText($0) },
+            maximumWidth: maximumWidth,
+            animateStreaming: animateStreaming,
+            onReading: { actions.onReading() },
+            onEditScheduleProposal: { actions.onEditScheduleProposal($0) },
+            onAskInSideChat: canAskInSideChat ? { actions.onAskInSideChat($0, message.id) } : nil,
+            onReply: { actions.onReply($0) },
+            onJumpToMessage: { actions.onJumpToMessage($0) },
+            isHighlighted: isHighlighted,
+            canSwipeToReply: canSwipeToReply,
+            canStopRun: canStopRun,
+            isStoppingRun: isStoppingRun,
+            onStopRun: { actions.onStopRun() }
+        )
     }
 }
 

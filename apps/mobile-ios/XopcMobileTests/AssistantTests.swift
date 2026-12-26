@@ -219,7 +219,9 @@ struct AssistantTests {
         #expect(AssistantChatActivityPresentation.nextSlideID(after: "t-run", items: working) == "t-queue")
         #expect(AssistantChatActivityPresentation.nextSlideID(after: "t-queue", items: working) == "t-run")
     }
+}
 
+extension AssistantTests {
     @Test func assistantNamePillAdaptsToShortNamesAndCapsAtMaxWidth() {
         let config = GatewayConfiguration(baseURL: URL(string: "http://127.0.0.1:18791")!, token: "")
         func measuredWidth(for name: String) -> CGFloat {
@@ -236,6 +238,129 @@ struct AssistantTests {
         #expect(shortWidth > 30 && shortWidth < 120)
         #expect(longWidth <= AssistantChatActivityPresentation.namePillMaxWidth + 0.5)
         #expect(longWidth > shortWidth)
+    }
+
+    @Test func composerReplyPreviewBarStaysCompactVertically() {
+        let config = GatewayConfiguration(baseURL: URL(string: "http://127.0.0.1:18791")!, token: "")
+        func measuredHeight(replyTo: ComposerReplyDraft?) -> CGFloat {
+            let view = AssistantComposer(
+                configuration: config,
+                rootChat: true,
+                draft: .constant(""),
+                attachments: .constant([]),
+                references: .constant([]),
+                replyTo: .constant(replyTo),
+                showingPhotoPicker: .constant(false),
+                showingFilePicker: .constant(false),
+                showingCameraPicker: .constant(false),
+                voiceMode: .constant(false),
+                showingReferencePicker: .constant(false),
+                referenceKind: .constant(.note),
+                isActionPanelExpanded: .constant(false),
+                attachmentError: .constant(nil),
+                onSwitchAgent: nil,
+                onInputFocusChanged: { _ in },
+                onSend: {},
+                onStop: {},
+                onVoiceStart: {},
+                onVoiceAttachment: { _ in },
+                isComposerFocused: FocusState<Bool>().projectedValue
+            )
+            let host = UIHostingController(rootView: view)
+            return host.sizeThatFits(in: CGSize(width: 393, height: 500)).height
+        }
+
+        let baseHeight = measuredHeight(replyTo: nil)
+        let replyHeight = measuredHeight(replyTo: ComposerReplyDraft(
+            messageId: "m-1", role: "assistant", authorName: "Ada",
+            preview: "你是想问 xopc 能不能免费用，还是想给某件事找个免费方案？", mediaSummary: nil
+        ))
+        let delta = replyHeight - baseHeight
+        #expect(delta > 36 && delta < 76)
+    }
+
+    @Test func noteRichCanvasStartsNearTopWithoutExcessGap() {
+        let config = GatewayConfiguration(baseURL: URL(string: "http://127.0.0.1:18791")!, token: "")
+        let view = NavigationStack {
+            NoteDetailView(
+                configuration: config,
+                noteID: nil,
+                onOpenConversation: { _, _, _ in },
+                startsEditing: true
+            )
+        }
+        let host = UIHostingController(rootView: view)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        func findFirstTextInput(in root: UIView) -> UIView? {
+            if root is UITextView || root is UITextField { return root }
+            for subview in root.subviews {
+                if let match = findFirstTextInput(in: subview) { return match }
+            }
+            return nil
+        }
+
+        let input = findFirstTextInput(in: host.view)
+        #expect(input != nil)
+        if let input {
+            let minY = input.convert(input.bounds, to: window).minY
+            #expect(minY < 160, "Title input should sit cleanly near the top below the nav bar, got minY=\(minY)")
+        }
+        window.isHidden = true
+    }
+
+    @MainActor
+    @Test func verticalRevealLayoutUnfoldsInPlaceFromTopWithoutSlidingAboveTrigger() {
+        let rows = [
+            LiveStepRow(id: "ms:1", kind: "milestone", title: "梳理移动端动画方案", target: nil, count: 1, meta: nil, status: "done"),
+            LiveStepRow(id: "t1", kind: "tool", title: "检索代码库实现", target: "AssistantActivityView.swift", count: 2, meta: "0.4s", status: "running")
+        ]
+
+        func measureHeight(progress: CGFloat) -> CGFloat {
+            let view = MobileVerticalRevealLayout(progress: progress) {
+                LiveExecutionDetailDrawer(rows: rows)
+                    .padding(.top, 4)
+            }
+            .clipped()
+            .frame(width: 340, alignment: .topLeading)
+            let host = UIHostingController(rootView: view)
+            return host.sizeThatFits(in: CGSize(width: 340, height: CGFloat.greatestFiniteMagnitude)).height
+        }
+
+        let collapsed = measureHeight(progress: 0)
+        let halfway = measureHeight(progress: 0.5)
+        let expanded = measureHeight(progress: 1)
+
+        #expect(collapsed == 0)
+        #expect(expanded > 40)
+        #expect(abs(halfway - expanded * 0.5) < 1.0)
+    }
+
+    @MainActor
+    @Test func composerShellLayoutPreservesGeometryAcrossCollapsedAndExpandedStates() {
+        func measure(expanded: Bool) -> CGSize {
+            let shell = ChatComposerShell(
+                expanded: expanded,
+                leading: { Color.clear.frame(width: 44, height: 44) },
+                input: { Text("Ask Ada").frame(maxWidth: .infinity, minHeight: 40, alignment: .leading) },
+                trailing: { Color.clear.frame(width: 44, height: 44) }
+            )
+            .frame(width: 350)
+            let host = UIHostingController(rootView: shell)
+            return host.sizeThatFits(in: CGSize(width: 350, height: CGFloat.greatestFiniteMagnitude))
+        }
+
+        let collapsed = measure(expanded: false)
+        let expanded = measure(expanded: true)
+
+        #expect(collapsed.height >= MobileDockLayout.controlHeight)
+        #expect(collapsed.height < 64)
+        #expect(expanded.height > collapsed.height + 32)
+        #expect(expanded.height < 120)
     }
 }
 
