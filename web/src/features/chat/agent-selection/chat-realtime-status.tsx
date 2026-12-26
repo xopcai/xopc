@@ -6,6 +6,7 @@ import { safeErrorDetail } from '@/features/chat/messages/agent-run-error-parser
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useGatewayRealtimeStore } from '@/stores/gateway-realtime-store';
+import { useGatewayStore } from '@/stores/gateway-store';
 
 /** Connection feedback belongs to the session; model failures belong to their turn. */
 export const ChatRealtimeStatus = memo(function ChatRealtimeStatus() {
@@ -13,6 +14,7 @@ export const ChatRealtimeStatus = memo(function ChatRealtimeStatus() {
   const t = messages(language).chat.runRecovery;
   const connectionState = useGatewayRealtimeStore((s) => s.connectionState);
   const error = useGatewayRealtimeStore((s) => s.error);
+  const cloudBannerActive = useGatewayStore((s) => s.cloudWaking || s.cloudInsufficientCredits);
   const [visible, setVisible] = useState(false);
   const connecting = connectionState === 'connecting' || connectionState === 'reconnecting';
 
@@ -22,6 +24,7 @@ export const ChatRealtimeStatus = memo(function ChatRealtimeStatus() {
     return () => { window.clearTimeout(timer); setVisible(false); };
   }, [connecting]);
 
+  if (cloudBannerActive) return null;
   if (connectionState !== 'error' && !(connecting && visible)) return null;
   const failed = connectionState === 'error';
   const Icon = failed ? WifiOff : RefreshCw;

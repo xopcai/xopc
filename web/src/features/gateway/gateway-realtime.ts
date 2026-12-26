@@ -14,6 +14,7 @@ import type { ClientEndpointMessage } from '@xopcai/endpoint-tools-protocol';
 import { REALTIME_PROTOCOL_VERSION, type BrowserPreviewClientMessage, type BrowserPreviewServerMessage, type RealtimeEventPayload } from '@xopcai/realtime-protocol';
 
 import { dispatchGatewayRealtimeEvent } from '@/features/gateway/dispatch-realtime-event';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { apiUrl } from '@/lib/url';
 import { useGatewayStore, verifyDevGatewayIdentityChallenge } from '@/stores/gateway-store';
 import { setRealtimeConnectionState } from '@/stores/gateway-realtime-store';
@@ -76,6 +77,7 @@ export function startGatewayRealtime(): () => void {
     : 'unknown';
 
   const initialCursors = useGatewayStore.getState().realtimeCursors;
+  const cloudMode = isCloudModeEnabled();
   let connected = false;
   const client = new RealtimeClient({
     clientId: id,
@@ -87,9 +89,25 @@ export function startGatewayRealtime(): () => void {
         // Raw fetch avoids apiFetch's 401 -> onUnauthorized() side effect during probes.
         const response = await fetch(apiUrl('/api/health'), {
           method: 'GET',
+          credentials: 'same-origin',
           cache: 'no-store',
           signal,
         });
+        if (cloudMode && response.status === 503) {
+          const payload = (await response.json().catch(() => null)) as {
+            error?: { code?: string; retryAfterMs?: number };
+            code?: string;
+          } | null;
+          const code = payload?.error?.code ?? payload?.code;
+          if (!code || code === 'instance_waking' || code === 'cell_quiescing') {
+            useGatewayStore.getState().setCloudWaking(true, payload?.error?.retryAfterMs ?? null);
+          }
+          return false;
+        }
+        if (cloudMode && response.status === 402) {
+          useGatewayStore.getState().setCloudInsufficientCredits(true);
+          return false;
+        }
         if (!response.ok) return false;
         const mismatch = await verifyDevGatewayIdentityChallenge(signal);
         if (mismatch) {
@@ -109,6 +127,7 @@ export function startGatewayRealtime(): () => void {
       }
       const response = await fetch(apiUrl('/api/realtime/tickets'), {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
         },
@@ -117,8 +136,23 @@ export function startGatewayRealtime(): () => void {
       });
       const body = await response.json().catch(() => null) as {
         payload?: { ticket?: string; realtime?: { minVersion: number; maxVersion: number; capabilities: string[] } };
-        error?: { message?: string; retryable?: boolean };
+        error?: { code?: string; message?: string; retryable?: boolean; retryAfterMs?: number };
+        code?: string;
       } | null;
+      if (cloudMode && response.status === 503) {
+        const code = body?.error?.code ?? body?.code;
+        if (!code || code === 'instance_waking' || code === 'cell_quiescing') {
+          useGatewayStore.getState().setCloudWaking(true, body?.error?.retryAfterMs ?? null);
+        }
+      }
+      if (cloudMode && response.status === 402) {
+        useGatewayStore.getState().setCloudInsufficientCredits(true);
+        throw new RealtimeConnectionError(
+          body?.error?.message ?? 'Insufficient Credits',
+          false,
+          'authentication',
+        );
+      }
       if (!response.ok || !body?.payload?.ticket || !body.payload.realtime) {
         const retryable = ![401, 403, 426].includes(response.status) && body?.error?.retryable !== false;
         const blockedReason = retryable
@@ -137,6 +171,11 @@ export function startGatewayRealtime(): () => void {
       if (activeClient !== client) return;
       setRealtimeConnectionState({ connectionState: state, error: error ?? null });
       if (state === 'connected') {
+        if (cloudMode) {
+          const gw = useGatewayStore.getState();
+          if (gw.cloudWaking) gw.setCloudWaking(false);
+          if (gw.cloudInsufficientCredits) gw.setCloudInsufficientCredits(false);
+        }
         // Initial HTTP reads are covered by replay. Only recovery needs a fresh snapshot.
         if (connected || !initialCursors) window.dispatchEvent(new CustomEvent('gateway-realtime-connected'));
         connected = true;

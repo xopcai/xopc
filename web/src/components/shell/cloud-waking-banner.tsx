@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import { Coins, ExternalLink, Loader2, X } from 'lucide-react';
 
+import { buildCloudBillingUrl } from '@/lib/cloud-mode';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -14,6 +16,19 @@ export function CloudWakingBanner() {
   const consoleUrl = useGatewayStore((s) => s.cloudBootstrap?.consoleUrl ?? 'https://console.xopc.ai');
   const language = useLocaleStore((s) => s.language);
   const zh = language === 'zh';
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!cloudWaking) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1_000));
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [cloudWaking]);
 
   if (cloudInsufficientCredits) {
     return (
@@ -28,7 +43,7 @@ export function CloudWakingBanner() {
             : 'Insufficient Credits to continue using your cloud workspace.'}
         </span>
         <a
-          href={consoleUrl}
+          href={buildCloudBillingUrl(consoleUrl, '/models/credits/purchase')}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 font-medium text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -59,9 +74,14 @@ export function CloudWakingBanner() {
       <Loader2 className="size-3.5 animate-spin text-accent" aria-hidden />
       <span>
         {zh
-          ? '正在唤醒你的云端工作空间，请稍候…'
+          ? '正在唤醒你的云端工作空间，通常只需几秒…'
           : 'Waking your cloud workspace…'}
       </span>
+      {elapsedSeconds >= 2 ? (
+        <span className="tabular-nums text-fg-muted">
+          {zh ? `${elapsedSeconds}s` : `${elapsedSeconds}s`}
+        </span>
+      ) : null}
     </div>
   );
 }

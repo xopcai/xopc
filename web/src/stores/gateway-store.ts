@@ -112,6 +112,7 @@ export type GatewayState = {
   setGatewayIdentityError: (message: string | null) => void;
   setCloudWaking: (waking: boolean, retryAfterMs?: number | null) => void;
   setCloudInsufficientCredits: (insufficient: boolean) => void;
+  refreshCloudBootstrap: () => Promise<CloudBootstrapResponse | null>;
   clearBrowserSession: () => void;
   openTokenDialog: () => void;
   closeTokenDialog: () => void;
@@ -159,6 +160,31 @@ export const useGatewayStore = create<GatewayState>((set) => ({
     set({ cloudWaking: waking, cloudWakeRetryAfterMs: waking ? retryAfterMs : null }),
   setCloudInsufficientCredits: (insufficient) =>
     set({ cloudInsufficientCredits: insufficient }),
+  refreshCloudBootstrap: async () => {
+    if (!isCloudModeEnabled()) return null;
+    try {
+      const response = await fetchCloudBootstrap();
+      if (!response.ok) return null;
+      const bootstrap = (await response.json()) as CloudBootstrapResponse;
+      const available = BigInt(bootstrap.credits.availableCreditMicro || '0');
+      const minWake = BigInt(bootstrap.credits.minWakeCreditMicro || '0');
+      const hadInsufficient = useGatewayStore.getState().cloudInsufficientCredits;
+      const recovered = hadInsufficient && available >= minWake;
+      set({
+        cloudBootstrap: bootstrap,
+        ...(recovered ? { cloudInsufficientCredits: false } : {}),
+      });
+      if (recovered) {
+        if (bootstrap.cell.wakeRequired) {
+          void triggerCloudPrewarm(false);
+        }
+        window.dispatchEvent(new CustomEvent('gateway-authenticated'));
+      }
+      return bootstrap;
+    } catch {
+      return null;
+    }
+  },
   clearBrowserSession: () => {
     if (isCloudModeEnabled()) {
       void fetch('/api/auth/sign-out', {

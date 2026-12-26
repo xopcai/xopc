@@ -20,6 +20,7 @@ import { useGatewayRealtime } from '@/features/gateway/use-gateway-realtime';
 import { subscribeRealtimeTopic } from '@/features/gateway/gateway-realtime';
 import { createResourceChangeConsumer, isResourceCacheKey } from '@/features/gateway/resource-change';
 import { dispatchAppEvent, subscribeAppEvent } from '@/lib/app-events';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { fetchJson } from '@/lib/fetch';
 import { queryKeys, type ResourceCacheKind } from '@/lib/query-keys';
 import { apiUrl } from '@/lib/url';
@@ -199,6 +200,41 @@ export function GatewayRealtimeBridge() {
       stopGap();
     };
   }, [mutate]);
+
+  useEffect(() => {
+    if (!isCloudModeEnabled() || !identity) return;
+    let lastRefreshAt = 0;
+    const refresh = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastRefreshAt < 10_000) return;
+      lastRefreshAt = now;
+      void useGatewayStore.getState().refreshCloudBootstrap();
+    };
+
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('topup') === 'done') {
+        url.searchParams.delete('topup');
+        window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+        refresh(true);
+      }
+    } catch {
+      /* ignore URL parsing failures */
+    }
+
+    const onFocus = () => refresh(false);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refresh(false);
+    };
+    const stopConnected = subscribeAppEvent('gateway-realtime-connected', () => refresh(false));
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stopConnected();
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [identity]);
 
   return null;
 }

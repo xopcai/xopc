@@ -18,7 +18,7 @@ import { Link } from 'react-router-dom';
 
 import { messages } from '@/i18n/messages';
 import type { DevicePairingDevicesSummary } from '@/features/endpoint-tools/device-access-api';
-import { formatCloudCredits } from '@/lib/cloud-mode';
+import { buildCloudBillingUrl, formatCloudCredits } from '@/lib/cloud-mode';
 import type { StoredLanguage } from '@/lib/storage';
 import { cn } from '@/lib/cn';
 import { helpDocsHomeUrl } from '@/navigation';
@@ -237,7 +237,7 @@ export function SidebarAppMenu({
 
       {cloudMode ? (
         <a
-          href={cloudBootstrap?.consoleUrl ?? 'https://console.xopc.ai'}
+          href={buildCloudBillingUrl(cloudBootstrap?.consoleUrl, '/models/billing')}
           target="_blank"
           rel="noopener noreferrer"
           className={rowClass}

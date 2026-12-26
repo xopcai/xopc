@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { formatCloudCredits } from '@/lib/cloud-mode';
+import { buildCloudBillingUrl, formatCloudCredits } from '@/lib/cloud-mode';
 import { __resetAuthBarrierForTests, apiFetch } from '@/lib/fetch';
 import { isSettingsTabVisibleInMode } from '@/navigation/settings-nav-visibility';
 import { initGatewayFromWindow, useGatewayStore } from '../gateway-store';
@@ -130,5 +130,44 @@ describe('xopc web Cloud Mode (VITE_XOPC_CLOUD_MODE)', () => {
     const res = await apiFetch('/api/sessions');
     expect(res.status).toBe(402);
     expect(useGatewayStore.getState().cloudInsufficientCredits).toBe(true);
+  });
+
+  it('builds returnTo billing URLs and auto-clears cloudInsufficientCredits when refreshCloudBootstrap sees topped-up balance', async () => {
+    const purchaseUrl = buildCloudBillingUrl('https://console.xopc.ai', '/models/credits/purchase');
+    expect(purchaseUrl).toContain('https://console.xopc.ai/models/credits/purchase?returnTo=');
+
+    useGatewayStore.setState({ cloudInsufficientCredits: true });
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        calls.push(url);
+        if (url === '/api/cloud/bootstrap') {
+          return Response.json({
+            ok: true,
+            user: { id: 'u-1', name: 'Alice', email: 'alice@example.com' },
+            tenant: { organizationId: 'org-1', workspaceId: 'ws-1', principalId: 'p-1', roles: ['owner'] },
+            credits: { availableCreditMicro: '10000000', reservedCreditMicro: '0', minWakeCreditMicro: '30000' },
+            cell: {
+              endpointId: 'cw_ws-1:cell',
+              lifecycle: 'wakeable',
+              activeGeneration: 1,
+              onlineSince: null,
+              hibernatedAt: 1000,
+              nextWakeAtMs: null,
+              wakeRequired: true,
+            },
+            consoleUrl: 'https://console.xopc.ai',
+          });
+        }
+        return Response.json({ ok: true, status: 'waking' }, { status: 202 });
+      }),
+    );
+
+    const refreshed = await useGatewayStore.getState().refreshCloudBootstrap();
+    expect(refreshed?.credits.availableCreditMicro).toBe('10000000');
+    expect(useGatewayStore.getState().cloudInsufficientCredits).toBe(false);
+    expect(calls).toContain('/api/cloud/prewarm?wait=false');
   });
 });
