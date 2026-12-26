@@ -1,4 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
+import type { SessionContextItem } from '@xopcai/gateway-contract';
 import { AppWindow, Bot, Check, Copy, Database, ExternalLink, FileText, Folder, FolderKanban, GitBranch, Info, MessagesSquare, Paperclip, RefreshCw, Target } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -22,6 +23,7 @@ import { useResolvedPopoverPortalContainer } from '@/lib/settings-shell-layer-co
 import { useLocaleStore } from '@/stores/locale-store';
 
 import { ContextItemsSection } from './context-item-list';
+import { ContextItemPreviewDialog } from './context-item-preview-dialog';
 import { mergeContextSources } from './merge-context-sources';
 import { sessionContextCopy } from './session-context-copy';
 import { useSessionContext } from './use-session-context';
@@ -58,6 +60,7 @@ export function formatDisplayPath(rootPath: string): string {
 /** Mounted with the session key by the header, so another session never inherits an open panel. */
 export function SessionContextPanel({ conversationId, draftRefs = [], draftAttachments = [], draftPage, project, ...props }: SessionContextPanelProps) {
   const [open, setOpen] = useState(false);
+  const [previewItem, setPreviewItem] = useState<SessionContextItem | null>(null);
   const [showAllTasks, setShowAllTasks] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
@@ -107,6 +110,7 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
   const displayEnvironmentPath = environment?.rootPath ? formatDisplayPath(environment.rootPath) : '';
 
   return (
+    <>
     <Popover.Root open={open} onOpenChange={next => {
       // Resolve the portal on first use, without a ref-driven render on every route.
       if (next) setTriggerElement(triggerRef.current);
@@ -214,6 +218,7 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
                     conversationId={conversationId}
                     returnTo={returnTo}
                     onNavigate={close}
+                    onPreviewItem={(item) => { close(); setPreviewItem(item); }}
                     onMutate={() => void mutate()}
                     showEmptyHint={Boolean(currentProject && contextItems.length === 0 && sources.length === 0)}
                   />
@@ -283,5 +288,14 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
         </Popover.Content>
       </Popover.Portal>}
     </Popover.Root>
+    <ContextItemPreviewDialog
+      item={previewItem}
+      language={language}
+      projectId={currentProject?.id}
+      conversationId={conversationId}
+      onClose={() => setPreviewItem(null)}
+      onMutate={() => void mutate()}
+    />
+    </>
   );
 }

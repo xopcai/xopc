@@ -8,8 +8,11 @@ import { SWRConfig, type State } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fetchJson } from '@/lib/fetch';
+import * as workspaceApi from '@/features/workspace/workspace-api';
 import { useGatewayStore } from '@/stores/gateway-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
+import { parseContextFileTarget, resolveContextItemAction } from '../context-item-actions';
 import { mergeContextSources } from '../merge-context-sources';
 import { formatDisplayPath, SessionContextPanel, type SessionContextPanelProps } from '../session-context-panel';
 
@@ -41,6 +44,8 @@ describe('session context panel', () => {
     document.body.append(container);
     root = createRoot(container);
     useGatewayStore.setState({ conversationId: undefined });
+    useRightWorkspaceStore.getState().reset();
+    useRightWorkspaceStore.getState().setScope('one');
     vi.mocked(fetchJson).mockReset().mockImplementation(async (url) => ({ summary: summary(String(url).includes('/two/') ? 'two' : 'one') }));
   });
   afterEach(async () => {
@@ -206,7 +211,7 @@ describe('session context panel', () => {
     expect(document.querySelector('[data-testid="device-picker"]')).toBeNull();
   });
 
-  it('renders external PR/Slack context items with agent summaries and supports pinning to project', async () => {
+  it('renders single-line context items without inline summaries and supports link/pin/dismiss/curate actions', async () => {
     vi.mocked(fetchJson).mockResolvedValue({
       summary: {
         ...summary('one'),
@@ -255,7 +260,8 @@ describe('session context panel', () => {
 
     expect(document.body.textContent).toContain('Context & links');
     expect(document.body.textContent).toContain('PR #418 Review');
-    expect(document.body.textContent).toContain('Fix auth refresh race condition');
+    expect(document.body.textContent).not.toContain('Fix auth refresh race condition');
+    expect(document.body.textContent).not.toContain('acme/today-cloud');
     expect(document.body.textContent).toContain('Slack thread');
     expect(document.querySelector('a[href="https://github.com/acme/today-cloud"]')).not.toBeNull();
     expect(document.querySelector('a[href="https://github.com/acme/today-cloud/pull/418#discussion_r1"]')).not.toBeNull();
@@ -286,5 +292,137 @@ describe('session context panel', () => {
       ([url, init]) => String(url).includes('/api/sessions/one/context-items/curate') && init?.method === 'POST',
     );
     expect(curateCall).toBeDefined();
+  });
+
+  it('opens workspace file preview when clicking a file context item and opens a detail dialog for fact items', async () => {
+    const resolveFile = vi.spyOn(workspaceApi, 'resolveWorkspaceFileReference').mockResolvedValue({
+      fileId: 'file-ctx-1',
+      workspaceRelativePath: 'output/phase1-credits-ledger-antiabuse-design.md',
+      absolutePath: '/tmp/worktree/output/phase1-credits-ledger-antiabuse-design.md',
+      exists: true,
+      mtimeMs: 1234,
+      capabilities: ['preview'],
+    } as Awaited<ReturnType<typeof workspaceApi.resolveWorkspaceFileReference>>);
+
+    vi.mocked(fetchJson).mockResolvedValue({
+      summary: {
+        ...summary('one'),
+        contextItems: [
+          {
+            id: 'ctx-file',
+            kind: 'file',
+            category: 'code',
+            scope: 'session',
+            origin: 'agent',
+            title: 'Phase 1 Credits Design',
+            summary: 'Multi-bucket ledger design',
+            subtitle: 'output/phase1-credits-ledger-antiabuse-design.md',
+            target: 'output/phase1-credits-ledger-antiabuse-design.md:12',
+            updatedAt: 2000,
+          },
+          {
+            id: 'ctx-fact',
+            kind: 'fact',
+            category: 'decision',
+            scope: 'session',
+            origin: 'agent',
+            title: 'Microcredits currency contract',
+            summary: '1 Credit = 10,000 microcredits using BIGINT',
+            target: 'decision:microcredits',
+            updatedAt: 1900,
+          },
+        ],
+      },
+    });
+
+    await render();
+    await toggle();
+
+    // Summaries and file subtitles are not shown inline in the list
+    expect(document.body.textContent).toContain('Phase 1 Credits Design');
+    expect(document.body.textContent).not.toContain('Multi-bucket ledger design');
+    expect(document.body.textContent).not.toContain('output/phase1-credits-ledger-antiabuse-design.md');
+    expect(document.body.textContent).toContain('Microcredits currency contract');
+    expect(document.body.textContent).not.toContain('1 Credit = 10,000 microcredits using BIGINT');
+
+    // Clicking the file item opens it in RightWorkspace and closes the popover
+    const fileButton = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((btn) => btn.textContent?.includes('Phase 1 Credits Design'));
+    expect(fileButton).toBeDefined();
+    await act(async () => { fileButton!.click(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    expect(resolveFile).toHaveBeenCalledWith('output/phase1-credits-ledger-antiabuse-design.md', {
+      projectId: 'one',
+      conversationId: 'one',
+    });
+    expect(useRightWorkspaceStore.getState().panes.one.open).toBe(true);
+    expect(useRightWorkspaceStore.getState().panes.one.tabs).toMatchObject([
+      {
+        kind: 'file',
+        path: '/tmp/worktree/output/phase1-credits-ledger-antiabuse-design.md',
+        line: 12,
+      },
+    ]);
+
+    // Re-open popover and click the fact item -> closes popover and opens preview dialog with summary
+    await toggle();
+    const factButton = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((btn) => btn.textContent?.includes('Microcredits currency contract'));
+    expect(factButton).toBeDefined();
+    await act(async () => { factButton!.click(); });
+
+    expect(document.body.textContent).toContain('1 Credit = 10,000 microcredits using BIGINT');
+  });
+
+  it('resolves context item click actions accurately across link, file, note, xopc deep link, and fact kinds', () => {
+    expect(parseContextFileTarget('src/app.ts:42:10')).toEqual({
+      path: 'src/app.ts',
+      line: 42,
+      kind: 'workspace-relative',
+    });
+    expect(parseContextFileTarget('Dockerfile')).toEqual({
+      path: 'Dockerfile',
+      kind: 'workspace-relative',
+    });
+
+    expect(resolveContextItemAction({
+      id: '1', kind: 'file', category: 'code', scope: 'session', origin: 'agent',
+      title: 'Design doc', target: 'output/design.md', updatedAt: 1,
+    }, '/chat/one')).toEqual({
+      kind: 'file',
+      target: { path: 'output/design.md', kind: 'workspace-relative' },
+    });
+
+    expect(resolveContextItemAction({
+      id: '2', kind: 'link', category: 'pr', scope: 'session', origin: 'extracted',
+      title: 'PR', target: 'https://github.com/acme/repo/pull/1', url: 'https://github.com/acme/repo/pull/1', updatedAt: 1,
+    }, '/chat/one')).toEqual({
+      kind: 'external',
+      url: 'https://github.com/acme/repo/pull/1',
+    });
+
+    expect(resolveContextItemAction({
+      id: '3', kind: 'note', category: 'doc', scope: 'session', origin: 'pinned',
+      title: 'Architecture note', target: 'note-123', updatedAt: 1,
+    }, '/chat/one')).toEqual({
+      kind: 'note',
+      to: '/chat/one?note=note-123',
+    });
+
+    expect(resolveContextItemAction({
+      id: '4', kind: 'file', category: 'other', scope: 'session', origin: 'pinned',
+      title: 'Project link', target: 'xopc://open?kind=project&id=proj-1', updatedAt: 1,
+    }, '/chat/one')).toEqual({
+      kind: 'internal-route',
+      to: '/chat/one?preview=%2Fprojects%2Fproj-1',
+    });
+
+    expect(resolveContextItemAction({
+      id: '5', kind: 'fact', category: 'decision', scope: 'session', origin: 'agent',
+      title: 'Key decision', summary: 'Details', target: 'decision:key', updatedAt: 1,
+    }, '/chat/one')).toEqual({
+      kind: 'preview',
+    });
   });
 });

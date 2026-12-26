@@ -1,68 +1,35 @@
-import type { SessionContextItem, SessionContextItemCategory } from '@xopcai/gateway-contract';
+import type { SessionContextItem } from '@xopcai/gateway-contract';
 import {
-  AlertTriangle,
   Check,
-  CircleDot,
-  Code2,
   Copy,
   ExternalLink,
-  FileText,
-  GitBranch,
-  GitPullRequest,
-  Globe,
-  Layers,
-  Link2,
   Loader2,
-  MessageSquare,
   Pin,
   Plus,
   Sparkles,
   X,
 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 
-import { noteDetailHref } from '@/features/notes/note-detail-route';
+import type { WorkspaceFileLinkTarget } from '@/components/markdown/internal-links';
+import { messages } from '@/i18n/messages';
+import { openExternalHttpLink } from '@/lib/app-link';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
+import {
+  copyValueForContextItem,
+  iconForContextItem,
+  openContextFileInRightWorkspace,
+  originBadgeLabel,
+  pinContextItemToProject,
+  removeContextItem,
+  resolveContextItemAction,
+} from './context-item-actions';
+import { ContextItemPreviewDialog } from './context-item-preview-dialog';
 import { sessionContextCopy } from './session-context-copy';
-
-function iconForContextItem(category: SessionContextItemCategory) {
-  switch (category) {
-    case 'pr':
-    case 'pr_review':
-      return GitPullRequest;
-    case 'issue':
-      return CircleDot;
-    case 'repo':
-      return GitBranch;
-    case 'discussion':
-      return MessageSquare;
-    case 'doc':
-      return FileText;
-    case 'design':
-      return Layers;
-    case 'alert':
-      return AlertTriangle;
-    case 'env':
-      return Globe;
-    case 'decision':
-      return Sparkles;
-    case 'code':
-      return Code2;
-    default:
-      return Link2;
-  }
-}
-
-function originBadgeLabel(item: SessionContextItem, copy: ReturnType<typeof sessionContextCopy>): string {
-  if (item.scope === 'project' && item.pinned) return copy.originPinned;
-  if (item.origin === 'agent') return copy.originAgent;
-  if (item.scope === 'project') return copy.originProject;
-  return copy.originInChat;
-}
 
 export interface ContextItemsSectionProps {
   items: SessionContextItem[];
@@ -71,6 +38,8 @@ export interface ContextItemsSectionProps {
   conversationId?: string | null;
   returnTo?: string;
   onNavigate?: () => void;
+  onOpenFile?: (target: WorkspaceFileLinkTarget, item: SessionContextItem) => void;
+  onPreviewItem?: (item: SessionContextItem) => void;
   onMutate?: () => void | Promise<unknown>;
   maxVisible?: number;
   showEmptyHint?: boolean;
@@ -83,11 +52,14 @@ export function ContextItemsSection({
   conversationId,
   returnTo = '/chat',
   onNavigate,
+  onOpenFile,
+  onPreviewItem,
   onMutate,
   maxVisible = 5,
   showEmptyHint = false,
 }: ContextItemsSectionProps) {
   const copy = sessionContextCopy(language);
+  const fileReferenceMessages = messages(language === 'zh' ? 'zh' : 'en').chat.fileReference;
   const [expanded, setExpanded] = useState(false);
   const [adding, setAdding] = useState(false);
   const [targetInput, setTargetInput] = useState('');
@@ -98,17 +70,33 @@ export function ContextItemsSection({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [localPreviewItem, setLocalPreviewItem] = useState<SessionContextItem | null>(null);
 
   const canSave = Boolean(projectId || conversationId);
   const visibleItems = expanded ? items : items.slice(0, maxVisible);
 
   const handleCopy = (item: SessionContextItem) => {
-    const value = item.url || item.target;
-    void copyTextToClipboard(value).then((ok) => {
+    void copyTextToClipboard(copyValueForContextItem(item)).then((ok) => {
       if (!ok) return;
       setCopiedId(item.id);
       window.setTimeout(() => setCopiedId((cur) => (cur === item.id ? null : cur)), 1200);
     });
+  };
+
+  const handleExternalClick = (event: MouseEvent<HTMLAnchorElement>, url: string) => {
+    if (
+      !event.defaultPrevented
+      && event.button === 0
+      && !event.metaKey
+      && !event.ctrlKey
+      && !event.shiftKey
+      && !event.altKey
+      && window.electronAPI?.shell?.openExternalUrl
+    ) {
+      event.preventDefault();
+      void openExternalHttpLink(url);
+    }
+    onNavigate?.();
   };
 
   const handleAddSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -151,19 +139,7 @@ export function ContextItemsSection({
     if (!projectId || busyId) return;
     setBusyId(item.id);
     try {
-      await fetchJson(apiUrl(`/api/projects/${encodeURIComponent(projectId)}/context`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          kind: item.kind,
-          target: item.url || item.target,
-          title: item.title,
-          ...(item.summary ? { summary: item.summary } : {}),
-          category: item.category,
-          pinned: true,
-          ...(conversationId ? { conversationId } : {}),
-        }),
-      });
+      await pinContextItemToProject(item, projectId, conversationId);
       await onMutate?.();
     } finally {
       setBusyId(null);
@@ -187,21 +163,7 @@ export function ContextItemsSection({
     if (busyId) return;
     setBusyId(item.id);
     try {
-      if (item.origin === 'extracted' && conversationId) {
-        await fetchJson(apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/context-items/dismiss`), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ kind: item.kind, target: item.target, itemId: item.id }),
-        });
-      } else if (item.scope === 'project' && projectId) {
-        await fetchJson(apiUrl(`/api/projects/${encodeURIComponent(projectId)}/context/${encodeURIComponent(item.id)}`), {
-          method: 'DELETE',
-        });
-      } else if (item.scope === 'session' && conversationId) {
-        await fetchJson(apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/context-items/${encodeURIComponent(item.id)}`), {
-          method: 'DELETE',
-        });
-      }
+      await removeContextItem(item, { projectId, conversationId });
       await onMutate?.();
     } finally {
       setBusyId(null);
@@ -292,88 +254,105 @@ export function ContextItemsSection({
           {visibleItems.map((item) => {
             const Icon = iconForContextItem(item.category);
             const badge = originBadgeLabel(item, copy);
-            const isExternal = item.kind === 'link' && Boolean(item.url);
-            const isNote = item.kind === 'note';
+            const action = resolveContextItemAction(item, returnTo);
             const canPin = Boolean(projectId && (item.scope !== 'project' || !item.pinned));
             const canRemove = Boolean(
               (item.scope === 'project' && projectId) || (item.scope === 'session' && conversationId),
             );
             const isHighlight = item.category === 'pr' || item.category === 'pr_review' || item.origin === 'agent';
+            const tooltipText = action.kind === 'external'
+              ? action.url
+              : action.kind === 'file'
+                ? item.target
+                : item.summary
+                  ? `${item.title}\n${item.summary}`
+                  : item.title;
 
             const innerContent = (
               <>
                 <Icon
-                  className={`mt-0.5 size-4 shrink-0 ${isHighlight ? 'text-accent-fg' : 'text-fg-muted'}`}
+                  className={`size-4 shrink-0 ${isHighlight ? 'text-accent-fg' : 'text-fg-muted'}`}
                   strokeWidth={1.75}
                   aria-hidden
                 />
-                <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg" title={item.title}>
-                      {item.title}
-                    </span>
-                    <span className="shrink-0 rounded bg-surface-inset px-1.5 py-0.5 text-[10px] font-medium text-fg-muted group-hover:hidden">
-                      {badge}
-                    </span>
-                  </div>
-                  {item.summary ? (
-                    <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-fg-muted" title={item.summary}>
-                      {item.summary}
-                    </p>
-                  ) : null}
-                  {item.subtitle ? (
-                    <p className="mt-0.5 truncate text-[11px] text-fg-subtle" title={item.url || item.target}>
-                      {item.subtitle}
-                    </p>
-                  ) : !item.summary && item.target !== item.title ? (
-                    <p className="mt-0.5 truncate font-mono text-[11px] text-fg-subtle" title={item.target}>
-                      {item.target}
-                    </p>
-                  ) : null}
-                </div>
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">
+                  {item.title}
+                </span>
+                <span className="shrink-0 rounded bg-surface-inset px-1.5 py-0.5 text-[10px] font-medium text-fg-muted group-hover:hidden group-focus-within:hidden">
+                  {badge}
+                </span>
               </>
             );
 
             return (
               <div
                 key={`${item.scope}:${item.id}`}
-                className="group relative flex min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-surface-hover"
+                className="group relative flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-surface-hover"
               >
-                {isExternal ? (
+                {action.kind === 'external' ? (
                   <a
-                    href={item.url}
+                    href={action.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex min-w-0 flex-1 items-start gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
-                    title={item.url}
+                    onClick={(event) => handleExternalClick(event, action.url)}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    title={tooltipText}
                   >
                     {innerContent}
                   </a>
-                ) : isNote ? (
+                ) : action.kind === 'note' || action.kind === 'internal-route' ? (
                   <Link
-                    to={noteDetailHref(returnTo, item.target)}
+                    to={action.to}
                     onClick={onNavigate}
-                    className="flex min-w-0 flex-1 items-start gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
+                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    title={tooltipText}
                   >
                     {innerContent}
                   </Link>
+                ) : action.kind === 'file' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onOpenFile) {
+                        onOpenFile(action.target, item);
+                      } else {
+                        openContextFileInRightWorkspace(action.target, {
+                          projectId,
+                          conversationId: conversationId ?? undefined,
+                          resolveFailedDescription: fileReferenceMessages.resolveFailedDescription,
+                        });
+                      }
+                      onNavigate?.();
+                    }}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    title={tooltipText}
+                  >
+                    {innerContent}
+                  </button>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => handleCopy(item)}
-                    className="flex min-w-0 flex-1 items-start gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
-                    title={item.target}
+                    onClick={() => {
+                      if (onPreviewItem) {
+                        onPreviewItem(item);
+                      } else {
+                        setLocalPreviewItem(item);
+                      }
+                    }}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    title={tooltipText}
                   >
                     {innerContent}
                   </button>
                 )}
 
-                <div className="hidden shrink-0 items-center gap-0.5 pt-0.5 group-hover:flex group-focus-within:flex">
-                  {isExternal ? (
+                <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
+                  {action.kind === 'external' ? (
                     <a
-                      href={item.url}
+                      href={action.url}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={(event) => handleExternalClick(event, action.url)}
                       aria-label={copy.openExternal}
                       title={copy.openExternal}
                       className="rounded p-1 text-fg-muted hover:bg-surface-base hover:text-fg"
@@ -431,6 +410,17 @@ export function ContextItemsSection({
         >
           {expanded ? copy.collapse : `${copy.expand} (${items.length - maxVisible})`}
         </button>
+      ) : null}
+
+      {!onPreviewItem ? (
+        <ContextItemPreviewDialog
+          item={localPreviewItem}
+          language={language}
+          projectId={projectId}
+          conversationId={conversationId}
+          onClose={() => setLocalPreviewItem(null)}
+          onMutate={onMutate}
+        />
       ) : null}
     </div>
   );

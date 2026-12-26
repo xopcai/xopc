@@ -27,6 +27,9 @@ export function sessionContextCopy(language: string) {
     local: '本地目录', worktree: 'Worktree', detached: '游离 HEAD',
     unavailableEnvironment: '工作目录不可用', newEnvironment: '在另一环境新建对话',
     copyEnvironmentPath: '复制目录路径', copied: '已复制',
+    close: '关闭',
+    noItemDetails: '暂无更多详细说明',
+    contextItemPreviewDescription: '查看上下文条目详情',
   } : {
     title: 'Chat info', work: 'Current work', sources: 'Related sources', environment: 'Working directory',
     contextTitle: 'Context & links',
@@ -55,5 +58,8 @@ export function sessionContextCopy(language: string) {
     local: 'Local directory', worktree: 'Worktree', detached: 'Detached HEAD',
     unavailableEnvironment: 'Working directory unavailable', newEnvironment: 'New chat in another environment',
     copyEnvironmentPath: 'Copy environment path', copied: 'Copied',
+    close: 'Close',
+    noItemDetails: 'No additional details available',
+    contextItemPreviewDescription: 'Preview context item details',
   };
 }

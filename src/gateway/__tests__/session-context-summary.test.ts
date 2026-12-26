@@ -10,6 +10,7 @@ import { ConfigSchema } from '../../config/schema.js';
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { LocalWorktreeManager } from '../../execution-environments/local-worktree-manager.js';
 import { ExecutionEnvironmentStore } from '../../execution-environments/store.js';
+import { fileResourceId, fileSpaceId } from '../../files/file-service.js';
 import { ProjectContextRepository } from '../../projects/project-context-repository.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
@@ -329,5 +330,197 @@ describe('session context summary', () => {
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'Initial');
     const result = await getSessionContextSummary(config, conversationId, owner);
     expect(result?.environment?.repoUrl).toBe('https://github.com/acme/today-cloud');
+  });
+
+  it('deterministically extracts session-produced html/md/pdf report files, filters noise, and deduplicates with saved items', async () => {
+    new ProjectContextRepository().upsert(
+      projectId,
+      {
+        kind: 'file',
+        target: 'output/design-spec.md',
+        title: '核心架构设计文档',
+        summary: '已固定的设计稿',
+        pinned: true,
+      },
+      { kind: 'agent', id: 'main' },
+      1000,
+    );
+
+    const spaceId = fileSpaceId(directory);
+    // 1. Built-in write_file writing an html report + a pinned md file + noisy non-report files
+    appendTranscriptEntry(conversationId, {
+      role: 'assistant',
+      content: [
+        { type: 'toolCall', id: 'tc-html', name: 'write_file', arguments: { path: 'output/q4-report.html' } },
+        { type: 'toolCall', id: 'tc-md', name: 'write_file', arguments: { path: 'output/design-spec.md' } },
+        { type: 'toolCall', id: 'tc-readme', name: 'write_file', arguments: { path: 'README.md' } },
+        { type: 'toolCall', id: 'tc-agents', name: 'write_file', arguments: { path: 'AGENTS.md' } },
+        { type: 'toolCall', id: 'tc-ts', name: 'write_file', arguments: { path: 'src/index.ts' } },
+        { type: 'toolCall', id: 'tc-hidden', name: 'write_file', arguments: { path: '.xopc/cache.html' } },
+        { type: 'toolCall', id: 'tc-failed', name: 'write_file', arguments: { path: 'output/failed.html' } },
+      ],
+      timestamp: 2000,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+
+    appendTranscriptEntry(conversationId, {
+      role: 'toolResult',
+      toolCallId: 'tc-html',
+      toolName: 'write_file',
+      content: [{ type: 'text', text: 'File written' }],
+      details: {
+        path: join(directory, 'output/q4-report.html'),
+        delivery: { primary: { kind: 'file', id: fileResourceId(spaceId, 'output/q4-report.html') } },
+      },
+      timestamp: 2001,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+    appendTranscriptEntry(conversationId, {
+      role: 'toolResult',
+      toolCallId: 'tc-md',
+      toolName: 'write_file',
+      content: [{ type: 'text', text: 'File written' }],
+      details: { path: join(directory, 'output/design-spec.md') },
+      timestamp: 2002,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+    appendTranscriptEntry(conversationId, {
+      role: 'toolResult',
+      toolCallId: 'tc-readme',
+      toolName: 'write_file',
+      content: [{ type: 'text', text: 'File written' }],
+      details: { path: join(directory, 'README.md') },
+      timestamp: 2003,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+    appendTranscriptEntry(conversationId, {
+      role: 'toolResult',
+      toolCallId: 'tc-agents',
+      toolName: 'write_file',
+      content: [{ type: 'text', text: 'File written' }],
+      details: { path: join(directory, 'AGENTS.md') },
+      timestamp: 2004,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+    appendTranscriptEntry(conversationId, {
+      role: 'toolResult',
+      toolCallId: 'tc-ts',
+      toolName: 'write_file',
+      content: [{ type: 'text', text: 'File written' }],
+      details: { path: join(directory, 'src/index.ts') },
+      timestamp: 2005,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+    appendTranscriptEntry(conversationId, {
+      role: 'toolResult',
+      toolCallId: 'tc-hidden',
+      toolName: 'write_file',
+      content: [{ type: 'text', text: 'File written' }],
+      details: { path: join(directory, '.xopc/cache.html') },
+      timestamp: 2006,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+    appendTranscriptEntry(conversationId, {
+      role: 'toolResult',
+      toolCallId: 'tc-failed',
+      toolName: 'write_file',
+      isError: true,
+      content: [{ type: 'text', text: 'Permission denied' }],
+      details: { status: 'failed' },
+      timestamp: 2007,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+
+    // 2. Assistant message delivers a PDF report (with Chinese name + space) and provides a nicer title for the HTML report
+    appendTranscriptEntry(conversationId, {
+      role: 'assistant',
+      content: [
+        {
+          type: 'text',
+          text: '已生成报告：[Q4 经营复盘报告](xopc://workspace/file?path=output%2Fq4-report.html) 与 [年度总结 PDF](xopc://workspace/file?path=reports%2F2026%20%E5%B9%B4%E5%BA%A6%E6%80%BB%E7%BB%93.pdf)',
+        },
+      ],
+      timestamp: 2010,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+
+    // 3. apply_patch adds one report and deletes another temporary draft
+    appendTranscriptEntry(conversationId, {
+      role: 'toolResult',
+      toolCallId: 'tc-patch-add',
+      toolName: 'apply_patch',
+      content: [{ type: 'text', text: 'Patched' }],
+      details: {
+        changes: [
+          { kind: 'add', path: 'docs/temp-draft.md', absolutePath: join(directory, 'docs/temp-draft.md') },
+          { kind: 'add', path: 'docs/final-audit.md', absolutePath: join(directory, 'docs/final-audit.md') },
+        ],
+      },
+      timestamp: 2015,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+    appendTranscriptEntry(conversationId, {
+      role: 'toolResult',
+      toolCallId: 'tc-patch-del',
+      toolName: 'apply_patch',
+      content: [{ type: 'text', text: 'Patched' }],
+      details: {
+        changes: [
+          { kind: 'delete', path: 'docs/temp-draft.md', absolutePath: join(directory, 'docs/temp-draft.md') },
+        ],
+      },
+      timestamp: 2016,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+
+    const result = await getSessionContextSummary(config, conversationId, owner);
+    const items = result?.contextItems ?? [];
+    expect(items.map((item) => [item.kind, item.target, item.title, item.origin, item.scope])).toEqual([
+      ['file', 'output/design-spec.md', '核心架构设计文档', 'agent', 'project'],
+      ['file', 'docs/final-audit.md', 'final-audit.md', 'extracted', 'session'],
+      ['file', 'output/q4-report.html', 'Q4 经营复盘报告', 'extracted', 'session'],
+      ['file', 'reports/2026 年度总结.pdf', '年度总结 PDF', 'extracted', 'session'],
+    ]);
+    expect(items[0]?.mentionedInSession).toBe(true);
+    expect(items[1]).toMatchObject({ id: 'extracted:file:docs/final-audit.md', category: 'doc' });
+  });
+
+  it('dismisses extracted report files and allows restoring via manual save', async () => {
+    appendTranscriptEntry(conversationId, {
+      role: 'assistant',
+      content: [{ type: 'toolCall', id: 'tc-send', name: 'send_media', arguments: { filePath: 'reports/weekly.pdf' } }],
+      timestamp: 3000,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+    appendTranscriptEntry(conversationId, {
+      role: 'toolResult',
+      toolCallId: 'tc-send',
+      toolName: 'send_media',
+      content: [{ type: 'text', text: 'Media attached: weekly.pdf (document)' }],
+      details: { artifacts: [{ title: 'weekly.pdf', availability: 'available' }] },
+      timestamp: 3001,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      setGatewayPrincipal(c, { kind: 'device', principalId: 'device', scopes: ['gateway.admin'] });
+      await next();
+    });
+    app.use('*', gatewayScopes());
+    registerSessionsRoutes(app, { service: { isGatewayReady: () => true, currentConfig: config } as GatewayService });
+
+    const before = await getSessionContextSummary(config, conversationId, owner);
+    expect(before?.contextItems?.map((i) => i.target)).toEqual(['reports/weekly.pdf']);
+
+    const deleteRes = await app.request(
+      `/api/sessions/${encodeURIComponent(conversationId)}/context-items/${encodeURIComponent('extracted:file:reports/weekly.pdf')}`,
+      { method: 'DELETE' },
+    );
+    expect(deleteRes.status).toBe(200);
+    expect((await deleteRes.json()).deleted).toBe(true);
+
+    const afterDismiss = await getSessionContextSummary(config, conversationId, owner);
+    expect(afterDismiss?.contextItems).toBeUndefined();
+
+    const addRes = await app.request(`/api/sessions/${encodeURIComponent(conversationId)}/context-items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'file',
+        target: 'reports/weekly.pdf',
+        title: '周报 PDF',
+      }),
+    });
+    expect(addRes.status).toBe(201);
+    const afterRestore = await getSessionContextSummary(config, conversationId, owner);
+    expect(afterRestore?.contextItems?.some((i) => i.target === 'reports/weekly.pdf' && i.title === '周报 PDF')).toBe(true);
   });
 });

@@ -24,6 +24,7 @@ import {
   listSessionContextItems,
   readSessionContextCuratorState,
 } from './session-context-items.js';
+import { extractReportFilesFromTranscriptRows } from './session-context-report-files.js';
 
 const log = createLogger('SessionContextSummary');
 const SOURCE_LIMIT = 20;
@@ -154,6 +155,41 @@ function readExtractedTranscriptLinks(
   return extractExternalLinksFromMessages(messages, 20, excludedUrls);
 }
 
+function readExtractedReportFiles(
+  conversationId: string,
+  workspaceRoots: readonly string[],
+  excludedTargets?: ReadonlySet<string>,
+): SessionContextItem[] {
+  const transcriptId = getCurrentTranscriptId(conversationId);
+  if (!transcriptId) return [];
+  const rows = getSqliteDatabase().prepare(`
+    SELECT seq, role, payload_json, created_at
+    FROM transcript_entries
+    WHERE transcript_id = ?
+      AND entry_kind = 'message'
+      AND role IN ('assistant', 'toolResult')
+      AND json_extract(payload_json, '$.metadata.hiddenFromClient') IS NOT 1
+    ORDER BY seq DESC
+    LIMIT 160
+  `).all(transcriptId) as Array<{
+    seq: number;
+    role: string | null;
+    payload_json: string;
+    created_at: number;
+  }>;
+
+  if (rows.length === 0) return [];
+  return extractReportFilesFromTranscriptRows(
+    rows.map((row) => ({
+      seq: row.seq,
+      role: row.role,
+      payloadJson: row.payload_json,
+      createdAt: row.created_at,
+    })),
+    { workspaceRoots, excludedTargets, limit: 20 },
+  );
+}
+
 function mergeSessionContextItems(
   projectItems: readonly SessionContextItem[],
   sessionItems: readonly SessionContextItem[],
@@ -257,6 +293,17 @@ export async function getSessionContextSummary(
 
   if (canReadWorkspace) {
     try {
+      summary.environment = await readEnvironment(config, conversationId, metadata.projectId);
+    } catch (err) { unavailable('environment', err); }
+    const workspaceRoots: string[] = [];
+    if (summary.environment?.rootPath) {
+      workspaceRoots.push(summary.environment.rootPath);
+      if (summary.environment.available) {
+        const canonical = await realpath(summary.environment.rootPath).catch(() => undefined);
+        if (canonical && canonical !== summary.environment.rootPath) workspaceRoots.push(canonical);
+      }
+    }
+    try {
       const project = metadata.projectId ? new ProjectStore().get(metadata.projectId) : undefined;
       if (project) summary.work.project = { id: project.id, title: project.name.slice(0, 240) };
       else if (metadata.projectId) unavailable('work');
@@ -282,6 +329,17 @@ export async function getSessionContextSummary(
   } else unavailable('work');
 
   if (canReadWorkspace) {
+    try {
+      summary.environment = await readEnvironment(config, conversationId, metadata.projectId);
+    } catch (err) { unavailable('environment', err); }
+    const workspaceRoots: string[] = [];
+    if (summary.environment?.rootPath) {
+      workspaceRoots.push(summary.environment.rootPath);
+      if (summary.environment.available) {
+        const canonical = await realpath(summary.environment.rootPath).catch(() => undefined);
+        if (canonical && canonical !== summary.environment.rootPath) workspaceRoots.push(canonical);
+      }
+    }
     try {
       const binding = metadata.customData?.sourceBinding;
       const source = isSessionSourceBinding(binding) ? binding : undefined;
@@ -358,21 +416,21 @@ export async function getSessionContextSummary(
       const curatorState = readSessionContextCuratorState(conversationId);
       const currentTranscriptId = getCurrentTranscriptId(conversationId);
       const excludedUrls = new Set<string>();
+      const excludedFiles = new Set<string>();
       for (const key of dismissedTargets) {
         if (key.startsWith('link:')) excludedUrls.add(key.slice('link:'.length));
+        else if (key.startsWith('file:')) excludedFiles.add(key.slice('file:'.length));
       }
       if (curatorState && curatorState.transcriptId === currentTranscriptId) {
         for (const dropped of curatorState.droppedUrls) excludedUrls.add(dropped);
       }
       const extractedLinks = readExtractedTranscriptLinks(conversationId, excludedUrls);
-      const mergedItems = mergeSessionContextItems(projectItems, sessionItems, extractedLinks);
+      const extractedReportFiles = readExtractedReportFiles(conversationId, workspaceRoots, excludedFiles);
+      const mergedItems = mergeSessionContextItems(projectItems, sessionItems, [...extractedLinks, ...extractedReportFiles]);
       if (mergedItems.length > 0) {
         summary.contextItems = mergedItems;
       }
     } catch (err) { unavailable('sources', err); }
-    try {
-      summary.environment = await readEnvironment(config, conversationId, metadata.projectId);
-    } catch (err) { unavailable('environment', err); }
   } else {
     unavailable('sources');
     unavailable('environment');
