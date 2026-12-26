@@ -68,6 +68,26 @@ export function formatCloudCredits(creditMicro: string | number | null | undefin
   return credits >= 100 ? credits.toFixed(1) : credits.toFixed(2);
 }
 
+/**
+ * Builds a Console billing / top-up URL that includes a safe `returnTo` callback
+ * pointing back to the current Cloud Workspace page.
+ */
+export function buildCloudBillingUrl(
+  consoleUrl: string | null | undefined,
+  path: '/models/billing' | '/models/credits/purchase' = '/models/billing',
+): string {
+  const base = (consoleUrl?.trim() || 'https://console.xopc.ai').replace(/\/+$/, '');
+  try {
+    const target = new URL(path, `${base}/`);
+    if (typeof window !== 'undefined' && window.location?.href) {
+      target.searchParams.set('returnTo', window.location.href);
+    }
+    return target.toString();
+  } catch {
+    return `${base}${path}`;
+  }
+}
+
 export async function fetchCloudBootstrap(signal?: AbortSignal): Promise<Response> {
   return fetch('/api/cloud/bootstrap', {
     method: 'GET',
