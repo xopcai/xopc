@@ -1,6 +1,7 @@
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 
 import type { Config } from '../../config/schema.js';
+import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
 import { createLogger } from '../../utils/logger.js';
 import { loadPlaywrightCoreModule } from '../providers/playwright-doctor.js';
 import {
@@ -119,6 +120,7 @@ export async function launchManagedChromeSession(
     locale: options.config.environment.locale,
     timezoneId: options.config.environment.timezoneId,
     idleTtlMs: options.idleTtlMs,
+    ...(isCloudCellMode() ? { readyTimeoutMs: 30_000 } : {}),
   });
 
   const { chromium } = await loadPlaywrightCoreModule();

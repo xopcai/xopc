@@ -121,5 +121,7 @@ describe('managed-chrome binary discovery, profile lifecycle, and stealth launch
     expect(cloudArgs).toContain('--disable-setuid-sandbox');
     expect(cloudArgs).toContain('--disable-dev-shm-usage');
     expect(cloudArgs).toContain('--disable-gpu');
+    expect(cloudArgs).toContain('--disable-crash-reporter');
+    expect(cloudArgs).toContain('--disable-breakpad');
   });
 });
