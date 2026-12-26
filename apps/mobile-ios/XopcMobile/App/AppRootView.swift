@@ -483,7 +483,12 @@ struct AppRootView: View {
             .overlay(alignment: .top) {
                 VStack(spacing: 6) {
                     if appState.isUsingCloudGateway {
-                        CloudStatusBanner(status: CloudRuntimeStatus.shared)
+                        CloudStatusBanner(
+                            status: CloudRuntimeStatus.shared,
+                            onRedeemInvite: { code in try await appState.redeemCloudInvite(code: code) },
+                            onJoinWaitlist: { try await appState.joinCloudWaitlist() },
+                            onRefreshAccess: { _ = await appState.refreshCloudBootstrap() }
+                        )
                     }
                     if let readyJob = appState.spaceBuildTracker.completedBannerJob {
                     HStack(spacing: 10) {

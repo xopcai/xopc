@@ -30,6 +30,13 @@ enum ChatMessageLink: Equatable, Identifiable {
         if source.hasPrefix("xopc-file:") {
             return managedFileLink(source)
         }
+        if let route = uriRoute(source) {
+            return route
+        }
+        return bareLocalFileLink(source)
+    }
+
+    private static func uriRoute(_ source: String) -> ChatMessageLink? {
         let addressed = source.hasPrefix("#/") ? String(source.dropFirst()) : source
         guard let components = URLComponents(string: addressed),
               components.user == nil, components.password == nil, components.port == nil else { return nil }
@@ -159,7 +166,7 @@ enum ChatMessageLink: Equatable, Identifiable {
     }
 
     private static let localFileExtensions: Set<String> = [
-        "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "heic", "heif", "pdf",
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "svg", "heic", "heif", "pdf",
         "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "tsv", "txt", "md", "markdown",
         "json", "jsonc", "json5", "htm", "html", "css", "scss", "less",
         "mj", "mjs", "cjs", "jsx", "js", "tsx", "ts", "yaml", "yml", "toml", "xml", "zip",
@@ -174,7 +181,15 @@ enum ChatMessageLink: Equatable, Identifiable {
         let host = String(afterScheme[..<slashIndex]).lowercased()
         guard host.isEmpty || host == "localhost",
               let rawPath = stripLineFragment(String(afterScheme[slashIndex...])),
-              let normalized = normalizedLocalFilePath(rawPath) else { return nil }
+              let normalized = normalizedLocalFilePath(rawPath, allowWindowsLeadingSlash: true) else { return nil }
+        return .workspaceFile(path: normalized)
+    }
+
+    private static func bareLocalFileLink(_ source: String) -> ChatMessageLink? {
+        guard !source.hasPrefix("#"), !source.hasPrefix("//"), !source.contains("?"),
+              source.hasPrefix("/") || source.hasPrefix("~/") || source.prefixMatch(of: /^[A-Za-z]:\//) != nil,
+              let rawPath = stripLineFragment(source),
+              let normalized = normalizedLocalFilePath(rawPath, allowWindowsLeadingSlash: false) else { return nil }
         return .workspaceFile(path: normalized)
     }
 
@@ -185,10 +200,12 @@ enum ChatMessageLink: Equatable, Identifiable {
         return String(pathAndFragment[..<hashIndex])
     }
 
-    private static func normalizedLocalFilePath(_ rawPath: String) -> String? {
+    private static func normalizedLocalFilePath(_ rawPath: String, allowWindowsLeadingSlash: Bool) -> String? {
         guard let decoded = rawPath.removingPercentEncoding, !decoded.isEmpty,
               !decoded.contains("\\"), decoded.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
-        var normalized = decoded.prefixMatch(of: /^\/[A-Za-z]:\//) != nil ? String(decoded.dropFirst()) : decoded
+        var normalized = allowWindowsLeadingSlash && decoded.prefixMatch(of: /^\/[A-Za-z]:\//) != nil
+            ? String(decoded.dropFirst())
+            : decoded
         if let lineSuffix = normalized.firstMatch(of: /:[1-9][0-9]*$/) {
             normalized = String(normalized[..<lineSuffix.range.lowerBound])
         }
@@ -201,6 +218,9 @@ enum ChatMessageLink: Equatable, Identifiable {
     private static func localFileBody(_ normalized: String) -> String? {
         if normalized.prefixMatch(of: /^[A-Za-z]:\//) != nil {
             return String(normalized.dropFirst(3))
+        }
+        if normalized.hasPrefix("~/") {
+            return String(normalized.dropFirst(2))
         }
         return normalized.hasPrefix("/") ? String(normalized.dropFirst()) : nil
     }

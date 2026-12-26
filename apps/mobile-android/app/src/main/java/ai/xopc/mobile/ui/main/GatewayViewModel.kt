@@ -1296,6 +1296,15 @@ class GatewayViewModel internal constructor(application: Application, internal v
   suspend fun refreshCloudBootstrap(): ai.xopc.mobile.gateway.CloudBootstrap? =
     runCatching { withContext(Dispatchers.IO) { session.refreshCloudBootstrap() } }.getOrNull()
 
+  suspend fun redeemCloudInvite(code: String): Result<Unit> = runCatching {
+    withContext(Dispatchers.IO) { session.redeemCloudInvite(code) }
+    loadConversations()
+  }
+
+  suspend fun joinCloudWaitlist(): Result<Unit> = runCatching {
+    withContext(Dispatchers.IO) { session.joinCloudWaitlist() }
+  }
+
   suspend fun deleteCloudAccount(gatewayId: String): Result<Unit> = runCatching {
     val wasActive = mutableState.value.profile?.gatewayId == gatewayId
     if (wasActive) quiesceGateway()

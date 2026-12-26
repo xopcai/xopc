@@ -356,6 +356,34 @@ extension ChatRenderingTests {
         #expect(ChatMessageLink.resolve("file:///Users/me/a.html/") == nil)
     }
 
+    @Test func bareAbsoluteLocalPathsResolveToWorkspaceFilesAndKeepAppRoutePrecedence() {
+        let imagePath = "/Users/micjoyce/.gemini/antigravity-cli/brain/conv-1/kitten_3_meadow_butterfly.jpg"
+        #expect(ChatMessageLink.resolve(imagePath) == .workspaceFile(path: imagePath))
+        #expect(ChatMessageLink.resolve("/Users/me/My Report.png") == .workspaceFile(path: "/Users/me/My Report.png"))
+        #expect(ChatMessageLink.resolve("</Users/me/My Report.png>") == .workspaceFile(path: "/Users/me/My Report.png"))
+        #expect(ChatMessageLink.resolve("/Users/me/My%20Report.png") == .workspaceFile(path: "/Users/me/My Report.png"))
+        #expect(ChatMessageLink.resolve("C:/Users/me/My Report.webp") == .workspaceFile(path: "C:/Users/me/My Report.webp"))
+        #expect(ChatMessageLink.resolve("~/Pictures/cat.avif") == .workspaceFile(path: "~/Pictures/cat.avif"))
+        #expect(ChatMessageLink.resolve("/Users/me/app.ts#L42") == .workspaceFile(path: "/Users/me/app.ts"))
+        #expect(ChatMessageLink.resolve("/Users/me/app.ts:42") == .workspaceFile(path: "/Users/me/app.ts"))
+        #expect(ChatMessageLink.resolve("/notes/report.md") == .route(page: "notes", itemID: "report.md"))
+
+        #expect(ChatMessageLink.resolve("/etc/passwd") == nil)
+        #expect(ChatMessageLink.resolve("/private") == nil)
+        #expect(ChatMessageLink.resolve("/Users/me/../secret.jpg") == nil)
+        #expect(ChatMessageLink.resolve("/Users/me/./a.jpg") == nil)
+        #expect(ChatMessageLink.resolve("/Users/me//a.jpg") == nil)
+        #expect(ChatMessageLink.resolve("/api/files/a.jpg") == nil)
+        #expect(ChatMessageLink.resolve("/xopc/workspace/a.jpg") == nil)
+        #expect(ChatMessageLink.resolve("/Users/me/a.jpg?token=1") == nil)
+        #expect(ChatMessageLink.resolve("/Users/me/a.jpg#section") == nil)
+        #expect(ChatMessageLink.resolve("/Users/me/%ZZ.jpg") == nil)
+        #expect(ChatMessageLink.resolve("/Users/me/a.jpg/") == nil)
+        #expect(ChatMessageLink.resolve("#/Users/me/a.jpg") == nil)
+        #expect(ChatMessageLink.resolve("//evil.test/a.jpg") == nil)
+        #expect(ChatMessageLink.resolve("~/../secret.jpg") == nil)
+    }
+
     @MainActor @Test func conversationSurfaceStreamsImmediatelyAndHidesSilentReplyPrefix() {
         let state = AssistantState()
         state.apply(.init(name: "run_start", sequence: 1, messageId: nil, delta: nil, offset: nil,

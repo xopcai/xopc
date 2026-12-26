@@ -302,6 +302,10 @@ const electronApi = {
       ipcRenderer.invoke('gateway:cloud-send-otp', input),
     cloudVerifyOtp: (input: { email: string; otp: string; baseUrl?: string }) =>
       ipcRenderer.invoke('gateway:cloud-verify-otp', input),
+    cloudRedeemInvite: (input: { code: string }) =>
+      ipcRenderer.invoke('gateway:cloud-redeem-invite', input),
+    cloudJoinWaitlist: (input?: { note?: string }) =>
+      ipcRenderer.invoke('gateway:cloud-join-waitlist', input),
     cloudSignOut: () => ipcRenderer.invoke('gateway:cloud-sign-out'),
     cloudBootstrap: () => ipcRenderer.invoke('gateway:cloud-bootstrap'),
     discoverCloud: (input?: { platformUrl?: string }) =>

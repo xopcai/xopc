@@ -23,9 +23,19 @@ export interface CloudMobileTokenBundle {
   user?: CloudUserInfo;
 }
 
+export interface CloudBootstrapAccess {
+  allowed: boolean;
+  mode: 'invite_only' | 'open';
+  status: 'active' | 'invite_required' | 'revoked';
+  source?: string;
+  waitlistStatus?: 'none' | 'pending' | 'approved' | 'rejected';
+  reason?: string;
+}
+
 export interface CloudBootstrapSummary {
   ok: boolean;
   user: CloudUserInfo;
+  access?: CloudBootstrapAccess;
   credits: {
     availableCreditMicro: string;
     reservedCreditMicro: string;
@@ -231,4 +241,73 @@ export async function prewarmCloudCell(input: {
     },
     signal: AbortSignal.timeout(10_000),
   }).catch(() => {});
+}
+
+export async function redeemCloudInviteCode(input: {
+  accessToken: string;
+  code: string;
+  baseUrl?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<{ ok: true } | { ok: false; code?: string; error: string }> {
+  const cleaned = input.code.trim();
+  if (!cleaned) {
+    return { ok: false, code: 'invalid_invite_code', error: 'Enter an invite code' };
+  }
+  const origin = resolveBaseUrl(input.baseUrl);
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const res = await fetchImpl(`${origin}/api/cloud/access/redeem`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json',
+      authorization: `Bearer ${input.accessToken}`,
+      [ELECTRON_CLIENT_KIND_HEADER]: ELECTRON_CLIENT_KIND,
+    },
+    body: JSON.stringify({ code: cleaned }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const body = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    error?: { code?: string; message?: string };
+  } | null;
+  if (!res.ok || !body?.ok) {
+    return {
+      ok: false,
+      code: body?.error?.code,
+      error: body?.error?.message || `Failed to redeem invite code (HTTP ${res.status})`,
+    };
+  }
+  return { ok: true };
+}
+
+export async function submitCloudWaitlist(input: {
+  accessToken: string;
+  note?: string;
+  baseUrl?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const origin = resolveBaseUrl(input.baseUrl);
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const res = await fetchImpl(`${origin}/api/cloud/access/waitlist`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json',
+      authorization: `Bearer ${input.accessToken}`,
+      [ELECTRON_CLIENT_KIND_HEADER]: ELECTRON_CLIENT_KIND,
+    },
+    body: JSON.stringify({ ...(input.note?.trim() ? { note: input.note.trim() } : {}) }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const body = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    error?: { message?: string };
+  } | null;
+  if (!res.ok || !body?.ok) {
+    return {
+      ok: false,
+      error: body?.error?.message || `Failed to join waitlist (HTTP ${res.status})`,
+    };
+  }
+  return { ok: true };
 }

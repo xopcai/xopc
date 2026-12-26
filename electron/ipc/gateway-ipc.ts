@@ -41,8 +41,10 @@ import {
   fetchCloudBootstrap,
   logoutCloudSession,
   prewarmCloudCell,
+  redeemCloudInviteCode,
   refreshCloudSession,
   sendCloudEmailOtp,
+  submitCloudWaitlist,
   verifyCloudEmailOtp,
 } from '../gateway/cloud-auth.js';
 import { discoverCloudCompanionTarget } from '../gateway/cloud-companion-discovery.js';
@@ -668,6 +670,19 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
           email: tokens.user?.email ?? value.email.trim().toLowerCase(),
           ...(tokens.user?.name ? { displayName: tokens.user.name } : {}),
         });
+        const bootstrap = await fetchCloudBootstrap({
+          accessToken: tokens.accessToken,
+          baseUrl: tokens.baseUrl || DEFAULT_CLOUD_APP_URL,
+        }).catch(() => null);
+        if (bootstrap?.access && !bootstrap.access.allowed) {
+          return {
+            ok: true as const,
+            email: tokens.user?.email ?? value.email.trim().toLowerCase(),
+            origin: tokens.baseUrl || DEFAULT_CLOUD_APP_URL,
+            inviteRequired: true as const,
+            access: bootstrap.access,
+          };
+        }
         await selectDesktopGateway(next);
         scheduleMainWindowReload();
         return {
@@ -710,6 +725,72 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
         return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
       } finally {
         gatewaySwitching = false;
+      }
+    });
+
+    ipcMain.handle('gateway:cloud-redeem-invite', async (event, input: unknown) => {
+      deps.assertMainRenderer(event);
+      if (gatewaySwitching) {
+        return { ok: false as const, error: 'Gateway switch already in progress' };
+      }
+      gatewaySwitching = true;
+      try {
+        const value = (input && typeof input === 'object' ? input : {}) as { code?: unknown };
+        if (typeof value.code !== 'string' || !value.code.trim()) {
+          return { ok: false as const, code: 'invalid_invite_code', error: 'Invite code is required' };
+        }
+        const current = desktopGatewayData ?? (await desktopSettings.read());
+        if (!current.cloud) {
+          return { ok: false as const, error: 'Not signed in to XOPC Cloud' };
+        }
+        let creds = await desktopSettings.cloud(current);
+        let result = await redeemCloudInviteCode({
+          accessToken: creds.accessToken,
+          code: value.code,
+          baseUrl: creds.origin,
+        });
+        if (!result.ok && result.code === 'unauthorized') {
+          const refreshed = await refreshActiveCloudToken();
+          if (refreshed) {
+            creds = await desktopSettings.cloud(desktopGatewayData ?? (await desktopSettings.read()));
+            result = await redeemCloudInviteCode({
+              accessToken: refreshed,
+              code: value.code,
+              baseUrl: creds.origin,
+            });
+          }
+        }
+        if (!result.ok) {
+          return result;
+        }
+        const latest = await desktopSettings.read();
+        await selectDesktopGateway(latest);
+        scheduleMainWindowReload();
+        return { ok: true as const };
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
+      } finally {
+        gatewaySwitching = false;
+      }
+    });
+
+    ipcMain.handle('gateway:cloud-join-waitlist', async (event, input: unknown) => {
+      deps.assertMainRenderer(event);
+      try {
+        const value = (input && typeof input === 'object' ? input : {}) as { note?: unknown };
+        const note = typeof value.note === 'string' ? value.note : undefined;
+        const current = desktopGatewayData ?? (await desktopSettings.read());
+        if (!current.cloud) {
+          return { ok: false as const, error: 'Not signed in to XOPC Cloud' };
+        }
+        const creds = await desktopSettings.cloud(current);
+        return await submitCloudWaitlist({
+          accessToken: creds.accessToken,
+          note,
+          baseUrl: creds.origin,
+        });
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
       }
     });
 

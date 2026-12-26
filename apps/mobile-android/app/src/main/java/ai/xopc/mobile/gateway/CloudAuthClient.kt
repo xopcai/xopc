@@ -32,12 +32,20 @@ data class CloudBootstrap(
   val creditsBalance: Long? = null,
   val cellState: String? = null,
   val cellReady: Boolean = false,
+  val accessAllowed: Boolean = true,
+  val accessStatus: String? = null,
+  val waitlistStatus: String? = null,
+  val accessReason: String? = null,
 )
 
 data class CloudRuntimeSnapshot(
   val isWaking: Boolean = false,
   val wakeStartedAtMs: Long? = null,
   val insufficientCredits: Boolean = false,
+  val inviteRequired: Boolean = false,
+  val accessRevoked: Boolean = false,
+  val waitlistStatus: String = "none",
+  val accessReason: String? = null,
   val lastError: String? = null,
   val bootstrap: CloudBootstrap? = null,
 )
@@ -74,10 +82,33 @@ object CloudRuntimeStatus {
     }
   }
 
+  fun markInviteRequired(revoked: Boolean = false, reason: String? = null) {
+    mutableState.update { current ->
+      current.copy(
+        isWaking = false,
+        wakeStartedAtMs = null,
+        inviteRequired = true,
+        accessRevoked = revoked,
+        accessReason = reason ?: current.accessReason,
+      )
+    }
+  }
+
+  fun clearInviteRequired() {
+    mutableState.update { current ->
+      if (!current.inviteRequired && !current.accessRevoked) current
+      else current.copy(inviteRequired = false, accessRevoked = false, accessReason = null)
+    }
+  }
+
   fun updateBootstrap(bootstrap: CloudBootstrap) {
     mutableState.update { current ->
       current.copy(
         bootstrap = bootstrap,
+        inviteRequired = !bootstrap.accessAllowed,
+        accessRevoked = bootstrap.accessStatus == "revoked",
+        waitlistStatus = bootstrap.waitlistStatus ?: current.waitlistStatus,
+        accessReason = bootstrap.accessReason,
         insufficientCredits = if ((bootstrap.creditsBalance ?: 1L) > 0L) false else current.insufficientCredits,
       )
     }
@@ -127,6 +158,14 @@ internal fun isInsufficientCreditsResponse(status: Int, code: String?, body: Str
   val normalizedCode = code?.lowercase().orEmpty()
   if (normalizedCode.isEmpty() || normalizedCode == "insufficient_credits") return true
   return body?.lowercase()?.contains("insufficient_credits") == true
+}
+
+internal fun isCloudInviteRequiredResponse(status: Int, code: String?, body: String?): Boolean {
+  if (status != 403) return false
+  val normalizedCode = code?.lowercase().orEmpty()
+  if (normalizedCode == "invite_required" || normalizedCode == "access_revoked") return true
+  val lower = body?.lowercase().orEmpty()
+  return lower.contains("invite_required") || lower.contains("access_revoked")
 }
 
 class CloudAuthClient(
@@ -232,7 +271,10 @@ class CloudAuthClient(
     }
     val cellState = cell?.optString("state")?.takeIf(String::isNotBlank)
       ?: cell?.optString("status")?.takeIf(String::isNotBlank)
-    val cellReady = cell?.optBoolean("ready", false) == true || cellState == "running"
+      ?: cell?.optString("lifecycle")?.takeIf(String::isNotBlank)
+    val cellReady = cell?.optBoolean("ready", false) == true || cellState == "running" || cellState == "online"
+    val access = json.optJSONObject("access")
+    val accessAllowed = if (access != null && access.has("allowed")) access.optBoolean("allowed", true) else true
     return CloudBootstrap(
       userId = user?.optString("id")?.takeIf(String::isNotBlank),
       email = user?.optString("email")?.takeIf(String::isNotBlank),
@@ -240,7 +282,45 @@ class CloudAuthClient(
       creditsBalance = balance,
       cellState = cellState,
       cellReady = cellReady,
+      accessAllowed = accessAllowed,
+      accessStatus = access?.optString("status")?.takeIf(String::isNotBlank),
+      waitlistStatus = access?.optString("waitlistStatus")?.takeIf(String::isNotBlank),
+      accessReason = access?.optString("reason")?.takeIf(String::isNotBlank),
     )
+  }
+
+  fun redeemInviteCode(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String, code: String) {
+    val cleaned = code.trim()
+    require(cleaned.isNotEmpty()) { "INVALID_INVITE_CODE" }
+    val body = JSONObject().put("code", cleaned).toString()
+    val res = transport.execute(
+      PairingProtocol.secureOrigin(origin),
+      "/api/cloud/access/redeem",
+      "POST",
+      body,
+      mapOf(
+        "Authorization" to "Bearer $accessToken",
+        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
+      ),
+    )
+    if (res.status !in 200..299) throw parseCloudError(res)
+  }
+
+  fun joinWaitlist(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String, note: String? = null) {
+    val body = JSONObject().apply {
+      note?.trim()?.takeIf(String::isNotEmpty)?.let { put("note", it.take(500)) }
+    }.toString()
+    val res = transport.execute(
+      PairingProtocol.secureOrigin(origin),
+      "/api/cloud/access/waitlist",
+      "POST",
+      body,
+      mapOf(
+        "Authorization" to "Bearer $accessToken",
+        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
+      ),
+    )
+    if (res.status !in 200..299) throw parseCloudError(res)
   }
 
   fun prewarm(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String) {

@@ -4,6 +4,7 @@ import {
   cloudProfileGatewayId,
   cloudRuntimeStatus,
   DEFAULT_CLOUD_ORIGIN,
+  isCloudInviteRequiredError,
   isCloudProfile,
   isCloudWakingError,
   isInsufficientCreditsError,
@@ -350,6 +351,10 @@ export class XopcGatewaySession {
             cloudRuntimeStatus.markInsufficientCredits();
             throw error;
           }
+          if (isCloudInviteRequiredError(error.status, error.body)) {
+            cloudRuntimeStatus.markInviteRequired(error.body.toLowerCase().includes('access_revoked'));
+            throw error;
+          }
           if (isCloudWakingError(error.status, error.body) && attempt < this.cloudWakeDelaysMs.length) {
             cloudRuntimeStatus.markWaking();
             const delayMs = this.cloudWakeDelaysMs[attempt++];
@@ -434,6 +439,28 @@ export class XopcGatewaySession {
       cloudRuntimeStatus.updateBootstrap(boot);
       return boot;
     }
+  }
+
+  async redeemCloudInvite(code: string): Promise<XopcCloudBootstrap | null> {
+    const current = this.profile;
+    if (!current || !isCloudProfile(current)) throw new Error('NOT_CLOUD_PROFILE');
+    const origin = this.cloudOriginFor(current);
+    const bearer = await this.accessToken();
+    await this.cloudAuth.redeemInviteCode(bearer, code, origin);
+    cloudRuntimeStatus.clearInviteRequired();
+    const boot = await this.refreshCloudBootstrap();
+    if (boot?.accessAllowed !== false) {
+      await this.cloudAuth.prewarm(await this.accessToken(), origin);
+    }
+    return boot;
+  }
+
+  async joinCloudWaitlist(note: string = ''): Promise<XopcCloudBootstrap | null> {
+    const current = this.profile;
+    if (!current || !isCloudProfile(current)) throw new Error('NOT_CLOUD_PROFILE');
+    const origin = this.cloudOriginFor(current);
+    await this.cloudAuth.joinWaitlist(await this.accessToken(), note, origin);
+    return this.refreshCloudBootstrap();
   }
 
   async deleteCloudAccount(gatewayId: string): Promise<void> {

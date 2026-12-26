@@ -78,21 +78,42 @@ export function CloudWakingBanner() {
   }
 
   if (cloudWaking) {
+    const isFirstBoot = Boolean(
+      cloudBootstrap && cloudBootstrap.cell.activeGeneration === 0 && !cloudBootstrap.cell.hibernatedAt,
+    );
+    const stageCopy = isFirstBoot
+      ? elapsedSeconds < 4
+        ? (zh ? '正在为你初始化专属云端工作空间…' : 'Initializing your personal cloud workspace…')
+        : elapsedSeconds < 10
+          ? (zh ? '正在挂载专属数据卷与长期记忆…' : 'Mounting persistent storage & memory…')
+          : (zh ? '正在启动 AI 助手并就绪联网搜索、生图与语音能力…' : 'Starting AI runtime with search, image & voice…')
+      : (zh ? '正在快速唤醒云端工作空间，通常只需几秒…' : 'Resuming your cloud workspace…');
+    const progressPct = isFirstBoot
+      ? Math.min(92, Math.max(12, Math.round((elapsedSeconds / 22) * 100)))
+      : Math.min(90, Math.max(25, Math.round((elapsedSeconds / 6) * 100)));
+
     return (
       <div
         role="status"
         aria-live="polite"
-        className="flex items-center justify-center gap-2 border-b border-edge-subtle bg-surface-subtle px-4 py-2 text-xs font-medium text-fg-secondary"
+        className="relative overflow-hidden border-b border-edge-subtle bg-surface-subtle px-4 py-2 text-xs font-medium text-fg-secondary"
       >
-        <Loader2 className="size-3.5 animate-spin text-accent" aria-hidden />
-        <span>
-          {zh
-            ? '正在唤醒你的云端工作空间，通常只需几秒…'
-            : 'Waking your cloud workspace…'}
-        </span>
-        {elapsedSeconds >= 2 ? (
-          <span className="tabular-nums text-fg-muted">{elapsedSeconds}s</span>
-        ) : null}
+        <div className="flex items-center justify-center gap-2">
+          <Loader2 className="size-3.5 shrink-0 animate-spin text-accent" aria-hidden />
+          <span>{stageCopy}</span>
+          {elapsedSeconds >= 2 ? (
+            <span className="tabular-nums text-fg-muted">{elapsedSeconds}s</span>
+          ) : null}
+        </div>
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 bottom-0 h-0.5 bg-edge-subtle/40"
+        >
+          <div
+            className="h-full bg-accent transition-[width] duration-700 ease-out"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
       </div>
     );
   }

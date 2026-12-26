@@ -67,6 +67,26 @@ describe('message link routing', () => {
       { kind: 'link', text: '报告', href: 'file:///Users/me/My Report.html' },
     ]);
   });
+  it('resolves bare absolute local file paths and keeps app routes taking precedence', () => {
+    const imagePath = '/Users/micjoyce/.gemini/antigravity-cli/brain/conv-1/kitten_3_meadow_butterfly.jpg';
+    expect(internalMessageLink(imagePath)).toEqual({
+      kind: 'file',
+      page: '',
+      itemId: '',
+      path: imagePath,
+    });
+    expect(internalMessageLink('/Users/me/My Report.png')).toMatchObject({ kind: 'file', path: '/Users/me/My Report.png' });
+    expect(internalMessageLink('</Users/me/My Report.png>')).toMatchObject({ kind: 'file', path: '/Users/me/My Report.png' });
+    expect(internalMessageLink('/Users/me/My%20Report.png')).toMatchObject({ kind: 'file', path: '/Users/me/My Report.png' });
+    expect(internalMessageLink('C:/Users/me/My Report.webp')).toMatchObject({ kind: 'file', path: 'C:/Users/me/My Report.webp' });
+    expect(internalMessageLink('~/Pictures/cat.avif')).toMatchObject({ kind: 'file', path: '~/Pictures/cat.avif' });
+    expect(internalMessageLink('/Users/me/app.ts#L42')).toMatchObject({ kind: 'file', path: '/Users/me/app.ts' });
+    expect(internalMessageLink('/Users/me/app.ts:42')).toMatchObject({ kind: 'file', path: '/Users/me/app.ts' });
+    expect(internalMessageLink('/notes/report.md')).toMatchObject({ kind: 'route', page: 'notes', itemId: 'report.md' });
+    expect(markdownSpans(`![花丛扑蝶的三花小猫](${imagePath})`)).toMatchObject([
+      { kind: 'image', text: '花丛扑蝶的三花小猫', href: imagePath },
+    ]);
+  });
   it.each(['xopc://open?kind=note', 'xopc://open?kind=constructor&id=x', 'xopc://open?kind=note&id=../../secret',
     'xopc://open?kind=settings&id=unknown', 'xopc://settings/unknown', 'xopc://user@settings/language',
     'xopc://workspace/file?path=../secret', 'xopc://workspace/file?path=/etc/passwd', 'xopc://workspace/file?path=docs/./a.md',
@@ -76,7 +96,10 @@ describe('message link routing', () => {
     'file:///Users/me//a.html', 'file:///api/files/a.html', 'file:///xopc/workspace/a.html',
     'file://evil.test/Users/me/a.html', 'file://user@localhost/Users/me/a.html', 'file://localhost:8080/Users/me/a.html',
     'file:///Users/me/a.html?token=1', 'file:///Users/me/a.html#section', 'file:///Users/me/%ZZ.html',
-    'file:///Users/me/a.html/'])('rejects %s', href => {
+    'file:///Users/me/a.html/', '/etc/passwd', '/private', '/Users/me/../secret.jpg', '/Users/me/./a.jpg',
+    '/Users/me//a.jpg', '/api/files/a.jpg', '/xopc/workspace/a.jpg', '/Users/me/a.jpg?token=1',
+    '/Users/me/a.jpg#section', '/Users/me/%ZZ.jpg', '/Users/me/a.jpg/', '#/Users/me/a.jpg',
+    '//evil.test/a.jpg', '~/../secret.jpg'])('rejects %s', href => {
     expect(internalMessageLink(href)).toBeUndefined();
     expect(markdownSpans(`[invalid](${href})`).some(span => span.href)).toBe(false);
   });

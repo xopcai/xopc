@@ -110,15 +110,45 @@ extension AppState {
     func warmCloudSession(configuration: GatewayConfiguration) async {
         guard configuration.isCloud, configuration.isUsableForNetwork else { return }
         let client = CloudAuthClient(baseURL: configuration.baseURL)
-        async let bootstrapTask: CloudBootstrapPayload? = try? await client.bootstrap(accessToken: configuration.token)
-        async let prewarmTask: Void = {
-            try? await client.prewarm(accessToken: configuration.token, wait: false)
-        }()
-        let bootstrap = await bootstrapTask
-        _ = await prewarmTask
+        let bootstrap = try? await client.bootstrap(accessToken: configuration.token)
         if let bootstrap {
             CloudRuntimeStatus.shared.updateBootstrap(bootstrap)
+            if bootstrap.access?.allowed == false {
+                return
+            }
         }
+        try? await client.prewarm(accessToken: configuration.token, wait: false)
+    }
+
+    func redeemCloudInvite(code: String) async throws {
+        guard let profile = cloudProfile else {
+            throw CloudAuthError.unauthorized(nil)
+        }
+        let configuration = try await refreshCloudProfile(id: profile.id, force: false)
+        let client = CloudAuthClient(baseURL: configuration.baseURL)
+        do {
+            try await client.redeemInviteCode(accessToken: configuration.token, code: code)
+        } catch CloudAuthError.unauthorized {
+            let refreshed = try await refreshCloudProfile(id: profile.id, force: true)
+            try await client.redeemInviteCode(accessToken: refreshed.token, code: code)
+        }
+        CloudRuntimeStatus.shared.clearInviteRequired()
+        await warmCloudSession(configuration: configuration)
+    }
+
+    func joinCloudWaitlist(note: String? = nil) async throws {
+        guard let profile = cloudProfile else {
+            throw CloudAuthError.unauthorized(nil)
+        }
+        let configuration = try await refreshCloudProfile(id: profile.id, force: false)
+        let client = CloudAuthClient(baseURL: configuration.baseURL)
+        do {
+            try await client.joinWaitlist(accessToken: configuration.token, note: note)
+        } catch CloudAuthError.unauthorized {
+            let refreshed = try await refreshCloudProfile(id: profile.id, force: true)
+            try await client.joinWaitlist(accessToken: refreshed.token, note: note)
+        }
+        _ = await refreshCloudBootstrap()
     }
 
     @discardableResult

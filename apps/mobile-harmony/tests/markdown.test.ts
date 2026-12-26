@@ -7,8 +7,10 @@ describe('native Markdown subset', () => {
     const source = '[查看高清图片](xopc://workspace/file?path=cat.jpg)\n\n![Cat](xopc://workspace/file?path=cat.jpg)\n\n[下载图片](xopc://workspace/file?path=cat.jpg)';
     expect(markdownReadingBlocks(markdownBlocks(source)).map(block => block.kind)).toEqual(['image', 'paragraph']);
     expect(markdownBlocks('![Cat](/xopc/workspace/file?path=cat.jpg)')[0].kind).toBe('image');
+    expect(markdownBlocks('![Cat](/Users/me/kitten.jpg)')[0]).toMatchObject({ kind: 'image', text: 'Cat', href: '/Users/me/kitten.jpg' });
     expect(markdownReadingBlocks(markdownBlocks(source.replace('[查看高清图片](xopc://workspace/file', '[查看高清图片](/xopc/workspace/file')))).toHaveLength(2);
     expect(markdownBlocks('![Cat](xopc://workspace/file?path=../cat.jpg)')[0].kind).not.toBe('image');
+    expect(markdownBlocks('![Cat](/Users/me/../cat.jpg)')[0].kind).not.toBe('image');
     expect(markdownReadingBlocks(markdownBlocks(source.replace('path=cat.jpg)', 'path=other.jpg)')))).toHaveLength(3);
   });
   it('renders headings, lists, quotes, fences, and rules without HTML', () => {

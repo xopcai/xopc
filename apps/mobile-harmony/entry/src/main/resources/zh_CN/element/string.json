@@ -1373,6 +1373,14 @@
     {"name":"cloud_waking_hint","value":"你的专属云端空间正在恢复运行，通常几秒内就绪。"},
     {"name":"cloud_credits_exhausted_title","value":"云端积分不足"},
     {"name":"cloud_credits_exhausted_hint","value":"请前往网页控制台充值积分后继续使用云端模型。"},
-    {"name":"cloud_open_console","value":"前往控制台"}
+    {"name":"cloud_open_console","value":"前往控制台"},
+    {"name":"cloud_invite_required_title","value":"XOPC Cloud 邀请制内测"},
+    {"name":"cloud_invite_required_hint","value":"请输入内测邀请码立即激活云端工作空间，或申请加入候补队列。"},
+    {"name":"cloud_invite_redeem","value":"激活"},
+    {"name":"cloud_waitlist_join","value":"申请加入内测"},
+    {"name":"cloud_waitlist_pending","value":"已加入内测候补，等待审核"},
+    {"name":"cloud_waitlist_check","value":"刷新状态"},
+    {"name":"cloud_access_revoked_title","value":"云端访问已暂停"},
+    {"name":"cloud_access_revoked_hint","value":"当前账号的云端工作空间访问已被管理员暂停。"}
   ]
 }

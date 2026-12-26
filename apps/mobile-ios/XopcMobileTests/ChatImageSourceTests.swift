@@ -14,8 +14,11 @@ struct ChatImageSourceTests {
         let source = ChatImageSource.resolve(ChatImageSource.workspaceURL("照片/橘猫 & 高清.jpg"), conversationID: "chat-1")
         #expect(source == .workspace(path: "照片/橘猫 & 高清.jpg", conversationID: "chat-1"))
         #expect(ChatImageSource.resolve("/xopc/workspace/file?path=cat.jpg", conversationID: "chat-1") == .workspace(path: "cat.jpg", conversationID: "chat-1"))
+        #expect(ChatImageSource.resolve("/Users/me/kitten.jpg", conversationID: "chat-1") == .workspace(path: "/Users/me/kitten.jpg", conversationID: "chat-1"))
+        #expect(ChatImageSource.resolve("/Users/me/kitten.jpg", conversationID: nil) == nil)
         #expect(ChatImageSource.resolve("xopc://workspace/file?path=cat.jpg", conversationID: nil) == nil)
         #expect(ChatImageSource.resolve("xopc://workspace/file?path=../cat.jpg", conversationID: "chat-1") == nil)
+        #expect(ChatImageSource.resolve("/Users/me/../kitten.jpg", conversationID: "chat-1") == nil)
     }
 
     @Test func readingImagesCollapseOnlyTheMatchingGenericLink() {

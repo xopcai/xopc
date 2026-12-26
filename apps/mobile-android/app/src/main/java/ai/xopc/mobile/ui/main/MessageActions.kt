@@ -62,7 +62,7 @@ private val localFileLineSuffix = Regex(":[1-9]\\d*$")
 private val localFileWindowsPrefix = Regex("^/[A-Za-z]:/")
 private val localFileWindowsDrive = Regex("^[A-Za-z]:/")
 private val localFileKnownExt = Regex(
-  "\\.(?:png|jpe?g|gif|webp|bmp|svg|heic|heif|pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|markdown|json|jsonc|json5|html?|css|scss|less|mjs?|cjs|jsx|js|tsx|ts|yaml|yml|toml|xml|zip|mp3|wav|ogg|opus|m4a|aac|flac|mp4|mov|webm|mkv|log|py|go|rs|java|kt|swift|ets|sh|sql)$",
+  "\\.(?:png|jpe?g|gif|webp|bmp|ico|avif|svg|heic|heif|pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|markdown|json|jsonc|json5|html?|css|scss|less|mjs?|cjs|jsx|js|tsx|ts|yaml|yml|toml|xml|zip|mp3|wav|ogg|opus|m4a|aac|flac|mp4|mov|webm|mkv|log|py|go|rs|java|kt|swift|ets|sh|sql)$",
   RegexOption.IGNORE_CASE,
 )
 
@@ -96,6 +96,7 @@ internal fun isValidLocalFilePath(path: String): Boolean {
   if (path.startsWith("/api/") || path.startsWith("/xopc/") || path.endsWith("/")) return false
   val body = when {
     localFileWindowsDrive.containsMatchIn(path) -> path.substring(3)
+    path.startsWith("~/") -> path.substring(2)
     path.startsWith("/") -> path.substring(1)
     else -> return false
   }
@@ -114,6 +115,23 @@ private fun localFileMessageTarget(value: String): ConversationTarget? {
   val decoded = decodePercentPath(match.groupValues[2]) ?: return null
   val normalized = (if (localFileWindowsPrefix.containsMatchIn(decoded)) decoded.substring(1) else decoded)
     .replace(localFileLineSuffix, "")
+  if (!isValidLocalFilePath(normalized)) return null
+  return ConversationTarget("workspace_file", normalized, normalized.substringAfterLast('/'), capabilities = listOf("open"))
+}
+
+private fun bareLocalFileMessageTarget(value: String): ConversationTarget? {
+  if (value.startsWith("#") || value.startsWith("//") || '?' in value) return null
+  if (!value.startsWith("/") && !value.startsWith("~/") && !localFileWindowsDrive.containsMatchIn(value)) return null
+  val hashIndex = value.indexOf('#')
+  val rawPath = if (hashIndex >= 0) {
+    val fragment = value.substring(hashIndex + 1)
+    if (!localFileLineFragment.matches(fragment)) return null
+    value.substring(0, hashIndex)
+  } else {
+    value
+  }
+  val decoded = decodePercentPath(rawPath) ?: return null
+  val normalized = decoded.replace(localFileLineSuffix, "")
   if (!isValidLocalFilePath(normalized)) return null
   return ConversationTarget("workspace_file", normalized, normalized.substringAfterLast('/'), capabilities = listOf("open"))
 }
@@ -143,11 +161,15 @@ private fun messageTarget(kind: String, id: String): ConversationTarget? {
 }
 
 /** Accept only bounded in-product routes emitted by the Gateway contract. */
-internal fun messageLinkTarget(raw: String): ConversationTarget? = runCatching {
+internal fun messageLinkTarget(raw: String): ConversationTarget? {
   var value = raw.trim().replace("&amp;", "&")
   if (value.startsWith("<") && value.endsWith(">")) value = value.substring(1, value.length - 1).trim()
-  if (value.any { it.isISOControl() } || '\\' in value || value.length > 4_096) return null
+  if (value.isEmpty() || value.any { it.isISOControl() } || '\\' in value || value.length > 4_096) return null
   if (value.startsWith("file://", ignoreCase = true)) return localFileMessageTarget(value)
+  return uriMessageLinkTarget(value) ?: bareLocalFileMessageTarget(value)
+}
+
+private fun uriMessageLinkTarget(value: String): ConversationTarget? = runCatching {
   val uri = URI(value.removePrefix("#"))
   if (uri.userInfo != null || uri.port != -1) return null
   val path = uri.path.orEmpty()

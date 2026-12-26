@@ -1373,6 +1373,14 @@
     {"name":"cloud_waking_hint","value":"Your personal cloud instance is resuming. Usually ready in a few seconds."},
     {"name":"cloud_credits_exhausted_title","value":"Credits balance depleted"},
     {"name":"cloud_credits_exhausted_hint","value":"Top up credits in the web console to keep using cloud models."},
-    {"name":"cloud_open_console","value":"Open Console"}
+    {"name":"cloud_open_console","value":"Open Console"},
+    {"name":"cloud_invite_required_title","value":"XOPC Cloud Early Access"},
+    {"name":"cloud_invite_required_hint","value":"Enter an invite code to unlock your cloud workspace, or join the waitlist."},
+    {"name":"cloud_invite_redeem","value":"Redeem"},
+    {"name":"cloud_waitlist_join","value":"Join waitlist"},
+    {"name":"cloud_waitlist_pending","value":"Waitlist request pending approval"},
+    {"name":"cloud_waitlist_check","value":"Check status"},
+    {"name":"cloud_access_revoked_title","value":"Cloud access suspended"},
+    {"name":"cloud_access_revoked_hint","value":"Your cloud workspace access has been suspended by an administrator."}
   ]
 }
