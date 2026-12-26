@@ -115,7 +115,7 @@ export function ComposioConnectorPanel({
   onChanged?: () => Promise<void>;
 }) {
   const toolkit = toolkitFrom(instance);
-  const zh = useLocaleStore(state => state.language) === 'zh';
+  const zh = useLocaleStore(state => state.language).startsWith('zh');
   const [connections, setConnections] = useState<ComposioConnection[]>([]);
   const [tools, setTools] = useState<ComposioTool[]>([]);
   const [events, setEvents] = useState<ComposioTriggerEvent[]>([]);
@@ -136,6 +136,8 @@ export function ComposioConnectorPanel({
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const loadVersion = useRef(0);
   const diagnosticsVersion = useRef(0);
+  const authAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => { authAbortRef.current?.abort(); }, []);
   const connectionGroups = useMemo(() => groupComposioConnections(connections), [connections]);
   const read = useCallback(<T,>(promise: Promise<T>): Promise<T> => new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => reject(new Error(zh ? '连接服务响应超时，请重试。' : 'The connection service timed out. Please retry.')), 15_000);
@@ -220,14 +222,19 @@ export function ComposioConnectorPanel({
       } else {
         authWindow!.location.href = result.authorizationUrl;
       }
-      const connected = await waitForActiveComposioConnection(toolkit, result.connectionId, 120_000, result.attemptId);
+      authAbortRef.current?.abort();
+      const controller = new AbortController();
+      authAbortRef.current = controller;
+      const connected = await waitForActiveComposioConnection(toolkit, result.connectionId, 120_000, result.attemptId, controller.signal);
       if (accountId && connected.accountId !== accountId) throw new Error('A different account was authorized. The original account and its task bindings were not changed.');
       await Promise.all([onChanged?.(), loadComposio()]);
     } catch (authorizeError) {
-      setError(formatComposioError(authorizeError, t));
+      if (!authAbortRef.current?.signal.aborted) {
+        setError(formatComposioError(authorizeError, t));
+      }
     } finally {
       authWindow?.close();
-      setLoading(false);
+      if (!authAbortRef.current?.signal.aborted) setLoading(false);
     }
   }, [instance.connectorId, loadComposio, onChanged, t, toolkit]);
 

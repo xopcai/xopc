@@ -39,6 +39,51 @@ const receiptFields = z.object({
 });
 const receiptSchema = receiptFields.extend({ previous: receiptFields.optional() });
 const log = createLogger('AgentPlugins');
+
+type CachedPluginInspection = {
+  dirStamp: string;
+  valid: boolean;
+  inspection: PluginInspection;
+};
+const MAX_INSPECTION_CACHE_ENTRIES = 256;
+const pluginInspectionCache = new Map<string, CachedPluginInspection>();
+
+/**
+ * Fast recursive stat-only fingerprint (`relPath:type:size:mtimeMs:ctimeMs`) so
+ * unchanged immutable plugin revisions skip full-tree SHA-256 hashing while any
+ * file edit, addition, deletion, or symlink replacement invalidates immediately.
+ */
+function quickPackageTreeStamp(rootDir: string): string {
+  const parts: string[] = [];
+  const walk = (dir: string, prefix: string) => {
+    const entries = readdirSync(dir).sort();
+    for (const name of entries) {
+      const full = join(dir, name);
+      const stat = lstatSync(full);
+      const rel = prefix ? `${prefix}/${name}` : name;
+      if (stat.isSymbolicLink()) {
+        parts.push(`${rel}:L`);
+      } else if (stat.isDirectory()) {
+        parts.push(`${rel}:D:${stat.mtimeMs}`);
+        walk(full, rel);
+      } else {
+        parts.push(`${rel}:F:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`);
+      }
+    }
+  };
+  walk(rootDir, '');
+  return parts.join('\n');
+}
+
+function cloneInspection(inspection: PluginInspection): PluginInspection {
+  return {
+    ...inspection,
+    skills: [...inspection.skills],
+    servers: { ...inspection.servers },
+    capabilities: [...inspection.capabilities],
+    diagnostics: inspection.diagnostics.map((d) => ({ ...d })),
+  };
+}
 export type PluginReceipt = z.infer<typeof receiptSchema>;
 export interface InstalledAgentPlugin extends PluginInspection {
   id: string; format: 'agent-plugin'; receipt: PluginReceipt;
@@ -84,9 +129,29 @@ export class AgentPluginStore {
     const id = receipt.id;
     const rootDir = this.revisionDir(id, receipt.revision);
     try {
-      validatePackageTree(rootDir);
-      const inspection = inspectAgentPlugin(rootDir, this.dataDir(id), receipt.importManifest);
-      const valid = computeExtensionDirectoryIntegrity(rootDir) === receipt.integrity;
+      const dirStamp = quickPackageTreeStamp(rootDir);
+      const cacheKey = `${rootDir}\0${receipt.revision}\0${receipt.integrity}\0${receipt.importManifest ? JSON.stringify(receipt.importManifest) : ''}`;
+      const cached = pluginInspectionCache.get(cacheKey);
+      let inspection: PluginInspection;
+      let valid: boolean;
+      if (cached && cached.dirStamp === dirStamp) {
+        inspection = cloneInspection(cached.inspection);
+        valid = cached.valid;
+      } else {
+        validatePackageTree(rootDir);
+        const rawInspection = inspectAgentPlugin(rootDir, this.dataDir(id), receipt.importManifest);
+        valid = computeExtensionDirectoryIntegrity(rootDir) === receipt.integrity;
+        if (pluginInspectionCache.size >= MAX_INSPECTION_CACHE_ENTRIES) {
+          const oldestKey = pluginInspectionCache.keys().next().value;
+          if (oldestKey !== undefined) pluginInspectionCache.delete(oldestKey);
+        }
+        pluginInspectionCache.set(cacheKey, {
+          dirStamp,
+          valid,
+          inspection: cloneInspection(rawInspection),
+        });
+        inspection = rawInspection;
+      }
       if (!valid) inspection.diagnostics.push({ component: 'package', message: 'Installed files differ from the reviewed package' });
       const previouslyReviewed = new Set(receipt.capabilities);
       const adapterChanged = receipt.adapterVersion !== undefined && receipt.adapterVersion !== inspection.layout?.adapterVersion;

@@ -122,7 +122,8 @@ import {
 import { MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX } from '../common/markdownLayout';
 import { browserActivityMessageId, chatPresentationRows } from '../common/chatPresentation';
 import { chatTimeSeparatorLabel } from '../common/chatTime';
-import { XOPC_DOCK_FADE_HEIGHT_VP, XopcAnimatedChatSkeleton, XopcBrandLoading, xopcDockGradient } from './MobileComponents';
+import { XOPC_DOCK_FADE_HEIGHT_VP, XopcAnimatedChatSkeleton, XopcBrandLoading, XopcListSkeleton, XopcSheetHeader, xopcDockGradient } from './MobileComponents';
+import { XopcMemoryReceipt, XopcTurnExecutionContextResponse, XopcTurnMemoryReference } from '../model/userUnderstanding';
 import { XopcAssistantRecord, XopcAssistantReadTarget, XopcAssistantUnreadSnapshot } from '../model/assistant';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 import { XopcAssistantChatActivity } from './AssistantChatActivity';
@@ -310,6 +311,17 @@ export struct XopcChatView {
   @Local starterRefreshing: boolean = false;
   @Local starterBusyCardId: string = '';
   private starterLoadGeneration: number = 0;
+  @Local memoryRefsSheetOpen: boolean = false;
+  @Local memoryRefsTurnId: string = '';
+  @Local memoryRefsLoading: boolean = false;
+  @Local memoryRefsError: string = '';
+  @Local memoryRefs: XopcTurnMemoryReference[] = [];
+  @Local memoryRefsHiddenIds: string[] = [];
+  @Local memoryRefsMarkedIds: string[] = [];
+  @Local memoryRefsBusyId: string = '';
+  @Local memoryRefsActionError: string = '';
+  @Local revertedMemoryIds: string[] = [];
+  @Local revertingMemoryId: string = '';
 
   @Computed get proactiveStarterEligible(): boolean {
     return !this.assistantConversation && !this.taskId && !this.embedded && !this.automationSetup
@@ -809,8 +821,224 @@ export struct XopcChatView {
       actions.push({ id: 'save', label: $r('app.string.chat_save_note'), symbol: $r('sys.symbol.bookmark'), enabled: !this.savingNote });
     }
     actions.push({ id: 'detail', label: $r('app.string.chat_message_detail'), symbol: $r('sys.symbol.doc_text'), enabled: true });
+    if (!row.live && row.turnId) {
+      actions.push({ id: 'memory-refs', label: $r('app.string.chat_memory_references'), symbol: $r('sys.symbol.doc_plaintext'), enabled: true });
+    }
     if (extractMarkdownCodeBlocks(answer)) actions.push({ id: 'copy-code', label: $r('app.string.chat_copy_code'), symbol: $r('sys.symbol.doc_plaintext'), enabled: true });
     return actions;
+  }
+
+  private openMemoryReferences(turnId: string): void {
+    this.memoryRefsTurnId = turnId;
+    this.memoryRefs = [];
+    this.memoryRefsHiddenIds = [];
+    this.memoryRefsMarkedIds = [];
+    this.memoryRefsBusyId = '';
+    this.memoryRefsError = '';
+    this.memoryRefsActionError = '';
+    this.memoryRefsSheetOpen = true;
+    void this.loadMemoryReferences(turnId);
+  }
+
+  private async loadMemoryReferences(turnId: string): Promise<void> {
+    if (!turnId) return;
+    this.memoryRefsLoading = true;
+    this.memoryRefsError = '';
+    try {
+      const respText = await gatewaySession.request('/api/turns/' + encodeURIComponent(turnId) + '/execution-context');
+      if (this.memoryRefsTurnId !== turnId) return;
+      const parsed = JSON.parse(respText) as XopcTurnExecutionContextResponse;
+      const items = Array.isArray(parsed.resolvedItems) ? parsed.resolvedItems : [];
+      this.memoryRefs = items.filter((item: XopcTurnMemoryReference): boolean => item.included !== false);
+    } catch (error) {
+      if (this.memoryRefsTurnId === turnId) {
+        this.memoryRefsError = (error as Error).message;
+      }
+    } finally {
+      if (this.memoryRefsTurnId === turnId) {
+        this.memoryRefsLoading = false;
+      }
+    }
+  }
+
+  private async markMemoryReferenceIrrelevant(ref: XopcTurnMemoryReference): Promise<void> {
+    if (!ref.docId || this.memoryRefsBusyId) return;
+    this.memoryRefsBusyId = ref.objectId;
+    this.memoryRefsActionError = '';
+    try {
+      const payload: Record<string, string> = {
+        'docId': ref.docId,
+        'feedback': 'irrelevant',
+      };
+      if (ref.entryKey) payload['entryKey'] = ref.entryKey;
+      if (this.memoryRefsTurnId) payload['turnId'] = this.memoryRefsTurnId;
+      await gatewaySession.request('/api/memory/feedback', 'POST', JSON.stringify(payload));
+      if (!this.memoryRefsMarkedIds.includes(ref.objectId)) {
+        this.memoryRefsMarkedIds = this.memoryRefsMarkedIds.concat([ref.objectId]);
+      }
+    } catch (_error) {
+      this.memoryRefsActionError = 'feedback';
+    } finally {
+      if (this.memoryRefsBusyId === ref.objectId) this.memoryRefsBusyId = '';
+    }
+  }
+
+  private async forgetMemoryReference(ref: XopcTurnMemoryReference): Promise<void> {
+    if (!ref.docId || !ref.entryKey || this.memoryRefsBusyId) return;
+    this.memoryRefsBusyId = ref.objectId;
+    this.memoryRefsActionError = '';
+    try {
+      await gatewaySession.request(
+        '/api/memory/docs/' + encodeURIComponent(ref.docId) + '/patch',
+        'POST',
+        JSON.stringify({ 'action': 'remove', 'entryKey': ref.entryKey }),
+      );
+      if (!this.memoryRefsHiddenIds.includes(ref.objectId)) {
+        this.memoryRefsHiddenIds = this.memoryRefsHiddenIds.concat([ref.objectId]);
+      }
+    } catch (_error) {
+      this.memoryRefsActionError = 'forget';
+    } finally {
+      if (this.memoryRefsBusyId === ref.objectId) this.memoryRefsBusyId = '';
+    }
+  }
+
+  private async undoMemoryReceipt(revisionId: string): Promise<void> {
+    if (!revisionId || this.revertingMemoryId) return;
+    this.revertingMemoryId = revisionId;
+    try {
+      await gatewaySession.request('/api/memory/revisions/' + encodeURIComponent(revisionId) + '/revert', 'POST');
+      if (!this.revertedMemoryIds.includes(revisionId)) {
+        this.revertedMemoryIds = this.revertedMemoryIds.concat([revisionId]);
+      }
+    } catch (_error) {
+      xopcToast(this.getUIContext(), $r('app.string.chat_memory_receipt_undo_failed'));
+    } finally {
+      if (this.revertingMemoryId === revisionId) this.revertingMemoryId = '';
+    }
+  }
+
+  @Builder
+  private memoryReceiptPills(row: XopcChatRow) {
+    if (row.memoryReceipts && row.memoryReceipts.length > 0) {
+      Column({ space: 6 }) {
+        ForEach(row.memoryReceipts, (receipt: XopcMemoryReceipt) => {
+          Row({ space: 8 }) {
+            Column({ space: 2 }) {
+              Text(receipt.docTitle || $r('app.string.chat_memory_receipt_saved'))
+                .fontSize(11).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(receipt.newContent || receipt.summary)
+                .fontSize(12).lineHeight(17).fontColor(this.colors.foreground)
+                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Button($r('app.string.chat_memory_refs_view')).height(28).fontSize(11)
+              .fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
+              .borderRadius(this.colors.corner(14))
+              .onClick((): void => {
+                this.navigateChatRoute({ page: 'about-you', itemId: receipt.docId });
+              })
+            if (receipt.revisionId) {
+              if (this.revertedMemoryIds.includes(receipt.revisionId)) {
+                Text($r('app.string.chat_memory_receipt_reverted')).fontSize(11).fontColor(this.colors.tertiary)
+              } else {
+                Button($r('app.string.memory_undo')).height(28).fontSize(11)
+                  .fontColor(this.colors.secondary).backgroundColor(this.colors.input)
+                  .borderRadius(this.colors.corner(14))
+                  .enabled(this.revertingMemoryId !== receipt.revisionId)
+                  .onClick((): void => {
+                    if (receipt.revisionId) void this.undoMemoryReceipt(receipt.revisionId);
+                  })
+              }
+            }
+          }.width('100%').padding({ left: 12, right: 10, top: 8, bottom: 8 })
+            .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.panel)
+        }, (receipt: XopcMemoryReceipt): string => receipt.revisionId || (receipt.docId + ':' + receipt.summary))
+      }.width('92%').constraintSize({ maxWidth: 640 }).margin({ bottom: 4 })
+    }
+  }
+
+  @Builder
+  private memoryReferencesSheet() {
+    Column({ space: 12 }) {
+      XopcSheetHeader({
+        heading: $r('app.string.chat_memory_refs_title'),
+        onClose: (): void => { this.memoryRefsSheetOpen = false; }
+      })
+      if (this.memoryRefsActionError) {
+        Text(this.memoryRefsActionError === 'forget'
+          ? $r('app.string.chat_memory_forget_failed')
+          : $r('app.string.chat_memory_feedback_failed'))
+          .fontSize(13).fontColor(this.colors.danger).width('100%').padding({ left: 20, right: 20 })
+      }
+      Scroll() {
+        Column({ space: 10 }) {
+          if (this.memoryRefsLoading) {
+            XopcListSkeleton()
+          } else if (this.memoryRefsError) {
+            Column({ space: 10 }) {
+              Text(userErrorMessage(this.memoryRefsError, 'collection')).fontSize(14).fontColor(this.colors.secondary)
+              Button($r('app.string.refresh')).height(38)
+                .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+                .borderRadius(this.colors.corner(18))
+                .onClick((): void => { void this.loadMemoryReferences(this.memoryRefsTurnId); })
+            }.width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.input)
+              .alignItems(HorizontalAlign.Center)
+          } else if (this.memoryRefs.filter((item: XopcTurnMemoryReference): boolean => !this.memoryRefsHiddenIds.includes(item.objectId)).length === 0) {
+            Text($r('app.string.chat_memory_refs_empty')).fontSize(14).lineHeight(21).fontColor(this.colors.secondary)
+              .width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.input)
+          } else {
+            ForEach(
+              this.memoryRefs.filter((item: XopcTurnMemoryReference): boolean => !this.memoryRefsHiddenIds.includes(item.objectId)),
+              (ref: XopcTurnMemoryReference) => {
+                Column({ space: 8 }) {
+                  Row({ space: 8 }) {
+                    Text(ref.docTitle || ref.sourceLabel || ref.objectType)
+                      .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+                    if (ref.sectionTitle) {
+                      Text(ref.sectionTitle).fontSize(12).fontColor(this.colors.secondary)
+                        .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    }
+                  }.width('100%')
+                  Text(ref.content).fontSize(14).lineHeight(20).fontColor(this.colors.foreground).width('100%')
+                  Row({ space: 8 }) {
+                    if (ref.docId) {
+                      Button($r('app.string.chat_memory_refs_view')).height(30).fontSize(12)
+                        .fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
+                        .borderRadius(this.colors.corner(14))
+                        .onClick((): void => {
+                          this.memoryRefsSheetOpen = false;
+                          this.navigateChatRoute({ page: 'about-you', itemId: ref.docId ?? '' });
+                        })
+                    }
+                    if (ref.docId) {
+                      if (this.memoryRefsMarkedIds.includes(ref.objectId)) {
+                        Text($r('app.string.chat_memory_refs_marked_irrelevant')).fontSize(12).fontColor(this.colors.tertiary)
+                      } else {
+                        Button($r('app.string.chat_memory_refs_irrelevant')).height(30).fontSize(12)
+                          .fontColor(this.colors.secondary).backgroundColor(this.colors.panel)
+                          .borderRadius(this.colors.corner(14))
+                          .enabled(this.memoryRefsBusyId !== ref.objectId)
+                          .onClick((): void => { void this.markMemoryReferenceIrrelevant(ref); })
+                      }
+                    }
+                    if (ref.docId && ref.entryKey) {
+                      Button($r('app.string.chat_memory_refs_forget')).height(30).fontSize(12)
+                        .fontColor(this.colors.danger).backgroundColor(this.colors.dangerSoft)
+                        .borderRadius(this.colors.corner(14))
+                        .enabled(this.memoryRefsBusyId !== ref.objectId)
+                        .onClick((): void => { void this.forgetMemoryReference(ref); })
+                    }
+                  }.width('100%')
+                }.width('100%').padding(14).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.input)
+                  .alignItems(HorizontalAlign.Start)
+              },
+              (ref: XopcTurnMemoryReference): string => ref.objectId,
+            )
+          }
+        }.width('100%').padding({ left: 20, right: 20, bottom: 24 })
+      }.width('100%').layoutWeight(1).align(Alignment.TopStart).scrollBar(BarState.Off)
+    }.width('100%').height('100%').backgroundColor(this.colors.panel)
   }
   @Computed get latestMessageId(): string {
     return latestChatMessageId(this.presentationRows);
@@ -2722,6 +2950,7 @@ export struct XopcChatView {
       void this.launchNewSideChat(content ? [{ id: 'msg-' + row.id, type: 'message', messageId: row.id, role: row.role, content }] : undefined);
     }
     else if (action === 'detail') this.openMessageDetail(row);
+    else if (action === 'memory-refs' && row.turnId) this.openMemoryReferences(row.turnId);
     else if (action === 'share') void shareSelectedChatText(this.getUIContext(), chatAnswerText(row));
     else if (action) void this.messageAction(action, row);
   }
@@ -3069,6 +3298,7 @@ export struct XopcChatView {
               .padding({ top: this.reactionFor(item.item) ? 14 : 0 })
           } else if (item.item.role === 'assistant') {
             Column({ space: 2 }) {
+              this.memoryReceiptPills(item.item)
               if (chatHasAssistantCardContent(item.item, this.assistantConversation)) {
               Column() {
                 Column() {
@@ -4146,6 +4376,8 @@ export struct XopcChatView {
             }
           },
         }))
+      Column().id('chat-memory-refs-sheet-host').width('100%').height(0)
+        .bindSheet($$this.memoryRefsSheetOpen, this.memoryReferencesSheet, xopcSheetOptions('medium'))
     }.width('100%').height('100%').backgroundColor(this.colors.chat.canvas)
       .bindSheet($$this.sheetOpen, this.optionsSheet, xopcSheetOptions('medium', { height: this.sheetHeight }))
     if (this.chatTopInset > 0) {

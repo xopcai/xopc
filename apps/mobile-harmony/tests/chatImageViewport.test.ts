@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CHAT_CAPTIONED_SINGLE_PHOTO_MAX_HEIGHT_VP,
   CHAT_IMAGE_COLLAGE_GAP_VP,
   CHAT_IMAGE_STACK_ASPECT_RATIO,
   CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP,
@@ -17,6 +18,7 @@ import {
   computeSingleChatImageSize,
   getCachedChatImageMetrics,
   imageZoomOffset,
+  prefersTopCropForChatPhoto,
   rememberChatImageMetrics,
   visibleChatImageStackIndices,
   wrapChatImageStackIndex,
@@ -67,9 +69,18 @@ describe('message image grid', () => {
 
 describe('Telegram-style chat photo sizing and collage layout', () => {
   it('fills full bubble width for captioned portrait screenshots without horizontal void', () => {
-    const size = computeSingleChatImageSize(274, 9 / 20, true);
-    expect(size.width).toBe(274);
-    expect(size.height).toBe(CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP);
+    const size = computeSingleChatImageSize(268, 9 / 20, true);
+    expect(size.width).toBe(268);
+    expect(size.height).toBe(CHAT_CAPTIONED_SINGLE_PHOTO_MAX_HEIGHT_VP);
+    expect(prefersTopCropForChatPhoto(9 / 20)).toBe(true);
+    expect(prefersTopCropForChatPhoto(3 / 4)).toBe(false);
+    expect(prefersTopCropForChatPhoto(16 / 9)).toBe(false);
+    expect(prefersTopCropForChatPhoto(0)).toBe(false);
+
+    const standalone = computeSingleChatImageSize(310, 9 / 20, false);
+    expect(standalone.width).toBeGreaterThanOrEqual(168);
+    expect(standalone.width).toBeLessThanOrEqual(182);
+    expect(standalone.height).toBe(CHAT_SINGLE_PHOTO_MAX_HEIGHT_VP);
   });
 
   it('uses an asymmetric hero-plus-stack layout for three images and zero-hole rows for 2..9+', () => {

@@ -42,6 +42,7 @@ type Draft = {
   running: boolean; committing: boolean; checkedAt?: string;
   protectCredentials: boolean;
   endpoint?: string;
+  discoveredTools?: Awaited<ReturnType<typeof discoverMcpTools>>;
   toolsPending?: ReturnType<typeof discoverMcpTools>;
 };
 export type McpDraftInput = { serverId: string; sourceServerId?: string; expectedServer?: unknown; server: unknown };
@@ -119,17 +120,29 @@ export class McpConnectionDrafts {
   }
 
   async probe(owner: string, id: string, diagnostics?: McpTransportDiagnostics): Promise<McpConnectionProbe> {
-    const draft = this.get(owner, id); this.assertIdle(draft); draft.authorizationId = undefined; draft.running = true; draft.probe = undefined; draft.checkedAt = undefined;
+    const draft = this.get(owner, id); this.assertIdle(draft); draft.authorizationId = undefined; draft.running = true; draft.probe = undefined; draft.checkedAt = undefined; draft.discoveredTools = undefined;
     try {
-      const result = await probeMcpConnection(draft.config, draft.workspace, draft.serverId, { credentials: draft.credentials, signal: draft.controller.signal, diagnostics });
+      let discovered: Awaited<ReturnType<typeof discoverMcpTools>> | undefined;
+      const result = await probeMcpConnection(draft.config, draft.workspace, draft.serverId, {
+        credentials: draft.credentials,
+        signal: draft.controller.signal,
+        diagnostics,
+        onToolsDiscovered: (tools) => { discovered = tools; },
+      });
       this.get(owner, id);
-      draft.probe = result; if (result.state === 'connected') draft.checkedAt = new Date().toISOString(); return result;
+      draft.probe = result;
+      if (result.state === 'connected') {
+        draft.checkedAt = new Date().toISOString();
+        draft.discoveredTools = discovered;
+      }
+      return result;
     } finally { draft.running = false; }
   }
   authorize(owner: string, id: string, options?: { callbackRelayUrl?: string }) {
     const draft = this.get(owner, id); this.assertIdle(draft);
     if (draft.authorizationId) cancelMcpAuthorization(draft.authorizationId, owner);
     draft.probe = undefined;
+    draft.discoveredTools = undefined;
     const attempt = startMcpAuthorization(draft.config, draft.workspace, draft.serverId, owner, { credentials: draft.credentials, authorizationScope: draft.id, ...options });
     draft.authorizationId = attempt.id;
     return attempt;
@@ -152,18 +165,21 @@ export class McpConnectionDrafts {
     if (draft.committing) throw new McpDraftError(409, 'This draft is being saved.');
     if (draft.running) throw new McpDraftError(409, 'A connection test is still running.');
     if (draft.authorizationId) cancelMcpAuthorization(draft.authorizationId, owner);
-    draft.authorizationId = undefined; draft.probe = undefined;
+    draft.authorizationId = undefined; draft.probe = undefined; draft.discoveredTools = undefined;
   }
   async tools(owner: string, id: string) {
     const draft = this.get(owner, id);
     if (draft.toolsPending) return draft.toolsPending;
     this.assertIdle(draft);
     if (draft.probe?.state !== 'connected') throw new McpDraftError(409, 'Test the connection first.');
+    if (draft.discoveredTools) return draft.discoveredTools;
     draft.running = true;
     draft.toolsPending = (async () => {
       try {
         const tools = await discoverMcpTools(draft.config, draft.workspace, draft.serverId, { credentials: draft.credentials, signal: draft.controller.signal });
-        this.get(owner, id); return tools;
+        this.get(owner, id);
+        draft.discoveredTools = tools;
+        return tools;
       } finally { draft.running = false; draft.toolsPending = undefined; }
     })();
     return draft.toolsPending;

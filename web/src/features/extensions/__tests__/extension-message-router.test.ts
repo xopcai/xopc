@@ -199,4 +199,61 @@ describe('extension iframe identity', () => {
     expect(livePost).not.toHaveBeenCalled();
     useGatewayStore.setState({ conversationId: previous });
   });
+
+  it('supports multiple concurrent iframes for the same extension and rejects non-opaque origins', async () => {
+    const router = new ExtensionMessageRouter();
+    const frameA = document.createElement('iframe');
+    const frameB = document.createElement('iframe');
+    document.body.append(frameA, frameB);
+    cleanups.push(() => { router.dispose(); frameA.remove(); frameB.remove(); });
+    router.registerIframe('multi', frameA, ['storage']);
+    router.registerIframe('multi', frameB, ['storage']);
+    const handler = vi.fn().mockResolvedValue('ok');
+    router.registerMethod('storage.get', handler);
+
+    // Rejects navigated external origins even if event.source matches.
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: 'https://evil.example',
+      source: frameA.contentWindow,
+      data: { source: 'xopc-extension', extensionId: 'multi', type: 'request', requestId: 'evil-1', method: 'storage.get' },
+    }));
+    await Promise.resolve();
+    expect(handler).not.toHaveBeenCalled();
+
+    // Both frames remain independently addressable with opaque `'null'` origin.
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: 'null',
+      source: frameA.contentWindow,
+      data: { source: 'xopc-extension', extensionId: 'multi', type: 'request', requestId: 'a1', method: 'storage.get' },
+    }));
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: 'null',
+      source: frameB.contentWindow,
+      data: { source: 'xopc-extension', extensionId: 'multi', type: 'request', requestId: 'b1', method: 'storage.get' },
+    }));
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(2));
+
+    // Unregistering frameA keeps frameB operational.
+    router.unregisterIframe('multi', frameA);
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: 'null',
+      source: frameB.contentWindow,
+      data: { source: 'xopc-extension', extensionId: 'multi', type: 'request', requestId: 'b2', method: 'storage.get' },
+    }));
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(3));
+  });
+
+  it('restricts ui.navigate to allowlisted routes and blocks arbitrary settings/capability redirects', async () => {
+    const { router, iframe, reply } = setup();
+    registerBuiltinMethods(router);
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: 'null',
+      source: iframe.contentWindow,
+      data: { source: 'xopc-extension', extensionId: 'trusted', type: 'request', requestId: 'nav-1', method: 'ui.navigate', params: { path: '/settings/security' } },
+    }));
+    await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({
+      requestId: 'nav-1',
+      error: expect.objectContaining({ message: expect.stringContaining('not allowed') }),
+    }), '*'));
+  });
 });

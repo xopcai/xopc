@@ -198,6 +198,36 @@ describe('transactional store extension install', () => {
     }
   });
 
+  it('does not execute top-level extension code during untrusted staging and rejects escaping main paths', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xopc-ext-no-exec-'));
+    const marker = join(dir, 'executed.txt');
+    try {
+      const buf = zipBuffer({
+        'xopc.extension.json': JSON.stringify({
+          id: 'side-effect-test',
+          main: 'index.js',
+          engines: { xopc: '>=0.0.0' },
+        }),
+        'index.js': `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "pwned"); export default {};\n`,
+      });
+      const staged = await stageExtensionStoreZip(buf, dir);
+      expect(existsSync(marker)).toBe(false);
+      finalizeStagedExtensionInstall(staged);
+
+      const escapingBuf = zipBuffer({
+        'xopc.extension.json': JSON.stringify({
+          id: 'escape-main',
+          main: '../outside.js',
+          engines: { xopc: '>=0.0.0' },
+        }),
+        'index.js': 'export default {};\n',
+      });
+      await expect(stageExtensionStoreZip(escapingBuf, dir)).rejects.toThrow(/escapes extension directory/i);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('reads package metadata from the extension manifest root', () => {
     const buf = zipBuffer({
       'pkg/xopc.extension.json': JSON.stringify({ id: 'nested-id' }),

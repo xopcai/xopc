@@ -129,9 +129,16 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Velocity
+import ai.xopc.mobile.gateway.MemoryPatchRequest
+import ai.xopc.mobile.gateway.MemoryReceipt
+import ai.xopc.mobile.gateway.MemoryRepository
+import ai.xopc.mobile.gateway.TurnMemoryReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 
@@ -165,6 +172,8 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   onConnectionWaitAction: suspend (ai.xopc.mobile.gateway.ConnectionWaitSnapshot, String, String?, String?) -> String?,
   onCopyMessageText: (String) -> Unit,
   onSaveMessageAsNote: (String) -> Unit,
+  memoryRepository: MemoryRepository? = null,
+  onOpenMemoryDoc: ((String) -> Unit)? = null,
   onQuoteMessage: (MessageReplyTo) -> Unit = {},
   onAskInSideChat: ((String, String) -> Unit)? = null,
   onReuseMessage: (String) -> Boolean,
@@ -244,6 +253,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   }
   val selected = connection.conversationSummary(connection.selectedConversationId)
   var modelPickerOpen by remember(connection.selectedConversationId) { mutableStateOf(false) }
+  var memoryReferencesTurnId by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
   var thinkingPickerOpen by remember(connection.selectedConversationId) { mutableStateOf(false) }
   var approvalPickerOpen by remember(connection.selectedConversationId) { mutableStateOf(false) }
   var pendingModelChoice by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
@@ -1286,6 +1296,13 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               topPadding = if (index == 0) 0.dp else 4.dp,
             )
           }
+          if (message.role == "assistant" && message.memoryReceipts.isNotEmpty()) {
+            MemoryReceiptPillsRow(
+              receipts = message.memoryReceipts,
+              repository = memoryRepository,
+              onOpenDoc = onOpenMemoryDoc,
+            )
+          }
           SwipeToReplyRow(
             messageId = message.renderId,
             enabled = swipeReplyEnabled,
@@ -1396,6 +1413,12 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                       enabled = connection.savingMessageNoteId == null) {
                       messageActionsId = null
                       onSaveMessageAsNote(actionsMessage.id)
+                    }
+                  }
+                  if (!actionsMessage.turnId.isNullOrBlank() && memoryRepository != null) {
+                    MessageMenuItem(R.string.assistant_memory_references, R.drawable.more_profile, "memory-refs") {
+                      messageActionsId = null
+                      memoryReferencesTurnId = actionsMessage.turnId
                     }
                   }
                   MessageMenuItem(R.string.assistant_message_detail, R.drawable.tab_notes, "detail") {
@@ -2664,6 +2687,19 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       },
     )
   }
+  memoryReferencesTurnId?.let { activeTurnId ->
+    memoryRepository?.let { repo ->
+      MemoryReferencesDialog(
+        turnId = activeTurnId,
+        repository = repo,
+        onOpenDoc = { docId ->
+          memoryReferencesTurnId = null
+          onOpenMemoryDoc?.invoke(docId)
+        },
+        onDismiss = { memoryReferencesTurnId = null },
+      )
+    }
+  }
   connection.handoffError?.let { errorText ->
     val isZh = modelLanguage == "zh"
     androidx.compose.material3.AlertDialog(
@@ -2677,5 +2713,238 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       },
     )
   }
+}
+
+@Composable
+private fun MemoryReceiptPillsRow(
+  receipts: List<MemoryReceipt>,
+  repository: MemoryRepository?,
+  onOpenDoc: ((String) -> Unit)?,
+) {
+  val scope = rememberCoroutineScope()
+  var revertedIds by remember(receipts) { mutableStateOf<Set<String>>(emptySet()) }
+  var revertingId by remember { mutableStateOf<String?>(null) }
+  var errorText by remember { mutableStateOf<String?>(null) }
+  val revertFailedMsg = stringResource(R.string.memory_revert_failed)
+
+  Column(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    errorText?.let { err ->
+      Text(err, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+    }
+    receipts.forEach { receipt ->
+      val revId = receipt.revisionId
+      val isReverted = revId != null && revId in revertedIds
+      val actionLabel = when {
+        isReverted -> stringResource(R.string.memory_receipt_reverted)
+        receipt.status == "saved" -> stringResource(R.string.memory_receipt_saved)
+        receipt.status == "removed" -> stringResource(R.string.memory_receipt_removed)
+        else -> stringResource(R.string.memory_receipt_updated)
+      }
+      Surface(
+        shape = ai.xopc.mobile.theme.themedCorners(12),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text(actionLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+          if (receipt.docTitle.isNotBlank()) {
+            Text(receipt.docTitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          Text(
+            receipt.newContent ?: receipt.summary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          if (onOpenDoc != null && receipt.docId.isNotBlank()) {
+            TextButton(onClick = { onOpenDoc(receipt.docId) }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+              Text(stringResource(R.string.memory_view_action), style = MaterialTheme.typography.labelSmall)
+            }
+          }
+          if (revId != null && !isReverted && repository != null) {
+            TextButton(
+              enabled = revertingId == null,
+              onClick = {
+                scope.launch {
+                  revertingId = revId
+                  errorText = null
+                  try {
+                    withContext(Dispatchers.IO) { repository.revertRevision(revId) }
+                    revertedIds = revertedIds + revId
+                  } catch (e: CancellationException) {
+                    throw e
+                  } catch (_: Exception) {
+                    errorText = revertFailedMsg
+                  } finally {
+                    revertingId = null
+                  }
+                }
+              },
+              contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+            ) {
+              Text(stringResource(R.string.memory_undo), style = MaterialTheme.typography.labelSmall)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun MemoryReferencesDialog(
+  turnId: String,
+  repository: MemoryRepository,
+  onOpenDoc: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val scope = rememberCoroutineScope()
+  var loading by remember(turnId) { mutableStateOf(true) }
+  var loadError by remember(turnId) { mutableStateOf(false) }
+  var items by remember(turnId) { mutableStateOf<List<TurnMemoryReference>>(emptyList()) }
+  var hiddenIds by remember(turnId) { mutableStateOf<Set<String>>(emptySet()) }
+  var markedIds by remember(turnId) { mutableStateOf<Set<String>>(emptySet()) }
+  var busyId by remember { mutableStateOf<String?>(null) }
+  var actionError by remember { mutableStateOf<String?>(null) }
+  val actionFailedMsg = stringResource(R.string.memory_action_failed)
+  val forgetFailedMsg = stringResource(R.string.memory_forget_failed)
+
+  suspend fun loadRefs() {
+    loading = true
+    loadError = false
+    try {
+      items = withContext(Dispatchers.IO) { repository.fetchTurnMemoryReferences(turnId) }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      loadError = true
+    } finally {
+      loading = false
+    }
+  }
+
+  LaunchedEffect(turnId) { loadRefs() }
+
+  val visible = items.filter { it.id !in hiddenIds }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.memory_refs_title)) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        actionError?.let { err ->
+          Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        when {
+          loading -> XopcListSkeleton(rows = 2)
+          loadError -> {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+              Text(stringResource(R.string.memory_refs_load_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
+              TextButton(onClick = { scope.launch { loadRefs() } }) { Text(stringResource(R.string.memory_retry)) }
+            }
+          }
+          visible.isEmpty() -> {
+            Text(stringResource(R.string.memory_refs_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+          else -> {
+            LazyColumn(
+              modifier = Modifier.fillMaxWidth().height(280.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              items(visible, key = { it.id }) { ref ->
+                val isMarked = ref.id in markedIds
+                val isBusy = busyId == ref.id
+                Surface(
+                  shape = ai.xopc.mobile.theme.themedCorners(12),
+                  color = MaterialTheme.colorScheme.surfaceContainerLow,
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                      listOfNotNull(ref.docTitle ?: ref.sourceLabel, ref.sectionTitle).joinToString(" · "),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.primary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(ref.content, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                      if (!ref.docId.isNullOrBlank()) {
+                        TextButton(onClick = { onOpenDoc(ref.docId) }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                          Text(stringResource(R.string.memory_view_action), style = MaterialTheme.typography.labelSmall)
+                        }
+                      }
+                      if (!ref.docId.isNullOrBlank() && !ref.entryKey.isNullOrBlank()) {
+                        TextButton(
+                          enabled = !isBusy && !isMarked,
+                          onClick = {
+                            scope.launch {
+                              busyId = ref.id
+                              actionError = null
+                              try {
+                                withContext(Dispatchers.IO) { repository.submitMemoryFeedback(ref.entryKey, ref.docId, "irrelevant") }
+                                markedIds = markedIds + ref.id
+                              } catch (e: CancellationException) {
+                                throw e
+                              } catch (_: Exception) {
+                                actionError = actionFailedMsg
+                              } finally {
+                                busyId = null
+                              }
+                            }
+                          },
+                          contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        ) {
+                          Text(
+                            stringResource(if (isMarked) R.string.memory_refs_marked else R.string.memory_refs_irrelevant),
+                            style = MaterialTheme.typography.labelSmall,
+                          )
+                        }
+                        TextButton(
+                          enabled = !isBusy,
+                          onClick = {
+                            scope.launch {
+                              busyId = ref.id
+                              actionError = null
+                              try {
+                                withContext(Dispatchers.IO) {
+                                  repository.patchDoc(ref.docId, MemoryPatchRequest(action = "remove", entryKey = ref.entryKey))
+                                }
+                                hiddenIds = hiddenIds + ref.id
+                              } catch (e: CancellationException) {
+                                throw e
+                              } catch (_: Exception) {
+                                actionError = forgetFailedMsg
+                              } finally {
+                                busyId = null
+                              }
+                            }
+                          },
+                          contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        ) {
+                          Text(stringResource(R.string.memory_forget), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) { Text(stringResource(R.string.memory_refs_close)) }
+    },
+  )
 }
 

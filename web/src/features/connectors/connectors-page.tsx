@@ -116,7 +116,7 @@ function connectorFromStoreItem(item: StoreConnectorCatalogItem, language: strin
     : authRecord.mode === 'oauth'
     ? { mode: 'oauth', ...(typeof authRecord.clientId === 'string' ? { clientId: authRecord.clientId } : {}) }
     : authRecord.mode === 'apiKey' ? { mode: 'apiKey' } : { mode: 'none' };
-  const localization = item.localizations?.[language === 'zh' ? 'zh-CN' : 'en'];
+  const localization = item.localizations?.[language.startsWith('zh') ? 'zh-CN' : 'en'];
   return {
     id: item.name,
     version: item.latestVersion ?? 'store',
@@ -145,7 +145,8 @@ function safeReturnPath(value: string | null): string {
 }
 
 export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { embedded?: boolean; onHeaderActionChange?: CapabilityHeaderActionChange }) {
-  const pluginExtensions = useExtensions().filter(pluginHasConnection);
+  const allExtensions = useExtensions();
+  const pluginExtensions = useMemo(() => allExtensions.filter(pluginHasConnection), [allExtensions]);
   const language = useLocaleStore((state) => state.language);
   const m = messages(language);
   const cs = m.connectorsSettings;
@@ -161,7 +162,10 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
   const [tab, setTab] = useState<TabId>(
     !understandingIntent && requestedTab === 'connected' ? 'connected' : 'discover',
   );
-  const initialTabResolvedRef = useRef(false);
+  const [initialTabResolved, setInitialTabResolved] = useState(
+    Boolean(understandingIntent || requestedTab === 'connected' || requestedTab === 'discover'),
+  );
+  const initialTabResolvedRef = useRef(initialTabResolved);
   const [state, setState] = useState<LoadState>({
     catalog: [],
     registryCatalog: [],
@@ -181,7 +185,7 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
   const discoverSource = understandingIntent ? COMPOSIO_CONNECTOR_SOURCE : selectedSource;
   const [connectorSort, setConnectorSort] = useState<ConnectorSort>('name');
   const [selectedTask, setSelectedTask] = useState<DiscoveryTask>(understandingIntent ? 'understand' : 'all');
-  const showRecommendations = hasToken && tab === 'discover' && discoverSource === STORE_CONNECTOR_SOURCE
+  const showRecommendations = hasToken && initialTabResolved && tab === 'discover' && discoverSource === STORE_CONNECTOR_SOURCE
     && !discoverSearchQuery.trim() && selectedTask === 'all';
   const { data: recommendations } = useSWR(
     showRecommendations ? ['recommended-store-connections', language] : null,
@@ -259,10 +263,12 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
     if (initialTabResolvedRef.current || state.loading || (hasToken && !mcpSettings)) return;
     setTab(understandingIntent ? 'discover' : installedCount > 0 ? 'connected' : 'discover');
     initialTabResolvedRef.current = true;
+    setInitialTabResolved(true);
   }, [hasToken, installedCount, mcpSettings, understandingIntent, state.loading]);
 
   const selectTab = useCallback((nextTab: TabId) => {
     initialTabResolvedRef.current = true;
+    setInitialTabResolved(true);
     setTab(nextTab);
   }, []);
 
@@ -307,7 +313,7 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
   }, [connectorSort, discoverSearchQuery, discoverSource, hasToken, language, understandingIntent]);
 
   useEffect(() => {
-    if (tab !== 'discover' || !hasToken) return;
+    if (!initialTabResolved || tab !== 'discover' || !hasToken) return;
     setRegistryLoading(true);
     setRegistryTotalPages(undefined);
     setState(previous => ({ ...previous, registryCatalog: [] }));
@@ -316,7 +322,7 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
       window.clearTimeout(timeout);
       requestRef.current?.abort();
     };
-  }, [discoverSearchQuery, hasToken, searchRegistry, tab]);
+  }, [discoverSearchQuery, hasToken, initialTabResolved, searchRegistry, tab]);
 
   const installedIds = useMemo(
     () => new Set(state.instances.map((instance) => instance.connectorId)),
@@ -325,47 +331,6 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
   const connectorDefinitionsById = useMemo(() => new Map(
     [...state.catalog, ...state.registryCatalog].map((connector) => [connector.id, connector]),
   ), [state.catalog, state.registryCatalog]);
-
-  useEffect(() => {
-    if (state.loading) return;
-    const connectorId = searchParams.get('connector');
-    const requestedInstanceId = searchParams.get('instance');
-    if (!connectorId && !requestedInstanceId) return;
-
-    const instance = state.instances.find((candidate) => (
-      requestedInstanceId
-        ? candidate.instanceId === requestedInstanceId
-        : candidate.connectorId === connectorId
-    ));
-    if (instance) {
-      initialTabResolvedRef.current = true;
-      setConnectedSearchQuery('');
-      setDetailInstanceId(instance.instanceId);
-      setDetailInstanceSnapshot(instance);
-      setTab('connected');
-    } else if (connectorId) {
-      const definition = connectorDefinitionsById.get(connectorId);
-      if (!definition) {
-        if (connectorId.startsWith('composio-')) {
-          initialTabResolvedRef.current = true;
-          setSelectedSource(COMPOSIO_CONNECTOR_SOURCE);
-          setDiscoverSearchQuery(connectorId.slice('composio-'.length));
-          setTab('discover');
-        }
-        return;
-      }
-      initialTabResolvedRef.current = true;
-      setDiscoverSearchQuery('');
-      setDetailConnector(definition);
-      setTab('discover');
-    }
-
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete('connector');
-    nextParams.delete('instance');
-    nextParams.set('tab', instance ? 'connected' : 'discover');
-    setSearchParams(nextParams, { replace: true });
-  }, [connectorDefinitionsById, searchParams, setSearchParams, state.instances, state.loading]);
 
   const openStoreInstall = useCallback(async (packageName: string) => {
     setStorePlanLoading(true);
@@ -384,6 +349,60 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
       setStorePlanLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (state.loading) return;
+    const connectorId = searchParams.get('connector');
+    const requestedInstanceId = searchParams.get('instance');
+    if (!connectorId && !requestedInstanceId) return;
+
+    const instance = state.instances.find((candidate) => (
+      requestedInstanceId
+        ? candidate.instanceId === requestedInstanceId
+        : candidate.connectorId === connectorId
+    ));
+    if (instance) {
+      initialTabResolvedRef.current = true;
+      setInitialTabResolved(true);
+      setConnectedSearchQuery('');
+      setDetailInstanceId(instance.instanceId);
+      setDetailInstanceSnapshot(instance);
+      setTab('connected');
+    } else if (connectorId) {
+      const definition = connectorDefinitionsById.get(connectorId);
+      if (!definition) {
+        if (connectorId.startsWith('composio-')) {
+          initialTabResolvedRef.current = true;
+          setInitialTabResolved(true);
+          setSelectedSource(COMPOSIO_CONNECTOR_SOURCE);
+          setDiscoverSearchQuery(connectorId.slice('composio-'.length));
+          setTab('discover');
+          return;
+        }
+        initialTabResolvedRef.current = true;
+        setInitialTabResolved(true);
+        setTab('discover');
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.delete('connector');
+        nextParams.delete('instance');
+        nextParams.set('tab', 'discover');
+        setSearchParams(nextParams, { replace: true });
+        void openStoreInstall(connectorId);
+        return;
+      }
+      initialTabResolvedRef.current = true;
+      setInitialTabResolved(true);
+      setDiscoverSearchQuery('');
+      setDetailConnector(definition);
+      setTab('discover');
+    }
+
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('connector');
+    nextParams.delete('instance');
+    nextParams.set('tab', instance ? 'connected' : 'discover');
+    setSearchParams(nextParams, { replace: true });
+  }, [connectorDefinitionsById, openStoreInstall, searchParams, setSearchParams, state.instances, state.loading]);
 
   useEffect(() => {
     const packageName = searchParams.get('storeConnector');
@@ -453,7 +472,7 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
         onAddCustomServer={openAddCustomServer}
         localConnections={state.catalog.map(definition => ({
           id: definition.id,
-          label: definition.id === 'local-files' ? cs.addLocalFiles : cs.addFilesystem,
+          label: definition.id === 'local-files' ? cs.addLocalFiles : definition.id === 'filesystem' ? cs.addFilesystem : definition.displayName,
           onSelect: () => openLocalConnector(definition),
         }))}
         addLabel={cs.addConnection}
@@ -512,6 +531,22 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
     const query = connectedSearchQuery.trim().toLowerCase();
     return pluginExtensions.filter(extension => [extension.name, extension.description, ...(extension.setup?.authorizations ?? []).map(account => account.title), ...(extension.components?.mcp ?? []).map(server => server.name)].filter(Boolean).join(' ').toLowerCase().includes(query));
   }, [connectedSearchQuery, pluginExtensions]);
+  const attentionPluginConnections = useMemo(() => visiblePluginConnections.filter(extension => (
+    extension.activationEligible !== false && (
+      extension.installationState === 'preparing'
+      || extension.authorizationStatus === 'required'
+      || extension.readiness === 'blocked'
+      || extension.readiness === 'degraded'
+    )
+  )), [visiblePluginConnections]);
+  const availablePluginConnections = useMemo(() => visiblePluginConnections.filter(extension => (
+    extension.activationEligible === false || (
+      extension.installationState !== 'preparing'
+      && extension.authorizationStatus !== 'required'
+      && extension.readiness !== 'blocked'
+      && extension.readiness !== 'degraded'
+    )
+  )), [visiblePluginConnections]);
   const visibleInstalledCount = visibleInstances.length + visibleCustomServers.length + visiblePluginConnections.length;
 
   const availableCatalog = useMemo(() => state.registryCatalog.filter(connector => (
@@ -522,16 +557,22 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
       || connectorIsInstalled(connector, state.instances))
   )), [discoverSearchQuery, enabledNativeChannelServices, state.instances, state.registryCatalog]);
   const featured = showRecommendations ? recommendations : undefined;
-  const featuredConnectors = new Set(featured?.filter(item => item.type === 'connector').map(item => item.name));
-  const discoveryCatalog = availableCatalog.filter(connector => (
-    !featuredConnectors.has(connector.id) && (selectedTask === 'all' || connectorBenefitsFor(connector).includes(selectedTask))
-  ));
-  if (discoverSource === COMPOSIO_CONNECTOR_SOURCE || connectorSort === 'name') {
-    discoveryCatalog.sort((left, right) => left.displayName.localeCompare(right.displayName, language));
-  }
-  const availableTasks = CONNECTOR_BENEFIT_ORDER.filter(benefit => (
+  const featuredConnectors = useMemo(
+    () => new Set(featured?.filter(item => item.type === 'connector').map(item => item.name)),
+    [featured],
+  );
+  const discoveryCatalog = useMemo(() => {
+    const filtered = availableCatalog.filter(connector => (
+      !featuredConnectors.has(connector.id) && (selectedTask === 'all' || connectorBenefitsFor(connector).includes(selectedTask))
+    ));
+    if (discoverSource === COMPOSIO_CONNECTOR_SOURCE || connectorSort === 'name') {
+      filtered.sort((left, right) => left.displayName.localeCompare(right.displayName, language));
+    }
+    return filtered;
+  }, [availableCatalog, connectorSort, discoverSource, featuredConnectors, language, selectedTask]);
+  const availableTasks = useMemo(() => CONNECTOR_BENEFIT_ORDER.filter(benefit => (
     availableCatalog.some(connector => connectorBenefitsFor(connector).includes(benefit))
-  ));
+  )), [availableCatalog]);
   const registryCanLoadMore = tab === 'discover' && Boolean(registryTotalPages && registryPage < registryTotalPages);
   const detailInstance = useMemo(() => (
     state.instances.find((instance) => instance.instanceId === detailInstanceId) ?? detailInstanceSnapshot
@@ -613,11 +654,11 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
                 <div className="py-14 text-center text-sm text-fg-muted">{cs.connectionsSearchEmpty}</div>
               ) : (
                 <div className="space-y-6">
-                  {attentionInstances.length ? (
+                  {attentionInstances.length || attentionPluginConnections.length ? (
                     <section>
                       <div className="mb-2 flex items-center gap-2">
                         <h2 className="text-sm font-semibold text-fg">{cs.needsAttentionTitle}</h2>
-                        <span className="text-xs tabular-nums text-amber-700 dark:text-amber-300">{attentionInstances.length}</span>
+                        <span className="text-xs tabular-nums text-amber-700 dark:text-amber-300">{attentionInstances.length + attentionPluginConnections.length}</span>
                       </div>
                       <div className={CONNECTION_CARD_GRID_CLASS}>
                         {attentionInstances.map((instance) => (
@@ -634,11 +675,12 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
                             t={cs}
                           />
                         ))}
+                        {attentionPluginConnections.map(extension => <InstalledPluginConnectionRow key={extension.id} extension={extension} language={language} onOpen={() => navigate(pluginDetailPath(extension.pluginId!, 'connections', extension.authorizationStatus === 'required'))} />)}
                       </div>
                     </section>
                   ) : null}
 
-                  {availableInstances.length || visiblePluginConnections.length ? (
+                  {availableInstances.length || availablePluginConnections.length ? (
                     <section>
                       <div className={CONNECTION_CARD_GRID_CLASS}>
                         {availableInstances.map((instance) => (
@@ -655,7 +697,7 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
                             t={cs}
                           />
                         ))}
-                        {visiblePluginConnections.map(extension => <InstalledPluginConnectionRow key={extension.id} extension={extension} language={language} onOpen={() => navigate(pluginDetailPath(extension.pluginId!, 'connections', extension.authorizationStatus === 'required'))} />)}
+                        {availablePluginConnections.map(extension => <InstalledPluginConnectionRow key={extension.id} extension={extension} language={language} onOpen={() => navigate(pluginDetailPath(extension.pluginId!, 'connections', extension.authorizationStatus === 'required'))} />)}
                       </div>
                     </section>
                   ) : null}

@@ -31,6 +31,12 @@ export function PluginSetupPanel({ extension, zh, onChanged, onStart, onInstalle
   const accountOpeningRevision = useRef<number | undefined>(undefined);
   const signInWindow = useRef<Window | null>(null);
   const openedSignInUrls = useRef(new Set<string>());
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
+  useEffect(() => () => {
+    signInWindow.current?.close();
+    signInWindow.current = null;
+  }, []);
   const t = (cn: string, en: string) => zh ? cn : en;
   const declared = extension.setup?.authorizations ?? [];
   const covered = new Set(declared.flatMap(value => value.servers));
@@ -59,7 +65,7 @@ export function PluginSetupPanel({ extension, zh, onChanged, onStart, onInstalle
     let stopped = false; let polling = false;
     const timer = setInterval(() => {
       if (polling) return; polling = true;
-      void request<PluginSetupJob | null>(`${base}/setup`).then(next => { if (!stopped) { setJob(next); if (next?.state !== 'running') void onChanged(); } }).catch(e => { if (!stopped) setError(String(e)); }).finally(() => { polling = false; });
+      void request<PluginSetupJob | null>(`${base}/setup`).then(next => { if (!stopped) { setJob(next); if (next?.state !== 'running') void onChangedRef.current(); } }).catch(e => { if (!stopped) setError(String(e)); }).finally(() => { polling = false; });
     }, 750);
     return () => { stopped = true; clearInterval(timer); };
   }, [base, job?.state]);
@@ -154,7 +160,8 @@ export function PluginSetupPanel({ extension, zh, onChanged, onStart, onInstalle
   async function save(account: PluginAccount, method: string, values: Record<string, unknown>) {
     if (method === 'api-key' && !declared.some(value => value.id === account.id)) {
       setBusy(true); setError('');
-      try { const server = extension.components?.mcp.find(value => value.name === account.id)!;
+      try { const server = extension.components?.mcp.find(value => value.name === account.id);
+        if (!server) throw new Error(t('找不到对应的 MCP 服务配置。', 'Matching MCP server configuration not found.'));
         await request(`${base}/mcp/${encodeURIComponent(account.id)}/auth`, 'PUT', { mode: 'api-key', secrets: [{ target: server.type === 'stdio' ? 'env' : 'headers', key: server.connectionAuth?.headerName ?? (server.type === 'stdio' ? 'API_KEY' : 'Authorization'), prefix: server.connectionAuth?.prefix ?? (server.type === 'stdio' ? '' : 'Bearer '), value: values.__apiKey }] });
         const next = await request<PluginSetupJob>(`${base}/setup`); setJob(next);
         setBusy(false); await act('prepare', {}, next.revision); return;
@@ -175,7 +182,7 @@ export function PluginSetupPanel({ extension, zh, onChanged, onStart, onInstalle
   }
   if (job === undefined) return <Skeleton className="h-40 w-full" />;
   const skip = () => { void act('defer'); };
-  if (currentAccount) return <div className="space-y-3"><PluginAccountEditor key={`${currentAccount.id}:${job?.authorizations?.find(value => value.id === currentAccount.id)?.method ?? ''}`} initialMethod={job?.authorizations?.find(value => value.id === currentAccount.id)?.method} account={currentAccount} fields={{ ...fields, __apiKey: { type: 'string', title: t('访问令牌', 'Access token'), required: true, sensitive: true } }} zh={zh} busy={preparing} attempt={auth} onBack={() => setActiveAccount(null)} onConnect={method => connect(currentAccount, method)} onSave={(method, values) => void save(currentAccount, method, values)} onRedirect={url => { setBusy(true); void request(`${base}/setup/auth/${encodeURIComponent(authServer)}/redirect`, 'POST', { url }).catch(e => setError(String(e))).finally(() => setBusy(false)); }} onSkip={skip} />{reusable[currentAccount.id]?.map(candidate => <Button key={candidate.id} disabled={preparing} variant="secondary" onClick={() => void act('reuse', { server: currentAccount.id, sourceServerId: candidate.id })}>{t('使用已登录账号：', 'Use signed-in account: ')}{candidate.name}</Button>)}{error || jobError && currentAccount.servers.some(name => job?.connections.find(value => value.name === name)?.state === 'error') ? <p role="alert" className="text-sm text-fg-muted">{error || jobError}</p> : null}</div>;
+  if (currentAccount) return <div className="space-y-3"><PluginAccountEditor key={`${currentAccount.id}:${job?.authorizations?.find(value => value.id === currentAccount.id)?.method ?? ''}`} initialMethod={job?.authorizations?.find(value => value.id === currentAccount.id)?.method} account={currentAccount} fields={{ ...fields, __apiKey: { type: 'string', title: t('访问令牌', 'Access token'), required: true, sensitive: true } }} zh={zh} busy={preparing} attempt={auth} onBack={() => setActiveAccount(null)} onConnect={method => connect(currentAccount, method)} onSave={(method, values) => void save(currentAccount, method, values)} onRedirect={url => { setBusy(true); void request(`${base}/setup/auth/${encodeURIComponent(authServer)}/redirect`, 'POST', { url }).catch(e => setError(String(e))).finally(() => setBusy(false)); }} onSkip={skip} />{reusable[currentAccount.id]?.map(candidate => <Button key={candidate.id} disabled={preparing} variant="secondary" onClick={() => void act('reuse', { server: currentAccount.id, sourceServerId: candidate.id })}>{t('使用已登录账号：', 'Use signed-in account: ')}{candidate.name}</Button>)}{error || jobError && currentAccount.servers.some(name => job?.connections.find(value => value.name === name)?.state === 'error') ? <p role="alert" className="text-sm text-danger">{error || jobError}</p> : null}</div>;
   return <section className="space-y-5" aria-label={t('插件安装与授权', 'Plugin setup')}>
     {!installed ? <div className="rounded-xl border border-edge p-4"><h3 className="font-medium">{t('安装准备', 'Installation setup')}</h3><ol className="mt-4 space-y-4 text-sm" aria-live="polite">{[
       { name: t('准备资源', 'Prepare resources'), done: job?.resources === 'ready', running: preparing && job?.resources !== 'ready' },

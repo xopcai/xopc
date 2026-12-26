@@ -244,7 +244,7 @@ export struct XopcChatStepsView {
   }
 
   build() {
-    Column({ space: 6 }) {
+    Column({ space: 4 }) {
       Row({ space: 10 }) {
         Row({ space: 10 }) {
           XopcAssistantAvatar({
@@ -316,8 +316,8 @@ export struct XopcChatStepsView {
           }
         }
         .layoutWeight(1)
-        .constraintSize({ minHeight: 30 })
-        .padding({ left: 4, right: 8, top: 4, bottom: 4 })
+        .constraintSize({ minHeight: 26 })
+        .padding({ left: 4, right: 8, top: 2, bottom: 2 })
         .borderRadius(999)
         .clip(true)
         .alignItems(VerticalAlign.Center)
@@ -351,7 +351,7 @@ export struct XopcChatStepsView {
         }
       }
       .width('100%')
-      .constraintSize({ minHeight: 30 })
+      .constraintSize({ minHeight: 26 })
       .alignItems(VerticalAlign.Center)
 
       if (this.detailsExpanded && this.canExpandDetails) {
@@ -398,8 +398,7 @@ export struct XopcChatStepsView {
           }, (step: XopcLiveStepRow): string => `${step.id}:${step.kind}:${step.status}:${step.count}:${step.target ?? ''}:${step.meta ?? ''}`)
         }
         .id('chat-live-details')
-        .width('calc(100% - 36vp)')
-        .margin({ left: 36 })
+        .width('100%')
         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
         .borderRadius(this.colors.corner(12))
         .backgroundColor(this.colors.panel)
@@ -408,7 +407,7 @@ export struct XopcChatStepsView {
     }
     .id('chat-waiting-' + this.row.id)
     .width('100%')
-    .padding({ top: 6, bottom: 6 })
+    .padding({ top: 4, bottom: 4 })
     .alignItems(HorizontalAlign.Start)
     .accessibilityText(this.accessibilityStatusText)
   }

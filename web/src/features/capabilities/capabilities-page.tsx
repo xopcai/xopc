@@ -73,7 +73,7 @@ export function CapabilitiesPage() {
       startExtra: null,
       main: headerMain,
       end: section === 'devices'
-        ? hasToken ? <Suspense fallback={null}><ConnectDeviceButton zh={language === 'zh'} /></Suspense> : null
+        ? hasToken ? <Suspense fallback={null}><ConnectDeviceButton zh={language.startsWith('zh')} /></Suspense> : null
         : <CapabilityHeaderActions contribution={currentContribution} />,
     });
     return () => clearPageHeader();
@@ -96,7 +96,7 @@ export function CapabilitiesPage() {
         {section === 'connectors' ? <ConnectorsPage embedded onHeaderActionChange={onHeaderActionChange} /> : null}
         {section === 'devices' ? (
           <section aria-label={sectionTitle} className="mx-auto w-full max-w-7xl px-4 pb-7 sm:px-6 lg:px-8 lg:pb-9">
-            {hasToken ? <DeviceConnectionsPanel zh={language === 'zh'} /> : (
+            {hasToken ? <DeviceConnectionsPanel zh={language.startsWith('zh')} /> : (
               <p className="mt-3 rounded-xl bg-surface-panel px-4 py-3 text-sm text-fg-muted lg:mt-4">{messageBundle.connectorsSettings.tokenHint}</p>
             )}
           </section>

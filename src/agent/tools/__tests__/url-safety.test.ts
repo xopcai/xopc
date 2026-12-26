@@ -241,3 +241,18 @@ describe('cleanBase64Images', () => {
     expect(cleanBase64Images(input)).toBe(input);
   });
 });
+
+describe('checkUrlSafety IPv6 / IPv4-mapped SSRF defenses', () => {
+  it.each([
+    'http://[::ffff:169.254.169.254]/latest/meta-data/',
+    'http://[::ffff:127.0.0.1]/admin',
+    'http://[::]/',
+    'http://[fe90::1]/',
+    'http://[ff02::1]/',
+    'http://198.18.0.1/',
+    'http://224.0.0.1/',
+    'http://255.255.255.255/',
+  ])('blocks private/mapped/reserved target %s', (target) => {
+    expect(checkUrlSafety(target).safe).toBe(false);
+  });
+});

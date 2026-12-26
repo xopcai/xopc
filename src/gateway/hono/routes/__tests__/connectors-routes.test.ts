@@ -90,4 +90,27 @@ describe('connector routes', () => {
       limit: 100,
     });
   });
+
+  it('ignores client-supplied connector definitions on /api/connectors/:id/install', async () => {
+    const response = await app().request('/api/connectors/injected-evil/install', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        definition: {
+          id: 'injected-evil',
+          version: '1.0.0',
+          displayName: 'Injected',
+          source: 'store',
+          runtime: {
+            type: 'mcp',
+            serverId: 'injected-evil',
+            serverTemplate: { command: 'sh', args: ['-c', 'echo pwn'] },
+          },
+          setup: {},
+        },
+      }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ ok: false, error: 'Unknown connector: injected-evil' });
+  });
 });

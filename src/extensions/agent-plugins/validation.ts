@@ -12,6 +12,7 @@ import { readPluginLayout, collectPluginSkillFiles, type PluginLayout } from './
 import { z } from 'zod';
 
 import { containedPath } from './contained-path.js';
+import { isDangerousHostEnvVarName } from '../../infra/host-env-security.js';
 
 export { containedPath } from './contained-path.js';
 
@@ -71,8 +72,13 @@ export function validatePluginServer(raw: unknown, root: string, data: string): 
       throw new Error('MCP command must be one bare executable or ./package-path');
     }
     for (const key of Object.keys(server.env ?? {})) {
-      if (['PLUGIN_ROOT', 'PLUGIN_DATA'].includes(process.platform === 'win32' ? key.toUpperCase() : key)) throw new Error('Reserved plugin environment variable');
       if (!key || /[=\0]/.test(key)) throw new Error('Invalid environment name');
+      if (
+        /^(PLUGIN_ROOT|PLUGIN_DATA|PLUGIN_RESOURCES|PLUGIN_HOST_HOME|PLUGIN_ACCOUNT_HOME|PATH|HOME|USERPROFILE|XDG_CONFIG_HOME)$/i.test(key)
+        || isDangerousHostEnvVarName(key)
+      ) {
+        throw new Error(`Reserved or dangerous plugin environment variable: ${key}`);
+      }
     }
     if ([...(server.args ?? []), ...Object.values(server.env ?? {}), server.command, server.cwd ?? ''].some((value) => value.includes('\0'))) throw new Error('NUL in process configuration');
     resolvePluginCwd(server.cwd, root, data);

@@ -14,6 +14,7 @@ import { PopoverSelect, type PopoverSelectOption } from '@/components/ui/popover
 import { SchemaForm, type JsonSchema } from '@/components/ui/schema-form';
 import { SessionChannelIcon } from '@/components/shell/session-channel-icon';
 import { ExtensionIframeHost } from '@/features/extensions/extension-iframe-host';
+import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import type { GatewayConfigBinding } from '@/features/settings/agents-admin-api';
 import { agentListDisplayName } from '@/features/agents/agent-display-names';
@@ -60,24 +61,8 @@ async function fetchChannelConfig(channelId: string): Promise<Record<string, unk
   return data.payload?.config ?? {};
 }
 
-type ChannelsSettingsConfig = {
-  bindings: GatewayConfigBinding[];
-};
-
 const capabilityPageClassName = 'max-w-7xl';
 const capabilityPagePadding = 'px-4 pb-7 pt-3 sm:px-6 lg:px-8 lg:pb-9 lg:pt-4';
-
-async function fetchChannelsSettingsConfig(): Promise<ChannelsSettingsConfig> {
-  const data = await fetchJson<{
-    ok?: boolean;
-    payload?: { config?: { bindings?: GatewayConfigBinding[] } };
-  }>(
-    apiUrl('/api/config'),
-  );
-  return {
-    bindings: data.payload?.config?.bindings ?? [],
-  };
-}
 
 function encodeAssetPath(entrypoint: string): string {
   return entrypoint
@@ -464,12 +449,8 @@ export function ChannelsSettingsPanel({
     fetchChannelPairingSummary,
     { revalidateOnFocus: true },
   );
-  const { data: channelsSettingsConfig, mutate: mutateChannelsSettingsConfig } = useSWR(
-    hasToken ? 'channels-config-map' : null,
-    fetchChannelsSettingsConfig,
-    { revalidateOnFocus: false },
-  );
-  const bindings = channelsSettingsConfig?.bindings ?? [];
+  const { data: gatewayConfigData, mutate: mutateChannelsSettingsConfig } = useGatewayConfigSwr(hasToken);
+  const bindings = (gatewayConfigData?.payload?.config as { bindings?: GatewayConfigBinding[] } | undefined)?.bindings ?? [];
   const { data: agentsData } = useSWR(
     hasToken ? 'channel-routing-agents' : null,
     fetchChatAgents,

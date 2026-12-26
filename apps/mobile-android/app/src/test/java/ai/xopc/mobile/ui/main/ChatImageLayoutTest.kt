@@ -6,24 +6,28 @@ import org.junit.Test
 
 class ChatImageLayoutTest {
   @Test fun portraitScreenshotFillsCaptionedWidthWithoutHorizontalVoid() {
-    val size = computeSingleChatImageSize(availableWidth = 274f, naturalRatio = 9f / 20f, fillWidth = true)
-    assertEquals(274f, size.width, 0.01f)
-    assertEquals(CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP, size.height, 0.01f)
+    val size = computeSingleChatImageSize(availableWidth = 268f, naturalRatio = 9f / 20f, fillWidth = true)
+    assertEquals(268f, size.width, 0.01f)
+    assertEquals(CHAT_CAPTIONED_SINGLE_PHOTO_MAX_HEIGHT_DP, size.height, 0.01f)
+    assertTrue(prefersTopCropForChatPhoto(9f / 20f))
+    assertTrue(!prefersTopCropForChatPhoto(3f / 4f))
+    assertTrue(!prefersTopCropForChatPhoto(16f / 9f))
+    assertTrue(!prefersTopCropForChatPhoto(null))
   }
 
   @Test fun standalonePortraitScreenshotUsesSleekPortraitWidth() {
     val size = computeSingleChatImageSize(availableWidth = 310f, naturalRatio = 9f / 20f, fillWidth = false)
-    assertTrue("Standalone portrait width should be sleek (~198dp), got ${size.width}", size.width in 190f..210f)
+    assertTrue("Standalone portrait width should be sleek (~174dp), got ${size.width}", size.width in 168f..182f)
     assertEquals(CHAT_SINGLE_PHOTO_MAX_HEIGHT_DP, size.height, 0.01f)
   }
 
   @Test fun landscapePhotoPreservesNaturalRatioWithinBounds() {
-    val captioned = computeSingleChatImageSize(availableWidth = 274f, naturalRatio = 16f / 9f, fillWidth = true)
-    assertEquals(274f, captioned.width, 0.01f)
-    assertEquals(274f / (16f / 9f), captioned.height, 0.5f)
+    val captioned = computeSingleChatImageSize(availableWidth = 268f, naturalRatio = 16f / 9f, fillWidth = true)
+    assertEquals(268f, captioned.width, 0.01f)
+    assertEquals(268f / (16f / 9f), captioned.height, 0.5f)
 
-    val ultrawide = computeSingleChatImageSize(availableWidth = 274f, naturalRatio = 4f, fillWidth = true)
-    assertEquals(274f, ultrawide.width, 0.01f)
+    val ultrawide = computeSingleChatImageSize(availableWidth = 268f, naturalRatio = 4f, fillWidth = true)
+    assertEquals(268f, ultrawide.width, 0.01f)
     assertTrue("Ultrawide height should stay comfortably tappable", ultrawide.height >= CHAT_SINGLE_PHOTO_MIN_HEIGHT_DP)
   }
 
@@ -53,11 +57,11 @@ class ChatImageLayoutTest {
   }
 
   @Test fun captionedUserPhotoBubbleStaysBalancedBetweenMinAndMax() {
-    assertEquals(236f, computeUserPhotoBubbleWidth(320f, textWidth = 90f, imageCount = 1, imageOnly = false), 0.01f)
-    assertEquals(280f, computeUserPhotoBubbleWidth(320f, textWidth = 280f, imageCount = 1, imageOnly = false), 0.01f)
-    assertEquals(288f, computeUserPhotoBubbleWidth(320f, textWidth = 360f, imageCount = 1, imageOnly = false), 0.01f)
+    assertEquals(216f, computeUserPhotoBubbleWidth(320f, textWidth = 90f, imageCount = 1, imageOnly = false), 0.01f)
+    assertEquals(250f, computeUserPhotoBubbleWidth(320f, textWidth = 250f, imageCount = 1, imageOnly = false), 0.01f)
+    assertEquals(268f, computeUserPhotoBubbleWidth(320f, textWidth = 360f, imageCount = 1, imageOnly = false), 0.01f)
     assertEquals(264f, computeUserPhotoBubbleWidth(320f, textWidth = 90f, imageCount = 3, imageOnly = false), 0.01f)
-    assertEquals(288f, computeUserPhotoBubbleWidth(320f, textWidth = 0f, imageCount = 3, imageOnly = true), 0.01f)
+    assertEquals(268f, computeUserPhotoBubbleWidth(320f, textWidth = 0f, imageCount = 3, imageOnly = true), 0.01f)
   }
 
   @Test fun imageStackWrapsCircularlyAndCapsVisibleLayersAtThree() {

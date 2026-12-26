@@ -11,10 +11,10 @@ describe('user message bubble width', () => {
 
   it('sizes Telegram-style photo bubbles cohesively for standalone and captioned messages', () => {
     expect(chatUserPhotoBubbleWidth('', 1, true)).toBe('256vp');
-    expect(chatUserPhotoBubbleWidth('', 3, true)).toBe('288vp');
-    expect(chatUserPhotoBubbleWidth('看看这张图', 1, false)).toBe('236vp');
+    expect(chatUserPhotoBubbleWidth('', 3, true)).toBe('268vp');
+    expect(chatUserPhotoBubbleWidth('看看这张图', 1, false)).toBe('216vp');
     expect(chatUserPhotoBubbleWidth('看看这三张图', 3, false)).toBe('264vp');
-    expect(chatUserPhotoBubbleWidth('很长的文字'.repeat(20), 1, false)).toBe('288vp');
+    expect(chatUserPhotoBubbleWidth('很长的文字'.repeat(20), 1, false)).toBe('268vp');
   });
 
   it('grows for mixed Chinese and English text without jumping to full width', () => {

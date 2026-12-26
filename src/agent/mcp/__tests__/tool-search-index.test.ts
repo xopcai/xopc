@@ -95,6 +95,31 @@ describe('bilingual hybrid tool search index', () => {
     expect(hits[0]?.exact).toBe(true);
   });
 
+  it('does not cross-contaminate unrelated SaaS brand queries as synonyms', () => {
+    const saasCatalog: SearchableToolMetadata[] = [
+      {
+        name: 'mcp__jira__get_ticket',
+        label: 'jira/get_ticket',
+        description: 'Fetch a Jira ticket by key',
+        namespace: { name: 'mcp__jira', aliases: ['jira'] },
+      },
+      {
+        name: 'mcp__figma__export_frame',
+        label: 'figma/export_frame',
+        description: 'Export a Figma design frame as PNG',
+        namespace: { name: 'mcp__figma', aliases: ['figma'] },
+      },
+      {
+        name: 'mcp__stripe__list_charges',
+        label: 'stripe/list_charges',
+        description: 'List Stripe payment charges',
+        namespace: { name: 'mcp__stripe', aliases: ['stripe'] },
+      },
+    ];
+    const hits = rankToolsHybrid('jira', saasCatalog, { limit: 5 });
+    expect(hits.map(h => h.name)).toEqual(['mcp__jira__get_ticket']);
+  });
+
   it('does not let noisy schema parameter descriptions outrank core tool name/description matches', () => {
     const hits = rankToolsHybrid('github create issue repository', catalog, { limit: 3 });
     expect(hits[0]?.name).toBe('mcp__github__create_issue');

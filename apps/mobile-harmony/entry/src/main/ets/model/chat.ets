@@ -1,5 +1,6 @@
 import type { XopcTurnClaim } from './realtime';
 import type { XopcChatScheduleMode, XopcChatScheduleRule } from './chatSchedule';
+import type { XopcMemoryReceipt } from './userUnderstanding';
 
 export interface XopcSessionActiveSchedule {
   id: string;
@@ -359,6 +360,7 @@ export interface XopcChatRow { id: string; role: string; text: string; thinking?
   generatedMediaIds?: string[];
   sendState?: string;
   toolCalls?: XopcChatTool[]; toolResultId?: string; toolResultError?: boolean; toolResultDetails?: Object;
+  memoryReceipts?: XopcMemoryReceipt[];
   blocks?: XopcChatBlock[]; outcome?: XopcTurnOutcome; turnId?: string; live?: boolean; progress?: string; sourceIds?: string[];
   activityTools?: XopcLiveActivityTool[]; activityUpdatedAtMs?: number; executionActivity?: boolean; runStatus?: string;
   liveStatus?: XopcLiveExecutionStatus;

@@ -630,6 +630,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
             if (isSkillCatalogConfigReloadSection(section)) {
               mutableState.update { it.copy(skillsSyncRevision = it.skillsSyncRevision + 1) }
             }
+          } else if (topic == "gateway" && eventName == "memory.changed") {
+            mutableState.update { it.copy(memorySyncRevision = it.memorySyncRevision + 1) }
           } else if (topic == "sessions") {
             handleSessionsTopicEvent(eventName, data)
           }
@@ -652,7 +654,12 @@ class GatewayViewModel internal constructor(application: Application, internal v
               refreshChatSchedule(id)
             }
           } else if (topic == "gateway") {
-            mutableState.update { it.copy(skillsSyncRevision = it.skillsSyncRevision + 1) }
+            mutableState.update {
+              it.copy(
+                skillsSyncRevision = it.skillsSyncRevision + 1,
+                memorySyncRevision = it.memorySyncRevision + 1,
+              )
+            }
             if (mutableState.value.selectedConversationId != null) {
               refreshSecretRequests()
             }
@@ -3175,8 +3182,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
           selectProjectConversation(result.conversationId, projectChatOriginId)
         } else {
           selectConversation(result.conversationId)
-          mutableState.update { it.copy(chatNavigationId = result.conversationId) }
         }
+        mutableState.update { it.copy(chatNavigationId = result.conversationId) }
         loadConversations()
       } catch (error: CancellationException) {
         throw error
@@ -3237,9 +3244,15 @@ class GatewayViewModel internal constructor(application: Application, internal v
               draft.conversationId, "", 0, isLocalDraft = true)) +
               current.progress.projectSessions.filterNot { it.id == draft.conversationId })
           else current.progress) }
+        knownLocalDraftIds += draft.conversationId
         if (projectChatOriginId != null) selectProjectConversation(draft.conversationId, projectChatOriginId)
         else selectConversation(draft.conversationId)
-        if (prompt != null) mutableState.update { it.copy(chatNavigationId = draft.conversationId) }
+        mutableState.update {
+          it.copy(
+            selectedAgentId = draft.agentId.ifBlank { it.selectedAgentId },
+            chatNavigationId = draft.conversationId,
+          )
+        }
         loadConversations()
       } catch (error: CancellationException) {
         throw error

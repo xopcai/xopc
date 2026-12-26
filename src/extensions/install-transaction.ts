@@ -5,14 +5,16 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
 } from 'node:fs';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
+import { containedPath } from './agent-plugins/contained-path.js';
 import {
   installExtensionFromStoreZip,
   installFromLocal,
   installFromNpm,
+  isSafeExtensionId,
   type InstallResult,
 } from './install.js';
 
@@ -30,6 +32,78 @@ export interface StagedExtensionInstall {
   committed: boolean;
 }
 
+const STATIC_IMPORT_SPECIFIER_RE =
+  /(?:^|[\s;{}()])(?:import|export)\s+(?:[^'"]*?\s+from\s+)?(['"])([^'"\n]+)\1|(?:^|[^\w$.])(?:import|require)\s*\(\s*(['"])([^'"\n]+)\3\s*\)/gm;
+
+function stripJsComments(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+}
+
+function resolveRelativeModuleFile(baseDir: string, rootDir: string, specifier: string): string | null {
+  const candidates = [
+    resolve(baseDir, specifier),
+    resolve(baseDir, `${specifier}.js`),
+    resolve(baseDir, `${specifier}.mjs`),
+    resolve(baseDir, `${specifier}.cjs`),
+    resolve(baseDir, specifier, 'index.js'),
+    resolve(baseDir, specifier, 'index.mjs'),
+    resolve(baseDir, specifier, 'index.cjs'),
+  ];
+  for (const candidate of candidates) {
+    let safePath: string;
+    try {
+      safePath = containedPath(rootDir, candidate);
+    } catch {
+      throw new Error(`Relative import escapes extension root: ${specifier}`);
+    }
+    if (existsSync(safePath) && statSync(safePath).isFile()) {
+      return safePath;
+    }
+  }
+  return null;
+}
+
+/**
+ * Statically validate that the extension entrypoint and its relative JS imports exist
+ * inside the staged package directory without executing untrusted module code.
+ */
+function verifyStaticRelativeImports(rootDir: string, entryFile: string): void {
+  const visited = new Set<string>();
+  const queue = [entryFile];
+  const maxFiles = 500;
+
+  while (queue.length > 0 && visited.size < maxFiles) {
+    const current = queue.shift()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+
+    if (!/\.(?:js|mjs|cjs)$/i.test(current)) continue;
+    const raw = readFileSync(current, 'utf8');
+    const cleaned = stripJsComments(raw);
+    const currentDir = dirname(current);
+    const relCurrent = relative(rootDir, current) || current;
+
+    STATIC_IMPORT_SPECIFIER_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = STATIC_IMPORT_SPECIFIER_RE.exec(cleaned)) !== null) {
+      const specifier = match[2] ?? match[4];
+      if (!specifier || (!specifier.startsWith('./') && !specifier.startsWith('../'))) {
+        continue;
+      }
+      const cleanSpec = specifier.split(/[?#]/, 1)[0];
+      const resolved = resolveRelativeModuleFile(currentDir, rootDir, cleanSpec);
+      if (!resolved) {
+        throw new Error(`Cannot find module '${specifier}' imported from ${relCurrent}`);
+      }
+      if (!visited.has(resolved)) {
+        queue.push(resolved);
+      }
+    }
+  }
+}
+
 async function validateStagedInstall(
   result: InstallResult,
   stagingRoot: string,
@@ -38,20 +112,31 @@ async function validateStagedInstall(
   if (!result.ok || !result.extensionId || !result.targetDir) {
     throw new Error(result.error ?? 'Extension staging failed');
   }
+  if (!isSafeExtensionId(result.extensionId)) {
+    throw new Error(`Invalid extension ID: ${result.extensionId}`);
+  }
 
-  const manifestPath = join(result.targetDir, 'xopc.extension.json');
+  const manifestPath = containedPath(result.targetDir, join(result.targetDir, 'xopc.extension.json'));
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as ExtensionManifestEntry;
   if (!manifest.main) throw new Error('Extension manifest must declare main');
+  if (isAbsolute(manifest.main)) {
+    throw new Error(`Extension manifest main must be a relative path: ${manifest.main}`);
+  }
 
-  const mainUrl = pathToFileURL(join(result.targetDir, manifest.main));
-  mainUrl.searchParams.set('xopcInstallCheck', `${Date.now()}-${Math.random()}`);
-  await import(mainUrl.href);
+  const mainFile = containedPath(result.targetDir, resolve(result.targetDir, manifest.main));
+  if (!existsSync(mainFile) || !statSync(mainFile).isFile()) {
+    throw new Error(`Main entry not found: ${manifest.main}`);
+  }
+
+  verifyStaticRelativeImports(result.targetDir, mainFile);
+
+  const targetDir = containedPath(extensionsDir, join(extensionsDir, result.extensionId));
 
   return {
     extensionId: result.extensionId,
     stagingRoot,
     stagedExtensionDir: result.targetDir,
-    targetDir: join(extensionsDir, result.extensionId),
+    targetDir,
     committed: false,
   };
 }

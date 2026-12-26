@@ -826,7 +826,10 @@ export async function downloadConnectorStoreZipBuffer(
 ): Promise<Buffer> {
   const base = normalizeBaseUrl(storeBaseUrl);
   assertDownloadUrlAllowed(downloadUrl, base);
-  const res = await fetch(downloadUrl, { redirect: 'error' });
+  const res = await fetch(downloadUrl, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(30_000),
+  });
   if (!res.ok) {
     throw new Error(`Failed to download connector archive (${res.status})`);
   }

@@ -90,7 +90,7 @@ it.each(['qwen-token-plan-cn', 'qwen-token-plan', 'qwen-token-plan-individual', 
   expect(getProviderSetupProfile(provider)).toMatchObject({ access: 'subscription', interactiveOnly: false });
 });
 
-it('pairs google and google-ai-ultra under the Google brand and recommends Gemini 4 Hydrogen for Google AI Ultra', () => {
+it('pairs google and google-ai-ultra under the Google brand and recommends Gemini Helium for Google AI Ultra', () => {
   expect(getProviderSetupProfile('google', 'Google AI')).toMatchObject({ brand: 'Google', credential: 'api-key' });
   expect(getProviderSetupProfile('google-ai-ultra', 'Google AI Ultra (OAuth)', true)).toMatchObject({
     brand: 'Google',
@@ -101,11 +101,12 @@ it('pairs google and google-ai-ultra under the Google brand and recommends Gemin
   data.models = [
     { ref: 'google-ai-ultra/gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', vision: true, reasoning: true, recommended: true },
     { ref: 'google-ai-ultra/gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', vision: true, reasoning: true, recommended: true },
+    { ref: 'google-ai-ultra/gemini-helium', name: 'Gemini Helium', vision: true, reasoning: true, recommended: true },
     { ref: 'google-ai-ultra/gemini-4-neon', name: 'Gemini 4 Neon', vision: true, reasoning: true, recommended: true },
   ];
   const preview = previewProviderSetup(data, { mode: 'replace' });
-  expect(preview.uses.find(use => use.id === 'chat')?.recommended).toBe('google-ai-ultra/gemini-4-hydrogen');
-  expect(preview.taskModels.reasoning).toBe('google-ai-ultra/gemini-4-hydrogen');
+  expect(preview.uses.find(use => use.id === 'chat')?.recommended).toBe('google-ai-ultra/gemini-helium');
+  expect(preview.taskModels.reasoning).toBe('google-ai-ultra/gemini-helium');
 });
 it('offers and applies Bailian background models without changing the chat route', () => {
   const data = snapshot('qwen-token-plan-cn');

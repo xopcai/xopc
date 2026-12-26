@@ -1,5 +1,6 @@
 import { XopcArtifact, XopcChatBlock, XopcChatRow, XopcChatTool, XopcContentBlock, XopcHistoryMedia,
   XopcProductDelivery, XopcProductPresentation, XopcProductReference, XopcTurnOutcome, XopcReviewFinding, XopcMessage, XopcAudioCandidate, XopcAudioWire } from '../model/chat';
+import { XopcMemoryReceipt } from '../model/userUnderstanding';
 import { markdownLink } from './markdown';
 import { mergeChatA2uiUpdates } from './chatA2ui';
 import { isRichUiPresentationKind } from './chatRichUi';
@@ -243,12 +244,90 @@ export function chatDeliveries(row: XopcChatRow): XopcProductDelivery[] {
   return Array.from(results.values());
 }
 
+interface XopcMemoryReceiptEnvelope {
+  receipt?: XopcMemoryReceipt;
+  memoryReceipt?: XopcMemoryReceipt;
+  details?: XopcMemoryReceiptEnvelope;
+  status?: string;
+  revisionId?: string;
+  docId?: string;
+  docTitle?: string;
+  summary?: string;
+  newContent?: string;
+}
+
+function normalizeMemoryReceipt(raw?: Object): XopcMemoryReceipt | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const candidate = raw as XopcMemoryReceiptEnvelope;
+  const nested = candidate.memoryReceipt ?? candidate.receipt;
+  if (nested && typeof nested === 'object') {
+    const resolved = normalizeMemoryReceipt(nested);
+    if (resolved) return resolved;
+  }
+  if (candidate.details && candidate.details !== raw) {
+    const resolved = normalizeMemoryReceipt(candidate.details);
+    if (resolved) return resolved;
+  }
+  const docId = typeof candidate.docId === 'string' ? candidate.docId.trim() : '';
+  const summary = typeof candidate.summary === 'string' ? candidate.summary.trim() : '';
+  if (!docId || !summary) return undefined;
+  const status = typeof candidate.status === 'string' && candidate.status.trim() ? candidate.status.trim() : 'saved';
+  const docTitle = typeof candidate.docTitle === 'string' && candidate.docTitle.trim() ? candidate.docTitle.trim() : docId;
+  const revisionId = typeof candidate.revisionId === 'string' && candidate.revisionId.trim() ? candidate.revisionId.trim() : undefined;
+  const newContent = typeof candidate.newContent === 'string' && candidate.newContent.trim() ? candidate.newContent.trim() : undefined;
+  return { status, revisionId, docId, docTitle, summary, newContent };
+}
+
+export function extractMemoryReceiptFromPayload(toolName?: string, details?: Object, result?: Object): XopcMemoryReceipt | undefined {
+  if (!toolName || chatToolKey(toolName).toLowerCase() !== 'memory_write') return undefined;
+  const fromDetails = normalizeMemoryReceipt(details);
+  if (fromDetails) return fromDetails;
+  if (result !== undefined && result !== null) {
+    if (typeof result === 'string') {
+      try {
+        const parsed = JSON.parse(result) as Object;
+        return normalizeMemoryReceipt(parsed);
+      } catch (_) {
+        return undefined;
+      }
+    }
+    return normalizeMemoryReceipt(result);
+  }
+  return undefined;
+}
+
+export function mergeMemoryReceipts(
+  existing?: XopcMemoryReceipt[],
+  incoming?: XopcMemoryReceipt[],
+): XopcMemoryReceipt[] | undefined {
+  if (!existing?.length && !incoming?.length) return undefined;
+  const byKey = new Map<string, XopcMemoryReceipt>();
+  for (const item of (existing ?? []).concat(incoming ?? [])) {
+    const key = item.revisionId || (item.docId + ':' + item.summary);
+    byKey.set(key, item);
+  }
+  const merged = Array.from(byKey.values());
+  return merged.length > 0 ? merged : undefined;
+}
+
+export function extractMemoryReceiptsFromToolCalls(toolCalls?: XopcChatTool[]): XopcMemoryReceipt[] {
+  if (!toolCalls?.length) return [];
+  const receipts: XopcMemoryReceipt[] = [];
+  for (const call of toolCalls) {
+    if (call.isError) continue;
+    const receipt = extractMemoryReceiptFromPayload(call.name, call.details, call.result);
+    if (receipt) receipts.push(receipt);
+  }
+  return mergeMemoryReceipts(undefined, receipts) ?? [];
+}
+
 export function refreshChatRow(row: XopcChatRow): XopcChatRow {
   const blocks = row.blocks || [];
   row.text = blocks.filter((block: XopcChatBlock): boolean => block.kind === 'text').map((block: XopcChatBlock): string => block.text).join('\n').trim();
   row.thinking = blocks.filter((block: XopcChatBlock): boolean => block.kind === 'thinking').map((block: XopcChatBlock): string => block.text).join('\n').trim();
   row.toolCalls = blocks.filter((block: XopcChatBlock): boolean => !!block.call).map((block: XopcChatBlock): XopcChatTool => block.call!);
   row.tools = row.toolCalls.map((call: XopcChatTool): string => call.name + '\n' + chatResultText(call.input) + '\n' + (call.result || '')).join('\n').trim();
+  row.memoryReceipts = mergeMemoryReceipts(row.memoryReceipts, extractMemoryReceiptsFromToolCalls(row.toolCalls));
   return row;
 }
 
@@ -271,6 +350,9 @@ export function mergeAssistantRows(rows: XopcChatRow[]): XopcChatRow[] {
     if (previous.timestampMs === undefined && row.timestampMs !== undefined) previous.timestampMs = row.timestampMs;
     previous.executionActivity = previous.executionActivity || row.executionActivity;
     if (previous.deliveries || row.deliveries) previous.deliveries = (previous.deliveries || []).concat(row.deliveries || []);
+    if (previous.memoryReceipts || row.memoryReceipts) {
+      previous.memoryReceipts = mergeMemoryReceipts(previous.memoryReceipts, row.memoryReceipts);
+    }
     if (row.a2uiUpdates) previous.a2uiUpdates = mergeChatA2uiUpdates(previous.a2uiUpdates, row.a2uiUpdates);
     if (previous.generatedMediaIds || row.generatedMediaIds) {
       previous.generatedMediaIds = Array.from(new Set<string>((previous.generatedMediaIds ?? []).concat(row.generatedMediaIds ?? [])));

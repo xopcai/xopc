@@ -12,6 +12,7 @@ import useSWR, { useSWRConfig } from 'swr';
 
 import { MarkdownView } from '@/components/markdown/markdown-view';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { CapabilityIcon } from '@/features/capabilities/capability-icon';
 import {
@@ -74,6 +75,7 @@ export function ExtensionMarketplacePanel({
   const extensions = useExtensions();
   const { mutate } = useSWRConfig();
   const [ui, dispatch] = useReducer(uiPatchReducer<MarketplaceUi>, initialMarketplaceUi);
+  const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(null);
   const { debounced, detailPkg, quickInstallPkg, rowBusy, actionError, restartHint } = ui;
   const listKey = hasToken ? `marketplace-${debounced}` : null;
 
@@ -217,12 +219,7 @@ export function ExtensionMarketplacePanel({
                           </Button> : <Button variant="tonal"
                             type="button"
                             disabled={busy}
-                            onClick={() => {
-                              if (!window.confirm(copy.marketplaceUninstallConfirm)) return;
-                              void runUninstall(e.id).catch(() => {
-                                /* error surfaced via actionError */
-                              });
-                            }}
+                            onClick={() => setConfirmUninstallId(e.id)}
                             className="gap-1.5 rounded-lg text-xs"
                           >
                             {busy ? (
@@ -238,9 +235,7 @@ export function ExtensionMarketplacePanel({
                           type="button"
                           onClick={() => dispatch({
                             type: 'patch',
-                            patch: e.packageType === 'plugin'
-                              ? { detailPkg: e.id, quickInstallPkg: null }
-                              : { detailPkg: e.id, quickInstallPkg: null },
+                            patch: { detailPkg: e.id, quickInstallPkg: null },
                           })}
                           className="min-w-16 rounded-lg text-xs"
                         >
@@ -271,6 +266,23 @@ export function ExtensionMarketplacePanel({
           onUninstall={runUninstall}
         />
       ) : null}
+      <ConfirmDialog
+        open={confirmUninstallId !== null}
+        onCancel={() => setConfirmUninstallId(null)}
+        title={copy.marketplaceUninstall}
+        description={copy.marketplaceUninstallConfirm}
+        confirmLabel={copy.marketplaceUninstall}
+        destructive
+        onConfirm={() => {
+          const targetId = confirmUninstallId;
+          setConfirmUninstallId(null);
+          if (targetId) {
+            void runUninstall(targetId).catch(() => {
+              /* error surfaced via actionError */
+            });
+          }
+        }}
+      />
     </div>
   );
 }
@@ -293,6 +305,7 @@ function ExtensionMarketplaceDetailDialog({
   onUninstall: (id: string) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
+  const [detailConfirm, setDetailConfirm] = useState<'reinstall' | 'uninstall' | null>(null);
   const language = useLocaleStore(state => state.language);
   const [riskAccepted, setRiskAccepted] = useState(false);
   const hasToken = useGatewayStore((s) => Boolean(s.conversationId));
@@ -391,7 +404,7 @@ function ExtensionMarketplaceDetailDialog({
                     <dd>{data.downloads}</dd>
                   </div>
                 </dl>
-                <PluginScopePreview data={data} zh={language === 'zh'} />
+                <PluginScopePreview data={data} zh={language.startsWith('zh')} />
                 {installKind !== 'bundled' ? (
                   <section className="mt-5 space-y-3 rounded-lg border border-edge bg-surface-base p-4">
                     <div className="flex items-start gap-2.5">
@@ -490,10 +503,11 @@ function ExtensionMarketplaceDetailDialog({
                     disabled={busy || !data.installability.available || !riskAccepted}
                     onClick={() => {
                       if (userInstalled) {
-                        if (!window.confirm(copy.marketplaceReinstallConfirm)) return;
+                        setDetailConfirm('reinstall');
+                        return;
                       }
                       setBusy(true);
-                      void onInstall(packageName, userInstalled)
+                      void onInstall(packageName, false)
                         .catch(() => {
                           /* parent sets actionError */
                         })
@@ -513,16 +527,7 @@ function ExtensionMarketplaceDetailDialog({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => {
-                        if (!window.confirm(copy.marketplaceUninstallConfirm)) return;
-                        setBusy(true);
-                        void onUninstall(packageName)
-                          .then(() => onClose())
-                          .catch(() => {
-                            /* parent */
-                          })
-                          .finally(() => setBusy(false));
-                      }}
+                      onClick={() => setDetailConfirm('uninstall')}
                       className={cn(
                         'inline-flex items-center justify-center gap-1.5 rounded-lg border border-edge px-3 py-2 text-sm font-medium text-fg',
                         'hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
@@ -539,6 +544,34 @@ function ExtensionMarketplaceDetailDialog({
           ) : null}
         </Dialog.Content>
       </Dialog.Portal>
+      <ConfirmDialog
+        open={detailConfirm !== null}
+        onCancel={() => setDetailConfirm(null)}
+        title={detailConfirm === 'reinstall' ? copy.marketplaceReinstall : copy.marketplaceUninstall}
+        description={detailConfirm === 'reinstall' ? copy.marketplaceReinstallConfirm : copy.marketplaceUninstallConfirm}
+        confirmLabel={detailConfirm === 'reinstall' ? copy.marketplaceReinstall : copy.marketplaceUninstall}
+        destructive={detailConfirm === 'uninstall'}
+        onConfirm={() => {
+          const mode = detailConfirm;
+          setDetailConfirm(null);
+          if (mode === 'reinstall') {
+            setBusy(true);
+            void onInstall(packageName, true)
+              .catch(() => {
+                /* parent sets actionError */
+              })
+              .finally(() => setBusy(false));
+          } else if (mode === 'uninstall') {
+            setBusy(true);
+            void onUninstall(packageName)
+              .then(() => onClose())
+              .catch(() => {
+                /* parent */
+              })
+              .finally(() => setBusy(false));
+          }
+        }}
+      />
     </Dialog.Root>
   );
 }

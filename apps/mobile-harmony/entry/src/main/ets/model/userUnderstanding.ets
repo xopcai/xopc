@@ -43,7 +43,7 @@ export interface XopcMemoryParsedEntry {
   entryDate?: string;
   pinned: boolean;
   isHardRule: boolean;
-  checked?: boolean;
+  checked?: boolean | null;
   origin: string;
   sourceRef?: string;
   rawText: string;
@@ -78,11 +78,17 @@ export interface XopcMemoryReceipt {
   docId: string;
   docTitle: string;
   summary: string;
+  newContent?: string;
 }
 
 export interface XopcMemoryPatchResponse {
   receipt: XopcMemoryReceipt;
   doc: XopcMemoryParsedDoc;
+}
+
+export interface XopcMemoryRawSaveResponse {
+  doc: XopcMemoryParsedDoc;
+  revision?: XopcMemoryRevision;
 }
 
 export interface XopcMemoryRevision {
@@ -146,6 +152,26 @@ export interface XopcMemoryPatchPayload {
   entryKey?: string;
   pinned?: boolean;
   isHardRule?: boolean;
-  checked?: boolean;
+  checked?: boolean | null;
   recordHistory?: boolean;
+}
+
+export interface XopcTurnMemoryReference {
+  objectType: string;
+  objectId: string;
+  included: boolean;
+  content: string;
+  origin?: string;
+  sourceLabel?: string;
+  docId?: string;
+  docTitle?: string;
+  sectionTitle?: string;
+  entryKey?: string;
+  entryDate?: string;
+  sourceRef?: string;
+}
+
+export interface XopcTurnExecutionContextResponse {
+  turnId?: string;
+  resolvedItems: XopcTurnMemoryReference[];
 }

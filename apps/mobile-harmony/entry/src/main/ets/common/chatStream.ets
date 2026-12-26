@@ -1,5 +1,5 @@
 import { XopcChatRow, XopcChatBlock, XopcStreamPayload, XopcTurnOutcome, XopcProductDelivery, XopcLiveActivityTool } from '../model/chat';
-import { chatOutcome, chatReview, refreshChatRow } from './chatRichContent';
+import { chatOutcome, chatReview, refreshChatRow, extractMemoryReceiptFromPayload, mergeMemoryReceipts } from './chatRichContent';
 import { reduceChatLiveActivity } from './chatLiveActivity';
 import { chatA2uiUpdate, mergeChatA2uiUpdates } from './chatA2ui';
 
@@ -10,7 +10,7 @@ export function reduceChatStream(previous: XopcChatRow | undefined, event: strin
     a2uiUpdates: previous.a2uiUpdates,
     timestampMs: previous.timestampMs,
     refs: previous.refs, outcome: previous.outcome, turnId: previous.turnId, live: previous.live,
-    progress: previous.progress, sourceIds: previous.sourceIds, deliveries: previous.deliveries, generatedMediaIds: previous.generatedMediaIds, runStatus: previous.runStatus,
+    progress: previous.progress, sourceIds: previous.sourceIds, deliveries: previous.deliveries, memoryReceipts: previous.memoryReceipts?.slice(), generatedMediaIds: previous.generatedMediaIds, runStatus: previous.runStatus,
     activityUpdatedAtMs: previous.activityUpdatedAtMs,
     liveStatus: previous.liveStatus,
     executionActivity: previous.executionActivity,
@@ -76,10 +76,16 @@ export function reduceChatStream(previous: XopcChatRow | undefined, event: strin
   } else if (event === 'ui_surface') {
     const update = chatA2uiUpdate(payload);
     if (update) row.a2uiUpdates = mergeChatA2uiUpdates(row.a2uiUpdates, [update]);
-  } else if (event === 'tool_end' && payload.deliveries?.length) {
-    const deliveries = new Map<string, XopcProductDelivery>();
-    for (const delivery of (row.deliveries || []).concat(payload.deliveries)) deliveries.set(JSON.stringify(delivery), delivery);
-    row.deliveries = Array.from(deliveries.values());
+  } else if (event === 'tool_end') {
+    if (payload.deliveries?.length) {
+      const deliveries = new Map<string, XopcProductDelivery>();
+      for (const delivery of (row.deliveries || []).concat(payload.deliveries)) deliveries.set(JSON.stringify(delivery), delivery);
+      row.deliveries = Array.from(deliveries.values());
+    }
+    const memReceipt = extractMemoryReceiptFromPayload(payload.toolName, payload.details, payload.result);
+    if (memReceipt) {
+      row.memoryReceipts = mergeMemoryReceipts(row.memoryReceipts, [memReceipt]);
+    }
   } else if (event === 'tts_audio' && payload.uri) {
     const media = row.media || [];
     if (!media.some((file): boolean => file.uri === payload.uri)) media.push({ id: row.id + ':audio:' + media.length,

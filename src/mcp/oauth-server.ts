@@ -11,6 +11,8 @@ export const BUILTIN_OAUTH_SUBJECT = 'xopc-owner';
 const ACCESS_TOKEN_TTL_SEC = 15 * 60;
 const AUTH_CODE_TTL_MS = 5 * 60 * 1_000;
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
+const MAX_REGISTERED_OAUTH_CLIENTS = 100;
+const REVOKED_REFRESH_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
 
 interface StoredSigningKey {
   kid: string;
@@ -62,6 +64,30 @@ const signingKeys = new DurableState<StoredSigningKey>('mcp-oauth-signing-key');
 const oauthClients = new DurableState<RegisteredOAuthClient>('mcp-oauth-clients');
 const authCodes = new DurableState<StoredAuthCode>('mcp-oauth-codes');
 const refreshTokens = new DurableState<StoredRefreshToken>('mcp-oauth-refresh-tokens');
+
+function pruneExpiredOAuthArtifacts(now = Date.now()): void {
+  for (const code of authCodes.values()) {
+    if (code.used || code.expiresAt <= now) {
+      authCodes.delete(code.codeHash);
+    }
+  }
+  for (const token of refreshTokens.values()) {
+    const expired = token.expiresAt <= now;
+    const oldRevoked = token.revokedAt !== undefined && now - token.revokedAt > REVOKED_REFRESH_RETENTION_MS;
+    if (expired || oldRevoked) {
+      refreshTokens.delete(token.tokenHash);
+    }
+  }
+}
+
+function revokeAllTokensForConnection(connectionId: string, now = Date.now()): void {
+  for (const token of refreshTokens.values()) {
+    if (token.connectionId === connectionId && token.revokedAt === undefined) {
+      refreshTokens.set(token.tokenHash, { ...token, revokedAt: now });
+    }
+  }
+  revokeRemoteMcpConnection(connectionId);
+}
 
 function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -132,6 +158,9 @@ export function registerBuiltinOAuthClient(rawInput: unknown): {
   client: RegisteredOAuthClient;
   clientSecret?: string;
 } {
+  if (oauthClients.values().length >= MAX_REGISTERED_OAUTH_CLIENTS) {
+    throw new Error('Maximum number of registered OAuth clients reached');
+  }
   const parsed = OAuthClientRegistrationSchema.parse(rawInput);
   const clientId = `xopc_client_${randomBytes(12).toString('base64url')}`;
   const needsSecret = parsed.token_endpoint_auth_method !== 'none';
@@ -161,6 +190,23 @@ export function listBuiltinOAuthClients(): RegisteredOAuthClient[] {
 export function deleteBuiltinOAuthClient(clientId: string): boolean {
   if (!oauthClients.get(clientId)) return false;
   oauthClients.delete(clientId);
+  const now = Date.now();
+  const revokedConnections = new Set<string>();
+  for (const code of authCodes.values()) {
+    if (code.clientId === clientId) {
+      authCodes.delete(code.codeHash);
+      revokedConnections.add(code.connectionId);
+    }
+  }
+  for (const token of refreshTokens.values()) {
+    if (token.clientId === clientId) {
+      refreshTokens.set(token.tokenHash, { ...token, revokedAt: token.revokedAt ?? now });
+      revokedConnections.add(token.connectionId);
+    }
+  }
+  for (const connectionId of revokedConnections) {
+    revokeRemoteMcpConnection(connectionId);
+  }
   return true;
 }
 
@@ -202,6 +248,7 @@ export function approveBuiltinOAuthAuthorization(params: {
     replaceExisting: true,
   });
 
+  pruneExpiredOAuthArtifacts();
   const code = randomBytes(32).toString('base64url');
   const codeHash = sha256Hex(code);
   authCodes.set(codeHash, {
@@ -276,22 +323,32 @@ export async function exchangeBuiltinOAuthCode(params: {
     throw new Error('invalid_client');
   }
   const codeHash = sha256Hex(params.code);
-  const stored = authCodes.get(codeHash);
-  if (!stored || stored.used || stored.expiresAt <= Date.now()) {
-    throw new Error('invalid_grant');
+  const now = Date.now();
+  const consumed = authCodes.update<
+    | { ok: true; stored: StoredAuthCode }
+    | { ok: false; error: 'invalid_grant' | 'invalid_target' }
+  >(codeHash, (current) => {
+    if (!current || current.used || current.expiresAt <= now) {
+      return { value: current, result: { ok: false, error: 'invalid_grant' } };
+    }
+    if (current.clientId !== params.clientId || current.redirectUri !== params.redirectUri) {
+      return { value: current, result: { ok: false, error: 'invalid_grant' } };
+    }
+    if (params.resource && params.resource !== current.resource) {
+      return { value: current, result: { ok: false, error: 'invalid_target' } };
+    }
+    if (!safeEqualString(sha256Base64Url(params.codeVerifier), current.codeChallenge)) {
+      return { value: current, result: { ok: false, error: 'invalid_grant' } };
+    }
+    return {
+      value: { ...current, used: true },
+      result: { ok: true, stored: current },
+    };
+  });
+  if (!consumed.ok) {
+    throw new Error(consumed.error);
   }
-  if (stored.clientId !== params.clientId || stored.redirectUri !== params.redirectUri) {
-    throw new Error('invalid_grant');
-  }
-  if (params.resource && params.resource !== stored.resource) {
-    throw new Error('invalid_target');
-  }
-  if (!safeEqualString(sha256Base64Url(params.codeVerifier), stored.codeChallenge)) {
-    throw new Error('invalid_grant');
-  }
-
-  // Mark code single-use immediately
-  authCodes.set(codeHash, { ...stored, used: true });
+  const stored = consumed.stored;
 
   const grant = findRemoteMcpGrant({
     resource: stored.resource,
@@ -338,13 +395,37 @@ export async function refreshBuiltinOAuthToken(params: {
     throw new Error('invalid_client');
   }
   const tokenHash = sha256Hex(params.refreshToken);
-  const stored = refreshTokens.get(tokenHash);
-  if (!stored || stored.revokedAt !== undefined || stored.expiresAt <= Date.now() || stored.clientId !== params.clientId) {
-    throw new Error('invalid_grant');
+  const now = Date.now();
+  const rotated = refreshTokens.update<
+    | { ok: true; stored: StoredRefreshToken }
+    | { ok: false; error: 'invalid_grant' | 'invalid_target'; replayConnectionId?: string }
+  >(tokenHash, (current) => {
+    if (!current || current.clientId !== params.clientId) {
+      return { value: current, result: { ok: false, error: 'invalid_grant' } };
+    }
+    if (current.revokedAt !== undefined) {
+      // RFC 9700: refresh token replay revokes the entire grant family.
+      return { value: current, result: { ok: false, error: 'invalid_grant', replayConnectionId: current.connectionId } };
+    }
+    if (current.expiresAt <= now) {
+      return { value: current, result: { ok: false, error: 'invalid_grant' } };
+    }
+    if (params.resource && params.resource !== current.resource) {
+      return { value: current, result: { ok: false, error: 'invalid_target' } };
+    }
+    return {
+      value: { ...current, revokedAt: now },
+      result: { ok: true, stored: current },
+    };
+  });
+  if (!rotated.ok) {
+    if (rotated.replayConnectionId) {
+      revokeAllTokensForConnection(rotated.replayConnectionId, now);
+    }
+    throw new Error(rotated.error);
   }
-  if (params.resource && params.resource !== stored.resource) {
-    throw new Error('invalid_target');
-  }
+  const stored = rotated.stored;
+
   const grant = findRemoteMcpGrant({
     resource: stored.resource,
     issuer: stored.issuer,
@@ -352,12 +433,9 @@ export async function refreshBuiltinOAuthToken(params: {
     clientId: stored.clientId,
   });
   if (!grant || grant.connectionId !== stored.connectionId) {
-    refreshTokens.set(tokenHash, { ...stored, revokedAt: Date.now() });
     throw new Error('invalid_grant');
   }
 
-  // Rotate refresh token
-  refreshTokens.set(tokenHash, { ...stored, revokedAt: Date.now() });
   const nextRefreshToken = issueRefreshToken({
     clientId: stored.clientId,
     resource: stored.resource,
@@ -382,12 +460,20 @@ export async function refreshBuiltinOAuthToken(params: {
   };
 }
 
-export function revokeBuiltinOAuthToken(token: string): boolean {
+export function revokeBuiltinOAuthToken(
+  token: string,
+  clientAuth?: { clientId?: string; clientSecret?: string },
+): boolean {
   const tokenHash = sha256Hex(token);
   const stored = refreshTokens.get(tokenHash);
   if (!stored) return false;
-  refreshTokens.set(tokenHash, { ...stored, revokedAt: Date.now() });
-  revokeRemoteMcpConnection(stored.connectionId);
+  const client = getBuiltinOAuthClient(stored.clientId);
+  if (client && client.tokenEndpointAuthMethod !== 'none') {
+    if (clientAuth?.clientId !== client.clientId || !verifyClientAuth(client, clientAuth?.clientSecret)) {
+      throw new Error('invalid_client');
+    }
+  }
+  revokeAllTokensForConnection(stored.connectionId);
   return true;
 }
 

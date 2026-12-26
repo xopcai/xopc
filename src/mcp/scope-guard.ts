@@ -1,4 +1,6 @@
 import { ObjectLinkService } from '../activity/service.js';
+import { getAutomation } from '../automations/storage/automation-repository.js';
+import { getAutomationRun } from '../automations/storage/automation-run-repository.js';
 import type { FileSpaceService } from '../files/file-service.js';
 import { NotesStore } from '../notes/store.js';
 import type { ProjectService } from '../projects/project-service.js';
@@ -83,7 +85,7 @@ export function createMcpProjectScopeAuthorizer(
       const targetProjectId = stringField(input, 'projectId');
       return !targetProjectId || allowedProjects.has(targetProjectId);
     }
-    if (capabilityId === 'xopc.tasks.create') {
+    if (capabilityId === 'xopc.tasks.metrics' || capabilityId === 'xopc.tasks.create') {
       const targetProjectId = stringField(input, 'projectId');
       return Boolean(targetProjectId && allowedProjects.has(targetProjectId));
     }
@@ -102,7 +104,11 @@ export function createMcpProjectScopeAuthorizer(
       const task = taskId ? tasks.get(taskId) : undefined;
       return Boolean(task?.projectId && allowedProjects.has(task.projectId));
     }
-    if (capabilityId === 'xopc.task_runs.get' || capabilityId === 'xopc.task_runs.feedback') {
+    if (
+      capabilityId === 'xopc.task_runs.get'
+      || capabilityId === 'xopc.task_runs.feedback'
+      || capabilityId === 'xopc.task_runs.cancel'
+    ) {
       const runId = stringField(input, 'id') ?? stringField(input, 'runId');
       const run = runId ? runs.get(runId) : undefined;
       const task = run ? tasks.get(run.taskId) : undefined;
@@ -200,16 +206,66 @@ export function createMcpProjectScopeAuthorizer(
     }
 
     // Automations
+    const isAutomationAllowed = (automationId: string | undefined): boolean => {
+      if (!automationId) return false;
+      const automation = getAutomation(automationId);
+      return Boolean(automation?.projectId && allowedProjects.has(automation.projectId));
+    };
+    const isAutomationRunAllowed = (runId: string | undefined): boolean => {
+      if (!runId) return false;
+      const run = getAutomationRun(runId);
+      return isAutomationAllowed(run?.automationId);
+    };
     if (capabilityId === 'xopc.automations.list') {
       const targetProjectId = stringField(input, 'projectId');
       return !targetProjectId || allowedProjects.has(targetProjectId);
     }
-    if (capabilityId === 'xopc.automations.create') {
+    if (capabilityId === 'xopc.automations.create' || capabilityId === 'xopc.automations.draft') {
       const targetProjectId = stringField(input, 'projectId');
       return Boolean(targetProjectId && allowedProjects.has(targetProjectId));
     }
+    if (capabilityId === 'xopc.automations.history' || capabilityId === 'xopc.automations.read_all') {
+      const automationId = stringField(input, 'automationId') ?? stringField(input, 'id');
+      const targetProjectId = stringField(input, 'projectId');
+      if (automationId) {
+        if (!isAutomationAllowed(automationId)) return false;
+        return !targetProjectId || allowedProjects.has(targetProjectId);
+      }
+      return Boolean(targetProjectId && allowedProjects.has(targetProjectId));
+    }
+    if (
+      capabilityId === 'xopc.automations.get'
+      || capabilityId === 'xopc.automations.update'
+      || capabilityId === 'xopc.automations.set_enabled'
+      || capabilityId === 'xopc.automations.delete'
+      || capabilityId === 'xopc.automations.run'
+      || capabilityId === 'xopc.automations.events'
+      || capabilityId === 'xopc.automations.deliveries'
+    ) {
+      const automationId = stringField(input, 'automationId') ?? stringField(input, 'id');
+      if (!isAutomationAllowed(automationId)) return false;
+      if (capabilityId === 'xopc.automations.update') {
+        const patch = asObject(input.patch);
+        const nextProjectId = stringField(patch, 'projectId') ?? stringField(input, 'projectId');
+        if (nextProjectId && !allowedProjects.has(nextProjectId)) return false;
+      }
+      return true;
+    }
+    if (
+      capabilityId === 'xopc.automations.get_run'
+      || capabilityId === 'xopc.automations.run_events'
+      || capabilityId === 'xopc.automations.rerun'
+      || capabilityId === 'xopc.automations.cancel'
+      || capabilityId === 'xopc.automations.read'
+      || capabilityId === 'xopc.automations.repair_draft'
+    ) {
+      const runId = stringField(input, 'runId') ?? stringField(input, 'id');
+      return isAutomationRunAllowed(runId);
+    }
 
-    return true;
+    // Fail closed for workspace-wide domains (calendar, agents, local_apps, browser,
+    // automation metrics/simulate/product_events) or any unmapped capability when projectIds is set.
+    return false;
   };
 }
 
@@ -339,6 +395,19 @@ export function filterMcpOutputForProjects(
         // Fail closed for non-project-scoped kinds such as calendar_event or unknown future kinds.
         return false;
       }),
+    };
+  }
+  if (capabilityId === 'xopc.automations.list' && Array.isArray(record.items)) {
+    const items = record.items.filter(item => {
+      const pid = (item as { projectId?: unknown })?.projectId;
+      return typeof pid === 'string' && allowed.has(pid);
+    });
+    const filteredOut = items.length < record.items.length;
+    return {
+      ...record,
+      items,
+      ...(typeof record.total === 'number' ? { total: items.length } : {}),
+      ...(filteredOut ? { scopeFiltered: true } : {}),
     };
   }
   return result;
