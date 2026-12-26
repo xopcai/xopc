@@ -267,6 +267,13 @@ internal fun AboutYouScreen(
     scope.launch { pager.animateScrollToPage(idx) }
   }
 
+  fun collapseSearch() {
+    focusManager.clearFocus()
+    keyboard?.hide()
+    if (searchQuery.isBlank()) searchQuery = ""
+    searchOpen = false
+  }
+
   fun closeSearch() {
     focusManager.clearFocus()
     keyboard?.hide()
@@ -274,60 +281,44 @@ internal fun AboutYouScreen(
     searchQuery = ""
   }
 
-  BackHandler(openedDocId != null || searchOpen) {
+  BackHandler(openedDocId != null || searchOpen || searchQuery.isNotBlank()) {
     if (openedDocId != null) openedDocId = null else closeSearch()
   }
 
   XopcFloatingHeaderScaffold(
     modifier = Modifier.fillMaxSize().padding(insets).testTag("about-you-screen"),
     header = {
-      Column(Modifier.fillMaxWidth()) {
-        XopcPageHeader(
-          backTag = "about-you-back",
-          onBack = {
-            when {
-              openedDocId != null -> openedDocId = null
-              searchOpen -> closeSearch()
-              else -> onBack()
-            }
-          },
-          title = if (openedDocId != null) (openedDoc?.frontmatter?.title ?: stringResource(R.string.memory_notebook_fallback)) else null,
-          titleContent = if (openedDocId == null) ({
-            PageTitleMenu(
-              listOf(
-                SegmentOption("about", stringResource(R.string.memory_tab_about), "about-you-tab-overview"),
-                SegmentOption("timeline", stringResource(R.string.memory_tab_timeline), "about-you-tab-timeline"),
-                SegmentOption("settings", stringResource(R.string.memory_tab_settings), "about-you-tab-settings"),
-              ),
-              activeSection,
-              "about-you-menu",
-              Modifier.fillMaxWidth(),
-              onSelect = ::showSection,
-            )
-          }) else null,
-        ) {
-          if (openedDocId == null) {
-            PageSearchButton(searchOpen, R.string.about_you_search, "about-you-search-toggle") {
-              if (searchOpen) closeSearch() else searchOpen = true
-            }
-          } else {
-            val doc = openedDoc
-            if (doc != null) {
-              TextButton(onClick = { rawEditorDoc = doc }) {
-                Text(stringResource(R.string.memory_raw_action), style = MaterialTheme.typography.labelLarge)
-              }
+      XopcPageHeader(
+        backTag = "about-you-back",
+        onBack = {
+          when {
+            openedDocId != null -> openedDocId = null
+            searchOpen || searchQuery.isNotBlank() -> closeSearch()
+            else -> onBack()
+          }
+        },
+        title = if (openedDocId != null) (openedDoc?.frontmatter?.title ?: stringResource(R.string.memory_notebook_fallback)) else null,
+        titleContent = if (openedDocId == null) ({
+          PageTitleMenu(
+            listOf(
+              SegmentOption("about", stringResource(R.string.memory_tab_about), "about-you-tab-overview"),
+              SegmentOption("timeline", stringResource(R.string.memory_tab_timeline), "about-you-tab-timeline"),
+              SegmentOption("settings", stringResource(R.string.memory_tab_settings), "about-you-tab-settings"),
+            ),
+            activeSection,
+            "about-you-menu",
+            Modifier.fillMaxWidth(),
+            onSelect = ::showSection,
+          )
+        }) else null,
+      ) {
+        if (openedDocId != null) {
+          val doc = openedDoc
+          if (doc != null) {
+            TextButton(onClick = { rawEditorDoc = doc }) {
+              Text(stringResource(R.string.memory_raw_action), style = MaterialTheme.typography.labelLarge)
             }
           }
-        }
-        if (openedDocId == null && searchOpen) {
-          XopcPageSearchField(
-            query = searchQuery,
-            onQueryChange = { searchQuery = it.take(100) },
-            placeholder = stringResource(R.string.memory_search_placeholder),
-            tag = "about-you-search",
-            maxLength = 100,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
-          )
         }
       }
     },
@@ -416,19 +407,22 @@ internal fun AboutYouScreen(
           openedDoc?.let { confirmDeleteDoc = it }
         },
       )
-    } else if (searchOpen && searchQuery.trim().isNotEmpty()) {
+    } else {
+      Box(Modifier.fillMaxSize()) {
+      if (searchQuery.trim().isNotEmpty()) {
       LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = BOTTOM_SEARCH_CLEARANCE),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         if (searching) {
           item { XopcListSkeleton(rows = 3) }
         } else if (searchError) {
           item {
-            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Text(stringResource(R.string.memory_search_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
-              Button(onClick = {
+            XopcErrorState(
+              message = stringResource(R.string.memory_search_failed),
+              retryLabel = stringResource(R.string.memory_retry),
+              onRetry = {
                 val q = searchQuery.trim()
                 if (q.isNotEmpty() && repository != null) {
                   scope.launch {
@@ -445,11 +439,18 @@ internal fun AboutYouScreen(
                     }
                   }
                 }
-              }) { Text(stringResource(R.string.memory_retry)) }
-            }
+              },
+            )
           }
         } else if (searchHits.isEmpty()) {
-          item { Text(stringResource(R.string.memory_search_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+          item {
+            XopcEmptyState(
+              message = stringResource(R.string.memory_search_empty),
+              icon = R.drawable.action_search,
+              actionLabel = stringResource(R.string.conversations_clear),
+              onAction = ::closeSearch,
+            )
+          }
         } else {
           itemsIndexed(searchHits, key = { idx, hit -> "${hit.docId}:${hit.entryKey}#$idx" }) { _, hit ->
             Card(
@@ -458,7 +459,7 @@ internal fun AboutYouScreen(
                 if (hit.docId == "profile") showSection("about") else openedDocId = hit.docId
               },
               shape = themedCorners(16),
-              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
               modifier = Modifier.fillMaxWidth(),
             ) {
               Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -469,7 +470,7 @@ internal fun AboutYouScreen(
           }
         }
       }
-    } else {
+      } else {
       HorizontalPager(
         pager,
         modifier = Modifier.fillMaxSize().testTag("about-you-pager"),
@@ -479,7 +480,7 @@ internal fun AboutYouScreen(
         when (sections[index]) {
           "about" -> LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = BOTTOM_SEARCH_CLEARANCE),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
             toastText?.let { bannerText ->
@@ -664,7 +665,7 @@ internal fun AboutYouScreen(
 
           "timeline" -> LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = BOTTOM_SEARCH_CLEARANCE),
             verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             toastText?.let { bannerText ->
@@ -746,7 +747,7 @@ internal fun AboutYouScreen(
 
           else -> LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = BOTTOM_SEARCH_CLEARANCE),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
             toastText?.let { bannerText ->
@@ -902,6 +903,23 @@ internal fun AboutYouScreen(
             }
           }
         }
+      }
+      }
+      PageBottomSearchBar(
+        label = stringResource(R.string.memory_search_placeholder),
+        expanded = searchOpen,
+        query = searchQuery,
+        onOpen = { searchOpen = true },
+        onChange = { searchQuery = it.take(100) },
+        onCollapse = ::collapseSearch,
+        onClose = ::closeSearch,
+        maxLength = 100,
+        openTag = "about-you-search-toggle",
+        inputTag = "about-you-search",
+        clearTag = "about-you-search-clear",
+        closeTag = "about-you-search-toggle-close",
+        modifier = Modifier.align(Alignment.BottomCenter),
+      )
       }
     }
   }

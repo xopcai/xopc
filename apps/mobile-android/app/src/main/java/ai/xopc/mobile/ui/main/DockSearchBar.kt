@@ -71,6 +71,7 @@ internal val ROOT_DOCK_SHADOW_ELEVATION = 3.dp
 internal val ROOT_DOCK_TOP_PADDING = 4.dp
 internal val ROOT_DOCK_TAB_SPACING = 8.dp - FLOATING_TAB_BAR_TOP_PADDING
 internal val ROOT_DOCK_KEYBOARD_SPACING = 6.dp
+internal val BOTTOM_SEARCH_CLEARANCE = 76.dp
 
 internal fun Modifier.dockBackdrop(canvas: Color): Modifier = drawBehind {
   val fadeAbove = 16.dp.toPx()
@@ -167,66 +168,334 @@ internal fun DockSearchBar(
   val scheme = MaterialTheme.colorScheme
   val focus = LocalFocusManager.current
   val keyboard = LocalSoftwareKeyboardController.current
+  val motionAllowed = rememberMotionAllowed()
   val fill = floatingPillSurfaceColor(scheme)
   val fieldSurface = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT)
     .shadow(ROOT_DOCK_SHADOW_ELEVATION, themedCorners(XopcDesignTokens.RadiusComposer)).background(fill)
-  Row(
+  Box(
     Modifier.fillMaxWidth().then(if (expanded) Modifier.navigationBarsPadding() else Modifier)
       .padding(start = ROOT_DOCK_HORIZONTAL_PADDING, end = ROOT_DOCK_HORIZONTAL_PADDING, top = ROOT_DOCK_TOP_PADDING,
         bottom = if (expanded) ROOT_DOCK_KEYBOARD_SPACING else ROOT_DOCK_TAB_SPACING)
       .testTag("dock-search-bar"),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    if (expanded) {
-      BasicTextField(
-        value = query,
-        onValueChange = { onChange(it.take(160)) },
-        modifier = Modifier.weight(1f).then(fieldSurface)
-          .then(searchInputFocus()).testTag("dock-search-input"),
-        textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
-        cursorBrush = SolidColor(scheme.primary),
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = {
-          focus.clearFocus()
-          keyboard?.hide()
-        }),
-        decorationBox = { field ->
-          Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+    AnimatedContent(
+      targetState = expanded,
+      transitionSpec = {
+        if (!motionAllowed) {
+          fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+        } else {
+          (fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220))) togetherWith
+            (fadeOut(tween(150)) + scaleOut(targetScale = 0.96f, animationSpec = tween(150)))
+        }
+      },
+      label = "dock-search-morph",
+    ) { isExpanded ->
+      Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        if (isExpanded) {
+          BasicTextField(
+            value = query,
+            onValueChange = { onChange(it.take(160)) },
+            modifier = Modifier.weight(1f).then(fieldSurface)
+              .then(searchInputFocus()).testTag("dock-search-input"),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+            cursorBrush = SolidColor(scheme.primary),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {
+              focus.clearFocus()
+              keyboard?.hide()
+            }),
+            decorationBox = { field ->
+              Row(
+                Modifier.fillMaxWidth().padding(start = 14.dp, end = if (query.isNotEmpty()) 8.dp else 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(painterResource(R.drawable.action_search), null, Modifier.size(21.dp), tint = scheme.onSurface)
+                Box(Modifier.weight(1f)) {
+                  if (query.isEmpty()) Text(label, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  field()
+                }
+                if (query.isNotEmpty()) {
+                  Box(
+                    modifier = Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button) { onChange("") },
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Icon(
+                      painterResource(R.drawable.action_close),
+                      contentDescription = stringResource(R.string.conversations_clear),
+                      tint = scheme.onSurfaceVariant,
+                      modifier = Modifier.size(16.dp),
+                    )
+                  }
+                }
+              }
+            },
+          )
+          IconButton(
+            onClick = {
+              focus.clearFocus()
+              keyboard?.hide()
+              onClose()
+            },
+            modifier = Modifier
+              .size(ROOT_DOCK_CONTROL_HEIGHT)
+              .shadow(ROOT_DOCK_SHADOW_ELEVATION, CircleShape)
+              .background(fill, CircleShape)
+              .testTag("dock-search-close"),
           ) {
-            Icon(painterResource(R.drawable.action_search), null, Modifier.size(21.dp))
-            Box(Modifier.weight(1f)) {
-              if (query.isEmpty()) Text(label, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-              field()
+            Icon(painterResource(R.drawable.action_close), stringResource(R.string.assistant_close), Modifier.size(22.dp), tint = scheme.onSurface)
+          }
+        } else {
+          Box(
+            Modifier.weight(1f).then(fieldSurface)
+              .clickable(role = Role.Button, onClick = onOpen).testTag("dock-search-open"),
+          ) {
+            Icon(
+              painterResource(R.drawable.action_search), null,
+              Modifier.align(Alignment.CenterStart).padding(start = 14.dp).size(21.dp),
+              tint = scheme.onSurfaceVariant,
+            )
+            Text(label, Modifier.align(Alignment.Center).padding(horizontal = 44.dp),
+              style = MaterialTheme.typography.bodyLarge,
+              color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
+      }
+    }
+  }
+}
+
+/** Unified bottom-docked floating pill search bar for sub-pages (Files, Capabilities, Library, Automations, Projects, Tasks, Memory). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PageBottomSearchBar(
+  label: String,
+  expanded: Boolean,
+  query: String,
+  onOpen: () -> Unit,
+  onChange: (String) -> Unit,
+  onCollapse: () -> Unit,
+  onClose: () -> Unit,
+  onSubmit: () -> Unit = {},
+  maxLength: Int = 160,
+  autoFocus: Boolean = true,
+  bottomInset: Dp = 0.dp,
+  openTag: String = "page-search-open",
+  inputTag: String = "page-search-input",
+  clearTag: String = "$inputTag-clear",
+  closeTag: String = "$openTag-close",
+  modifier: Modifier = Modifier,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val focus = LocalFocusManager.current
+  val keyboard = LocalSoftwareKeyboardController.current
+  val motionAllowed = rememberMotionAllowed()
+  val imeVisible = WindowInsets.isImeVisible
+  var keyboardSeenWhileOpen by remember { mutableStateOf(false) }
+
+  LaunchedEffect(expanded, imeVisible) {
+    if (!expanded) {
+      keyboardSeenWhileOpen = false
+    } else if (imeVisible) {
+      keyboardSeenWhileOpen = true
+    } else if (keyboardSeenWhileOpen) {
+      keyboardSeenWhileOpen = false
+      onCollapse()
+    }
+  }
+
+  val fill = floatingPillSurfaceColor(scheme)
+  val trimmed = query.trim()
+  val hasActiveQuery = trimmed.isNotEmpty()
+  val bottomSpacing = bottomInset + if (expanded) ROOT_DOCK_KEYBOARD_SPACING else 8.dp
+  val fieldSurface = Modifier
+    .height(ROOT_DOCK_CONTROL_HEIGHT)
+    .shadow(ROOT_DOCK_SHADOW_ELEVATION, themedCorners(XopcDesignTokens.RadiusComposer))
+    .background(fill)
+
+  Box(
+    modifier = modifier
+      .fillMaxWidth()
+      .dockBackdrop(scheme.background)
+      .padding(
+        start = ROOT_DOCK_HORIZONTAL_PADDING,
+        end = ROOT_DOCK_HORIZONTAL_PADDING,
+        top = ROOT_DOCK_TOP_PADDING,
+        bottom = bottomSpacing,
+      )
+      .testTag("page-bottom-search-bar"),
+  ) {
+    AnimatedContent(
+      targetState = expanded,
+      transitionSpec = {
+        if (!motionAllowed) {
+          fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+        } else {
+          (fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220))) togetherWith
+            (fadeOut(tween(150)) + scaleOut(targetScale = 0.96f, animationSpec = tween(150)))
+        }
+      },
+      label = "page-bottom-search-morph",
+    ) { isExpanded ->
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        if (isExpanded) {
+          BasicTextField(
+            value = query,
+            onValueChange = { onChange(it.take(maxLength)) },
+            modifier = Modifier
+              .weight(1f)
+              .then(fieldSurface)
+              .then(if (autoFocus) searchInputFocus() else Modifier)
+              .testTag(inputTag),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+            cursorBrush = SolidColor(scheme.primary),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {
+              focus.clearFocus()
+              keyboard?.hide()
+              onSubmit()
+              onCollapse()
+            }),
+            decorationBox = { field ->
+              Row(
+                Modifier.fillMaxWidth().padding(start = 14.dp, end = if (query.isNotEmpty()) 8.dp else 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(painterResource(R.drawable.action_search), null, Modifier.size(21.dp), tint = scheme.onSurface)
+                Box(Modifier.weight(1f)) {
+                  if (query.isEmpty()) {
+                    Text(
+                      text = label,
+                      style = MaterialTheme.typography.bodyLarge,
+                      color = scheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  field()
+                }
+                if (query.isNotEmpty()) {
+                  Box(
+                    modifier = Modifier
+                      .size(28.dp)
+                      .clip(CircleShape)
+                      .clickable(role = Role.Button) { onChange("") }
+                      .testTag(clearTag),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Icon(
+                      painterResource(R.drawable.action_close),
+                      contentDescription = stringResource(R.string.conversations_clear),
+                      tint = scheme.onSurfaceVariant,
+                      modifier = Modifier.size(16.dp),
+                    )
+                  }
+                }
+              }
+            },
+          )
+          IconButton(
+            onClick = {
+              focus.clearFocus()
+              keyboard?.hide()
+              onClose()
+            },
+            modifier = Modifier
+              .size(ROOT_DOCK_CONTROL_HEIGHT)
+              .shadow(ROOT_DOCK_SHADOW_ELEVATION, CircleShape)
+              .background(fill, CircleShape)
+              .testTag(closeTag),
+          ) {
+            Icon(
+              painterResource(R.drawable.action_close),
+              stringResource(R.string.assistant_close),
+              Modifier.size(22.dp),
+              tint = scheme.onSurface,
+            )
+          }
+        } else if (hasActiveQuery) {
+          Row(
+            modifier = Modifier
+              .weight(1f)
+              .then(fieldSurface)
+              .padding(start = 14.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier
+                .weight(1f)
+                .height(ROOT_DOCK_CONTROL_HEIGHT)
+                .clickable(role = Role.Button, onClick = onOpen)
+                .testTag(openTag),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                painterResource(R.drawable.action_search),
+                contentDescription = null,
+                modifier = Modifier.size(21.dp),
+                tint = scheme.primary,
+              )
+              Text(
+                text = trimmed,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            Box(
+              modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onClose)
+                .testTag(clearTag),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                painterResource(R.drawable.action_close),
+                contentDescription = stringResource(R.string.conversations_clear),
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+              )
             }
           }
-        },
-      )
-      IconButton(
-        onClick = {
-          focus.clearFocus()
-          keyboard?.hide()
-          onClose()
-        },
-        modifier = Modifier.size(ROOT_DOCK_CONTROL_HEIGHT).background(fill, CircleShape).testTag("dock-search-close"),
-      ) {
-        Icon(painterResource(R.drawable.action_close), stringResource(R.string.assistant_close), Modifier.size(22.dp))
-      }
-    } else {
-      Box(
-        Modifier.weight(1f).then(fieldSurface)
-          .clickable(role = Role.Button, onClick = onOpen).testTag("dock-search-open"),
-      ) {
-        Icon(
-          painterResource(R.drawable.action_search), null,
-          Modifier.align(Alignment.CenterStart).padding(start = 14.dp).size(21.dp),
-        )
-        Text(label, Modifier.align(Alignment.Center).padding(horizontal = 44.dp),
-          color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+          Box(
+            Modifier
+              .weight(1f)
+              .then(fieldSurface)
+              .clickable(role = Role.Button, onClick = onOpen)
+              .testTag(openTag),
+          ) {
+            Icon(
+              painterResource(R.drawable.action_search),
+              contentDescription = null,
+              modifier = Modifier.align(Alignment.CenterStart).padding(start = 14.dp).size(21.dp),
+              tint = scheme.onSurfaceVariant,
+            )
+            Text(
+              text = label,
+              modifier = Modifier.align(Alignment.Center).padding(horizontal = 44.dp),
+              style = MaterialTheme.typography.bodyLarge,
+              color = scheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
       }
     }
   }

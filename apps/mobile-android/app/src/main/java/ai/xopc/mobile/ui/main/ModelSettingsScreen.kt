@@ -243,8 +243,13 @@ internal fun ModelSettingsScreen(profile: GatewayProfile, access: ModelSettingsA
             Text(stringResource(R.string.ms_add_fallback))
           }
         } else {
-          if (choices.size > 3) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().testTag("model-settings-search"),
-            placeholder = { Text(stringResource(R.string.ms_search)) }, singleLine = true)
+          if (choices.size > 3) XopcPageSearchField(
+            query = query,
+            onQueryChange = { query = it },
+            placeholder = stringResource(R.string.ms_search),
+            tag = "model-settings-search",
+            autoFocus = false,
+          )
           LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (route?.allowInherit == true) item {
               ModelSettingsChoice(inherit, "", selected == null, !saving) { selected = null }

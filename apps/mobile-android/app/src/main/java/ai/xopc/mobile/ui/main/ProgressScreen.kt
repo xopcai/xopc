@@ -136,16 +136,37 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   }
   var taskSearchOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   var projectSearchOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
+  var projectSearchActive by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
+  var projectSearchResetRevision by rememberSaveable(state.gatewayId) { mutableStateOf(0) }
   var automationSearchOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
+  var automationSearchActive by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
+  var automationSearchResetRevision by rememberSaveable(state.gatewayId) { mutableStateOf(0) }
   var automationFilter by rememberSaveable(state.gatewayId) {
     mutableStateOf(navigation.selection("automation-filter", listOf("all", "enabled", "paused", "attention"), "all"))
   }
   var pendingAutomationEditId by rememberSaveable(state.gatewayId) { mutableStateOf<String?>(null) }
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
+  fun collapseTaskSearch() {
+    taskSearchOpen = false
+    focusManager.clearFocus(force = true)
+    keyboardController?.hide()
+  }
   fun closeTaskSearch() {
     if (state.taskSearchText.isNotEmpty()) { onSearchChange(""); onSubmitSearch() }
     taskSearchOpen = false
+    focusManager.clearFocus(force = true)
+    keyboardController?.hide()
+  }
+  fun closeProjectSearch() {
+    projectSearchOpen = false
+    if (projectSearchActive) projectSearchResetRevision++
+    focusManager.clearFocus(force = true)
+    keyboardController?.hide()
+  }
+  fun closeAutomationSearch() {
+    automationSearchOpen = false
+    if (automationSearchActive) automationSearchResetRevision++
     focusManager.clearFocus(force = true)
     keyboardController?.hide()
   }
@@ -238,9 +259,9 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   }
   fun goBack() {
     when {
-      page == "tasks" && taskSearchOpen -> { closeTaskSearch(); return }
-      page == "projects" && projectSearchOpen -> { projectSearchOpen = false; return }
-      page == "automations" && automationSearchOpen -> { automationSearchOpen = false; return }
+      page == "tasks" && (taskSearchOpen || state.taskSearchText.isNotBlank()) -> { closeTaskSearch(); return }
+      page == "projects" && (projectSearchOpen || projectSearchActive) -> { closeProjectSearch(); return }
+      page == "automations" && (automationSearchOpen || automationSearchActive) -> { closeAutomationSearch(); return }
     }
     if (projectWriteBusy || state.commandBusy || state.editBusy || state.createBusy ||
       state.automations.editBusy || state.automations.deleteBusy) return
@@ -271,9 +292,9 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   BackHandler(enabled = onExit != null || page != initialPage) {
     goBack()
   }
-  BackHandler(enabled = page == "tasks" && taskSearchOpen) { closeTaskSearch() }
-  BackHandler(enabled = page == "projects" && projectSearchOpen) { projectSearchOpen = false }
-  BackHandler(enabled = page == "automations" && automationSearchOpen) { automationSearchOpen = false }
+  BackHandler(enabled = page == "tasks" && (taskSearchOpen || state.taskSearchText.isNotBlank())) { closeTaskSearch() }
+  BackHandler(enabled = page == "projects" && (projectSearchOpen || projectSearchActive)) { closeProjectSearch() }
+  BackHandler(enabled = page == "automations" && (automationSearchOpen || automationSearchActive)) { closeAutomationSearch() }
   LaunchedEffect(page, selectedTaskId, state.detailTaskId) {
     val id = selectedTaskId
     if ((page == "detail" || page == "edit") && id != null &&
@@ -443,18 +464,12 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         modifier = Modifier.testTag("progress-header"),
       ) {
         if (page == "automations") {
-          PageSearchButton(automationSearchOpen, R.string.automation_search, "automation-open-search") {
-            automationSearchOpen = !automationSearchOpen
-          }
           XopcHeaderIconButton(onClick = { onArrangeAutomation(null, "") }, accent = true,
             modifier = Modifier.testTag("automation-create")) {
             ActionIcon(R.drawable.action_add, contentDescription = stringResource(R.string.automation_new),
               color = MaterialTheme.colorScheme.primary, size = XopcDesignTokens.IconHeader)
           }
         } else if (page == "projects") {
-          PageSearchButton(projectSearchOpen, R.string.progress_search_projects, "projects-open-search") {
-            projectSearchOpen = !projectSearchOpen
-          }
           XopcHeaderIconButton(onClick = { openProjectEditor("create") }, accent = true,
             modifier = Modifier.testTag("project-create")) {
             Icon(painterResource(R.drawable.action_add), stringResource(R.string.project_new))
@@ -465,9 +480,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
           modifier = Modifier.testTag("project-open-actions")) {
           Icon(painterResource(R.drawable.action_add), stringResource(R.string.project_add_item))
         } else if (page == "tasks") {
-          PageSearchButton(taskSearchOpen, R.string.progress_search, "progress-open-search") {
-            if (taskSearchOpen) closeTaskSearch() else taskSearchOpen = true
-          }
           XopcHeaderIconButton(onClick = { createTask(null) }, accent = true,
             modifier = Modifier.testTag("progress-create-task")) {
             Icon(painterResource(R.drawable.action_add), contentDescription = stringResource(R.string.progress_new_task),
@@ -477,11 +489,14 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
       }
     },
   ) { headerTopPadding ->
+    val fullBleedList = page in setOf("automations", "projects", "tasks")
     Column(modifier = Modifier.fillMaxSize()
-      .padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX)) {
+      .padding(horizontal = if (fullBleedList) 0.dp else XopcDesignTokens.PagePaddingX)) {
     if (state.createTaskChatError && page == "tasks") Text(
       stringResource(R.string.progress_create_chat_error), color = MaterialTheme.colorScheme.error,
-      modifier = Modifier.padding(top = headerTopPadding).testTag("progress-create-task-error"))
+      modifier = Modifier
+        .padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = headerTopPadding)
+        .testTag("progress-create-task-error"))
     when (page) {
       "create" -> ProgressTaskEditor(createTitle, { createTitle = it }, createBody, { createBody = it },
         createProjectId, { createProjectId = it }, createPriority, { createPriority = it }, createDueAt, { createDueAt = it },
@@ -494,6 +509,9 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         onRefresh = onLoadProjects,
         onOpenProject = ::openProject,
         searchOpen = projectSearchOpen,
+        onSearchOpenChange = { projectSearchOpen = it },
+        searchResetRevision = projectSearchResetRevision,
+        onSearchActiveChange = { projectSearchActive = it },
         active = true,
         bottomContentPadding = listBottomPadding,
         dockSearchQuery = null,
@@ -508,6 +526,8 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         onSearchChange = onSearchChange,
         onSubmitSearch = onSubmitSearch,
         searchOpen = taskSearchOpen,
+        onOpenSearch = { taskSearchOpen = true },
+        onCollapseSearch = ::collapseTaskSearch,
         active = true,
         onCreateTaskWithChat = onCreateTaskWithChat,
         bottomContentPadding = listBottomPadding,
@@ -583,7 +603,10 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
           navigation.rememberSelection("automation-filter", filter)
         },
         onEdit = { id -> openAutomation(id); pendingAutomationEditId = id },
-        onToggle = onAutomationAction, onDelete = onDeleteAutomation) { prompt -> onArrangeAutomation(null, prompt) }
+        onToggle = onAutomationAction, onDelete = onDeleteAutomation,
+        onSearchOpenChange = { automationSearchOpen = it },
+        searchResetRevision = automationSearchResetRevision,
+        onSearchActiveChange = { automationSearchActive = it }) { prompt -> onArrangeAutomation(null, prompt) }
       "automation" -> AutomationDetailContent(state.automations.takeIf { it.selectedId == selectedAutomationId }
         ?: AutomationUiState(detailLoading = true),
         { selectedAutomationId?.let(onOpenAutomation) }, ::openRun,
@@ -680,8 +703,17 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
 @Composable
 private fun ProgressProjects(state: ProgressUiState, onRefresh: () -> Unit,
   onOpenProject: (String) -> Unit, searchOpen: Boolean, active: Boolean,
+  onSearchOpenChange: (Boolean) -> Unit = {},
+  searchResetRevision: Int = 0,
+  onSearchActiveChange: (Boolean) -> Unit = {},
   bottomContentPadding: Dp = 20.dp, dockSearchQuery: String? = null, onCreate: () -> Unit) {
-  var search by rememberSaveable(state.gatewayId, searchOpen) { mutableStateOf("") }
+  var search by rememberSaveable(state.gatewayId) { mutableStateOf("") }
+  LaunchedEffect(searchResetRevision) {
+    if (searchResetRevision > 0) search = ""
+  }
+  LaunchedEffect(search) {
+    onSearchActiveChange(search.isNotBlank())
+  }
   var filter by rememberSaveable(state.gatewayId) { mutableStateOf("all") }
   val query = (dockSearchQuery ?: search).trim()
   val matching = remember(state.projects, query) {
@@ -727,20 +759,14 @@ private fun ProgressProjects(state: ProgressUiState, onRefresh: () -> Unit,
     }
   }
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
-  Column(modifier = Modifier.fillMaxSize().padding(top = headerTopPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    androidx.compose.animation.AnimatedVisibility(
-      visible = searchOpen,
-      enter = xopcExpandPanelEnter(motionAllowed, Alignment.Top),
-      exit = xopcExpandPanelExit(motionAllowed, Alignment.Top),
-    ) {
-      XopcPageSearchField(
-        query = search,
-        onQueryChange = { search = it },
-        placeholder = stringResource(R.string.progress_search_projects),
-        tag = "progress-project-search",
-        autoFocus = active,
-      )
-    }
+  val effectiveBottomPadding = if (dockSearchQuery == null) maxOf(bottomContentPadding, BOTTOM_SEARCH_CLEARANCE) else bottomContentPadding
+  Box(modifier = Modifier.fillMaxSize()) {
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = headerTopPadding),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
     SegmentedTabs(filterOptions, filter, ::selectFilter, swipeToSelect = true, pager = pager)
     HorizontalPager(
       state = pager,
@@ -761,7 +787,7 @@ private fun ProgressProjects(state: ProgressUiState, onRefresh: () -> Unit,
       LazyColumn(
         modifier = accessibility.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(bottom = bottomContentPadding),
+        contentPadding = PaddingValues(bottom = effectiveBottomPadding),
       ) {
         if (state.projectsLoading && state.projects.isEmpty()) item {
           XopcListSkeleton(modifier = Modifier.testTag("progress-projects-loading"), rows = 4)
@@ -796,6 +822,30 @@ private fun ProgressProjects(state: ProgressUiState, onRefresh: () -> Unit,
         }
       }
     }
+  }
+  if (dockSearchQuery == null) {
+    PageBottomSearchBar(
+      label = stringResource(R.string.progress_search_projects),
+      expanded = searchOpen,
+      query = search,
+      onOpen = { onSearchOpenChange(true) },
+      onChange = { search = it },
+      onCollapse = {
+        if (search.isBlank()) search = ""
+        onSearchOpenChange(false)
+      },
+      onClose = {
+        search = ""
+        onSearchOpenChange(false)
+      },
+      autoFocus = active,
+      openTag = "projects-open-search",
+      inputTag = "progress-project-search",
+      clearTag = "progress-project-search-clear",
+      closeTag = "projects-open-search-close",
+      modifier = Modifier.align(Alignment.BottomCenter),
+    )
+  }
   }
 }
 
@@ -966,6 +1016,7 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
   onRefresh: () -> Unit,
   onLoadMore: () -> Unit, onSearchChange: (String) -> Unit, onSubmitSearch: () -> Unit,
   searchOpen: Boolean, active: Boolean, onCreateTaskWithChat: () -> Unit,
+  onOpenSearch: () -> Unit = {}, onCollapseSearch: () -> Unit = {},
   bottomContentPadding: Dp = 20.dp, onClearSearch: (() -> Unit)?, onCreate: () -> Unit,
   onOpenTask: (ProgressTask) -> Unit) {
   val filterOptions = listOf(
@@ -1006,21 +1057,14 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
     }
   }
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
-  Column(modifier = Modifier.fillMaxSize().padding(top = headerTopPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    androidx.compose.animation.AnimatedVisibility(
-      visible = searchOpen && active,
-      enter = xopcExpandPanelEnter(motionAllowed, Alignment.Top),
-      exit = xopcExpandPanelExit(motionAllowed, Alignment.Top),
-    ) {
-      XopcPageSearchField(
-        query = state.taskSearchText,
-        onQueryChange = onSearchChange,
-        placeholder = stringResource(R.string.progress_search),
-        tag = "progress-task-search",
-        autoFocus = active,
-        onSearch = onSubmitSearch,
-      )
-    }
+  val effectiveBottomPadding = maxOf(bottomContentPadding, BOTTOM_SEARCH_CLEARANCE)
+  Box(modifier = Modifier.fillMaxSize()) {
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = headerTopPadding),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
     SegmentedTabs(
       filterOptions, filter, ::selectFilter,
       modifier = Modifier.testTag("progress-task-filter-strip"), swipeToSelect = true, pager = pager,
@@ -1043,7 +1087,7 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
       val accessibility = if (pageIndex == pager.settledPage) Modifier
         else Modifier.clearAndSetSemantics { hideFromAccessibility() }
       LazyColumn(modifier = accessibility.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(bottom = bottomContentPadding)) {
+        contentPadding = PaddingValues(bottom = effectiveBottomPadding)) {
         if (state.tasksError) item {
           XopcErrorState(
             message = stringResource(R.string.progress_load_failed),
@@ -1087,6 +1131,23 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
         }
       }
     }
+  }
+  PageBottomSearchBar(
+    label = stringResource(R.string.progress_search),
+    expanded = searchOpen && active,
+    query = state.taskSearchText,
+    onOpen = onOpenSearch,
+    onChange = onSearchChange,
+    onCollapse = onCollapseSearch,
+    onClose = { onClearSearch?.invoke() },
+    onSubmit = onSubmitSearch,
+    autoFocus = active,
+    openTag = "progress-open-search",
+    inputTag = "progress-task-search",
+    clearTag = "progress-task-search-clear",
+    closeTag = "progress-open-search-close",
+    modifier = Modifier.align(Alignment.BottomCenter),
+  )
   }
 }
 

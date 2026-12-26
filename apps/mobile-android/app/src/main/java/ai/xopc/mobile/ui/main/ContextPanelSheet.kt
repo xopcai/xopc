@@ -144,9 +144,14 @@ internal fun ContextDetails(connection: ConnectionUiState, onRetry: () -> Unit,
           }
         }
       }
-      OutlinedTextField(query, onValueChange = { if (it.length <= 4096) query = it },
-        label = { Text(stringResource(R.string.assistant_reference_search)) },
-        singleLine = true, modifier = Modifier.fillMaxWidth().testTag("context-reference-search"))
+      XopcPageSearchField(
+        query = query,
+        onQueryChange = { query = it },
+        placeholder = stringResource(R.string.assistant_reference_search),
+        tag = "context-reference-search",
+        maxLength = 4096,
+        autoFocus = false,
+      )
       if (kind == "file" && filePath.isNotBlank()) TextButton(onClick = {
         filePath = filePath.substringBeforeLast('/', "")
       }) { Text("‹ $filePath", maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -307,11 +312,15 @@ internal fun SessionFilesDetails(panel: ContextPanelUiState,
         modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = XopcDesignTokens.SheetPaddingX),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-      OutlinedTextField(query, onValueChange = { query = it.take(4096) },
-        modifier = Modifier.fillMaxWidth().testTag("session-files-search"),
-        label = { Text(stringResource(R.string.assistant_reference_search)) },
-        singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onLoadPanel("files", path, query) }))
+      XopcPageSearchField(
+        query = query,
+        onQueryChange = { query = it },
+        placeholder = stringResource(R.string.assistant_reference_search),
+        tag = "session-files-search",
+        maxLength = 4096,
+        autoFocus = false,
+        onSearch = { onLoadPanel("files", path, query) },
+      )
       Text(if (path.isBlank()) stringResource(R.string.assistant_session_files) else path,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -488,9 +497,14 @@ internal fun ReferencePickerSheetContent(
       referenceKind, ::selectReferenceKind,
       enabled = !panel.saving, swipeToSelect = true, pager = referencePager,
     )
-    OutlinedTextField(value = referenceQuery, onValueChange = { if (it.length <= 4096) onReferenceQueryChange(it) },
-      label = { Text(stringResource(R.string.assistant_reference_search)) },
-      modifier = Modifier.fillMaxWidth().testTag("assistant-reference-search"), singleLine = true, enabled = !panel.saving)
+    XopcPageSearchField(
+      query = referenceQuery,
+      onQueryChange = { if (!panel.saving) onReferenceQueryChange(it) },
+      placeholder = stringResource(R.string.assistant_reference_search),
+      tag = "assistant-reference-search",
+      maxLength = 4096,
+      autoFocus = false,
+    )
     if (referenceKind != "file" && connection.draftRefs.size >= 5) Text(stringResource(R.string.assistant_reference_limit),
       style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     androidx.compose.foundation.pager.HorizontalPager(

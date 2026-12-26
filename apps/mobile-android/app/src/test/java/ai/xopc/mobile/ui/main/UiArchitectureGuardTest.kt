@@ -160,9 +160,13 @@ class UiArchitectureGuardTest {
 
   @Test
   fun unifiedSearchFieldAndHorizontalPagerAdoptedAcrossCoreScreens() {
-    for (file in listOf("CapabilitiesScreen.kt", "SpaceLibraryScreen.kt")) {
+    for (file in listOf(
+      "NotesScreen.kt", "CapabilitiesScreen.kt", "SpaceLibraryScreen.kt",
+      "AutomationScreens.kt", "ProgressScreen.kt", "AboutYouScreen.kt", "MobileMoreScreen.kt",
+    )) {
       val text = File(uiMainDir(), file).readText()
-      assertTrue("$file must adopt XopcPageSearchField", text.contains("XopcPageSearchField("))
+      assertTrue("$file must adopt PageBottomSearchBar for bottom-docked search", text.contains("PageBottomSearchBar("))
+      assertTrue("$file must not render top-expanded XopcPageSearchField", !text.contains("XopcPageSearchField("))
     }
     for (file in listOf("NotesScreen.kt", "ConversationsScreen.kt")) {
       val text = File(uiMainDir(), file).readText()
@@ -198,17 +202,16 @@ class UiArchitectureGuardTest {
     assertTrue("AutomationScreens must support horizontal swipe tab switching", automations.contains("automations-pager"))
     val schedule = File(uiMainDir(), "ChatScheduleSheet.kt").readText()
     assertTrue("ChatScheduleSheet must support horizontal swipe tab switching", schedule.contains("chat-schedule-pager"))
-    assertTrue("ProgressScreen tasks must use PageSearchButton in header",
-      progress.contains("PageSearchButton(taskSearchOpen, R.string.progress_search, \"progress-open-search\")"))
-    assertTrue("ProgressScreen tasks must use unified XopcPageSearchField",
-      progress.contains("tag = \"progress-task-search\""))
+    assertTrue("ProgressScreen tasks must use bottom search open tag",
+      progress.contains("openTag = \"progress-open-search\""))
+    assertTrue("ProgressScreen tasks must use unified PageBottomSearchBar input tag",
+      progress.contains("inputTag = \"progress-task-search\""))
     val notes = File(uiMainDir(), "NotesScreen.kt").readText()
     assertTrue("NotesScreen must switch filters via PageTitleMenu without HorizontalPager",
       notes.contains("PageTitleMenu(") && !notes.contains("HorizontalPager("))
     val capabilities = File(uiMainDir(), "CapabilitiesScreen.kt").readText()
-    val searchIdx = capabilities.indexOf("XopcPageSearchField(")
-    val listIdx = capabilities.indexOf("XopcPullToRefreshBox(")
-    assertTrue("CapabilitiesScreen must place search above list content", searchIdx in 0 until listIdx)
+    assertTrue("CapabilitiesScreen must dock search below list content",
+      capabilities.indexOf("XopcPullToRefreshBox(") in 0 until capabilities.indexOf("PageBottomSearchBar("))
     assertTrue("CapabilitiesScreen must not show PageTitleMenu switcher", !capabilities.contains("PageTitleMenu("))
     assertTrue("CapabilitiesScreen must not use HorizontalPager", !capabilities.contains("HorizontalPager("))
     assertTrue("CapabilitiesScreen skill market button must use action_capabilities icon",
@@ -262,7 +265,7 @@ class UiArchitectureGuardTest {
       assertTrue("$file must adopt XopcSheetHeader", text.contains("XopcSheetHeader("))
     }
 
-    for (file in listOf("MainScreen.kt", "NotesScreen.kt", "AutomationScreens.kt", "ProgressScreen.kt")) {
+    for (file in listOf("MainScreen.kt", "NotesScreen.kt")) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must animate expandable search/filter with xopcExpandPanelEnter", text.contains("xopcExpandPanelEnter("))
     }

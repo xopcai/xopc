@@ -1,6 +1,7 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.theme.themedCorners
+import ai.xopc.mobile.theme.themedGroupItemCorners
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.NoteDetail
 import ai.xopc.mobile.gateway.NoteDraft
@@ -64,6 +65,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -254,6 +256,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   var fileSpaceId by rememberSaveable(state.gatewayId) { mutableStateOf<String?>(null) }
   var filePath by rememberSaveable(state.gatewayId) { mutableStateOf("") }
   var fileSearch by rememberSaveable(state.gatewayId) { mutableStateOf("") }
+  var fileSearchOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   var pendingExternalUrl by remember(state.gatewayId) { mutableStateOf<String?>(null) }
   var selectedFile by remember(state.gatewayId) { mutableStateOf<ManagedFile?>(null) }
   var fileRefreshRevision by rememberSaveable(state.gatewayId) { mutableStateOf(0) }
@@ -375,10 +378,22 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         (initialNoteId != null && selectedId == initialNoteId)) && onExit != null) onExit()
     else selectedId = null
   }
+  val collapseFileSearch = {
+    focusManager.clearFocus(force = true)
+    if (fileSearch.isBlank()) fileSearch = ""
+    fileSearchOpen = false
+  }
+  val closeFileSearch = {
+    focusManager.clearFocus(force = true)
+    fileSearch = ""
+    fileSearchOpen = false
+  }
   val closeFile = {
     when {
       uploadBusy -> Unit
+      fileSearchOpen -> closeFileSearch()
       selectedFile != null -> selectedFile = null
+      fileSearch.isNotBlank() -> fileSearch = ""
       filePath.isNotEmpty() -> filePath = filePath.substringBeforeLast('/', "")
       fileSpaceId != null -> fileSpaceId = null
       initialFileBrowser && onExit != null -> onExit()
@@ -560,7 +575,10 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         showBack = !isNotesRoot && (onExit != null || fileBrowserOpen || editorOpen || selectedId != null),
         leadingContent = if (isNotesRoot) ({ PageSidebarButton("notes-sidebar", onOpenSidebar) }) else null,
         title = when {
-          fileBrowserOpen -> stringResource(R.string.notes_files)
+          fileBrowserOpen -> selectedFile?.name
+            ?: filePath.substringAfterLast('/').takeIf { it.isNotEmpty() }
+            ?: fileSpaces.firstOrNull { it.id == fileSpaceId }?.title
+            ?: stringResource(R.string.notes_files)
           showingNotesList -> stringResource(R.string.tab_notes)
           else -> null
         },
@@ -742,6 +760,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
               fileSpaceId = null
               filePath = ""
               fileSearch = ""
+              fileSearchOpen = false
               selectedFile = null
               fileBrowserOpen = true
             }
@@ -771,24 +790,60 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       }
     },
   ) { headerTopPadding ->
-    val fullBleedFilePreview = fileBrowserOpen && selectedFile != null
-    val horizontalPad = if (showingNotesList || fullBleedFilePreview) 0.dp else XopcDesignTokens.PagePaddingX
+    val horizontalPad = if (showingNotesList || fileBrowserOpen) 0.dp else XopcDesignTokens.PagePaddingX
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPad),
       verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    if (fileBrowserOpen && uploadBusy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = headerTopPadding))
-    if (fileBrowserOpen && uploadIssue != 0) Text(stringResource(uploadIssue), color = MaterialTheme.colorScheme.error,
-      modifier = Modifier.padding(top = if (uploadBusy) 0.dp else headerTopPadding))
+    if (fileBrowserOpen && uploadBusy) androidx.compose.material3.LinearProgressIndicator(
+      Modifier.fillMaxWidth().padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = headerTopPadding),
+    )
+    if (fileBrowserOpen && uploadIssue != 0) XopcInlineBanner(
+      message = stringResource(uploadIssue),
+      tone = XopcBannerTone.Danger,
+      modifier = Modifier.padding(
+        start = XopcDesignTokens.PagePaddingX,
+        end = XopcDesignTokens.PagePaddingX,
+        top = if (uploadBusy) 0.dp else headerTopPadding,
+      ),
+    )
     val visibleFileSpaces = if (fileSpaceId == null && fileSearch.isBlank()) fileSpaces else emptyList()
     val visibleFileItems = if (fileSpaceId != null) folderItems else
       recentFileItems.orEmpty()
-    if (fileBrowserOpen) NotesFilesContent(visibleFileSpaces, visibleFileItems, selectedFile, fileContent,
-      if (selectedFile != null) fileContentLoading else filesLoading,
-      selectedFile == null && filesError, { fileRefreshRevision++ }, { space ->
-        selectedFile = null; filePath = ""; fileSearch = ""; fileSpaceId = space.id
-      }, { file ->
-        if (file.kind == "directory") { fileSpaceId = file.spaceId; filePath = file.relativePath; fileSearch = "" }
-        else selectedFile = file
-      }, Modifier.weight(1f), search = fileSearch, onSearchChange = { fileSearch = it })
+    val activeSpaceTitle = fileSpaces.firstOrNull { it.id == fileSpaceId }?.title
+    val fileBreadcrumb = when {
+      activeSpaceTitle != null && filePath.isNotEmpty() -> "$activeSpaceTitle / $filePath"
+      filePath.isNotEmpty() -> filePath
+      else -> ""
+    }
+    if (fileBrowserOpen) NotesFilesContent(
+      spaces = visibleFileSpaces,
+      items = visibleFileItems,
+      selected = selectedFile,
+      content = fileContent,
+      loading = if (selectedFile != null) fileContentLoading else filesLoading,
+      error = selectedFile == null && filesError,
+      onRetry = { fileRefreshRevision++ },
+      onOpenSpace = { space ->
+        selectedFile = null; filePath = ""; fileSearch = ""; fileSearchOpen = false; fileSpaceId = space.id
+      },
+      onOpenFile = { file ->
+        if (file.kind == "directory") {
+          fileSpaceId = file.spaceId; filePath = file.relativePath; fileSearch = ""; fileSearchOpen = false
+        } else {
+          focusManager.clearFocus(force = true)
+          fileSearchOpen = false
+          selectedFile = file
+        }
+      },
+      modifier = Modifier.weight(1f),
+      search = fileSearch,
+      searchOpen = fileSearchOpen,
+      onOpenSearch = { fileSearchOpen = true },
+      onSearchChange = { fileSearch = it },
+      onCollapseSearch = collapseFileSearch,
+      onCloseSearch = closeFileSearch,
+      breadcrumb = fileBreadcrumb,
+      showRecentSectionTitle = fileSpaceId == null && fileSearch.isBlank(),
+    )
     else if (editorOpen) NoteDraftContent(
       state = state,
       onChange = onDraftChange,
@@ -1606,35 +1661,56 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
 }
 
 @Composable
-private fun NotesFilesContent(spaces: List<ManagedFileSpace>, items: List<ManagedFile>,
-  selected: ManagedFile?, content: ByteArray?, loading: Boolean, error: Boolean,
-  onRetry: () -> Unit, onOpenSpace: (ManagedFileSpace) -> Unit,
-  onOpenFile: (ManagedFile) -> Unit, modifier: Modifier = Modifier,
-  search: String = "", onSearchChange: (String) -> Unit = {}) {
+private fun NotesFilesContent(
+  spaces: List<ManagedFileSpace>,
+  items: List<ManagedFile>,
+  selected: ManagedFile?,
+  content: ByteArray?,
+  loading: Boolean,
+  error: Boolean,
+  onRetry: () -> Unit,
+  onOpenSpace: (ManagedFileSpace) -> Unit,
+  onOpenFile: (ManagedFile) -> Unit,
+  modifier: Modifier = Modifier,
+  search: String = "",
+  searchOpen: Boolean = false,
+  onOpenSearch: () -> Unit = {},
+  onSearchChange: (String) -> Unit = {},
+  onCollapseSearch: () -> Unit = {},
+  onCloseSearch: () -> Unit = {},
+  breadcrumb: String = "",
+  showRecentSectionTitle: Boolean = true,
+) {
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
-  Column(modifier = modifier.padding(top = headerTopPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    if (selected == null) {
-      OutlinedTextField(value = search, onValueChange = { onSearchChange(it.take(200)) },
-        modifier = Modifier.fillMaxWidth().testTag("notes-files-search"),
-        placeholder = { Text(stringResource(R.string.notes_search_files)) }, singleLine = true)
-    }
-    if (error) OutlinedButton(
-      onClick = onRetry,
-      modifier = Modifier
-        .then(if (selected != null) Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX) else Modifier)
-        .testTag("notes-files-retry"),
+  if (selected != null) {
+    Column(
+      modifier = modifier.fillMaxSize().padding(top = headerTopPadding),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text(stringResource(R.string.progress_load_failed))
-    }
-    if (selected != null) {
+      if (error) {
+        XopcInlineBanner(
+          message = stringResource(R.string.progress_load_failed),
+          tone = XopcBannerTone.Danger,
+          actionLabel = stringResource(R.string.progress_refresh),
+          onAction = onRetry,
+          actionTag = "notes-files-retry",
+          modifier = Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX),
+        )
+      }
       Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.PagePaddingX),
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        Text(selected.name, style = MaterialTheme.typography.titleLarge,
-          modifier = Modifier.testTag("notes-file-title"))
-        Text(selected.relativePath, style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+          selected.name,
+          style = MaterialTheme.typography.titleLarge,
+          modifier = Modifier.testTag("notes-file-title"),
+        )
+        Text(
+          selected.relativePath,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
       val isBitmap = isBitmapPreview(selected.name, selected.mimeType)
       val decodedBitmap by produceState<Pair<Boolean, android.graphics.Bitmap?>>(false to null, content, isBitmap) {
@@ -1651,64 +1727,281 @@ private fun NotesFilesContent(spaces: List<ManagedFileSpace>, items: List<Manage
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
           BrandLoadingIndicator(extent = 28.dp, modifier = Modifier.testTag("notes-files-loading"))
         }
-      } else if (bitmap != null) Image(bitmap.asImageBitmap(), selected.name,
-        modifier = Modifier.fillMaxWidth().weight(1f).testTag("notes-file-image"),
-        contentScale = ContentScale.Fit)
-      else if (content != null) FilePreviewContent(selected.name, selected.mimeType, content,
-        modifier = Modifier.fillMaxWidth().weight(1f).testTag("notes-file-preview"))
-      else if (loading) Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-        BrandLoadingIndicator(extent = 28.dp, modifier = Modifier.testTag("notes-files-loading"))
+      } else if (bitmap != null) {
+        Image(
+          bitmap.asImageBitmap(),
+          selected.name,
+          modifier = Modifier.fillMaxWidth().weight(1f).testTag("notes-file-image"),
+          contentScale = ContentScale.Fit,
+        )
+      } else if (content != null) {
+        FilePreviewContent(
+          selected.name,
+          selected.mimeType,
+          content,
+          modifier = Modifier.fillMaxWidth().weight(1f).testTag("notes-file-preview"),
+        )
+      } else if (loading) {
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+          BrandLoadingIndicator(extent = 28.dp, modifier = Modifier.testTag("notes-files-loading"))
+        }
+      } else {
+        XopcEmptyState(
+          message = stringResource(R.string.notes_file_preview_unavailable),
+          icon = R.drawable.tab_notes,
+        )
       }
-      else Text(stringResource(R.string.notes_file_preview_unavailable),
-        modifier = Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX),
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-    } else if (loading && spaces.isEmpty() && items.isEmpty()) {
-      Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-        BrandLoadingIndicator(extent = 28.dp, modifier = Modifier.testTag("notes-files-loading"))
-      }
-    } else LazyColumn(modifier = Modifier.weight(1f),
-      verticalArrangement = Arrangement.spacedBy(10.dp)) {
-      if (spaces.isNotEmpty()) {
-        item { Text(stringResource(R.string.notes_file_spaces), style = MaterialTheme.typography.titleSmall) }
-        items(spaces, key = { "space-${it.id}" }) { space ->
-          Card(onClick = { onOpenSpace(space) }, modifier = Modifier.fillMaxWidth()
-            .heightIn(min = 56.dp).testTag("notes-space-${space.id}")) {
-            Row(modifier = Modifier.fillMaxWidth().padding(16.dp),
-              horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-              Icon(painterResource(R.drawable.action_folder), contentDescription = null)
-              Text(space.title, modifier = Modifier.weight(1f))
-              ActionIcon(R.drawable.action_chevron_right, size = 16.dp)
+    }
+    return
+  }
+
+  val hasContent = spaces.isNotEmpty() || items.isNotEmpty()
+  Box(modifier = modifier.fillMaxSize()) {
+    XopcPullToRefreshBox(
+      isRefreshing = loading && hasContent,
+      onRefresh = onRetry,
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+          start = XopcDesignTokens.PagePaddingX,
+          end = XopcDesignTokens.PagePaddingX,
+          top = headerTopPadding + 4.dp,
+          bottom = BOTTOM_SEARCH_CLEARANCE,
+        ),
+      ) {
+        if (breadcrumb.isNotBlank()) {
+          item(key = "breadcrumb") {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              ActionIcon(R.drawable.action_folder, size = 14.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(
+                text = breadcrumb,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+        if (error && hasContent) {
+          item(key = "files-error-banner") {
+            XopcInlineBanner(
+              message = stringResource(R.string.progress_load_failed),
+              tone = XopcBannerTone.Danger,
+              actionLabel = stringResource(R.string.progress_refresh),
+              onAction = onRetry,
+              actionTag = "notes-files-retry",
+              modifier = Modifier.padding(bottom = 12.dp),
+            )
+          }
+        }
+        if (loading && !hasContent) {
+          item(key = "files-loading") {
+            XopcListSkeleton(rows = 6, modifier = Modifier.testTag("notes-files-loading"))
+          }
+        } else if (error && !hasContent) {
+          item(key = "files-error") {
+            XopcErrorState(
+              message = stringResource(R.string.progress_load_failed),
+              retryLabel = stringResource(R.string.progress_refresh),
+              onRetry = onRetry,
+              retryTag = "notes-files-retry",
+            )
+          }
+        } else {
+          if (spaces.isNotEmpty()) {
+            item(key = "section-spaces") {
+              Text(
+                text = stringResource(R.string.notes_file_spaces),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp),
+              )
+            }
+            itemsIndexed(spaces, key = { _, space -> "space-${space.id}" }) { index, space ->
+              FileSpaceGroupRow(
+                space = space,
+                isFirst = index == 0,
+                isLast = index == spaces.lastIndex,
+                onOpen = { onOpenSpace(space) },
+              )
+            }
+          }
+          if (items.isNotEmpty()) {
+            if (showRecentSectionTitle) {
+              item(key = "section-recent") {
+                Text(
+                  text = stringResource(R.string.notes_file_items),
+                  style = MaterialTheme.typography.labelLarge,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(
+                    start = 4.dp,
+                    top = if (spaces.isNotEmpty()) 18.dp else 4.dp,
+                    bottom = 8.dp,
+                  ),
+                )
+              }
+            }
+            itemsIndexed(items, key = { _, file -> "file-${file.id}" }) { index, file ->
+              ManagedFileGroupRow(
+                file = file,
+                isFirst = index == 0,
+                isLast = index == items.lastIndex,
+                onOpen = { onOpenFile(file) },
+              )
+            }
+          }
+          if (!loading && !error && !hasContent) {
+            item(key = "files-empty") {
+              XopcEmptyState(
+                message = stringResource(if (search.isNotBlank()) R.string.notes_no_matches else R.string.notes_files_empty),
+                icon = if (search.isNotBlank()) R.drawable.action_search else R.drawable.action_folder,
+                actionLabel = if (search.isNotBlank()) stringResource(R.string.conversations_clear) else null,
+                onAction = if (search.isNotBlank()) onCloseSearch else null,
+              )
             }
           }
         }
       }
-      if (items.isNotEmpty()) {
-        item { Text(stringResource(R.string.notes_file_items), style = MaterialTheme.typography.titleSmall) }
-        items(items, key = { "file-${it.id}" }) { file -> ManagedFileCard(file, onOpenFile) }
+    }
+    PageBottomSearchBar(
+      label = stringResource(R.string.notes_search_files),
+      expanded = searchOpen,
+      query = search,
+      onOpen = onOpenSearch,
+      onChange = onSearchChange,
+      onCollapse = onCollapseSearch,
+      onClose = onCloseSearch,
+      maxLength = 200,
+      openTag = "notes-files-open-search",
+      inputTag = "notes-files-search",
+      clearTag = "notes-files-search-clear",
+      closeTag = "notes-files-search-close",
+      modifier = Modifier.align(Alignment.BottomCenter),
+    )
+  }
+}
+
+@Composable
+private fun FileSpaceGroupRow(
+  space: ManagedFileSpace,
+  isFirst: Boolean,
+  isLast: Boolean,
+  onOpen: () -> Unit,
+) {
+  val shape = themedGroupItemCorners(XopcDesignTokens.RadiusMd, isFirst, isLast)
+  Surface(
+    onClick = onOpen,
+    shape = shape,
+    color = MaterialTheme.colorScheme.surface,
+    modifier = Modifier.fillMaxWidth().testTag("notes-space-${space.id}"),
+  ) {
+    Column(Modifier.fillMaxWidth()) {
+      Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        XopcListGlyph(R.drawable.action_folder)
+        Text(
+          text = space.title,
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Medium,
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        ActionIcon(R.drawable.action_chevron_right, size = XopcDesignTokens.IconChevron, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
-      if (!loading && !error && spaces.isEmpty() && items.isEmpty()) item {
-        Text(stringResource(R.string.notes_files_empty),
-          color = MaterialTheme.colorScheme.onSurfaceVariant)
+      if (!isLast) {
+        HorizontalDivider(
+          modifier = Modifier.padding(start = 62.dp, end = 14.dp),
+          color = MaterialTheme.colorScheme.outlineVariant,
+        )
       }
     }
   }
 }
 
+private fun managedFileIcon(file: ManagedFile): Int {
+  if (file.kind == "directory") return R.drawable.action_folder
+  val mime = file.mimeType.lowercase()
+  val ext = file.name.substringAfterLast('.', "").lowercase()
+  return when {
+    mime.startsWith("image/") || isBitmapPreview(file.name, file.mimeType) -> R.drawable.action_photo
+    mime.startsWith("video/") -> R.drawable.action_film
+    mime.startsWith("audio/") -> R.drawable.action_music
+    ext in setOf("kt", "kts", "java", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "rs", "swift",
+      "c", "h", "cpp", "hpp", "sql", "json", "yaml", "yml", "toml", "xml", "html", "css", "sh", "ets") -> R.drawable.action_code
+    else -> R.drawable.tab_notes
+  }
+}
+
+private fun formatManagedFileSize(bytes: Long): String = when {
+  bytes <= 0L -> ""
+  bytes < 1024L -> "$bytes B"
+  bytes < 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)
+  bytes < 1024L * 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+  else -> String.format(java.util.Locale.US, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+}
+
 @Composable
-private fun ManagedFileCard(file: ManagedFile, onOpen: (ManagedFile) -> Unit) {
-  Card(onClick = { onOpen(file) }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-    .testTag("notes-file-${file.id}")) {
-    Row(modifier = Modifier.fillMaxWidth().padding(14.dp),
-      horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-      Icon(painterResource(if (file.kind == "directory") R.drawable.action_folder else R.drawable.tab_notes),
-        contentDescription = null, modifier = Modifier.size(20.dp))
-      Column(modifier = Modifier.weight(1f)) {
-        Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(file.relativePath, maxLines = 1, overflow = TextOverflow.Ellipsis,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun ManagedFileGroupRow(
+  file: ManagedFile,
+  isFirst: Boolean,
+  isLast: Boolean,
+  onOpen: () -> Unit,
+) {
+  val shape = themedGroupItemCorners(XopcDesignTokens.RadiusMd, isFirst, isLast)
+  val sizeText = if (file.kind == "directory") "" else formatManagedFileSize(file.size)
+  val subtitle = listOf(file.relativePath, sizeText).filter { it.isNotBlank() }.joinToString(" · ")
+  Surface(
+    onClick = onOpen,
+    shape = shape,
+    color = MaterialTheme.colorScheme.surface,
+    modifier = Modifier.fillMaxWidth().testTag("notes-file-${file.id}"),
+  ) {
+    Column(Modifier.fillMaxWidth()) {
+      Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        XopcListGlyph(managedFileIcon(file))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = file.name,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (subtitle.isNotBlank()) {
+            Text(
+              text = subtitle,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+        ActionIcon(R.drawable.action_chevron_right, size = XopcDesignTokens.IconChevron, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
-      ActionIcon(R.drawable.action_chevron_right, size = 16.dp)
+      if (!isLast) {
+        HorizontalDivider(
+          modifier = Modifier.padding(start = 62.dp, end = 14.dp),
+          color = MaterialTheme.colorScheme.outlineVariant,
+        )
+      }
     }
   }
 }

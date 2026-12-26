@@ -13,7 +13,6 @@ struct TasksView: View {
     @State private var pagerProgress = PageScrollProgress()
     @State private var searchText = ""
     @State private var searchOpen = false
-    @FocusState private var searchFocused: Bool
     @State private var loadedSearch: String?
     @State private var nextOffset: Int?
     @State private var isLoading = false
@@ -41,30 +40,36 @@ struct TasksView: View {
         .accessibilityIdentifier("tasks-pager")
         .background(theme.canvas)
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 8) {
-                if dockSearchQuery == nil, searchOpen {
-                    PageSearchField("搜索任务", text: $searchText, focused: $searchFocused,
-                                    accessibilityID: "tasks-search")
-                }
-                SegmentedTabs(options: Self.filterOptions, selected: filter, label: "筛选",
-                              swipeToSelect: isActive, pagerProgress: pagerProgress)
-                { next in
-                    MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = next }
-                }
-                .accessibilityIdentifier("tasks-filter-tabs")
+            SegmentedTabs(options: Self.filterOptions, selected: filter, label: "筛选",
+                          swipeToSelect: isActive, pagerProgress: pagerProgress)
+            { next in
+                MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = next }
             }
+            .accessibilityIdentifier("tasks-filter-tabs")
             .padding(.horizontal, MobileDesignTokens.pagePaddingX)
             .padding(.bottom, 8)
             .background(theme.canvas)
         }
-        .mobileSearchBack(isActive && dockSearchQuery == nil && searchOpen) {
-            searchFocused = false
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if dockSearchQuery == nil {
+                PageBottomSearchBar(
+                    "搜索任务",
+                    expanded: $searchOpen,
+                    query: $searchText,
+                    openID: "tasks-open-search",
+                    inputID: "tasks-search",
+                    clearID: "tasks-search-clear",
+                    closeID: "tasks-open-search-close"
+                )
+            }
+        }
+        .mobileSearchBack(isActive && dockSearchQuery == nil && (searchOpen || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) {
             searchOpen = false
             searchText = ""
         }
         .onChange(of: isActive) {
             if !isActive {
-                searchFocused = false
+                searchOpen = false
             }
         }
         .task(id: isActive ? query : nil) {
@@ -78,17 +83,11 @@ struct TasksView: View {
         .toolbar {
             if isActive {
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 8) {
-                        if dockSearchQuery == nil {
-                            PageSearchButton("搜索任务", isOpen: $searchOpen, query: $searchText,
-                                             accessibilityID: "tasks-open-search")
-                        }
-                        MobileHeaderIconButton("新建任务", systemImage: "plus", tone: .accent) {
-                            searchFocused = false
-                            creating = true
-                        }
-                        .accessibilityIdentifier("tasks-create")
+                    MobileHeaderIconButton("新建任务", systemImage: "plus", tone: .accent) {
+                        searchOpen = false
+                        creating = true
                     }
+                    .accessibilityIdentifier("tasks-create")
                 }
                 .mobileTransparentToolbarItem()
             }
@@ -233,7 +232,6 @@ struct ProjectsView: View {
     @State private var pagerProgress = PageScrollProgress()
     @State private var searchText = ""
     @State private var searchOpen = false
-    @FocusState private var isSearchFocused: Bool
     @State private var isLoading = true
     @State private var error: String?
     @State private var creating = false
@@ -247,18 +245,12 @@ struct ProjectsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 8) {
-                if dockSearchQuery == nil, searchOpen {
-                    PageSearchField("搜索项目", text: $searchText, focused: $isSearchFocused,
-                                    accessibilityID: "projects-search")
-                }
-                SegmentedTabs(options: Self.filterOptions, selected: filter, label: "筛选",
-                              swipeToSelect: isActive, pagerProgress: pagerProgress)
-                { next in
-                    MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = next }
-                }
-                .accessibilityIdentifier("projects-filter-tabs")
+            SegmentedTabs(options: Self.filterOptions, selected: filter, label: "筛选",
+                          swipeToSelect: isActive, pagerProgress: pagerProgress)
+            { next in
+                MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = next }
             }
+            .accessibilityIdentifier("projects-filter-tabs")
             .padding(.horizontal, MobileDesignTokens.pagePaddingX)
             .padding(.bottom, 8)
             MobilePagePager(pages: Self.filterOptions.map(\.id), selection: $filter, progress: pagerProgress) { page in
@@ -267,8 +259,20 @@ struct ProjectsView: View {
             .accessibilityIdentifier("projects-pager")
         }
         .background(mobileTheme.canvas)
-        .mobileSearchBack(isActive && dockSearchQuery == nil && searchOpen) {
-            isSearchFocused = false
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if dockSearchQuery == nil {
+                PageBottomSearchBar(
+                    "搜索项目",
+                    expanded: $searchOpen,
+                    query: $searchText,
+                    openID: "projects-open-search",
+                    inputID: "projects-search",
+                    clearID: "projects-search-clear",
+                    closeID: "projects-open-search-close"
+                )
+            }
+        }
+        .mobileSearchBack(isActive && dockSearchQuery == nil && (searchOpen || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) {
             searchOpen = false
             searchText = ""
         }
@@ -276,21 +280,15 @@ struct ProjectsView: View {
         .toolbar {
             if isActive {
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 8) {
-                        if dockSearchQuery == nil {
-                            PageSearchButton("搜索项目", isOpen: $searchOpen, query: $searchText,
-                                             accessibilityID: "projects-open-search")
-                        }
-                        MobileHeaderIconButton("新建项目", systemImage: "plus", tone: .accent) { creating = true }
-                            .accessibilityIdentifier("project-create")
-                    }
+                    MobileHeaderIconButton("新建项目", systemImage: "plus", tone: .accent) { creating = true }
+                        .accessibilityIdentifier("project-create")
                 }
                 .mobileTransparentToolbarItem()
             }
         }
         .onChange(of: isActive) { _, active in
             if !active {
-                isSearchFocused = false
+                searchOpen = false
             }
         }
         .navigationDestination(item: $selectedProject) { id in

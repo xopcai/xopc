@@ -101,7 +101,6 @@ struct SpaceLibraryView: View {
     @State private var pagerProgress = PageScrollProgress()
     @State private var query = ""
     @State private var searchOpen = false
-    @FocusState private var searchFocused: Bool
     @AppStorage("navigation.library-kind") private var kind = ""
     @State private var items: [LibraryItem] = []
     @State private var selectedItem: LibraryItem?
@@ -143,28 +142,41 @@ struct SpaceLibraryView: View {
             }
             .background(theme.canvas)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let undo {
-                    MobileUndoBar(
-                        message: undoFailed ? label("操作未完成，请重试", "Could not complete the action. Try again.")
-                            : label("已移到回收站", "Moved to Trash"),
-                        undoLabel: label("撤销", "Undo")
-                    ) {
-                        self.undo = nil
-                        Task {
-                            do {
-                                let _: LibraryMutationResult = try await client.request(
-                                    path: "/api/spaces/items/\(undo.id)/restore", method: "POST",
-                                    body: client.encoder.encode(LibraryMutation(revision: undo.revision))
-                                )
-                                refresh += 1
-                            } catch {
-                                self.undo = undo
-                                undoFailed = true
+                VStack(spacing: 0) {
+                    if let undo {
+                        MobileUndoBar(
+                            message: undoFailed ? label("操作未完成，请重试", "Could not complete the action. Try again.")
+                                : label("已移到回收站", "Moved to Trash"),
+                            undoLabel: label("撤销", "Undo")
+                        ) {
+                            self.undo = nil
+                            Task {
+                                do {
+                                    let _: LibraryMutationResult = try await client.request(
+                                        path: "/api/spaces/items/\(undo.id)/restore", method: "POST",
+                                        body: client.encoder.encode(LibraryMutation(revision: undo.revision))
+                                    )
+                                    refresh += 1
+                                } catch {
+                                    self.undo = undo
+                                    undoFailed = true
+                                }
                             }
                         }
+                        .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                        .padding(.vertical, 8)
                     }
-                    .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-                    .padding(.vertical, 8)
+                    if onOpenSidebar == nil {
+                        PageBottomSearchBar(
+                            verbatim: label("搜索资料", "Search files"),
+                            expanded: $searchOpen,
+                            query: $query,
+                            openID: "space-open-search",
+                            inputID: "space-search",
+                            clearID: "space-search-clear",
+                            closeID: "space-open-search-close"
+                        )
+                    }
                 }
             }
             .mobilePageTitle(Text(verbatim: label("资料库", "Library"))) {
@@ -176,22 +188,16 @@ struct SpaceLibraryView: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if onOpenSidebar == nil {
-                    VStack(spacing: 8) {
-                        if searchOpen {
-                            PageSearchField("搜索资料", text: $query, focused: $searchFocused, accessibilityID: "space-search")
-                        }
-                        SegmentedTabs(options: scopeOptions, selected: scope, label: "资料范围", minimumSegmentWidth: 40,
-                                      swipeToSelect: true, pagerProgress: pagerProgress)
-                        { next in
-                            MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { scope = next }
-                        }
+                    SegmentedTabs(options: scopeOptions, selected: scope, label: "资料范围", minimumSegmentWidth: 40,
+                                  swipeToSelect: true, pagerProgress: pagerProgress)
+                    { next in
+                        MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { scope = next }
                     }
                     .padding(.horizontal, MobileDesignTokens.pagePaddingX).padding(.bottom, 8)
                     .background(theme.canvas)
                 }
             }
-            .mobileSearchBack(onOpenSidebar == nil && searchOpen) {
-                searchFocused = false
+            .mobileSearchBack(onOpenSidebar == nil && (searchOpen || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) {
                 searchOpen = false
                 query = ""
             }
@@ -208,10 +214,7 @@ struct SpaceLibraryView: View {
                     .mobileTransparentToolbarItem()
                 } else {
                     ToolbarItem(placement: .topBarTrailing) {
-                        HStack(spacing: 8) {
-                            PageSearchButton("搜索资料", isOpen: $searchOpen, query: $query, accessibilityID: "space-open-search")
-                            fileTypeMenu
-                        }
+                        fileTypeMenu
                     }
                     .mobileTransparentToolbarItem()
                 }
