@@ -4,6 +4,7 @@ import { basename } from 'node:path';
 import { stat } from 'node:fs/promises';
 
 import { CredentialResolver } from '../auth/credentials.js';
+import { getCloudCellShareUrl } from '../gateway/cloud-cell-model-auth.js';
 import { DurableState } from '../storage/sqlite/durable-state.js';
 import { requireXopcDatabase } from '../storage/sqlite/connection.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
@@ -150,12 +151,34 @@ export interface HostedShareResult {
   snapshotRevision: number;
 }
 
-export type HostedPublicationKind = 'session_document' | 'note_document' | 'static_site';
+export type HostedPublicationKind = 'session_document' | 'note_document' | 'static_site' | 'living_space';
+
+export type HostedPublicationAssetSource =
+  | { id: string; path: string; size: number }
+  | { id: string; buffer: Uint8Array; size: number };
 
 export interface HostedPublicationSnapshot {
   kind: HostedPublicationKind;
   manifest: unknown;
-  assets: Array<{ id: string; path: string; size: number }>;
+  assets: HostedPublicationAssetSource[];
+}
+
+export interface HostedSpaceCollaboratorSummary {
+  email: string;
+  role: 'viewer' | 'editor';
+  createdAt: string;
+}
+
+export interface HostedSpaceCollabRecord {
+  shareId: string;
+  collection: string;
+  recordId: string;
+  data: Record<string, unknown>;
+  version: number;
+  updatedAtMs: number;
+  actorType: 'owner' | 'collaborator' | 'guest';
+  actorLabel: string | null;
+  deletedAtMs: number | null;
 }
 
 type DraftResponse = {
@@ -203,7 +226,7 @@ export class HostedPublicationPublisher {
   private readonly baseUrl: string;
 
   constructor(
-    baseUrl = process.env.XOPC_SHARE_URL ?? resolveConnectedPlatformEndpoint('shareApi') ?? DEFAULT_SHARE_URL,
+    baseUrl = getCloudCellShareUrl() ?? process.env.XOPC_SHARE_URL ?? resolveConnectedPlatformEndpoint('shareApi') ?? DEFAULT_SHARE_URL,
     private readonly credentials = new CredentialResolver(),
     private readonly fetchImpl: typeof fetch = fetch,
   ) {
@@ -287,19 +310,82 @@ export class HostedPublicationPublisher {
     })).item;
   }
 
+  async updateLivingSpacePolicy(
+    shareId: string,
+    patch: {
+      spaceMode?: 'snapshot' | 'collaborative';
+      accessPolicy?: 'public_ro' | 'link_edit' | 'invite_only';
+      allowedCollections?: string[];
+    },
+  ): Promise<HostedPublicationSummary> {
+    return (await this.request<{ item: HostedPublicationSummary }>(
+      `/api/v1/publications/${encodeURIComponent(shareId)}/space-policy`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+    )).item;
+  }
+
+  async listLivingSpaceCollaborators(shareId: string): Promise<HostedSpaceCollaboratorSummary[]> {
+    return (await this.request<{ items: HostedSpaceCollaboratorSummary[] }>(
+      `/api/v1/publications/${encodeURIComponent(shareId)}/collaborators`,
+    )).items;
+  }
+
+  async inviteLivingSpaceCollaborator(
+    shareId: string,
+    input: { email: string; role: 'viewer' | 'editor' },
+  ): Promise<{ collaborator: HostedSpaceCollaboratorSummary; inviteCode: string; inviteUrl: string | null }> {
+    return this.request(`/api/v1/publications/${encodeURIComponent(shareId)}/collaborators`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  async revokeLivingSpaceCollaborator(shareId: string, email: string): Promise<void> {
+    await this.request(`/api/v1/publications/${encodeURIComponent(shareId)}/collaborators/${encodeURIComponent(email)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async pullLivingSpaceCollabRecords(
+    shareId: string,
+    sinceMs = 0,
+    limit = 500,
+  ): Promise<{ records: HostedSpaceCollabRecord[]; cursorMs: number }> {
+    const qs = new URLSearchParams({ sinceMs: String(Math.max(0, Math.floor(sinceMs))), limit: String(limit) });
+    return this.request(`/api/v1/publications/${encodeURIComponent(shareId)}/collab-records?${qs.toString()}`);
+  }
+
+  async pushLivingSpaceCollabRecords(
+    shareId: string,
+    records: Array<{ collection: string; recordId: string; data: Record<string, unknown>; deleted?: boolean }>,
+  ): Promise<{ ok: true; pushed: number }> {
+    return this.request(`/api/v1/publications/${encodeURIComponent(shareId)}/collab-records/push`, {
+      method: 'POST',
+      body: JSON.stringify({ records }),
+    });
+  }
+
   private async uploadAssets(draft: DraftResponse, assets: HostedPublicationSnapshot['assets']): Promise<void> {
     const uploads = new Map(draft.assetUploads.map((upload) => [upload.assetId, upload.uploadUrl]));
     for (const asset of assets) {
       const uploadUrl = uploads.get(asset.id);
       if (!uploadUrl) throw new Error(`Hosted Share did not accept attachment: ${asset.id}`);
-      const current = await stat(asset.path);
-      if (!current.isFile() || current.size !== asset.size) throw new Error(`Attachment changed during upload: ${asset.id}`);
-      await this.request(uploadUrl, {
-        method: 'PUT',
-        headers: { 'Content-Length': String(asset.size), 'Content-Type': 'application/octet-stream' },
-        body: createReadStream(asset.path) as unknown as RequestInit['body'],
-        duplex: 'half',
-      });
+      if ('buffer' in asset) {
+        await this.request(uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Length': String(asset.size), 'Content-Type': 'application/octet-stream' },
+          body: new Uint8Array(asset.buffer) as unknown as RequestInit['body'],
+        });
+      } else {
+        const current = await stat(asset.path);
+        if (!current.isFile() || current.size !== asset.size) throw new Error(`Attachment changed during upload: ${asset.id}`);
+        await this.request(uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Length': String(asset.size), 'Content-Type': 'application/octet-stream' },
+          body: createReadStream(asset.path) as unknown as RequestInit['body'],
+          duplex: 'half',
+        });
+      }
     }
   }
 
@@ -349,13 +435,25 @@ export class HostedShareRemoteError extends Error {
   }
 }
 
-export type HostedPublicationSource = { kind: 'session' | 'note' | 'static_site'; id: string; version: string };
+export type HostedPublicationSource = { kind: 'session' | 'note' | 'static_site' | 'living_space'; id: string; version: string };
+
+export interface HostedLivingSpaceMeta {
+  subdomainSlug?: string;
+  spaceMode: 'snapshot' | 'collaborative';
+  accessPolicy: 'public_ro' | 'link_edit' | 'invite_only';
+  allowGuestSandboxPlay: boolean;
+  allowRemix: boolean;
+  allowedCollections: string[];
+  lastCollabCursorMs?: number;
+  lastSyncedAtMs?: number;
+}
 
 export interface HostedShareBinding extends HostedShareResult {
   kind: HostedPublicationKind;
   source: HostedPublicationSource;
   revisionSources: Record<string, HostedPublicationSource>;
   workspaceContext?: { workspaceRoot?: string; conversationId?: string; agentId?: string };
+  spaceMeta?: HostedLivingSpaceMeta;
   transcriptId?: string;
   cutoffSeq?: number;
   title: string;

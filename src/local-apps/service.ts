@@ -75,6 +75,7 @@ import { SpacesLayoutStore } from './layout-store.js';
 import { SpacePromotionService } from './promotion-service.js';
 import { SpaceBlueprintService } from './blueprint-service.js';
 import { readCollectionsFromWorkspace, SpaceRecordsStore } from './records-store.js';
+import { LivingSpaceShareService } from './space-share-service.js';
 import { LocalAppStore } from './store.js';
 import { LocalAppSnapshotStore } from './snapshot-store.js';
 import { withLocalAppReleaseLock } from './release-lock.js';
@@ -249,6 +250,7 @@ export class LocalAppService {
   readonly layout = new SpacesLayoutStore();
   readonly blueprints: SpaceBlueprintService;
   readonly promotion: SpacePromotionService;
+  readonly shares: LivingSpaceShareService;
   readonly previews = new LocalAppPreviewSessions(() => resolveStateDir(),
     (appId, hash) => this.previewSource(appId, hash), (appId, hash) => {
       if (this.validate(appId).sourceHash !== hash) throw new CapabilityError('CONTRACT_CHANGED', 'Draft changed; refresh the preview');
@@ -278,6 +280,11 @@ export class LocalAppService {
         records: this.records,
         layout: this.layout,
       },
+      emit: (event, payload) => this.options.emit(event, payload),
+    });
+    this.shares = new LivingSpaceShareService({
+      records: this.records,
+      blueprints: this.blueprints,
       emit: (event, payload) => this.options.emit(event, payload),
     });
   }

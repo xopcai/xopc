@@ -212,3 +212,119 @@ export async function importSpaceBlueprint(
     { method: 'POST', body: JSON.stringify(input) },
   );
 }
+
+export async function fetchRemoteSpaceBlueprint(url: string): Promise<SpaceBlueprintExport> {
+  return (await fetchJson<{ blueprint: SpaceBlueprintExport }>(
+    apiUrl('/api/local-apps/blueprint/fetch-remote'),
+    { method: 'POST', body: JSON.stringify({ url }) },
+  )).blueprint;
+}
+
+export type SpaceShareMode = 'snapshot' | 'collaborative';
+export type SpaceShareAccessPolicy = 'public_ro' | 'link_edit' | 'invite_only';
+
+export interface SpaceShareBinding {
+  id: string;
+  shareUrl: string;
+  expiresAt: string;
+  maxViews: number | null;
+  viewCount: number;
+  snapshotRevision: number;
+  title: string;
+  description: string | null;
+  revoked: boolean;
+  spaceMeta?: {
+    subdomainSlug?: string;
+    spaceMode: SpaceShareMode;
+    accessPolicy: SpaceShareAccessPolicy;
+    allowGuestSandboxPlay: boolean;
+    allowRemix: boolean;
+    allowedCollections: string[];
+    lastCollabCursorMs?: number;
+    lastSyncedAtMs?: number;
+  };
+}
+
+export interface SpaceShareCollaborator {
+  email: string;
+  role: 'viewer' | 'editor';
+  createdAt: string;
+}
+
+export interface SpaceShareStatus {
+  active: boolean;
+  hostedShareConnected?: boolean;
+  binding: SpaceShareBinding | null;
+  collections: Array<{ name: string; title: string }>;
+  collaborators: SpaceShareCollaborator[];
+}
+
+export async function getSpaceShareStatus(appId: string): Promise<SpaceShareStatus> {
+  return fetchJson<SpaceShareStatus>(apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/share`));
+}
+
+export async function publishSpaceShare(
+  appId: string,
+  input: {
+    spaceMode?: SpaceShareMode;
+    accessPolicy?: SpaceShareAccessPolicy;
+    allowGuestSandboxPlay?: boolean;
+    allowRemix?: boolean;
+    includeRealRecords?: boolean;
+    publicCollections?: string[];
+    appSlug?: string;
+  },
+): Promise<SpaceShareBinding> {
+  return (await fetchJson<{ binding: SpaceShareBinding }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/share/publish`),
+    { method: 'POST', body: JSON.stringify(input) },
+  )).binding;
+}
+
+export async function updateSpaceSharePolicy(
+  appId: string,
+  patch: {
+    spaceMode?: SpaceShareMode;
+    accessPolicy?: SpaceShareAccessPolicy;
+    allowedCollections?: string[];
+  },
+): Promise<SpaceShareBinding> {
+  return (await fetchJson<{ binding: SpaceShareBinding }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/share/policy`),
+    { method: 'PATCH', body: JSON.stringify(patch) },
+  )).binding;
+}
+
+export async function revokeSpaceShare(appId: string): Promise<{ revoked: boolean }> {
+  return fetchJson<{ revoked: boolean }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/share`),
+    { method: 'DELETE' },
+  );
+}
+
+export async function inviteSpaceShareCollaborator(
+  appId: string,
+  input: { email: string; role: 'viewer' | 'editor' },
+): Promise<{ collaborator: SpaceShareCollaborator; inviteCode: string; inviteUrl: string | null }> {
+  return fetchJson(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/share/collaborators`),
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+}
+
+export async function revokeSpaceShareCollaborator(appId: string, email: string): Promise<{ ok: true }> {
+  return fetchJson(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/share/collaborators/${encodeURIComponent(email)}`),
+    { method: 'DELETE' },
+  );
+}
+
+export async function syncSpaceShareCollabRecords(
+  appId: string,
+  options: { reviewMode?: 'inbox' | 'auto_accept'; pushOwnerRecords?: boolean } = {},
+): Promise<{ pulled: number; imported: number; skipped: number; pendingInboxCount: number; cursorMs: number }> {
+  return fetchJson(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/share/sync`),
+    { method: 'POST', body: JSON.stringify(options) },
+  );
+}

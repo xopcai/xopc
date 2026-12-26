@@ -2,6 +2,8 @@ import { isCloudCellMode } from './security/cloud-edge-assertion.js';
 
 export const CLOUD_CELL_MODEL_TOKEN_HEADER = 'x-xopc-cloud-model-token';
 export const CLOUD_CELL_MODEL_ROUTER_URL_HEADER = 'x-xopc-model-router-url';
+export const CLOUD_CELL_SHARE_TOKEN_HEADER = 'x-xopc-cloud-share-token';
+export const CLOUD_CELL_SHARE_URL_HEADER = 'x-xopc-share-url';
 
 export interface CloudCellInjectedModelToken {
   access: string;
@@ -10,7 +12,15 @@ export interface CloudCellInjectedModelToken {
   updatedAt: string;
 }
 
+export interface CloudCellInjectedShareToken {
+  access: string;
+  expiresAt?: number;
+  shareUrl?: string;
+  updatedAt: string;
+}
+
 let injectedModelToken: CloudCellInjectedModelToken | null = null;
+let injectedShareToken: CloudCellInjectedShareToken | null = null;
 let inflightCatalogWarm: Promise<void> | null = null;
 let capabilitySetupRunner: (() => Promise<boolean>) | null = null;
 let inflightCapabilitySetup: Promise<void> | null = null;
@@ -104,6 +114,53 @@ export function getCloudCellModelRouterUrl(): string | undefined {
   return injectedModelToken?.routerUrl;
 }
 
+export function ingestCloudCellShareToken(
+  token: string | null | undefined,
+  shareUrl?: string | null,
+): boolean {
+  if (!isCloudCellMode()) return false;
+  const trimmed = token?.trim();
+  if (!trimmed) return false;
+  const normalizedUrl = shareUrl?.trim()?.replace(/\/+$/, '') || undefined;
+  const changed = injectedShareToken?.access !== trimmed
+    || (normalizedUrl !== undefined && injectedShareToken?.shareUrl !== normalizedUrl);
+  injectedShareToken = {
+    access: trimmed,
+    expiresAt: decodeJwtExpMs(trimmed),
+    shareUrl: normalizedUrl ?? injectedShareToken?.shareUrl,
+    updatedAt: new Date().toISOString(),
+  };
+  return changed;
+}
+
+export function getCloudCellShareOAuthTokenRecord(): {
+  type: 'oauth';
+  provider: 'xopc-share';
+  access: string;
+  expiresAt?: number;
+  createdAt: string;
+  updatedAt: string;
+} | null {
+  if (!isCloudCellMode()) return null;
+  if (!injectedShareToken) return null;
+  if (injectedShareToken.expiresAt && injectedShareToken.expiresAt <= Date.now()) {
+    return null;
+  }
+  return {
+    type: 'oauth',
+    provider: 'xopc-share',
+    access: injectedShareToken.access,
+    ...(injectedShareToken.expiresAt ? { expiresAt: injectedShareToken.expiresAt } : {}),
+    createdAt: injectedShareToken.updatedAt,
+    updatedAt: injectedShareToken.updatedAt,
+  };
+}
+
+export function getCloudCellShareUrl(): string | undefined {
+  if (!isCloudCellMode()) return undefined;
+  return injectedShareToken?.shareUrl;
+}
+
 /**
  * Registers the Gateway-owned capability auto-setup callback invoked once in
  * Hosted Cloud Cell mode after the `xopc-cloud` catalog becomes ready.
@@ -171,6 +228,7 @@ export async function ensureCloudCellCatalogWarm(): Promise<void> {
 /** Test-only reset helper. */
 export function __resetCloudCellModelAuthForTests(): void {
   injectedModelToken = null;
+  injectedShareToken = null;
   inflightCatalogWarm = null;
   capabilitySetupRunner = null;
   inflightCapabilitySetup = null;
