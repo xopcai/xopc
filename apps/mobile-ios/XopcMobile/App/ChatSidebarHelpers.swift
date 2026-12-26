@@ -127,7 +127,10 @@ struct SidebarSecondaryClick: UIViewRepresentable {
     }
 
     final class Region: UIView, UIGestureRecognizerDelegate {
-        var onClick: (() -> Void)?
+        var onClick: (() -> Void)? {
+            didSet { syncGestureRegistration() }
+        }
+
         private lazy var secondaryTap: UITapGestureRecognizer = {
             let tap = UITapGestureRecognizer(target: self, action: #selector(activate))
             tap.buttonMaskRequired = .secondary
@@ -139,12 +142,18 @@ struct SidebarSecondaryClick: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            syncGestureRegistration()
+        }
+
+        private func syncGestureRegistration() {
+            let targetWindow = onClick != nil ? window : nil
+            guard secondaryTap.view !== targetWindow else { return }
             secondaryTap.view?.removeGestureRecognizer(secondaryTap)
-            window?.addGestureRecognizer(secondaryTap)
+            targetWindow?.addGestureRecognizer(secondaryTap)
         }
 
         func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard onClick != nil, bounds.contains(touch.location(in: self)) else { return false }
+            guard touch.type == .indirectPointer, onClick != nil, bounds.contains(touch.location(in: self)) else { return false }
             var ancestor = superview
             while let view = ancestor {
                 if view.clipsToBounds, !view.bounds.contains(touch.location(in: view)) {

@@ -470,14 +470,6 @@ private extension SideChatSheetView {
         let canAttach = attachments.count < AttachmentPolicy.maximumCount && !importingPhotos
 
         return VStack(alignment: .leading, spacing: 8) {
-            if !attachments.isEmpty {
-                ComposerAttachmentStrip(
-                    attachments: draftAttachmentsBinding,
-                    imagePreviewIdentifier: "side-chat-attachment-preview",
-                    imageRemoveIdentifier: "side-chat-attachment-remove",
-                    filePreviewIdentifier: "side-chat-file-preview"
-                )
-            }
             if importingPhotos {
                 ProgressView()
                     .controlSize(.small)
@@ -485,6 +477,16 @@ private extension SideChatSheetView {
             }
             ChatComposerShell(
                 expanded: expanded,
+                header: {
+                    if !attachments.isEmpty {
+                        ComposerAttachmentStrip(
+                            attachments: draftAttachmentsBinding,
+                            imagePreviewIdentifier: "side-chat-attachment-preview",
+                            imageRemoveIdentifier: "side-chat-attachment-remove",
+                            filePreviewIdentifier: "side-chat-file-preview"
+                        )
+                    }
+                },
                 leading: { attachButton(canAttach: canAttach) },
                 input: {
                     TextField(

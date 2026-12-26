@@ -1,5 +1,7 @@
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 @testable import XopcMobile
 
 @MainActor
@@ -216,6 +218,24 @@ struct AssistantTests {
         #expect(AssistantChatActivityPresentation.resolvedSlideID(currentID: "t-queue", items: working) == "t-queue")
         #expect(AssistantChatActivityPresentation.nextSlideID(after: "t-run", items: working) == "t-queue")
         #expect(AssistantChatActivityPresentation.nextSlideID(after: "t-queue", items: working) == "t-run")
+    }
+
+    @Test func assistantNamePillAdaptsToShortNamesAndCapsAtMaxWidth() {
+        let config = GatewayConfiguration(baseURL: URL(string: "http://127.0.0.1:18791")!, token: "")
+        func measuredWidth(for name: String) -> CGFloat {
+            let view = AssistantChatActivityBar(
+                configuration: config, conversationID: "", displayName: name,
+                isActive: false, refreshToken: 0, onOpenAttention: {}, onOpenTask: { _ in }
+            )
+            let host = UIHostingController(rootView: view)
+            return host.sizeThatFits(in: CGSize(width: 393, height: 120)).width
+        }
+
+        let shortWidth = measuredWidth(for: "Ada")
+        let longWidth = measuredWidth(for: "A Very Long Assistant Display Name That Exceeds Maximum Pill Width")
+        #expect(shortWidth > 30 && shortWidth < 120)
+        #expect(longWidth <= AssistantChatActivityPresentation.namePillMaxWidth + 0.5)
+        #expect(longWidth > shortWidth)
     }
 }
 

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 enum SidebarGroupBy: String, CaseIterable, Sendable {
     case projects
@@ -255,14 +256,27 @@ struct SidebarPinnedVisibility<Item> {
 }
 
 enum SidebarOrdering {
+    private static let timestampCache = OSAllocatedUnfairLock(initialState: [String: TimeInterval]())
+
     static func parseTimestamp(_ iso: String) -> TimeInterval {
+        if let cached = timestampCache.withLock({ $0[iso] }) {
+            return cached
+        }
+        let parsed: TimeInterval
         if let date = try? Date(iso, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) {
-            return date.timeIntervalSince1970
+            parsed = date.timeIntervalSince1970
+        } else if let date = try? Date(iso, strategy: Date.ISO8601FormatStyle()) {
+            parsed = date.timeIntervalSince1970
+        } else {
+            parsed = 0
         }
-        if let date = try? Date(iso, strategy: Date.ISO8601FormatStyle()) {
-            return date.timeIntervalSince1970
+        timestampCache.withLock { cache in
+            if cache.count >= 512 {
+                cache.removeAll(keepingCapacity: true)
+            }
+            cache[iso] = parsed
         }
-        return 0
+        return parsed
     }
 
     static func orderItems<T>(_ items: [T], order: [String]?, idOf: (T) -> String) -> [T] {

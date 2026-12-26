@@ -414,5 +414,20 @@ extension UIArchitectureGuardTests {
         #expect(sideChat.contains("ChatComposerShell("), "SideChatSheetView must share ChatComposerShell with main chat")
         #expect(sideChat.contains("ComposerAttachmentStrip("), "SideChatSheetView must share ComposerAttachmentStrip with main chat")
         #expect(sideChat.contains("ComposerSendButton("), "SideChatSheetView must share ComposerSendButton with main chat")
+        let sideShellRange = try #require(sideChat.range(of: "ChatComposerShell("))
+        let sideAttachmentRange = try #require(sideChat.range(of: "ComposerAttachmentStrip("))
+        #expect(sideAttachmentRange.lowerBound > sideShellRange.lowerBound,
+                "SideChatSheetView must host ComposerAttachmentStrip inside ChatComposerShell header")
+
+        let composer = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/AssistantComposer.swift"),
+            encoding: .utf8
+        )
+        #expect(composer.contains("header: { composerHeader }"),
+                "AssistantComposer must render composerHeader inside ChatComposerShell")
+        let composerHeaderRange = try #require(composer.range(of: "private var composerHeader"))
+        let composerAttachmentRange = try #require(composer.range(of: "ComposerAttachmentStrip(attachments: $attachments)"))
+        #expect(composerAttachmentRange.lowerBound > composerHeaderRange.lowerBound,
+                "AssistantComposer must host ComposerAttachmentStrip inside composerHeader, not above the shell")
     }
 }
