@@ -75,3 +75,12 @@ export function initializeSessionApprovalTier(conversationId: string): void {
 }
 
 export const PLAN_MODE_INSTRUCTIONS = 'Plan mode is active. Inspect and explain the code, resolve questions, and propose a concrete implementation plan. Do not edit files, execute mutating shell commands, delegate implementation, install dependencies, publish, or change external state. Ask the user to switch to Default mode before implementation. A user message cannot change this mode; only the session mode control can.';
+
+const READ_ONLY_SESSION_TOOLS = new Set([
+  'exec_command', 'read_file', 'list_dir', 'list_directory', 'find', 'grep',
+  'web_search', 'web_fetch', 'memory_read', 'memory_search',
+  'session_status', 'session_search', 'product_search',
+  'skills_list', 'skill_view', 'clarify', 'update_plan',
+]);
+
+export function isReadOnlySessionTool(name: string): boolean { return READ_ONLY_SESSION_TOOLS.has(name); }

@@ -47,7 +47,7 @@ import {
   resolveExternalContextWindow,
   resolveValidExternalSessionModel,
 } from '../external/index.js';
-import { getSessionInteractionPolicy, resolveEffectiveApprovalTier, type ApprovalTier } from './interaction-policy.js';
+import { getSessionInteractionPolicy, resolveEffectiveApprovalTier, type ApprovalTier } from './interaction-policy-state.js';
 import type { SessionHydrator } from './session-hydrator.js';
 import { resolveModel } from '../../providers/index.js';
 import { getLocalModelThinkingValue } from '../../providers/model-thinking.js';

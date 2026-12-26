@@ -114,7 +114,7 @@ import {
   getSessionMetadata,
   isXopcDatabaseOpen,
 } from '../../storage/sqlite/index.js';
-import { getSessionInteractionPolicy } from '../session/interaction-policy.js';
+import { getSessionInteractionPolicy } from '../session/interaction-policy-state.js';
 import { getExecutionEnvironmentForSession } from '../../execution-environments/subject.js';
 import { getExecutionAuthority } from '../../infra/execution-authority.js';
 import { resolveStateDir } from '../../config/paths-state.js';

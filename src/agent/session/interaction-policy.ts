@@ -2,7 +2,7 @@ import { clearSessionApprovalGrants } from '../authorization/approval-memory.js'
 import { clearExternalSessionApprovals } from '../external/approval-memory.js';
 import { isEmbeddedRunActive } from '../embedded/runs.js';
 import { revokeExternalSessionMcpGrant } from '../external/mcp-bridge.js';
-import { hasActiveExternalTurn } from '../external/turn-runner.js';
+import { hasActiveExternalTurn } from '../external/active-turns.js';
 import { commandRegistry } from '../commands/command-registry.js';
 import { listChildRuns } from '../orchestration/child-run-monitor.js';
 import { getActiveClarification } from '../../storage/sqlite/clarification-wait-repository.js';
@@ -23,6 +23,7 @@ export {
   getLastSelectedApprovalTier,
   getSessionInteractionPolicy,
   PLAN_MODE_INSTRUCTIONS,
+  isReadOnlySessionTool,
   resolveEffectiveApprovalTier,
   sessionInteractionPolicySchema,
   setLastSelectedApprovalTier,
@@ -132,11 +133,3 @@ export function applyAutomationInteractionPolicy(
 }
 
 /** Read-only commands use the native OS boundary; discovery and delegation remain disabled. */
-const READ_ONLY_SESSION_TOOLS = new Set([
-  'exec_command', 'read_file', 'list_dir', 'list_directory', 'find', 'grep',
-  'web_search', 'web_fetch', 'memory_read', 'memory_search',
-  'session_status', 'session_search', 'product_search',
-  'skills_list', 'skill_view', 'clarify', 'update_plan',
-]);
-
-export function isReadOnlySessionTool(name: string): boolean { return READ_ONLY_SESSION_TOOLS.has(name); }

@@ -1,7 +1,7 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 import type { BrainInteractionPolicy } from '../../brain/storage.types.js';
-import { getSessionInteractionPolicy, isReadOnlySessionTool } from '../session/interaction-policy.js';
+import { getSessionInteractionPolicy, isReadOnlySessionTool } from '../session/interaction-policy-state.js';
 import { getExecutionAuthority } from '../../infra/execution-authority.js';
 import { isAssistantConversation } from '../../assistant/repository.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';

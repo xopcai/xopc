@@ -1,4 +1,4 @@
-import { getSessionInteractionPolicy } from '../session/interaction-policy.js';
+import { getSessionInteractionPolicy } from '../session/interaction-policy-state.js';
 import { commandRegistry, type CommandResult } from './command-registry.js';
 
 export type TuiJob = Pick<CommandResult, 'id' | 'command' | 'cwd' | 'status' | 'exitCode' | 'durationMs' | 'aggregatedOutput' | 'tty' | 'cols' | 'rows' | 'outputLength'>;

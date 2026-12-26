@@ -1,4 +1,4 @@
-import { getSessionInteractionPolicy, resolveEffectiveApprovalTier } from '../session/interaction-policy.js';
+import { getSessionInteractionPolicy, resolveEffectiveApprovalTier } from '../session/interaction-policy-state.js';
 import { Type } from '@sinclair/typebox';
 import type {
   AgentTool,

@@ -1,5 +1,5 @@
 import { getCognitiveProfileStore } from '../../../agent/bootstrap/profile-store.js';
-import { getSessionInteractionPolicy } from '../../../agent/session/interaction-policy.js';
+import { getSessionInteractionPolicy } from '../../../agent/session/interaction-policy-state.js';
 import { getCognitiveSkillStore } from '../../../agent/skills/skill-store.js';
 import { resolveEffectiveAgentConfigForSession } from '../../../config/agent-profile.js';
 import {

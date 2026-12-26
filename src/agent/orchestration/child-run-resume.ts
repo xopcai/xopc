@@ -2,7 +2,7 @@ import { MessageBus } from '../../infra/bus/index.js';
 import type { Config } from '../../config/schema.js';
 import { resolveEffectiveAgentProfile, resolveEffectiveAgentProfileForSession } from '../../config/agent-profile.js';
 import { resolveModel } from '../../providers/index.js';
-import { getSessionInteractionPolicy } from '../session/interaction-policy.js';
+import { getSessionInteractionPolicy } from '../session/interaction-policy-state.js';
 import { monitorChildRun, getChildRun, getChildRunMessages } from './child-run-monitor.js';
 
 /** Reconstruct tools from current configuration, intersected with the original delegation grant. */
