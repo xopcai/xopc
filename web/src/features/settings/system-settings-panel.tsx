@@ -4,6 +4,7 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { uiPatchReducer } from '@/lib/settings-form-draft';
 
 import { AppManagementSection } from '@/features/settings/app-management-section';
+import { CloudSecurityBackupCard } from '@/features/settings/cloud-security-backup-card';
 import { MigrationStatusCard } from '@/features/settings/migration-status-card';
 import { SettingsAdvancedSection } from '@/features/settings/settings-advanced-section';
 import { SettingsFormSection } from '@/features/settings/settings-form-section';
@@ -332,6 +333,7 @@ export function SystemSettingsPanel() {
   if (!isElectron() || !api) {
     return (
       <BrowserNotificationSettings>
+        <CloudSecurityBackupCard />
         <SettingsAdvancedSection
           title={t.desktopApp.title}
           summary={language === 'zh'
@@ -899,6 +901,8 @@ export function SystemSettingsPanel() {
           </ul>
         </section>
       ) : null}
+
+      <CloudSecurityBackupCard />
 
       <SettingsAdvancedSection
         title={t.desktopApp.title}

@@ -1381,6 +1381,15 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
       return { register: registerScreenshotAiRoutes };
     },
   },
+  {
+    id: 'backup',
+    samplePaths: ['/api/backup/export'],
+    match: exactPaths('/api/backup/export'),
+    load: async () => {
+      const { registerBackupRoutes } = await import('./backup.js');
+      return { register: registerBackupRoutes };
+    },
+  },
 ];
 
 export const APP_LAZY_ROUTE_BUNDLES: readonly AppLazyRouteBundle[] = [

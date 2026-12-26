@@ -4,6 +4,8 @@ import type { AutomationDeliveryPolicy } from '../domain/types.js';
 import { randomUUID } from 'node:crypto';
 import { withLocalAppRunAuthority } from '../../local-apps/execution-authority.js';
 
+import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
+import { isCloudCreditBudgetExhausted } from '../../providers/xopc-cloud-credit-budget.js';
 import { createLogger } from '../../utils/logger.js';
 import { DEFAULT_AGENT_ID, normalizeAgentId } from '../../agent/agent-scope.js';
 import { getAutomationMcpSource, assertAutomationMcpSource } from '../mcp-source.js';
@@ -958,8 +960,19 @@ export class AutomationService {
     if (!current || current.state.runningRunId !== runId) return;
     const failed = status === 'failed' || status === 'timeout';
     const consecutiveFailures = failed ? (current.state.consecutiveFailures ?? 0) + 1 : 0;
-    const disableAfter = current.reliability?.disableAfterConsecutiveFailures;
+    const explicitDisableAfter = current.reliability?.disableAfterConsecutiveFailures;
+    const disableAfter = resolveEffectiveDisableAfterFailures(current, error);
     const shouldDisable = disableAfter != null && consecutiveFailures >= disableAfter;
+    const autoPausedByCloudGuard = shouldDisable && explicitDisableAfter == null;
+    const finalError = autoPausedByCloudGuard
+      ? `${error ?? 'Automation run failed'} (auto-paused after ${consecutiveFailures} consecutive failures to protect Credits)`
+      : error;
+    if (autoPausedByCloudGuard) {
+      log.warn(
+        { automationId, runId, consecutiveFailures, disableAfter, error },
+        `Auto-paused Cloud automation after ${consecutiveFailures} consecutive failures`,
+      );
+    }
     const completedOnce = current.trigger.kind === 'schedule' && current.trigger.schedule.kind === 'once'
       && getAutomationRun(runId)?.manual === false;
     const next: Automation = {
@@ -969,7 +982,7 @@ export class AutomationService {
         ...current.state,
         lastRunAtMs: finishedAtMs,
         lastRunStatus: status,
-        lastError: error,
+        lastError: finalError,
         consecutiveFailures,
       },
       updatedAtMs: shouldDisable || completedOnce ? Math.max(finishedAtMs, current.updatedAtMs + 1) : current.updatedAtMs,
@@ -979,6 +992,23 @@ export class AutomationService {
     saveAutomation(next);
   }
 
+}
+
+/**
+ * Resolve consecutive-failure auto-pause threshold.
+ * In Cloud Cell mode, unattended automations without an explicit threshold auto-pause
+ * after 3 consecutive failures (or 2 consecutive Credit budget exhaustion failures).
+ */
+export function resolveEffectiveDisableAfterFailures(
+  automation: Pick<Automation, 'reliability'>,
+  error: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): number | undefined {
+  if (automation.reliability?.disableAfterConsecutiveFailures != null) {
+    return automation.reliability.disableAfterConsecutiveFailures;
+  }
+  if (!isCloudCellMode(env)) return undefined;
+  return error && isCloudCreditBudgetExhausted(error) ? 2 : 3;
 }
 
 function readAutomationEventFromRunEvent(event: AutomationRunEvent): AutomationEvent | null {

@@ -7,6 +7,7 @@ import { matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { VoiceCallProvider } from '@/features/voice/realtime/voice-call-provider';
 
 import { GatewayConnectLanding } from '@/components/shell/gateway-connect-landing';
+import { CloudPasskeyNudgeBanner } from '@/components/shell/cloud-passkey-nudge-banner';
 import { CloudWakingBanner } from '@/components/shell/cloud-waking-banner';
 import { PrimaryAppHeader } from '@/components/shell/primary-app-header';
 import { SecondaryRouteFallback } from '@/components/shell/route-fallbacks';
@@ -324,6 +325,7 @@ function AppShellContent() {
         <WindowsTitlebar />
         <TopBannerStack>
           <CloudWakingBanner />
+          <CloudPasskeyNudgeBanner />
           <ElectronGatewayExitBanner />
           <UpdateReminderBar reminder={updateReminder} />
           <GatewayRestartBanner />

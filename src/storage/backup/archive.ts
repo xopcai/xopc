@@ -13,6 +13,7 @@ import { expandWorkspacePathString } from '../../config/workspace-path.js';
 const FORMAT = 'xopc-state-backup';
 const VERSION = 1;
 const OMIT_TOP_LEVEL = new Set(['logs', 'cache', 'tools']);
+const OMIT_ONLINE_TOP_LEVEL = new Set(['chrome-profiles', 'browser-downloads', 'browser-staging', '.cache', '.config', 'tmp']);
 const OMIT_FILES = new Set(['pid', 'status.json', 'agent.sock', 'update.lock']);
 const MAX_MANIFEST_BYTES = 32 * 1024 * 1024;
 
@@ -76,13 +77,14 @@ function decryptBytes(ciphertext: Buffer, key: Buffer, nonce: string, tag: strin
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
 }
 
-async function collectFiles(root: string): Promise<{ files: string[]; excluded: string[] }> {
+async function collectFiles(root: string, options: { allowOnline?: boolean } = {}): Promise<{ files: string[]; excluded: string[] }> {
+  const allowOnline = options.allowOnline === true;
   const files: string[] = [];
   const excluded: string[] = [];
   async function walk(directory: string, prefix = ''): Promise<void> {
     for (const item of await readdir(directory, { withFileTypes: true })) {
       const rel = prefix ? `${prefix}/${item.name}` : item.name;
-      if (!prefix && (OMIT_TOP_LEVEL.has(item.name) || OMIT_FILES.has(item.name))) {
+      if (!prefix && (OMIT_TOP_LEVEL.has(item.name) || OMIT_FILES.has(item.name) || (allowOnline && OMIT_ONLINE_TOP_LEVEL.has(item.name)))) {
         excluded.push(rel);
         continue;
       }
@@ -91,9 +93,16 @@ async function collectFiles(root: string): Promise<{ files: string[]; excluded: 
         continue;
       }
       const source = join(directory, item.name);
-      if (item.isSymbolicLink()) throw new Error(`Backup contains a symbolic link: ${rel}`);
+      if (item.isSymbolicLink()) {
+        if (allowOnline) {
+          excluded.push(rel);
+          continue;
+        }
+        throw new Error(`Backup contains a symbolic link: ${rel}`);
+      }
       if (item.isDirectory()) await walk(source, rel);
       else if (item.isFile()) files.push(rel);
+      else if (allowOnline) excluded.push(rel);
       else throw new Error(`Backup contains an unsupported file type: ${rel}`);
     }
   }
@@ -161,23 +170,36 @@ async function decryptEntry(archivePath: string, entry: Entry, key: Buffer, dest
   if (bytes !== entry.bytes || hash.digest('hex') !== entry.sha256) throw new Error(`Backup checksum mismatch: ${entry.path}`);
 }
 
-export async function createStateBackup(input: { stateDir: string; output: string; passphrase: string; configPath?: string; configuredPaths?: string[] }): Promise<Manifest> {
+export async function createStateBackup(input: {
+  stateDir: string;
+  output: string;
+  passphrase: string;
+  configPath?: string;
+  configuredPaths?: string[];
+  allowOnline?: boolean;
+}): Promise<Manifest> {
+  const allowOnline = input.allowOnline === true;
   const root = resolve(input.stateDir);
   const output = resolve(input.output);
   if (inside(output, root)) throw new Error('Backup output must be outside the state directory');
   if (!(await lstat(root)).isDirectory()) throw new Error('State path is not a directory');
   const databasePath = join(root, 'xopc.db');
   if (!(await lstat(databasePath)).isFile()) throw new Error('State database not found');
-  assertDatabaseOffline(databasePath);
+  if (!allowOnline) {
+    assertDatabaseOffline(databasePath);
+  }
   const { DatabaseSync, backup } = requireNodeSqlite();
   const pathDb = new DatabaseSync(databasePath, { readOnly: true });
   const configuredPaths = [...(input.configuredPaths ?? [])];
   const configPath = resolve(input.configPath ?? join(root, 'xopc.json'));
   try {
     if (inside(configPath, root)) {
-      const config = JSON.parse(await readFile(configPath, 'utf8')) as { agents?: { list?: Array<{ workspace?: string }> } };
-      if (Array.isArray(config.agents?.list)) {
-        configuredPaths.push(...config.agents.list.map((agent) => agent.workspace).filter((path): path is string => typeof path === 'string'));
+      const rawConfig = await readFile(configPath, 'utf8').catch(() => null);
+      if (rawConfig) {
+        const config = JSON.parse(rawConfig) as { agents?: { list?: Array<{ workspace?: string }> } };
+        if (Array.isArray(config.agents?.list)) {
+          configuredPaths.push(...config.agents.list.map((agent) => agent.workspace).filter((path): path is string => typeof path === 'string'));
+        }
       }
     }
     const hasAgents = pathDb.prepare("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='agents'").get();
@@ -187,8 +209,11 @@ export async function createStateBackup(input: { stateDir: string; output: strin
     }
   } finally { pathDb.close(); }
   const external = [...new Set(configuredPaths.map((path) => resolve(expandWorkspacePathString(path))).filter((path) => !inside(path, root)))];
-  if (external.length) throw new Error(`External paths are not included in this backup: ${external.join(', ')}`);
-  const { files, excluded } = await collectFiles(root);
+  if (external.length && !allowOnline) throw new Error(`External paths are not included in this backup: ${external.join(', ')}`);
+  const { files, excluded } = await collectFiles(root, { allowOnline });
+  if (external.length && allowOnline) {
+    for (const ext of external) excluded.push(`external:${ext}`);
+  }
   const salt = randomBytes(32);
   const key = deriveKey(input.passphrase, salt);
   const scratch = await mkdtemp(join(tmpdir(), 'xopc-backup-'));
@@ -210,7 +235,17 @@ export async function createStateBackup(input: { stateDir: string; output: strin
     for (const rel of ['xopc.db', ...files]) {
       const sourcePath = rel === 'xopc.db' ? snapshot : join(root, rel);
       const blob = `${randomUUID()}.enc`;
-      entries.push(await encryptFile(sourcePath, join(output, 'blobs', blob), key, rel));
+      const destPath = join(output, 'blobs', blob);
+      try {
+        entries.push(await encryptFile(sourcePath, destPath, key, rel));
+      } catch (err) {
+        if (allowOnline && rel !== 'xopc.db') {
+          await rm(destPath, { force: true }).catch(() => {});
+          excluded.push(rel);
+          continue;
+        }
+        throw err;
+      }
     }
     const manifest: Manifest = { format: FORMAT, version: VERSION, createdAt: new Date().toISOString(), schemaVersion, entries, excluded };
     const sealed = encryptBytes(Buffer.from(JSON.stringify(manifest)), key);

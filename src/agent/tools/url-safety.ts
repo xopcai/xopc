@@ -25,6 +25,25 @@ const log = createLogger('url-safety');
 const BLOCKED_HOSTNAMES = new Set([
   'metadata.google.internal',
   'metadata.goog',
+  'metadata.azure.com',
+  'instance-data',
+]);
+
+/** Non-HTTP service ports blocked to prevent SMTP spam abuse and raw protocol smuggling. */
+const BLOCKED_EGRESS_PORTS = new Set([
+  22,    // SSH
+  23,    // Telnet
+  25,    // SMTP
+  110,   // POP3
+  143,   // IMAP
+  465,   // SMTPS
+  587,   // SMTP submission
+  993,   // IMAPS
+  995,   // POP3S
+  3306,  // MySQL
+  5432,  // PostgreSQL
+  6379,  // Redis
+  27017, // MongoDB
 ]);
 
 /** IPs that are always blocked regardless of any toggle. */
@@ -131,9 +150,18 @@ export function checkUrlSafety(rawUrl: string): UrlSafetyResult {
     return { safe: false, reason: 'Blocked: localhost' };
   }
 
-  // Block internal TLDs
-  if (host.endsWith('.local') || host.endsWith('.internal')) {
+  // Block internal TLDs (including Fly.io internal `.flycast` private anycast)
+  if (host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.flycast')) {
     return { safe: false, reason: 'Blocked: internal hostname' };
+  }
+
+  // Block dangerous non-HTTP egress ports (SMTP anti-spam & protocol smuggling)
+  if (url.port) {
+    const portNum = Number.parseInt(url.port, 10);
+    if (BLOCKED_EGRESS_PORTS.has(portNum)) {
+      log.warn({ host, port: portNum }, 'Blocked request to restricted egress port');
+      return { safe: false, reason: `Blocked: restricted egress port ${portNum}` };
+    }
   }
 
   // IPv4 checks
