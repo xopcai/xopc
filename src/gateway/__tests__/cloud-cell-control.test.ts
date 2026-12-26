@@ -7,6 +7,11 @@ import {
   cloudCellActivityMiddleware,
   createCloudCellControlApp,
 } from '../cloud-cell-control.js';
+import {
+  __resetCloudCellModelAuthForTests,
+  getCloudCellModelRouterUrl,
+  getCloudCellOAuthTokenRecord,
+} from '../cloud-cell-model-auth.js';
 
 describe('Cloud Cell internal control plane & two-phase quiesce', () => {
   it('reports liveness, readiness, status, blocks quiesce when active runs exist unless forced, and checkpoints WAL', async () => {
@@ -125,5 +130,55 @@ describe('Cloud Cell internal control plane & two-phase quiesce', () => {
 
     expect((await app.request('/api/ping')).status).toBe(200);
     expect(state.lastActivity).toBe(50_000);
+  });
+
+  it('accepts POST /internal/model-token with control token and bypasses activity tracking on /internal/*', async () => {
+    const prevCell = process.env.XOPC_CLOUD_CELL;
+    process.env.XOPC_CLOUD_CELL = 'true';
+    __resetCloudCellModelAuthForTests();
+    try {
+      let now = 10_000;
+      const state = new CloudCellState(() => now);
+      const env: NodeJS.ProcessEnv = {
+        XOPC_CLOUD_CELL: 'true',
+        XOPC_CLOUD_CONTROL_TOKEN: 'ctrl-secret-999',
+      };
+      const control = createCloudCellControlApp({ state, env });
+      const app = new Hono();
+      app.use('*', cloudCellActivityMiddleware(state, env));
+      app.route('/', control);
+
+      now = 80_000;
+      const unauth = await app.request('/internal/model-token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token: 'tok-123' }),
+      });
+      expect(unauth.status).toBe(401);
+      expect(state.lastActivity).toBe(10_000);
+
+      const ok = await app.request('/internal/model-token', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ctrl-secret-999',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          token: 'eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjQ3OTAwMDAwMDB9.sig',
+          routerUrl: 'https://router.xopc.ai/v1',
+        }),
+      });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({ ok: true, updated: true });
+      expect(getCloudCellOAuthTokenRecord()?.access).toBe(
+        'eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjQ3OTAwMDAwMDB9.sig',
+      );
+      expect(getCloudCellModelRouterUrl()).toBe('https://router.xopc.ai/v1');
+      expect(state.lastActivity).toBe(10_000);
+    } finally {
+      __resetCloudCellModelAuthForTests();
+      if (prevCell === undefined) delete process.env.XOPC_CLOUD_CELL;
+      else process.env.XOPC_CLOUD_CELL = prevCell;
+    }
   });
 });

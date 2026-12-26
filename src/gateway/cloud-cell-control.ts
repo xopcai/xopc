@@ -5,6 +5,7 @@ import { createMiddleware } from 'hono/factory';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
+import { ensureCloudCellCatalogWarm, ingestCloudCellModelToken } from './cloud-cell-model-auth.js';
 import { isCloudCellMode } from './security/cloud-edge-assertion.js';
 import { safeEqualSecret } from './security/secret-equal.js';
 
@@ -114,6 +115,9 @@ export function cloudCellActivityMiddleware(
     if (c.req.method === 'GET' && c.req.path === '/health') {
       return next();
     }
+    if (c.req.path.startsWith('/internal/')) {
+      return next();
+    }
     if (state.isQuiescing) {
       return c.json(
         { error: 'Cell is quiescing for hibernation', code: 'cell_quiescing' },
@@ -131,15 +135,61 @@ export function cloudCellActivityMiddleware(
 
 function defaultActiveRunsCount(): number {
   if (!isXopcDatabaseOpen()) return 0;
+  let total = 0;
   try {
     const db = getSqliteDatabase();
     const row = db
       .prepare('SELECT COUNT(*) AS cnt FROM session_input_runtime WHERE active_run_id IS NOT NULL')
       .get() as { cnt: number } | undefined;
-    return Number(row?.cnt ?? 0);
+    total += Number(row?.cnt ?? 0);
   } catch {
-    return 0;
+    /* table may be absent in minimal test fixtures */
   }
+  try {
+    const db = getSqliteDatabase();
+    const autoRow = db
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM automations WHERE enabled = 1 AND json_extract(state_json, '$.runningRunId') IS NOT NULL",
+      )
+      .get() as { cnt: number } | undefined;
+    total += Number(autoRow?.cnt ?? 0);
+  } catch {
+    /* table may be absent in minimal test fixtures */
+  }
+  return total;
+}
+
+export function defaultNextWakeAtMs(): number | null {
+  if (!isXopcDatabaseOpen()) return null;
+  const candidates: number[] = [];
+  try {
+    const db = getSqliteDatabase();
+    const autoRow = db
+      .prepare(
+        "SELECT MIN(CAST(json_extract(state_json, '$.nextRunAtMs') AS INTEGER)) AS next_ms FROM automations WHERE enabled = 1 AND json_extract(state_json, '$.nextRunAtMs') IS NOT NULL",
+      )
+      .get() as { next_ms: number | null } | undefined;
+    if (typeof autoRow?.next_ms === 'number' && Number.isFinite(autoRow.next_ms) && autoRow.next_ms > 0) {
+      candidates.push(autoRow.next_ms);
+    }
+  } catch {
+    /* table may be absent in minimal test fixtures */
+  }
+  try {
+    const db = getSqliteDatabase();
+    const schedRow = db
+      .prepare(
+        "SELECT MIN(next_run_at_ms) AS next_ms FROM chat_schedules WHERE status = 'active' AND next_run_at_ms IS NOT NULL",
+      )
+      .get() as { next_ms: number | null } | undefined;
+    if (typeof schedRow?.next_ms === 'number' && Number.isFinite(schedRow.next_ms) && schedRow.next_ms > 0) {
+      candidates.push(schedRow.next_ms);
+    }
+  } catch {
+    /* table may be absent in minimal test fixtures */
+  }
+  if (candidates.length === 0) return null;
+  return Math.min(...candidates);
 }
 
 function defaultCheckpointStorage(): boolean {
@@ -174,7 +224,7 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
 
   const getActiveRuns = hooks.getActiveRunsCount ?? defaultActiveRunsCount;
   const getActiveConnections = hooks.getActiveConnectionsCount ?? (() => 0);
-  const getNextWakeAtMs = hooks.getNextWakeAtMs ?? (() => null);
+  const getNextWakeAtMs = hooks.getNextWakeAtMs ?? defaultNextWakeAtMs;
   const checkpointStorage = hooks.checkpointStorage ?? defaultCheckpointStorage;
 
   const app = new Hono();
@@ -219,6 +269,21 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
       uptimeSec: state.uptimeSec,
     };
     return c.json(snapshot);
+  });
+
+  app.post('/internal/model-token', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      token?: unknown;
+      routerUrl?: unknown;
+    };
+    const token = typeof body.token === 'string' ? body.token.trim() : '';
+    const routerUrl = typeof body.routerUrl === 'string' ? body.routerUrl.trim() : undefined;
+    if (!token) {
+      return c.json({ ok: false, error: 'Missing token' }, 400);
+    }
+    const updated = ingestCloudCellModelToken(token, routerUrl);
+    void ensureCloudCellCatalogWarm();
+    return c.json({ ok: true, updated });
   });
 
   app.post('/internal/quiesce', async (c) => {
